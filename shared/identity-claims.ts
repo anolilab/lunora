@@ -27,6 +27,8 @@ export const SENSITIVE_FIELDS: ReadonlySet<string> = new Set([
 /**
  * Claims the session already writes, or that the runtime reads as credential expiry
  * or policy roles. An app column with one of these names is ignored, never overwritten.
+ * A `role` column still reaches the identity as the policy role, but only when it is
+ * `input: false` (as `admin()` declares it), never as an app claim.
  * `__proto__` is here because assigning it on a plain object never creates an own
  * property, so a column of that name could never arrive as a claim.
  */

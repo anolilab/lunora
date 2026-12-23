@@ -68,7 +68,7 @@ then a cookie on that domain.
 | ------------------------------ | ------------------------------------- |
 | `userId`                       | `sub`                                 |
 | `orgId`                        | `org_id`                              |
-| `role` / `orgRoles`            | `role` / `roles` (the org membership) |
+| `orgRole` / `orgRoles`         | `role` / `roles` (the org membership) |
 | `permissions`                  | `permissions`                         |
 | `entitlements`, `featureFlags` | `entitlements`, `feature_flags`       |
 | `sessionId`                    | `sid`                                 |
@@ -79,9 +79,9 @@ carrying a non-user `sub_profile` (an agent) or a `sub_type` (a widget), or
 another client's `client_id`, resolves to anonymous.
 
 The role and permissions belong to the active organization, so they are not
-copied into `roles`, the app-wide claim RLS role checks read. Check them
-together with `orgId` in a policy, or map them deliberately with the `claims`
-option.
+copied into `roles` or `role`, the app-wide claims RLS role checks read. Check
+them together with `orgId` in a policy, or map them deliberately with the
+`claims` option.
 
 ## Env vars
 

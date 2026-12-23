@@ -98,13 +98,26 @@ describe("identityFromSession", () => {
 
         // `expiresAtMs` becomes `x-lunora-identity-exp` (an open socket closes once it
         // lapses), `role` feeds RLS role grants, `email`/`name` the documented `me` query.
-        expect(identityFromSession({ session: { expiresAt }, user: { email: "ada@acme.test", id: "u1", name: "Ada", role: "admin,editor" } })).toStrictEqual({
+        expect(
+            identityFromSession({ session: { expiresAt }, user: { email: "ada@acme.test", id: "u1", name: "Ada", role: "admin,editor" } }, [], {
+                forwardRole: true,
+            }),
+        ).toStrictEqual({
             email: "ada@acme.test",
             expiresAtMs: expiresAt.getTime(),
             name: "Ada",
             role: "admin,editor",
             userId: "u1",
         });
+    });
+
+    it("drops the role unless the caller says the column is server-owned", () => {
+        expect.assertions(2);
+
+        const session = { session: {}, user: { id: "u1", role: "admin" } };
+
+        expect(identityFromSession(session)).toStrictEqual({ userId: "u1" });
+        expect(identityFromSession(session, [], { forwardRole: false })).toStrictEqual({ userId: "u1" });
     });
 
     it("drops absent, null and empty claims rather than forwarding them", () => {

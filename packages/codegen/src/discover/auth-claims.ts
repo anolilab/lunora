@@ -203,14 +203,24 @@ const claimOf = (name: string, init: TsNode): { claim?: AuthClaim; reason?: stri
         return { reason: `\`${name}\` is not an identifier of at most 64 characters` };
     }
 
-    if (RESERVED_CLAIMS.has(name) || SENSITIVE_FIELDS.has(name)) {
-        return { reason: `\`${name}\` is reserved or secret-bearing, so the session never forwards it` };
+    const field = objectLiteralOf(init);
+    // A hidden key may set `type`, `input` or `returned`, so none of the three can be trusted.
+    const literal = field !== undefined && !hasHiddenKey(field);
+
+    // The session forwards `role` itself, as the policy role, and only when the user cannot write it.
+    if (name === "role" && literal) {
+        return {
+            reason: isFalseFlag(field, "input")
+                ? "`role` is `input: false`, so the session forwards it as the role claim RLS reads, not as an app claim"
+                : "`role` is not `input: false`, so the user can set it at sign-up or update-user and the session forwards it as the role claim RLS reads only when a plugin such as `admin()` locks it",
+        };
     }
 
-    const field = objectLiteralOf(init);
+    if (RESERVED_CLAIMS.has(name) || SENSITIVE_FIELDS.has(name)) {
+        return { reason: `\`${name}\` is reserved or secret-bearing, so the session never forwards it as an app claim` };
+    }
 
-    // A hidden key may set `type`, `input` or `returned`, so none of the three can be trusted.
-    if (field === undefined || hasHiddenKey(field)) {
+    if (!literal) {
         return { reason: `\`${name}\` is not a literal field definition` };
     }
 

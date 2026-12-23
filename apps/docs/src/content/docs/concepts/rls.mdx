@@ -202,8 +202,9 @@ const documentPolicies = definePolicies([
     - the `roles` or `role` claim on the resolved identity — a `string[]`, or a
       comma-separated string (the form better-auth's `admin()` plugin stores a
       multi-role value in, under the singular `role`). On the built-in `.auth()`
-      wiring that claim is forwarded for you; a hand-written `resolveIdentity`
-      has to include it.
+      wiring that claim is forwarded for you when the user cannot set it:
+      `admin()`'s column, or a `user.additionalFields.role` declared
+      `input: false`. A hand-written `resolveIdentity` has to include it.
     - `ctx.auth.roles` set by an upstream middleware, for providers whose
       envelope carries something other than roles.
 

@@ -135,17 +135,19 @@ supabase({ projectUrl: "https://<ref>.supabase.co" });
 | Preset     | Verifies                                                                                                                                                                                                                                       | Identity claims                                                                                                                            |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `clerk`    | RS256, `iss` = Frontend API; `azp` ∈ `authorizedParties` (required, non-empty; an `azp`-less token passes); refuses `sts: "pending"`; 5 s clock skew. Bearer, then the `__session` cookie.                                                     | `orgId`, `orgSlug`, `orgRole` (`org:admin`), `orgPermissions` (`org:<feature>:<perm>`, decoded from v2 `fea`/`o.per`/`o.fpm`), `sessionId` |
-| `workos`   | RS256, `iss` = `https://api.workos.com`, `…/` or `…/user_management/<clientId>` (or the same on `authDomain`); JWKS from that host; user access tokens only (`sid`, `auth_time`, no `sub_type`, user `sub_profile`); `client_id` = `clientId`. | `orgId`, `role`, `orgRoles`, `permissions`, `entitlements`, `featureFlags`, `sessionId`, `impersonator`                                    |
+| `workos`   | RS256, `iss` = `https://api.workos.com`, `…/` or `…/user_management/<clientId>` (or the same on `authDomain`); JWKS from that host; user access tokens only (`sid`, `auth_time`, no `sub_type`, user `sub_profile`); `client_id` = `clientId`. | `orgId`, `orgRole`, `orgRoles`, `permissions`, `entitlements`, `featureFlags`, `sessionId`, `impersonator`                                 |
 | `auth0`    | RS256, `iss` = `https://<domain>/`, `aud` = `audience`. Refuses machine and agent tokens (`gty`, `@clients` subject, non-user `sub_profile`) unless `allowClientCredentials`.                                                                  | `orgId`, `permissions`, `scopes`                                                                                                           |
-| `supabase` | ES256/RS256, `iss` = `<project>/auth/v1`, `aud` = `authenticated`. Refuses anonymous sign-ins unless `allowAnonymousUsers`.                                                                                                                    | `email`, `role`, `aal`, `isAnonymous`, `sessionId`                                                                                         |
+| `supabase` | ES256/RS256, `iss` = `<project>/auth/v1`, `aud` = `authenticated`. Refuses anonymous sign-ins unless `allowAnonymousUsers`.                                                                                                                    | `email`, `aal`, `isAnonymous`, `sessionId`                                                                                                 |
 
 Every preset also takes `claims`, `clockTolerance`, `onError`, `keySet` and
 `token`. Its own claims mapping runs first, and yours is merged over it.
 
-No preset fills `roles`, the app-wide claim RLS role checks read. Clerk and
-WorkOS roles belong to the active organization (any Clerk user can create one
-and be its admin), so check them together with `orgId`, or map app roles
-deliberately with `claims`.
+No preset fills `roles` or `role`, the app-wide claims RLS role checks read.
+Clerk and WorkOS roles belong to the active organization (any user can create
+one and be its admin), so they arrive as `orgRole` / `orgRoles`: check them
+together with `orgId`, or map app roles deliberately with `claims`. Supabase's
+`role` is the Postgres role (`authenticated` for every signed-in user), so it
+is not forwarded.
 
 For Clerk, verify with no network call by importing the PEM **JWKS Public
 Key** from the dashboard with `importSPKI(pem, "RS256")` and passing it as

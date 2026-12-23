@@ -13,7 +13,7 @@ What it shows:
   own.
 - **An org-gated query.** `orgNotes` returns every note in the caller's
   organization, but only to members whose role grants `notes:read-org`. The
-  identity carries the org's `role`, `orgRoles` and `permissions` next to
+  identity carries the org's `orgRole`, `orgRoles` and `permissions` next to
   `orgId`, and the policy checks them together. They are never turned into
   app-wide RLS roles, since they belong to one organization.
 - **Token wiring and refresh.** `src/client/workos-token-bridge.tsx` hands

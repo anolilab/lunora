@@ -10,7 +10,7 @@ import { jwtVerifier, nonEmpty } from "./verify";
  * `@lunora/runtime`'s `ResolvedIdentity` (projected, not imported, so this
  * package carries no runtime dependency): `userId` becomes `ctx.auth.userId`,
  * every other key is forwarded as `ctx.auth.getIdentity()` and read by RLS
- * (`roles` is the claim RLS role checks read).
+ * (`roles`, then `role`, are the claims RLS role checks read).
  */
 interface JwtIdentity {
     [claim: string]: unknown;

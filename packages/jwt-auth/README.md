@@ -48,7 +48,8 @@ Defaults fail closed:
   resolves anonymous.
 - Clerk v2 organization permissions are decoded from their `fea`/`o.fpm`
   bitmasks. A malformed encoding forwards no permissions.
-- Organization roles never become app-wide `roles`; check them with `orgId`.
+- Organization roles never become the app-wide `roles` or `role` claims; they
+  arrive as `orgRole` / `orgRoles`, so check them with `orgId`.
 
 See the [package docs](./docs/index.mdx) and the
 [external auth guide](https://lunora.sh/docs/concepts/external-auth) for client

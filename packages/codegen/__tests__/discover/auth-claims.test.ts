@@ -211,7 +211,35 @@ export default defineApp().auth({ d1: (env) => env.DB, options });
         const result = run();
 
         expect(result.claims).toStrictEqual([{ name: "plan", type: "string", writable: true }]);
-        expect(result.diagnostics).toStrictEqual(["`__proto__` is reserved or secret-bearing, so the session never forwards it; it is not added to ctx.auth"]);
+        expect(result.diagnostics).toStrictEqual([
+            "`__proto__` is reserved or secret-bearing, so the session never forwards it as an app claim; it is not added to ctx.auth",
+        ]);
+    });
+
+    it("says a user-writable role column is forwarded only when a plugin locks it", () => {
+        expect.assertions(2);
+
+        write("src/server/index.ts", entry(`{ user: { additionalFields: { role: { type: "string" }, plan: { type: "string" } } } }`));
+
+        const result = run();
+
+        expect(result.claims).toStrictEqual([{ name: "plan", type: "string", writable: true }]);
+        expect(result.diagnostics).toStrictEqual([
+            "`role` is not `input: false`, so the user can set it at sign-up or update-user and the session forwards it as the role claim RLS reads only when a plugin such as `admin()` locks it; it is not added to ctx.auth",
+        ]);
+    });
+
+    it("says an input: false role column becomes the role claim, not an app claim", () => {
+        expect.assertions(2);
+
+        write("src/server/index.ts", entry(`{ user: { additionalFields: { role: { type: "string", input: false } } } }`));
+
+        const result = run();
+
+        expect(result.claims).toStrictEqual([]);
+        expect(result.diagnostics).toStrictEqual([
+            "`role` is `input: false`, so the session forwards it as the role claim RLS reads, not as an app claim; it is not added to ctx.auth",
+        ]);
     });
 
     it("reads quoted options, user and additionalFields keys", () => {

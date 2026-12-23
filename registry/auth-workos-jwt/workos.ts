@@ -4,10 +4,10 @@
  * WorkOS owns the session; Lunora only verifies it. The AuthKit access token
  * (sent as `Authorization: Bearer`) is checked against your client's JWKS, and
  * the verified user becomes `ctx.auth.userId`. The organization lands on the
- * identity as `orgId`, with that membership's `role` / `orgRoles` /
+ * identity as `orgId`, with that membership's `orgRole` / `orgRoles` /
  * `permissions`, plus `entitlements` and `featureFlags`. The roles are scoped to
- * the organization, so they are not copied into the app-wide `roles` RLS reads:
- * check them together with `orgId` in your policies.
+ * the organization, so they are not copied into the app-wide `roles` / `role`
+ * claims RLS reads: check them together with `orgId` in your policies.
  *
  * Wire it into your Worker entry as the `resolveIdentity` option:
  *

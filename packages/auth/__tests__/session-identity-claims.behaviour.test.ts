@@ -67,8 +67,8 @@ describe("identityFromSession with app claims", () => {
     it("never lets an app column fill or overwrite a reserved claim", () => {
         expect.hasAssertions();
 
-        // `role` is unset on the session, so an app column named `role` must not supply it.
-        const identity = identityFromSession(session({ role: undefined, userId: "spoofed", orgId: "spoofed", tenant: "t1" }), [
+        // Asking for `role` as an app claim must not forward a column the session itself drops.
+        const identity = identityFromSession(session({ role: "admin", userId: "spoofed", orgId: "spoofed", tenant: "t1" }), [
             "role",
             "userId",
             "orgId",

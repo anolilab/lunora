@@ -335,11 +335,12 @@ const workosIssuers = (authDomain: string | undefined, clientId: string): { issu
  * absent or `"user"`, and no `sub_type`.
  * @see https://github.com/workos/workos-node/blob/main/src/user-management/user-management.ts (`hasRequiredAccessTokenClaims`)
  *
- * Identity claims: `orgId`, `role` and `orgRoles` (the active organization's
+ * Identity claims: `orgId`, `orgRole` and `orgRoles` (the active organization's
  * membership roles), `permissions`, `entitlements`, `featureFlags`,
  * `sessionId`, and `impersonator` when an admin is impersonating the user.
- * The roles are NOT copied into the global `roles` RLS reads: they are scoped
- * to `orgId`. Map them deliberately with `claims`.
+ * The roles are NOT copied into `roles` or `role`, the claims RLS role checks
+ * read: they are scoped to `orgId`, and WorkOS's default slugs make whoever
+ * creates an organization its `admin`. Map them deliberately with `claims`.
  */
 const workos = (options: WorkOsOptions): JwtIdentityResolver => {
     const clientId = options.clientId.trim();
@@ -366,9 +367,9 @@ const workos = (options: WorkOsOptions): JwtIdentityResolver => {
             featureFlags: stringList(payload.feature_flags),
             impersonator: isRecord(payload.act) ? nonEmpty(payload.act.sub) : undefined,
             orgId: nonEmpty(payload.org_id),
+            orgRole: nonEmpty(payload.role),
             orgRoles: stringList(payload.roles),
             permissions: stringList(payload.permissions),
-            role: nonEmpty(payload.role),
             sessionId: payload.sid,
         });
     };
@@ -477,8 +478,10 @@ interface SupabaseOptions extends PresetOverrides {
  * at `<project>/auth/v1/.well-known/jwks.json`, `iss` is `<project>/auth/v1`,
  * `aud` is `authenticated`. Anonymous sign-ins (`is_anonymous: true`) also
  * carry the `authenticated` role, so they resolve anonymous unless
- * `allowAnonymousUsers` is set. Forwards `email`, `role` (the Postgres role),
- * `aal`, `isAnonymous` and `sessionId`.
+ * `allowAnonymousUsers` is set. Forwards `email`, `aal`, `isAnonymous` and
+ * `sessionId`. The token's `role` is the Postgres role (`authenticated` for every
+ * signed-in user, anonymous ones too), not an app role, so it is not forwarded:
+ * RLS reads a `role` claim as one.
  * @see https://supabase.com/docs/guides/auth/auth-anonymous
  * @see https://supabase.com/docs/guides/auth/signing-keys
  * @see https://supabase.com/docs/guides/auth/jwt-fields
@@ -496,7 +499,6 @@ const supabase = (options: SupabaseOptions): JwtIdentityResolver => {
                       aal: nonEmpty(payload.aal),
                       email: nonEmpty(payload.email),
                       isAnonymous: typeof payload.is_anonymous === "boolean" ? payload.is_anonymous : undefined,
-                      role: nonEmpty(payload.role),
                       sessionId: nonEmpty(payload.session_id),
                   }),
         issuer: `${origin}/auth/v1`,

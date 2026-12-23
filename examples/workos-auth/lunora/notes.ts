@@ -8,7 +8,7 @@ import { mutation, query, v } from "./_generated/server";
 /**
  * Who sees what. The identity comes from `@lunora/jwt-auth`'s resolver in
  * `src/server/index.ts`: `auth.userId` is the IdP user id, and the active
- * organization arrives as the `orgId` claim with that membership's `role` and
+ * organization arrives as the `orgId` claim with that membership's `orgRole` and
  * `permissions`. Both are scoped to the organization, so they are checked
  * together with the `orgId` they came with, never turned into app-wide roles.
  */

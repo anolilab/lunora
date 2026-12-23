@@ -1,4 +1,5 @@
 import { isAPIError } from "better-auth/api";
+import { parseUserInput } from "better-auth/db";
 
 import { CLAIM_NAME, MAX_CLAIM_NAMES, RESERVED_CLAIMS, SENSITIVE_FIELDS } from "../../../shared/identity-claims";
 import type { LunoraAuth } from "./create-auth";
@@ -34,9 +35,10 @@ type SessionIdentity = {
     orgId?: string;
 
     /**
-     * better-auth's `admin()` column, comma-joined for several roles — what
-     * `rls(policies, { roles })` and `auth.can(...)` read. Only an administrator can
-     * write it.
+     * The user's `role` column, comma-joined for several roles — what
+     * `rls(policies, { roles })` and `auth.can(...)` read. Present only when the
+     * column is `input: false` (as `admin()` declares it), so only the server can
+     * write it; a column the sign-up or update-user body can set is never forwarded.
      */
     role?: string;
 
@@ -160,9 +162,17 @@ const isBanned = (user: SessionLike["user"], now: number): boolean => {
  * from the session as-is. Unverified: {@link resolveSessionIdentity} is what the
  * wirings call.
  * @param session The `auth.api.getSession` result, or `null` when signed out.
+ * @param claims The app-declared user columns to forward.
+ * @param options How to treat the `role` column.
+ * @param options.forwardRole Whether the user's `role` column is server-owned, so it may
+ * become the role claim RLS reads. Off by default, so a caller that cannot tell drops it.
  * @returns The identity, or `null` for an anonymous request.
  */
-const identityFromSession = (session: SessionLike | null | undefined, claims: ReadonlyArray<string> = []): SessionIdentity | null => {
+const identityFromSession = (
+    session: SessionLike | null | undefined,
+    claims: ReadonlyArray<string> = [],
+    options: { forwardRole?: boolean } = {},
+): SessionIdentity | null => {
     const userId = nonEmpty(session?.user.id);
 
     if (session === null || session === undefined || userId === undefined || isBanned(session.user, Date.now())) {
@@ -174,7 +184,7 @@ const identityFromSession = (session: SessionLike | null | undefined, claims: Re
     const email = nonEmpty(session.user.email);
     const name = nonEmpty(session.user.name);
     const orgId = nonEmpty(activeOrganizationId);
-    const role = nonEmpty(session.user.role);
+    const role = options.forwardRole === true ? nonEmpty(session.user.role) : undefined;
     const teamId = nonEmpty(activeTeamId);
 
     return {
@@ -189,6 +199,41 @@ const identityFromSession = (session: SessionLike | null | undefined, claims: Re
         ...(teamId === undefined ? {} : { teamId }),
         userId,
     };
+};
+
+type AuthOptions = Parameters<typeof parseUserInput>[0];
+
+// Keyed by the instance's options object, which lives as long as the instance, so the
+// parser check (a thrown APIError for every `admin()` app) runs once per instance, not
+// once per request.
+const roleServerOwned = new WeakMap<AuthOptions, boolean>();
+
+/**
+ * Whether better-auth refuses a `role` in a sign-up or update-user body, so only the
+ * server can have written the column. Asked of better-auth's own body parser rather
+ * than read off one field definition: the parser lets the plugins' user fields (the
+ * `admin()` role is `input: false`) win over `user.additionalFields`, while the stored
+ * table schema merges the other way, so neither definition alone says which one a
+ * request is checked against. Anything but the refusal (the value accepted, a
+ * validator error) counts as writable.
+ */
+const isRoleServerOwned = (options: AuthOptions): boolean => {
+    let owned = roleServerOwned.get(options);
+
+    if (owned === undefined) {
+        try {
+            parseUserInput(options, { role: "admin" }, "update");
+            owned = false;
+        } catch (error) {
+            // A literal, not `BASE_ERROR_CODES.FIELD_NOT_ALLOWED.code`: a peer version without that
+            // entry would make this line throw for every request instead of failing closed.
+            owned = isAPIError(error) && error.body?.code === "FIELD_NOT_ALLOWED";
+        }
+
+        roleServerOwned.set(options, owned);
+    }
+
+    return owned;
 };
 
 /**
@@ -234,7 +279,9 @@ const readSession = async (auth: LunoraAuth, headers: Headers): Promise<Awaited<
  * @returns The identity, or `null` for an anonymous request.
  */
 const resolveSessionIdentity = async (auth: LunoraAuth, headers: Headers, claims: ReadonlyArray<string> = []): Promise<SessionIdentity | null> => {
-    const identity = identityFromSession(await readSession(auth, headers), claims);
+    const session = await readSession(auth, headers);
+    const { adapter, options } = await auth.$context;
+    const identity = identityFromSession(session, claims, { forwardRole: isRoleServerOwned(options) });
 
     if (identity === null || (identity.orgId === undefined && identity.teamId === undefined)) {
         return identity;
@@ -246,7 +293,6 @@ const resolveSessionIdentity = async (auth: LunoraAuth, headers: Headers, claims
         return verified;
     }
 
-    const { adapter } = await auth.$context;
     const { userId } = identity;
     const [member, team, teamMember] = await Promise.all([
         adapter.findOne({

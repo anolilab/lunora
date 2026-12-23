@@ -93,13 +93,15 @@ describe(clerk, () => {
     });
 
     it("never turns an org role into an app-wide RLS role", async () => {
-        expect.assertions(2);
+        expect.assertions(4);
 
         const v2 = await resolveClerk(bearer(await sign({ o: { id: "org_mine", rol: "admin" }, sub: "user_1", v: 2 }, issuer)));
         const v1 = await resolveClerk(bearer(await sign({ org_id: "org_mine", org_role: "org:admin", sub: "user_1" }, issuer)));
 
         expect(v2).not.toHaveProperty("roles");
         expect(v1).not.toHaveProperty("roles");
+        expect(v2).not.toHaveProperty("role");
+        expect(v1).not.toHaveProperty("role");
     });
 
     it("aligns fpm with the org-scoped features only, after a user feature, and trims entries", async () => {
@@ -200,14 +202,29 @@ describe(workos, () => {
         await expect(resolve(bearer(await sign(claims, "https://api.workos.com/user_management/client_1")))).resolves.toStrictEqual({
             exp: expect.any(Number),
             orgId: "org_1",
+            orgRole: "admin",
             orgRoles: ["admin"],
             permissions: ["posts:write"],
-            role: "admin",
             sessionId: "session_1",
             userId: "user_01",
         });
         await expect(resolve(bearer(await sign(claims, "https://api.workos.com")))).resolves.toMatchObject({ userId: "user_01" });
         await expect(resolve(bearer(await sign(claims, "https://api.workos.com/")))).resolves.toMatchObject({ userId: "user_01" });
+    });
+
+    it("never turns the organization role into an app-wide RLS role", async () => {
+        expect.assertions(3);
+
+        // Whoever creates a WorkOS organization holds its default `admin` role, so it must
+        // not land on `role` or `roles`, the claims RLS role checks read.
+        const resolve = workos({ clientId: "client_1", keySet: publicKey });
+        const identity = await resolve(
+            bearer(await sign({ ...userClaims, org_id: "org_mine", role: "admin", roles: ["admin"] }, "https://api.workos.com/user_management/client_1")),
+        );
+
+        expect(identity).toMatchObject({ orgId: "org_mine", orgRole: "admin", orgRoles: ["admin"], userId: "user_01" });
+        expect(identity).not.toHaveProperty("role");
+        expect(identity).not.toHaveProperty("roles");
     });
 
     it("refuses another client's user_management issuer", async () => {
@@ -336,10 +353,24 @@ describe(supabase, () => {
             resolve(bearer(await sign({ email: "a@b.test", role: "authenticated", sub: "uuid-1" }, issuer, { alg: "ES256", aud: "authenticated" }))),
         ).resolves.toMatchObject({
             email: "a@b.test",
-            role: "authenticated",
             userId: "uuid-1",
         });
         await expect(resolve(bearer(await sign({ sub: "uuid-1" }, issuer, { alg: "ES256", aud: "anon" })))).resolves.toBeNull();
+    });
+
+    it("does not forward the Postgres role as an app-wide RLS role", async () => {
+        expect.assertions(3);
+
+        const resolve = supabase({ allowAnonymousUsers: true, keySet: ec.publicKey, projectUrl: "https://ref.supabase.co" });
+        const token = await sign({ is_anonymous: true, role: "authenticated", sub: "uuid-guest" }, "https://ref.supabase.co/auth/v1", {
+            alg: "ES256",
+            aud: "authenticated",
+        });
+        const identity = await resolve(bearer(token));
+
+        expect(identity).toMatchObject({ isAnonymous: true, userId: "uuid-guest" });
+        expect(identity).not.toHaveProperty("role");
+        expect(identity).not.toHaveProperty("roles");
     });
 
     it("resolves an anonymous sign-in to anonymous unless allowAnonymousUsers is set", async () => {

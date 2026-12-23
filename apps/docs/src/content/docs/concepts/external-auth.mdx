@@ -82,12 +82,12 @@ What every resolver from this package does:
 
 ### Presets
 
-| Preset                                                   | Issuer and keys                                                                                                                                | Identity claims                                                                                         |
-| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `clerk({ publishableKey \| issuer, authorizedParties })` | Frontend API URL; `<frontend-api>/.well-known/jwks.json`; RS256; `azp` checked against the required `authorizedParties`; 5 s clock skew        | `orgId`, `orgSlug`, `orgRole` (`org:admin`), `orgPermissions` (`org:<feature>:<perm>`), `sessionId`     |
-| `workos({ clientId, authDomain? })`                      | `https://api.workos.com`, `…/`, or `…/user_management/<clientId>` (or your auth domain); `<host>/sso/jwks/<clientId>`; user access tokens only | `orgId`, `role`, `orgRoles`, `permissions`, `entitlements`, `featureFlags`, `sessionId`, `impersonator` |
-| `auth0({ domain, audience })`                            | `https://<domain>/`; `<domain>/.well-known/jwks.json`; `aud` = your API identifier                                                             | `orgId`, `permissions`, `scopes`                                                                        |
-| `supabase({ projectUrl })`                               | `<project>/auth/v1`; `<project>/auth/v1/.well-known/jwks.json`; `aud: authenticated`                                                           | `email`, `role`, `aal`, `isAnonymous`, `sessionId`                                                      |
+| Preset                                                   | Issuer and keys                                                                                                                                | Identity claims                                                                                            |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `clerk({ publishableKey \| issuer, authorizedParties })` | Frontend API URL; `<frontend-api>/.well-known/jwks.json`; RS256; `azp` checked against the required `authorizedParties`; 5 s clock skew        | `orgId`, `orgSlug`, `orgRole` (`org:admin`), `orgPermissions` (`org:<feature>:<perm>`), `sessionId`        |
+| `workos({ clientId, authDomain? })`                      | `https://api.workos.com`, `…/`, or `…/user_management/<clientId>` (or your auth domain); `<host>/sso/jwks/<clientId>`; user access tokens only | `orgId`, `orgRole`, `orgRoles`, `permissions`, `entitlements`, `featureFlags`, `sessionId`, `impersonator` |
+| `auth0({ domain, audience })`                            | `https://<domain>/`; `<domain>/.well-known/jwks.json`; `aud` = your API identifier                                                             | `orgId`, `permissions`, `scopes`                                                                           |
+| `supabase({ projectUrl })`                               | `<project>/auth/v1`; `<project>/auth/v1/.well-known/jwks.json`; `aud: authenticated`                                                           | `email`, `aal`, `isAnonymous`, `sessionId`                                                                 |
 
 Each preset accepts `claims` (extra mapping layered over the preset's; return
 `null` to refuse a token), `clockTolerance`, `keySet`, `onError` and `token`.
@@ -277,7 +277,7 @@ const orgNotes = definePolicies([
     definePolicy({
         table: "notes",
         on: "read",
-        // Clerk: orgRole is "org:admin"; WorkOS: check `role` or `permissions` the same way.
+        // Clerk: orgRole is "org:admin"; WorkOS: check `orgRole` or `permissions` the same way.
         when: ({ auth }) => {
             const orgId = auth.identity?.orgId;
 

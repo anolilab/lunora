@@ -45,9 +45,9 @@ live-query sockets: the browser offers the bearer as a `Sec-WebSocket-Protocol`
 entry. Without it, a WorkOS or Auth0 socket, or a cross-origin Clerk one, is
 anonymous.
 
-Org claims arrive as `orgId` with the org role (`orgRole` for Clerk, `role` /
-`orgRoles` for WorkOS); no preset sets the app-wide `roles` RLS reads, since
-any Clerk user can create an organization and be its admin. Check the org role
+Org claims arrive as `orgId` with the org role (`orgRole` for Clerk,
+`orgRole` / `orgRoles` for WorkOS); no preset sets the app-wide `roles` or
+`role` RLS reads, since any user can create an organization and be its admin. Check the org role
 together with `orgId` in a policy. `CLERK_AUTHORIZED_PARTIES` is required.
 Full guide:
 `/docs/concepts/external-auth`, with runnable apps in `examples/clerk-auth` and
