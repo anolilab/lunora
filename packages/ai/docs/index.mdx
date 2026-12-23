@@ -485,12 +485,12 @@ its 10 KiB metadata budget and its 1536-dimension cap. A store declares its own
 capabilities and `defineRag` reads them, so a backend without those constraints
 is not held to them:
 
-```ts
+```ts title="lunora/rag.ts"
 import { defineRag } from "@lunora/ai/rag";
 import type { RagEmbedder, RagVectorMatch, RagVectorRecord, RagVectorStore } from "@lunora/ai/rag";
 import type { SqlClient } from "@lunora/hyperdrive";
 
-// create table chunks (id text primary key, namespace text, embedding vector(1536), metadata jsonb);
+// create table chunks (id text primary key, namespace text, embedding vector(3072), metadata jsonb);
 
 // pgvector reads a vector's text form, `[0.1,0.2,…]`, which is what JSON.stringify writes.
 const embedAsVector = async (embed: RagEmbedder | undefined, text: string | undefined): Promise<string> => {
@@ -516,10 +516,6 @@ const equalityFilter = (filter: Record<string, unknown> = {}): string => {
     return JSON.stringify(filter);
 };
 
-// Ids and JSON go in as JSON text cast `::text::jsonb`: postgres.js under `fetch_types: false`
-// sends a JS array as a malformed literal, and JSON-encodes a string bound to `::jsonb` again.
-const ID_LIST = "select jsonb_array_elements_text($1::text::jsonb)";
-
 const pgStore = (sql: SqlClient): RagVectorStore => ({
     capabilities: {
         maxDimensions: false, // pgvector has no 1536 ceiling
@@ -529,13 +525,11 @@ const pgStore = (sql: SqlClient): RagVectorStore => ({
         maxTopKWithMetadata: 1000,
     },
     // The SQL string runs verbatim: every value goes in the params array, never into the string.
-    deleteByIds: (ids, namespace) =>
-        sql.query(`delete from chunks where id in (${ID_LIST}) and namespace is not distinct from $2`, [JSON.stringify(ids), namespace ?? null]),
+    deleteByIds: (ids, namespace) => sql.query("delete from chunks where id = any($1) and namespace is not distinct from $2", [ids, namespace ?? null]),
     getByIds: (ids, namespace) =>
-        sql.query<RagVectorRecord>(`select id, metadata from chunks where id in (${ID_LIST}) and namespace is not distinct from $2`, [
-            JSON.stringify(ids),
-            namespace ?? null,
-        ]),
+        sql.query<RagVectorRecord>("select id, metadata from chunks where id = any($1) and namespace is not distinct from $2", [ids, namespace ?? null]),
+    // `query` and `upsert` bind JSON as text cast `::text::jsonb`: postgres.js JSON-encodes a
+    // string bound to a `jsonb` parameter a second time.
     query: async (input) => {
         const vector = await embedAsVector(input.embed, input.input);
         const matches = await sql.query<RagVectorMatch>(
