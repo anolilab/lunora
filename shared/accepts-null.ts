@@ -27,7 +27,7 @@ const NULL_ACCEPTING_KINDS = new Set(["any", "null"]);
 interface NullShapeReader<T> {
     kindOf: (node: T) => string | undefined;
     membersOf: (node: T) => ReadonlyArray<T> | undefined;
-    /** `.nullable()` was applied, to the node or to what its `v.optional` wraps. It leaves the kind as it was, so the kind alone misses it. */
+    /** `.nullable()` was applied, to the node or to anything its `v.optional` wraps. It leaves the kind as it was, so the kind alone misses it. */
     nullableOf: (node: T) => boolean;
 }
 
@@ -56,11 +56,18 @@ const unwrapOptional = (node: KindedValidator): KindedValidator => {
     return node.kind === "optional" && inner ? unwrapOptional(inner) : node;
 };
 
+/** Whether `.nullable()` was applied to `node` or to any layer its `optional` wraps. */
+const isNullable = (node: KindedValidator): boolean => {
+    const meta = node._meta as ValidatorMeta | undefined;
+
+    return meta?.column?.notNull === false || (node.kind === "optional" && meta?.inner !== undefined && isNullable(meta.inner));
+};
+
 const validatorAcceptsNull = (validator: KindedValidator): boolean =>
     acceptsNullBy(validator, {
         kindOf: effectiveKind,
         membersOf: (node) => (unwrapOptional(node)._meta as ValidatorMeta | undefined)?.members,
-        nullableOf: (node) => [node, unwrapOptional(node)].some((each) => (each._meta as ValidatorMeta | undefined)?.column?.notNull === false),
+        nullableOf: isNullable,
     });
 
 /** Structural slice of `@lunora/codegen`'s `ValidatorIR` — kept local so `shared/` stays dependency-free. */
@@ -86,11 +93,14 @@ const irKind = (ir: NullableIr): string => {
 /** For codegen's `ValidatorIR`, as `lunora migrate generate` reads the schema. */
 const irUnwrapOptional = (ir: NullableIr): NullableIr => (ir.kind === "optional" && ir.inner ? irUnwrapOptional(ir.inner) : ir);
 
+/** {@link isNullable} for the IR. */
+const irIsNullable = (ir: NullableIr): boolean => ir.column?.notNull === false || (ir.kind === "optional" && ir.inner !== undefined && irIsNullable(ir.inner));
+
 const irAcceptsNull = (ir: NullableIr): boolean =>
     acceptsNullBy(ir, {
         kindOf: irKind,
         membersOf: (node) => irUnwrapOptional(node).members,
-        nullableOf: (node) => [node, irUnwrapOptional(node)].some((each) => each.column?.notNull === false),
+        nullableOf: irIsNullable,
     });
 
 export type { NullableIr };

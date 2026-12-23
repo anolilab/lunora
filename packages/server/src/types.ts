@@ -1549,8 +1549,8 @@ interface DatabaseWriter extends DatabaseReader {
      *
      * A write that loses the row to a concurrent one reads and decides again, up
      * to `args.maxAttempts` rounds (a whole number of at least 1, default 16),
-     * then throws `ConflictError` with `attempts` on it. Each round costs at
-     * least one read and one write, so lower it where queries are budgeted.
+     * then throws `ConflictError` with `attempts` on it. A round costs one read,
+     * and one write when the row matches, so lower it where queries are budgeted.
      *
      * Platform mapping (`conditionalWrites` in `PlatformCapabilities`):
      * - shard-local tables: Cloudflare `storage.sql`, Node `better-sqlite3` and

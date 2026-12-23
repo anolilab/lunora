@@ -142,8 +142,8 @@ a row that no longer matches reports `applied: false`. It runs up to `maxAttempt
 rounds (default 16) and then throws the conflict. A `.before` update trigger runs once
 per round, so keep it free of side effects.
 
-The result says how many rounds ran (`attempts`), and so does the conflict. Each
-round costs at least one read and one write, so on a `.global()` table a job with a
+The result says how many rounds ran (`attempts`), and so does the conflict. A round
+costs at least one read, and one write when the row matches, so on a `.global()` table a job with a
 query budget (D1 allows 50 queries per invocation on the Workers Free plan) lowers
 `maxAttempts` and stops early once the count adds up:
 

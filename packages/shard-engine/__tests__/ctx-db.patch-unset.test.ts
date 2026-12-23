@@ -26,6 +26,7 @@ const schema = {
                 maybe: v.optional(v.union(v.string(), v.null())),
                 name: v.string(),
                 note: v.optional(v.string()),
+                nested: v.optional(v.optional(v.string()).nullable()),
                 nullable: v.optional(v.string()).nullable(),
                 parentId: v.optional(v.id("items")),
             },
@@ -81,11 +82,11 @@ describe("ctx-db patch — null on an optional column (shard-local)", () => {
         expect.assertions(1);
 
         const { stored, writer } = setup();
-        const id = await writer.insert("items", { any: 1, external: "e", maybe: "m", name: "a", nullable: "n" });
+        const id = await writer.insert("items", { any: 1, external: "e", maybe: "m", name: "a", nested: "n", nullable: "n" });
 
-        await writer.patch("items", id, { any: null, external: null, maybe: null, nullable: null });
+        await writer.patch("items", id, { any: null, external: null, maybe: null, nested: null, nullable: null });
 
-        expect(stored(id)).toMatchObject({ any: null, external: null, maybe: null, nullable: null });
+        expect(stored(id)).toMatchObject({ any: null, external: null, maybe: null, nested: null, nullable: null });
     });
 
     it("publishes the columns a null removes, for the RLS update gate", () => {
