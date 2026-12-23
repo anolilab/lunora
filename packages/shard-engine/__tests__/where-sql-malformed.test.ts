@@ -1,4 +1,3 @@
-/* eslint-disable no-restricted-syntax -- `sql\`…\`` is a drizzle tagged-template SQL builder, not a string conversion. */
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
@@ -6,6 +5,7 @@ import type { WhereSqlStrategy } from "../src/where-sql";
 import { compileWhereSql } from "../src/where-sql";
 
 const strategy: WhereSqlStrategy = {
+    // eslint-disable-next-line no-restricted-syntax -- `sql` is a drizzle tagged-template SQL builder, not a string conversion
     fieldRef: (field) => sql`${sql.identifier(field)}`,
     rangeTypeGuard: () => sql`1 = 1`,
     serialize: (value) => value,
