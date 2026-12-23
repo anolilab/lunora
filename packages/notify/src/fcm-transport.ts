@@ -382,8 +382,11 @@ const attemptCount = (value: number | undefined, fallback: number): number =>
 
 const toError = (error: unknown): Error => (error instanceof Error ? error : new Error(String(error)));
 
-/** FCM's answers that re-sending cannot change: a malformed, unauthorised or unknown request, or a Retry-After we will not hold open. */
-const FCM_FINAL_STATUS = /^(?:\[[^\]]*\]\s*)*FCM (?:200|400|401|403|404|413) /u;
+/**
+ * FCM's answers that re-sending cannot change: a malformed, unauthorised or unknown request, a redirect
+ * (refused, see `sendOnce`), or a Retry-After we will not hold open.
+ */
+const FCM_FINAL_STATUS = /^(?:\[[^\]]*\]\s*)*FCM (?:200|3\d\d|400|401|403|404|413) /u;
 
 /** A throttled device whose Retry-After is longer than we will hold open: FCM's answer for that request, not a status. */
 const FCM_LONG_RETRY_AFTER = /\bRetry-After exceeds the \d+s wait limit\b/u;
@@ -461,6 +464,8 @@ const sendOnce = async (url: string, body: string, token: string, timeoutMs: num
             body,
             headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
             method: "POST",
+            // A followed 307/308 would re-send the message and its bearer token to a URL nobody configured.
+            redirect: "manual",
             signal: AbortSignal.timeout(timeoutMs),
         });
 

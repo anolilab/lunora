@@ -4,7 +4,6 @@ import { createNotification } from "@visulima/notification";
 import { retryMiddleware } from "@visulima/notification/middleware";
 import type { FcmConfig } from "@visulima/notification/providers/fcm";
 import type { WebPushConfig } from "@visulima/notification/providers/web-push";
-import { createWebPushProvider } from "@visulima/notification/providers/web-push";
 
 import { evictOldestEntry } from "../../../shared/evict-oldest";
 import type { ChatConfig } from "./chat";
@@ -15,6 +14,7 @@ import type { FcmTransport } from "./fcm-transport";
 import { createFcmTransport, isFcmFinalFailure } from "./fcm-transport";
 import { assertPushPayloadFits } from "./payload-size";
 import { isGoneError } from "./subscriptions/normalize";
+import { createWebPushTransport, isWebPushRedirectFailure } from "./web-push-transport";
 import type { WebhookConfig } from "./webhook";
 import { WEBHOOK_PROVIDER_ID, webhookBreakerKey, webhookProvider } from "./webhook";
 
@@ -288,9 +288,10 @@ const isPermanentFailure = (error: unknown): boolean => {
 
     const text = failureText(error);
 
-    // FCM's own final answers: a malformed or unauthorised request, or a 429 whose Retry-After we will not hold open.
-    // The transport reports them as text, so the match is on the message, which the engine keeps.
-    return isGoneError(text) || (text !== undefined && isFcmFinalFailure(text));
+    // FCM's own final answers (a malformed or unauthorised request, or a 429 whose Retry-After we will not hold open),
+    // and a web-push endpoint that redirects. The transports report them as text, so the match is on the message,
+    // which the engine keeps.
+    return isGoneError(text) || (text !== undefined && (isFcmFinalFailure(text) || isWebPushRedirectFailure(text)));
 };
 
 /** FCM refusals of one request: the token is bad or gone, or the payload is too large. Not a service outage. */
@@ -308,7 +309,8 @@ const isRequestRefusal = (error: unknown): boolean => {
 
     const text = failureText(error);
 
-    return isGoneError(text) || (text !== undefined && FCM_REQUEST_REFUSAL.test(text));
+    // A redirecting web-push endpoint is one registrant's endpoint, not the push service failing.
+    return isGoneError(text) || (text !== undefined && (FCM_REQUEST_REFUSAL.test(text) || isWebPushRedirectFailure(text)));
 };
 
 /** Consecutive non-permanent failures on one transport before its circuit opens. */
@@ -849,7 +851,7 @@ export const attachResilience = (engine: Notification, options: ResilienceOption
  * from the edge facade by construction.
  */
 export const buildEngine = (resolved: ResolvedProviders, fcmTransport?: FcmTransport): Notification => {
-    const webPush = resolved.webPush === undefined ? undefined : createWebPushProvider(resolved.webPush);
+    const webPush = resolved.webPush === undefined ? undefined : createWebPushTransport(resolved.webPush);
     const fcm = fcmTransport?.provider ?? (resolved.fcm === undefined ? undefined : createFcmTransport(resolved.fcm).provider);
 
     const providers: NotificationProviders = {};

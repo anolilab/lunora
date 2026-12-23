@@ -147,6 +147,32 @@ describe("fcmServiceAccountTokenSource", () => {
     });
 });
 
+describe("fcmServiceAccountTokenSource redirects", () => {
+    it("does not follow a redirect from the token endpoint, so the signed assertion goes nowhere else", async () => {
+        expect.hasAssertions();
+
+        const { privateKeyPem } = await generateKeys();
+        const fetchMock = vi.fn<typeof fetch>(() =>
+            Promise.resolve(new Response(undefined, { headers: { location: "https://elsewhere.example/" }, status: 307 })),
+        );
+        const getAccessToken = fcmServiceAccountTokenSource(serviceAccountJson("redirect@proj.iam", privateKeyPem), { fetch: fetchMock, now: () => 0 });
+
+        await expect(getAccessToken()).rejects.toThrow("HTTP 307");
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(fetchMock.mock.calls[0]?.[1]?.redirect).toBe("manual");
+    });
+
+    it("control: a 200 from the token endpoint is read as the token", async () => {
+        expect.hasAssertions();
+
+        const { privateKeyPem } = await generateKeys();
+        const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(tokenResponse("tok-direct", 3600)));
+        const getAccessToken = fcmServiceAccountTokenSource(serviceAccountJson("direct@proj.iam", privateKeyPem), { fetch: fetchMock, now: () => 0 });
+
+        await expect(getAccessToken()).resolves.toBe("tok-direct");
+    });
+});
+
 describe("parseServiceAccount", () => {
     it("reads client_email, private_key and project_id from a key file", () => {
         expect.hasAssertions();

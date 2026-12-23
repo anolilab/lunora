@@ -320,6 +320,11 @@ client-supplied data, so the facade enforces two boundaries:
     });
     ```
 
+    A push endpoint's redirect is never followed, with or without the list: a followed
+    307/308 would re-send the POST and its VAPID token to a URL neither check saw. A
+    3xx fails the send as `HTTP 3xx: the push endpoint answered with a redirect`, is not
+    retried, and neither the redirect target nor its body is stored in `lastError`.
+
 - **No secrets on the app facade.** `ctx.push.list()`
   returns the registered devices with the delivery **secrets stripped** — the Web
   Push `keys` (`auth`/`p256dh`) and the FCM `token`, which together with the

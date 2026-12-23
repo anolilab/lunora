@@ -1,9 +1,9 @@
 import { createFcmProvider } from "@visulima/notification/providers/fcm";
-import { createWebPushProvider } from "@visulima/notification/providers/web-push";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { buildEngine } from "../src/providers";
 import type { PushContent } from "../src/types";
+import { createWebPushTransport } from "../src/web-push-transport";
 
 /**
  * What the SHIPPED push providers do with a multi-target send where some targets
@@ -14,15 +14,16 @@ import type { PushContent } from "../src/types";
  * (`GROUP_RETRIES`) rests entirely on it. If a partially-accepted send were
  * reported as a FAILURE, re-attempting that group would re-POST every target the
  * provider had already delivered to, which is the exact harm the partial verdict
- * was invented to prevent. These tests drive the real `@visulima/notification`
- * providers over a stubbed `fetch`, so the property is asserted rather than
+ * was invented to prevent. These tests drive the real providers (the
+ * `@visulima/notification` FCM provider and this package's web-push transport)
+ * over a stubbed `fetch`, so the property is asserted rather than
  * assumed and a dependency bump that changes it fails here instead of in
  * production.
  */
 
 const base64Url = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64").replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 
-/** A P-256 keypair in the encodings `createWebPushProvider` wants: raw public point, JWK `d` scalar. */
+/** A P-256 keypair in the encodings `createWebPushTransport` wants: raw public point, JWK `d` scalar. */
 const vapidKeys = async (): Promise<{ vapidPrivateKey: string; vapidPublicKey: string }> => {
     const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
     const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
@@ -62,7 +63,7 @@ const stubFetch = (accept: (url: string, body: string) => boolean): StubbedReque
 const fcmProvider = () => createFcmProvider({ accessToken: "token", projectId: "project", retries: 0, timeout: 2000 }); // gitleaks:allow -- the literal string "token"; the provider never authenticates here, `fetch` is stubbed
 
 const webPushProvider = (keys: { vapidPrivateKey: string; vapidPublicKey: string }) =>
-    createWebPushProvider({ ...keys, timeout: 2000, vapidSubject: "mailto:a@b.c" });
+    createWebPushTransport({ ...keys, timeout: 2000, vapidSubject: "mailto:a@b.c" });
 
 describe("shipped push providers", () => {
     afterEach(() => {

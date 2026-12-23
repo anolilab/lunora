@@ -1,6 +1,7 @@
 /**
  * Entry-point Worker for the `workerd` vitest project. The suites drive
- * `d1SubscriptionStore` directly over `env.DB`; the Worker only has to boot.
+ * `d1SubscriptionStore` over `env.DB` and the web-push transport directly; the
+ * Worker only has to boot.
  */
 interface Env {
     DB: D1Database;

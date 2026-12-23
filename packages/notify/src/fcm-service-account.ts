@@ -134,6 +134,8 @@ const exchange = async (account: FcmServiceAccount, fetchImpl: typeof fetch, now
         body: new URLSearchParams({ assertion, grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer" }),
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         method: "POST",
+        // A followed 307/308 would re-send the signed assertion, which buys an access token, to a URL other than Google's.
+        redirect: "manual",
         signal: AbortSignal.timeout(TOKEN_EXCHANGE_TIMEOUT_MS),
     });
 

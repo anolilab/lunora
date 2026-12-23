@@ -10,7 +10,8 @@ import { EXECUTION_OPTIONS, getVitestConfig } from "../../tools/get-vitest-confi
 //
 // The `workerd` project runs the D1 subscription store against a real D1 binding,
 // because the fake cannot say whether D1 accepts the store's SQL (the schema DDL
-// travels as one `batch`). Opt-in behind `LUNORA_WORKERD_TESTS=1`, because
+// travels as one `batch`), and the web-push transport on workerd's Web Crypto and
+// `Request`. Opt-in behind `LUNORA_WORKERD_TESTS=1`, because
 // `@cloudflare/vitest-plugin` cannot run under the coverage instrumentation.
 const runWorkerd = process.env.LUNORA_WORKERD_TESTS === "1";
 

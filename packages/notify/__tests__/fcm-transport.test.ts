@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { buildFcmMessage, createFcmTransport } from "../src/fcm-transport";
+import { buildFcmMessage, createFcmTransport, isFcmFinalFailure } from "../src/fcm-transport";
 import { isGoneError } from "../src/subscriptions/normalize";
 
 const config = { accessToken: "access-token", projectId: "demo-project" };
@@ -125,6 +125,33 @@ describe("createFcmTransport", () => {
         expect(message).toBe("FCM 404 NOT_FOUND: Requested entity was not found.");
         expect(isGoneError(message, "fcm")).toBe(false);
         expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a redirect: one POST, sent with redirect "manual", and a failure no retry is spent on', async () => {
+        expect.hasAssertions();
+
+        const { fetchMock } = scriptedFetch({ body: {}, headers: { location: "https://elsewhere.example/" }, status: 307 });
+        const result = await createFcmTransport(config, { fetch: fetchMock, retryBaseDelay: 0 }).provider.send({ body: "hi", to: "token" });
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(fetchMock.mock.calls[0]?.[1]?.redirect).toBe("manual");
+        expect(result.success).toBe(false);
+
+        const message = result.success ? "" : (result.error as Error).message;
+
+        expect(message).toMatch(/^FCM 307 /u);
+        // The engine's retry middleware reads this predicate; a redirect answers the same way every time.
+        expect(isFcmFinalFailure(message)).toBe(true);
+    });
+
+    it("control: a 200 delivers, and a 5xx stays retryable", async () => {
+        expect.hasAssertions();
+
+        const { fetchMock } = scriptedFetch({ body: { name: "projects/demo-project/messages/9" }, status: 200 });
+        const result = await createFcmTransport(config, { fetch: fetchMock }).provider.send({ body: "hi", to: "token" });
+
+        expect(result.success).toBe(true);
+        expect(isFcmFinalFailure("FCM 503 UNAVAILABLE: try later")).toBe(false);
     });
 
     it("retries a 429 on a direct topic send and succeeds on the next attempt", async () => {
