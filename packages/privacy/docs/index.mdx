@@ -166,8 +166,9 @@ object.
 
 `erasure` takes `graceDays` (default: the preset's, else `14`; a whole number from 0 to 14),
 `freshAgeMs` (default one day) and `drainBudgetDays` (default and minimum `3`). A subject whose
-`sessionAgeMs` exceeds `freshAgeMs` is refused `requestErasure` with
-`PRIVACY_SESSION_NOT_FRESH`, so the app must send the subject through a fresh sign-in first.
+`sessionAgeMs` exceeds `freshAgeMs`, or is not a finite, non-negative number, is refused
+`requestErasure` with `PRIVACY_SESSION_NOT_FRESH`, so the app must send the subject through a
+fresh sign-in first.
 
 ### `PrivacyPorts`
 

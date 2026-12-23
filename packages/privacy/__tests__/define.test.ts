@@ -72,6 +72,12 @@ describe("definePrivacy erasure", () => {
         await expect(codeOf(as({ sessionAgeMs: DAY_MS + 1, subjectId: "u1" }).requestErasure())).resolves.toBe("PRIVACY_SESSION_NOT_FRESH");
     });
 
+    it("refuses an erasure when the app could not compute the sign-in age", async () => {
+        const { as } = build();
+
+        await expect(codeOf(as({ sessionAgeMs: Number.NaN, subjectId: "u1" }).requestErasure())).resolves.toBe("PRIVACY_SESSION_NOT_FRESH");
+    });
+
     it("erases the rows and completes once the grace has run", async () => {
         const { privacy, rows, runErasureWorkflow, store } = build({ goals: 150, tasks: 40 });
         const opened = await privacy.requestErasure();

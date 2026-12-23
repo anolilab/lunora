@@ -70,12 +70,17 @@ const requireRequest = async (store: RequestStore, id: string): Promise<RequestR
     return record;
 };
 
+// An age the app could not compute (NaN from a bad date, a missing claim) or one from the future is
+// not proof of a recent sign-in, so only a finite age inside the window counts.
+const isFresh = (sessionAgeMs: number | undefined, freshAgeMs: number): boolean =>
+    sessionAgeMs !== undefined && Number.isFinite(sessionAgeMs) && sessionAgeMs >= 0 && sessionAgeMs <= freshAgeMs;
+
 /** Open a request, or refuse when the subject already has one open. */
 const openRequest = async (
     store: RequestStore,
     input: { deadlines?: DeadlinePolicy; erasure?: ErasureSettings; id: string; now: Date; sessionAgeMs?: number; subjectId: string; type: RequestType },
 ): Promise<RequestRecord> => {
-    if (input.type === "erasure" && input.erasure !== undefined && (input.sessionAgeMs ?? Number.POSITIVE_INFINITY) > input.erasure.freshAgeMs) {
+    if (input.type === "erasure" && input.erasure !== undefined && !isFresh(input.sessionAgeMs, input.erasure.freshAgeMs)) {
         throw new LunoraError("PRIVACY_SESSION_NOT_FRESH", "Sign in again to request erasure.");
     }
 
