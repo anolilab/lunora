@@ -4876,7 +4876,11 @@ interface TableReaderFacade<DM, REL extends Record<keyof DM, object>, RANK exten
     rank: (indexName: RANK[T], options: TableRankOptions<DM[T]>) => Promise<null | RankResult>;
     rankPage: (indexName: RANK[T], options?: TableRankPageOptions<DM[T]>) => Promise<RankPage<DM[T]>>;
     withGeoIndex: (indexName: GEO[T], build: (q: GeoFilterBuilder) => GeoFilterBuilder) => GeoReader<DM[T]>;
-    withSearchIndex: (indexName: SEARCH[T], search: (q: SearchFilterBuilder<DM[T]>) => SearchFilterBuilder<DM[T]>) => GlobalSearchReader<DM[T]> & (T extends GLOBAL ? unknown : Pick<SearchReader<DM[T]>, "collectWithScores">);
+    withSearchIndex: (indexName: SEARCH[T], search: (q: SearchFilterBuilder<DM[T]>) => SearchFilterBuilder<DM[T]>) => [
+        GLOBAL
+    ] extends [
+        never
+    ] ? SearchReader<DM[T]> : GlobalSearchReader<DM[T]> & (T extends GLOBAL ? unknown : Pick<SearchReader<DM[T]>, "collectWithScores">);
 }
 ```
 

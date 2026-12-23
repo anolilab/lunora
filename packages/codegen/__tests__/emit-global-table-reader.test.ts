@@ -82,44 +82,72 @@ export const behindRls = query.use(rls([])).query(async ({ ctx }) => {
 });
 `;
 
+const SHARD_ONLY_SCHEMA = `
+import { defineSchema, defineTable, v } from "@lunora/server";
+
+export default defineSchema({
+    messages: defineTable({ body: v.string() }).searchIndex("by_body", { field: "body" }),
+    notes: defineTable({ body: v.string() }).searchIndex("by_body", { field: "body" }),
+});
+`;
+
+const SHARD_ONLY_USAGE = `
+import type { Doc, TableName, TableReaderFacade } from "./_generated/server.js";
+
+export const scored = async <T extends TableName>(facade: TableReaderFacade<T>): Promise<{ document: Doc<T>; score: number }[]> => facade.withSearchIndex("by_body" as never, (q) => q).collectWithScores();
+`;
+
+/** The lines of `usage` that fail to compile against the code generated for `schema`, beside the ones it marks. */
+const compile = (schema: string, usage: string): { failing: Set<string>; marked: Set<string> } => {
+    const workdir = mkdtempSync(join(here, "fixtures", ".workdir-"));
+    const app = join(workdir, "lunora");
+
+    try {
+        mkdirSync(app);
+        writeFileSync(join(app, "schema.ts"), schema);
+        runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] });
+
+        const project = new Project({
+            compilerOptions: {
+                module: ModuleKind.ESNext,
+                moduleResolution: ModuleResolutionKind.Bundler,
+                noEmit: true,
+                skipLibCheck: true,
+                strict: true,
+                target: ScriptTarget.ES2022,
+            },
+        });
+
+        // Added after codegen ran, so its deliberate errors never reach discovery.
+        project.createSourceFile(join(app, "usage.ts"), usage);
+
+        return {
+            failing: new Set(
+                project.getPreEmitDiagnostics().map((diagnostic) => `${diagnostic.getSourceFile()?.getBaseName() ?? ""}:${String(diagnostic.getLineNumber())}`),
+            ),
+            marked: new Set(usage.split("\n").flatMap((line, index) => (line.endsWith("// error") ? [`usage.ts:${String(index + 1)}`] : []))),
+        };
+    } finally {
+        rmSync(workdir, { force: true, recursive: true });
+    }
+};
+
 describe("generated reader for a .global() table", () => {
     it.each([
         ["D1", ".global()"],
         ["Hyperdrive", '.global({ backend: "hyperdrive" })'],
     ])("offers search and nothing its backend throws on (%s)", (_backend, global) => {
+        expect.assertions(2);
+
+        const { failing, marked } = compile(schemaOf(global), USAGE);
+
+        expect(marked.size).toBeGreaterThan(0);
+        expect(failing).toStrictEqual(marked);
+    });
+
+    it("leaves a schema without one as it was, down to a helper generic over its tables", () => {
         expect.assertions(1);
 
-        const workdir = mkdtempSync(join(here, "fixtures", ".workdir-"));
-        const app = join(workdir, "lunora");
-
-        try {
-            mkdirSync(app);
-            writeFileSync(join(app, "schema.ts"), schemaOf(global));
-            runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] });
-
-            const project = new Project({
-                compilerOptions: {
-                    module: ModuleKind.ESNext,
-                    moduleResolution: ModuleResolutionKind.Bundler,
-                    noEmit: true,
-                    skipLibCheck: true,
-                    strict: true,
-                    target: ScriptTarget.ES2022,
-                },
-            });
-            // Added after codegen ran, so its deliberate errors never reach discovery.
-            const usage = project.createSourceFile(join(app, "usage.ts"), USAGE);
-            const failing = new Set(
-                project.getPreEmitDiagnostics().map((diagnostic) => `${diagnostic.getSourceFile()?.getBaseName() ?? ""}:${String(diagnostic.getLineNumber())}`),
-            );
-            const expected = usage
-                .getFullText()
-                .split("\n")
-                .flatMap((line, index) => (line.endsWith("// error") ? [`usage.ts:${String(index + 1)}`] : []));
-
-            expect(failing).toStrictEqual(new Set(expected));
-        } finally {
-            rmSync(workdir, { force: true, recursive: true });
-        }
+        expect(compile(SHARD_ONLY_SCHEMA, SHARD_ONLY_USAGE).failing).toStrictEqual(new Set());
     });
 });

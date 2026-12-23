@@ -625,7 +625,9 @@ export interface TableReaderFacade<
     withSearchIndex: (
         indexName: SEARCH[T],
         search: (q: SearchFilterBuilder<DM[T]>) => SearchFilterBuilder<DM[T]>,
-    ) => GlobalSearchReader<DM[T]> & (T extends GLOBAL ? unknown : Pick<SearchReader<DM[T]>, "collectWithScores">);
+    ) => [GLOBAL] extends [never]
+        ? SearchReader<DM[T]>
+        : GlobalSearchReader<DM[T]> & (T extends GLOBAL ? unknown : Pick<SearchReader<DM[T]>, "collectWithScores">);
 }
 
 /** Read-write typed table accessor exposed on `MutationCtx.db.<table>` / `ActionCtx.db.<table>`. */
