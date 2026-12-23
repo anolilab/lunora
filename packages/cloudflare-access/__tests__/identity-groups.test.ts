@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isAccessIdentity, readIdentityGroups } from "../src/identity-groups";
+import { isAccessIdentity, readIdentityGroups, rolesForGroups } from "../src/identity-groups";
 
 // The single group reader shared by `ctx.access` (context.ts) and the RLS roles
 // the resolver mints (resolver.ts). These lock its contract so the two consumers
@@ -48,5 +48,16 @@ describe("isAccessIdentity", () => {
         expect(isAccessIdentity({ access: {} })).toBe(true);
         expect(isAccessIdentity({ email: "a@b.c", groups: ["admin"] })).toBe(false);
         expect(isAccessIdentity({ access: "not-an-object" })).toBe(false);
+    });
+});
+
+describe("rolesForGroups", () => {
+    it("ignores groups that only match an inherited Object.prototype member of a record map", () => {
+        expect.assertions(2);
+
+        const map = { engineering: "dev" };
+
+        expect(rolesForGroups(["constructor", "toString", "valueOf", "__proto__", "hasOwnProperty"], map)).toBeUndefined();
+        expect(rolesForGroups(["constructor", "engineering"], map)).toStrictEqual(["dev"]);
     });
 });

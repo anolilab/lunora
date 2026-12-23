@@ -45,6 +45,12 @@ type AccessRoleMap = ((group: string) => string | string[] | undefined) | Record
 
 /** Resolve one group to its zero-or-more role names through `map`. */
 const rolesForGroup = (group: string, map: AccessRoleMap): ReadonlyArray<string> => {
+    // A group named `constructor` or `toString` must not resolve to an inherited
+    // `Object.prototype` member of a record map.
+    if (typeof map !== "function" && !Object.hasOwn(map, group)) {
+        return [];
+    }
+
     const resolved = typeof map === "function" ? map(group) : map[group];
 
     if (resolved === undefined) {
