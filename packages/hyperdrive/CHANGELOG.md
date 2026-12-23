@@ -1,3 +1,7 @@
+## @lunora/hyperdrive [1.0.0-alpha.243](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.242...@lunora/hyperdrive@1.0.0-alpha.243) (2026-12-23)
+
+- Merge commit from fork
+
 ## @lunora/hyperdrive [1.0.0-alpha.242](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.241...@lunora/hyperdrive@1.0.0-alpha.242) (2026-12-23)
 
 - feat(shard-engine)!: let patch unset optional fields and cap patchIf retries (#2159)

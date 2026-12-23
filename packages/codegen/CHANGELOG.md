@@ -1,3 +1,9 @@
+## @lunora/codegen [1.0.0-alpha.507](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.506...@lunora/codegen@1.0.0-alpha.507) (2026-12-23)
+
+- Merge commit from fork
+- Merge commit from fork
+- Merge commit from fork
+
 ## @lunora/codegen [1.0.0-alpha.506](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.505...@lunora/codegen@1.0.0-alpha.506) (2026-12-23)
 
 - fix(server): explain an upsert blocked by a soft-deleted row (#2173)

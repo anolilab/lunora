@@ -1,3 +1,9 @@
+## @lunora/do [1.0.0-alpha.348](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.347...@lunora/do@1.0.0-alpha.348) (2026-12-23)
+
+- Merge commit from fork
+- Merge commit from fork
+- Merge commit from fork
+
 ## @lunora/do [1.0.0-alpha.347](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.346...@lunora/do@1.0.0-alpha.347) (2026-12-23)
 
 - fix(do)!: retry vector syncs that fail after their write committed (#2163)

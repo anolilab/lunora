@@ -1,3 +1,10 @@
+## @lunora/sql-store [1.0.0-alpha.274](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.273...@lunora/sql-store@1.0.0-alpha.274) (2026-12-23)
+
+- Merge commit from fork
+- Merge commit from fork
+- Merge commit from fork
+- Merge commit from fork
+
 ## @lunora/sql-store [1.0.0-alpha.273](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.272...@lunora/sql-store@1.0.0-alpha.273) (2026-12-23)
 
 - fix(sql-store): return the extreme string for min/max over a text column (#2167)

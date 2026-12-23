@@ -1,3 +1,11 @@
+## @lunora/shard-engine [1.0.0-alpha.255](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.254...@lunora/shard-engine@1.0.0-alpha.255) (2026-12-23)
+
+- Merge commit from fork
+- Merge commit from fork
+- Merge commit from fork
+- Merge commit from fork
+- Merge commit from fork
+
 ## @lunora/shard-engine [1.0.0-alpha.254](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.253...@lunora/shard-engine@1.0.0-alpha.254) (2026-12-23)
 
 - fix(shard-engine): look up aggregate ops by own key only (#2171)

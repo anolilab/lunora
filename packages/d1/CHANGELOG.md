@@ -1,3 +1,7 @@
+## @lunora/d1 [1.0.0-alpha.253](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.252...@lunora/d1@1.0.0-alpha.253) (2026-12-23)
+
+- Merge commit from fork
+
 ## @lunora/d1 [1.0.0-alpha.252](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.251...@lunora/d1@1.0.0-alpha.252) (2026-12-22)
 
 - fix(sql-store)!: make tables with a min or max index writable on postgres and mysql (#2102)

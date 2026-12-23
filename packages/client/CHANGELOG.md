@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.348](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.347...@lunora/client@1.0.0-alpha.348) (2026-12-23)
+
+- Merge commit from fork
+
 ## @lunora/client [1.0.0-alpha.347](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.346...@lunora/client@1.0.0-alpha.347) (2026-12-23)
 
 - feat(release)!: version the experimental tier 0.x and make channel cuts work (#2155)
