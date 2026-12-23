@@ -606,6 +606,8 @@ export type {
 export { nullMeansAbsent, removeUnsetColumns, unsetOnNullColumns } from "./unset-columns";
 export type { VectorBackfillProgress } from "./vector-backfill";
 export { backfillVectorIndexes, VECTOR_BACKFILL_MAX_PAGES } from "./vector-backfill";
+export type { ScopableVectors, VectorSourceSchema } from "./vectors-scope";
+export { guardVectors, scopeVectors } from "./vectors-scope";
 export type { FieldOperators, WhereInput } from "./where-types";
 export { RELATION_EXISTS_KEY } from "./where-types";
 // The analyzer the `.searchIndex()` term limit counts with, for app code to stay under it (`@lunora/server` re-exports it).

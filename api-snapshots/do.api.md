@@ -1013,6 +1013,10 @@ Re-exported from `@lunora/platform-cloudflare` — signature tracked at its sour
 
 Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
+### `guardVectors` (const)
+
+Re-exported from `@lunora/shard-engine` — signature tracked at its source.
+
 ### `hostedShardRegistry` (const)
 
 ```ts

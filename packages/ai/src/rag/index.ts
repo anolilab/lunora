@@ -33,6 +33,7 @@ export type {
     RagQueryTransform,
     RagReranker,
     RagSource,
+    RagSourceDatabase,
     RagTextStore,
     RagToolOptions,
     RagVectorMatch,

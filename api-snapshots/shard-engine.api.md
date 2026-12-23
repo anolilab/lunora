@@ -3229,6 +3229,20 @@ interface SchemaLike {
 }
 ```
 
+### `ScopableVectors` (interface)
+
+```ts
+interface ScopableVectors {
+    getByIds: (indexName: string, ids: ReadonlyArray<string>, namespace?: string) => Promise<ReadonlyArray<VectorRecord>>;
+    query: (indexName: string, input: {
+        filter?: Record<string, unknown>;
+    }) => Promise<{
+        count: number;
+        matches: ReadonlyArray<VectorMatch>;
+    }>;
+}
+```
+
 ### `ScoredDocument` (type)
 
 ```ts
@@ -4146,6 +4160,24 @@ interface VectorBackfillProgress {
     failedIds: string[];
     pages: number;
     rows: number;
+}
+```
+
+### `VectorSourceSchema` (interface)
+
+```ts
+interface VectorSourceSchema {
+    readonly rlsMode?: "required";
+    readonly tables: Readonly<Record<string, {
+        readonly isPublic?: boolean;
+        readonly vectorIndexes?: ReadonlyArray<{
+            readonly field: string;
+            readonly name: string;
+        }>;
+    }>>;
+    readonly vectorIndexes?: Readonly<Record<string, {
+        readonly table: string;
+    }>>;
 }
 ```
 
@@ -5110,6 +5142,12 @@ const globalShapeReadKey: (resolved: ResolvedShape, identity: SubscriptionIdenti
 
 ```ts
 const groupUnmappedRows: (rows: ReadonlyArray<Record<string, unknown>>) => Map<string, number[]>;
+```
+
+### `guardVectors` (const)
+
+```ts
+const guardVectors: <Vectors extends ScopableVectors>(raw: Vectors, schema: VectorSourceSchema, enforce: boolean) => Vectors;
 ```
 
 ### `guardWriter` (const)
@@ -6184,6 +6222,14 @@ const runSql: <Row = Record<string, unknown>>(sql: SqlExec, query: string, ...pa
 
 ```ts
 const runTriggers: (options: RunTriggersOptions) => Promise<void>;
+```
+
+### `scopeVectors` (const)
+
+```ts
+const scopeVectors: (vectors: unknown, db: ScopeDatabase, options?: ScopeOptions & {
+    fromUnguarded?: boolean;
+}) => ScopableVectors | undefined;
 ```
 
 ### `searchTerms` (const)
@@ -7266,6 +7312,24 @@ interface SchemaVersionRow {
 }
 ```
 
+### `ScopeDatabase` (interface)
+
+```ts
+interface ScopeDatabase {
+    findMany: (table: string, args?: Record<string, unknown>) => Promise<{
+        page: Record<string, unknown>[];
+    }>;
+}
+```
+
+### `ScopeOptions` (interface)
+
+```ts
+interface ScopeOptions {
+    readonly maskedColumns?: (table: string) => ReadonlySet<string>;
+}
+```
+
 ### `SerializeValue` (type)
 
 ```ts
@@ -7389,6 +7453,16 @@ interface VectorBackfillTarget {
 }
 ```
 
+### `VectorMatch` (interface)
+
+```ts
+interface VectorMatch {
+    readonly id: string;
+    readonly metadata?: Record<string, unknown>;
+    readonly score: number;
+}
+```
+
 ### `VectorPageSync` (type)
 
 ```ts
@@ -7399,6 +7473,16 @@ type VectorPageSync = (table: string, rows: ReadonlyArray<{
     error: unknown;
     id: string;
 }>>;
+```
+
+### `VectorRecord` (interface)
+
+```ts
+interface VectorRecord {
+    readonly id: string;
+    readonly metadata?: Record<string, unknown>;
+    readonly values: ReadonlyArray<number>;
+}
 ```
 
 ### `VectorSyncKey` (interface)

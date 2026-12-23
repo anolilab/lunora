@@ -34,7 +34,10 @@ reaches without a policy. Opt a genuinely open table out with `.public()`.
 The refusal covers every procedure, not only public ones: internal queries,
 mutations and actions, crons and scheduled functions are refused the same way.
 Only `onShardInit` hooks and reactors, which have no caller to scope rows to,
-run without it.
+run without it. `ctx.vectors` is held to the same rule: a search or `getByIds`
+on an index whose table is protected is refused with the same error until the
+procedure has an `rls()` step, and an index over a `.public()` table keeps
+working.
 
 ```ts
 import { defineSchema, defineTable, v } from "lunorash/server";
@@ -390,6 +393,12 @@ misspelt table guards nothing, and this one fails to compile instead.
   level (and into `_count`), so `findMany({ with: { child: true } })` can't return
   child rows the caller couldn't read directly. (Column-level **masking** is the
   boundary that still draws at the wrapped facade; see below.)
+- **Vector search follows the read policy.** Under `rls()`, `ctx.vectors.query`
+  and `ctx.vectors.getByIds` re-read each match's source row through the guarded
+  `ctx.db` and drop the ones the policy hides, so neither the id nor the stored
+  metadata of a hidden row comes back. The remaining matches keep their score and
+  order. `topK` applies before the policy, so a page can hold fewer matches than
+  asked, and `count` follows the matches that are returned.
 - **It's opt-in.** Only procedures whose chain includes `.use(rls(...))` are
   guarded. The [`rls_uncovered_table`](/docs/concepts/advisors) advisor warns
   when a **public** procedure reads or writes a table that's RLS-protected

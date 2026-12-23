@@ -38,6 +38,8 @@ const DEFAULT_TOP_K = 5;
 
 /** Chunks per `upsertMany` call: Vectorize's hard ceiling on one batch. */
 const UPSERT_BATCH = 1000;
+/** Source ids per `ctx.db` re-read, so one `in` list stays small. */
+const SOURCE_READ_BATCH = 100;
 
 /**
  * Default candidate-pool multiplier when fusion or reranking is active:
@@ -1231,6 +1233,47 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             });
         };
 
+        /**
+         * Hold chunks of a table-fed index to what the bound `ctx.db` shows of their
+         * source rows. A chunk copies a column's text, so the copy is only as
+         * readable as the column: a hidden row, a masked or since-changed value
+         * all drop it. The read is the procedure's own, so a `.rls("required")`
+         * refusal surfaces here as it does for `ctx.db`.
+         */
+        const readableOnly = async <Chunk extends { sourceId: string; text: string }>(chunks: ReadonlyArray<Chunk>): Promise<Chunk[]> => {
+            const { source } = config;
+
+            if (source === undefined || chunks.length === 0) {
+                return [...chunks];
+            }
+
+            if (context.db === undefined) {
+                throw new LunoraError(
+                    "BAD_REQUEST",
+                    `@lunora/ai/rag: \`source\` is set for "${config.index}" but the bound context has no \`db\` — bind the procedure's ctx so the source rows are read through its access rules`,
+                );
+            }
+
+            const ids = [...new Set(chunks.map((chunk) => chunk.sourceId))];
+            const values = new Map<string, unknown>();
+
+            for (let start = 0; start < ids.length; start += SOURCE_READ_BATCH) {
+                const batch = ids.slice(start, start + SOURCE_READ_BATCH);
+                // eslint-disable-next-line no-await-in-loop -- one batched read per batch of ids
+                const { page } = await context.db.findMany(source.table, { limit: batch.length, where: { _id: { in: batch } } });
+
+                for (const row of page) {
+                    values.set(row["_id"] as string, row[source.field]);
+                }
+            }
+
+            return chunks.filter((chunk) => {
+                const value = values.get(chunk.sourceId);
+
+                return typeof value === "string" && value.includes(chunk.text);
+            });
+        };
+
         const retrieve = async (query: string, options?: RetrieveOptions): Promise<RetrieveResult> => {
             checkNamespace(options?.namespace);
 
@@ -1282,7 +1325,7 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
                     topK: candidateK,
                 });
 
-                const legChunks = await hydrateFromStore(parseMatches(vectorResult, effectiveNamespace), effectiveNamespace);
+                const legChunks = await readableOnly(await hydrateFromStore(parseMatches(vectorResult, effectiveNamespace), effectiveNamespace));
 
                 // `minScore` is applied HERE, per leg, and nowhere else: this is
                 // the only point where a chunk's score is still the cosine
@@ -1346,7 +1389,7 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
                 // leg and this is only an RRF boost. See `belowMinScore`.
                 const admissible = lexicalMatches.filter((match) => !belowMinScore.has(match.id) || fusedIds.has(match.id));
 
-                legs.push({ chunks: await hydrateFusionLeg(admissible, fusedIds, effectiveNamespace) });
+                legs.push({ chunks: await readableOnly(await hydrateFusionLeg(admissible, fusedIds, effectiveNamespace)) });
             }
 
             /** Everything the search legs found — the union a fusion of them would return. */
@@ -1384,7 +1427,7 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
                 // it, in which case this is only an RRF boost.
                 const admissible = graphMatches.filter((match) => !belowMinScore.has(match.id) || fusedIds.has(match.id));
 
-                legs.push({ chunks: await hydrateFusionLeg(admissible, fusedIds, effectiveNamespace), weight: "proximity" });
+                legs.push({ chunks: await readableOnly(await hydrateFusionLeg(admissible, fusedIds, effectiveNamespace)), weight: "proximity" });
             }
 
             // Fuse the legs — ONCE, so `importance` is applied exactly once. A

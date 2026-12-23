@@ -64,7 +64,7 @@ import { isLunoraError, LunoraError } from "@lunora/errors";
 // and every package that builds against `@lunora/server` without declaring
 // `@lunora/shard-engine` then resolves it through pnpm's hoist — which packem
 // fails the build over, by design.
-import { assertNoMarkerWrite, findRelated, removeUnsetColumns, whereFilter } from "@lunora/shard-engine";
+import { assertNoMarkerWrite, findRelated, removeUnsetColumns, scopeVectors, whereFilter } from "@lunora/shard-engine";
 import { isPlainObject } from "@lunora/wire";
 
 // `isPlainObject` comes from the wire codec rather than being re-declared here;
@@ -2881,6 +2881,16 @@ const rls = <Context extends RlsContextIn = RlsContextIn>(
             // `ctx.orm.query`/writes through the same enforcement. Same shared
             // `bindOrm` codegen uses.
             extension.orm = bindOrm(wrapped as unknown as Record<string, FacadeEntry>);
+        }
+
+        // `ctx.vectors` is a sibling field too, and the write sync mirrors every row of a vectorized table into its
+        // index, so a search would return the ids and metadata of rows `wrapped` hides. Re-bound to re-read each
+        // match through it; the starting point is the vectors before the `.rls("required")` guard, because
+        // `wrapped` refuses a protected table no policy covers by itself.
+        const vectors = scopeVectors((context as { vectors?: unknown }).vectors, wrapped, { fromUnguarded: true });
+
+        if (vectors !== undefined) {
+            extension.vectors = vectors;
         }
 
         return next({ ctx: extension });

@@ -90,6 +90,14 @@ mask({
   `rankPage` all rewrite the declared columns of each **top-level** row.
 - **Nested relations are not masked.** Rows hydrated through a `with` clause sit
   below the facade the mask wraps, the same boundary RLS draws.
+- **Vector search is masked too.** The write sync copies the declared metadata
+  columns of a vectorized row into its index, so `mask()` re-binds
+  `ctx.vectors`: each `query` / `getByIds` match is re-read through the masked
+  `ctx.db` and its metadata comes from that row (a redacted column shows as
+  `null`; a metadata key that is not a column of the table is dropped on a table
+  with a mask). A metadata `filter` on a masked column throws `MASK_UNSUPPORTED`,
+  and `getByIds` returns no embedding when the embedded column is masked. A score
+  still reflects the stored text.
 - **Writes pass through untouched.** `insert`, `patch`, `replace`, and `delete`
   are never wrapped; stored data is never altered. Masking is an output filter.
 - **Aggregates fail closed.** `aggregate()` and `groupBy()` over a masked column

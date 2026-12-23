@@ -86,7 +86,7 @@ export type { RankIndexDefinitionLike, ShardRankPageResult } from "@lunora/shard
 export type { RelatedPage } from "@lunora/shard-engine";
 export type { MutationDelta } from "@lunora/shard-engine";
 export type { SearchBackfillProgress, VectorBackfillProgress } from "@lunora/shard-engine";
-export { createReadFootprint, markUnvouchableReads, UNVOUCHABLE_DEP } from "@lunora/shard-engine";
+export { createReadFootprint, guardVectors, markUnvouchableReads, UNVOUCHABLE_DEP } from "@lunora/shard-engine";
 export { exportShardRows, importShardRows } from "@lunora/shard-engine";
 export { runDataMigration } from "@lunora/shard-engine";
 export { buildReprojectionMigration, countLegacyRows, REPROJECTION_MIGRATION_PREFIX, reprojectionMigrationId, reprojectionTables } from "@lunora/shard-engine";

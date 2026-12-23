@@ -360,6 +360,18 @@ export const searchDocs = query.input({ q: v.string(), workspaceId: v.id("worksp
 Each match carries `id`, `score`, and (by default) the index's indexed
 `metadata`. You must pass either `vector`, or both `input` and `embed`.
 
+Vector reads respect the same access rules as `ctx.db`. The index holds a copy
+of each row's id and metadata, so under [`rls()`](/docs/concepts/rls) a match
+whose row the policy hides is dropped (and `topK` applies before that, so a page
+may hold fewer matches), under [`mask()`](/docs/concepts/masking) the metadata
+comes from the masked row, and under a `.rls("required")` schema an index over a
+protected table is refused until the procedure has an `rls()` step.
+
+This covers `ctx.vectors` on an index a table declares. A RAG index built with
+`defineRag` holds chunk text instead; declare its source table with `source` so
+`retrieve` re-reads the rows through `ctx.db`, and gate documents indexed by hand
+with `rlsFilter`.
+
 ## RAG with `@lunora/ai`
 
 The retrieval half of RAG is `ctx.vectors.query`; the embedding half is an

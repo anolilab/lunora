@@ -78,9 +78,12 @@ const emitVectorFragments = (
             // depends on a similarity search cannot be proven current on reconnect —
             // an unrelated upsert (or a re-index) moves the matches without touching
             // \`__cdc_log\`. Only \`ctx.vectors\` is wrapped: the write-through
-            // vector-sync hook keeps calling the bare facade.
+            // vector-sync hook keeps calling the bare facade. \`guardVectors\` then
+            // refuses a protected table's index under \`.rls("required")\` and tags
+            // the object so \`rls()\` / \`mask()\` can re-read each match through the
+            // \`ctx.db\` they build; the same trusted-dispatch rule as \`ctx.db\`.
             const bareVectors = vectorSync?.vectors ?? vectorsStub;
-            const vectors = markUnvouchableReads(bareVectors, options.onRead, ["getByIds", "query"]);
+            const vectors = guardVectors(markUnvouchableReads(bareVectors, options.onRead, ["getByIds", "query"]), schema, options.trusted !== true);
 `
         : "";
 

@@ -354,6 +354,29 @@ export const reindex = internalAction
     });
 ```
 
+**Reading a table-fed index back follows the table's access rules.** A chunk is a
+copy of a column, so by itself it carries none of the table's `rls()`, `mask()` or
+`.rls("required")` rules. Declare the table on `defineRag` and `retrieve` re-reads
+the source rows of the candidate chunks through the procedure's own `ctx.db`, one
+batched read per table, for the vector, lexical and graph legs:
+
+```ts
+export const docs = defineRag({
+    embeddingModel: "@cf/baai/bge-base-en-v1.5",
+    index: "docs",
+    source: { field: "body", table: "docs" },
+});
+```
+
+A chunk is dropped when its row is not returned, or when its text is no longer part
+of the column's readable value: a `mask()`ed column never comes back raw, and text
+edited since indexing is not served stale. Under `.rls("required")` a procedure with
+no `rls()` step gets the same refusal `ctx.db` gives. This relies on the source id
+being the row's `_id` (the `ragSyncTriggers` default) and on a chunk being a
+substring of the column, so a custom `chunk` that rewrites text drops every chunk.
+Bind a context that has `db` (an action's `ctx` does). Documents you index by hand
+have no source table: leave `source` unset and gate them with `rlsFilter`.
+
 **Removing a source right after indexing it can miss chunks.** `index` and
 `remove` learn how many chunks a source has from its first chunk, and Vectorize
 serves a write only some seconds after accepting it. `remove` returns
@@ -757,7 +780,9 @@ const { chunks } = await docs(ctx).retrieve(question, { topK: 5 });
 ```
 
 The filter applies to both the vector and lexical legs, and only to retrieval;
-indexing stays a trusted server path.
+indexing stays a trusted server path. It scopes by metadata you copied at index
+time. For an index fed from a table, also set `source` (see "Keeping the index in
+step with a table") so the table's own read policy and `mask()` apply.
 
 Each chunk's source `metadata` is mirrored into the lexical store at index time
 (`StoredRagChunk.metadata`), so `bm25LexicalStore` evaluates the **same**

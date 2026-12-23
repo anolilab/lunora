@@ -70,11 +70,12 @@
  * unchecked index over a masked column returns the raw value beside a nulled
  * cell, and a cursor forged from a guess seeks by it; neither can be closed by
  * rewriting the output.
- * - `vectorIndexes` and `aggregateIndexes` are deliberately NOT part of this:
- * vector search isn't reachable through the masked reader (`TableReaderLike`
- * has no vector-search method), and an aggregate reduction is already guarded
- * column-by-column by `assertReductionAllowed` above. Neither is an ordinal
- * oracle this guard needs to cover.
+ * - `aggregateIndexes` are deliberately NOT part of this: an aggregate reduction
+ * is already guarded column-by-column by `assertReductionAllowed` above, and is
+ * no ordinal oracle. `ctx.vectors` is a sibling field of `ctx.db`, so the
+ * middleware re-binds it: each match is re-read through the masked `ctx.db` and
+ * its metadata comes from that row, a metadata filter on a masked column is
+ * refused, and `getByIds` drops the embedding of a masked source column.
  *
  * 3. **Writes pass through untouched** — `insert` / `patch` / `replace` /
  * `delete` are never wrapped, so masking can't corrupt stored data. Masking is
@@ -96,7 +97,7 @@
  * column-masked.
  */
 import { LunoraError } from "@lunora/errors";
-import { topLevelConjuncts, whereOfFilter, wherePrefilter } from "@lunora/shard-engine";
+import { scopeVectors, topLevelConjuncts, whereOfFilter, wherePrefilter } from "@lunora/shard-engine";
 
 import { fnv1aHex } from "../../../../shared/fnv1a";
 import { rootOfFieldPath } from "../../../../shared/json-field-path";
@@ -1380,6 +1381,17 @@ const mask = <Context extends MaskContextIn = MaskContextIn>(
             // rebuilding the orm over it routes `ctx.orm.query` reads through the
             // same mask. Same shared `bindOrm` codegen uses.
             extension.orm = bindOrm(wrapped as unknown as Record<string, FacadeEntry>);
+        }
+
+        // `ctx.vectors` holds the same rows' ids and metadata columns, mirrored by the write sync, so a search would
+        // return a redacted column raw. Re-bound to take metadata from the masked row (mask() left vectors out of
+        // its readers before this).
+        const vectors = scopeVectors((context as { vectors?: unknown }).vectors, wrapped, {
+            maskedColumns: (table) => new Set(Object.keys(perTable.get(table) ?? {})),
+        });
+
+        if (vectors !== undefined) {
+            extension.vectors = vectors;
         }
 
         return next({ ctx: extension });

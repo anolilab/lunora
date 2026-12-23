@@ -130,6 +130,14 @@ export interface RagContext {
     conversationId?: string;
 
     /**
+     * The procedure's own `ctx.db`, read by {@link RagConfig.source} to re-read the
+     * rows a retrieved chunk was copied from, so the table's `rls()`, `mask()` and
+     * `.rls("required")` rules decide what the caller gets back. An `ActionCtx`
+     * carrying `ctx.db` satisfies it. Required when `source` is set.
+     */
+    db?: RagSourceDatabase;
+
+    /**
      * Optional `ctx.metrics` — an `ActionCtx`'s `ctx.metrics` satisfies it. When
      * present, every embed counts its tokens and cost into the durable
      * `gen_ai.usage.*` series, like a `ctx.ai.model(...)` call. `unknown` for the
@@ -368,6 +376,14 @@ export type RagQueryTransform = (
 ) => Promise<ReadonlyArray<string> | string> | ReadonlyArray<string> | string;
 
 /**
+ * The slice of `ctx.db` a {@link RagConfig.source} re-read uses.
+ * @experimental
+ */
+export interface RagSourceDatabase {
+    findMany: (table: string, args?: Record<string, unknown>) => Promise<{ page: ReadonlyArray<Record<string, unknown>> }>;
+}
+
+/**
  * `RagConfig` is part of the experimental `@lunora/ai` API and may change without a major version bump.
  * @experimental
  */
@@ -546,6 +562,25 @@ export interface RagConfig {
      * ```
      */
     rlsFilter?: (auth: unknown) => Promise<Record<string, unknown> | undefined> | Record<string, unknown> | undefined;
+
+    /**
+     * Declare the table this index is fed from (by `ragSyncTriggers`, or by hand
+     * with `id` set to the row's `_id`) and the column holding the indexed text.
+     *
+     * `retrieve()` then re-reads the source rows of the candidate chunks through
+     * the bound context's {@link RagContext.db}, in one batched read, and drops a
+     * chunk when its row is not returned, or when its text is no longer part of
+     * the column's readable value. So the table's `rls()` policy and `mask()` decide
+     * what comes back, a `.rls("required")` schema refuses the read until the
+     * procedure has an `rls()` step, and a value changed since indexing is never
+     * served stale. Applies to the vector, lexical and graph legs alike.
+     *
+     * Fails closed: a custom chunker that rewrites the text (so a chunk is not a
+     * substring of the column), or a source id that is not the row's `_id`, drops
+     * the chunk. Leave `source` unset for documents indexed by hand, and gate those
+     * with {@link RagConfig.rlsFilter}.
+     */
+    source?: { field: string; table: string };
 
     /**
      * Back this RAG with a different vector store.
