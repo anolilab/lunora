@@ -106,6 +106,7 @@ describe("the port codec table", () => {
         await remote.tombstones.add("k", NOW);
 
         await expect(remote.tombstones.erasedAt("k")).resolves.toStrictEqual(NOW);
+        await expect(remote.tombstones.erasedAt("absent")).resolves.toBeUndefined();
         await expect(remote.tombstones.list()).resolves.toStrictEqual(new Map([["k", NOW]]));
         await expect(remote.archive.purgeBatch(NOW)).resolves.toStrictEqual({ hasMore: false, purged: 0 });
 

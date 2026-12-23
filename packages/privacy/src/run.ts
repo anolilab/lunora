@@ -372,7 +372,8 @@ const blocksExports = (request: RequestRecord): boolean =>
  *
  * A request that still carries the raw id next to a completed erasure is not held back by it: completion re-keys every request it
  * lists, so a request it left under the raw id was opened after the erasure had drained and verified the subject's data. That is
- * a subject who came back under the same id, and the data an export collects for them is what they created since.
+ * a subject who came back under the same id, and an export collects what is held for them now: what they created since, and
+ * rows a retention rule kept.
  */
 const subjectErasureBlocks = async (store: RequestStore, subjectId: string): Promise<boolean> => {
     const requests = await store.listForSubject(subjectId);
