@@ -211,6 +211,16 @@ const sendStudioAsset = (
  * failed. It embeds the admin token, so it is `no-store` — not merely
  * revalidated — and carries no ETag: a cached `304` for a token-bearing document
  * would be its own bug.
+ *
+ * It also refuses to be framed by anyone. The transport guard cannot tell a
+ * cross-site `<iframe>` in the developer's own browser from a direct visit (same
+ * loopback peer, same `Host`), so without these headers any page the developer
+ * opens could overlay the authenticated studio and steer clicks onto its
+ * destructive actions. Nothing frames the studio on purpose; its own sandboxed
+ * `srcdoc` mail preview is unaffected, as both headers govern who may embed this
+ * document, not what it embeds. `X-Frame-Options` covers browsers without CSP
+ * `frame-ancestors`; the CSP holds that one directive only, so the inline
+ * settings script still runs.
  */
 const sendStudioDocument = (response: ServerResponse, document: Promise<Buffer | string>): void => {
     const send = async (): Promise<void> => {
@@ -227,7 +237,9 @@ const sendStudioDocument = (response: ServerResponse, document: Promise<Buffer |
 
         response.statusCode = 200;
         response.setHeader("Cache-Control", "no-store");
+        response.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
         response.setHeader("Content-Type", "text/html; charset=utf-8");
+        response.setHeader("X-Frame-Options", "DENY");
         response.end(body);
     };
 

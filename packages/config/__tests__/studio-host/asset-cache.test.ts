@@ -73,7 +73,7 @@ describe("applyStudioAssetCache", () => {
 });
 
 describe("sendStudioDocument", () => {
-    it("sends the token-bearing document uncacheable and without an ETag", async () => {
+    it("sends the token-bearing document uncacheable, without an ETag, and unframeable", async () => {
         expect.assertions(3);
 
         const { end, headers, response } = makeResponse();
@@ -86,8 +86,14 @@ describe("sendStudioDocument", () => {
         expect(response.statusCode).toBe(200);
         // `no-store`, not `no-cache`: the document carries the admin token, so it
         // must not reach the disk cache at all. No ETag — a cached 304 for a
-        // token-bearing document would be its own bug.
-        expect(headers()).toStrictEqual({ "Cache-Control": "no-store", "Content-Type": "text/html; charset=utf-8" });
+        // token-bearing document would be its own bug. Both anti-framing headers:
+        // `X-Frame-Options` for browsers without CSP `frame-ancestors`.
+        expect(headers()).toStrictEqual({
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": "frame-ancestors 'none'",
+            "Content-Type": "text/html; charset=utf-8",
+            "X-Frame-Options": "DENY",
+        });
         expect(end).toHaveBeenCalledWith("<!doctype html>");
     });
 

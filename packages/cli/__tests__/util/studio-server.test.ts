@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -73,7 +73,11 @@ const requestStudio = (port: number, path: string, host: string): Promise<{ body
     });
 
 /** Like {@link requestStudio}, but with full control over the request headers (beyond just `Host`). */
-const requestStudioWithHeaders = (port: number, path: string, headers: Record<string, string>): Promise<{ body: string; statusCode: number | undefined }> =>
+const requestStudioWithHeaders = (
+    port: number,
+    path: string,
+    headers: Record<string, string>,
+): Promise<{ body: string; headers: IncomingHttpHeaders; statusCode: number | undefined }> =>
     new Promise((resolve, reject) => {
         const request = httpRequest(
             {
@@ -91,7 +95,7 @@ const requestStudioWithHeaders = (port: number, path: string, headers: Record<st
                     body += chunk;
                 });
                 response.on("end", () => {
-                    resolve({ body, statusCode: response.statusCode });
+                    resolve({ body, headers: response.headers, statusCode: response.statusCode });
                 });
             },
         );
@@ -307,6 +311,31 @@ describe("startStudioServer", () => {
 
             expect(response.statusCode).toBe(200);
             expect(response.body).toContain("<!doctype html>");
+        } finally {
+            await studio.close();
+        }
+    });
+
+    it("serves the document to a cross-site frame load but forbids the browser from rendering it framed", async () => {
+        expect.assertions(4);
+
+        const port = await getFreePort();
+        const studio = await startStudioServer({ cwd: "/tmp", port, workerOrigin: "http://localhost:8787" });
+
+        try {
+            // A cross-site page's `<iframe>` in the developer's browser: loopback peer, localhost Host, no forwarding
+            // headers, so the transport guard lets it through and only the response headers stop the framing.
+            const response = await requestStudioWithHeaders(port, "/data", {
+                host: `localhost:${String(port)}`,
+                "sec-fetch-dest": "iframe",
+                "sec-fetch-mode": "navigate",
+                "sec-fetch-site": "cross-site",
+            });
+
+            expect(response.statusCode).toBe(200);
+            expect(response.body).toContain("<!doctype html>");
+            expect(response.headers["x-frame-options"]).toBe("DENY");
+            expect(response.headers["content-security-policy"]).toBe("frame-ancestors 'none'");
         } finally {
             await studio.close();
         }

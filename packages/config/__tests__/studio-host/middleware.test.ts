@@ -71,12 +71,15 @@ interface CapturedResponse {
     body: () => string;
     /** Settles once the response is ended: the document is sent after its render resolves. */
     ended: Promise<void>;
+    /** Every header set on the response, keyed by lower-cased name. */
+    headers: Map<string, string>;
     response: ServerResponse;
     status: () => number;
 }
 
 const capture = (): CapturedResponse => {
     let body = "";
+    const headers = new Map<string, string>();
     let markEnded = (): void => undefined;
     const ended = new Promise<void>((resolve) => {
         markEnded = resolve;
@@ -86,11 +89,15 @@ const capture = (): CapturedResponse => {
             body = chunk === undefined ? "" : String(chunk);
             markEnded();
         },
-        setHeader: () => response,
+        setHeader: (name: string, value: number | string) => {
+            headers.set(name.toLowerCase(), String(value));
+
+            return response;
+        },
         statusCode: 0,
     };
 
-    return { body: () => body, ended, response: response as unknown as ServerResponse, status: () => response.statusCode };
+    return { body: () => body, ended, headers, response: response as unknown as ServerResponse, status: () => response.statusCode };
 };
 
 describe(createStudioMiddleware, () => {
@@ -130,6 +137,27 @@ describe(createStudioMiddleware, () => {
         expect(next).not.toHaveBeenCalled();
         expect(captured.status()).toBe(200);
         expect(captured.body()).toContain("/__lunora/studio.js");
+    });
+
+    it("answers a cross-site frame load with the document but forbids the browser from rendering it framed", async () => {
+        expect.assertions(4);
+
+        const middleware = createStudioMiddleware({ isNonLoopbackBind: false, projectRoot: projectRoot() });
+        const captured = capture();
+
+        // What a cross-site page's `<iframe>` sends from the developer's own browser: loopback peer, localhost Host,
+        // no forwarding headers. The transport guard has nothing to refuse, so only the response headers stop it.
+        middleware(
+            request("/__lunora/data", "127.0.0.1", { headers: { "sec-fetch-dest": "iframe", "sec-fetch-mode": "navigate", "sec-fetch-site": "cross-site" } }),
+            captured.response,
+            () => undefined,
+        );
+        await captured.ended;
+
+        expect(captured.status()).toBe(200);
+        expect(captured.headers.get("cache-control")).toBe("no-store");
+        expect(captured.headers.get("x-frame-options")).toBe("DENY");
+        expect(captured.headers.get("content-security-policy")).toBe("frame-ancestors 'none'");
     });
 
     it("re-renders the document with the new admin token after `.dev.vars` changes", async () => {
