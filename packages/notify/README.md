@@ -298,7 +298,11 @@ client-supplied data, so the facade enforces two boundaries:
   subscription's stored Web Push `endpoint`, so a hostile `endpoint` would turn the
   worker into an SSRF / amplification primitive. `register()` validates the endpoint
   **at storage time** (the durable boundary): it must be an absolute `https:` URL
-  with a non-private / non-loopback / non-link-local / non-CGNAT host. To hard-pin
+  with a non-private / non-loopback / non-link-local / non-CGNAT host, written in
+  canonical form: an upper-case host, an explicit default port, dot segments,
+  credentials, a fragment, an empty `?` or a trailing-dot host is refused. Browsers
+  hand out endpoints in that form, and a variant spelling of the same URL would get
+  its own store id. To hard-pin
   the boundary to the push services you actually use, set `allowedPushOrigins` on
   `defineNotify` — when present, an endpoint's origin must match one of the listed
   origins **exactly** (no wildcards), which also closes DNS rebinding:

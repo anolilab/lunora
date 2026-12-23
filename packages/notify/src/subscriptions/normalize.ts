@@ -101,7 +101,8 @@ const validateMetadata = (metadata: unknown): Record<string, unknown> | undefine
 
 /**
  * Stable store id for a web-push endpoint — `fnv1a64Hex` of the (long) endpoint,
- * so re-registering the same device upserts rather than duplicates.
+ * so re-registering the same device upserts rather than duplicates. That holds
+ * because `register` only stores canonical endpoints (see {@link assertCanonicalEndpoint}).
  *
  * The digest comes from the canonical `shared/fnv1a`, not a local copy. This id
  * is a PERSISTED primary key: a digest that drifts in one copy silently re-keys
@@ -313,6 +314,31 @@ const assertPushEndpoint = (endpoint: string, allowedPushOrigins?: string[]): vo
 };
 
 /**
+ * Refuse a Web Push `endpoint` (already parsed by {@link assertPushEndpoint}) that is
+ * not written the way the URL parser writes it back. {@link webPushId} hashes the
+ * raw string, so two spellings of one push URL
+ * (`https://PUSH.EXAMPLE:443/x`, `https://push.example/x`) would be two rows, and
+ * the owner check in {@link claimRefusal} only sees the row its own id names.
+ * Hashing a canonical form instead would re-key every stored id.
+ *
+ * The comparison is against `origin + pathname + search` rather than `href`, which
+ * keeps userinfo, a fragment, and a bare `?` or `#`. A trailing-dot host names the
+ * same host and the parser keeps the dot, so it is refused on its own. Browsers
+ * hand out endpoints that already pass. Percent-encoding variants (`%3A` for `:`)
+ * are not caught: the parser leaves them as written.
+ */
+const assertCanonicalEndpoint = (endpoint: string): void => {
+    const url = new URL(endpoint);
+
+    if (endpoint !== `${url.origin}${url.pathname}${url.search}` || url.hostname.endsWith(".")) {
+        throw new LunoraError(
+            "BAD_REQUEST",
+            `@lunora/notify: register() web-push \`endpoint\` must be a canonical URL with no credentials, fragment, empty query or trailing-dot host (got "${endpoint}")`,
+        );
+    }
+};
+
+/**
  * Normalise a `register(...)` input into a {@link StoredSubscription}. Validates
  * the shape (a web-push subscription needs `endpoint` + `keys.{p256dh,auth}`; an
  * FCM entry needs a non-empty `token`), enforces the anti-SSRF endpoint boundary
@@ -360,6 +386,7 @@ const normalizeRegisterInput = (input: RegisterInput, now: number = Date.now(), 
     assertFieldSize(auth, MAX_KEY_BYTES, "keys.auth");
     assertFieldSize(p256dh, MAX_KEY_BYTES, "keys.p256dh");
     assertPushEndpoint(endpoint, options.allowedPushOrigins);
+    assertCanonicalEndpoint(endpoint);
 
     return {
         createdAt: now,

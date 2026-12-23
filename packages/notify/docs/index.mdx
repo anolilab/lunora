@@ -71,7 +71,10 @@ reference them without restating string literals.
   from `@visulima/notification/channels/inapp`. At least one of `webPush` or `fcm` is still required.
 - `allowedPushOrigins`: exact origins a Web Push endpoint may register from. Unset, an
   endpoint must be `https:` with a host that is not private, loopback or link-local; that
-  check does not resolve DNS, so set this list to close DNS rebinding.
+  check does not resolve DNS, so set this list to close DNS rebinding. Set or not, an
+  endpoint must be in canonical form: an upper-case host, an explicit default port, dot
+  segments, credentials, a fragment, an empty `?` or a trailing-dot host is refused,
+  because a variant spelling of the same URL would get its own store id.
 - `broadcastPageSize` (default 250) and `concurrency` (default 10): the page size of a
   broadcast's walk over the store, and how many sends run at once. Both must be positive
   integers.

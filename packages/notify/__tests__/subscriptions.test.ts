@@ -226,6 +226,35 @@ describe("web-push endpoint SSRF validation", () => {
             /allowedPushOrigins allowlist/u,
         );
     });
+
+    it("rejects an endpoint that is not in canonical form, with or without allowedPushOrigins", () => {
+        expect.hasAssertions();
+
+        // Each is a spelling of a URL the parser writes differently, so it would hash to a store
+        // id of its own. The trailing-dot host is left to the no-allowlist case: with an allowlist
+        // its origin (`https://push.example.`) is refused as unlisted first.
+        const variants = [
+            "https://PUSH.EXAMPLE/abc",
+            "https://push.example:443/abc",
+            "https://push.example/./abc",
+            "https://push.example/abc?",
+            "https://push.example/abc#",
+            "https://push.example/abc#frag",
+            "https://user@push.example/abc",
+            "https://push.example",
+        ];
+
+        for (const options of [{}, { allowedPushOrigins: ["https://push.example"] }]) {
+            for (const endpoint of variants) {
+                expect(() => normalizeRegisterInput(withEndpoint(endpoint), undefined, options), endpoint).toThrow(/must be a canonical URL/u);
+            }
+
+            expect(() => normalizeRegisterInput(withEndpoint("https://push.example/abc"), undefined, options)).not.toThrow();
+            expect(() => normalizeRegisterInput(withEndpoint("https://push.example/abc?x=1"), undefined, options)).not.toThrow();
+        }
+
+        expect(() => normalizeRegisterInput(withEndpoint("https://push.example./abc"))).toThrow(/must be a canonical URL/u);
+    });
 });
 
 describe("targetOf / ids / isGoneError", () => {
