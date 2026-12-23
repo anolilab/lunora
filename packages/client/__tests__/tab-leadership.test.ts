@@ -4,7 +4,7 @@ import type { ConnectionStatus } from "../src/connection-state";
 import { provenanceOf } from "../src/query-provenance";
 import type { ShapeSubscriptionState } from "../src/shape-state";
 import type { SubscriptionCallback, SubscriptionState, SyncWatermark } from "../src/subscription";
-import { owesValue } from "../src/subscription";
+import { owesValue, SubscriptionRegistry } from "../src/subscription";
 import type { LeaderMirror, TabLeadershipHost } from "../src/tab-leadership";
 import {
     onBecomeLeader,
@@ -318,6 +318,24 @@ describe("a follower's onAnswered", () => {
         onFollowerSubscriptionData(host, "s1", undefined, undefined, undefined, "subj:a", undefined, true);
 
         expect(answers).toStrictEqual([true, true]);
+    });
+
+    it("reports nothing once an error callback has closed the client", () => {
+        expect.assertions(2);
+
+        const registry = new SubscriptionRegistry();
+        const onError = vi.fn<() => void>(() => {
+            registry.clear();
+        });
+        const onAnswered = vi.fn<() => void>();
+        const state = liveSubscription({ answerCallbacks: new Set([onAnswered]), errorCallbacks: new Set([onError]) });
+        const { host } = fakeHost({ subscription: () => state });
+
+        registry.add(state);
+        onFollowerSubscriptionError(host, "s1", { message: "no" }, undefined);
+
+        expect(onError).toHaveBeenCalledTimes(1);
+        expect(onAnswered).not.toHaveBeenCalled();
     });
 
     it("reports the leader's refusal as not ok", () => {

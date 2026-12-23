@@ -1,4 +1,4 @@
-import { deferNotification } from "./optimistic-layers";
+import { deferReport } from "./optimistic-layers";
 import type { SubscriptionAnswerCallback, SubscriptionState } from "./subscription";
 
 /**
@@ -24,7 +24,7 @@ export const awaitAnswer = (state: SubscriptionState): void => {
 /**
  * Record that the server answered `state`, and return the function that reports it. Call this as the answer is
  * committed and the result last, so each callback hears the answer after the value it is about; inside a refresh batch
- * the report is held with the batch's values.
+ * the report waits for every value of the batch.
  *
  * Recorded first, so that a callback run in between can void it: one that signs its user out, or asks for a new
  * snapshot, leaves nothing to report. The callbacks are taken now for the same reason a held value takes its own: one
@@ -37,7 +37,7 @@ export const beginAnswer = (state: SubscriptionState, ok: boolean): (() => void)
     state.lastAnswer = ok;
 
     return () => {
-        deferNotification(() => {
+        deferReport(() => {
             for (const callback of callbacks) {
                 if (state.lastAnswer === undefined) {
                     return;

@@ -1,5 +1,5 @@
 import type { EnvironmentInjector } from "@angular/core";
-import { createEnvironmentInjector, inject, InjectionToken, Injector, PLATFORM_ID, runInInjectionContext } from "@angular/core";
+import { createEnvironmentInjector, DestroyRef, inject, InjectionToken, Injector, PLATFORM_ID, runInInjectionContext } from "@angular/core";
 import { LunoraClient } from "@lunora/client";
 import { describe, expect, it, vi } from "vitest";
 
@@ -33,6 +33,8 @@ describe("provideLunora initialAuth", () => {
         expect(shown(runInInjectionContext(request(ADA), () => auth()))).toBe("authenticated:ada");
         expect(shown(runInInjectionContext(request(BOB), () => auth()))).toBe("authenticated:bob");
         expect(shown(runInInjectionContext(request(), () => auth()))).toBe("loading:nobody");
+        // The client still comes from DI here, so the platform does too.
+        expect(shown(runInInjectionContext(request(ADA), () => auth({ destroyRef: inject(DestroyRef) })))).toBe("authenticated:ada");
         expect(fetchImpl).not.toHaveBeenCalled();
 
         client.close();

@@ -526,6 +526,15 @@ class LunoraSubscriptionRegistry {
             }
         }
 
+        // A client joining an entry that already holds a value gets it now: the push
+        // that produced it went only to the clients attached at the time.
+        // Before the join below, which replays the answer to `onAnswered`: that handler may read this client's cache.
+        const joinedLive = this.live.get(key);
+
+        if (joinedLive?.state.status === "pushed") {
+            queryClient.setQueryData(queryKey, joinedLive.state.value);
+        }
+
         // The opener's subscription carries the pushes for every consumer of the key, so a later one's window cannot
         // reach the client through it. A joiner holds a subscription of its own that ignores the values, and the
         // client applies the one rule it applies to every adapter: the longest window asked for wins, and a consumer
@@ -535,14 +544,6 @@ class LunoraSubscriptionRegistry {
             : this.client.subscribe(function_, args, () => {}, { keepWarmMs: options.keepWarmMs, onAnswered: options.onAnswered, shardKey });
 
         entry.clients.set(queryClient, (entry.clients.get(queryClient) ?? 0) + 1);
-
-        // A client joining an entry that already holds a value gets it now: the push
-        // that produced it went only to the clients attached at the time.
-        const joinedLive = this.live.get(key);
-
-        if (joinedLive?.state.status === "pushed") {
-            queryClient.setQueryData(queryKey, joinedLive.state.value);
-        }
 
         const { onError } = options;
 

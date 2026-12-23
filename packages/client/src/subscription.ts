@@ -154,9 +154,9 @@ export interface SubscriptionState {
      * one is), so a blank need not clear it; a cache seed and a cold reconnect reset it.
      */
     confirmed?: boolean;
-
     /** Notified when the server rejects this subscription (e.g. admin auth). */
     readonly errorCallbacks: Set<SubscriptionErrorCallback>;
+
     readonly fn: FunctionReference;
 
     readonly id: string;
@@ -364,9 +364,15 @@ export class SubscriptionRegistry {
      * whole point is to release the callback closures each {@link SubscriptionState}
      * holds (`callbacks`, `errorCallbacks`, `checkpointCallbacks` — React state
      * setters and `@lunora/db` collection closures), which otherwise outlive the
-     * closed client for as long as the client object is reachable.
+     * closed client for as long as the client object is reachable. An answer still
+     * being reported (its `onError` closed the client) reads `answerCallbacks`, so
+     * that set is emptied too.
      */
     public clear(): void {
+        for (const state of this.byId.values()) {
+            state.answerCallbacks.clear();
+        }
+
         this.byKey.clear();
         this.byId.clear();
     }

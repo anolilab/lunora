@@ -59,10 +59,11 @@ export interface AuthResult {
  */
 export const auth = (options: AuthOptions = {}): AuthResult => {
     const client = resolveLunoraClient(options.client);
-    const fromInjectionContext = options.destroyRef === undefined;
+    // Either one left out was just resolved from DI. With both given the call may sit outside an injection context, where
+    // there is neither a seed nor a platform to read.
+    const fromInjectionContext = options.client === undefined || options.destroyRef === undefined;
     const destroyRef = options.destroyRef ?? inject(DestroyRef);
-    // With both given explicitly the call may sit outside an injection context, where there is no seed to read.
-    const store = getIdentityStore(client, fromInjectionContext || options.client === undefined ? injectAuthSeed() : undefined);
+    const store = getIdentityStore(client, fromInjectionContext ? injectAuthSeed() : undefined);
 
     const token = signal<string | null>(client.getAuthToken());
     const user = signal<User | null>(store.getUser());

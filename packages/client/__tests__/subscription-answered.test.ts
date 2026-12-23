@@ -208,7 +208,7 @@ describe("subscribe onAnswered", () => {
         fixture.socket()?.receive({ cursor: 1, data: "1", id: count, type: "data" });
         fixture.socket()?.receive({ type: "batchEnd" });
 
-        expect(log).toStrictEqual(["list a", "list answered", "count 1", "count answered"]);
+        expect(log).toStrictEqual(["list a", "count 1", "list answered", "count answered"]);
 
         client.close();
     });
