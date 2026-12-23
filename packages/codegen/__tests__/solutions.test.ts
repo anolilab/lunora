@@ -19,7 +19,7 @@ const LUNORA_MESSAGES = {
     uniqueLiteral: '`unique` must be a literal `true` or `false`, got "someFlag"',
     uniqueRuntime: 'unique constraint violation on "todos"',
     upsertSoftDeleted:
-        'ctx.db.todos.upsert: the insert broke a unique constraint, and a soft-deleted row with the same "slug" still holds its unique values. Find it with findFirst({ where, includeDeleted: true }), then call restore(id) to update it or hardDelete(id) to insert a new row.',
+        'ctx.db.todos.upsert: the insert broke a unique constraint, and a soft-deleted row with the same "slug" still holds its unique values. Pass onDeleted: "restore" to bring that row back and update it. To insert a new row instead, hardDelete(id) it first; findFirst({ where, includeDeleted: true }) finds it.',
 } as const;
 
 const expectedId: Record<keyof typeof LUNORA_MESSAGES, string> = {

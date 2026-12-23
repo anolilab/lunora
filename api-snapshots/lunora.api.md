@@ -8305,6 +8305,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `UpsertOnDeleted` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `UpsertTargetOf` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.

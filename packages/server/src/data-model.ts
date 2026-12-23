@@ -724,20 +724,27 @@ export interface TableWriterFacade<
      * Composes `findFirst` + `insert`/`patch`, so RLS gates each step.
      *
      * On a `.softDelete()` table a deleted row keeps its unique values. When one holds the `target` key this throws
-     * `CONFLICT`; call {@link TableWriterFacade.restore} or {@link TableWriterFacade.hardDelete} on that row first.
+     * `CONFLICT` by default. With `onDeleted: "restore"` it brings that row back, patches it as it would a live match
+     * and returns its id; columns `update` leaves out keep the values they had when the row was deleted. Use it only
+     * with a unique `target`: any deleted row that matches is brought back, whether or not the insert would collide.
      */
     upsert: (args: {
         create: InsertValues<DM, IM, REL, T>;
+        onDeleted?: UpsertOnDeleted;
         target: UpsertTargetOf<DM, T>;
         update?: PatchValues<IM[T], DM[T]> & RelationWrites<DM, REL, T>;
     }) => Promise<{ created: boolean; id: Id<string & T> }>;
 
     /** Sequential {@link TableWriterFacade.upsert} over many rows sharing one `target`; one result per input row, in order. */
     upsertMany: (args: {
+        onDeleted?: UpsertOnDeleted;
         rows: ReadonlyArray<{ create: InsertValues<DM, IM, REL, T>; update?: PatchValues<IM[T], DM[T]> & RelationWrites<DM, REL, T> }>;
         target: UpsertTargetOf<DM, T>;
     }) => Promise<{ created: boolean; id: Id<string & T> }[]>;
 }
+
+/** What an `upsert` does when only a soft-deleted row matches: fail with `CONFLICT`, or bring the row back and patch it. */
+export type UpsertOnDeleted = "error" | "restore";
 
 /** Conflict target for `upsert`/`upsertMany`: one column of table `T`, or a tuple of them. */
 export type UpsertTargetOf<DM, T extends keyof DM> = ReadonlyArray<keyof DM[T] & string> | (keyof DM[T] & string);
