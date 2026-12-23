@@ -319,6 +319,28 @@ describe("vector sync records and retries", () => {
         expect(alarms).toStrictEqual([]);
     });
 
+    it("keeps the records, without waking the shard for them, while no index is configured", async () => {
+        expect.assertions(3);
+
+        embed = down;
+        await new VectorShard().mutate(async (db) => db.insert("posts", { body: "hello" }));
+        alarms = [];
+
+        const unconfigured = new VectorShard();
+
+        unconfigured.configured = false;
+        await unconfigured.admin(ADMIN_FUNCTIONS.getVectorSyncQueue);
+        await tickAfter(unconfigured, VECTOR_SYNC_GRACE_MS);
+
+        expect(alarms).toStrictEqual([]);
+        expect(queue()).toHaveLength(1);
+
+        embed = async () => {};
+        await new VectorShard().alarm();
+
+        expect(queue()).toStrictEqual([]);
+    });
+
     describe("with a sync that never returns", () => {
         /** The shard's bound on waiting for the after-commit chain — not exported, so pinned here. */
         const AFTER_COMMIT_WAIT_MS = 15_000;

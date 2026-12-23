@@ -129,11 +129,15 @@ class VectorSyncRunner {
         return next === undefined || !(this.draining || this.host.stalled()) ? next : Math.max(next, this.host.now() + VECTOR_SYNC_STALLED_MS);
     }
 
-    /** Wake the shard for records an earlier instance left behind. Called once per instance. */
+    /**
+     * Wake the shard for records an earlier instance left behind. Called once per
+     * instance. Without a configured index nothing can sync them, so they are kept, for
+     * the deploy that brings it back, but wake nothing.
+     */
     public armRetry(): void {
         const dueAt = this.nextAt();
 
-        if (dueAt !== undefined) {
+        if (dueAt !== undefined && this.host.target() !== undefined) {
             this.wake(Math.max(dueAt, this.host.now()));
         }
     }

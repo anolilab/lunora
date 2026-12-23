@@ -7517,7 +7517,12 @@ abstract class ShardDO {
 
             // A copy of another shard's rows is not this instance's to index.
             if (this.replica === undefined && this.remoteData === undefined) {
-                this.vectorSyncRunner.armRetry();
+                // Contained, like the alerts below: it calls the app's own `vectors` factory.
+                try {
+                    this.vectorSyncRunner.armRetry();
+                } catch (error: unknown) {
+                    this.recordShapeError("vectors:sync", error);
+                }
             }
 
             // Before the first dispatch is served: an `issue` rule's baseline is the shard's start, so a

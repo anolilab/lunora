@@ -813,6 +813,16 @@ have been exposed, rotate the user passwords and sessions it could read.
 **Migration:** delete `keepWarmMs` from a `liveQueryProvenance` call and pass it to the `liveQuery`
 that reads the same query.
 
+### An action no longer fails when a vector sync does
+
+An action that wrote a row of a table with a vector index used to throw when the embedder or
+Vectorize was unreachable, although the row was already committed. The write now returns, and the
+shard retries the sync. A mutation behaved this way before, but nothing retried its sync.
+
+**Migration:** run `lunora codegen`. Remove a `catch` or a scheduled re-write that only worked around
+a failed sync, and use `getVectorSyncQueue` to see what is still waiting. See
+[Failed syncs](/docs/concepts/vector-search#failed-syncs).
+
 ### The Rust SDK: a shape view's `on_rows` borrows its rows
 
 `RowsHandler` is now `Option<Box<dyn Fn(&[&WireValue]) + Send>>`. It used to take `&[WireValue]`, and
