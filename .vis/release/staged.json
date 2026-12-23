@@ -3,6 +3,30 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-23T19:09:42.170Z",
+      "key": "@lunora/errors@1.0.0-alpha.120"
+    },
+    {
+      "at": "2026-12-23T19:09:42.170Z",
+      "key": "@lunora/shard-engine@1.0.0-alpha.258"
+    },
+    {
+      "at": "2026-12-23T19:09:42.170Z",
+      "key": "@lunora/server@1.0.0-alpha.331"
+    },
+    {
+      "at": "2026-12-23T19:09:42.170Z",
+      "key": "@lunora/codegen@1.0.0-alpha.509"
+    },
+    {
+      "at": "2026-12-23T19:09:42.170Z",
+      "key": "@lunora/do@1.0.0-alpha.350"
+    },
+    {
+      "at": "2026-12-23T19:09:42.170Z",
+      "key": "@lunora/testing@1.0.0-alpha.355"
+    },
+    {
       "at": "2026-12-23T15:47:52.660Z",
       "key": "@lunora/errors@1.0.0-alpha.119"
     },
@@ -377,32 +401,8 @@
     {
       "at": "2026-12-22T19:01:51.697Z",
       "key": "@lunora/platform-node@1.0.0-alpha.248"
-    },
-    {
-      "at": "2026-12-22T19:01:51.697Z",
-      "key": "@lunora/cli@1.0.0-alpha.563"
-    },
-    {
-      "at": "2026-12-22T19:01:51.697Z",
-      "key": "@lunora/do@1.0.0-alpha.344"
-    },
-    {
-      "at": "2026-12-22T19:01:51.697Z",
-      "key": "@lunora/hyperdrive@1.0.0-alpha.241"
-    },
-    {
-      "at": "2026-12-22T19:01:51.697Z",
-      "key": "@lunora/payment@1.0.0-alpha.291"
-    },
-    {
-      "at": "2026-12-22T19:01:51.697Z",
-      "key": "@lunora/platform-celld@1.0.0-alpha.49"
-    },
-    {
-      "at": "2026-12-22T19:01:51.697Z",
-      "key": "@lunora/solid@1.0.0-alpha.308"
     }
   ],
-  "updatedAt": "2026-12-23T15:47:52.661Z",
+  "updatedAt": "2026-12-23T19:09:42.171Z",
   "version": 1
 }
