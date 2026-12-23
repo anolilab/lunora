@@ -114,6 +114,7 @@ import type {
     RelayQueryRun,
     RelayRoomEvent,
     RelayRoomVerdict,
+    RelayStreamOpen,
     RemoteDataLink,
     RemoteWrite,
     RemoteWriteConflict,
@@ -167,6 +168,7 @@ import {
     appendAuditEntry,
     applicationRowChanges,
     armRestore,
+    awaitStreamDelivery,
     awaitWsDrain,
     buildPokeFrames,
     buildSettings,
@@ -259,6 +261,7 @@ import {
     RELAY_QUERY_BATCH,
     RELAY_SIGNATURE_HEADER,
     RelayMember,
+    RelayStreamSocket,
     remoteDataPollIntervalMs,
     remoteDataReadOnlyError,
     remoteDataSideEffectError,
@@ -3459,8 +3462,8 @@ abstract class ShardDO {
     /** The keepalive timer for open live streams. Runs only while at least one is open. */
     private liveKeepalive: ReturnType<typeof setInterval> | undefined;
 
-    /** SSE response bodies this instance created that are neither closed nor cancelled. See {@link ShardDO.hasUnfinishedWork}. */
-    private openLiveStreams = 0;
+    /** Streamed response bodies this instance created, live SSE and relayed streams, that are neither closed nor cancelled. See {@link ShardDO.hasUnfinishedWork}. */
+    private openResponseStreams = 0;
 
     /**
      * Per-socket {@link AbortController} map keyed by stream id, used to
@@ -3900,6 +3903,7 @@ abstract class ShardDO {
             relayLifecycle: (event, socket) => this.dispatchLifecycle(event, this.lifecycleInfo({ subs: {}, ...socket })),
             relayQueryRun: (message) => this.runRelayedQueries(message),
             relayRoomEvent: (event) => this.relayRoomEvent(event),
+            relayStream: (message, signal) => this.serveRelayedStream(message, signal),
             relayWhisperAuthorize: (socket, topic, action) => this.authorizeRelayedWhisper(socket, topic, action),
             computeOpLogShapeSeed: (shape, resolved, subject) => this.computeOpLogShapeSeed(shape, resolved, subject),
             currentCdcEpoch: () => this.currentCdcEpoch(),
@@ -4129,15 +4133,7 @@ abstract class ShardDO {
             // Abort in-flight stream iterators bound to this socket so user
             // handlers stop pumping into a closed channel rather than discovering
             // it on the next yield.
-            const cancellers = this.streamCancellers.get(ws);
-
-            if (cancellers) {
-                for (const controller of cancellers.values()) {
-                    controller.abort();
-                }
-
-                this.streamCancellers.delete(ws);
-            }
+            this.cancelStreams(ws);
 
             // Drop the per-socket subscription memo too — leaving it would pin
             // the socket in the WeakMap until GC and (more importantly) keep the
@@ -4308,7 +4304,7 @@ abstract class ShardDO {
      * body and pending work on its own and never calls it.
      */
     public hasUnfinishedWork(): boolean {
-        return this.openLiveStreams > 0 || this.unfinishedAfterCommitLinks > 0;
+        return this.openResponseStreams > 0 || this.unfinishedAfterCommitLinks > 0;
     }
 
     /**
@@ -9085,7 +9081,11 @@ abstract class ShardDO {
         }
 
         if (envelope.type === "stream" && envelope.query?.functionPath) {
-            this.handleStreamFrame(ws, envelope, envelope.query, envelope.query.functionPath);
+            // Fire-and-forget: a stream owns its error reporting (it sends `type:"error"` frames to the socket). The no-op catch only
+            // guards the rare throw from a socket the runtime already tore down, which must not surface as an unhandled rejection.
+            this.handleStreamFrame(ws, envelope, envelope.query, envelope.query.functionPath).catch(() => {
+                /* socket already gone; nothing to report */
+            });
 
             return;
         }
@@ -10354,8 +10354,8 @@ abstract class ShardDO {
         this.sendFrame(ws, JSON.stringify({ id: envelope.id, type: "ack" }), "control");
     }
 
-    /** A `stream` frame: refuse admin and paid functions, decode the args, and start the stream without awaiting it. */
-    private handleStreamFrame(ws: ShardSocketLike, envelope: SubscriptionEnvelope, query: SubscriptionQuery, functionPath: string): void {
+    /** A `stream` frame: refuse admin and paid functions, decode the args, and run the stream. Resolves once it is over for this socket. */
+    private async handleStreamFrame(ws: ShardSocketLike, envelope: SubscriptionEnvelope, query: SubscriptionQuery, functionPath: string): Promise<void> {
         // Streams are public-only: there is no admin-streaming surface, so
         // anything matching the admin prefix is rejected up front rather
         // than allowed to slip through executeStream().
@@ -10405,12 +10405,7 @@ abstract class ShardDO {
             return;
         }
 
-        // Fire-and-forget: handleStream owns its own error reporting (it
-        // sends `type:"error"` frames to the socket). The trailing no-op
-        // catch only guards the rare pre-try throw path (e.g. ws.send on a
-        // socket the runtime already tore down) so a dead socket can't
-        // surface as an unhandled rejection.
-        this.handleStream(
+        await this.handleStream(
             ws,
             envelope.id,
             functionPath,
@@ -10418,14 +10413,12 @@ abstract class ShardDO {
             // Client input: a non-integer or negative watermark would seed
             // `delivered` past real chunks and silently truncate the stream,
             // so it is normalised here rather than trusted.
-            Number.isInteger(envelope.sinceChunk) && (envelope.sinceChunk as number) > 0 ? (envelope.sinceChunk as number) : 0,
+            Number.isInteger(envelope.sinceChunk) && (envelope.sinceChunk as number) > 0 ? envelope.sinceChunk : 0,
             // Same trust boundary for the resume generation: only a positive
             // integer counts; anything else behaves like an older client
             // that never sent one.
-            Number.isInteger(envelope.generation) && (envelope.generation as number) > 0 ? (envelope.generation as number) : undefined,
-        ).catch(() => {
-            /* socket already gone; nothing to report */
-        });
+            Number.isInteger(envelope.generation) && (envelope.generation as number) > 0 ? envelope.generation : undefined,
+        );
     }
 
     /** A `whisper_subscribe` / `whisper_unsubscribe` frame: join or leave a topic, running a room's `onJoin` / `onLeave`. */
@@ -15865,26 +15858,24 @@ abstract class ShardDO {
             return;
         }
 
-        const reservation = this.reserveStream(ws, id);
+        const controller = this.reserveStream(ws, id);
 
-        if (reservation === undefined) {
+        if (controller === undefined) {
             return;
         }
 
-        let durableAttached = false;
-
         try {
-            durableAttached = await this.startStream(ws, id, functionPath, args, attachment, reservation.controller, sinceSeq, generation);
+            await this.startStream(ws, id, functionPath, args, attachment, controller, sinceSeq, generation);
         } catch (error: unknown) {
-            if (!isStreamCancelled(reservation.controller)) {
+            if (!isStreamCancelled(controller)) {
                 reportStreamError(ws, id, error, "unhandled stream error");
             }
         } finally {
-            this.releaseStream(ws, id, reservation.cancellers, reservation.controller, durableAttached);
+            this.releaseStream(ws, id, controller);
         }
     }
 
-    private reserveStream(ws: ShardSocketLike, id: string): { cancellers: Map<string, AbortController>; controller: AbortController } | undefined {
+    private reserveStream(ws: ShardSocketLike, id: string): AbortController | undefined {
         const existingCancellers = this.streamCancellers.get(ws);
 
         // One live stream per `id`, refused rather than silently replacing the
@@ -15932,7 +15923,8 @@ abstract class ShardDO {
         const cancellers = existingCancellers ?? socketMap(this.streamCancellers, ws);
         const controller = new AbortController();
         cancellers.set(id, controller);
-        return { cancellers, controller };
+
+        return controller;
     }
 
     private async startStream(
@@ -15944,7 +15936,13 @@ abstract class ShardDO {
         controller: AbortController,
         sinceSeq: number,
         generation?: number,
-    ): Promise<boolean> {
+    ): Promise<void> {
+        if (this.relay instanceof RelayMember) {
+            await this.streamFromOwner(this.relay, ws, id, functionPath, args, controller, sinceSeq, generation);
+
+            return;
+        }
+
         const preparation = this.prepareFunction(functionPath, "stream");
 
         if (preparation !== undefined) {
@@ -15955,14 +15953,14 @@ abstract class ShardDO {
                     reportStreamError(ws, id, error, "stream preparation failed");
                 }
 
-                return false;
+                return;
             }
         }
 
         // An unsubscribe or close can land while a cold module is loading.
         // The reservation makes either one visible before a pump exists.
         if (this.isStreamStopped(ws, controller)) {
-            return false;
+            return;
         }
 
         const iterable = this.executeStream(functionPath, args, socketIdentity(attachment));
@@ -15973,7 +15971,7 @@ abstract class ShardDO {
                 JSON.stringify({ error: withDocumentationUrl({ code: "NOT_FOUND", message: `stream not registered: ${functionPath}` }), id, type: "error" }),
             );
 
-            return false;
+            return;
         }
 
         if (iterable.durable) {
@@ -15988,12 +15986,18 @@ abstract class ShardDO {
                 generation,
             );
 
-            return true;
+            return;
+        }
+
+        // The position, or the run named without one, belongs to a durable run, and this function is not durable (any more): a run of its own cannot continue what the
+        // client holds. Refused before the handler runs, so a relay may ask again for a resume without running anything twice.
+        if (sinceSeq > 0 || generation !== undefined) {
+            streamFrames(ws, id).fail({ code: "STREAM_INTERRUPTED", message: "this stream is not durable, so it cannot be resumed; start a new run" });
+
+            return;
         }
 
         await this.pumpStream(ws, id, iterable.iterator, controller);
-
-        return false;
     }
 
     private async pumpStream(
@@ -16005,38 +16009,9 @@ abstract class ShardDO {
         trySendFrame(ws, JSON.stringify({ id, type: "ack" }));
 
         for await (const chunk of iterator(controller.signal)) {
-            if (isStreamCancelled(controller)) {
-                break;
-            }
-
-            // A credential can lapse mid-stream: the inbound check ran once,
-            // on the frame that STARTED this stream, and a pump can outlive
-            // it indefinitely. Tear the iterator down rather than keep
-            // pushing the user's data at an expired socket.
-            if (this.dropIfLapsed(ws)) {
-                controller.abort();
-
-                break;
-            }
-
-            // Defensive backpressure: when the runtime surfaces
-            // `bufferedAmount`, pause iteration if the socket already
-            // has > 1 MiB queued. Without this, a slow consumer can
-            // make the runtime's outbound buffer grow without bound
-            // while we keep pumping `ws.send` calls.
-            await awaitWsDrain(ws);
-
-            // Unsubscribe can release this id while this pump is waiting for
-            // backpressure. Do not let its pending chunk land on a new stream
-            // that has since reused the same id.
-            if (isStreamCancelled(controller)) {
-                break;
-            }
-
-            // The drain can outlast the credential or the revalidation window.
-            if (this.dropIfLapsed(ws)) {
-                controller.abort();
-
+            // A credential can lapse mid-stream: the inbound check ran once, on the frame that STARTED this stream, and a pump can
+            // outlive it indefinitely. An unsubscribe can also free this id, for a new stream to take, while the socket drains.
+            if (!(await awaitStreamDelivery(ws, controller, () => this.dropIfLapsed(ws)))) {
                 break;
             }
 
@@ -16052,14 +16027,11 @@ abstract class ShardDO {
         return isStreamCancelled(controller) || this.closingSockets.has(ws);
     }
 
-    private releaseStream(
-        ws: ShardSocketLike,
-        id: string,
-        cancellers: Map<string, AbortController>,
-        controller: AbortController,
-        durableAttached: boolean,
-    ): void {
-        if (durableAttached || cancellers.get(id) !== controller) {
+    /** Free a stream's id on its socket, unless a later stream has taken it. */
+    private releaseStream(ws: ShardSocketLike, id: string, controller: AbortController): void {
+        const cancellers = this.streamCancellers.get(ws);
+
+        if (cancellers?.get(id) !== controller) {
             return;
         }
 
@@ -16070,6 +16042,90 @@ abstract class ShardDO {
         if (cancellers.size === 0) {
             this.streamCancellers.delete(ws);
         }
+    }
+
+    /** Abort every stream of `ws`. */
+    private cancelStreams(ws: ShardSocketLike): void {
+        for (const controller of this.streamCancellers.get(ws)?.values() ?? []) {
+            controller.abort();
+        }
+
+        this.streamCancellers.delete(ws);
+    }
+
+    /** The relay's half of a stream: the owner runs it, and this DO delivers its frames to the socket it holds. */
+    private async streamFromOwner(
+        relay: RelayMember,
+        ws: ShardSocketLike,
+        id: string,
+        functionPath: string,
+        args: Record<string, unknown>,
+        controller: AbortController,
+        sinceChunk: number,
+        generation?: number,
+    ): Promise<void> {
+        // A `connect` just ahead of this frame stores the client id only once the relay has attached, and the owner keys an anonymous
+        // caller's durable run on that id. It waits on the same attach, and first, so the attachment read here has it.
+        await relay.announce();
+
+        // The attach can outlast the credential, which the owner does not judge.
+        if (this.isStreamStopped(ws, controller) || this.dropIfLapsed(ws)) {
+            return;
+        }
+
+        const settled = await relay.runStream(
+            ws,
+            {
+                args: encodeWire(args) as Record<string, unknown>,
+                functionPath,
+                ...(generation === undefined ? {} : { generation }),
+                ...(sinceChunk > 0 ? { sinceChunk } : {}),
+                socket: relayedSocket(this.readAttachment(ws)),
+                streamId: id,
+            },
+            controller,
+        );
+
+        if (!settled) {
+            const code = "SHARD_UNAVAILABLE";
+
+            this.sendSubscriptionError(ws, id, code, "the shard owner stopped answering the stream", undefined, this.ownerRetryHintMs(code));
+        }
+    }
+
+    /**
+     * The owner's half of {@link ShardDO.streamFromOwner}: run the stream as one on a socket held here, against a stand-in whose frames
+     * become the response body. Answers before the stream produces anything, so the relay's request is never left waiting for headers.
+     */
+    private serveRelayedStream({ args, functionPath, generation, sinceChunk, socket, streamId }: RelayStreamOpen, signal: AbortSignal): Response {
+        const proxy = new RelayStreamSocket(
+            // The relay holds the socket's current deadlines, which a re-auth moves, and checks them before each frame it delivers. A copy
+            // checked here would end a stream whose credential has been renewed. An absent window would be granted afresh, so it is unbounded.
+            { subs: {}, ...socket, adminUntil: undefined, expiresAt: undefined, revalidateAt: Number.POSITIVE_INFINITY },
+            () => {
+                this.openResponseStreams -= 1;
+                this.cancelStreams(proxy);
+            },
+        );
+        const query = { args, functionPath };
+        const close = (): void => {
+            proxy.close();
+        };
+
+        this.openResponseStreams += 1;
+        // Errors are frames in the body; what rejects is a send on a body the relay has already cancelled.
+        this.handleStreamFrame(proxy, { generation, id: streamId, query, sinceChunk, type: "stream" }, query, functionPath)
+            .finally(close)
+            .catch(() => undefined);
+
+        // As for a live SSE connection: an abrupt disconnect can reach the request's signal alone.
+        if (signal.aborted) {
+            close();
+        } else {
+            signal.addEventListener("abort", close, { once: true });
+        }
+
+        return new Response(proxy.body, { headers: { "content-type": "application/x-ndjson" } });
     }
 
     /**
@@ -16110,22 +16166,13 @@ abstract class ShardDO {
         // The claims are part of the key: a run produced under one tenant's claims is never attached to the same user's
         // socket after a claims change, which starts a run of its own, as a cold resume would.
         const runKey = `${caller}\u0000${claimsFingerprint(attachment.userId, attachment.identity)}\u0000${functionPath}:${stableWireKey(args)}`;
-        const cancellers = socketMap(this.streamCancellers, ws);
         const frames = streamFrames(ws, id);
+        // Settles when this consumer is done, which is not when the run is: a cancelled stream leaves its run going.
+        const ended = Promise.withResolvers<undefined>();
+        const relayed = ws instanceof RelayStreamSocket ? ws : undefined;
 
+        relayed?.markDurable();
         frames.ack();
-
-        const detach = (): void => {
-            if (cancellers.get(id) === controller) {
-                cancellers.delete(id);
-            }
-
-            // Drop the now-empty per-socket canceller map so a socket that churns
-            // through many short-lived streams doesn't accumulate empty `Map`s.
-            if (cancellers.size === 0) {
-                this.streamCancellers.delete(ws);
-            }
-        };
 
         let delivered = 0;
 
@@ -16139,7 +16186,7 @@ abstract class ShardDO {
                 // sink contract's "this consumer is gone", so the runner drops it
                 // and the transcript keeps producing for whoever else is attached.
                 if (this.dropIfLapsed(ws)) {
-                    detach();
+                    ended.resolve(undefined);
 
                     return false;
                 }
@@ -16150,12 +16197,20 @@ abstract class ShardDO {
             },
             complete: () => {
                 frames.complete();
-                detach();
+                ended.resolve(undefined);
             },
             fail: (failure) => {
                 frames.fail(failure);
-                detach();
+                ended.resolve(undefined);
             },
+            ...(relayed === undefined
+                ? {}
+                : {
+                      accepted: (run) => {
+                          relayed.markDurable(run);
+                      },
+                      queue: relayed,
+                  }),
         };
 
         // Cancelling a durable stream detaches this consumer; the producer keeps
@@ -16163,17 +16218,21 @@ abstract class ShardDO {
         // the whole point of declaring it durable.
         controller.signal.addEventListener("abort", () => {
             this.durableStreams.detach(runKey, sink);
-            detach();
+            ended.resolve(undefined);
         });
 
-        await this.durableStreams.attach({
-            ...(generation === undefined ? {} : { generation }),
-            iterator: registration.iterator,
-            runKey,
-            sinceChunk,
-            sink,
-            ...(registration.durable.ttlMs === undefined ? {} : { ttlMs: registration.durable.ttlMs }),
-        });
+        this.durableStreams
+            .attach({
+                ...(generation === undefined ? {} : { generation }),
+                iterator: registration.iterator,
+                runKey,
+                sinceChunk,
+                sink,
+                ...(registration.durable.ttlMs === undefined ? {} : { ttlMs: registration.durable.ttlMs }),
+            })
+            .catch(ended.reject);
+
+        await ended.promise;
     }
 
     /**
@@ -22478,7 +22537,7 @@ abstract class ShardDO {
         const endStream = (): void => {
             if (streamOpen) {
                 streamOpen = false;
-                this.openLiveStreams -= 1;
+                this.openResponseStreams -= 1;
             }
         };
 
@@ -22530,7 +22589,7 @@ abstract class ShardDO {
             { highWaterMark: ShardDO.MAX_LIVE_QUEUED_BYTES, size: (chunk) => chunk.byteLength },
         );
 
-        this.openLiveStreams += 1;
+        this.openResponseStreams += 1;
         this.liveSubscribers.set(connectionId, subscriber);
         this.startLiveKeepalive();
 

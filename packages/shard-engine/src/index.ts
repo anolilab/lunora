@@ -414,12 +414,14 @@ export type {
     RelayShapeSeed,
     RelayShapeSubscribe,
     RelayShapeUnsubscribe,
+    RelayStreamOpen,
 } from "./relay";
 export { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, relayCountFor, shapeRoutingKey } from "./relay";
 export type { RelayHost, RelayPokeDelivery } from "./relay-hub";
 export { createRelayLink, DEFAULT_MAX_RELAYS, OwnerRelay, RelayMember } from "./relay-hub";
 export type { RelayedOutcome, RelayedRun } from "./relay-query-batch";
 export { RELAY_QUERY_BATCH } from "./relay-query-batch";
+export { RelayStreamSocket } from "./relay-stream";
 export type { RemoteCommitAnswer, RemoteDataLink, RemoteDataVerdict } from "./remote-data";
 export {
     createRemoteDataLink,
@@ -573,7 +575,15 @@ export { WORKERD_SQLITE_LIMITS } from "./sql-engine";
 // compared by a parity test, so there must be exactly one encoder and one
 // decoder of each.
 export { BIGINT_KEY_DIGITS, bigintSqlKey, decodeBigintSqlKey, decodeFloat64SqlKey, float64SqlKey } from "./sql-projection"; // secret-scanner:allow -- export list of codec names, not a credential
-export { awaitWsDrain, DELTA_PLACEHOLDER_TABLE, deltaTableFor, subscriptionFrames, subscriptionListDeltas, trySendFrame } from "./subscription-delivery";
+export {
+    awaitStreamDelivery,
+    awaitWsDrain,
+    DELTA_PLACEHOLDER_TABLE,
+    deltaTableFor,
+    subscriptionFrames,
+    subscriptionListDeltas,
+    trySendFrame,
+} from "./subscription-delivery";
 export type { ChangedKeys, SubscriptionReadFootprint } from "./subscription-range-gate";
 export { mergeChangedKeys, recordChangedKeys, writeTouchesMemo } from "./subscription-range-gate";
 export type {

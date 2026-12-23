@@ -42,6 +42,12 @@ const MAX_DURABLE_STREAM_CHUNKS = 50_000;
  */
 const MAX_DURABLE_STREAM_BYTES = 64 * 1024 * 1024;
 
+/**
+ * The most persisted chunks a replay reads at a time, so a long transcript is never in memory as a whole. A replay starts with one and
+ * doubles, so a consumer that leaves early cost at most about twice what it took, however large the chunks are.
+ */
+const REPLAY_PAGE_CHUNKS = 64;
+
 /** Default retention for a finished transcript: long enough to survive a reload and a commute. */
 const DEFAULT_TTL_MS = 86_400_000;
 
@@ -54,6 +60,9 @@ const GC_INTERVAL_MS = 3_600_000;
  * longer in the set.
  */
 interface DurableStreamSink {
+    /** Told which run this consumer was given, before any chunk of it: a resume can then name the run while it holds no chunk yet. */
+    readonly accepted?: (generation: number) => void;
+
     /**
      * Deliver one chunk. `false` = the consumer is gone, and the sink is
      * dropped. `generation` is the run's `startedAt` stamp — the host forwards
@@ -64,6 +73,12 @@ interface DurableStreamSink {
     readonly complete: () => void;
     /** The run failed — the message is already redacted. */
     readonly fail: (failure: { code: string; docsUrl?: string; message: string }) => void;
+
+    /**
+     * Set on a sink whose consumer reads at its own pace. The run never waits for it: past `backlogged` the sink leaves the run, and
+     * once `drained` resolves it gets the rest from the transcript.
+     */
+    readonly queue?: { readonly backlogged: boolean; readonly drained: () => Promise<void> };
 }
 
 /** What an attach should do about the run row it found — see {@link decideDurableAttach}. */
@@ -98,10 +113,13 @@ type DurableAttachDecision = "attach" | "interrupted" | "reclaim" | "replay-term
  * a generator can keep producing under a key whose row is gone. A live producer
  * is always attachable — it is the run, row or no row — and its in-memory stamp
  * is what a resume is checked against in that window.
+ *
+ * A finished run is also still owed to a caller that names it without holding a chunk (it was cut before the first one), and to anyone
+ * who asks while a slow consumer is `draining` it: reclaiming it then would delete the tail that consumer has yet to read.
  */
 const decideDurableAttach = (
     run: DurableStreamRun | undefined,
-    context: { generation?: number; live?: { generation: number }; resuming: boolean },
+    context: { draining?: boolean; generation?: number; live?: { generation: number }; resuming: boolean },
 ): DurableAttachDecision => {
     // The stamp of the run under this key, from whichever source still knows it.
     const current = run?.startedAt ?? context.live?.generation;
@@ -122,7 +140,7 @@ const decideDurableAttach = (
     }
 
     if (run.status === "complete" || run.status === "error") {
-        return context.resuming ? "replay-terminal" : "reclaim";
+        return context.resuming || context.draining === true || context.generation === run.startedAt ? "replay-terminal" : "reclaim";
     }
 
     // `running` with no live producer: the instance died mid-generation.
@@ -146,6 +164,12 @@ interface DurableStreamAttach {
     readonly sink: DurableStreamSink;
     /** Retention for a run this attach starts. */
     readonly ttlMs?: number;
+}
+
+/** A run producing on this instance, with the attach each of its consumers made. */
+interface LiveRun {
+    generation: number;
+    sinks: Map<DurableStreamSink, DurableStreamAttach>;
 }
 
 const failureOf = (body: ErrorBody): { code: string; docsUrl?: string; message: string } => {
@@ -190,7 +214,10 @@ const failInterrupted = (mismatched: boolean, sink: DurableStreamSink, replay: (
 class DurableStreamRunner {
     private lastTrimAt = 0;
 
-    private readonly runs = new Map<string, { generation: number; sinks: Set<DurableStreamSink> }>();
+    /** Sinks that left a run until their queue drains, with the run's key. One detached meanwhile is gone from here. */
+    private readonly draining = new Map<DurableStreamSink, string>();
+
+    private readonly runs = new Map<string, LiveRun>();
 
     private readonly sql: () => SqlExec;
 
@@ -245,6 +272,7 @@ class DurableStreamRunner {
 
     /** Detach a consumer without disturbing the producer — cancelling a durable stream leaves the run going. */
     public detach(runKey: string, sink: DurableStreamSink): void {
+        this.draining.delete(sink);
         this.runs.get(runKey)?.sinks.delete(sink);
     }
 
@@ -263,15 +291,25 @@ class DurableStreamRunner {
         // A TTL sweep can delete the row of a still-producing run, so the live
         // producer's own stamp stands in for the row's when there is no row.
         const current = run?.startedAt ?? live?.generation;
-        const decision = decideDurableAttach(run, { generation: request.generation, live, resuming });
+        const decision = decideDurableAttach(run, { draining: this.isDraining(runKey), generation: request.generation, live, resuming });
         const replay = (): boolean => {
-            for (const chunk of readStreamChunks(sql, runKey, sinceChunk)) {
-                if (!sink.chunk({ data: JSON.parse(chunk.dataJson) as unknown, generation: current, seq: chunk.seq })) {
-                    return false;
+            let since = sinceChunk;
+
+            for (let limit = 1; ; limit = Math.min(limit * 2, REPLAY_PAGE_CHUNKS)) {
+                const page = readStreamChunks(sql, runKey, since, limit);
+
+                for (const chunk of page) {
+                    if (!this.offer(request, { data: JSON.parse(chunk.dataJson) as unknown, generation: current, seq: chunk.seq })) {
+                        return false;
+                    }
+
+                    since = chunk.seq;
+                }
+
+                if (page.length < limit) {
+                    return true;
                 }
             }
-
-            return true;
         };
 
         if (decision === "replay-terminal") {
@@ -293,9 +331,11 @@ class DurableStreamRunner {
         }
 
         if (live) {
+            sink.accepted?.(live.generation);
+
             // Replay the prefix this attach missed, THEN subscribe.
             if (replay()) {
-                live.sinks.add(sink);
+                live.sinks.set(sink, request);
             }
 
             return;
@@ -311,8 +351,9 @@ class DurableStreamRunner {
         const startedAt = Math.max(Date.now(), run === undefined ? 0 : run.startedAt + 1);
 
         claimStreamRun(sql, runKey, startedAt, request.ttlMs ?? DEFAULT_TTL_MS);
+        sink.accepted?.(startedAt);
 
-        const state = { generation: startedAt, sinks: new Set<DurableStreamSink>([sink]) };
+        const state = { generation: startedAt, sinks: new Map([[sink, request]]) };
 
         this.runs.set(runKey, state);
 
@@ -327,17 +368,38 @@ class DurableStreamRunner {
         await producing;
     }
 
+    /** Whether a consumer of `runKey` waits for its queue to drain before it reads on from the transcript. */
+    private isDraining(runKey: string): boolean {
+        return [...this.draining.values()].includes(runKey);
+    }
+
+    /** Hand `chunk` to a consumer; `false` when it left the run, for good or until its queue drains. */
+    private offer(request: DurableStreamAttach, chunk: { data: unknown; generation?: number; seq: number }): boolean {
+        const { sink } = request;
+
+        // The first chunk always goes: a consumer that holds none has nothing to resume from, and would start a new run.
+        if (sink.queue?.backlogged !== true || chunk.seq === 1) {
+            return sink.chunk(chunk);
+        }
+
+        this.draining.set(sink, request.runKey);
+
+        const resumed = sink.queue
+            .drained()
+            .then(() => (this.draining.delete(sink) ? this.attach({ ...request, generation: chunk.generation, sinceChunk: chunk.seq - 1 }) : undefined));
+
+        this.waitUntil?.(resumed);
+
+        return false;
+    }
+
     /**
      * Drive one run: persist each chunk under the next `seq`, then fan it out to
      * whichever consumers are attached right now — possibly none, since a run
      * whose viewers all left still finishes and is still there for the next
      * attach.
      */
-    private async produce(
-        runKey: string,
-        iterator: (signal: AbortSignal) => AsyncIterable<unknown>,
-        state: { generation: number; sinks: Set<DurableStreamSink> },
-    ): Promise<void> {
+    private async produce(runKey: string, iterator: (signal: AbortSignal) => AsyncIterable<unknown>, state: LiveRun): Promise<void> {
         const sql = this.sql();
         // Not wired to any consumer's cancel: a consumer leaving must not end the
         // run. The controller exists to satisfy the handler's signature.
@@ -366,12 +428,12 @@ class DurableStreamRunner {
 
                 appendStreamChunk(sql, runKey, seq, encoded);
 
-                for (const sink of state.sinks) {
+                for (const [sink, request] of state.sinks) {
                     // A consumer that refused the frame is gone: drop it rather
                     // than re-attempting on every remaining chunk. It loses
                     // nothing — the transcript is durable and it resumes from its
                     // last `seq`.
-                    if (!sink.chunk({ data, generation: state.generation, seq })) {
+                    if (!this.offer(request, { data, generation: state.generation, seq })) {
                         state.sinks.delete(sink);
                     }
                 }
@@ -379,7 +441,7 @@ class DurableStreamRunner {
 
             finishStreamRun(sql, runKey, "complete", seq);
 
-            for (const sink of state.sinks) {
+            for (const sink of state.sinks.keys()) {
                 sink.complete();
             }
         } catch (error: unknown) {
@@ -397,7 +459,7 @@ class DurableStreamRunner {
 
             finishStreamRun(sql, runKey, "error", seq, failure);
 
-            for (const sink of state.sinks) {
+            for (const sink of state.sinks.keys()) {
                 sink.fail(failure);
             }
         } finally {
@@ -416,7 +478,7 @@ class DurableStreamRunner {
         this.lastTrimAt = now;
 
         try {
-            trimStreamRuns(sql, now, new Set(this.runs.keys()));
+            trimStreamRuns(sql, now, new Set([...this.runs.keys(), ...this.draining.values()]));
         } catch {
             // Best-effort GC (pre-migration shard, stub sql handle) must never
             // fail the stream that triggered it.

@@ -61,12 +61,14 @@ import type {
     RelayShapeSeed,
     RelayShapeSubscribe,
     RelayShapeUnsubscribe,
+    RelayStreamOpen,
     RelayTablesChanged,
 } from "./relay";
 import { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, parseRelayName, relayName, relayProxyKey, shapeRoutingKey } from "./relay";
 import RelayOwedChanges from "./relay-owed-changes";
 import type { RelayedRun } from "./relay-query-batch";
 import { RelayQueryBatcher } from "./relay-query-batch";
+import { pumpRelayStream } from "./relay-stream";
 import type { CheckpointSubject } from "./shape-checkpoint";
 import { shapeCheckpointScope, signCheckpointFor } from "./shape-checkpoint";
 import type { ShapeRowOp } from "./shape-global-diff";
@@ -242,6 +244,8 @@ interface RelayHost {
     relayQueryRun: (message: RelayQueryRun) => Promise<RelayQueryReply>;
     /** Run a room event a relay forwarded (join, leave or message) as the relay-hosted socket on the owner, and report whether it was admitted. */
     relayRoomEvent: (event: RelayRoomEvent) => Promise<RelayRoomVerdict>;
+    /** Owner side: run a stream for a relay-held socket, answered with a body that carries its frames until it ends or `signal` aborts. */
+    relayStream: (message: RelayStreamOpen, signal: AbortSignal) => Response;
     /** Owner side: the app's `onWhisper` verdict for a relay-held socket. */
     relayWhisperAuthorize: (socket: RelayedSocket, topic: string, action: "send" | "subscribe") => Promise<boolean>;
     /** Resolve a shape under a given identity (RLS-correct); the codegen subclass dispatches via its generated registry. */
@@ -544,6 +548,9 @@ abstract class RelayLink {
 
                 return noContent();
             }
+            case "relay_stream_open": {
+                return this.onStreamOpen(message, request.signal);
+            }
             case "relay_tables_changed": {
                 this.host.applyChangedTables(new Set(message.changed), new Map(message.keys), new Set(message.bookmarks));
 
@@ -779,6 +786,9 @@ abstract class RelayLink {
 
     /** Control-channel hook: an owner runs a relay's live queries; a relay refuses (it holds no rows to run them on). */
     protected abstract onQueryRun(message: RelayQueryRun): Promise<Response>;
+
+    /** Control-channel hook: an owner runs a stream for a relay's socket; a relay refuses (it holds no rows to run it on). */
+    protected abstract onStreamOpen(message: RelayStreamOpen, signal: AbortSignal): Response;
 
     /** Control-channel hook: an owner builds the seed frames for a relay subscriber; a relay errors (it can't seed). */
     protected abstract onShapeSubscribe(message: RelayShapeSubscribe): RelayShapeSeed;
@@ -1204,6 +1214,10 @@ class OwnerRelay extends RelayLink {
         }
 
         return jsonRelayResponse(await this.host.relayQueryRun(message));
+    }
+
+    protected override onStreamOpen(message: RelayStreamOpen, signal: AbortSignal): Response {
+        return this.host.relayStream(message, signal);
     }
 
     protected override onShapeSubscribe(message: RelayShapeSubscribe): RelayShapeSeed {
@@ -2184,6 +2198,32 @@ class RelayMember extends RelayLink {
         return this.queries.run(functionPath, request, bookmark);
     }
 
+    /**
+     * Run a stream on the owner for `ws` and deliver its frames, until it ends or `controller` aborts; see {@link pumpRelayStream}.
+     * @returns `false` when the owner did not answer, or went away and the stream cannot be continued; the client has not been told
+     */
+    public runStream(ws: ShardSocketLike, request: Omit<RelayStreamOpen, "type">, controller: AbortController): Promise<boolean> {
+        return pumpRelayStream({
+            controller,
+            dropIfLapsed: () => this.host.dropIfLapsed(ws),
+            open: async (message) => {
+                const pending = this.requestRelayMessage(this.roleId.ownerKey, message);
+                // The owner answers before it runs anything, so only the start of the body is bounded, never the stream.
+                const response = await withRelayDeadline(pending, RELAY_QUERY_TIMEOUT_MS);
+                const body = response?.ok === true && !controller.signal.aborted ? response.body : undefined;
+
+                if (!body) {
+                    // An answer nobody reads, now or past the deadline, would keep the stream running on the owner.
+                    releaseUnread(pending, undefined);
+                }
+
+                return body ?? undefined;
+            },
+            request: { ...request, type: "relay_stream_open" },
+            ws,
+        });
+    }
+
     // eslint-disable-next-line class-methods-use-this -- role hook: only an owner broadcasts deltas
     public override forwardDelta(): Promise<void> {
         return Promise.resolve();
@@ -2537,6 +2577,11 @@ class RelayMember extends RelayLink {
     // eslint-disable-next-line class-methods-use-this -- role hook: a relay holds no rows to run a query on
     protected override onQueryRun(): Promise<Response> {
         return Promise.resolve(new Response("a relay runs no queries", { status: 421 }));
+    }
+
+    // eslint-disable-next-line class-methods-use-this -- role hook: a relay holds no rows to run a stream on
+    protected override onStreamOpen(): Response {
+        return new Response("a relay runs no streams", { status: 421 });
     }
 
     // eslint-disable-next-line class-methods-use-this -- role hook: a relay can't seed (no op-log) — the owner does

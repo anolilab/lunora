@@ -394,4 +394,52 @@ describe("celld conformance run", () => {
             }
         });
     });
+
+    describe("a stream on a relay-held socket", () => {
+        // The relay cell reads the owner cell's frames from a fetch response that stays open. What celld has to provide is that the
+        // body arrives as it is written, and that cancelling it reaches a handler that is not producing anything.
+        it("runs on the owner cell, and is cancelled there by an unsubscribe", async () => {
+            expect.assertions(2);
+
+            const ws = new WebSocket(`${fleet.origin.replace("http", "ws")}/relay-stream/ws`);
+            const chunk = new Promise<unknown>((resolve, reject) => {
+                ws.addEventListener("message", (event) => {
+                    const frame = JSON.parse(String(event.data)) as { data?: unknown; type: string };
+
+                    if (frame.type === "chunk") {
+                        resolve(frame.data);
+                    } else if (frame.type === "error") {
+                        reject(new Error(String(event.data)));
+                    }
+                });
+                ws.addEventListener("error", () => {
+                    reject(new Error("the relay cell refused the socket"));
+                });
+            });
+
+            ws.addEventListener("open", () => {
+                ws.send(JSON.stringify({ id: "s1", query: { args: {}, functionPath: "tck:tail" }, type: "stream" }));
+            });
+
+            try {
+                await expect(chunk).resolves.toBe("tck-stream");
+
+                ws.send(JSON.stringify({ id: "s1", type: "unsubscribe" }));
+
+                const { cancelled } = await pollUntil(
+                    async () => {
+                        const response = await fetch(`${fleet.origin}/relay-stream/cancelled`);
+
+                        return response.json<{ cancelled: boolean }>();
+                    },
+                    (state) => state.cancelled,
+                    { deadlineMs: 5000, intervalMs: 25 },
+                );
+
+                expect(cancelled).toBe(true);
+            } finally {
+                ws.close();
+            }
+        });
+    });
 });
