@@ -479,6 +479,139 @@ describe("durableStreamRunner.attach", () => {
         );
     });
 
+    /** A finished run of 200 chunks, and how many of its rows each read since returned. */
+    const longRun = async (): Promise<{ iterator: () => AsyncIterable<unknown>; reads: number[]; runner: DurableStreamRunner }> => {
+        const reads: number[] = [];
+        const sql: typeof harness.sql = {
+            exec: (query: string, ...bindings: unknown[]) => {
+                const cursor = harness.sql.exec(query, ...bindings);
+
+                if (!query.includes("data_json FROM")) {
+                    return cursor;
+                }
+
+                const rows = cursor.toArray();
+
+                reads.push(rows.length);
+
+                return Object.assign(Object.create(cursor) as typeof cursor, { toArray: () => rows });
+            },
+        } as typeof harness.sql;
+        const runner = new DurableStreamRunner({ sql: () => sql });
+        const iterator = async function* (): AsyncGenerator<number> {
+            for (let index = 1; index <= 200; index += 1) {
+                yield index;
+            }
+        };
+
+        await runner.attach({ iterator, runKey: "run-a", sinceChunk: 0, sink: recordingSink().sink });
+
+        return { iterator, reads, runner };
+    };
+
+    it("replays a long transcript in pages, and reads one chunk for a consumer that has left", async () => {
+        expect.assertions(4);
+
+        const { iterator, reads, runner } = await longRun();
+
+        const seqs: number[] = [];
+        const complete = vi.fn<() => void>();
+
+        await runner.attach({
+            iterator,
+            runKey: "run-a",
+            sinceChunk: 10,
+            sink: { chunk: ({ seq }) => seqs.push(seq) > 0, complete, fail: vi.fn<() => void>() },
+        });
+
+        expect(seqs).toStrictEqual(Array.from({ length: 190 }, (_, index) => index + 11));
+        expect(complete).toHaveBeenCalledTimes(1);
+
+        expect(Math.max(...reads)).toBe(64);
+
+        reads.length = 0;
+        await runner.attach({
+            iterator,
+            runKey: "run-a",
+            sinceChunk: 10,
+            sink: { chunk: () => false, complete, fail: vi.fn<() => void>() },
+        });
+
+        expect(reads).toStrictEqual([1]);
+    });
+
+    it("feeds a slow consumer the whole transcript once, without reading it over for every chunk", async () => {
+        expect.assertions(3);
+
+        const { iterator, reads, runner } = await longRun();
+        const seqs: number[] = [];
+        const outcome = Promise.withResolvers<string>();
+        let queued = 0;
+
+        await runner.attach({
+            iterator,
+            runKey: "run-a",
+            sinceChunk: 1,
+            sink: {
+                chunk: ({ seq }) => {
+                    queued += 1;
+
+                    return seqs.push(seq) > 0;
+                },
+                complete: () => {
+                    outcome.resolve("complete");
+                },
+                fail: ({ code }) => {
+                    outcome.resolve(code);
+                },
+                // Room for eight chunks, read as soon as somebody waits for it.
+                queue: {
+                    get backlogged() {
+                        return queued >= 8;
+                    },
+                    drained: async () => {
+                        queued = 0;
+                    },
+                },
+            },
+        });
+
+        await expect(outcome.promise).resolves.toBe("complete");
+        expect(seqs).toStrictEqual(Array.from({ length: 199 }, (_, index) => index + 2));
+        // Eight chunks take pages of 1, 2, 4 and 8, whose last is mostly dropped.
+        expect(reads.reduce((sum, rows) => sum + rows, 0)).toBeLessThanOrEqual(2 * 199 + 8);
+    });
+
+    it("does not bring back a slow consumer that detached while its queue drained", async () => {
+        expect.assertions(1);
+
+        const { iterator, runner } = await longRun();
+        const room = Promise.withResolvers<undefined>();
+        let backlogged = true;
+        const chunk = vi.fn<DurableStreamSink["chunk"]>().mockReturnValue(true);
+        const sink: DurableStreamSink = {
+            chunk,
+            complete: vi.fn<() => void>(),
+            fail: vi.fn<() => void>(),
+            queue: {
+                get backlogged() {
+                    return backlogged;
+                },
+                drained: () => room.promise,
+            },
+        };
+
+        await runner.attach({ iterator, runKey: "run-a", sinceChunk: 10, sink });
+        runner.detach("run-a", sink);
+        backlogged = false;
+        room.resolve(undefined);
+        await new Promise<void>((resolve) => {
+            setImmediate(resolve);
+        });
+
+        expect(chunk).not.toHaveBeenCalled();
+    });
+
     it("replays a finished run's tail and outcome to a matching-generation resume without re-running the handler", async () => {
         expect.assertions(3);
 

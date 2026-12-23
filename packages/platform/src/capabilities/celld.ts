@@ -104,7 +104,7 @@ const CELLD_CAPABILITIES: PlatformCapabilities = {
         },
         durableStreams: {
             level: "emulated",
-            note: "Same shape as Cloudflare: each chunk lands in the cell's SQLite under a monotonic seq and the producer outlives the socket via `waitUntil`. celld has no streaming primitive of its own, and a cell released under memory pressure mid-flight ends the run as STREAM_INTERRUPTED",
+            note: "Same shape as Cloudflare: each chunk lands in the cell's SQLite under a monotonic seq and the producer outlives the socket via `waitUntil`. celld has no streaming primitive of its own, and a cell released under memory pressure mid-flight ends the run as STREAM_INTERRUPTED. A stream started on a socket a relay holds runs on the owner too, over the same open fetch response between cells as on Cloudflare; the transcript stays in the owner's cell",
         },
         edgeRequestMetadata: {
             level: "unsupported",

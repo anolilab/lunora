@@ -943,6 +943,10 @@ interface DurableStreamSink {
         docsUrl?: string;
         message: string;
     }) => void;
+    readonly queue?: {
+        readonly backlogged: boolean;
+        readonly drained: () => Promise<void>;
+    };
 }
 ```
 
@@ -1873,6 +1877,7 @@ class OwnerRelay extends RelayLink {
     protected onLiveControl(control: LiveSocketControlCall): Promise<Response>;
     protected onWhisperFrame(message: RelayFrame): Promise<void>;
     protected onQueryRun(message: RelayQueryRun): Promise<Response>;
+    protected onStreamOpen(message: RelayStreamOpen, signal: AbortSignal): Response;
     protected onShapeSubscribe(message: RelayShapeSubscribe): RelayShapeSeed;
     protected onShapePoke(): RelayPokeDelivery;
 }
@@ -1881,7 +1886,7 @@ class OwnerRelay extends RelayLink {
 ### `OwnerRelayFrame` (type)
 
 ```ts
-type OwnerRelayFrame = RelayAttach | RelayDelta | RelayDetach | RelayFrame | RelayLifecycle | RelayLiveControl | RelayLiveFrame | RelayLiveRevoke | RelayQueryRun | RelayRoomEvent | RelayShapePoke | RelayShapeSubscribe | RelayShapeUnsubscribe | RelayTablesChanged | RelayWhisperAuthorize;
+type OwnerRelayFrame = RelayAttach | RelayDelta | RelayDetach | RelayFrame | RelayLifecycle | RelayLiveControl | RelayLiveFrame | RelayLiveRevoke | RelayQueryRun | RelayRoomEvent | RelayShapePoke | RelayShapeSubscribe | RelayShapeUnsubscribe | RelayStreamOpen | RelayTablesChanged | RelayWhisperAuthorize;
 ```
 
 ### `PaginationOptions` (interface)
@@ -2618,6 +2623,7 @@ interface RelayHost {
     relayLifecycle: (event: "connect" | "disconnect", socket: RelayedSocket) => Promise<void>;
     relayQueryRun: (message: RelayQueryRun) => Promise<RelayQueryReply>;
     relayRoomEvent: (event: RelayRoomEvent) => Promise<RelayRoomVerdict>;
+    relayStream: (message: RelayStreamOpen, signal: AbortSignal) => Response;
     relayWhisperAuthorize: (socket: RelayedSocket, topic: string, action: "send" | "subscribe") => Promise<boolean>;
     resolveShape: (name: string, args: Record<string, unknown>, identity?: SubscriptionIdentity) => ResolvedShape | undefined;
     rlsMetadata: () => RlsPoliciesResult;
@@ -2639,6 +2645,7 @@ class RelayMember extends RelayLink {
     forwardLifecycle(event: "connect" | "disconnect", socket: RelayedSocket): Promise<boolean>;
     forwardWhisperAuthorize(socket: RelayedSocket, topic: string, action: "send" | "subscribe"): Promise<boolean | undefined>;
     runQuery(functionPath: string, request: RelayQueryRequest, bookmark?: string): Promise<RelayedRun>;
+    runStream(ws: ShardSocketLike, request: Omit<RelayStreamOpen, "type">, controller: AbortController): Promise<boolean>;
     forwardDelta(): Promise<void>;
     resendOwedChanges(): Promise<boolean>;
     owesChanges(): boolean;
@@ -2660,6 +2667,7 @@ class RelayMember extends RelayLink {
     protected onLiveControl(control: LiveSocketControlCall): Promise<Response>;
     protected onWhisperFrame(): Promise<void>;
     protected onQueryRun(): Promise<Response>;
+    protected onStreamOpen(): Response;
     protected onShapeSubscribe(): RelayShapeSeed;
     protected onShapeUnsubscribe(): void;
     protected onShapePoke(poke: RelayShapePoke): Promise<RelayPokeDelivery> | RelayPokeDelivery;
@@ -2809,6 +2817,35 @@ interface RelayShapeUnsubscribe {
     relayIndex: number;
     subId?: string;
     type: "relay_shape_unsubscribe";
+}
+```
+
+### `RelayStreamOpen` (interface)
+
+```ts
+interface RelayStreamOpen {
+    args: Record<string, unknown>;
+    functionPath: string;
+    generation?: number;
+    sinceChunk?: number;
+    socket: RelayedSocket;
+    streamId: string;
+    type: "relay_stream_open";
+}
+```
+
+### `RelayStreamSocket` (class)
+
+```ts
+class RelayStreamSocket implements ShardSocketLike {
+    readonly body: ReadableStream<Uint8Array>;
+    constructor(attachment: SocketAttachment, onClosed: () => void);
+    get backlogged(): boolean;
+    deserializeAttachment(): SocketAttachment;
+    send(frame: string): void;
+    markDurable(): void;
+    drained(): Promise<void>;
+    close(): void;
 }
 ```
 
@@ -4564,6 +4601,12 @@ const assertStorableRowId: (id: string) => void;
 const assertValidClientId: (clientId: string) => void;
 ```
 
+### `awaitStreamDelivery` (const)
+
+```ts
+const awaitStreamDelivery: (ws: DrainableSink, controller: AbortController, dropIfLapsed: () => boolean) => Promise<boolean>;
+```
+
 ### `awaitWsDrain` (const)
 
 ```ts
@@ -5988,7 +6031,7 @@ const readShardImportSession: (sql: SqlExec, session: string) => undefined | {
 ### `readStreamChunks` (const)
 
 ```ts
-const readStreamChunks: (sql: SqlExec, runKey: string, sinceSeq: number) => DurableStreamChunk[];
+const readStreamChunks: (sql: SqlExec, runKey: string, sinceSeq: number, limit?: number) => DurableStreamChunk[];
 ```
 
 ### `readStreamRun` (const)
@@ -7019,6 +7062,7 @@ type DataMigrationReader = Pick<DatabaseWriterLike, "count" | "findFirst" | "fin
 ```ts
 interface DrainableSink {
     readonly bufferedAmount?: unknown;
+    readonly drained?: () => Promise<void>;
 }
 ```
 
@@ -7277,6 +7321,7 @@ abstract class RelayLink {
     protected abstract onWhisperFrame(message: RelayFrame): Promise<void>;
     protected abstract refusesAsIdle(): boolean;
     protected abstract onQueryRun(message: RelayQueryRun): Promise<Response>;
+    protected abstract onStreamOpen(message: RelayStreamOpen, signal: AbortSignal): Response;
     protected abstract onShapeSubscribe(message: RelayShapeSubscribe): RelayShapeSeed;
     protected abstract onShapeUnsubscribe(message: RelayShapeUnsubscribe): void;
     protected abstract onShapePoke(poke: RelayShapePoke): Promise<RelayPokeDelivery> | RelayPokeDelivery;

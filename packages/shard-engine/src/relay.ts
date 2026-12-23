@@ -459,6 +459,23 @@ interface RelayWhisperAuthorize {
     type: "relay_whisper_authorize";
 }
 
+/**
+ * A relay asks the owner to run a stream for one of its sockets. The owner answers at once with a body that stays open for the stream's
+ * life, one client frame per line; see `relay-stream.ts`. Refusals and errors are frames in that body too.
+ */
+interface RelayStreamOpen {
+    /** Wire-encoded, like every argument that crosses the hub's JSON hop. */
+    args: Record<string, unknown>;
+    functionPath: string;
+    /** With `sinceChunk`, the durable run the client holds a prefix of, and the last chunk it has. */
+    generation?: number;
+    sinceChunk?: number;
+    socket: RelayedSocket;
+    /** The client's id for the stream, which every frame of the body carries. */
+    streamId: string;
+    type: "relay_stream_open";
+}
+
 /** The arguments of one revoke: what a DO needs to end `userId`'s grants for `key` on its own sockets. */
 type LiveRevokeCall = Omit<RelayLiveRevoke, "type">;
 
@@ -477,6 +494,7 @@ type OwnerRelayFrame =
     | RelayShapePoke
     | RelayShapeSubscribe
     | RelayShapeUnsubscribe
+    | RelayStreamOpen
     | RelayTablesChanged
     | RelayWhisperAuthorize;
 
@@ -507,6 +525,7 @@ export type {
     RelayShapeSeed,
     RelayShapeSubscribe,
     RelayShapeUnsubscribe,
+    RelayStreamOpen,
     RelayTablesChanged,
     RelayWhisperAuthorize,
 };

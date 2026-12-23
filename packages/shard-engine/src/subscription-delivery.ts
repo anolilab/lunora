@@ -435,6 +435,8 @@ interface FrameSink {
  */
 interface DrainableSink {
     readonly bufferedAmount?: unknown;
+    /** Set on a sink that reports when it can take more; it is then waited on for as long as that takes. */
+    readonly drained?: () => Promise<void>;
 }
 
 /**
@@ -590,9 +592,16 @@ const subscriptionFrames = (input: SubscriptionFrameInput): string[] => {
  * on the socket, pause iteration whenever the outbound buffer is past 1 MiB;
  * otherwise treat the socket as drained. Capped at 100 sleeps of 20 ms (≈ 2 s
  * total) so a permanently-stuck buffer can't pin the iterator forever — past
- * that we drop through and let the next `ws.send` surface the failure.
+ * that we drop through and let the next `ws.send` surface the failure. A sink
+ * that reports its own drain is awaited instead of polled.
  */
 const awaitWsDrain = async (ws: DrainableSink): Promise<void> => {
+    if (ws.drained !== undefined) {
+        await ws.drained();
+
+        return;
+    }
+
     let attempts = 0;
 
     while (attempts < 100) {
@@ -611,5 +620,33 @@ const awaitWsDrain = async (ws: DrainableSink): Promise<void> => {
     }
 };
 
+/**
+ * Wait until a stream's next frame may be sent to `ws`: the stream still runs, the socket's credential still holds, and its buffer has
+ * room. All of it is checked again after the wait, which can outlast any of them. A lapse, reported by `dropIfLapsed`, ends the stream.
+ */
+const awaitStreamDelivery = async (ws: DrainableSink, controller: AbortController, dropIfLapsed: () => boolean): Promise<boolean> => {
+    const mayDeliver = (): boolean => {
+        if (controller.signal.aborted) {
+            return false;
+        }
+
+        if (dropIfLapsed()) {
+            controller.abort();
+
+            return false;
+        }
+
+        return true;
+    };
+
+    if (!mayDeliver()) {
+        return false;
+    }
+
+    await awaitWsDrain(ws);
+
+    return mayDeliver();
+};
+
 export type { DrainableSink, FrameSink, SubscriptionFrameInput };
-export { awaitWsDrain, DELTA_PLACEHOLDER_TABLE, deltaTableFor, subscriptionFrames, subscriptionListDeltas, trySendFrame };
+export { awaitStreamDelivery, awaitWsDrain, DELTA_PLACEHOLDER_TABLE, deltaTableFor, subscriptionFrames, subscriptionListDeltas, trySendFrame };

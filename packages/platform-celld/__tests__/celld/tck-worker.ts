@@ -392,6 +392,42 @@ class TckShard extends ShardDO {
     public handleRpc(functionPath: string): Promise<unknown> {
         return Promise.resolve({ functionPath });
     }
+
+    public override async fetch(request: Request): Promise<Response> {
+        if (new URL(request.url).pathname === "/relay-stream/cancelled") {
+            const tables = this.cellSql().exec("SELECT 1 FROM sqlite_master WHERE name = 'tck_cancelled'").toArray();
+
+            return Response.json({ cancelled: tables.length > 0 });
+        }
+
+        return super.fetch(request);
+    }
+
+    /** `tck:tail` yields the name of the cell it runs in, then stays open until it is cancelled, which it records in the cell's storage. */
+    protected override executeStream(functionPath: string): { iterator: (signal: AbortSignal) => AsyncIterable<unknown> } | null {
+        const { name } = this.state.id ?? {};
+        const sql = this.cellSql();
+
+        return functionPath === "tck:tail"
+            ? {
+                  iterator: async function* tail(signal: AbortSignal): AsyncGenerator {
+                      yield name;
+
+                      await new Promise<void>((resolve) => {
+                          signal.addEventListener("abort", () => {
+                              resolve();
+                          });
+                      });
+                      sql.exec("CREATE TABLE IF NOT EXISTS tck_cancelled (id INTEGER PRIMARY KEY)");
+                      sql.exec("INSERT INTO tck_cancelled DEFAULT VALUES");
+                  },
+              }
+            : null;
+    }
+
+    private cellSql(): { exec: (query: string) => { toArray: () => unknown[] } } {
+        return this.sql as ReturnType<TckShard["cellSql"]>;
+    }
 }
 
 /**
@@ -462,6 +498,19 @@ export default {
                 },
                 shardDO: env.LIVE_SHARD,
             }).fetch(request, env, ctx);
+        }
+
+        // A socket held by a relay cell, whose stream the owner cell runs. The binding header is what the runtime stamps on an upgrade.
+        if (url.pathname === "/relay-stream/ws") {
+            const headers = new Headers(request.headers);
+
+            headers.set("x-lunora-shard-binding", "LIVE_SHARD");
+
+            return env.LIVE_SHARD.get(env.LIVE_SHARD.idFromName("tck-stream::relay::0")).fetch(new Request(request, { headers }));
+        }
+
+        if (url.pathname === "/relay-stream/cancelled") {
+            return env.LIVE_SHARD.get(env.LIVE_SHARD.idFromName("tck-stream")).fetch(request);
         }
 
         if (url.pathname === "/transport") {

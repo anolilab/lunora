@@ -210,12 +210,13 @@ const appendStreamChunk = (sql: SqlExec, runKey: string, seq: number, dataJson: 
 /**
  * Read the persisted chunks after `sinceSeq`, in order. `sinceSeq = 0` replays
  * the whole transcript, which is what a first-time attach to a finished run
- * asks for.
+ * asks for. At most `limit` of them (`-1` is SQLite's "no limit"): a transcript
+ * can be far larger than what a caller should hold at once.
  */
-const readStreamChunks = (sql: SqlExec, runKey: string, sinceSeq: number): DurableStreamChunk[] =>
+const readStreamChunks = (sql: SqlExec, runKey: string, sinceSeq: number, limit = -1): DurableStreamChunk[] =>
     runDrizzle<{ data_json: string; seq: number }>(
         sql,
-        dsql`SELECT seq, data_json FROM ${dsql.identifier(STREAM_CHUNKS_TABLE)} WHERE run_key = ${runKey} AND seq > ${sinceSeq} ORDER BY seq ASC`,
+        dsql`SELECT seq, data_json FROM ${dsql.identifier(STREAM_CHUNKS_TABLE)} WHERE run_key = ${runKey} AND seq > ${sinceSeq} ORDER BY seq ASC LIMIT ${limit}`,
     )
         .toArray()
         .map((row) => {

@@ -466,6 +466,12 @@ class ConcreteSyncShard extends ShardDO {
     /** Whether `/chat-wake` requires a verified user; the route-gate test flips it to simulate a redeploy. */
     public wakeRouteAuth = false;
 
+    /** Resolves with the function path of the first stream that ended because its consumer went away. */
+    public readonly streamAborted = Promise.withResolvers<string>();
+
+    /** Chunks `flood:tail` has produced. */
+    public flooded = 0;
+
     private migrated = false;
 
     /**
@@ -575,6 +581,42 @@ class ConcreteSyncShard extends ShardDO {
         return results.map((row) => {
             return { doc: { _id: row.id, userId: row.user_id }, id: row.id };
         });
+    }
+
+    /**
+     * `rows:tail` and `durable:tail` yield one channel's messages, then stay quiet until they are cancelled. `flood:tail` never stops
+     * on its own.
+     */
+    protected override executeStream(
+        functionPath: string,
+        args: Record<string, unknown>,
+    ): { durable?: { ttlMs?: number }; iterator: (signal: AbortSignal) => AsyncIterable<unknown> } | null {
+        if (functionPath === "flood:tail") {
+            return {
+                iterator: async function* flood(this: ConcreteSyncShard, signal: AbortSignal): AsyncGenerator<string> {
+                    while (!signal.aborted) {
+                        this.flooded += 1;
+                        yield "x".repeat(8192);
+                    }
+                }.bind(this),
+            };
+        }
+
+        return functionPath === "rows:tail" || functionPath === "durable:tail"
+            ? {
+                  ...(functionPath === "durable:tail" ? { durable: {} } : {}),
+                  iterator: async function* tail(this: ConcreteSyncShard, signal: AbortSignal): AsyncGenerator<string> {
+                      yield* this.channelList(args["channelId"]).result;
+
+                      await new Promise<void>((resolve) => {
+                          signal.addEventListener("abort", () => {
+                              resolve();
+                          });
+                      });
+                      this.streamAborted.resolve(functionPath);
+                  }.bind(this),
+              }
+            : null;
     }
 
     protected override async executeSubscription(
@@ -724,6 +766,16 @@ class TestSyncDO extends DurableObject<Env> {
     /** Route-handler dispatches seen by this instance (see `sockets:wake`). */
     public async wakeCalls(): Promise<string[]> {
         return this.shard.wakeCalls;
+    }
+
+    /** The first stream this instance saw cancelled, once it has. */
+    public streamAborted(): Promise<string> {
+        return this.shard.streamAborted.promise;
+    }
+
+    /** How many chunks `flood:tail` has produced, and whether a streamed response is open. */
+    public streamState(): { flooded: number; open: boolean } {
+        return { flooded: this.shard.flooded, open: this.shard.hasUnfinishedWork() };
     }
 
     /** Set `/chat-wake`'s auth requirement, as a redeploy that flips the route would. */

@@ -27,6 +27,9 @@ const isValue = (frame: Frame): boolean => frame.type === "data" || frame.type =
 
 /** Round-trips the hibernation attachment and lets a test wait for a frame rather than for time to pass. */
 class RelaySocket {
+    /** The code the server closed this socket with. */
+    public closedWith: number | undefined;
+
     public readonly frames: Frame[] = [];
 
     private attachment: unknown;
@@ -35,6 +38,10 @@ class RelaySocket {
 
     public constructor(initial: Partial<SocketAttachment>) {
         this.attachment = { subs: {}, ...initial };
+    }
+
+    public close(code?: number): void {
+        this.closedWith = code;
     }
 
     public deserializeAttachment(): unknown {
@@ -89,6 +96,8 @@ interface RelayRigSocket {
 
 interface RelayRig<Shard> {
     alarms: number[];
+    /** Break every streamed response body still open, as a lost link or a dead owner does: the relay's read fails, and the owner sees a cancel. */
+    cut: () => Promise<void>;
     drop: { matches?: (frameType: string) => boolean };
     hibernateOwner: () => void;
     hibernateRelay: () => void;
@@ -112,6 +121,40 @@ const makeRelayRig = <Shard extends ShardDO>(
     const posts: string[] = [];
     const alarms: number[] = [];
     const peers = {} as { owner: Shard; relay: Shard };
+    const bodies = new Set<() => Promise<void>>();
+
+    /** Pass a body through unbuffered, so a test can cut it without changing how fast the other side reads. */
+    const cuttable = (response: Response): Response => {
+        const reader = response.body?.getReader();
+
+        if (reader === undefined) {
+            return response;
+        }
+
+        const body = new ReadableStream<Uint8Array>(
+            {
+                cancel: (reason) => reader.cancel(reason),
+                pull: async (controller) => {
+                    const { done, value } = await reader.read();
+
+                    if (done) {
+                        controller.close();
+                    } else {
+                        controller.enqueue(value);
+                    }
+                },
+                start: (controller) => {
+                    bodies.add(async () => {
+                        controller.error(new Error("network lost"));
+                        await reader.cancel();
+                    });
+                },
+            },
+            { highWaterMark: 0 },
+        );
+
+        return new Response(body, response);
+    };
     const sockets: { owner: RelaySocket[]; relay: RelaySocket[] } = { owner: [], relay: [] };
 
     const builder = (role: "owner" | "relay"): (() => void) => {
@@ -143,7 +186,9 @@ const makeRelayRig = <Shard extends ShardDO>(
                     throw new Error("network lost");
                 }
 
-                return peers[role === "owner" ? "relay" : "owner"].fetch(new Request(url, init));
+                const response = await peers[role === "owner" ? "relay" : "owner"].fetch(new Request(url, init));
+
+                return type === "relay_stream_open" ? cuttable(response) : response;
             },
         };
 
@@ -175,7 +220,14 @@ const makeRelayRig = <Shard extends ShardDO>(
         };
     };
 
-    return { alarms, drop, hibernateOwner, hibernateRelay, open, peers, posts };
+    const cut = async (): Promise<void> => {
+        const ends = [...bodies];
+
+        bodies.clear();
+        await Promise.all(ends.map((end) => end()));
+    };
+
+    return { alarms, cut, drop, hibernateOwner, hibernateRelay, open, peers, posts };
 };
 
 export type { Frame };
