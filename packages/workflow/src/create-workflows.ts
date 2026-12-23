@@ -87,7 +87,8 @@ const createWorkflows = (options: LunoraWorkflowsOptions): Workflows => {
 
     return {
         get: <Params = Record<string, unknown>>(name: string): WorkflowHandle<Params> => {
-            const binding = bindings[name];
+            // Own keys only: an inherited name like `constructor` would otherwise wrap an Object member as a binding.
+            const binding = Object.hasOwn(bindings, name) ? bindings[name] : undefined;
 
             if (binding === undefined) {
                 const known = Object.keys(bindings);

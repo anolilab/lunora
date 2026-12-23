@@ -29,7 +29,8 @@ export interface WorkflowBindingSpec {
  * `workflows.get(name)` when the missing workflow is actually used.
  */
 export const createWorkflowContext = (env: Record<string, unknown>, specs: ReadonlyArray<WorkflowBindingSpec>, exports?: unknown): Workflows => {
-    const bindings: Record<string, WorkflowBindingLike> = {};
+    // Null prototype, so an export named `__proto__` lands as an own key instead of replacing the prototype.
+    const bindings: Record<string, WorkflowBindingLike> = Object.create(null) as Record<string, WorkflowBindingLike>;
 
     for (const spec of specs) {
         const binding = resolveWorkflowHandle<WorkflowBindingLike>(env, exports, spec.className, ["create", "createBatch", "get"]);
