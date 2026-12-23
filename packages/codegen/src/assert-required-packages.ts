@@ -5,9 +5,13 @@ import type { FeatureUsage } from "./discover/feature-usage";
 import { isD1GlobalTable, isHyperdriveGlobalTable } from "./global-backend";
 import type { SchemaIR } from "./ir";
 
-/** The `ai` capability row's `requiredPeer` reason, from "loads" on, for a declared agent that reaches the same provider. */
+/** The `ai` capability row's `agents` peer reason, from "loads" on, for a declared agent that reaches the same provider. */
 const AGENTS_PEER_REASON =
     "loads `agents/models/ai-sdk`, an optional peer of @lunora/ai and @lunora/agent; without it the Worker build cannot resolve that import. Install it (`pnpm add agents`, or your package manager's equivalent)";
+
+/** Why a declared agent needs its own copy of an AI SDK package. */
+const sdkPeerReason = (name: string): string =>
+    `runs on the app's own copy of the AI SDK, a peer of @lunora/ai and @lunora/agent. Install it (\`pnpm add ${name}\`, or your package manager's equivalent)`;
 
 /** One package the emitted `_generated/` will import, and the schema feature that pulls it in. */
 interface RequiredPackage {
@@ -26,7 +30,7 @@ interface RequiredPackageSignals {
     /**
      * A declared agent. Its model runtime in `@lunora/agent` reaches
      * `@lunora/ai/create`, so the bundle carries the provider's import of the
-     * `agents` optional peer whether or not anything reads `ctx.ai`.
+     * `agents` optional peer, and the AI SDK peers, whether or not anything reads `ctx.ai`.
      */
     agents?: boolean;
 
@@ -149,19 +153,25 @@ const requiredPackagesFor = (schema: SchemaIR, signals: RequiredPackageSignals =
     // there cannot reintroduce the gap.
     for (const capability of usage === undefined ? [] : CAPABILITIES) {
         if (capability.requiredPackage !== undefined && usage?.[capability.key] === true) {
-            required.push({
-                name: capability.requiredPackage,
-                reason: `\`ctx.${capability.contextProperty ?? capability.key}\` usage makes \`_generated/\` import \`${capability.moduleSpecifier}\``,
-            });
-
-            if (capability.requiredPeer !== undefined) {
-                required.push(capability.requiredPeer);
-            }
+            required.push(
+                {
+                    name: capability.requiredPackage,
+                    reason: `\`ctx.${capability.contextProperty ?? capability.key}\` usage makes \`_generated/\` import \`${capability.moduleSpecifier}\``,
+                },
+                ...(capability.requiredPeers ?? []),
+            );
         }
     }
 
     if (agents) {
-        required.push({ name: "agents", reason: `a declared agent bundles \`@lunora/agent\`'s model runtime, which ${AGENTS_PEER_REASON}` });
+        required.push(
+            { name: "agents", reason: `a declared agent bundles \`@lunora/agent\`'s model runtime, which ${AGENTS_PEER_REASON}` },
+            { name: "ai", reason: `a declared agent bundles \`@lunora/agent\`'s model runtime, which ${sdkPeerReason("ai")}` },
+            {
+                name: "@ai-sdk/provider-utils",
+                reason: `a declared agent bundles \`@lunora/agent\`'s code tool, which ${sdkPeerReason("@ai-sdk/provider-utils")}`,
+            },
+        );
     }
 
     // Several capabilities share one package (`@lunora/bindings` backs `/kv`,

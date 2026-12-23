@@ -1,5 +1,5 @@
-import type { Schema } from "@ai-sdk/provider-utils";
 import type { Schema as JsonSchema, SchemaDraft, Validator } from "@cfworker/json-schema";
+import type { Schema } from "ai";
 
 /** The slice of a `jsonSchema(...)` result this module reads; a zod or standard schema has no `jsonSchema` key. */
 interface JsonSchemaLike {

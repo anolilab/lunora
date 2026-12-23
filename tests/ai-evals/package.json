@@ -10,9 +10,11 @@
         "test": "vitest run"
     },
     "devDependencies": {
+        "@ai-sdk/provider-utils": "catalog:ai",
         "@lunora/cli": "workspace:*",
         "@lunora/testing": "workspace:*",
         "@types/node": "catalog:types",
+        "ai": "catalog:ai",
         "typescript": "catalog:tsc",
         "vitest": "catalog:test"
     },

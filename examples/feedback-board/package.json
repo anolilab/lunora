@@ -16,12 +16,14 @@
         "lint:eslint:fix": "eslint . --fix"
     },
     "dependencies": {
+        "@ai-sdk/provider-utils": "catalog:ai",
         "@lunora/ai": "workspace:*",
         "@lunora/errors": "workspace:*",
         "@lunora/ratelimit": "workspace:*",
         "@lunora/react": "workspace:*",
         "@lunora/vite": "workspace:*",
         "agents": "catalog:ai",
+        "ai": "catalog:ai",
         "lunorash": "workspace:*",
         "react": "catalog:frontend",
         "react-dom": "catalog:frontend"

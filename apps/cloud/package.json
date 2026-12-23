@@ -22,6 +22,7 @@
         "test:coverage": "vitest run --coverage"
     },
     "dependencies": {
+        "@ai-sdk/provider-utils": "catalog:ai",
         "@base-ui/react": "catalog:ui",
         "@better-auth/oauth-provider": "catalog:auth",
         "@better-auth/passkey": "catalog:auth",
@@ -52,6 +53,7 @@
         "@tanstack/react-start": "catalog:web",
         "@xyflow/react": "catalog:frontend",
         "agents": "catalog:ai",
+        "ai": "catalog:ai",
         "aws4fetch": "catalog:storage",
         "better-auth": "catalog:auth",
         "class-variance-authority": "catalog:ui",

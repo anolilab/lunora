@@ -41,16 +41,18 @@ Part of the [Lunora](https://github.com/anolilab/lunora) framework — a type-sa
 ## Install
 
 ```sh
-npm install @lunora/testing
+npm install @lunora/testing ai @ai-sdk/provider-utils
 ```
 
 ```sh
-yarn add @lunora/testing
+yarn add @lunora/testing ai @ai-sdk/provider-utils
 ```
 
 ```sh
-pnpm add @lunora/testing
+pnpm add @lunora/testing ai @ai-sdk/provider-utils
 ```
+
+`ai` and `@ai-sdk/provider-utils` (the Vercel AI SDK v7, `ai` 7.0.82 or later) are peers: the agent harness runs your agents on the same copy your app uses.
 
 ## Usage
 

@@ -202,10 +202,13 @@ catalogs:
     #
     # EXACT-pinned (no caret), and bumped together: `ai` and the `@ai-sdk/*`
     # providers each pin exact `@ai-sdk/provider` / `provider-utils` versions, so
-    # moving one alone installs a second copy of both. `agents` only peers on
-    # them, and is pre-1.0: read its changelog for each bump. A version still
-    # inside the 1440-minute maturity window needs an exact name@version entry in
-    # `minimumReleaseAgeExclude`, dropped once it ages out.
+    # moving one alone installs a second copy of both. `ai` and `provider-utils`
+    # are what this repo builds against, not what an app gets: every published
+    # package takes them as peers (`lint:peer-catalog-refs` checks it), with a
+    # floor at the oldest release the `ai`, `agent` and `testing` suites pass on.
+    # `agents` only peers on them, and is pre-1.0: read its changelog for each
+    # bump. A version still inside the 1440-minute maturity window needs an exact
+    # name@version entry in `minimumReleaseAgeExclude`, dropped once it ages out.
     ai: 7.1.16
     "@ai-sdk/provider-utils": 5.0.97
     agents: 0.37.1

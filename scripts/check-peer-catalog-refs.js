@@ -45,6 +45,14 @@
  * `check-catalog-drift.js` walks only `dependencies` / `devDependencies`, and
  * `check-sibling-peer-ranges.js` only covers `@lunora/*` / `lunorash` siblings.
  *
+ * A second rule guards the reverse mistake for {@link PEER_ONLY}: packages whose
+ * types an app hands to ours. A regular dependency on one gives every app on
+ * another release a second copy, and values from one copy do not typecheck
+ * against the other (`Schema` is branded with a `unique symbol`). One package
+ * pinning it is enough, because the pin reaches every package that depends on it.
+ * Nothing else here can see it: the workspace resolves a single version, so the
+ * second copy exists only in an app's install.
+ *
  * Run: node scripts/check-peer-catalog-refs.js
  */
 
@@ -105,7 +113,11 @@ const manifestPaths = () => {
     return found;
 };
 
+/** Packages a published manifest may only peer on (or develop against), never depend on. */
+const PEER_ONLY = ["ai", "@ai-sdk/provider-utils"];
+
 const offenders = [];
+const hardDependencies = [];
 const manifests = manifestPaths();
 
 for (const manifest of manifests) {
@@ -120,6 +132,15 @@ for (const manifest of manifests) {
     for (const [name, range] of Object.entries(pkg.peerDependencies ?? {})) {
         if (typeof range === "string" && range.startsWith("catalog:")) {
             offenders.push({ name, package: pkg.name ?? manifest, range, relative: manifest.slice(rootDir.length + 1) });
+        }
+    }
+
+    // A private workspace is an app: it installs these packages like any other app does.
+    if (pkg.private !== true) {
+        for (const name of PEER_ONLY) {
+            if (pkg.dependencies?.[name] !== undefined || pkg.optionalDependencies?.[name] !== undefined) {
+                hardDependencies.push({ name, relative: manifest.slice(rootDir.length + 1) });
+            }
         }
     }
 }
@@ -141,8 +162,26 @@ if (offenders.length > 0) {
     console.error("   Write the peer literally instead: floor at the lowest version already published as a peer,");
     console.error("   cap at the major boundary (e.g. `^6.1.0 || ^7.0.0 || ^8.0.0`). Keep the devDependency on");
     console.error("   `catalog:` so what we build and test against does not change.");
+}
 
+if (hardDependencies.length > 0) {
+    console.error(`❌ ${hardDependencies.length} published dependenc${hardDependencies.length === 1 ? "y" : "ies"} on a peer-only package:`);
+    console.error("");
+
+    for (const { name, relative } of hardDependencies) {
+        console.error(`   ${relative}`);
+        console.error(`     "${name}"`);
+    }
+
+    console.error("");
+    console.error("   An app passes values from its own copy of this package into ours. A regular dependency");
+    console.error("   installs a second copy for every app on another release, and the two do not typecheck.");
+    console.error("");
+    console.error("   Move it to `peerDependencies` with a literal range, and keep `catalog:` in `devDependencies`.");
+}
+
+if (offenders.length > 0 || hardDependencies.length > 0) {
     process.exit(1);
 }
 
-console.log(`✅ No peerDependency references a catalog: specifier (${manifests.length} manifests read).`);
+console.log(`✅ No peerDependency references a catalog: specifier, and no published package depends on a peer-only one (${manifests.length} manifests read).`);

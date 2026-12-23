@@ -1,4 +1,6 @@
-import type { jsonSchema as providerJsonSchema, Schema, ValidationResult } from "@ai-sdk/provider-utils";
+// Typed from `ai`, not `@ai-sdk/provider-utils`: `Schema` is branded with a `unique symbol`, so it only fits the
+// `ai`-typed tool surface when both come from one copy, and an app's `provider-utils` can differ from the one its `ai` pins.
+import type { jsonSchema as sdkJsonSchema, Schema } from "ai";
 
 /**
  * The marker the AI SDK looks for to tell a ready-made schema from a raw zod or standard one. It is
@@ -15,8 +17,8 @@ const SCHEMA_MARKER = Symbol.for("vercel.ai.schema");
  * SDK itself is only imported where a zod schema has to be converted (`code-tool`).
  */
 const jsonSchema = <OBJECT = unknown>(
-    schema: Parameters<typeof providerJsonSchema>[0],
-    { validate }: { validate?: (value: unknown) => PromiseLike<ValidationResult<OBJECT>> | ValidationResult<OBJECT> } = {},
+    schema: Parameters<typeof sdkJsonSchema>[0],
+    { validate }: { validate?: Schema<OBJECT>["validate"] } = {},
 ): Schema<OBJECT> => {
     let resolved = schema;
 

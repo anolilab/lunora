@@ -1,3 +1,7 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { asSchema, jsonSchema as sdkJsonSchema } from "@ai-sdk/provider-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -64,5 +68,17 @@ describe(jsonSchema, () => {
         vi.resetModules();
 
         await expect(import(path)).resolves.toBeDefined();
+    });
+
+    // The workspace resolves one SDK version, so a typecheck here cannot see the mismatch: an app whose
+    // `provider-utils` differs from the one its `ai` pins has two `Schema` brands, and only `ai`'s fits a tool.
+    it("takes no type from @ai-sdk/provider-utils", () => {
+        expect.assertions(2);
+
+        const sourceDirectory = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
+        const sources = readdirSync(sourceDirectory, { encoding: "utf8", recursive: true }).filter((file) => file.endsWith(".ts"));
+
+        expect(sources).toContain("json-schema.ts");
+        expect(sources.filter((file) => readFileSync(join(sourceDirectory, file), "utf8").includes('from "@ai-sdk/provider-utils"'))).toStrictEqual([]);
     });
 });

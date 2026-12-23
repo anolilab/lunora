@@ -43,16 +43,18 @@ Part of the [Lunora](https://github.com/anolilab/lunora) framework — a type-sa
 ## Install
 
 ```sh
-npm install @lunora/ai agents
+npm install @lunora/ai agents ai @ai-sdk/provider-utils
 ```
 
 ```sh
-yarn add @lunora/ai agents
+yarn add @lunora/ai agents ai @ai-sdk/provider-utils
 ```
 
 ```sh
-pnpm add @lunora/ai agents
+pnpm add @lunora/ai agents ai @ai-sdk/provider-utils
 ```
+
+`ai` and `@ai-sdk/provider-utils` (the Vercel AI SDK v7) are peers, so your app and Lunora share one copy and your own models, tools and schemas fit Lunora's types. Any `ai` from 7.0.82 on works; if you pin an older release than the newest, pin `@ai-sdk/provider-utils` to the version that `ai` release depends on.
 
 `agents` (Cloudflare's Agents SDK) is an optional peer that carries the Workers AI provider. Any app that uses `ctx.ai` or declares an agent needs it, even for `ctx.ai.run` alone, because the generated `ctx.ai` puts that provider in the Worker bundle; `lunora codegen` stops with an error naming the package when it is missing. Under pnpm 11, deny its `core-js-pure` install script (a donation banner) with `allowBuilds: { core-js-pure: false }` in `pnpm-workspace.yaml`.
 

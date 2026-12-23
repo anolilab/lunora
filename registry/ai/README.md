@@ -12,7 +12,7 @@ lunora registry add ai
 
 This:
 
-1. Adds `@lunora/ai`, `@lunora/server`, and `@lunora/ratelimit` to your `package.json` (run `pnpm install` afterwards).
+1. Adds `@lunora/ai`, `@lunora/errors`, `@lunora/server`, `@lunora/ratelimit`, and the peers of `@lunora/ai` (`agents`, `ai`, `@ai-sdk/provider-utils`) to your `package.json` (run `pnpm install` afterwards).
 2. Copies `lunora/ai/index.ts` (the `summarize` and `analyzeSentiment` actions, with their auth guard and rate limit) into your project — this is **yours** to edit.
 3. Adds an `ai` binding entry to `wrangler.jsonc` for the **`AI`** binding (the Workers AI binding).
 

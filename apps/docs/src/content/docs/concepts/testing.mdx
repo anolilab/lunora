@@ -23,22 +23,25 @@ fast Vitest run.
 <Tabs items={["pnpm","npm","yarn","bun"]}>
 
 ```sh tab="pnpm"
-pnpm add -D @lunora/testing
+pnpm add -D @lunora/testing ai @ai-sdk/provider-utils
 ```
 
 ```sh tab="npm"
-npm install -D @lunora/testing
+npm install -D @lunora/testing ai @ai-sdk/provider-utils
 ```
 
 ```sh tab="yarn"
-yarn add -D @lunora/testing
+yarn add -D @lunora/testing ai @ai-sdk/provider-utils
 ```
 
 ```sh tab="bun"
-bun add -D @lunora/testing
+bun add -D @lunora/testing ai @ai-sdk/provider-utils
 ```
 
 </Tabs>
+
+`ai` and `@ai-sdk/provider-utils` are peers of the harness, which can also run
+[agents](/docs/packages/agent) against recorded model turns.
 
 ## The in-memory harness
 
