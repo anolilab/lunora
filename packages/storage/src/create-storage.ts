@@ -2,7 +2,7 @@ import { LunoraError } from "@lunora/errors";
 
 import { toBase64 } from "../../../shared/base64";
 import { hasControlChar } from "../../../shared/hmac-url";
-import { toHex, trimTrailingSlashes } from "./internal";
+import { assertNoDotSegment, toHex, trimTrailingSlashes } from "./internal";
 import { buildPresignedUrl } from "./presigned-url";
 import { buildSignedUrl } from "./signed-url";
 import type {
@@ -383,6 +383,16 @@ const validateKey = (key: string): void => {
 };
 
 /**
+ * Validate a key being written or put into a URL: {@link validateKey} plus a
+ * ban on `.` components. Reads and deletes keep the looser rule, because
+ * `upload` once accepted `a/./b` and those objects must stay reachable.
+ */
+const validateAddressableKey = (key: string): void => {
+    validateKey(key);
+    assertNoDotSegment(key);
+};
+
+/**
  * Compose a per-tenant key from a scope prefix and a caller-supplied key.
  * Both halves are validated — the prefix may not contain `..` or NUL either,
  * and the resulting key must stay under R2's length ceiling. Recommended for
@@ -445,7 +455,7 @@ export const createStorage = (options: LunoraStorageOptions): Storage => {
     }
 
     const upload = async (key: string, body: UploadBody, uploadOptions: UploadOptions = {}): Promise<{ etag: string; httpEtag: string; key: string }> => {
-        validateKey(key);
+        validateAddressableKey(key);
 
         assertContentTypeAllowed(uploadOptions);
 
@@ -583,7 +593,7 @@ export const createStorage = (options: LunoraStorageOptions): Storage => {
             throw new LunoraError("INTERNAL", "@lunora/storage: `publicBaseUrl` is required for getUrl()");
         }
 
-        validateKey(key);
+        validateAddressableKey(key);
 
         // Encode each path segment the same way buildSignedUrl does so getUrl
         // and getSignedUrl agree on the key representation — validateKey permits
@@ -606,7 +616,7 @@ export const createStorage = (options: LunoraStorageOptions): Storage => {
             throw new LunoraError("INTERNAL", "@lunora/storage: `signingSecret` is required for getSignedUrl()");
         }
 
-        validateKey(key);
+        validateAddressableKey(key);
 
         return buildSignedUrl({
             baseUrl: options.publicBaseUrl,
@@ -626,7 +636,7 @@ export const createStorage = (options: LunoraStorageOptions): Storage => {
         key: string,
         multipartOptions: { contentType?: string; customMetadata?: Record<string, string> } = {},
     ): Promise<R2MultipartUploadLike> => {
-        validateKey(key);
+        validateAddressableKey(key);
 
         if (!options.bucket.createMultipartUpload) {
             throw new LunoraError("INTERNAL", "@lunora/storage: bucket binding does not support multipart uploads (createMultipartUpload)");
@@ -666,7 +676,7 @@ export const createStorage = (options: LunoraStorageOptions): Storage => {
             );
         }
 
-        validateKey(key);
+        validateAddressableKey(key);
 
         return buildPresignedUrl({
             credentials: options.s3,

@@ -321,6 +321,10 @@ describe("createStorage", () => {
     it.each([
         ["../escape", /path component/u],
         ["a/../b", /path component/u],
+        ["a/./b", /path component/u],
+        ["./a", /path component/u],
+        ["a/.", /path component/u],
+        [".", /path component/u],
         ["/leading", /must not start with/u],
         ["nul\0byte", /NUL byte/u],
         ["", /non-empty/u],
@@ -334,6 +338,14 @@ describe("createStorage", () => {
 
         await expect(storage.upload(key, new ArrayBuffer(4))).rejects.toThrow(pattern);
         expect(bucket.puts).toHaveLength(0);
+    });
+
+    it.each([".env", ".well-known/x", "a/.hidden", "a.b", "a..b", "..."])("upload() accepts %s, whose dots are not a whole path component", async (key) => {
+        expect.assertions(1);
+
+        const storage = createStorage({ bucket: fakeBucket(), bucketName: "default" });
+
+        await expect(storage.upload(key, new ArrayBuffer(4))).resolves.toMatchObject({ key });
     });
 
     it("upload() rejects a key over R2's 1024-byte ceiling", async () => {
@@ -713,6 +725,30 @@ describe("createStorage", () => {
         const partial = createStorage({ bucket, bucketName: "default", publicBaseUrl: "https://cdn.test" });
 
         await expect(partial.getSignedUrl("x")).rejects.toThrow(SIGNING_SECRET_RE);
+    });
+
+    it("getSignedUrl() and getUrl() refuse a key with a `.` component, which no URL can carry intact", async () => {
+        expect.assertions(2);
+
+        const storage = createStorage({ bucket: fakeBucket(), bucketName: "default", publicBaseUrl: "https://cdn.test", signingSecret: "shh" });
+
+        // The URL parser collapses `/./`, so the key a route rebuilds is `a/b.png`, not the signed one.
+        await expect(storage.getSignedUrl("a/./b.png")).rejects.toThrow(/path component/u);
+        expect(() => storage.getUrl("a/./b.png")).toThrow(/path component/u);
+    });
+
+    it("still reads and deletes an object stored under a `.` component before uploads refused one", async () => {
+        expect.assertions(3);
+
+        const bucket = fakeBucket();
+        const storage = createStorage({ bucket, bucketName: "default" });
+
+        await expect(storage.download("a/./b.png")).resolves.toMatchObject({ key: "a/./b.png" });
+        await expect(storage.head("a/./b.png")).resolves.toMatchObject({ key: "a/./b.png" });
+
+        await storage.delete("a/./b.png");
+
+        expect(bucket.deletes).toStrictEqual(["a/./b.png"]);
     });
 
     it("getSignedUrl() returns a parseable URL with sig + exp", async () => {
@@ -1114,11 +1150,12 @@ describe("createStorage", () => {
         });
 
         it("validates the key before starting an upload", async () => {
-            expect.assertions(1);
+            expect.assertions(2);
 
             const storage = createStorage({ bucket: multipartBucket(), bucketName: "default" });
 
             await expect(storage.createMultipartUpload("../escape")).rejects.toThrow(/\.\.|path component/u);
+            await expect(storage.createMultipartUpload("a/./b.bin")).rejects.toThrow(/path component/u);
         });
     });
 });

@@ -34,7 +34,7 @@ import {
     validateTtlSeconds,
     verifyCanonical,
 } from "../../../shared/hmac-url";
-import { trimTrailingSlashes } from "./internal";
+import { assertNoDotSegment, trimTrailingSlashes } from "./internal";
 import type { SignedUrlOptions } from "./types";
 
 // Hoisted to module scope so the literal isn't recompiled on every call. The
@@ -147,6 +147,8 @@ export const buildSignedUrl = async (
     if (args.key === "") {
         throw new LunoraError("VALIDATION_ERROR", "@lunora/storage: key must not be empty");
     }
+
+    assertNoDotSegment(args.key);
 
     const exp = Math.floor(Date.now() / 1000) + expiresInSeconds;
     const host = extractHost(args.baseUrl);

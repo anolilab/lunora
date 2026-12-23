@@ -152,4 +152,10 @@ describe("buildPresignedUrl", () => {
 
         expect(url).toContain("X-Amz-Expires=900");
     });
+
+    it.each(["a/./b.png", "a/../b.png"])("rejects a key with a dot path component (%s), which the client would send collapsed", async (key) => {
+        expect.assertions(1);
+
+        await expect(buildPresignedUrl({ credentials: CREDENTIALS, key, now: () => FIXED_NOW })).rejects.toThrow(/path component/u);
+    });
 });
