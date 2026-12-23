@@ -1040,6 +1040,23 @@ describe("runDoctor", () => {
             expect(result.code).toBe(0);
         });
 
+        it("does not count an experimental 0.x package as skew, and still warns when the others differ", async () => {
+            expect.assertions(3);
+
+            seedManifest({ "@lunora/agent": "0.1.0-alpha.3", "@lunora/og": "0.2.0-alpha.1", "@lunora/react": "1.0.0-alpha.31", lunorash: "1.0.0-alpha.98" });
+
+            const coherent = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+
+            expect(versionFinding(coherent.findings)?.level).toBe("info");
+
+            seedManifest({ "@lunora/agent": "0.1.0-alpha.3", "@lunora/react": "1.1.0-alpha.4", lunorash: "1.0.0-alpha.98" });
+
+            const skewed = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+
+            expect(versionFinding(skewed.findings)?.level).toBe("warn");
+            expect(versionFinding(skewed.findings)?.message).toContain("span 2 different versions");
+        });
+
         it("warns when packages mix release channels", async () => {
             expect.assertions(2);
 

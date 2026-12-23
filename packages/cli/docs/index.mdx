@@ -504,7 +504,7 @@ prose is not. New codes are added over time; treat an unknown one as advisory.
 | `vector-metadata-unfilterable`        | warn  | A metadata property has a type Vectorize cannot filter on.                                                                   |
 | `version-counter-spread`              | info  | Same-channel `@lunora/*` pre-release counters differ (normal, worth noting).                                                 |
 | `version-skew-channels`               | warn  | `@lunora/*` packages mix release channels (stable + alpha).                                                                  |
-| `version-skew-cores`                  | warn  | `@lunora/*` packages span different `major.minor.patch` versions.                                                            |
+| `version-skew-cores`                  | warn  | `@lunora/*` packages span different `major.minor.patch` versions, not counting experimental `0.x` ones.                      |
 | `workers-subdomain-missing`           | fail  | The Cloudflare account has no workers.dev subdomain, so every Worker upload to it fails.                                     |
 | `workers-subdomain-ok`                | pass  | The Cloudflare account has a workers.dev subdomain.                                                                          |
 | `workers-subdomain-unchecked`         | info  | No token / account id, or the API refused or did not answer, so the subdomain was not looked up.                             |
@@ -699,7 +699,7 @@ on that port) would be left pointing at nothing. Free 8787, or pass
 With `"target": "node"` in `lunora.config.*` (or `--target node`), there is no
 `wrangler dev`: the CLI serves the worker entry `wrangler.jsonc` names in `main`
 on [`@lunora/platform-node`](/packages/platform-node/), in its own process, on
-the same worker port. Install `@lunora/platform-node` (1.0.0-alpha.222 or later)
+the same worker port. Install `@lunora/platform-node` (its current `0.x` release)
 as a dev dependency first.
 
 ```bash
