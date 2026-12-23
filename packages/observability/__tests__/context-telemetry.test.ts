@@ -292,6 +292,90 @@ describe("createTracedFetch error-message redaction", () => {
     });
 });
 
+describe("createTracedFetch path credentials", () => {
+    /** Build `ctx.fetch` over a `base` that answers 200, or throws `thrown`, capturing the recorded span. */
+    const spanFor = async (url: string, thrown?: Error): Promise<SpanEvent | undefined> => {
+        const recorded: SpanEvent[] = [];
+        const fetch = createTracedFetch(
+            {
+                anchor,
+                functionPath: "alerts:notify",
+                record: (span) => {
+                    recorded.push(span);
+                },
+                shardKey: undefined,
+                userId: () => undefined,
+            },
+            async () => {
+                if (thrown !== undefined) {
+                    throw thrown;
+                }
+
+                return new Response("ok");
+            },
+        );
+
+        await fetch(url, { body: "{}", method: "POST" }).catch(() => undefined);
+
+        return recorded[0];
+    };
+
+    it.each([
+        ["https://api.telegram.org/bot123:fake-token/sendMessage", "123:fake-token"],
+        ["https://api.telegram.org/file/bot123:fake-token/photos/1.jpg", "123:fake-token"],
+        ["https://hooks.slack.com/services/T0/B0/fake-secret", "T0/B0/fake-secret"],
+        ["https://hooks.slack.com/triggers/T0/1/fake-secret", "T0/1/fake-secret"],
+        ["https://discord.com/api/webhooks/1122/fake-token", "fake-token"],
+        ["https://discordapp.com/api/v10/webhooks/1122/fake-token/slack", "fake-token"],
+        ["https://canary.discord.com/api/webhooks/1122/fake-token/messages/9", "fake-token"],
+        ["https://discord.com/api/v10/interactions/1122/fake-token/callback", "fake-token"],
+        ["https://api.telegram.org./bot123:fake-token/sendMessage", "123:fake-token"],
+        ["https://hooks.slack.com./services/T0/B0/fake-secret", "T0/B0/fake-secret"],
+        ["https://discord.com./api/webhooks/1122/fake-token", "fake-token"],
+    ])("masks the credential in the path of %s", async (url, secret) => {
+        expect.assertions(1);
+
+        const span = await spanFor(url);
+
+        expect(span?.attributes?.["url.full"]).toBe(url.replace(secret, "<REDACTED>"));
+    });
+
+    it("masks the path credential and drops the query in a failed fetch's error message", async () => {
+        expect.assertions(2);
+
+        const span = await spanFor(
+            "https://api.telegram.org/bot123:fake-token/sendMessage",
+            new TypeError("request to https://api.telegram.org/bot123:fake-token/sendMessage?chat_id=555&text=hello failed"),
+        );
+
+        expect(span?.error?.message).not.toContain("fake-token");
+        expect(span?.error?.message).not.toContain("chat_id");
+    });
+
+    it("drops the query of a URL that quotes a credential-bearing URL in a failed fetch's error message", async () => {
+        expect.assertions(2);
+
+        const span = await spanFor(
+            "https://proxy.example/forward",
+            new TypeError("request to https://proxy.example/forward?target=https://api.telegram.org/bot123:fake-token/x&opaque=hidden failed"),
+        );
+
+        expect(span?.error?.message).not.toContain("fake-token");
+        expect(span?.error?.message).not.toContain("opaque");
+    });
+
+    it.each(["https://api.example.com/bot123/services/a/b", "https://api.telegram.org.example/bot123:fake-token/sendMessage"])(
+        "keeps the path of a host that does not carry a credential there: %s",
+        async (url) => {
+            expect.assertions(1);
+
+            const span = await spanFor(url);
+
+            expect(span?.attributes?.["url.full"]).toBe(url);
+        },
+    );
+});
+
 describe("span attribute redaction", () => {
     const ORDER_ID = "3f2a1c7e-9b1d-4c2a-8e2f-1a2b3c4d5e6f";
 
