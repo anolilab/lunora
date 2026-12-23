@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.345](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.344...@lunora/client@1.0.0-alpha.345) (2026-12-23)
+
+- feat(client): report every query answer and seed auth from ssr (#2158)
+
 ## @lunora/client [1.0.0-alpha.344](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.343...@lunora/client@1.0.0-alpha.344) (2026-12-22)
 
 - build(deps)!: update dependencies and fix all audit findings (#2113)

@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.327](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.326...@lunora/react@1.0.0-alpha.327) (2026-12-23)
+
+- feat(client): report every query answer and seed auth from ssr (#2158)
+
 ## @lunora/react [1.0.0-alpha.326](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.325...@lunora/react@1.0.0-alpha.326) (2026-12-22)
 
 - fix(react,vue,solid,svelte,angular): close error and paging gaps between adapters (#2094)

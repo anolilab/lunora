@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.345](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.344...@lunora/do@1.0.0-alpha.345) (2026-12-23)
+
+- feat(client): report every query answer and seed auth from ssr (#2158)
+
 ## @lunora/do [1.0.0-alpha.344](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.343...@lunora/do@1.0.0-alpha.344) (2026-12-22)
 
 - fix(do): file logs, spans and query metrics under the call that made them (#2112)

@@ -1,3 +1,7 @@
+## @lunora/react-native [1.0.0-alpha.268](https://github.com/anolilab/lunora/compare/@lunora/react-native@1.0.0-alpha.267...@lunora/react-native@1.0.0-alpha.268) (2026-12-23)
+
+- feat(client): report every query answer and seed auth from ssr (#2158)
+
 ## @lunora/react-native [1.0.0-alpha.267](https://github.com/anolilab/lunora/compare/@lunora/react-native@1.0.0-alpha.266...@lunora/react-native@1.0.0-alpha.267) (2026-12-22)
 
 - release every package
