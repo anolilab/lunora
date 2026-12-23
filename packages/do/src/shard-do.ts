@@ -15989,6 +15989,14 @@ abstract class ShardDO {
             return;
         }
 
+        // The position is one in a durable run, and this function is not durable (any more): a run of its own cannot continue what the
+        // client holds. Refused before the handler runs, so a relay may ask again for a resume without running anything twice.
+        if (sinceSeq > 0) {
+            streamFrames(ws, id).fail({ code: "STREAM_INTERRUPTED", message: "this stream is not durable, so it cannot be resumed; start a new run" });
+
+            return;
+        }
+
         await this.pumpStream(ws, id, iterable.iterator, controller);
     }
 

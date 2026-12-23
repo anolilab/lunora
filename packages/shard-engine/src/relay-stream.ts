@@ -202,33 +202,25 @@ const pumpRelayStream = async ({ controller, dropIfLapsed, open, request, ws }: 
     /** Read anew each time: an unsubscribe or a close can land during any wait. */
     const isCancelled = (): boolean => signal.aborted;
     let { generation, sinceChunk } = request;
-    // A client that asks to resume may be asked for again while the owner has not answered. Once it has, only its own word counts: the
-    // function may have stopped being durable since the client got its position.
+    // A resume may be asked for again before the owner has said so: it refuses one of a stream that is not durable without running it.
     let durable = sinceChunk !== undefined;
     let acknowledged = false;
     let cuts = 0;
 
     /** Deliver one body; `true` once the stream is over for this socket. */
     const deliver = async (body: ReadableStream<Uint8Array>): Promise<boolean> => {
-        let marked = false;
-
         for await (const line of readLines(body, signal)) {
             const frame = JSON.parse(line) as { generation?: number; seq?: number; type: string };
 
             if (frame.type === "durable") {
-                marked = true;
+                durable = true;
                 generation = frame.generation ?? generation;
                 continue;
             }
 
-            // The owner acknowledges a stream before its first chunk, with the marker ahead of it when the run is durable.
-            if (frame.type === "ack") {
-                durable = marked;
-
-                // The client has the acknowledgement of the first open.
-                if (acknowledged) {
-                    continue;
-                }
+            // The client has the acknowledgement of the first open.
+            if (frame.type === "ack" && acknowledged) {
+                continue;
             }
 
             if (!(await awaitStreamDelivery(ws, controller, dropIfLapsed)) || !trySendFrame(ws, line)) {

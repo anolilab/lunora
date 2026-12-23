@@ -93,20 +93,10 @@ describe("pumpRelayStream", () => {
         expect(sent.map((frame) => (JSON.parse(frame) as { type: string }).type)).toStrictEqual(["ack", "chunk", "complete"]);
     });
 
-    it("does not open an ephemeral stream again once it delivered a chunk, whatever position the client sent", async () => {
+    it("does not open an ephemeral stream again", async () => {
         expect.assertions(2);
 
-        const { opened, settled } = pump([bodyOf(encode({ type: "ack" }, { data: 1, type: "chunk" }))], { sinceChunk: 2 });
-
-        await expect(settled).resolves.toBe(false);
-        expect(opened).toHaveLength(1);
-    });
-
-    it("does not run an ephemeral stream twice for a client that resumes it as a durable one", async () => {
-        expect.assertions(2);
-
-        // The function was durable when the client got its position. The link breaks after the acknowledgement, before any chunk.
-        const { opened, settled } = pump([bodyOf(encode({ type: "ack" }))], { generation: 9, sinceChunk: 2 });
+        const { opened, settled } = pump([bodyOf(encode({ type: "ack" }, { data: 1, type: "chunk" }))]);
 
         await expect(settled).resolves.toBe(false);
         expect(opened).toHaveLength(1);

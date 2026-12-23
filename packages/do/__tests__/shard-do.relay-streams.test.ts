@@ -490,6 +490,25 @@ describe("streams on a relay-held socket", () => {
         expect(rig.peers.owner.runs).toHaveLength(1);
     });
 
+    it.each(["relay", "owner"] as const)("refuses to resume a stream that is not durable, on a socket the %s holds, without running it", async (holder) => {
+        expect.assertions(2);
+
+        const rig = setup({
+            "items:tail": async function* () {
+                yield "from the start";
+            },
+        });
+        const { send, socket } = rig.open(alice, holder);
+
+        // The function was durable when the client got its position.
+        await send(start("s1", "items:tail", { generation: 9, sinceChunk: 2 }));
+
+        const [end] = await socket.until("s1", isEnd);
+
+        expect(end?.error?.code).toBe("STREAM_INTERRUPTED");
+        expect(rig.peers.owner.runs).toHaveLength(0);
+    });
+
     it("tells the client when the owner does not answer at all", async () => {
         expect.assertions(1);
 
