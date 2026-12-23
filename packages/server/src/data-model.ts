@@ -99,14 +99,19 @@ type UnsetFor<Stored, K> = K extends keyof Stored ? (undefined extends Stored[K]
  * `T` contributes a kind-dispatched node — `one` → `{ is?; isNot? }`, `many` →
  * `{ some?; none?; every? }` — whose inner type is the target table's own
  * relation-aware `where` (so multi-hop predicates type-check inside-out).
+ *
+ * `unknown` (the identity for `&`) for a table with no relations, never `{}`: intersecting with an empty object
+ * type switches off the weak-type check that rejects a Promise, a Date or a misspelt column.
  */
-type RelationWhere<DM, REL extends Record<keyof DM, object>, T extends keyof DM> = {
-    [K in keyof REL[T]]?: REL[T][K] extends { __relationKind: "one"; __target: infer Target extends keyof DM }
-        ? OneRelationWhere<WhereOf<DM, REL, Target>>
-        : REL[T][K] extends { __relationKind: "many"; __target: infer Target extends keyof DM }
-          ? ManyRelationWhere<WhereOf<DM, REL, Target>>
-          : never;
-};
+type RelationWhere<DM, REL extends Record<keyof DM, object>, T extends keyof DM> = [keyof REL[T]] extends [never]
+    ? unknown
+    : {
+          [K in keyof REL[T]]?: REL[T][K] extends { __relationKind: "one"; __target: infer Target extends keyof DM }
+              ? OneRelationWhere<WhereOf<DM, REL, Target>>
+              : REL[T][K] extends { __relationKind: "many"; __target: infer Target extends keyof DM }
+                ? ManyRelationWhere<WhereOf<DM, REL, Target>>
+                : never;
+      };
 
 /** The nested `with` sub-argument inside a relation's with-value, or `{}`. */
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- `{}` is the identity element of the with-arg intersections; `object` changes inference

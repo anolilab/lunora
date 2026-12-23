@@ -14,6 +14,7 @@
  */
 import { isPlainObject } from "@lunora/wire";
 
+import decide from "./decision";
 import type { AuthLike } from "./middleware";
 import { buildPolicyAuth, computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, forbidsFirst, indexRolePermissions, matchesWhere } from "./middleware";
 import { isDeny } from "./predicates";
@@ -334,7 +335,7 @@ const explainWriteForbid = <Context>(
     context: PolicyContext<Context>,
     nextRow: Record<string, unknown> | undefined,
 ): Pick<PolicyEvaluation, "decision" | "reason" | "verdict"> => {
-    const decision = policy.when(context);
+    const decision = decide(policy, context);
 
     // Throws on a relation predicate, exactly as the write would at request time.
     if (evaluateWritePolicy(policy, context, nextRow) === undefined) {
@@ -351,7 +352,7 @@ const explainWriteForbid = <Context>(
         return { decision, reason: onRow, verdict: "deny" };
     }
 
-    const onPostImage = nextRow === undefined ? undefined : forbidWriteReason(policy.when({ ...context, row: nextRow }), nextRow);
+    const onPostImage = nextRow === undefined ? undefined : forbidWriteReason(decide(policy, { ...context, row: nextRow }), nextRow);
 
     return { decision, reason: `the post-image is forbidden (WITH CHECK): ${onPostImage ?? "refused"}`, verdict: "deny" };
 };
@@ -361,7 +362,7 @@ const explainWritePolicy = <Context>(
     context: PolicyContext<Context>,
     nextRow: Record<string, unknown> | undefined,
 ): Pick<PolicyEvaluation, "decision" | "reason" | "verdict"> => {
-    const decision = policy.when(context);
+    const decision = decide(policy, context);
     // Throws on a relation predicate, exactly as the write would at request time.
     const passed = evaluateWritePolicy(policy, context, nextRow);
     const withCheck = nextRow === undefined ? "" : " and the post-image (WITH CHECK)";
@@ -497,7 +498,7 @@ const traceRead = <Context>(applicable: Applicable<Context>, context: PolicyCont
             continue;
         }
 
-        const decision = policy.when(context);
+        const decision = decide(policy, context);
 
         forbidDecisions.push({ decision, index });
 
@@ -524,7 +525,7 @@ const traceRead = <Context>(applicable: Applicable<Context>, context: PolicyCont
 
     // The request stops at the first unrestricted grant; so does the trace.
     for (const { index, policy } of applicable.filter((entry) => entry.policy.effect !== "forbid")) {
-        const decision = policy.when(context);
+        const decision = decide(policy, context);
 
         decisions.push({ decision, index });
 
@@ -610,7 +611,7 @@ const withMemoizedWhen = <Context>(policy: Policy<Context>): Policy<Context> => 
         when: {
             value: (context: PolicyContext<Context>) => {
                 if (!decisions.has(context.row)) {
-                    decisions.set(context.row, policy.when(context));
+                    decisions.set(context.row, decide(policy, context));
                 }
 
                 return decisions.get(context.row);

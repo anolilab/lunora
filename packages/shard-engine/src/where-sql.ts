@@ -112,6 +112,15 @@ interface WhereSqlStrategy<T = SQL> {
 /** Placeholder budget for an `in` list when the tree holds only one — the whole statement's share. */
 const IN_LIST_DEFAULT_BUDGET = WORKERD_SQLITE_LIMITS.boundParams / 2;
 
+/** How a malformed operand reads in an error message: `null` and arrays by name, the rest by `typeof`. */
+const describeOperand = (value: unknown): string => {
+    if (value === null) {
+        return "null";
+    }
+
+    return Array.isArray(value) ? "an array" : typeof value;
+};
+
 const OPERATOR_KEYS = ["eq", "ne", "lt", "lte", "gt", "gte", "in", "notIn", "isNull", "contains"] as const;
 const OPERATOR_KEY_SET = new Set<string>(OPERATOR_KEYS);
 const RANGE_OPERATOR_KEYS: ReadonlySet<string> = new Set(["gt", "gte", "lt", "lte"]);
@@ -434,6 +443,10 @@ const compileFieldOperators = <T>(field: string, reference: T, operators: FieldO
                 ),
             );
         } else if (operator === "isNull") {
+            if (typeof value !== "boolean") {
+                throw new LunoraError("BAD_REQUEST", `\`isNull\` on "${field}" expects true or false, received ${describeOperand(value)}`);
+            }
+
             clauses.push(fragments.nullCheck(reference, !value));
         } else if (operator === "contains") {
             clauses.push(compileContains(field, reference, value, strategy, fragments));
@@ -498,7 +511,12 @@ const joinClauses = <T>(clauses: T[], connector: "AND" | "OR", fragments: WhereF
 };
 
 const compileGroup = <T>(value: unknown, connector: "AND" | "OR", strategy: WhereSqlStrategy<T>, fragments: WhereFragments<T>): T | undefined => {
-    const branches = Array.isArray(value) ? value : [];
+    // A group that is not a list used to compile as an empty one: an `AND` then constrained nothing (allow-all).
+    if (!Array.isArray(value)) {
+        throw new LunoraError("BAD_REQUEST", `\`${connector}\` expects a list of predicates, received ${describeOperand(value)}`);
+    }
+
+    const branches: unknown[] = value;
     const parts: T[] = [];
 
     for (const branch of branches) {
@@ -537,8 +555,12 @@ const compileStructuralKey = <T>(key: string, value: unknown, strategy: WhereSql
     }
 
     if (key === "NOT") {
+        if (typeof value !== "object" || value === null || Array.isArray(value)) {
+            throw new LunoraError("BAD_REQUEST", `\`NOT\` expects a predicate object, received ${describeOperand(value)}`);
+        }
+
         // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion with compileNode
-        const inner = compileNode((value ?? {}) as WhereInput, strategy, fragments);
+        const inner = compileNode(value as WhereInput, strategy, fragments);
 
         // `NOT` of a vacuous (TRUE) predicate is FALSE, as the JS matcher has it.
         return inner === undefined ? fragments.constant(false) : fragments.negate(inner);
@@ -551,6 +573,11 @@ const compileNode = <T>(where: WhereInput, strategy: WhereSqlStrategy<T>, fragme
     const clauses: T[] = [];
 
     for (const [key, value] of Object.entries(where)) {
+        // An `undefined` AND/OR/NOT is an absent key (JSON drops it too): no constraint.
+        if (value === undefined && key !== RELATION_EXISTS_KEY && STRUCTURAL_KEYS.has(key)) {
+            continue;
+        }
+
         if (STRUCTURAL_KEYS.has(key)) {
             const compiled = compileStructuralKey(key, value, strategy, fragments);
 

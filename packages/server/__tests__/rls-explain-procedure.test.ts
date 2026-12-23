@@ -410,12 +410,12 @@ describe("explainProcedureAccess", () => {
             expect(() => explainProcedureAccess(procedure(caseRead), { ...remove, row: { title: "ada" } })).toThrow(/only the store resolves/u);
         });
 
-        it("refuses to guess whether a list-less AND shows the row, as SQL drops it where the matcher fails it", () => {
+        it("refuses a list-less AND, which SQL used to drop where the matcher failed it", () => {
             expect.assertions(1);
 
             const junkRead = definePolicy({ on: "read", table: "docs", when: () => ({ AND: "junk" }) as never });
 
-            expect(() => explainProcedureAccess(procedure(junkRead), { ...remove, row: { ownerId: "ada" } })).toThrow(/only the store resolves/u);
+            expect(() => explainProcedureAccess(procedure(junkRead), { ...remove, row: { ownerId: "ada" } })).toThrow(/`AND` expects a list/u);
         });
 
         it("looks the row up innermost first, so a policy behind a wrapper that hides the row never runs", () => {

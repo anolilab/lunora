@@ -7962,7 +7962,11 @@ interface RelationEdgeLike {
 ### `RelationWhere` (type)
 
 ```ts
-type RelationWhere<DM, REL extends Record<keyof DM, object>, T extends keyof DM> = {
+type RelationWhere<DM, REL extends Record<keyof DM, object>, T extends keyof DM> = [
+    keyof REL[T]
+] extends [
+    never
+] ? unknown : {
     [K in keyof REL[T]]?: REL[T][K] extends {
         __relationKind: "one";
         __target: infer Target extends keyof DM;

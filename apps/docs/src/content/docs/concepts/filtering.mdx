@@ -111,7 +111,7 @@ await ctx.db.chatFiles.findFirst({ where: { discardingAt: null, storageId } });
 ```
 
 `{ discardingAt: { isNull: true } }` says the same thing, and `{ isNull: false }` keeps the rows where the
-column is set. `null` on a column that is neither optional nor nullable is a compile error.
+column is set. `isNull` takes a boolean; `1` or `"true"` is refused with `BAD_REQUEST`. `null` on a column that is neither optional nor nullable is a compile error.
 
 ## Inside an object column
 

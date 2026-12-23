@@ -243,12 +243,8 @@ describe("rls JS evaluator vs the SQL compiler's NULL semantics", () => {
 });
 
 describe("malformed combinator operands fail closed", () => {
-    // Guard rails, not a fix: `{ NOT: "a" }` recurses into the string, whose
-    // `Object.keys` is ["0"], so it tests a column no document has. Under the old
-    // BOOLEAN evaluator an absent column was FALSE and `NOT` flipped it to a
-    // write-admitting TRUE. Three-valued logic closed that — an absent column is
-    // UNKNOWN, `kleeneNot(UNKNOWN)` is UNKNOWN, and only TRUE admits — so these
-    // pin the property rather than repair it.
+    // `{ NOT: "a" }` used to recurse into the string and read a column no document has; now the
+    // evaluator refuses the operand, as the SQL compiler does.
     it.each([
         ["a string", "a"],
         ["an array", [{ role: { eq: "admin" } }]],
@@ -258,7 +254,7 @@ describe("malformed combinator operands fail closed", () => {
 
         // The cast is the point: these are shapes the type system already refuses,
         // so the test asks what happens when one reaches the evaluator anyway.
-        expect(matchesWhere({ role: "admin" }, { NOT: operand } as unknown as WhereInput)).toBe(false);
+        expect(() => matchesWhere({ role: "admin" }, { NOT: operand } as unknown as WhereInput)).toThrow(/`NOT` expects a predicate object/u);
     });
 
     it("still negates a well-formed NOT operand", () => {

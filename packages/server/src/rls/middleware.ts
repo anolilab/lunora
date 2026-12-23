@@ -80,6 +80,7 @@ import { bindOrm, copyDatabaseEntries, isRowSoftDeleted } from "../facade";
 import { optionalWriterOverride } from "../optional-writer-override";
 import type { ShardRankPageResultLike } from "../rank-page-rows-shape";
 import type { SchemaColumns } from "../schema";
+import decide from "./decision";
 import { tagRlsMiddleware } from "./policy-tag";
 import { deny } from "./predicates";
 import type { Permission, Policy, PolicyContext, RlsOptions, Role, WhereInput } from "./types";
@@ -684,7 +685,7 @@ const grantedReadWhere = <Context>(policies: ReadonlyArray<Policy<Context>>, con
             continue;
         }
 
-        const decision = policy.when(context);
+        const decision = decide(policy, context);
 
         if (decision === undefined) {
             continue;
@@ -793,7 +794,7 @@ const computeReadBaseWhere = <Context>(policies: ReadonlyArray<Policy<Context>>,
             continue;
         }
 
-        const decision = policy.when(context);
+        const decision = decide(policy, context);
 
         if (decision === true) {
             return FALSE_PREDICATE;
@@ -841,7 +842,7 @@ const computeReadBaseWhere = <Context>(policies: ReadonlyArray<Policy<Context>>,
  * - `WhereInput` → the post-image must match the predicate.
  */
 const satisfiesPostImage = <Context>(policy: Policy<Context>, context: PolicyContext<Context>, nextRow: Record<string, unknown>): boolean => {
-    const postDecision = policy.when({ ...context, row: nextRow });
+    const postDecision = decide(policy, { ...context, row: nextRow });
 
     if (postDecision === undefined || postDecision === true) {
         return true;
@@ -902,12 +903,13 @@ const evaluateWritePolicy = <Context>(policy: Policy<Context>, context: PolicyCo
     // post-image like any update policy, so a patch cannot move a row into what it forbids.
     if (policy.effect === "forbid") {
         const refused =
-            forbidRefuses(policy.when(context), context.row) || (nextRow !== undefined && forbidRefuses(policy.when({ ...context, row: nextRow }), nextRow));
+            forbidRefuses(decide(policy, context), context.row) ||
+            (nextRow !== undefined && forbidRefuses(decide(policy, { ...context, row: nextRow }), nextRow));
 
         return refused ? false : undefined;
     }
 
-    const decision = policy.when(context);
+    const decision = decide(policy, context);
 
     // An opted-out policy has no verdict, so it can neither allow the write nor
     // satisfy the op's default-DENY on its own. It still vetoes an update whose

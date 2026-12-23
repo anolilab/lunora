@@ -105,6 +105,15 @@ const isSqlNull = (value: unknown): boolean => value === null || value === undef
  */
 const isNan = (value: unknown): boolean => typeof value === "number" && Number.isNaN(value);
 
+/** How a malformed operand reads in an error message: `null` and arrays by name, the rest by `typeof`. */
+const describeOperand = (value: unknown): string => {
+    if (value === null) {
+        return "null";
+    }
+
+    return Array.isArray(value) ? "an array" : typeof value;
+};
+
 /**
  * Refuse an `undefined` comparison operand.
  *
@@ -519,9 +528,12 @@ const matchesMembershipOperators = (field: string, documentValue: unknown, opera
 
     if ("isNull" in operators) {
         // The one total operator: `IS [NOT] NULL` answers true or false for every
-        // cell and is never UNKNOWN. A non-`true` operand means `IS NOT NULL`,
-        // which is how the compiler reads it (`nullCheck(ref, !value)`).
-        result = kleeneAnd(result, ternaryOf((operators["isNull"] === true) === isSqlNull(documentValue)));
+        // cell and is never UNKNOWN. Only a boolean operand is read, as the compiler does.
+        if (typeof operators["isNull"] !== "boolean") {
+            throw new LunoraError("BAD_REQUEST", `\`isNull\` on "${field}" expects true or false, received ${describeOperand(operators["isNull"])}`);
+        }
+
+        result = kleeneAnd(result, ternaryOf(operators["isNull"] === isSqlNull(documentValue)));
     }
 
     return result;
@@ -594,8 +606,9 @@ const matchesEqualityOperators = (field: string, documentValue: unknown, operato
  * read through {@link provesWhere}, and the `query()` filter through
  * {@link keepsWhere} under a `NOT`, which leave a case-only match undecided, so
  * no forbidden row survives a stricter comparison.
- * - a malformed group (`{ AND: "junk" }`) is FALSE here and a vacuous TRUE in
- * the compiler, which drops the branch. Deliberately fail-closed.
+ *
+ * A malformed group (`{ AND: "junk" }`) and a non-boolean `isNull` operand are refused with
+ * `BAD_REQUEST` here and in the compiler alike, so neither reader can serve what the other denies.
  */
 const matchesOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, foldCase: SqlRead = false): Ternary =>
     kleeneAnd(
@@ -615,11 +628,15 @@ const matchesCombinator = (
     recurse: (document: Record<string, unknown>, where: WhereInput) => Ternary,
 ): Ternary => {
     if (key === "NOT") {
-        return kleeneNot(recurse(document, (value ?? {}) as WhereInput));
+        if (!isPlainObject(value)) {
+            throw new LunoraError("BAD_REQUEST", `\`NOT\` expects a predicate object, received ${describeOperand(value)}`);
+        }
+
+        return kleeneNot(recurse(document, value));
     }
 
     if (!Array.isArray(value)) {
-        return FALSE;
+        throw new LunoraError("BAD_REQUEST", `\`${key}\` expects a list of predicates, received ${describeOperand(value)}`);
     }
 
     // An empty AND constrains nothing; an OR over zero branches matches nothing
@@ -684,6 +701,10 @@ const operatorsToSqlOnly = (value: unknown): boolean =>
  */
 const readersDisagree = (where: WhereInput): boolean =>
     Object.entries(where).some(([key, value]) => {
+        if (value === undefined && isCombinatorKey(key)) {
+            return false;
+        }
+
         if (key === "AND" || key === "OR") {
             return Array.isArray(value) ? [...(value as unknown[])].some((branch) => readersDisagree((branch ?? {}) as WhereInput)) : key === "AND";
         }
@@ -793,11 +814,6 @@ const evaluateClause = (
 ): Ternary => {
     const sqlRead: SqlRead = reading === "proof" ? "any" : reading === "store" && "store";
 
-    // The SQL compiler drops a list-less AND, where this matcher fails it: only the store can say.
-    if (sqlRead && key === "AND" && !Array.isArray(value)) {
-        return UNKNOWN;
-    }
-
     if (isCombinatorKey(key)) {
         const branchReading = key === "NOT" && reading === "keep" ? "proof" : reading;
 
@@ -823,6 +839,11 @@ const evaluateWhere = (document: Record<string, unknown>, where: WhereInput, rea
     let result: Ternary = TRUE;
 
     for (const key of Object.keys(where)) {
+        // An `undefined` AND/OR/NOT is an absent key (JSON drops it too): no constraint.
+        if (where[key] === undefined && isCombinatorKey(key)) {
+            continue;
+        }
+
         result = kleeneAnd(result, evaluateClause(document, key, where[key], reading, evaluateWhere));
     }
 
@@ -868,7 +889,46 @@ const refutesWhere = (document: Record<string, unknown>, where: WhereInput): boo
 const readersAgree = (document: Record<string, unknown>, where: WhereInput): boolean =>
     evaluateWhere(document, where, "keep") === evaluateWhere(document, where, "store");
 
+/**
+ * Refuse a malformed `AND`/`OR`/`NOT` anywhere in a predicate: a group that is not a list of
+ * predicates, or a `NOT` that is not a predicate. Walks only the combinators, so it costs one pass
+ * over the tree's shape and never reads a field operand.
+ */
+const assertBranchesShape = (value: unknown, path: string): void => {
+    if (!Array.isArray(value)) {
+        throw new LunoraError("BAD_REQUEST", `\`${path}\` expects a list of predicates, received ${describeOperand(value)}`);
+    }
+
+    for (const branch of value as unknown[]) {
+        if (!isPlainObject(branch)) {
+            throw new LunoraError("BAD_REQUEST", `\`${path}\` holds a branch that is not a predicate object (${describeOperand(branch)})`);
+        }
+
+        // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion with assertWhereShape
+        assertWhereShape(branch, `${path}.`);
+    }
+};
+
+const assertWhereShape = (where: Record<string, unknown>, path = ""): void => {
+    for (const [key, value] of Object.entries(where)) {
+        if (value === undefined && isCombinatorKey(key)) {
+            continue;
+        }
+
+        if (key === "NOT") {
+            if (!isPlainObject(value)) {
+                throw new LunoraError("BAD_REQUEST", `\`${path}NOT\` expects a predicate object, received ${describeOperand(value)}`);
+            }
+
+            assertWhereShape(value, `${path}NOT.`);
+        } else if (key === "AND" || key === "OR") {
+            assertBranchesShape(value, `${path}${key}`);
+        }
+    }
+};
+
 export {
+    assertWhereShape,
     containsRelationPredicate,
     isOperatorBag,
     keepsWhere,

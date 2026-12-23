@@ -1,3 +1,4 @@
+import { LunoraError } from "@lunora/errors";
 import { describe, expect, it } from "vitest";
 
 import { definePermission, definePolicies, definePolicy, defineRole } from "../src/rls/define";
@@ -772,20 +773,18 @@ describe("explainAccess", () => {
         expect(explainAccess({ ...base, identity: { identity: { roles: ["admin"] }, userId: "ada" }, policies: viaAuth }).allowed).toBe(true);
     });
 
-    it("gives no verdict for an AND that is not a list, which the two read paths read differently", () => {
+    it("refuses an AND that is not a list, which the two read paths read differently", () => {
         expect.assertions(1);
 
         const policies = definePolicies([
             definePolicy({
                 on: "read",
                 table: "docs",
-                when: () => {
-                    return { AND: undefined, ownerId: "ada" };
-                },
+                when: () => ({ AND: "junk", ownerId: "ada" }) as never,
             }),
         ]);
 
-        expect(explainAccess({ operation: "read", policies, row: { ownerId: "ada" }, table: "docs" }).decision).toBe("filter");
+        expect(() => explainAccess({ operation: "read", policies, row: { ownerId: "ada" }, table: "docs" })).toThrow(/`AND` expects a list/u);
     });
 
     it("judges in: [] and notIn: [] without a row", () => {
@@ -796,11 +795,11 @@ describe("explainAccess", () => {
         expect(readDecision({ NOT: { ownerId: { in: [] } } })).toBe("allow");
     });
 
-    it("reads a list-less OR as matching nothing, as both read paths do", () => {
+    it("refuses a null OR rather than reading it as matching nothing", () => {
         expect.assertions(2);
 
-        expect(readDecision({ OR: undefined })).toBe("deny");
-        expect(readDecision({ NOT: { OR: undefined } })).toBe("allow");
+        expect(() => readDecision({ OR: null })).toThrow(/`OR` expects a list/u);
+        expect(() => readDecision({ NOT: { OR: null } })).toThrow(/`NOT\.OR` expects a list/u);
     });
 
     it("gives no verdict for a field compared with {}, which the two read paths read differently", () => {
@@ -925,10 +924,10 @@ describe("explainAccess", () => {
 
     it("refuses a missing entry or a hole in an AND/OR list, as the query() wrapper does", () => {
         expect.assertions(3);
-        expect(() => readDecision({ OR: [null, { ownerId: "ada" }] })).toThrow(TypeError);
+        expect(() => readDecision({ OR: [null, { ownerId: "ada" }] })).toThrow(LunoraError);
         // eslint-disable-next-line no-sparse-arrays -- the hole is the case under test
-        expect(() => readDecision({ OR: [, { ownerId: "ada" }] })).toThrow(TypeError);
-        expect(() => readDecision({ AND: [null, { ownerId: "ada" }] })).toThrow(TypeError);
+        expect(() => readDecision({ OR: [, { ownerId: "ada" }] })).toThrow(LunoraError);
+        expect(() => readDecision({ AND: [null, { ownerId: "ada" }] })).toThrow(LunoraError);
     });
 
     it("still refuses a write whose policy holds a missing OR entry", () => {
@@ -937,7 +936,7 @@ describe("explainAccess", () => {
         const policy = definePolicy({ on: "delete", table: "docs", when: () => ({ OR: [null, { ownerId: "ada" }] }) as unknown as { ownerId: string } });
 
         // The write matcher refuses the malformed entry rather than read it as "match every row".
-        expect(() => explainAccess({ operation: "delete", policies: definePolicies([policy]), row: { ownerId: "linus" }, table: "docs" })).toThrow(TypeError);
+        expect(() => explainAccess({ operation: "delete", policies: definePolicies([policy]), row: { ownerId: "linus" }, table: "docs" })).toThrow(LunoraError);
     });
 
     it("compares an ArrayBuffer byte value by content", () => {
@@ -1052,9 +1051,9 @@ describe("explainAccess", () => {
         expect([explanation.decision, explanation.evaluated[0]?.verdict]).toStrictEqual(["allow", "allow"]);
     });
 
-    it("reads NOT of a missing predicate as matching no row", () => {
+    it("refuses a null NOT", () => {
         expect.assertions(1);
-        expect(readDecision({ NOT: undefined })).toBe("deny");
+        expect(() => readDecision({ NOT: null })).toThrow(/`NOT` expects a predicate/u);
     });
 
     it("lists a read policy returning false beside a later true as granting nothing, not as a refusal", () => {

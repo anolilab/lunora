@@ -77,6 +77,13 @@ is refused with `BAD_REQUEST` before any policy can allow it: only
 caller's read policy hides, a `patchIf` with a non-empty `where` reports `applied: false` and writes nothing; with an
 empty `where` it asks nothing about the row and still reports `applied: true` without returning the row.
 
+`when` must be synchronous and return one of the four rows above. Anything else
+(a Promise from an `async` function, a `Date`, a `Map`, `null`, a class instance)
+throws an `INTERNAL` error naming the table and operation on every read and write,
+rather than reading as an empty predicate that grants every row. So does a predicate
+whose `AND`/`OR` is not a list or whose `NOT` is not an object. Do the lookup before
+the policy runs (in the procedure or a middleware) and read the result from `ctx`.
+
 ### Policies are keyed on table names
 
 A policy applies to the exact `table` it names. After a `.renamedFrom()` rename the rows live under the new name, so
@@ -168,7 +175,8 @@ The `on` operations are `read` (covers `get` / `findFirst` / `findMany` /
 `query` / `count`), `insert`, `update`, and `delete`. A `WhereInput` predicate
 uses the same operator set as the query compiler:
 `eq`/`ne`/`in`/`notIn`/`lt`/`lte`/`gt`/`gte`/`isNull`/`contains` plus
-`AND`/`OR`/`NOT`.
+`AND`/`OR`/`NOT`. `isNull` takes `true` or `false`; any other operand is
+refused with `BAD_REQUEST`.
 
 ```ts
 const documentPolicies = definePolicies([
