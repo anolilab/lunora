@@ -447,6 +447,7 @@ describe("observabilitySink", () => {
             } as unknown as QueryCoordinator;
             const worker = createWorker({
                 allowUnauthenticatedShardAccess: true,
+                functions: { "messages:count": { kind: "query" } } as never,
                 observability: sink,
                 queryCoordinator: coordinator,
                 shardDO: shard.namespace,

@@ -35,6 +35,7 @@ import { buildTraceparent, otlpRandomHex } from "../../../shared/otlp";
 import { CF_RAY_HEADER, parseRayId } from "../../../shared/ray-id";
 import type { RegionHint } from "../../../shared/region-hint";
 import { regionHintFromRequest } from "../../../shared/region-hint";
+import { RELATION_HOP_HEADER, relationHopSecret, verifyRelationHop } from "../../../shared/relation-hop";
 import { RELAY_NAME_INFIX, relayName } from "../../../shared/relay-name";
 import { parseMinSeq, REPLICA_NAME_INFIX, replicaName } from "../../../shared/replica-name";
 import type { RestExposure } from "../../../shared/rest-surface";
@@ -120,6 +121,7 @@ import type PROCEDURE_META from "./procedure-meta-key";
 import type { FanOutSpec, QueryCoordinator } from "./query-coordinator";
 import { createDefaultShardRegistry, createQueryCoordinator, refreshedShardHeaders, refreshShardHeadersPerCall } from "./query-coordinator";
 import { isRefusal, logRefusal, reportShardRefusal } from "./refusal-log";
+import { resolveRelationHopKey } from "./relation-hop-key";
 import type { DurableObjectJurisdiction, ResolvedShard, ShardNamespaceLike } from "./resolve-shard";
 import { pinNamespace, resolveShard } from "./resolve-shard";
 import { createResourceAttributeResolver } from "./resource-detect";
@@ -1343,6 +1345,13 @@ interface WorkerOptions {
      * reserved `__lunora_relation__:read` hop carries the child's read policy as
      * data (`where` + `relationPolicies`) so each shard applies it. Do not read
      * an `authorizeFanOut: () => true` as "this caller may see every row".
+     *
+     * The reserved `__lunora_relation__:*` paths (a `.global()` parent loading a
+     * shard-local child) never reach this callback. The app's own shard signs that
+     * hop (with `LUNORA_SCHEDULER_SECRET` when set, else a key the deployment mints
+     * for itself) and the worker serves only a body so signed; a client-built envelope is refused with 403
+     * whatever this returns. So reverse relations need no anonymous-caller
+     * allowance here, and a generic gate cannot admit a forged one.
      */
     authorizeFanOut?: (identity: ResolvedIdentity | null, table: string, functionPath: string, caller?: ServiceCaller) => boolean | Promise<boolean>;
 
@@ -2904,6 +2913,9 @@ const resolveForwardContext = async (
 /** Merge `kind`s the coordinator understands; anything else is rejected at the edge. */
 const KNOWN_MERGE_KINDS = new Set(["concat", "first", "groupBy", "max", "min", "rank", "sum", "topK"]);
 
+/** The per-key reducers a `groupBy` merge implements in the coordinator. */
+const KNOWN_GROUP_BY_OPS = new Set(["max", "min", "sum"]);
+
 /**
  * Validate the client-supplied fan-out spec on the public RPC path. `fanOut`
  * arrives fully untrusted and flows to `coordinator.fanOut`; `authorizeFanOut`
@@ -2948,7 +2960,46 @@ const validateFanOut = (fanOut: unknown): FanOutSpec | undefined => {
         }
     }
 
+    if (merge.kind === "groupBy" && (merge as { op?: unknown }).op !== undefined && !KNOWN_GROUP_BY_OPS.has((merge as { op?: unknown }).op as string)) {
+        throw new LunoraError("RPC `fanOut.merge.op` is not a recognized groupBy operation", { code: "BAD_REQUEST", status: 400 });
+    }
+
     return spec as FanOutSpec;
+};
+
+/**
+ * A public fan-out dispatches to every shard of a table, and `authorizeFanOut` gates the table, not the
+ * function. Without this a caller admitted to read a table could name a mutation or action and run it on
+ * every tenant's shard. The reserved `__lunora_admin__:*` and relation-hop paths are not registry entries:
+ * the admin gate and the signed hop authorize them.
+ * @throws {LunoraError} BAD_REQUEST when the path is not a registered public query.
+ */
+const assertFanOutTargetsQuery = (functions: FunctionRegistryLike | undefined, functionPath: string): void => {
+    if (functionPath.startsWith("__lunora_admin__:") || isReservedRelationFunctionPath(functionPath)) {
+        return;
+    }
+
+    const entry = functions !== undefined && Object.hasOwn(functions, functionPath) ? functions[functionPath] : undefined;
+
+    if (entry?.kind !== "query" || entry.visibility === "internal") {
+        throw new LunoraError("RPC `fanOut` must name a public query", { code: "BAD_REQUEST", status: 400 });
+    }
+};
+
+/**
+ * The fan-out result as sent to a public caller. A per-shard error names its shard, which on a fan-out the
+ * caller did not choose would list other tenants' shard keys, so each error is identified by position and
+ * the key is scrubbed from its message.
+ */
+const redactFanOutErrors = <T extends { errors: ReadonlyArray<{ code: string; message: string; shardKey: string; timedOut: boolean }> }>(
+    result: T,
+): Omit<T, "errors"> & { errors: ReadonlyArray<{ code: string; message: string; shard: number; timedOut: boolean }> } => {
+    return {
+        ...result,
+        errors: result.errors.map(({ code, message, shardKey, timedOut }, shard) => {
+            return { code, message: message.split(shardKey).join(`#${String(shard)}`), shard, timedOut };
+        }),
+    };
 };
 
 /** One binding or var off a request's env, which is `unknown` until a handler narrows it. */
@@ -3035,6 +3086,8 @@ const forwardsVerbatim = (body: object, fanOut: FanOutSpec | undefined): boolean
     fanOut === undefined && Object.keys(body).every((key) => FORWARDABLE_ENVELOPE_KEYS.has(key));
 
 interface ParsedRpcEnvelope extends RpcEnvelope {
+    /** The request body exactly as received: the bytes a relation hop's signature covers. */
+    bodyText: string;
     /** The request body as received, when it is safe to forward unchanged; otherwise `undefined`. */
     forwardBody: string | undefined;
 }
@@ -3103,6 +3156,7 @@ const parseEnvelope = async (request: Request): Promise<ParsedRpcEnvelope> => {
 
     return {
         args,
+        bodyText: text,
         fanOut,
         forwardBody: forwardsVerbatim(body, fanOut) ? text : undefined,
         functionPath: envelope.functionPath,
@@ -6513,6 +6567,23 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // triggers the identity hook's DB/IO).
         assertDispatchableEnvelope(envelope);
 
+        // SECURITY: the reserved relation read applies only the policy its body carries, so
+        // it is served solely for a hop this app's own shard signed. Checked before identity
+        // resolution and instead of `authorizeFanOut`, which an app writes for client
+        // callers and which must not be able to admit a client-built envelope.
+        const relationHop = isReservedRelationFunctionPath(envelope.functionPath);
+
+        if (relationHop) {
+            const header = request.headers.get(RELATION_HOP_HEADER);
+            // No header: refuse before any key lookup, so a forged call costs no Durable Object I/O.
+            const secret =
+                header === null ? undefined : (relationHopSecret(env as Record<string, unknown> | undefined) ?? (await resolveRelationHopKey(options.shardDO)));
+
+            if (!(await verifyRelationHop(secret, header, envelope.bodyText))) {
+                throw new LunoraError("`__lunora_relation__:*` is reserved for the app's own shards", { code: "FORBIDDEN", status: 403 });
+            }
+        }
+
         // Reserved single-shard RPCs served at the worker boundary instead of being
         // forwarded to a shard: the D1-backed auth-audit read and the notify
         // device-list read (both admin-gated). A returned Response short-circuits
@@ -6536,7 +6607,14 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
         assertExpectedSubject(request, identity);
 
-        await authorizeRpcEnvelope(envelope, identity, caller ?? undefined);
+        if (!relationHop) {
+            await authorizeRpcEnvelope(envelope, identity, caller ?? undefined);
+        }
+
+        // After the gate, so a caller it refuses learns nothing about which paths are queries.
+        if (envelope.fanOut) {
+            assertFanOutTargetsQuery(options.functions, envelope.functionPath);
+        }
 
         // x402 paid-procedure gate. A `.x402({ price })`-tagged function is
         // paywalled at the origin worker: an unpaid RPC gets a real 402 +
@@ -6586,7 +6664,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                         sinkContext,
                     );
 
-                    return Response.json(result, {
+                    return Response.json(redactFanOutErrors(result), {
                         headers: { "content-type": "application/json" },
                         status: 200,
                     });

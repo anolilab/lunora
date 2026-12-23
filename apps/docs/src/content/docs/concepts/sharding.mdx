@@ -366,6 +366,14 @@ createWorker({
 });
 ```
 
+Reverse relations (a `.global()` parent loading a shard-local child) fan out through the
+reserved `__lunora_relation__:*` RPC, and that call is not subject to `authorizeFanOut`: your
+shards sign it and the worker refuses any such call that is not signed, whatever the callback
+returns. No configuration is needed. Unless you set `LUNORA_SCHEDULER_SECRET`, which then signs
+the call instead, the deployment mints its own random key on first use, keeps it in a reserved
+instance of your shard Durable Object that clients cannot address, and shares it between the
+worker and every shard. Do not admit anonymous callers to make a relation load.
+
 The simpler gate, when every shard is per-user and you only need "is this caller
 signed in", is `({ identity }) => identity?.userId !== undefined` — it admits the
 default shard without a special case because it never looks at the key.

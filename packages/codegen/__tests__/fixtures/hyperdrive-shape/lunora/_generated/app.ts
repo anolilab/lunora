@@ -207,6 +207,8 @@ class AppBuilder<Env extends object> {
                           const origin = declaration.origin?.(env);
                           const crossShard = origin
                               ? createCrossShardRelationCapabilities({
+                                    env: env as unknown as Record<string, unknown>,
+                                    shardNamespace: this.shardSelector?.(env),
                                     get identity() {
                                         return request?.identity;
                                     },

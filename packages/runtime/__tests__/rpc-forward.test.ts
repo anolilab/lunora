@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { decodeIdentityHeader } from "../../../shared/identity-header";
+import { RELATION_HOP_HEADER, signRelationHop } from "../../../shared/relation-hop";
 import type { ExecutionContextLike } from "../src/create-worker";
 import { createWorker } from "../src/create-worker";
 import { createQueryCoordinator, createStaticShardRegistry } from "../src/query-coordinator";
@@ -86,11 +87,14 @@ describe("rpc forward body", () => {
             shardDO: shard.namespace,
         });
 
-        const response = await worker.fetch(
-            rpc(JSON.stringify({ args: { where: {} }, fanOut: { merge: { kind: "concat" }, table: "posts" }, functionPath: "__lunora_relation__:read" })),
-            {},
-            fakeContext,
-        );
+        const body = JSON.stringify({ args: { where: {} }, fanOut: { merge: { kind: "concat" }, table: "posts" }, functionPath: "__lunora_relation__:read" });
+        const hopEnv = { LUNORA_SCHEDULER_SECRET: "relation-hop-test-secret" };
+        const signed = new Request("https://app.example/_lunora/rpc", {
+            body,
+            headers: { [RELATION_HOP_HEADER]: await signRelationHop(hopEnv.LUNORA_SCHEDULER_SECRET, body) },
+            method: "POST",
+        });
+        const response = await worker.fetch(signed, hopEnv, fakeContext);
 
         expect(response.status).toBe(200);
         expect(shard.forwarded.map((entry) => entry.shardKey).toSorted((left, right) => left.localeCompare(right))).toStrictEqual(["s1", "s2"]);

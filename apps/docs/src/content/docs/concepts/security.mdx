@@ -407,6 +407,11 @@ createWorker({
 });
 ```
 
+A fan-out may name only a registered public query: the worker refuses a mutation, an action, an
+internal function or an unknown path with `400` before any shard is called, because `authorizeFanOut`
+gates the table and not what runs on it. Per-shard failures in the response are listed by position
+(`errors[].shard`), never by shard key, so a caller cannot learn other tenants' keys.
+
 `allowUnauthenticatedShardAccess: true` is only safe when **every** table is
 protected by per-row [row-level security (RLS)](/docs/concepts/rls), so each row authorizes itself
 regardless of which DO served it. See

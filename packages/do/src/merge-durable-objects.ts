@@ -1,6 +1,8 @@
 import { LunoraError } from "@lunora/errors";
 import { LUNORA_ROLE_PREFIX } from "@lunora/platform";
 
+import { RELATION_HOP_KEY_INSTANCE } from "../../../shared/relation-hop";
+
 /** The framework roles that can share the shard class, named after their generated `_generated/` modules. */
 const MERGED_ROLES = ["adminRevocations", "scheduler", "shardRegistry"] as const;
 
@@ -43,7 +45,8 @@ const isNamespace = (value: unknown): value is RoleNamespaceTarget =>
 
 /** The role an instance name belongs to: `shard` for an unprefixed name, `undefined` for a prefixed name with no known role. */
 const roleOf = (name: string | undefined): MergedRole | "shard" | undefined => {
-    if (!name?.startsWith(LUNORA_ROLE_PREFIX)) {
+    // The relation-hop key holder is a `ShardDO` instance under a reserved name, not a merged role.
+    if (!name?.startsWith(LUNORA_ROLE_PREFIX) || name === RELATION_HOP_KEY_INSTANCE) {
         return "shard";
     }
 

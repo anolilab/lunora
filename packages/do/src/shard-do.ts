@@ -347,6 +347,7 @@ import { buildTraceparent, LUNORA_ATTR, parseTraceparent } from "../../../shared
 import { PAGE_DELTA_CAPABILITY } from "../../../shared/page-result";
 import { RAY_ID_HEADER } from "../../../shared/ray-id";
 import { BATCH_END_FRAME, BATCH_START_FRAME, REFRESH_BATCH_CAPABILITY } from "../../../shared/refresh-batch";
+import { RELATION_HOP_KEY_INSTANCE, RELATION_HOP_KEY_PATH } from "../../../shared/relation-hop";
 import { holderConnectionId, parseRelayName } from "../../../shared/relay-name";
 import { parseReplicaName } from "../../../shared/replica-name";
 import { SAMPLE_ERRORS_HEADER } from "../../../shared/sampling";
@@ -3955,6 +3956,11 @@ abstract class ShardDO {
      * and guarded RPC paths itself, and refuses the delivery modes it cannot fence.
      */
     public async fetch(request: Request): Promise<Response> {
+        // The reserved key holder answers its one route and nothing else, whatever the app declares.
+        if (this.state.id?.name === RELATION_HOP_KEY_INSTANCE) {
+            return this.serveRelationHopKey(request);
+        }
+
         await this.ensureShardInit();
 
         if (!this.deliveryAuthorization) {
@@ -20389,6 +20395,27 @@ abstract class ShardDO {
         }
 
         return handleReplicaControl(this.replicaOwnerHost, request);
+    }
+
+    /**
+     * The deployment's reverse-relation hop key, minted on first request and kept in this
+     * instance's SQLite (see `shared/relation-hop.ts`). `INSERT OR IGNORE` then `SELECT`, so two
+     * first callers read the same key. Reached only through a stub for the reserved instance name,
+     * which `resolveShard` refuses for any client-named shard.
+     */
+    private serveRelationHopKey(request: Request): Response {
+        if (request.method !== "GET" || new URL(request.url).pathname !== RELATION_HOP_KEY_PATH) {
+            return jsonResponse({ error: { code: "NOT_FOUND", message: "unknown route" } }, 404);
+        }
+
+        const sql = this.sql as SqlExec;
+
+        sql.exec("CREATE TABLE IF NOT EXISTS __lunora_relation_hop_key (id INTEGER PRIMARY KEY CHECK (id = 1), key TEXT NOT NULL)");
+        sql.exec("INSERT OR IGNORE INTO __lunora_relation_hop_key (id, key) VALUES (1, ?)", `${crypto.randomUUID()}${crypto.randomUUID()}`);
+
+        const [row] = sql.exec<{ key: string }>("SELECT key FROM __lunora_relation_hop_key WHERE id = 1");
+
+        return jsonResponse({ key: row?.key }, 200);
     }
 
     private async routeNonRpc(url: URL, request: Request): Promise<Response | undefined> {

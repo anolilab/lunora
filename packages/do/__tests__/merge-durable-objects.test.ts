@@ -29,6 +29,7 @@ describe(mergeDurableObjects, () => {
     it.each([
         ["__root__", "shard:__root__"],
         ["user-42", "shard:user-42"],
+        ["__lunora_do__:relationHop:key", "shard:__lunora_do__:relationHop:key"],
         ["__lunora_do__:scheduler:default", "scheduler:__lunora_do__:scheduler:default"],
         ["__lunora_do__:shardRegistry:__lunora_shard_registry__", "shardRegistry:__lunora_do__:shardRegistry:__lunora_shard_registry__"],
     ])("routes instance %s to its role", async (name, expected) => {

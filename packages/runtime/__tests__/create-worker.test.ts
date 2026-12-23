@@ -1264,6 +1264,7 @@ describe("createWorker", () => {
 
         const worker = createWorker({
             allowUnauthenticatedShardAccess: true,
+            functions: { "messages:list": { kind: "query" } } as never,
             queryCoordinator: {
                 fanOut: fanOut as never,
                 orchestrateExport: vi.fn<() => never>(),
@@ -1349,6 +1350,7 @@ describe("createWorker", () => {
         const authorizeFanOut = vi.fn<() => boolean>(() => true);
         const worker = createWorker({
             authorizeFanOut,
+            functions: { "messages:list": { kind: "query" } } as never,
             queryCoordinator: {
                 fanOut: fanOut as never,
                 orchestrateExport: vi.fn<() => never>(),

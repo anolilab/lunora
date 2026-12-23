@@ -478,6 +478,8 @@ ${sameBindingGuard}
                           const origin = this.globalDeclaration?.origin?.(env);
                           const crossShard = origin
                               ? createCrossShardRelationCapabilities({
+                                    env: env as unknown as Record<string, unknown>,
+                                    shardNamespace: this.shardSelector?.(env),
                                     get identity() {
                                         return request?.identity;
                                     },
@@ -581,6 +583,8 @@ const buildShardFactoryBody = (options: ResolvedAppOptions): string => {
                           const origin = declaration.origin?.(env);
                           const crossShard = origin
                               ? createCrossShardRelationCapabilities({
+                                    env: env as unknown as Record<string, unknown>,
+                                    shardNamespace: this.shardSelector?.(env),
                                     get identity() {
                                         return request?.identity;
                                     },

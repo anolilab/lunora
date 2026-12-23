@@ -93,8 +93,7 @@ const assertShardAuthorized = async (
 // function's cognitive complexity within budget. Fan-out envelopes target
 // every live shard for the table (no client-named shardKey), so the per-shard
 // gate cannot authorize them — `authorizeFanOut` gates fan-out at the table
-// level, and the reserved `__lunora_relation__:*` read is always default-denied
-// without it.
+// level; the reserved `__lunora_relation__:*` read is never admitted here.
 const authorizeFanOutEnvelope = async (
     context: WorkerRuntimeContext,
     fanOut: FanOutTarget,
@@ -102,6 +101,16 @@ const authorizeFanOutEnvelope = async (
     identity: ResolvedIdentity | null,
     caller?: ServiceCaller,
 ): Promise<void> => {
+    if (functionPath.startsWith("__lunora_relation__:")) {
+        // SECURITY: the reserved `__lunora_relation__:*` fan-out reads RAW, RLS-blind rows
+        // from every shard and applies only the policy its body carries. The worker serves
+        // it for a signed in-app hop and skips this gate (see `handleRpc`), so a call that
+        // reaches here is client-originated: refused whatever `authorizeFanOut` says,
+        // because an app writes that callback for ordinary callers and a generic one
+        // ("signed-in users may fan out over `messages`") would admit it.
+        throw new LunoraError("`__lunora_relation__:*` is reserved for the app's own shards", { code: "FORBIDDEN_FANOUT", status: 403 });
+    }
+
     if (context.authorizeFanOut) {
         const allowed = await grants(context.authorizeFanOut(identity, fanOut.table, functionPath, caller));
 
@@ -110,21 +119,6 @@ const authorizeFanOutEnvelope = async (
         }
 
         return;
-    }
-
-    if (functionPath.startsWith("__lunora_relation__:")) {
-        // SECURITY: the reserved `__lunora_relation__:*` fan-out reads RAW,
-        // RLS-blind rows from every shard (reverse cross-backend relations)
-        // and — unlike `__lunora_admin__:*` — carries no DO-level token
-        // backstop. So it must NEVER fall into the warn-and-allow open-posture
-        // branch below: that would hand any caller a function-less full-table
-        // dump across all shards. Default-deny it whenever `authorizeFanOut` is
-        // absent, independent of `authorizeShard` (enabling reverse
-        // cross-backend relations REQUIRES configuring `authorizeFanOut`).
-        throw new LunoraError("reverse cross-backend relation reads (`__lunora_relation__:*`) require `authorizeFanOut` to be configured on the worker", {
-            code: "FORBIDDEN_FANOUT",
-            status: 403,
-        });
     }
 
     if (context.authorizeShard) {
@@ -167,6 +161,10 @@ const authorizeRpcEnvelope = async (
     // reached the DO. A fan-out envelope with this prefix is NOT exempted: it
     // falls through to the fan-out branch below and is default-denied.
     if (!envelope.fanOut && envelope.functionPath.startsWith("__lunora_admin__:")) {
+        // The reserved-name refusal is not part of the tenant policy this exemption skips:
+        // `assertShardAuthorized` throws on it before its own admin skip.
+        await assertShardAuthorized(context, identity, envelope.shardKey ?? context.defaultShard, true, envelope.functionPath, caller);
+
         return;
     }
 

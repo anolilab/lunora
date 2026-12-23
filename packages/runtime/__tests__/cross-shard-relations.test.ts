@@ -17,6 +17,9 @@ import type { ShardNamespaceLike } from "../src/resolve-shard";
  * number), exactly as the generated ShardDO override does, so the coordinator's
  * `concat`/`sum` merge composes them.
  */
+/** The secret the app's shards and worker share: what signs a relation hop. */
+const HOP_ENV = { LUNORA_SCHEDULER_SECRET: "relation-hop-test-secret" };
+
 const fakeContext: ExecutionContextLike = {
     passThroughOnException: () => undefined,
     waitUntil: () => undefined,
@@ -93,7 +96,8 @@ describe("createCrossShardRelationCapabilities", () => {
         const cluster = createShardCluster({ s1: [{ _id: "l1", name: "A" }], s2: [{ _id: "l2", name: "B" }] }, {});
         const worker = buildWorker(cluster);
         const capabilities = createCrossShardRelationCapabilities({
-            fetch: ((request: Request) => worker.fetch(request, {}, fakeContext)) as typeof globalThis.fetch,
+            fetch: ((request: Request) => worker.fetch(request, HOP_ENV, fakeContext)) as typeof globalThis.fetch,
+            env: HOP_ENV,
             origin: "https://worker.test",
             userId: "user_42",
         });
@@ -117,7 +121,8 @@ describe("createCrossShardRelationCapabilities", () => {
         const cluster = createShardCluster({ s1: [row], s2: [] }, {});
         const worker = buildWorker(cluster);
         const capabilities = createCrossShardRelationCapabilities({
-            fetch: ((request: Request) => worker.fetch(request, {}, fakeContext)) as typeof globalThis.fetch,
+            fetch: ((request: Request) => worker.fetch(request, HOP_ENV, fakeContext)) as typeof globalThis.fetch,
+            env: HOP_ENV,
             origin: "https://worker.test",
             userId: "user_42",
         });
@@ -135,7 +140,8 @@ describe("createCrossShardRelationCapabilities", () => {
         const cluster = createShardCluster({}, { s1: 2, s2: 3 });
         const worker = buildWorker(cluster);
         const capabilities = createCrossShardRelationCapabilities({
-            fetch: ((request: Request) => worker.fetch(request, {}, fakeContext)) as typeof globalThis.fetch,
+            fetch: ((request: Request) => worker.fetch(request, HOP_ENV, fakeContext)) as typeof globalThis.fetch,
+            env: HOP_ENV,
             origin: "https://worker.test",
             userId: "user_42",
         });
@@ -151,7 +157,8 @@ describe("createCrossShardRelationCapabilities", () => {
         const cluster = createShardCluster({ s1: [{ _id: "l1" }], s2: [] }, {});
         const worker = buildWorker(cluster);
         const capabilities = createCrossShardRelationCapabilities({
-            fetch: ((request: Request) => worker.fetch(request, {}, fakeContext)) as typeof globalThis.fetch,
+            fetch: ((request: Request) => worker.fetch(request, HOP_ENV, fakeContext)) as typeof globalThis.fetch,
+            env: HOP_ENV,
             origin: "https://worker.test",
         });
 
@@ -169,7 +176,8 @@ describe("createCrossShardRelationCapabilities", () => {
         const cluster = createShardCluster({}, { s1: 0, s2: 0 });
         const worker = buildWorker(cluster);
         const capabilities = createCrossShardRelationCapabilities({
-            fetch: ((request: Request) => worker.fetch(request, {}, fakeContext)) as typeof globalThis.fetch,
+            fetch: ((request: Request) => worker.fetch(request, HOP_ENV, fakeContext)) as typeof globalThis.fetch,
+            env: HOP_ENV,
             origin: "https://worker.test",
         });
 
@@ -186,7 +194,8 @@ describe("createCrossShardRelationCapabilities", () => {
         const cluster = createShardCluster({}, { s1: 1, s2: 0 });
         const worker = buildWorker(cluster);
         const capabilities = createCrossShardRelationCapabilities({
-            fetch: ((request: Request) => worker.fetch(request, {}, fakeContext)) as typeof globalThis.fetch,
+            fetch: ((request: Request) => worker.fetch(request, HOP_ENV, fakeContext)) as typeof globalThis.fetch,
+            env: HOP_ENV,
             origin: "https://worker.test",
         });
 
@@ -218,8 +227,8 @@ describe("createCrossShardRelationCapabilities", () => {
         expect(cluster.seen).toHaveLength(0);
     });
 
-    it("denies the fan-out when `authorizeFanOut` rejects the reserved path", async () => {
-        expect.assertions(1);
+    it("serves a signed hop whatever `authorizeFanOut` answers: the callback cannot veto or admit the reserved path", async () => {
+        expect.assertions(2);
 
         const cluster = createShardCluster({ s1: [{ _id: "l1" }] }, {});
         const worker = createWorker({
@@ -228,53 +237,59 @@ describe("createCrossShardRelationCapabilities", () => {
             shardDO: cluster.namespace,
         });
         const capabilities = createCrossShardRelationCapabilities({
-            fetch: ((request: Request) => worker.fetch(request, {}, fakeContext)) as typeof globalThis.fetch,
+            env: HOP_ENV,
+            fetch: ((request: Request) => worker.fetch(request, HOP_ENV, fakeContext)) as typeof globalThis.fetch,
             origin: "https://worker.test",
         });
 
-        await expect(capabilities.crossShardReader("local", { where: {} })).rejects.toThrow(/worker returned 403/u);
+        const page = await capabilities.crossShardReader("local", { where: {} });
+
+        expect(page.page.map((row) => row["_id"])).toStrictEqual(["l1"]);
+        expect(cluster.seen.length).toBeGreaterThan(0);
     });
 
-    it("denies the fan-out when `authorizeFanOut` returns a truthy non-boolean", async () => {
-        expect.assertions(1);
+    it("refuses a hop signed with another secret, or not signed at all, before any shard is reached", async () => {
+        expect.assertions(3);
 
-        // This gate stands in front of the RLS-blind `__lunora_relation__:*`
-        // cross-shard raw-row reads, so a truthy-but-not-`true` verdict from an
-        // untyped app gate would expose every shard's rows.
         const cluster = createShardCluster({ s1: [{ _id: "l1" }] }, {});
         const worker = createWorker({
-            authorizeFanOut: () => ({ valid: false }) as unknown as boolean,
+            authorizeFanOut: () => true,
             queryCoordinator: createQueryCoordinator({ registry: createStaticShardRegistry({ local: ["s1", "s2"] }) }),
             shardDO: cluster.namespace,
         });
-        const capabilities = createCrossShardRelationCapabilities({
-            fetch: ((request: Request) => worker.fetch(request, {}, fakeContext)) as typeof globalThis.fetch,
-            origin: "https://worker.test",
-        });
+        const viaWorker = ((request: Request) => worker.fetch(request, HOP_ENV, fakeContext)) as typeof globalThis.fetch;
 
-        await expect(capabilities.crossShardReader("local", { where: {} })).rejects.toThrow(/worker returned 403/u);
+        await expect(
+            createCrossShardRelationCapabilities({
+                env: { LUNORA_SCHEDULER_SECRET: "another-secret" },
+                fetch: viaWorker,
+                origin: "https://worker.test",
+            }).crossShardReader("local", {
+                where: {},
+            }),
+        ).rejects.toThrow(/worker returned 403/u);
+        // No secret on the shard: nothing to sign with, so the worker sees an unsigned call.
+        await expect(
+            createCrossShardRelationCapabilities({ fetch: viaWorker, origin: "https://worker.test" }).crossShardReader("local", { where: {} }),
+        ).rejects.toThrow(/worker returned 403/u);
+        expect(cluster.seen).toHaveLength(0);
     });
 
-    it("default-denies the reserved fan-out under the open posture (no authorize* configured)", async () => {
+    it("refuses a worker with no secret configured: a hop it cannot authenticate is never served", async () => {
         expect.assertions(2);
 
-        // SECURITY: a worker with NEITHER `authorizeFanOut` NOR `authorizeShard`
-        // runs the historical open posture. A normal function fan-out is merely
-        // warned-and-allowed there, but the reserved relation read (raw,
-        // RLS-blind, function-less) must be hard-denied so it can't become a
-        // full-table exfiltration primitive.
         const cluster = createShardCluster({ s1: [{ _id: "l1" }] }, {});
         const worker = createWorker({
             queryCoordinator: createQueryCoordinator({ registry: createStaticShardRegistry({ local: ["s1", "s2"] }) }),
             shardDO: cluster.namespace,
         });
         const capabilities = createCrossShardRelationCapabilities({
+            env: HOP_ENV,
             fetch: ((request: Request) => worker.fetch(request, {}, fakeContext)) as typeof globalThis.fetch,
             origin: "https://worker.test",
         });
 
         await expect(capabilities.crossShardReader("local", { where: {} })).rejects.toThrow(/worker returned 403/u);
-        // The denial fires before dispatch — no shard was reached.
         expect(cluster.seen).toHaveLength(0);
     });
 
@@ -301,7 +316,8 @@ describe("createCrossShardRelationCapabilities", () => {
             shardDO: namespace,
         });
         const capabilities = createCrossShardRelationCapabilities({
-            fetch: ((request: Request) => worker.fetch(request, {}, fakeContext)) as typeof globalThis.fetch,
+            fetch: ((request: Request) => worker.fetch(request, HOP_ENV, fakeContext)) as typeof globalThis.fetch,
+            env: HOP_ENV,
             origin: "https://worker.test",
         });
 

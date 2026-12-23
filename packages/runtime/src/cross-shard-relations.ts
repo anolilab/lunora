@@ -25,6 +25,12 @@
  * re-applied by `serveRelationFanout`. Without them the hop returns every child
  * row for the FK regardless of the caller's row policy — a cross-tenant read.
  *
+ * AUTHENTICATING THE HOP: because the policy is data in a body posted to a public
+ * endpoint, the worker serves `__lunora_relation__:*` only for a request carrying an
+ * `x-lunora-relation-hop` HMAC over the exact body, keyed by `LUNORA_SCHEDULER_SECRET` or, absent that, the
+ * key the deployment mints for itself (`relation-hop-key.ts`). A client cannot mint it, so it cannot drop or replace the
+ * policy; `authorizeFanOut` is not consulted for the hop and cannot admit a client one.
+ *
  * The `x-lunora-userid` / `x-lunora-identity` headers are still forwarded from the
  * per-request context the generated `createShardDO` threads into the `d1`
  * factory, but the public `/_lunora/rpc` re-resolves identity from credentials
@@ -44,8 +50,11 @@ import type { CrossShardCountArgs, CrossShardReadArgs, QueryPage } from "@lunora
 import { decodeWire, encodeWire } from "@lunora/wire";
 
 import { encodeIdentityHeader, encodeUserIdHeader } from "../../../shared/identity-header";
+import { RELATION_HOP_HEADER, relationHopSecret, signRelationHop } from "../../../shared/relation-hop";
 import { encodeUnfilteredScope } from "../../../shared/relation-operators";
 import { LunoraError } from "./errors";
+import { resolveRelationHopKey } from "./relation-hop-key";
+import type { ShardNamespaceLike } from "./resolve-shard";
 
 /**
  * Reader / counter capabilities, typed against the SAME canonical shard-engine
@@ -60,6 +69,13 @@ type CrossShardCounter = (table: string, args: CrossShardCountArgs) => Promise<n
 type CrossShardReader = (table: string, args: CrossShardReadArgs) => Promise<QueryPage>;
 
 interface CrossShardRelationOptions {
+    /**
+     * The shard's env, read for an explicit signing secret (`LUNORA_SCHEDULER_SECRET`). The
+     * worker refuses an unsigned `__lunora_relation__:*` call.
+     */
+    // eslint-disable-next-line sonarjs/no-redundant-optional -- the generated app passes its env, which must compile under exactOptionalPropertyTypes
+    env?: Record<string, unknown> | undefined;
+
     /**
      * `fetch` used for the worker subrequest. Defaults to `globalThis.fetch`.
      * Injectable so the in-DO loopback (or a test) can supply its own.
@@ -76,6 +92,13 @@ interface CrossShardRelationOptions {
      * `.global({ origin })` to the `LUNORA_ORIGIN_URL` binding.
      */
     origin: string;
+
+    /**
+     * The shard namespace, where the derived signing key lives when no explicit secret is set.
+     * Without both, the hop is sent unsigned and the worker refuses it.
+     */
+    // eslint-disable-next-line sonarjs/no-redundant-optional -- the generated app passes `selector?.(env)`, which must compile under exactOptionalPropertyTypes
+    shardNamespace?: ShardNamespaceLike | undefined;
     /** Forwarded user id (the `x-lunora-userid` header), when authenticated. */
     // eslint-disable-next-line sonarjs/no-redundant-optional -- see `identity`
     userId?: string | undefined;
@@ -120,14 +143,23 @@ const buildIdentityHeaders = (options: CrossShardRelationOptions): Record<string
  */
 const fanOutRelation = async (options: CrossShardRelationOptions, body: Record<string, unknown>, label: string): Promise<unknown> => {
     const doFetch = options.fetch ?? globalThis.fetch;
+    // Wire-encoded because `where` and `relationPolicies` carry the caller's policy
+    // values, and an `int64` column's value is a `bigint`, which `JSON.stringify`
+    // refuses. The shard decodes the args before serving the reserved read.
+    const payload = JSON.stringify(encodeWire(body));
+    const secret = relationHopSecret(options.env) ?? (await resolveRelationHopKey(options.shardNamespace));
+    const headers = buildIdentityHeaders(options);
+
+    if (secret !== undefined) {
+        // The policy rides in the body, so the worker serves this path only for a body
+        // it can tell this app's own shard signed; see shared/relation-hop.ts.
+        headers[RELATION_HOP_HEADER] = await signRelationHop(secret, payload);
+    }
+
     const response = await doFetch(
         new Request(`${options.origin}${RPC_ENDPOINT}`, {
-            // Wire-encoded because `where` and `relationPolicies` carry the
-            // caller's policy values, and an `int64` column's value is a
-            // `bigint`, which `JSON.stringify` refuses. The shard decodes the
-            // args before serving the reserved read.
-            body: JSON.stringify(encodeWire(body)),
-            headers: buildIdentityHeaders(options),
+            body: payload,
+            headers,
             method: "POST",
         }),
     );

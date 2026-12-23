@@ -656,9 +656,11 @@ interface CrossShardRelationCapabilities {
 
 ```ts
 interface CrossShardRelationOptions {
+    env?: Record<string, unknown> | undefined;
     fetch?: typeof globalThis.fetch;
     identity?: Record<string, unknown> | undefined;
     origin: string;
+    shardNamespace?: ShardNamespaceLike | undefined;
     userId?: string | undefined;
 }
 ```
