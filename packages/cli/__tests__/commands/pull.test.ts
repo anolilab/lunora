@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { processStartedAt } from "@lunora/config";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { exportEndLine } from "../../../../shared/export-end";
@@ -169,7 +170,7 @@ const devSession = (
     mkdirSync(join(cwd, ".lunora"), { recursive: true });
     writeFileSync(
         join(cwd, ".lunora", "dev.json"),
-        JSON.stringify({ mode: "cli", pid: process.pid, readyAt: "2026-12-15T00:00:00.000Z", url: LOCAL, ...record }),
+        JSON.stringify({ mode: "cli", pid: process.pid, readyAt: "2026-12-15T00:00:00.000Z", startedAt: processStartedAt(), url: LOCAL, ...record }),
         "utf8",
     );
 };

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,6 +11,7 @@ import {
     DEV_STATE_FILE,
     isProcessAlive,
     isRecordedProcessCurrent,
+    processStartedAt,
     readDevServerState,
     readLiveDevServerState,
     updateDevServerState,
@@ -115,10 +116,10 @@ describe("dev-server-state", () => {
     it("keeps the previous record when a write is torn halfway", () => {
         expect.assertions(2);
 
-        writeDevServerState(workdir, { background: true, mode: "cli", pid: DEAD_PID, url: "http://localhost:8787" });
+        writeDevServerState(workdir, { background: true, mode: "cli", pid: DEAD_PID, startedAt: processStartedAt(), url: "http://localhost:8787" });
         tearNextWrite = true;
 
-        expect(writeDevServerState(workdir, { mode: "cli", pid: process.pid, url: "http://localhost:8788" })).toBeUndefined();
+        expect(writeDevServerState(workdir, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:8788" })).toBeUndefined();
         expect(readDevServerState(workdir)).toMatchObject({ pid: DEAD_PID, url: "http://localhost:8787" });
     });
 
@@ -131,7 +132,7 @@ describe("dev-server-state", () => {
     it("returns undefined for malformed JSON or a record missing pid/url", () => {
         expect.assertions(2);
 
-        writeDevServerState(workdir, { mode: "vite", pid: 1, url: "http://localhost:5173" });
+        writeDevServerState(workdir, { mode: "vite", pid: 1, startedAt: processStartedAt(), url: "http://localhost:5173" });
         writeFileSync(join(workdir, DEV_STATE_DIR, "dev.json"), "{ not json", "utf8");
 
         expect(readDevServerState(workdir)).toBeUndefined();
@@ -144,7 +145,7 @@ describe("dev-server-state", () => {
     it("clearDevServerState is idempotent and honours expectedPid", () => {
         expect.assertions(3);
 
-        writeDevServerState(workdir, { mode: "cli", pid: 111, url: "http://localhost:8787" });
+        writeDevServerState(workdir, { mode: "cli", pid: 111, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
         // A stale server (pid 222) must not clobber the newer record (pid 111).
         clearDevServerState(workdir, 222);
@@ -166,7 +167,7 @@ describe("dev-server-state", () => {
 
         expect(updateDevServerState(workdir, { background: true })).toBeUndefined();
 
-        writeDevServerState(workdir, { mode: "vite", pid: 7, url: "http://localhost:5173" });
+        writeDevServerState(workdir, { mode: "vite", pid: 7, startedAt: processStartedAt(), url: "http://localhost:5173" });
 
         const merged = updateDevServerState(workdir, { background: true, logFile: join(workdir, "dev.log") });
 
@@ -179,9 +180,9 @@ describe("dev-server-state", () => {
 
         const tunnelUrl = "https://quiet-marble-otter.trycloudflare.com";
 
-        writeDevServerState(workdir, { mode: "vite", pid: process.pid, tunnelUrl, url: "http://localhost:5173" });
+        writeDevServerState(workdir, { mode: "vite", pid: process.pid, tunnelUrl, startedAt: processStartedAt(), url: "http://localhost:5173" });
 
-        const claim = claimDevServerState(workdir, { mode: "vite", pid: process.pid, url: "http://localhost:5174" });
+        const claim = claimDevServerState(workdir, { mode: "vite", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:5174" });
 
         expect(claim.ok).toBe(true);
         expect(readDevServerState(workdir)).toMatchObject({ tunnelUrl, url: "http://localhost:5174" });
@@ -198,11 +199,11 @@ describe("dev-server-state", () => {
     it("readLiveDevServerState returns a live record and clears a stale one", () => {
         expect.assertions(3);
 
-        writeDevServerState(workdir, { mode: "cli", pid: process.pid, url: "http://localhost:8787" });
+        writeDevServerState(workdir, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
         expect(readLiveDevServerState(workdir)?.pid).toBe(process.pid);
 
-        writeDevServerState(workdir, { mode: "cli", pid: DEAD_PID, url: "http://localhost:8787" });
+        writeDevServerState(workdir, { mode: "cli", pid: DEAD_PID, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
         expect(readLiveDevServerState(workdir)).toBeUndefined();
         // The stale record was removed on the spot.
@@ -212,7 +213,7 @@ describe("dev-server-state", () => {
     it("readLiveDevServerState keeps a dead background record for the next status, stamped as exited", () => {
         expect.assertions(4);
 
-        writeDevServerState(workdir, { background: true, mode: "cli", pid: DEAD_PID, url: "http://localhost:8787" });
+        writeDevServerState(workdir, { background: true, mode: "cli", pid: DEAD_PID, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
         expect(readLiveDevServerState(workdir)).toBeUndefined();
 
@@ -227,7 +228,14 @@ describe("dev-server-state", () => {
     it("never reads a record stamped as exited as live, even when its pid is alive again", () => {
         expect.assertions(3);
 
-        const recycled = { background: true, exitedAt: new Date().toISOString(), mode: "cli" as const, pid: process.pid, url: "http://localhost:8787" };
+        const recycled = {
+            background: true,
+            exitedAt: new Date().toISOString(),
+            mode: "cli" as const,
+            pid: process.pid,
+            startedAt: processStartedAt(),
+            url: "http://localhost:8787",
+        };
 
         writeDevServerState(workdir, recycled);
 
@@ -242,10 +250,12 @@ describe("dev-server-state", () => {
         contendExclusiveCreates = true;
 
         try {
-            expect(claimDevServerState(workdir, { mode: "vite", pid: process.pid, url: "http://localhost:5173" })).toStrictEqual({
-                contended: true,
-                ok: false,
-            });
+            expect(claimDevServerState(workdir, { mode: "vite", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:5173" })).toStrictEqual(
+                {
+                    contended: true,
+                    ok: false,
+                },
+            );
             // Nothing was written over the record on this claim's behalf.
             expect(readDevServerState(workdir)?.pid).not.toBe(process.pid);
         } finally {
@@ -256,10 +266,19 @@ describe("dev-server-state", () => {
     it("claimDevServerState replaces a record kept for a dead background server", () => {
         expect.assertions(3);
 
-        writeDevServerState(workdir, { background: true, exitedAt: new Date().toISOString(), mode: "cli", pid: process.ppid, url: "http://localhost:8787" });
+        writeDevServerState(workdir, {
+            background: true,
+            exitedAt: new Date().toISOString(),
+            mode: "cli",
+            pid: process.ppid,
+            startedAt: processStartedAt(),
+            url: "http://localhost:8787",
+        });
         fileWrites.length = 0;
 
-        expect(claimDevServerState(workdir, { mode: "vite", pid: process.pid, url: "http://localhost:5173" })).toStrictEqual({ ok: true });
+        expect(claimDevServerState(workdir, { mode: "vite", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:5173" })).toStrictEqual({
+            ok: true,
+        });
         expect(readDevServerState(workdir)).toMatchObject({ exitedAt: undefined, pid: process.pid });
         // The record that won was an exclusive create; a plain overwrite would also replace a server that claimed in between.
         expect(fileWrites.findLast((write) => write.path.endsWith("dev.json"))?.flag).toBe("wx");
@@ -282,16 +301,67 @@ describe("dev-server-state", () => {
         expect(readLiveDevServerState(workdir)?.pid).toBe(expectStale ? undefined : process.pid);
     });
 
+    it("never reads a record without startedAt as live, and lets a new server claim over it", () => {
+        expect.assertions(4);
+
+        mkdirSync(join(workdir, DEV_STATE_DIR));
+        writeFileSync(join(workdir, DEV_STATE_DIR, "dev.json"), JSON.stringify({ mode: "cli", pid: process.pid, url: "http://localhost:8787" }), "utf8");
+
+        const unstamped = readDevServerState(workdir);
+
+        expect(unstamped === undefined ? undefined : isRecordedProcessCurrent(unstamped)).toBe(false);
+        expect(readLiveDevServerState(workdir)).toBeUndefined();
+
+        writeFileSync(join(workdir, DEV_STATE_DIR, "dev.json"), JSON.stringify({ mode: "cli", pid: process.pid, url: "http://localhost:8787" }), "utf8");
+
+        expect(claimDevServerState(workdir, { mode: "vite", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:5173" })).toStrictEqual({
+            ok: true,
+        });
+        expect(readDevServerState(workdir)?.url).toBe("http://localhost:5173");
+    });
+
+    it("never reads a record with an unparseable or future startedAt as live", () => {
+        expect.assertions(2);
+
+        const garbled = { mode: "cli" as const, pid: process.pid, startedAt: "yesterday", url: "http://localhost:8787" };
+        const future = { mode: "cli" as const, pid: process.pid, startedAt: new Date(Date.now() + 3_600_000).toISOString(), url: "http://localhost:8787" };
+
+        expect(isRecordedProcessCurrent(garbled)).toBe(false);
+        expect(isRecordedProcessCurrent(future)).toBe(false);
+    });
+
+    it.runIf(process.platform === "linux")("treats a record stamped well after the process started as pointing at another process", () => {
+        expect.assertions(2);
+
+        // Half an hour after this process started is in the past once the clock moves an hour on, so only the start
+        // time the OS reports for the pid can reject it.
+        const lateStamp = {
+            mode: "cli" as const,
+            pid: process.pid,
+            startedAt: new Date(performance.timeOrigin + 1_800_000).toISOString(),
+            url: "http://localhost:8787",
+        };
+
+        vi.useFakeTimers({ now: performance.timeOrigin + 3_600_000, toFake: ["Date"] });
+
+        try {
+            expect(isRecordedProcessCurrent(lateStamp)).toBe(false);
+            expect(isRecordedProcessCurrent({ ...lateStamp, startedAt: processStartedAt() })).toBe(true);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("claimDevServerState creates exclusively and reports a live incumbent", () => {
         expect.assertions(5);
 
-        const first = claimDevServerState(workdir, { mode: "cli", pid: process.pid, url: "http://localhost:8787" });
+        const first = claimDevServerState(workdir, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
         expect(first.ok).toBe(true);
         expect(readDevServerState(workdir)?.pid).toBe(process.pid);
 
         // A second claimant loses to the live incumbent and gets its record.
-        const second = claimDevServerState(workdir, { mode: "vite", pid: DEAD_PID, url: "http://localhost:5173" });
+        const second = claimDevServerState(workdir, { mode: "vite", pid: DEAD_PID, startedAt: processStartedAt(), url: "http://localhost:5173" });
 
         expect(second.ok).toBe(false);
         expect(second.existing?.pid).toBe(process.pid);
@@ -302,9 +372,9 @@ describe("dev-server-state", () => {
     it("claimDevServerState clears a stale incumbent and claims over it", () => {
         expect.assertions(2);
 
-        writeDevServerState(workdir, { mode: "cli", pid: DEAD_PID, url: "http://localhost:8787" });
+        writeDevServerState(workdir, { mode: "cli", pid: DEAD_PID, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
-        const claim = claimDevServerState(workdir, { mode: "vite", pid: process.pid, url: "http://localhost:5173" });
+        const claim = claimDevServerState(workdir, { mode: "vite", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:5173" });
 
         expect(claim.ok).toBe(true);
         expect(readDevServerState(workdir)?.pid).toBe(process.pid);
@@ -314,18 +384,26 @@ describe("dev-server-state", () => {
         expect.assertions(4);
 
         // The parent CLI's provisional record (a live pid — use our own).
-        writeDevServerState(workdir, { mode: "cli", pid: process.pid, url: "http://localhost:5173" });
+        writeDevServerState(workdir, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:5173" });
 
         // The spawned server may replace the record it was handed (supersedePid).
-        const takeover = claimDevServerState(workdir, { mode: "vite", pid: 99_999, url: "http://localhost:5199" }, { supersedePid: process.pid });
+        const takeover = claimDevServerState(
+            workdir,
+            { mode: "vite", pid: 99_999, startedAt: processStartedAt(), url: "http://localhost:5199" },
+            { supersedePid: process.pid },
+        );
 
         expect(takeover.ok).toBe(true);
         expect(readDevServerState(workdir)?.url).toBe("http://localhost:5199");
 
         // A supersedePid that does NOT match the live record still loses.
-        writeDevServerState(workdir, { mode: "cli", pid: process.pid, url: "http://localhost:5173" });
+        writeDevServerState(workdir, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:5173" });
 
-        const stranger = claimDevServerState(workdir, { mode: "vite", pid: 99_999, url: "http://localhost:5199" }, { supersedePid: 12_345 });
+        const stranger = claimDevServerState(
+            workdir,
+            { mode: "vite", pid: 99_999, startedAt: processStartedAt(), url: "http://localhost:5199" },
+            { supersedePid: 12_345 },
+        );
 
         expect(stranger.ok).toBe(false);
         expect(readDevServerState(workdir)?.url).toBe("http://localhost:5173");
@@ -336,18 +414,34 @@ describe("dev-server-state", () => {
 
         // After the ready wait times out, the launcher re-points its placeholder at the
         // child it spawned, which is not the process that claims later.
-        writeDevServerState(workdir, { background: true, launcherPid: 12_345, mode: "cli", pid: process.pid, provisional: true, url: "http://localhost:5173" });
+        writeDevServerState(workdir, {
+            background: true,
+            launcherPid: 12_345,
+            mode: "cli",
+            pid: process.pid,
+            provisional: true,
+            startedAt: processStartedAt(),
+            url: "http://localhost:5173",
+        });
 
-        const unhanded = claimDevServerState(workdir, { mode: "vite", pid: 99_999, url: "http://localhost:5199" });
+        const unhanded = claimDevServerState(workdir, { mode: "vite", pid: 99_999, startedAt: processStartedAt(), url: "http://localhost:5199" });
 
         expect(unhanded.ok).toBe(false);
 
         // A child of another launch carries that launch's pid, and must not take this one's placeholder.
-        const otherLaunch = claimDevServerState(workdir, { mode: "vite", pid: 99_999, url: "http://localhost:5199" }, { supersedePid: 54_321 });
+        const otherLaunch = claimDevServerState(
+            workdir,
+            { mode: "vite", pid: 99_999, startedAt: processStartedAt(), url: "http://localhost:5199" },
+            { supersedePid: 54_321 },
+        );
 
         expect(otherLaunch.ok).toBe(false);
 
-        const handed = claimDevServerState(workdir, { mode: "vite", pid: 99_999, url: "http://localhost:5199" }, { supersedePid: 12_345 });
+        const handed = claimDevServerState(
+            workdir,
+            { mode: "vite", pid: 99_999, startedAt: processStartedAt(), url: "http://localhost:5199" },
+            { supersedePid: 12_345 },
+        );
 
         expect(handed.ok).toBe(true);
         expect(readDevServerState(workdir)?.url).toBe("http://localhost:5199");

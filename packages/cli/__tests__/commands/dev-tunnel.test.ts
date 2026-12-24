@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { clearDevServerState, readDevServerState, writeDevServerState } from "@lunora/config";
+import { clearDevServerState, processStartedAt, readDevServerState, writeDevServerState } from "@lunora/config";
 import { LunoraError } from "@lunora/errors";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { devFlagConflict, runDevCommand } from "../../src/commands/dev/handler";
 import type { DevOptions } from "../../src/commands/dev/index";
@@ -24,6 +24,8 @@ import {
 import type { LongLivedDescriptor, LongLivedSpawner } from "../../src/commands/dev/types";
 import type { Logger } from "../../src/util/logger";
 import type { Spawner } from "../../src/util/spawn";
+import type { OtherProcess } from "../helpers/live-process";
+import { startOtherProcess } from "../helpers/live-process";
 
 interface Recorded {
     lines: { level: keyof Logger; message: string }[];
@@ -129,6 +131,13 @@ const waitForTunnelLine = (recorded: Recorded): { logger: Logger; printed: Promi
 };
 
 describe("lunora dev --tunnel", () => {
+    /** Stands in for another dev server already holding the project. */
+    let other: OtherProcess;
+
+    beforeAll(async () => {
+        other = await startOtherProcess();
+    });
+
     let workdir: string;
     let tunnel: DevTunnelHandle | undefined;
 
@@ -141,6 +150,10 @@ describe("lunora dev --tunnel", () => {
         tunnel = undefined;
         clearDevServerState(workdir);
         rmSync(workdir, { force: true, recursive: true });
+    });
+
+    afterAll(() => {
+        other.stop();
     });
 
     describe(buildCloudflaredArgs, () => {
@@ -271,7 +284,7 @@ describe("lunora dev --tunnel", () => {
         it("prints the URL and a prominent public warning without --allow-mail, and records the URL", async () => {
             expect.assertions(5);
 
-            writeDevServerState(workdir, { mode: "cli", pid: process.pid, url: "http://localhost:8787" });
+            writeDevServerState(workdir, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
             const recorded = recordingLogger();
             const { logger, printed } = waitForTunnelLine(recorded);
@@ -532,9 +545,9 @@ describe("lunora dev --tunnel", () => {
         it("resolves with the URL and PID @lunora/vite records, ignoring the CLI's provisional record", async () => {
             expect.assertions(1);
 
-            writeDevServerState(workdir, { mode: "cli", pid: process.pid, url: "http://localhost:5173" });
+            writeDevServerState(workdir, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:5173" });
             setTimeout(() => {
-                writeDevServerState(workdir, { mode: "vite", pid: process.pid, url: "http://localhost:5174" });
+                writeDevServerState(workdir, { mode: "vite", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:5174" });
             }, 30);
 
             await expect(
@@ -585,7 +598,7 @@ describe("lunora dev --tunnel", () => {
         it("tunnels the URL Vite records on the vite flavor — not the pre-listen guess — with the allowedHosts hint", async () => {
             expect.assertions(3);
 
-            writeDevServerState(workdir, { mode: "vite", pid: process.pid, url: "http://localhost:5174" });
+            writeDevServerState(workdir, { mode: "vite", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:5174" });
 
             const recorded = recordingLogger();
             const { logger, printed } = waitForTunnelLine(recorded);
@@ -743,12 +756,18 @@ describe("lunora dev --tunnel", () => {
                 probe: async () => true,
                 spawnDetached: () => {
                     // The "daemon": records itself, then the tunnel URL a moment later.
-                    writeDevServerState(workdir, { mode: "cli", pid: process.ppid, url: "http://localhost:8787" });
+                    writeDevServerState(workdir, { mode: "cli", pid: other.pid, startedAt: other.startedAt, url: "http://localhost:8787" });
                     setTimeout(() => {
-                        writeDevServerState(workdir, { mode: "cli", pid: process.ppid, tunnelUrl: TUNNEL_URL, url: "http://localhost:8787" });
+                        writeDevServerState(workdir, {
+                            mode: "cli",
+                            pid: other.pid,
+                            startedAt: other.startedAt,
+                            tunnelUrl: TUNNEL_URL,
+                            url: "http://localhost:8787",
+                        });
                     }, 30);
 
-                    return { exited: new Promise<number>(() => {}), pid: process.ppid };
+                    return { exited: new Promise<number>(() => {}), pid: other.pid };
                 },
                 tunnel: true,
                 tunnelUrlTimeoutMs: 2000,
@@ -770,9 +789,9 @@ describe("lunora dev --tunnel", () => {
                 pollIntervalMs: 10,
                 probe: async () => true,
                 spawnDetached: () => {
-                    writeDevServerState(workdir, { mode: "cli", pid: process.ppid, url: "http://localhost:8787" });
+                    writeDevServerState(workdir, { mode: "cli", pid: other.pid, startedAt: other.startedAt, url: "http://localhost:8787" });
 
-                    return { exited: new Promise<number>(() => {}), pid: process.ppid };
+                    return { exited: new Promise<number>(() => {}), pid: other.pid };
                 },
                 tunnel: true,
                 tunnelUrlTimeoutMs: 50,
@@ -784,7 +803,7 @@ describe("lunora dev --tunnel", () => {
         it("shows the tunnel URL in `lunora dev status`", () => {
             expect.assertions(1);
 
-            writeDevServerState(workdir, { mode: "cli", pid: process.pid, tunnelUrl: TUNNEL_URL, url: "http://localhost:8787" });
+            writeDevServerState(workdir, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), tunnelUrl: TUNNEL_URL, url: "http://localhost:8787" });
 
             const recorded = recordingLogger();
 

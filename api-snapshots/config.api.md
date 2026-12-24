@@ -1405,6 +1405,14 @@ interface SelectOption<T extends string> {
 }
 ```
 
+### `StampedDevServerState` (type)
+
+```ts
+type StampedDevServerState = DevServerState & {
+    startedAt: string;
+};
+```
+
 ### `StepBadgeName` (type)
 
 ```ts
@@ -1573,7 +1581,7 @@ const claimAgentRulesHint: () => boolean;
 ### `claimDevServerState` (const)
 
 ```ts
-const claimDevServerState: (projectRoot: string, state: DevServerState, options?: {
+const claimDevServerState: (projectRoot: string, state: StampedDevServerState, options?: {
     supersedePid?: number;
 }) => ClaimDevServerStateResult;
 ```
@@ -2013,6 +2021,12 @@ const probeAgentRulesInstalled: (projectRoot: string) => Promise<boolean>;
 
 ```ts
 const probeCelldToolchain: (options: CelldToolchainProbeOptions) => Promise<CelldToolchainProbe>;
+```
+
+### `processStartedAt` (const)
+
+```ts
+const processStartedAt: () => string;
 ```
 
 ### `projectUsesUmbrella` (const)
@@ -2706,6 +2720,10 @@ Re-exported from `@lunora/config` — signature tracked in that section.
 Re-exported from `@lunora/config` — signature tracked in that section.
 
 ### `parseDevVariableEntries` (const)
+
+Re-exported from `@lunora/config` — signature tracked in that section.
+
+### `processStartedAt` (const)
 
 Re-exported from `@lunora/config` — signature tracked in that section.
 

@@ -29,6 +29,7 @@ import {
     DEV_LAUNCHER_ENV,
     DEV_LOG_FILE_ENV,
     lunoraLine,
+    processStartedAt,
     readDevServerState,
 } from "@lunora/config";
 import type { Plugin, ViteDevServer } from "vite";
@@ -201,7 +202,7 @@ const devStatePlugin = (options: ResolvedLunoraPluginOptions, worker?: SessionWo
                         // this only runs once Vite has resolved its URLs, i.e.
                         // the server is already listening.
                         readyAt: new Date().toISOString(),
-                        startedAt: new Date().toISOString(),
+                        startedAt: processStartedAt(),
                         ...(carriedTunnelUrl === undefined ? {} : { tunnelUrl: carriedTunnelUrl }),
                         url,
                     },

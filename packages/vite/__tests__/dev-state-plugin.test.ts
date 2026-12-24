@@ -1,10 +1,13 @@
+import type { ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { readDevServerState, writeDevServerState } from "@lunora/config";
+import { processStartedAt, readDevServerState, writeDevServerState } from "@lunora/config";
 import type { ConfigEnv, Plugin, UserConfig, ViteDevServer } from "vite";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import devStatePlugin from "../src/dev-state-plugin";
 import type { ResolvedLunoraPluginOptions } from "../src/types";
@@ -120,6 +123,23 @@ const configure = (plugin: Plugin, server: ViteDevServer): void => {
 const options = (root: string): ResolvedLunoraPluginOptions => ({ projectRoot: root }) as ResolvedLunoraPluginOptions;
 
 describe("devStatePlugin", () => {
+    // Stands in for another dev server. The runner's parent will not do: a record must carry its process's start time.
+    let otherProcess: ChildProcess;
+    let other: { pid: number; startedAt: string };
+
+    beforeAll(async () => {
+        const startedAt = new Date().toISOString();
+
+        otherProcess = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+        await once(otherProcess, "spawn");
+
+        if (otherProcess.pid === undefined) {
+            throw new Error("the stand-in process did not start");
+        }
+
+        other = { pid: otherProcess.pid, startedAt };
+    });
+
     let workdir: string;
 
     beforeEach(() => {
@@ -132,6 +152,10 @@ describe("devStatePlugin", () => {
     afterEach(() => {
         vi.unstubAllEnvs();
         rmSync(workdir, { force: true, recursive: true });
+    });
+
+    afterAll(() => {
+        otherProcess.kill("SIGKILL");
     });
 
     it("records the SQL bindings its worker reaches off this machine, and none when it cannot tell", () => {
@@ -270,7 +294,7 @@ describe("devStatePlugin", () => {
     });
 
     it("records the resolved URL + pid via the printUrls wrap and clears on close", () => {
-        expect.assertions(4);
+        expect.assertions(5);
 
         const mock = createMockServer();
 
@@ -285,6 +309,8 @@ describe("devStatePlugin", () => {
         expect(state?.pid).toBe(process.pid);
         // Trailing slash trimmed so consumers can append paths.
         expect(state?.url).toBe("http://localhost:5173");
+        // The process's start, not the time of writing: Vite re-records itself on every in-process restart.
+        expect(state?.startedAt).toBe(processStartedAt());
 
         mock.close();
 
@@ -354,21 +380,21 @@ describe("devStatePlugin", () => {
     it("never clobbers another live server's record", () => {
         expect.assertions(3);
 
-        // A record owned by a different, live process (the test runner's parent).
-        writeDevServerState(workdir, { mode: "cli", pid: process.ppid, url: "http://localhost:8787" });
+        // A record owned by a different, live process.
+        writeDevServerState(workdir, { mode: "cli", pid: other.pid, startedAt: other.startedAt, url: "http://localhost:8787" });
 
         const mock = createMockServer();
 
         configure(devStatePlugin(options(workdir)), mock.server);
         mock.server.printUrls();
 
-        expect(readDevServerState(workdir)?.pid).toBe(process.ppid);
+        expect(readDevServerState(workdir)?.pid).toBe(other.pid);
         expect(mock.warnings.some((line) => line.includes("already recorded"))).toBe(true);
 
         // Close must not remove the other server's record either.
         mock.close();
 
-        expect(readDevServerState(workdir)?.pid).toBe(process.ppid);
+        expect(readDevServerState(workdir)?.pid).toBe(other.pid);
     });
 
     it("middleware mode (no httpServer): buildEnd clears the record via the pending-close fallback", () => {
@@ -420,10 +446,10 @@ describe("devStatePlugin", () => {
     it("supersedes the parent CLI's provisional record named via LUNORA_DEV_HANDOFF_PID", () => {
         expect.assertions(4);
 
-        // The parent CLI (posed by the test runner's live parent) claimed a
+        // The parent CLI (posed by a live stand-in process) claimed a
         // provisional record before spawning Vite and handed its PID down.
-        writeDevServerState(workdir, { mode: "cli", pid: process.ppid, url: "http://localhost:5173" });
-        vi.stubEnv("LUNORA_DEV_HANDOFF_PID", String(process.ppid));
+        writeDevServerState(workdir, { mode: "cli", pid: other.pid, startedAt: other.startedAt, url: "http://localhost:5173" });
+        vi.stubEnv("LUNORA_DEV_HANDOFF_PID", String(other.pid));
         vi.stubEnv("LUNORA_DEV_LAUNCHER_PID", "4242");
 
         const mock = createMockServer();

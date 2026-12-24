@@ -9,6 +9,7 @@ import type { ReadinessProbe } from "../../util/dev-probe";
 import { defaultProbe } from "../../util/dev-probe";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
+import { printJson } from "../../util/output-format";
 import { readLogTail, resolveLogPath } from "./log-file";
 
 /** Log lines shown for a background server found dead by the next `status` or start. */
@@ -65,6 +66,25 @@ const reportExitedServer = (logger: Logger, cwd: string, exited: DevServerState)
     if (advice !== undefined) {
         logger.warn(`  ${advice}`);
     }
+};
+
+/** The `status` and `stop` output when nothing is running, naming a background server that died since the last look. */
+const reportNotRunning = (options: { cwd: string; json: boolean; logger: Logger }, exited: DevServerState | undefined, extra?: { stopped: false }): void => {
+    if (options.json) {
+        printJson(
+            exited === undefined
+                ? { running: false, ...extra }
+                : { exited: { logTail: exitedLogTail(options.cwd, exited), pid: exited.pid, url: exited.url }, running: false, ...extra },
+        );
+
+        return;
+    }
+
+    if (exited !== undefined) {
+        reportExitedServer(options.logger, options.cwd, exited);
+    }
+
+    options.logger.info("No dev server running.");
 };
 
 /** Read the live record for a start, reporting a dead background server first (see {@link readLiveOrExited}). */
@@ -145,4 +165,4 @@ const answerExistingServer = async (logger: Logger, existing: DevServerState, pr
     return EXIT_CODE.UNAVAILABLE;
 };
 
-export { answerExistingServer, exitedLogTail, printLifecycleHints, readLiveOrExited, readLiveReportingExited, reportExitedServer };
+export { answerExistingServer, exitedLogTail, printLifecycleHints, readLiveOrExited, readLiveReportingExited, reportExitedServer, reportNotRunning };

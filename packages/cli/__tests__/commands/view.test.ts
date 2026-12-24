@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { processStartedAt } from "@lunora/config";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { runViewCommand } from "../../src/commands/view/handler";
@@ -44,7 +45,7 @@ let workdir: string;
 /** Write a `.lunora/dev.json` record for a live (this process's) dev server. */
 const recordDevServer = (state: Record<string, unknown>): void => {
     mkdirSync(join(workdir, ".lunora"), { recursive: true });
-    writeFileSync(join(workdir, ".lunora", "dev.json"), JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), ...state }), "utf8");
+    writeFileSync(join(workdir, ".lunora", "dev.json"), JSON.stringify({ pid: process.pid, startedAt: processStartedAt(), ...state }), "utf8");
 };
 
 describe("lunora view", () => {

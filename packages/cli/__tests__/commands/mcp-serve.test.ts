@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { processStartedAt } from "@lunora/config";
 import type { FunctionMcpServerOptions, LocalMcpServerOptions } from "@lunora/mcp";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -19,7 +20,7 @@ const recordDevServer = (state: Record<string, unknown> = {}): void => {
     mkdirSync(join(workdir, ".lunora"), { recursive: true });
     writeFileSync(
         join(workdir, ".lunora", "dev.json"),
-        JSON.stringify({ mode: "cli", pid: process.pid, startedAt: new Date().toISOString(), url: "http://localhost:8787", ...state }),
+        JSON.stringify({ mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:8787", ...state }),
         "utf8",
     );
 };

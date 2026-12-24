@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { writeDevServerState } from "@lunora/config";
+import { processStartedAt, writeDevServerState } from "@lunora/config";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runLocalLogsCommand } from "../../src/commands/logs/local";
@@ -26,7 +26,7 @@ describe("lunora logs --local: which dev server it reads", () => {
     it("reads the running standalone `lunora dev` server recorded in dev.json, not Vite's port", async () => {
         expect.assertions(1);
 
-        writeDevServerState(workdir, { mode: "cli", pid: process.pid, startedAt: new Date().toISOString(), url: "http://localhost:8787" });
+        writeDevServerState(workdir, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:8787" });
         const fetch = vi.fn<typeof globalThis.fetch>(empty);
 
         await runLocalLogsCommand({ cwd: workdir, fetch, logger });
@@ -37,7 +37,7 @@ describe("lunora logs --local: which dev server it reads", () => {
     it("lets --url win over the recorded server", async () => {
         expect.assertions(1);
 
-        writeDevServerState(workdir, { mode: "cli", pid: process.pid, startedAt: new Date().toISOString(), url: "http://localhost:8787" });
+        writeDevServerState(workdir, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:8787" });
         const fetch = vi.fn<typeof globalThis.fetch>(empty);
 
         await runLocalLogsCommand({ cwd: workdir, fetch, logger, url: "http://localhost:9000" });

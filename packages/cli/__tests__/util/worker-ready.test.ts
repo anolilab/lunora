@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { readDevServerState, writeDevServerState } from "@lunora/config";
+import { processStartedAt, readDevServerState, writeDevServerState } from "@lunora/config";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Logger } from "../../src/util/logger";
@@ -26,7 +26,7 @@ const silentLogger = (): { logger: Logger; warns: string[] } => {
 const projectWithStartedServer = (pid = process.pid): string => {
     const workdir = mkdtempSync(join(tmpdir(), "lunora-ready-"));
 
-    writeDevServerState(workdir, { mode: "cli", pid, startedAt: new Date().toISOString(), url: "http://localhost:8787" });
+    writeDevServerState(workdir, { mode: "cli", pid, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
     return workdir;
 };

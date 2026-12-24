@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { readDevServerState, writeDevServerState } from "@lunora/config";
+import { processStartedAt, readDevServerState, writeDevServerState } from "@lunora/config";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { recordSessionExternalSql, sessionExternalSql } from "../../src/commands/dev/external-sql";
@@ -156,7 +156,7 @@ describe("sessionExternalSql", () => {
         expect.assertions(1);
 
         vi.stubEnv("CLOUDFLARE_ENV", "staging");
-        writeDevServerState(cwd, { mode: "cli", pid: process.pid, url: "http://localhost:8787" });
+        writeDevServerState(cwd, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:8787" });
         recordSessionExternalSql(plan(), options({ local: true }), cwd, "cloudflare", options().logger);
 
         expect(readDevServerState(cwd)).toMatchObject({ devVariables: { directory: cwd, environment: "staging" }, externalSql: [] });
@@ -168,7 +168,7 @@ describe("sessionExternalSql", () => {
         const child = join(cwd, "app");
 
         mkdirSync(child);
-        writeDevServerState(child, { mode: "cli", pid: process.pid, url: "http://localhost:8787" });
+        writeDevServerState(child, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:8787" });
         recordSessionExternalSql(plan(), options({ local: true }), child, "cloudflare", options().logger);
 
         expect(readDevServerState(child)?.devVariables?.directory).toBe(cwd);
@@ -187,7 +187,7 @@ describe("sessionExternalSql", () => {
         const config = join(cwd, "local.jsonc");
 
         writeFileSync(config, JSON.stringify({ d1_databases: [{ binding: "DB" }] }), "utf8");
-        writeDevServerState(cwd, { mode: "cli", pid: process.pid, url: "http://localhost:8787" });
+        writeDevServerState(cwd, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:8787" });
         recordSessionExternalSql(plan({}, ["dev", "--config", config]), options(), cwd, "cloudflare", options().logger);
 
         expect(readDevServerState(cwd)?.externalSql).toStrictEqual([]);
@@ -208,7 +208,7 @@ describe("sessionExternalSql", () => {
         const config = join(cwd, "local.jsonc");
 
         writeFileSync(config, JSON.stringify({ d1_databases: [{ binding: "DB", remote: true }] }), "utf8");
-        writeDevServerState(cwd, { mode: "cli", pid: process.pid, url: "http://localhost:8787" });
+        writeDevServerState(cwd, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:8787" });
         recordSessionExternalSql(plan({}, ["dev", "--config", config]), options(), cwd, "cloudflare", options().logger);
 
         expect(readDevServerState(cwd)?.externalSql).toStrictEqual(["DB (D1)"]);
@@ -226,7 +226,7 @@ describe("sessionExternalSql", () => {
     it("with no --config, records again when a wrangler config is created where wrangler looks for one", () => {
         expect.assertions(2);
 
-        writeDevServerState(cwd, { mode: "cli", pid: process.pid, url: "http://localhost:8787" });
+        writeDevServerState(cwd, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:8787" });
         recordSessionExternalSql(plan(), options({ local: true }), cwd, "cloudflare", options().logger);
 
         expect(readDevServerState(cwd)?.externalSql).toStrictEqual([]);
@@ -248,7 +248,7 @@ describe("sessionExternalSql", () => {
         const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
 
         writeFileSync(config, JSON.stringify({ d1_databases: [{ binding: "DB" }] }), "utf8");
-        writeDevServerState(cwd, { mode: "cli", pid: process.pid, url: "http://localhost:8787" });
+        writeDevServerState(cwd, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:8787" });
         recordSessionExternalSql(plan({}, ["dev", "--config", config]), options(), cwd, "cloudflare", options().logger);
 
         expect(readDevServerState(cwd)?.externalSql).toStrictEqual([]);
@@ -278,7 +278,7 @@ describe("sessionExternalSql", () => {
         const local = JSON.stringify({ d1_databases: [{ binding: "DB" }] });
 
         writeFileSync(config, local, "utf8");
-        writeDevServerState(cwd, { mode: "cli", pid: process.pid, url: "http://localhost:8787" });
+        writeDevServerState(cwd, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
         const stop = recordSessionExternalSql(plan({}, ["dev", "--config", config]), options(), cwd, "cloudflare", options().logger);
 
@@ -305,7 +305,7 @@ describe("sessionExternalSql", () => {
     it("keeps the record when a parent directory cannot be read, but not when the project's own watch is refused", () => {
         expect.assertions(2);
 
-        writeDevServerState(cwd, { mode: "cli", pid: process.pid, url: "http://localhost:8787" });
+        writeDevServerState(cwd, { mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:8787" });
         refused.set(dirname(cwd), "EACCES");
         recordSessionExternalSql(plan(), options(), cwd, "cloudflare", options().logger);
 
