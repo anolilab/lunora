@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { record, recordEject } from "../lunora/audit-log";
+import { recordAdminRequest, recordEject } from "../lunora/audit-log";
 import { adminTarget, attachAdminToken, create, ejectTarget, releaseTarget } from "../lunora/deployments";
 import { beginBackup, finish, heartbeat } from "../lunora/tenant-backups";
 import { sealAccountToken } from "../src/cloudflare-accounts/store";
@@ -42,7 +42,7 @@ type Fn = { handler: (ctx: unknown, args: Record<string, unknown>) => Promise<un
 
 /** The functions the paths under test call, by their `module:name` reference. */
 const HANDLERS: Record<string, unknown> = {
-    "audit_log:record": record,
+    "audit_log:recordAdminRequest": recordAdminRequest,
     "audit_log:recordEject": recordEject,
     "deployments:adminTarget": adminTarget,
     "deployments:ejectTarget": ejectTarget,
