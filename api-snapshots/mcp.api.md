@@ -736,6 +736,7 @@ Re-exported from `@lunora/mcp` — signature tracked in that section.
 
 ```ts
 interface McpFetchHandlerOptions extends Omit<LunoraMcpServerOptions, "elicitWrites"> {
+    allowedOrigins?: ReadonlyArray<string>;
     maxRequestBytes?: number;
 }
 ```

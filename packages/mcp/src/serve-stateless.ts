@@ -274,4 +274,4 @@ const serveStateless = async (server: Server, request: Request, options?: ServeS
 };
 
 export type { McpFetchHandler, ServeStatelessOptions };
-export { DEFAULT_MAX_REQUEST_BYTES, readScreenedBody, serveStateless };
+export { DEFAULT_MAX_REQUEST_BYTES, readScreenedBody, rpcError, serveStateless };

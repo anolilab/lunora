@@ -448,6 +448,11 @@ trade for a stdio binary on your laptop, and the wrong one for a public
 endpoint: the tools carry the deployment's admin bearer, so the network path
 _is_ the authorization.
 
+A web page is one way onto that path: DNS rebinding points a site's hostname at a
+server on the visitor's machine or network. The handler therefore answers `403`
+to any request that carries an `Origin` header, unless `allowedOrigins` lists it.
+MCP clients that are not browsers send none.
+
 `createAuthedMcpFetchHandler` mounts the same server behind an OAuth 2.1 gate —
 the flow MCP clients already know how to walk, discovered through the RFC 9728
 protected-resource metadata that better-auth's `mcp()` plugin serves. The
@@ -722,7 +727,8 @@ Builds an MCP `Server` from a list of tools and an optional resource provider.
 
 Creates a fetch handler for the deployment server. Each request gets a new,
 stateless MCP server. The admin client behind it is built once, on the first request, so a
-Worker that mounts the handler keeps `@lunora/client` out of its startup. Options that cannot
+Worker that mounts the handler keeps `@lunora/client` out of its startup. A browser origin must be
+listed in `allowedOrigins`. Options that cannot
 yield a client (no `url` or `token`, and no `client`) still throw when the handler is built.
 
 ### `serveStateless(server, request, options?)`
