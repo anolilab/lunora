@@ -5,6 +5,7 @@ import { organizationServing } from "../src/billing/spend";
 import { domainNotificationDetail } from "../src/domains/check";
 import type { EdgeBlockMode } from "../src/domains/edge-block-mode";
 import { edgeBlockModeOf } from "../src/domains/edge-block-mode";
+import { REDIRECT_STATUS_CODES } from "../src/domains/redirect-status";
 import { domainTxtToken, normalizeHostname, TXT_PREFIX } from "../src/domains/verify";
 import { CUSTOM_DOMAIN_ROUTE_HOLD_MS } from "../src/plans/plan-resolver";
 import type { TargetId } from "../src/provision-contract";
@@ -134,6 +135,10 @@ const addDomain = async (
     // still honour it. Only absolute http(s) targets are accepted.
     if (arguments_.redirectTo !== undefined && !isRedirectTarget(arguments_.redirectTo)) {
         throw new LunoraError("BAD_REQUEST", "redirectTo must be an absolute http(s) URL");
+    }
+
+    if (arguments_.redirectStatusCode !== undefined && !REDIRECT_STATUS_CODES.includes(arguments_.redirectStatusCode)) {
+        throw new LunoraError("BAD_REQUEST", `redirectStatusCode must be one of ${REDIRECT_STATUS_CODES.join(", ")}`);
     }
 
     const { now } = context;
