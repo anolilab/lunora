@@ -63,6 +63,8 @@ export interface FakeClient {
     setActionResult: (value: unknown) => void;
     /** Reject the next `action()` with this error. */
     setActionThrow: (error: Error) => void;
+    /** Move a cookie-session identity as a `/get-session` answer does: no token change, only `onIdentityChange`. */
+    setCookieIdentity: (subject: string | null) => void;
     /** Set the user that `getCurrentUser()` resolves with. */
     setCurrentUser: (user: User | null) => void;
     /** Resolve the next `mutation()` with this value (default: echoes args). */
@@ -85,6 +87,7 @@ export const createFakeClient = (initialStatus: ConnectionStatus = "idle"): Fake
     const actionCalls: { args: unknown; functionPath: string; options: unknown }[] = [];
     const statusListeners: ((status: ConnectionStatus) => void)[] = [];
     const tokenListeners: (() => void)[] = [];
+    const identityChangeListeners = new Set<() => void>();
     const connectionContexts: FakeConnectionContext[] = [];
 
     // Match a `(functionPath, args)` pair against recorded subscriptions/streams.
@@ -129,7 +132,13 @@ export const createFakeClient = (initialStatus: ConnectionStatus = "idle"): Fake
         // to gate, so this only has to exist.
         expectIdentityResolution: (): void => undefined,
         identityEpoch: (): number => 0,
-        onIdentityChange: (): Unsubscribe => () => undefined,
+        onIdentityChange: (listener: () => void): Unsubscribe => {
+            identityChangeListeners.add(listener);
+
+            return () => {
+                identityChangeListeners.delete(listener);
+            };
+        },
         getAuthToken: () => authToken,
         getCurrentUser: () => Promise.resolve(currentUser),
         mutation: (function_: FunctionReference, args: unknown, options: unknown) => {
@@ -170,6 +179,8 @@ export const createFakeClient = (initialStatus: ConnectionStatus = "idle"): Fake
             return () => undefined;
         },
         setAuthToken: (token: string | null, subject?: string | null) => {
+            const previous = authSubject ?? authToken;
+
             if (subject !== undefined) {
                 authSubject = subject;
             } else if (token === null) {
@@ -181,6 +192,13 @@ export const createFakeClient = (initialStatus: ConnectionStatus = "idle"): Fake
             }
 
             authToken = token;
+
+            // The real client retires the previous identity before it reports the new token.
+            if (previous !== null && previous !== (authSubject ?? authToken)) {
+                for (const listener of identityChangeListeners) {
+                    listener();
+                }
+            }
 
             for (const listener of tokenListeners) {
                 listener();
@@ -267,6 +285,13 @@ export const createFakeClient = (initialStatus: ConnectionStatus = "idle"): Fake
                 if (keyOf(call.functionPath, call.args) === target) {
                     call.handle.push(value);
                 }
+            }
+        },
+        setCookieIdentity: (subject: string | null) => {
+            authSubject = subject;
+
+            for (const listener of identityChangeListeners) {
+                listener();
             }
         },
         setCurrentUser: (user: User | null) => {

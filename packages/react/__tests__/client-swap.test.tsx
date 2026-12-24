@@ -52,13 +52,6 @@ describe("lunoraProvider — swapping the `client` prop", () => {
 
         const a = createMockClient(() => "rows-of-a");
         const b = createMockClient(() => "rows-of-b");
-        const identityListeners = new Set<() => void>();
-
-        (a.asClient as { onIdentityChange: (listener: () => void) => () => void }).onIdentityChange = (listener) => {
-            identityListeners.add(listener);
-
-            return () => identityListeners.delete(listener);
-        };
 
         const view = render(
             <LunoraProvider client={a.asClient}>
@@ -81,9 +74,7 @@ describe("lunoraProvider — swapping the `client` prop", () => {
         });
 
         await act(async () => {
-            for (const listener of identityListeners) {
-                listener();
-            }
+            a.setCookieIdentity(null);
 
             // query-core's notifyManager delivers a batch of cache updates to observers on a
             // `setTimeout(0)` the listener queued; this one, queued after it, fires after that delivery.

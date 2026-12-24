@@ -42,6 +42,8 @@ interface FakeClient {
     pushStream: (functionPath: string, value: unknown) => void;
     /** Set the auth token (and optionally the subject) — fires `onAuthTokenChange`. */
     setAuthToken: (token: string | null, subject: string | null) => void;
+    /** Move a cookie-session identity as a `/get-session` answer does: no token change, only `onIdentityChange`. */
+    setCookieIdentity: (subject: string | null) => void;
     /** Every `stream` call made against the fake, in order. */
     streamCalls: StreamCall[];
     /** Every `subscribe` call made against the fake, in order. */
@@ -104,7 +106,10 @@ const createFakeClient = (): FakeClient => {
     let authToken: string | null = null;
     let authSubject: string | null | undefined;
     const authTokenListeners = new Set<(token: string | null) => void>();
+    const identityChangeListeners = new Set<() => void>();
     const setAuthTokenFake = (token: string | null, subject?: string | null): void => {
+        const previous = authSubject ?? authToken;
+
         if (subject !== undefined) {
             authSubject = subject;
         } else if (token === null) {
@@ -117,8 +122,22 @@ const createFakeClient = (): FakeClient => {
 
         authToken = token;
 
+        // The real client retires the previous identity before it reports the new token.
+        if (previous !== null && previous !== (authSubject ?? authToken)) {
+            for (const listener of identityChangeListeners) {
+                listener();
+            }
+        }
+
         for (const listener of authTokenListeners) {
             listener(token);
+        }
+    };
+    const setCookieIdentityFake = (subject: string | null): void => {
+        authSubject = subject;
+
+        for (const listener of identityChangeListeners) {
+            listener();
         }
     };
 
@@ -128,7 +147,13 @@ const createFakeClient = (): FakeClient => {
         // to gate, so this only has to exist.
         expectIdentityResolution: (): void => undefined,
         identityEpoch: (): number => 0,
-        onIdentityChange: (): Unsubscribe => () => undefined,
+        onIdentityChange: (listener: () => void): Unsubscribe => {
+            identityChangeListeners.add(listener);
+
+            return () => {
+                identityChangeListeners.delete(listener);
+            };
+        },
         getAuthToken: (): string | null => authToken,
         onAuthTokenChange: (listener: (token: string | null) => void): Unsubscribe => {
             authTokenListeners.add(listener);
@@ -166,7 +191,18 @@ const createFakeClient = (): FakeClient => {
             setTimeout(resolve, 0);
         });
 
-    return { client: fake, flush, mutationSpy, push, pushStream, setAuthToken: setAuthTokenFake, streamCalls, subscribeCalls, unsubscribeSpy };
+    return {
+        client: fake,
+        flush,
+        mutationSpy,
+        push,
+        pushStream,
+        setAuthToken: setAuthTokenFake,
+        setCookieIdentity: setCookieIdentityFake,
+        streamCalls,
+        subscribeCalls,
+        unsubscribeSpy,
+    };
 };
 
 export type { FakeClient };

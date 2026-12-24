@@ -83,6 +83,8 @@ interface VoiceHarness {
     scope: EffectScope;
     /** Set the auth token (and optionally the subject) on the fake client. */
     setAuthToken: (token: string | null, subject: string | null) => void;
+    /** Move a cookie-session identity: no token change, only `onIdentityChange`. */
+    setCookieIdentity: (subject: string | null) => void;
     socket: () => FakeSocket;
     sockets: FakeSocket[];
     speaker: () => SpeakerHandle;
@@ -178,6 +180,7 @@ const renderVoice = ({ gateMic, reference = "agents:supportVoice", wsUrl }: Voic
         result,
         scope,
         setAuthToken: fake.setAuthToken,
+        setCookieIdentity: fake.setCookieIdentity,
         micGates,
         openedUrls,
         socket: () => {
@@ -683,6 +686,50 @@ describe(useVoiceAgent, () => {
         const socketClose = socket().close;
 
         setAuthToken("token-b", "user-b");
+
+        expect(result.status.value).toBe("idle");
+        expect(result.error.value?.message).toMatch(IDENTITY_CHANGED);
+        expect(micStop).toHaveBeenCalledTimes(1);
+        expect(socketClose).toHaveBeenCalledTimes(1);
+
+        scope.stop();
+    });
+
+    // A cookie session holds no token, so its sign-out or user switch moves
+    // none: the client reports it through `onIdentityChange` alone.
+    it("ends the call when a cookie session switches users", async () => {
+        expect.hasAssertions();
+
+        const { mic, result, scope, setCookieIdentity, socket } = renderVoice();
+
+        setCookieIdentity("user-a");
+        await result.startCall();
+
+        const micStop = mic().stop;
+        const socketClose = socket().close;
+
+        setCookieIdentity("user-b");
+
+        expect(result.status.value).toBe("idle");
+        expect(result.error.value?.message).toMatch(IDENTITY_CHANGED);
+        expect(micStop).toHaveBeenCalledTimes(1);
+        expect(socketClose).toHaveBeenCalledTimes(1);
+
+        scope.stop();
+    });
+
+    it("ends the call on a cookie-session sign-out", async () => {
+        expect.hasAssertions();
+
+        const { mic, result, scope, setCookieIdentity, socket } = renderVoice();
+
+        setCookieIdentity("user-a");
+        await result.startCall();
+
+        const micStop = mic().stop;
+        const socketClose = socket().close;
+
+        setCookieIdentity(null);
 
         expect(result.status.value).toBe("idle");
         expect(result.error.value?.message).toMatch(IDENTITY_CHANGED);

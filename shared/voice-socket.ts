@@ -118,6 +118,7 @@ const voiceCloseError = (prefix: string, event: unknown): Error | undefined => {
 interface VoiceIdentitySource {
     currentIdentity: () => string | null;
     onAuthTokenChange: (listener: (token: string | null) => void) => () => void;
+    onIdentityChange: (listener: () => void) => () => void;
 }
 
 /**
@@ -132,9 +133,15 @@ interface VoiceIdentitySource {
  * so a sign-out or a user switch mid-call left the session running, and still
  * writing its `agents:*` thread, under the PREVIOUS user's identity.
  *
- * Keyed on the client's identity fingerprint, not the raw token: a routine JWT
- * refresh for the same subject emits a token change and must NOT drop a call in
- * progress. Only a fingerprint move — sign-out, sign-in, switching users — does.
+ * Two signals, because neither covers every session kind. A token change is
+ * keyed on the client's identity fingerprint, not the raw token: a routine JWT
+ * refresh for the same subject emits one and must NOT drop a call in progress,
+ * while a fingerprint move — sign-out, sign-in, switching users — does. A cookie
+ * session holds no token at all, so its sign-out or user switch moves none and
+ * arrives only as `onIdentityChange`. That one ends the call unconditionally: it
+ * also fires when the same user's claims change, and the voice session runs each
+ * turn under the claims it was upgraded with, so a revoked role or a switched
+ * organization would otherwise keep acting for the rest of the call.
  *
  * There is deliberately no reconnect. The primitive holds per-call state (the
  * live thread, the microphone, the partial transcript) that belongs to the
@@ -152,14 +159,30 @@ interface VoiceIdentitySource {
  */
 const watchVoiceIdentity = (client: VoiceIdentitySource, prefix: string, onIdentityChanged: (error: Error) => void): (() => void) => {
     const opened = client.currentIdentity();
+    let ended = false;
 
-    return client.onAuthTokenChange((): void => {
-        if (client.currentIdentity() === opened) {
+    // A bearer switch fires both signals in one `setAuthToken`; a caller that does
+    // not unwatch from inside its callback would otherwise hear the end twice.
+    const end = (): void => {
+        if (ended) {
             return;
         }
 
+        ended = true;
         onIdentityChanged(new Error(`${prefix}: the signed-in identity changed during the call — the session was ended; start a new call`));
+    };
+
+    const unwatchToken = client.onAuthTokenChange((): void => {
+        if (client.currentIdentity() !== opened) {
+            end();
+        }
     });
+    const unwatchIdentity = client.onIdentityChange(end);
+
+    return (): void => {
+        unwatchToken();
+        unwatchIdentity();
+    };
 };
 
 export { agentNameFromReference, voiceCloseError, voiceSocketUrl, watchVoiceIdentity };

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { watchVoiceIdentity } from "../../../shared/voice-socket";
 import { TabCoordinator } from "../src/cross-tab";
 import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryQueryCache } from "../src/query-cache";
@@ -565,6 +566,25 @@ describe("socket claims change", () => {
         await settle();
 
         expect(changes()).toBe(1);
+
+        client.close();
+    });
+
+    // The voice session runs every turn under the claims it was upgraded with, so a same-user
+    // claims change has to end the call even though the identity fingerprint stays put.
+    it("ends a voice call watching the identity when the claims change for the same user", async () => {
+        expect.assertions(2);
+
+        const { client, release } = await openChangedClaimsClient([""]);
+        const ended: Error[] = [];
+
+        watchVoiceIdentity(client, "useVoiceAgent", (error) => ended.push(error));
+        await vi.advanceTimersByTimeAsync(30_000);
+        release();
+        await settle();
+
+        expect(client.currentIdentity()).toBe("subj:user-1");
+        expect(ended).toHaveLength(1);
 
         client.close();
     });

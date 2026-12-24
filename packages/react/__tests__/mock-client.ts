@@ -35,6 +35,8 @@ interface MockClientHooks {
     setConnectionContext: ReturnType<typeof vi.fn>;
     /** Transition the aggregate connection status and notify every `onConnectionStatus` listener. */
     setConnectionStatus: (status: ConnectionStatus) => void;
+    /** Move a cookie-session identity as a `/get-session` answer does: no token change, only `onIdentityChange`. */
+    setCookieIdentity: (subject: string | null) => void;
     /** Set the user `getCurrentUser` resolves to on its next call. */
     setCurrentUser: (user: User | null) => void;
     subscribe: ReturnType<typeof vi.fn>;
@@ -83,7 +85,10 @@ const createMockClient = (
     // changes the token (firing the listeners) without moving the identity —
     // exactly the distinction consumers of `currentIdentity()` branch on.
     let authSubject: string | null | undefined;
+    const identityChangeListeners = new Set<() => void>();
     const setAuthTokenFunction = vi.fn<(token: string | null, subject: string | null) => void>((token: string | null, subject?: string | null) => {
+        const previous = authSubject ?? authToken;
+
         if (subject !== undefined) {
             authSubject = subject;
         } else if (token === null) {
@@ -96,10 +101,24 @@ const createMockClient = (
 
         authToken = token;
 
+        // The real client retires the previous identity before it reports the new token.
+        if (previous !== null && previous !== (authSubject ?? authToken)) {
+            for (const listener of identityChangeListeners) {
+                listener();
+            }
+        }
+
         for (const listener of authListeners) {
             listener(token);
         }
     });
+    const setCookieIdentity = (subject: string | null): void => {
+        authSubject = subject;
+
+        for (const listener of identityChangeListeners) {
+            listener();
+        }
+    };
     const getAuthTokenFunction = vi.fn<() => string | null>(() => authToken);
     const currentIdentityFunction = vi.fn<() => string | null>(() => authSubject ?? authToken);
     const onAuthTokenChangeFunction = vi.fn<(listener: (token: string | null) => void) => Unsubscribe>(
@@ -188,7 +207,13 @@ const createMockClient = (
         },
         identityEpoch: () => 0,
         isCrossTabFollower: () => follower,
-        onIdentityChange: (): Unsubscribe => () => undefined,
+        onIdentityChange: (listener: () => void): Unsubscribe => {
+            identityChangeListeners.add(listener);
+
+            return () => {
+                identityChangeListeners.delete(listener);
+            };
+        },
         // The PUBLIC getter the hooks read (`client.isReady`), not the private
         // `readyResolved` field behind it — this object is a plain literal cast
         // to `LunoraClient`, so naming the backing field left every consumer
@@ -226,6 +251,7 @@ const createMockClient = (
         setAuthToken: setAuthTokenFunction,
         setConnectionContext: setConnectionContextFunction,
         setConnectionStatus,
+        setCookieIdentity,
         setCurrentUser,
         subscribe: subscribeFunction,
     };
