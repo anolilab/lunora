@@ -431,7 +431,7 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
               `        // Captured before the branch so the narrowing survives — reading
         // \`this.authDeclaration.namespace\` again below would be optional all over again.
         const authDeclaration = this.authDeclaration;
-        const { authCanonicalEmailColumn, authCredentialColumns, authCredentialTableNames, authDiscoveryPathsFor, authTableNames, createAuthAdmin, createAuthAuditReader, createAuthAuditWriter, createDoAuthWiring, createSqlAuthDataPort, d1Executor, effectiveCookieCache, handleAuthDiscoveryRequest, handleAuthRequest, resolveSessionIdentity } = deferred.auth;
+        const { apiKeyCredentialHeaders, authCanonicalEmailColumn, authCredentialColumns, authCredentialTableNames, authDiscoveryPathsFor, authTableNames, createAuthAdmin, createAuthAuditReader, createAuthAuditWriter, createDoAuthWiring, createSqlAuthDataPort, d1Executor, effectiveCookieCache, handleAuthDiscoveryRequest, handleAuthRequest, resolveSessionIdentity } = deferred.auth;
         const authNamespace = authDeclaration?.namespace;
         // One object per env, whether \`d1\` was declared or taken from \`.global()\`. Absent when the binding is missing from \`env\`:
         // the auth wiring is then left out, so an event-only worker still builds (\`initAuth\` reports the missing binding).
@@ -542,10 +542,11 @@ ${
         // read), and the runtime resolves identity once per RPC and per fan-out leg.
         // Memoise per credential. The default window is the shorter of 60s and
         // better-auth's cookie-cache \`maxAge\`; \`LUNORA_IDENTITY_CACHE_MS\` overrides it, \`0\`
-        // disables the cross-request cache. The memoised \`getSession\` result may itself
-        // come from better-auth's cookie cache, so the worst case is the two stacked: a
-        // revoked session or a changed role can resolve for up to the memo window PLUS the
-        // cookie-cache \`maxAge\` (about 120s with the presets).
+        // disables the cross-request cache, and an unknown API-key source disables it regardless.
+        // The memoised \`getSession\` result may itself come from better-auth's cookie cache,
+        // so the worst case is the two stacked: a revoked session or a changed role can
+        // resolve for up to the memo window PLUS the cookie-cache \`maxAge\` (about 120s
+        // with the presets).
         //
         // An app that switched the cookie cache OFF (the \`strict\` session preset) asked
         // for fast revocation, so its default is per-request memoisation only; the env var
@@ -573,10 +574,14 @@ ${
                 // Reading the policy must not make a scheduled, queue or serverQuery event fail to
                 // construct, so a throw is caught rather than escaping.
                 let defaultMs: number;
+                // Every header an API key can arrive on, or \`undefined\` when the key source is not
+                // known (a custom key getter, a plugin not built by the wrapper, options not readable).
+                let keyHeaders: ReadonlyArray<string> | undefined;
                 // \`null\` until auth init has finished: a cron or queue event can build the worker first.
                 const declared = getAuthOptions();
 
                 try {
+                    keyHeaders = declared === null ? undefined : apiKeyCredentialHeaders(declared);
                     // The cache createAuth actually runs with, which an unset \`cookieCache\` alone does not say: with
                     // \`admin()\` it is off, and the memo must not hold a banned user's identity in its place.
                     const cookieCache = declared === null ? undefined : effectiveCookieCache(declared);
@@ -597,12 +602,14 @@ ${
                 memo = memoizeIdentity(options.resolveIdentity, {
                     // better-auth resolves the session from ALL request headers, so the key
                     // must cover every header a supported plugin authenticates on: the
-                    // session cookie and \`Authorization\` (bearer / jwt). \`x-api-key\` requests are never keyed (see below).
+                    // session cookie and \`Authorization\` (bearer / jwt). API-key requests are never keyed (see below).
                     cacheKey: (request: Request) => {
-                        // A revoked API key must stop resolving on its next call. Revocation is a row
-                        // delete with nothing in the cookie to change, so a key request is never
-                        // memoised across requests; the lookup is one row read per call.
-                        if (request.headers.get("x-api-key") !== null) {
+                        // With \`enableSessionForAPIKeys\` a key resolves ahead of the cookie, so a key
+                        // request keyed on its cookie would hand the key's owner to a cookie-only request
+                        // and keep a deleted key resolving for the window. A key request is never memoised
+                        // across requests; the lookup is one row read per call. An unknown key source
+                        // never reaches here: its \`ttlMs\` is 0.
+                        if (keyHeaders?.some((name) => request.headers.get(name) !== null)) {
                             return undefined;
                         }
 
@@ -622,7 +629,9 @@ ${
                         return key.length > 4_096 ? undefined : key;
                     },
                     maxEntries: 2_000,
-                    ttlMs: Number.isFinite(identityCacheMs) && identityCacheMs >= 0 ? identityCacheMs : defaultMs,
+                    // An unknown key source is a correctness limit, not a latency choice, so
+                    // \`LUNORA_IDENTITY_CACHE_MS\` cannot reopen the cross-request cache there.
+                    ttlMs: keyHeaders === undefined ? 0 : Number.isFinite(identityCacheMs) && identityCacheMs >= 0 ? identityCacheMs : defaultMs,
                 });
 
                 // Not kept while the options are unavailable: that memo has no cache window, and would

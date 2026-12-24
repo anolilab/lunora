@@ -1150,6 +1150,12 @@ interface WithAuthPluginsOptions {
 }
 ```
 
+### `apiKeyCredentialHeaders` (const)
+
+```ts
+const apiKeyCredentialHeaders: (options: Pick<BetterAuthOptions, "plugins">) => ReadonlyArray<string> | undefined;
+```
+
 ### `appendAuthAuditEntry` (const)
 
 ```ts
@@ -5856,6 +5862,10 @@ Re-exported from `@lunora/auth` — signature tracked in that section.
 Re-exported from `@lunora/auth` — signature tracked in that section.
 
 ## `@lunora/auth/worker`
+
+### `apiKeyCredentialHeaders` (const)
+
+Re-exported from `@lunora/auth` — signature tracked in that section.
 
 ### `authCanonicalEmailColumn` (const)
 

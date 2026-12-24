@@ -1,15 +1,14 @@
-import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 
-import { transformSync } from "esbuild";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { effectiveCookieCache } from "../../auth/src/cookie-cache";
+import { apiKey } from "../../auth/src/plugins-api-key";
 import { memoizeIdentity } from "../../runtime/src/memoize-identity";
 import { emitApp } from "../src/emit-app";
+import type { Resolver } from "./_helpers/identity-memo";
+import { liftIdentityMemo } from "./_helpers/identity-memo";
 import baseOptions from "./emit-app-options";
 
 /**
@@ -18,8 +17,6 @@ import baseOptions from "./emit-app-options";
  * Lifts the emitted wrap statement out of `app.ts`, compiles it against the real
  * `memoizeIdentity`, and CALLS it, so the assertions cover behaviour and not text.
  */
-
-type Resolver = (request: Request, env?: unknown, context?: unknown) => Promise<unknown>;
 
 const scratch = mkdtempSync(join(tmpdir(), "lunora-emit-app-identity-memo-"));
 
@@ -37,50 +34,25 @@ const prepare = async (
     authDeclaration?: Declaration,
     optionsReady: () => boolean = () => true,
 ): Promise<Built> => {
-    const source = emitApp({ ...baseOptions, hasAuth: true });
-    const match = /(if \(options\.resolveIdentity\) \{\n[\s\S]*?\n {8}\})/u.exec(source);
-
-    if (match?.[1] === undefined) {
-        throw new Error("could not locate the emitted identity memo in app.ts");
-    }
-
-    // codeql[js/bad-code-sanitization] -- test-local literal rendered by codegen and compiled in-process, not user input
-    const program = `export const build = (memoizeIdentity, identityMemos, options, env, getAuthOptions, effectiveCookieCache) => { ${match[1]} return options.resolveIdentity; };`;
-    // codeql[js/bad-code-sanitization] -- test-local literal rendered by codegen and compiled in-process, not user input
-    const compiled = transformSync(program, { loader: "ts" }).code;
-    const file = join(scratch, `memo-${randomUUID()}.mjs`);
-
-    writeFileSync(file, compiled);
-
-    const loaded = (await import(pathToFileURL(file).href)) as {
-        build: (
-            memo: typeof memoizeIdentity,
-            identityMemos: WeakMap<object, unknown>,
-            options: { resolveIdentity: Resolver },
-            env: object,
-            getAuthOptions: () => ReturnType<Declaration["options"]> | null,
-            cookieCacheOf: typeof effectiveCookieCache,
-        ) => Resolver;
-    };
+    const lifted = await liftIdentityMemo(scratch);
     // One store per `assemble()` call; a test passes its own to model a second assembled worker.
     const assembled = new WeakMap<object, unknown>();
 
     return {
         build: (inner, env = defaultEnv, store = assembled) =>
-            loaded.build(
-                memo,
-                store,
-                { resolveIdentity: inner },
+            lifted({
                 env,
-                () => {
+                getAuthOptions: () => {
                     if (!optionsReady()) {
                         return null;
                     }
 
                     return authDeclaration === undefined ? {} : authDeclaration.options(env);
                 },
-                effectiveCookieCache,
-            ),
+                identityMemos: store,
+                memo,
+                resolveIdentity: inner,
+            }),
     };
 };
 
@@ -270,6 +242,106 @@ describe("emitApp — identity memoisation", () => {
         await resolve(withKey("k2"));
 
         expect(calls).toBe(3);
+    });
+
+    describe("api keys on configured headers", () => {
+        const declaring = (...plugins: { id: string }[]): Declaration => {
+            return {
+                options: () => {
+                    return { plugins };
+                },
+            };
+        };
+
+        const counting = async (declaration: Declaration, env: Record<string, unknown> = {}): Promise<{ calls: () => number; resolve: Resolver }> => {
+            let calls = 0;
+            const resolve = await wrap(
+                () => {
+                    calls += 1;
+
+                    return Promise.resolve({ userId: `u${String(calls)}` });
+                },
+                env,
+                memoizeIdentity,
+                declaration,
+            );
+
+            return { calls: () => calls, resolve };
+        };
+
+        const sending = (headers: Record<string, string>): Request => new Request("https://app.example/x", { headers: { cookie: "s=a", ...headers } });
+
+        it("never memoises a request carrying a key on a custom apiKeyHeaders name, but still memoises a cookie session", async () => {
+            expect.assertions(2);
+
+            const { calls, resolve } = await counting(declaring(apiKey({ apiKeyHeaders: "X-Service-Key", enableSessionForAPIKeys: true })));
+
+            await resolve(sending({ "x-service-key": "k1" }));
+            await resolve(sending({ "x-service-key": "k1" }));
+
+            expect(calls()).toBe(2);
+
+            await resolve(withCookie("s=b"));
+            await resolve(withCookie("s=b"));
+
+            expect(calls()).toBe(3);
+        });
+
+        it("never memoises a key on any header of an apiKeyHeaders list, or of a second configuration", async () => {
+            expect.assertions(1);
+
+            const { calls, resolve } = await counting(
+                declaring(
+                    apiKey([
+                        { apiKeyHeaders: ["x-first-key", "x-second-key"], configId: "a", enableSessionForAPIKeys: true },
+                        { apiKeyHeaders: "x-third-key", configId: "b", enableSessionForAPIKeys: true },
+                    ]),
+                ),
+            );
+
+            await Promise.all(
+                ["x-second-key", "x-second-key", "x-third-key", "x-third-key", "x-api-key"].map(async (header) => resolve(sending({ [header]: "k1" }))),
+            );
+
+            expect(calls()).toBe(5);
+        });
+
+        it("memoises per request only when a configuration reads the key with a custom getter, whatever LUNORA_IDENTITY_CACHE_MS says", async () => {
+            expect.assertions(2);
+
+            const getter = declaring(apiKey({ customAPIKeyGetter: () => null, enableSessionForAPIKeys: true }));
+
+            const plain = await counting(getter);
+
+            await plain.resolve(withCookie("s=a"));
+            await plain.resolve(withCookie("s=a"));
+
+            const forced = await counting(getter, { LUNORA_IDENTITY_CACHE_MS: "60000" });
+
+            await forced.resolve(withCookie("s=a"));
+            await forced.resolve(withCookie("s=a"));
+
+            expect(plain.calls()).toBe(2);
+            expect(forced.calls()).toBe(2);
+        });
+
+        it("memoises per request only for an api-key plugin whose key headers are not recorded", async () => {
+            expect.assertions(2);
+
+            const unrecorded = await counting(declaring({ id: "api-key" }), { LUNORA_IDENTITY_CACHE_MS: "60000" });
+
+            await unrecorded.resolve(withCookie("s=a"));
+            await unrecorded.resolve(withCookie("s=a"));
+
+            expect(unrecorded.calls()).toBe(2);
+
+            const recorded = await counting(declaring(apiKey({ enableSessionForAPIKeys: true })), { LUNORA_IDENTITY_CACHE_MS: "60000" });
+
+            await recorded.resolve(withCookie("s=a"));
+            await recorded.resolve(withCookie("s=a"));
+
+            expect(recorded.calls()).toBe(1);
+        });
     });
 
     describe("strict session preset", () => {

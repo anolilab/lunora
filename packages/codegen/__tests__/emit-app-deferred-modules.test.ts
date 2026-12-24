@@ -46,6 +46,7 @@ const STUBS: Record<string, string> = {
         export const createAuthAdmin = () => ({});
         export const createAuthAuditReader = () => ({});
         export const createAuthAuditWriter = () => ({});
+        export const apiKeyCredentialHeaders = () => ["x-api-key"];
         export const effectiveCookieCache = () => ({});
         export const d1Executor = () => ({});
         export const handleAuthDiscoveryRequest = async () => undefined;

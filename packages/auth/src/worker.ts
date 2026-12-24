@@ -4,6 +4,7 @@
 // `import { … } from "@lunora/auth"` elsewhere in the app initialise the whole barrel at startup.
 export { lunoraD1Adapter } from "./adapter";
 export { createAuthAdmin } from "./admin";
+export { apiKeyCredentialHeaders } from "./api-key-config";
 export { createAuthAuditReader, createAuthAuditWriter } from "./audit";
 export { authCanonicalEmailColumn } from "./canonical-email";
 export { effectiveCookieCache } from "./cookie-cache";

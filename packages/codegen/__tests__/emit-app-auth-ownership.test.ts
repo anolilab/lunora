@@ -68,6 +68,7 @@ const FIXED_STUBS: Record<string, string> = {
         export const authTableNames = () => [];
         export const d1Executor = () => ({});
         export const declaredAuthTables = (schema, options) => [options === null ? "every-global-table" : "auth-tables-of-" + options.marker];
+        export const apiKeyCredentialHeaders = () => ["x-api-key"];
         export const effectiveCookieCache = () => ({});
         export const ${HANDLE_DISCOVERY} = async () => undefined;
         export const handleAuthRequest = async () => undefined;

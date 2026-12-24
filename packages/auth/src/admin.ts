@@ -2,7 +2,7 @@ import { LunoraError } from "@lunora/errors";
 import { getAuthTables } from "better-auth/db";
 
 import { SENSITIVE_FIELDS } from "../../../shared/identity-claims";
-import { apiKeyStorage } from "./api-key-storage";
+import { apiKeyConfigs } from "./api-key-config";
 import { CANONICAL_EMAIL_FIELD, canonicalEmail, canonicalHolders } from "./canonical-email";
 import type { LunoraAuth } from "./create-auth";
 import findAll from "./find-all";
@@ -1560,7 +1560,7 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                         "this api key may be held outside the database; revoke it through better-auth's api-key endpoint",
                         "API_KEY_STORAGE_UNSUPPORTED",
                     );
-                const configurations = apiKeyStorage(context_.options.plugins);
+                const configurations = apiKeyConfigs(context_.options.plugins);
 
                 if (configurations === undefined) {
                     throw unsupported();

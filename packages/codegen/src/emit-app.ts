@@ -112,6 +112,7 @@ const emitAuthModule = (hasAuth: boolean, hasGlobal: boolean): string => {
     }
 
     const names = [
+        "apiKeyCredentialHeaders",
         "authCanonicalEmailColumn",
         "authCredentialColumns",
         "authCredentialTableNames",

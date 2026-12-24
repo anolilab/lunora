@@ -24,6 +24,7 @@ export type {
     ListUsersOptions,
 } from "./admin";
 export { createAuthAdmin, LunoraAuthAdminError } from "./admin";
+export { apiKeyCredentialHeaders } from "./api-key-config";
 export type {
     AppendAuthAuditEntry,
     AppendAuthAuditOptions,
