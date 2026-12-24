@@ -19,6 +19,7 @@ import type { BindingManifest, ManifestConfigShape } from "@lunora/config/cloudf
 import { buildBindingManifest, findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 import { dirname, isAbsolute, resolve } from "@visulima/path";
 
+import { displaySafe } from "../../../../shared/display-safe";
 import { resolveRequiredSecretKeys } from "../commands/deploy/secrets";
 import type { Logger } from "./logger";
 
@@ -170,7 +171,7 @@ const writeBindingManifestFile = async (options: {
 
     if (manifest.malformed.length > 0) {
         logger.warn(
-            `wrangler config: ${manifest.malformed.join(", ")} ${manifest.malformed.length === 1 ? "is" : "are"} not the shape wrangler expects, ` +
+            `wrangler config: ${displaySafe(manifest.malformed.join(", "))} ${manifest.malformed.length === 1 ? "is" : "are"} not the shape wrangler expects, ` +
                 `so the binding manifest leaves ${manifest.malformed.length === 1 ? "it" : "them"} out. Wrangler reports the exact error when it loads the config.`,
         );
     }
@@ -186,7 +187,7 @@ const writeBindingManifestFile = async (options: {
     // rather than leaving them to find out at runtime.
     if (manifest.unknown.length > 0) {
         logger.warn(
-            `binding manifest does not model these wrangler sections: ${manifest.unknown.join(", ")}. ` +
+            `binding manifest does not model these wrangler sections: ${displaySafe(manifest.unknown.join(", "))}. ` +
                 `Anything they bind must be provisioned by hand — please report them so the manifest can cover them.`,
         );
     }

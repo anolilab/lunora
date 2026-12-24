@@ -37,6 +37,30 @@ describe(writeBindingManifestFile, () => {
         expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("r2_buckets.binding"));
     });
 
+    // `build --emit-bindings` and `lunora dev` print this warning with their own logger, so the writer cannot rely on its caller to sanitize it.
+    it("strips terminal control characters from the unmodelled-sections warning", async () => {
+        expect.assertions(6);
+
+        const section = "mystery\u001B]0;title\u0007\u001B[2J\u009B\u202E";
+
+        writeFileSync(join(projectRoot, "wrangler.jsonc"), JSON.stringify({ name: "app", [section]: [] }), "utf8");
+
+        const warn = vi.fn<Logger["warn"]>();
+        const logger: Logger = { error: vi.fn<Logger["error"]>(), info: vi.fn<Logger["info"]>(), success: vi.fn<Logger["success"]>(), warn };
+
+        await writeBindingManifestFile({ destination: "manifest.json", logger, projectRoot });
+
+        const output = warn.mock.calls.map(([message]) => message).join("\n");
+
+        expect(output).toContain("does not model these wrangler sections: mystery]0;title[2J");
+
+        for (const char of ["\u001B", "\u0007", "\u009B", "\u202E"]) {
+            expect(output).not.toContain(char);
+        }
+
+        expect((JSON.parse(readFileSync(join(projectRoot, "manifest.json"), "utf8")) as { unknown: string[] }).unknown).toStrictEqual([section]);
+    });
+
     // The secrets a deployer provisions are the ones of the environment it deploys, which the top level's do not cover.
     it("lists the secrets of the environment it is written for, and not the top level's", async () => {
         expect.assertions(2);

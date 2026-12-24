@@ -199,26 +199,7 @@ const collectInfo = (projectRoot: string): InfoSnapshot => {
     };
 };
 
-/**
- * Text-mode lines carry values from `wrangler.jsonc`, `package.json` and
- * `.lunora/project.json` — files a cloned repository ships — so each line is
- * stripped of terminal controls before it is printed. The JSON payload keeps the
- * raw values; `JSON.stringify` escapes them.
- */
-const displayLogger = (logger: Logger): Pick<Logger, "info" | "warn"> => {
-    return {
-        info: (message) => {
-            logger.info(displaySafe(message));
-        },
-        warn: (message) => {
-            logger.warn(displaySafe(message));
-        },
-    };
-};
-
-const renderText = (snapshot: InfoSnapshot, rawLogger: Logger): void => {
-    const logger = displayLogger(rawLogger);
-
+const renderText = (snapshot: InfoSnapshot, logger: Logger): void => {
     logger.info(`project: ${snapshot.projectRoot}`);
 
     logger.info("");
@@ -272,7 +253,7 @@ const renderText = (snapshot: InfoSnapshot, rawLogger: Logger): void => {
     }
 };
 
-const logNames = (logger: Pick<Logger, "info">, noun: string, names: ReadonlyArray<string>): void => {
+const logNames = (logger: Logger, noun: string, names: ReadonlyArray<string>): void => {
     if (names.length > 0) {
         logger.info(`${String(names.length)} ${noun}: ${names.join(", ")}`);
     }
@@ -324,32 +305,30 @@ const renderBindings = async (options: { cwd: string; json: boolean; logger: Log
         return { code: 0, data: manifest };
     }
 
-    const display = displayLogger(logger);
-
     if (manifest.bindings.length === 0) {
-        display.info("No bindings declared.");
+        logger.info("No bindings declared.");
     } else {
         const width = Math.max(...manifest.bindings.map((requirement) => requirement.type.length));
 
-        display.info(`${String(manifest.bindings.length)} binding(s):`);
+        logger.info(`${String(manifest.bindings.length)} binding(s):`);
 
         for (const requirement of manifest.bindings) {
             const detail = [requirement.resource, requirement.className, requirement.resourceId].filter((part) => part !== undefined).join(" ");
 
-            display.info(`  ${requirement.type.padEnd(width)}  ${requirement.binding}${detail === "" ? "" : `  ${detail}`}`);
+            logger.info(`  ${requirement.type.padEnd(width)}  ${requirement.binding}${detail === "" ? "" : `  ${detail}`}`);
         }
     }
 
     if (manifest.crons.length > 0) {
-        display.info(`${String(manifest.crons.length)} cron trigger(s): ${manifest.crons.join(", ")}`);
+        logger.info(`${String(manifest.crons.length)} cron trigger(s): ${manifest.crons.join(", ")}`);
     }
 
     // Names only. The manifest never carries values, which is what lets `lunora dev` write the same document into a working tree unasked.
-    logNames(display, "var(s)", manifest.vars);
-    logNames(display, "secret(s) the deploy requires", manifest.secrets);
+    logNames(logger, "var(s)", manifest.vars);
+    logNames(logger, "secret(s) the deploy requires", manifest.secrets);
 
     if (manifest.unknown.length > 0) {
-        display.warn(`not modelled by the manifest: ${manifest.unknown.join(", ")} — anything they bind must be provisioned by hand.`);
+        logger.warn(`not modelled by the manifest: ${manifest.unknown.join(", ")} — anything they bind must be provisioned by hand.`);
     }
 
     return { code: 0, data: manifest };
@@ -366,12 +345,35 @@ interface InfoCommandResult extends CommandResult<InfoCommandData> {
     snapshot?: InfoSnapshot;
 }
 
+/**
+ * Every line this command prints can carry a value from `wrangler.jsonc`,
+ * `package.json` or `.lunora/project.json` — files a cloned repository ships —
+ * so each one is stripped of terminal controls first. The `--format json`
+ * payload is returned, not logged, and keeps the values as written.
+ */
+const displayLogger = (logger: Logger): Logger => {
+    return {
+        error: (message) => {
+            logger.error(displaySafe(message));
+        },
+        info: (message) => {
+            logger.info(displaySafe(message));
+        },
+        success: (message) => {
+            logger.success(displaySafe(message));
+        },
+        warn: (message) => {
+            logger.warn(displaySafe(message));
+        },
+    };
+};
+
 const runInfoCommand = async (options: InfoCommandOptions): Promise<InfoCommandResult> => {
     const cwd = options.cwd ?? process.cwd();
     const json = options.format === "json";
     // In `--format json` mode the human/progress channel moves to stderr so
     // stdout carries only the JSON document.
-    const { logger } = options;
+    const logger = displayLogger(options.logger);
 
     // `--bindings` narrows this command to the one question a MACHINE asks: what
     // does this Worker need provisioned. Same document `--emit-bindings` writes
