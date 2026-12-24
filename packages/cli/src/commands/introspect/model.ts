@@ -11,6 +11,8 @@
  * `lunora dev` against matters more than being exhaustive on exotic types.
  */
 
+import literal from "../../util/js-literal";
+
 /** The SQL engines introspection can read. Matches `@lunora/sql-store`'s dialect names. */
 type SqlDialect = "mysql" | "postgres";
 
@@ -157,13 +159,16 @@ const MYSQL_TYPES: Record<string, string> = {
  */
 const validatorForColumn = (column: IntrospectedColumn, dialect: SqlDialect): { expression: string; known: boolean } => {
     const table = dialect === "postgres" ? POSTGRES_TYPES : MYSQL_TYPES;
-    const mapped = table[column.dataType];
+    // Own keys only: a user-defined type named `constructor` or `toString` would
+    // otherwise resolve to an `Object.prototype` member and be stringified into
+    // the emitted source instead of falling back to `v.any()`.
+    const mapped = Object.hasOwn(table, column.dataType) ? table[column.dataType] : undefined;
     // An FK is expressed as a branded id so the relationship survives into the
     // generated types; the underlying column stays a string/number in the database.
-    // The target name is a catalog identifier, so it is emitted as a JSON-escaped
-    // literal — a name containing `"` or `\` would otherwise break out of the
-    // string and inject code into the schema the developer later runs.
-    const base = column.references === undefined ? mapped : `v.id(${JSON.stringify(column.references.table)})`;
+    // The target name is a catalog identifier, so it goes through `literal` — a
+    // name containing `"`, `\` or a line terminator would otherwise break out of
+    // the string and inject code into the schema the developer later runs.
+    const base = column.references === undefined ? mapped : `v.id(${literal(column.references.table)})`;
 
     let expression = base ?? "v.any()";
 

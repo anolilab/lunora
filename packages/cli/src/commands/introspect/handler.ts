@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { projectUsesUmbrella, resolveSchemaDirectory } from "@lunora/config";
 import { join } from "@visulima/path";
 
+import { displaySafe } from "../../../../../shared/display-safe";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { EXIT_CODE } from "../../util/exit-code";
@@ -125,8 +126,10 @@ const mergeExistingSchema = async (
     const schemaPath = join(cwd, schemaDirectory, "schema.ts");
     const merged = mergeIntoSchema(readFileSync(schemaPath, "utf8"), database, dialect);
 
+    // Warnings quote catalog names, which may carry a newline or an escape
+    // sequence that would forge or repaint a line of the command's output.
     for (const warning of merged.warnings) {
-        options.logger.warn(warning);
+        options.logger.warn(displaySafe(warning));
     }
 
     if (merged.text === undefined) {
@@ -221,7 +224,7 @@ const runIntrospectCommand = async (options: IntrospectCommandOptions): Promise<
     }
 
     for (const warning of warnings) {
-        options.logger.warn(warning);
+        options.logger.warn(displaySafe(warning));
     }
 
     options.logger.info(`introspected ${String(selected.length)} table(s) from ${dialect}. Review the generated files before running \`lunora dev\`.`);

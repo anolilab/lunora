@@ -65,11 +65,14 @@ const key = (name: string): string => (IDENTIFIER.test(name) ? name : literal(na
 const member = (name: string): string => (IDENTIFIER.test(name) ? `.${name}` : `[${literal(name)}]`);
 
 /**
- * Neutralize a value interpolated into an emitted block comment. A name
- * containing a comment terminator would otherwise close the comment early and let
- * the rest of the name land in code position.
+ * Neutralize a database-supplied name interpolated into an emitted comment, line
+ * or block. A quoted SQL identifier may contain any character: a newline, CR,
+ * U+2028 or U+2029 ends a `//` comment and a comment terminator ends a block one,
+ * either way landing the rest of the name as code in a module the app later runs.
+ * The body of a {@link literal} escapes all of them (`/` included), so it is
+ * inert in both.
  */
-const comment = (text: string): string => text.replaceAll("*/", String.raw`*\/`);
+const comment = (text: string): string => literal(text).slice(1, -1);
 
 /**
  * Fold a table name into a safe single filename segment. A name is free to
@@ -157,9 +160,6 @@ const tableSource = (table: IntrospectedTable, dialect: SqlDialect, present: Rea
 
         if (!known && resolved.references === undefined) {
             warnings.push(`${table.name}.${column.name}: no mapping for SQL type \`${column.dataType}\` — emitted as \`v.any()\`.`);
-            // A line comment, so only a newline could break out — and `dataType`
-            // comes from a single `information_schema` type column, which can't
-            // contain one. Still routed through `comment` for uniformity.
             lines.push(`        // TODO: \`${comment(column.dataType)}\` has no direct validator; narrow this.`);
         }
 

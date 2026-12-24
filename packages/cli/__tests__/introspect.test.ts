@@ -2,11 +2,13 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { DiagnosticCategory, Project } from "ts-morph";
+import { DiagnosticCategory, Project, SyntaxKind } from "ts-morph";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { dialectFromUrl, loadDriver } from "../src/commands/introspect/connect";
 import { emitIntrospection, identifierFor, indexedColumns } from "../src/commands/introspect/emit";
+import { runIntrospectCommand } from "../src/commands/introspect/handler";
+import { planMerge } from "../src/commands/introspect/merge";
 import type { IntrospectedDatabase, IntrospectedTable } from "../src/commands/introspect/model";
 import { validatorForColumn } from "../src/commands/introspect/model";
 import type { SqlExecutor } from "../src/commands/introspect/read-database";
@@ -75,6 +77,24 @@ describe("validatorForColumn", () => {
         expect(result.expression).toBe("v.any()");
         expect(result.known).toBe(false);
     });
+
+    it("escapes a line terminator in a foreign-key target, the one literal built outside the emitter", () => {
+        expect.assertions(2);
+
+        const column = { arrayDepth: 0, dataType: "int4", name: "ref", nullable: false, references: { column: "id", table: "a\u2028b" } };
+
+        expect(validatorForColumn(column, "postgres").expression).toBe(String.raw`v.id("a\u2028b")`);
+        expect(validatorForColumn({ ...column, references: { column: "id", table: "users" } }, "postgres").expression).toBe('v.id("users")');
+    });
+
+    it.each(["constructor", "toString", "__proto__", "hasOwnProperty"])(
+        "maps a type named %s to v.any() rather than an Object.prototype member",
+        (dataType) => {
+            expect.assertions(1);
+
+            expect(validatorForColumn({ arrayDepth: 0, dataType, name: "a", nullable: false }, "postgres")).toEqual({ expression: "v.any()", known: false });
+        },
+    );
 });
 
 describe("emitIntrospection — schema module", () => {
@@ -322,6 +342,178 @@ describe("emitIntrospection — hostile catalog identifiers", () => {
         // `ctx.db."order-items"` would be a syntax error.
         expect(procedures).toContain('ctx.db["order-items"]');
         expect(procedures).not.toContain('ctx.db."order-items"');
+    });
+});
+
+/** One `people.mood` column of a user-defined type, read through the real `readDatabase` the way Postgres reports it. */
+const udtColumnRows =
+    (udtName: string, tableName = "people"): SqlExecutor =>
+    async (sql: string) =>
+        sql.includes("information_schema.columns")
+            ? [{ column_name: "mood", data_type: "USER-DEFINED", is_nullable: "NO", table_name: tableName, udt_name: udtName }]
+            : [];
+
+describe("emitIntrospection — catalog names in comments", () => {
+    const emitSchema = async (udtName: string): Promise<string> => {
+        const introspected = await readDatabase(udtColumnRows(udtName), "postgres", "public");
+
+        return emitIntrospection(introspected, { procedures: false, serverImport: "@lunora/server" }).files[0]?.contents ?? "";
+    };
+
+    /**
+     * Parse instead of splitting on `\n`: TypeScript also ends a line at `\r`,
+     * U+2028 and U+2029, which a string split cannot see. Returns the syntax
+     * errors and the property names of every `defineTable({...})` object.
+     */
+    const parseSchemaModule = (contents: string): { errors: number; properties: string[] } => {
+        const source = new Project({ useInMemoryFileSystem: true }).createSourceFile("schema.ts", contents);
+        const errors = source.getPreEmitDiagnostics().filter((d) => d.getCategory() === DiagnosticCategory.Error && d.getCode() >= 1000 && d.getCode() < 2000);
+        const properties = source
+            .getDescendantsOfKind(SyntaxKind.CallExpression)
+            .filter((call) => call.getExpression().getText() === "defineTable")
+            .flatMap((call) => call.getArguments()[0]?.asKindOrThrow(SyntaxKind.ObjectLiteralExpression).getProperties() ?? [])
+            .map((property) => property.asKindOrThrow(SyntaxKind.PropertyAssignment).getName());
+
+        return { errors: errors.length, properties };
+    };
+
+    // `CREATE TYPE "x<terminator>a:hit(),//"` fits Postgres' 63-byte name limit,
+    // survives `resolveType`'s lower-casing, and is valid code after the break.
+    const PAYLOAD = "a:hit(),//";
+
+    it("keeps an ordinary unmapped type name on its TODO line", async () => {
+        expect.assertions(3);
+
+        const schema = await emitSchema("mood_enum");
+
+        expect(schema).toContain("// TODO: `mood_enum` has no direct validator; narrow this.");
+        expect(parseSchemaModule(schema)).toEqual({ errors: 0, properties: ["mood"] });
+        expect(schema).not.toContain("hit(");
+    });
+
+    it.each([
+        ["LF", "\n"],
+        ["CR", "\r"],
+        ["CRLF", "\r\n"],
+        ["U+2028", "\u2028"],
+        ["U+2029", "\u2029"],
+    ])("keeps a type name containing %s inside its TODO comment", async (_label, terminator) => {
+        expect.assertions(2);
+
+        const schema = await emitSchema(`x${terminator}${PAYLOAD}`);
+
+        // A broken-out payload would add a second `a` property beside `mood`.
+        expect(parseSchemaModule(schema)).toEqual({ errors: 0, properties: ["mood"] });
+        expect(schema.split(/\r\n|[\n\r\u2028\u2029]/u).filter((line) => line.includes("hit("))).toEqual([expect.stringMatching(/^ {8}\/\/ TODO: `x\\[nru]/u)]);
+    });
+
+    it("escapes a BIDI override in a TODO comment, where it would reorder the line a reviewer reads", async () => {
+        expect.assertions(2);
+
+        const schema = await emitSchema("x\u202Ey");
+
+        expect(schema).not.toContain("\u202E");
+        expect(schema).toMatch(/\/\/ TODO: `x\\u202ey`/u);
+    });
+
+    it("renders a table name on its procedure doc comment's one line, terminator escaped", () => {
+        expect.assertions(2);
+
+        // A block comment survives a raw newline, so the break-out here is the
+        // terminator; the name is still rendered on the comment's one line.
+        const name = "x*/hit();/*\nhit();";
+        const procedures = emitIntrospection(
+            {
+                dialect: "postgres",
+                tables: [{ columns: [{ arrayDepth: 0, dataType: "text", name: "a", nullable: false }], indexes: [], name, primaryKey: [] }],
+            },
+            emitOptions,
+        ).files.find((file) => file.path !== "schema.ts");
+        const source = new Project({ useInMemoryFileSystem: true }).createSourceFile("module.ts", procedures?.contents ?? "");
+
+        expect(source.getDescendantsOfKind(SyntaxKind.CallExpression).filter((call) => call.getExpression().getText() === "hit")).toEqual([]);
+        expect(procedures?.contents.split("\n")[1]).toContain(String.raw`x*\u002Fhit();\u002F*\nhit();`);
+    });
+
+    it("quotes a column name with a trailing newline instead of emitting it bare", () => {
+        expect.assertions(1);
+
+        // Control: `IDENTIFIER` anchors on end of input, not end of line.
+        const schema =
+            emitIntrospection(
+                {
+                    dialect: "postgres",
+                    tables: [{ columns: [{ arrayDepth: 0, dataType: "text", name: "id\n", nullable: false }], indexes: [], name: "t", primaryKey: [] }],
+                },
+                emitOptions,
+            ).files[0]?.contents ?? "";
+
+        expect(schema).toContain(String.raw`"id\n": v.string(),`);
+    });
+
+    it("leaves a merge with the same hostile type name to the schema editor's allow-list", () => {
+        expect.assertions(1);
+
+        // Control: `--merge` writes no comment, and the validator text it hands the
+        // editor for an unmapped type is the fixed `v.any()`.
+        const plan = planMerge(
+            {
+                dialect: "postgres",
+                tables: [
+                    { columns: [{ arrayDepth: 0, dataType: `x\n${PAYLOAD}`, name: "mood", nullable: true }], indexes: [], name: "people", primaryKey: [] },
+                ],
+            },
+            [],
+            "postgres",
+        );
+
+        expect(plan.edits).toEqual([
+            { global: { backend: "hyperdrive" }, kind: "addTable", table: "people" },
+            { column: "mood", kind: "addOptionalColumn", table: "people", validator: "v.any()" },
+        ]);
+    });
+});
+
+describe("runIntrospectCommand — warnings", () => {
+    let cwd: string | undefined;
+
+    afterEach(() => {
+        if (cwd !== undefined) {
+            rmSync(cwd, { force: true, recursive: true });
+            cwd = undefined;
+        }
+    });
+
+    const run = async (tableName: string): Promise<string[]> => {
+        cwd = mkdtempSync(join(tmpdir(), "lunora-introspect-"));
+
+        const warnings: string[] = [];
+        const ignore = (): void => {};
+
+        await runIntrospectCommand({
+            connection: { close: async () => {}, execute: udtColumnRows("mood_enum", tableName), schema: "public" },
+            cwd,
+            dialect: "postgres",
+            dryRun: true,
+            logger: { error: ignore, info: ignore, success: ignore, warn: (message) => warnings.push(message) },
+            procedures: false,
+        });
+
+        return warnings;
+    };
+
+    it("prints a warning about an ordinary table as is", async () => {
+        expect.assertions(1);
+
+        await expect(run("people")).resolves.toEqual(["people.mood: no mapping for SQL type `mood_enum` — emitted as `v.any()`."]);
+    });
+
+    it("strips the newline and escape sequences a table name could use to forge or repaint a line", async () => {
+        expect.assertions(1);
+
+        await expect(run("people\n\u001B[32m✔ wrote lunora/ok.ts")).resolves.toEqual([
+            "people[32m✔ wrote lunora/ok.ts.mood: no mapping for SQL type `mood_enum` — emitted as `v.any()`.",
+        ]);
     });
 });
 
