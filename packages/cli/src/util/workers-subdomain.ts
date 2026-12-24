@@ -7,6 +7,7 @@
  */
 import type { CloudflareRestOutcome } from "../../../../shared/cloudflare-rest";
 import { cloudflareRestRequest } from "../../../../shared/cloudflare-rest";
+import { displaySafe } from "../../../../shared/display-safe";
 import type { CloudflareEnvironment } from "./cloudflare-credentials";
 import { nonEmpty, resolveCloudflareCredentials } from "./cloudflare-credentials";
 
@@ -112,7 +113,7 @@ const checkWorkersSubdomain = async (options: WorkersSubdomainOptions = {}): Pro
     const subdomain = typeof result === "object" && result !== null && "subdomain" in result ? result.subdomain : undefined;
 
     return typeof subdomain === "string" && subdomain !== ""
-        ? { message: `the Cloudflare account has a workers.dev subdomain (${subdomain}).`, verdict: "ok" }
+        ? { message: `the Cloudflare account has a workers.dev subdomain (${displaySafe(subdomain)}).`, verdict: "ok" }
         : unchecked("the Cloudflare API's answer carried none");
 };
 

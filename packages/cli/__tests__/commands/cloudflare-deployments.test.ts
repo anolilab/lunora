@@ -9,6 +9,7 @@ import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
 import type { Spawner } from "../../src/util/spawn";
 import { createRecordingSpawner } from "../../src/util/spawn";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const silentLogger = (): { errors: string[]; logger: Logger } => {
     const errors: string[] = [];
@@ -216,6 +217,31 @@ describe("lunora cloudflare deployments", () => {
         expect(result.code).not.toBe(0);
         expect(errors.join("\n")).toContain(expected);
         expect(calls.some((call) => call.descriptor.args.includes("deploy"))).toBe(false);
+    });
+
+    it.each([
+        ["a plain live version id", "live1", "live1"],
+        ["a live version id carrying terminal controls", HOSTILE_BODY, HOSTILE_BODY_INERT],
+    ])("promote --from lists %s in the refusal", async (_label, versionId, printed) => {
+        expect.assertions(2);
+
+        const { spawner } = statusSpawner({ code: 0, stdout: JSON.stringify({ versions: [{ percentage: 100, version_id: versionId }] }) });
+        const { errors, logger } = silentLogger();
+
+        await runDeploymentsCommand({
+            confirmSharedState: true,
+            cwd: "/tmp",
+            from: "stale9",
+            logger,
+            percent: 10,
+            spawner,
+            subcommand: "promote",
+            versionId: "v9",
+            yes: true,
+        });
+
+        expect(errors.join(" ")).not.toMatch(TERMINAL_CONTROL);
+        expect(errors.join("\n")).toContain(`(live: ${printed})`);
     });
 
     it("promote --percent 100 keeps the single-version argv and needs no --from", async () => {

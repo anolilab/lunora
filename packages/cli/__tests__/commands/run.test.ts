@@ -4,6 +4,7 @@ import type { FetchLike } from "../../src/commands/run/handler";
 import { runRpcCommand } from "../../src/commands/run/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { JSON_RAW_CONTROL } from "../helpers/terminal-control";
 
 const silentLogger = (): Logger => {
     return {
@@ -165,6 +166,44 @@ describe("lunora run", () => {
         expect(result.code).toBe(EXIT_CODE.UNAVAILABLE);
         expect(bodyRead).toBe(true);
         expect(result.body).toBe("<html><body>502 Bad Gateway</body></html>");
+    });
+
+    it("prints the response body as indented JSON, unchanged when it holds nothing a terminal acts on", async () => {
+        expect.assertions(1);
+
+        const infos: string[] = [];
+        const body = { error: { code: "NOPE", message: "plain\ttext" } };
+
+        await runRpcCommand({
+            fetchImpl: async () => {
+                return { json: async () => body, ok: false, status: 500, text: async () => JSON.stringify(body) };
+            },
+            functionPath: "x:y",
+            logger: { ...silentLogger(), info: (message) => infos.push(message) },
+        });
+
+        expect(infos).toContain(JSON.stringify(body, undefined, 2));
+    });
+
+    it("escapes the C1 and BIDI controls JSON leaves raw in a printed response body, so it parses back unchanged", async () => {
+        expect.assertions(3);
+
+        const infos: string[] = [];
+        const body = { error: { message: "a\u009B2Jb\u202Ec\u007F" } };
+
+        await runRpcCommand({
+            fetchImpl: async () => {
+                return { json: async () => body, ok: false, status: 500, text: async () => JSON.stringify(body) };
+            },
+            functionPath: "x:y",
+            logger: { ...silentLogger(), info: (message) => infos.push(message) },
+        });
+
+        const printed = infos.find((line) => line.includes('"message"'));
+
+        expect(printed).toContain(String.raw`a\u009b2Jb\u202ec\u007f`);
+        expect(printed).not.toMatch(JSON_RAW_CONTROL);
+        expect(JSON.parse(printed ?? "")).toStrictEqual(body);
     });
 
     it("returns non-zero when --args is invalid JSON", async () => {

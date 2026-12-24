@@ -18,6 +18,8 @@ import type { BindingRequirement } from "@lunora/config/cloudflare";
 import { matcher } from "@visulima/fs";
 import { dirname, join, resolve } from "@visulima/path";
 
+import { displaySafe } from "../../../../shared/display-safe";
+
 type DeployEvent = Record<string, unknown>;
 
 // The next three mirror `apps/cloud/src/provision-contract.ts` — the CLI cannot
@@ -134,10 +136,27 @@ const rollbackDeployment = async (options: RollbackOptions): Promise<{ scriptNam
     if (!response.ok) {
         const detail = await response.text().catch(() => "");
 
-        throw new Error(`rollback failed (${String(response.status)})${detail ? `: ${detail}` : ""}`);
+        throw new Error(`rollback failed (${String(response.status)})${detail ? `: ${displaySafe(detail)}` : ""}`);
     }
 
-    return (await response.json()) as { scriptName: string; version?: number };
+    // Checked rather than cast: the CLI prints both fields, and a parse error would quote the raw body. A 2xx
+    // means traffic already moved, so these errors say so rather than calling the rollback failed.
+    const text = await response.text();
+    let answer: { scriptName?: unknown; version?: unknown } | null;
+
+    try {
+        answer = JSON.parse(text) as typeof answer;
+    } catch {
+        throw new Error("rollback accepted, but the control plane's answer is not JSON — check what is serving now");
+    }
+
+    const { scriptName, version } = answer ?? {};
+
+    if (typeof scriptName !== "string") {
+        throw new TypeError("rollback accepted, but the control plane's answer names no script — is it older than this CLI?");
+    }
+
+    return typeof version === "number" ? { scriptName, version } : { scriptName };
 };
 
 interface EjectOptions {
@@ -185,7 +204,7 @@ const fetchEjectPackage = async (options: EjectOptions): Promise<EjectPackage> =
     if (!response.ok) {
         const detail = await response.text().catch(() => "");
 
-        throw new Error(`eject failed (${String(response.status)})${detail ? `: ${detail}` : ""}`);
+        throw new Error(`eject failed (${String(response.status)})${detail ? `: ${displaySafe(detail)}` : ""}`);
     }
 
     const projectSlug = response.headers.get(EJECT_HEADERS.projectSlug);
@@ -233,7 +252,7 @@ const deployToCloud = async (options: DeployToCloudOptions, onEvent: (event: Dep
     if (!response.ok || !response.body) {
         const detail = await response.text().catch(() => "");
 
-        throw new Error(`deploy request failed (${String(response.status)})${detail ? `: ${detail}` : ""}`);
+        throw new Error(`deploy request failed (${String(response.status)})${detail ? `: ${displaySafe(detail)}` : ""}`);
     }
 
     const reader = (response.body as ReadableStream<Uint8Array>).getReader();
@@ -254,7 +273,7 @@ const deployToCloud = async (options: DeployToCloudOptions, onEvent: (event: Dep
             event = JSON.parse(trimmed) as DeployEvent;
         } catch {
             // A non-JSON line (an HTML error page, a truncated frame) names no event; say so, with a bounded excerpt.
-            throw new Error(`deploy stream sent a line that is not JSON: ${trimmed.slice(0, 200)}`);
+            throw new Error(`deploy stream sent a line that is not JSON: ${displaySafe(trimmed.slice(0, 200))}`);
         }
 
         onEvent(event);

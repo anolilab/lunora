@@ -6,7 +6,9 @@ import { LunoraError } from "@lunora/errors";
 import { STORAGE_UPLOAD_MAX_BODY_BYTES } from "@lunora/runtime";
 
 import { collectPages } from "../../../../../shared/collect-pages";
+import { displaySafe } from "../../../../../shared/display-safe";
 import type { Logger } from "../../util/logger";
+import readJson from "../../util/read-json";
 import type { ConvexSnapshot, ConvexSnapshotTable } from "../convex-snapshot";
 import { readSnapshotLines, readSnapshotStorageBlob } from "../convex-snapshot";
 import type { StreamingFetchLike } from "./shared";
@@ -192,10 +194,10 @@ const listStorageObjects = async (context: BlobUploadContext, prefix: string): P
         if (!response.ok) {
             const text = await response.text().catch(() => "<no body>");
 
-            throw new LunoraError("INTERNAL", `storage list failed (HTTP ${String(response.status)}): ${text}`);
+            throw new LunoraError("INTERNAL", `storage list failed (HTTP ${String(response.status)}): ${displaySafe(text)}`);
         }
 
-        const json = (await response.json()) as { cursor?: string; objects?: StorageListObject[]; truncated?: boolean };
+        const json = await readJson<{ cursor?: string; objects?: StorageListObject[]; truncated?: boolean }>(response, "storage list");
 
         // `collectPages` names the row array `records`; the storage route names
         // it `objects`. Same page shape otherwise, including the non-advancing
@@ -220,13 +222,13 @@ const uploadSmallBlob = async (context: BlobUploadContext, key: string, blobByte
     if (!response.ok) {
         const text = await response.text().catch(() => "<no body>");
 
-        throw new LunoraError("INTERNAL", `blob upload failed (HTTP ${String(response.status)}): ${text}`);
+        throw new LunoraError("INTERNAL", `blob upload failed (HTTP ${String(response.status)}): ${displaySafe(text)}`);
     }
 
-    const json = (await response.json()) as { sha256?: string };
+    const json = await readJson<{ sha256?: string }>(response, "blob upload answer");
 
     if (json.sha256 !== metadata.sha256) {
-        throw new LunoraError("INTERNAL", `blob upload verification failed: expected ${metadata.sha256}, got ${json.sha256 ?? "none"}`);
+        throw new LunoraError("INTERNAL", `blob upload verification failed: expected ${metadata.sha256}, got ${displaySafe(json.sha256 ?? "none")}`);
     }
 
     return key;
@@ -274,11 +276,11 @@ const uploadLargeBlob = async (context: BlobUploadContext, key: string, blobByte
 
         throw new LunoraError(
             "INTERNAL",
-            `blob ${key} is ${String(metadata.size)} bytes, above the ${String(MAX_VERIFIED_UPLOAD_BYTES)}-byte verified-upload cap, and no signed PUT URL could be minted (HTTP ${String(urlResponse.status)}): ${text}`,
+            `blob ${key} is ${String(metadata.size)} bytes, above the ${String(MAX_VERIFIED_UPLOAD_BYTES)}-byte verified-upload cap, and no signed PUT URL could be minted (HTTP ${String(urlResponse.status)}): ${displaySafe(text)}`,
         );
     }
 
-    const { url: signedUrl } = (await urlResponse.json()) as { key: string; url: string };
+    const { url: signedUrl } = await readJson<{ key: string; url: string }>(urlResponse, "signed PUT URL answer");
 
     const putResponse = await context.fetchImpl(signedUrl, {
         body: new Uint8Array(blobBytes),
@@ -289,7 +291,7 @@ const uploadLargeBlob = async (context: BlobUploadContext, key: string, blobByte
     if (!putResponse.ok) {
         const text = await putResponse.text().catch(() => "<no body>");
 
-        throw new LunoraError("INTERNAL", `signed PUT failed (HTTP ${String(putResponse.status)}): ${text}`);
+        throw new LunoraError("INTERNAL", `signed PUT failed (HTTP ${String(putResponse.status)}): ${displaySafe(text)}`);
     }
 
     const listed = await listStorageObjects(context, key);
@@ -310,7 +312,7 @@ const uploadLargeBlob = async (context: BlobUploadContext, key: string, blobByte
 
         throw new LunoraError(
             "INTERNAL",
-            `post-upload verification failed: expected sha256=${metadata.sha256} size=${String(metadata.size)}, got sha256=${stored.sha256 ?? "none"} size=${String(stored.size ?? "none")}${removed ? " (the object was removed)" : ` — AND the object could not be removed: delete ${key} by hand before re-running, or the next run will treat it as already migrated`}`,
+            `post-upload verification failed: expected sha256=${metadata.sha256} size=${String(metadata.size)}, got sha256=${displaySafe(stored.sha256 ?? "none")} size=${displaySafe(stored.size ?? "none")}${removed ? " (the object was removed)" : ` — AND the object could not be removed: delete ${key} by hand before re-running, or the next run will treat it as already migrated`}`,
         );
     }
 

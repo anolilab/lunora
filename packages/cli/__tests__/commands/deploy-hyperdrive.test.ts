@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { connectionStringVariable, provisionDeployHyperdrive, provisionHyperdrive } from "../../src/commands/deploy/hyperdrive";
 import type { Logger } from "../../src/util/logger";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT } from "../helpers/terminal-control";
 
 const CREDENTIALS = { CLOUDFLARE_ACCOUNT_ID: "acc", CLOUDFLARE_API_TOKEN: "token" };
 const URL_VARIABLE = connectionStringVariable("HYPERDRIVE");
@@ -447,6 +448,24 @@ describe("hyperdrive on deploy", () => {
 
             expect(result).toContain("HTTP 403");
             expect(readWrangler().hyperdrive[0]?.id).toBe(HYPERDRIVE_PLACEHOLDER_ID);
+        });
+
+        it("strips terminal control sequences from Cloudflare's reason for refusing", async () => {
+            expect.assertions(1);
+
+            writeWrangler({ hyperdrive: [{ binding: "HYPERDRIVE", id: HYPERDRIVE_PLACEHOLDER_ID }] });
+
+            const refusing = vi.fn<typeof globalThis.fetch>(async () =>
+                Response.json({ errors: [{ message: HOSTILE_BODY }], success: false }, { status: 403 }),
+            );
+            const result = await provisionHyperdrive({
+                cwd: root,
+                environment: { ...CREDENTIALS, [URL_VARIABLE]: "postgres://u:p@h/db" },
+                fetch: refusing,
+                logger: recordingLogger().logger,
+            });
+
+            expect(result).toContain(`HTTP 403: ${HOSTILE_BODY_INERT}`);
         });
 
         it("takes the account from the --env block when it sets one", async () => {

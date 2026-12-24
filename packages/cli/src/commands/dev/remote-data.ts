@@ -18,6 +18,7 @@ import { createServer } from "node:http";
 import { isProcessAlive } from "@lunora/config";
 import { join } from "@visulima/path";
 
+import { displaySafe } from "../../../../../shared/display-safe";
 import {
     REMOTE_DATA_ENVIRONMENT_VAR,
     REMOTE_DATA_KEY_VAR,
@@ -207,10 +208,10 @@ const describeAnswer = (frame: ProxyFrame, result: unknown): string | undefined 
 
         // A retry of a committed mutation is answered from that commit; an empty set that found none (a probe) is silent.
         if (body?.replayed === true) {
-            return `answered a retried mutation from its earlier commit (changelog seq ${String(body.cursor)})`;
+            return `answered a retried mutation from its earlier commit (changelog seq ${displaySafe(body.cursor)})`;
         }
 
-        return writes === 0 ? undefined : `committed ${String(writes)} write(s) (changelog seq ${String(body?.cursor)})`;
+        return writes === 0 ? undefined : `committed ${String(writes)} write(s) (changelog seq ${displaySafe(body?.cursor)})`;
     }
 
     if (frame.type === "replica_bootstrap") {
@@ -355,7 +356,7 @@ const createProxyHandler =
         const upstream = await forwardFrame(fetchImpl, source, frame, shardKey);
 
         if ("failed" in upstream) {
-            logger.warn(`remote-data[${environment}] shard ${shardKey}: ${upstream.failed.message}`);
+            logger.warn(`remote-data[${environment}] shard ${displaySafe(shardKey)}: ${displaySafe(upstream.failed.message)}`);
             sendJson(response, upstream.failed.status, { error: { code: "REMOTE_DATA_UNAVAILABLE", message: upstream.failed.message } });
 
             return;
@@ -367,7 +368,7 @@ const createProxyHandler =
             const code = typeof body?.error?.code === "string" ? body.error.code : "REMOTE_DATA_UNAVAILABLE";
             const message = typeof body?.error?.message === "string" ? body.error.message : `HTTP ${String(upstream.status)}`;
 
-            logger.warn(`remote-data[${environment}] shard ${shardKey}: ${code}: ${message}`);
+            logger.warn(`remote-data[${environment}] shard ${displaySafe(shardKey)}: ${displaySafe(code)}: ${displaySafe(message)}`);
             // `data` carries a write conflict's deployed cursor, which the shard pulls to before it retries.
             sendJson(response, upstream.ok ? 502 : upstream.status, {
                 error: { code, message, ...(body?.error?.data === undefined ? {} : { data: body.error.data }) },
@@ -379,7 +380,7 @@ const createProxyHandler =
         const described = describeAnswer(frame, body.result);
 
         if (described !== undefined) {
-            logger.info(`remote-data[${environment}] shard ${shardKey}: ${described}`);
+            logger.info(`remote-data[${environment}] shard ${displaySafe(shardKey)}: ${described}`);
         }
 
         sendJson(response, 200, body.result);

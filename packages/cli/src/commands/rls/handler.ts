@@ -1,5 +1,6 @@
 import { decodeWire, encodeWire, isPlainObject } from "@lunora/wire";
 
+import { displaySafe, displaySafeJson } from "../../../../../shared/display-safe";
 import { resolveAdminBearer } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
@@ -124,10 +125,10 @@ const missingRowError = (operation: string | undefined, row: object | undefined,
 
 /** The explanation as text: the verdict, its reason, and each step's policies by position. */
 const formatExplanation = (explanation: AccessExplanation): string => {
-    const lines = [`${explanation.decision.toUpperCase()}: ${explanation.reason}`];
+    const lines = [`${displaySafe(explanation.decision.toUpperCase())}: ${displaySafe(explanation.reason)}`];
 
     if (explanation.decision === "filter") {
-        lines.push(`  reads are narrowed to: ${JSON.stringify(explanation.filter)}`);
+        lines.push(`  reads are narrowed to: ${displaySafeJson(explanation.filter)}`);
     }
 
     explanation.steps.forEach((step) => {
@@ -140,7 +141,7 @@ const formatExplanation = (explanation: AccessExplanation): string => {
         }
 
         for (const evaluation of step.evaluated) {
-            lines.push(`    policy #${String(evaluation.index)}  ${evaluation.verdict}  ${evaluation.reason}`);
+            lines.push(`    policy #${displaySafe(evaluation.index)}  ${displaySafe(evaluation.verdict)}  ${displaySafe(evaluation.reason)}`);
         }
     });
 
@@ -219,7 +220,7 @@ const runRlsCommand = async (options: RlsCommandOptions): Promise<RlsCommandResu
     const text = await response.text();
 
     if (!response.ok) {
-        return rlsFailure(logger, `rls explain failed: HTTP ${String(response.status)}: ${errorText(text)}`, exitCodeForStatus(response.status));
+        return rlsFailure(logger, `rls explain failed: HTTP ${String(response.status)}: ${displaySafe(errorText(text))}`, exitCodeForStatus(response.status));
     }
 
     let explanation: AccessExplanation | undefined;
@@ -228,7 +229,7 @@ const runRlsCommand = async (options: RlsCommandOptions): Promise<RlsCommandResu
         // Left wire-encoded: both outputs are JSON, where a decoded bigint throws and bytes lose their type.
         explanation = (JSON.parse(text) as { result?: unknown }).result as AccessExplanation | undefined;
     } catch {
-        return rlsFailure(logger, `rls explain failed: worker returned non-JSON: ${text}`, 1);
+        return rlsFailure(logger, `rls explain failed: worker returned non-JSON: ${displaySafe(text)}`, 1);
     }
 
     if (typeof explanation?.decision !== "string" || !Array.isArray(explanation.steps)) {

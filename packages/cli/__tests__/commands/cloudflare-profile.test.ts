@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runProfileCommand } from "../../src/commands/cloudflare/profile/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const recordingLogger = (): { lines: string[]; logger: Logger } => {
     const lines: string[] = [];
@@ -169,6 +170,21 @@ describe("lunora cloudflare profile", () => {
         expect(result.code).toBe(EXIT_CODE.FAILURE);
         expect(result.error).toContain("unavailable in this environment");
         expect(existsSync(join(cwd, "j.gz"))).toBe(false);
+    });
+
+    it.each([
+        ["an errors[].message", () => Response.json({ errors: [{ message: HOSTILE_BODY }], success: false }, { status: 500 })],
+        ["a non-JSON body", () => new Response(HOSTILE_BODY, { status: 500 })],
+    ])("strips terminal control sequences from %s", async (_label, respond) => {
+        expect.assertions(3);
+
+        const { fetch } = fakeFetch(respond);
+        const result = await runProfileCommand({ cwd, environment: ENVIRONMENT, fetch, logger: recordingLogger().logger, out: "h.gz" });
+        const message = result.error ?? "";
+
+        expect(result.code).not.toBe(EXIT_CODE.SUCCESS);
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toContain(HOSTILE_BODY_INERT);
     });
 
     it("keeps an existing capture and leaves no temp file when the write fails", async () => {

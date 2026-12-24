@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { checkArtifactsJurisdiction } from "../../src/util/artifacts-jurisdiction";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const credentials = { CLOUDFLARE_ACCOUNT_ID: "acc", CLOUDFLARE_API_TOKEN: "token" };
 
@@ -59,6 +60,18 @@ describe(checkArtifactsJurisdiction, () => {
         expect(result.message).toBe('Artifacts namespace "repos" (binding ARTIFACTS) is in the "unrestricted" jurisdiction, but the schema pins data to "eu".');
         expect(result.fix).toContain(
             'cannot change: create one with POST https://api.cloudflare.com/client/v4/accounts/acc/artifacts/namespaces with body { "namespace": "<name>", "jurisdiction": "eu" }',
+        );
+    });
+
+    it("strips terminal controls from the jurisdiction the namespace reports", async () => {
+        expect.assertions(2);
+
+        const result = await check(namespaceApi(HOSTILE_BODY));
+
+        expect(result.message).not.toMatch(TERMINAL_CONTROL);
+        // The plain-value control is "names both jurisdictions on a mismatch and says the namespace has to be recreated".
+        expect(result.message).toBe(
+            `Artifacts namespace "repos" (binding ARTIFACTS) is in the "${HOSTILE_BODY_INERT}" jurisdiction, but the schema pins data to "eu".`,
         );
     });
 
@@ -128,6 +141,19 @@ describe(checkArtifactsJurisdiction, () => {
 
         expect(result.verdict).toBe("missing");
         expect(result.message).toContain("could not be created (HTTP 403: token lacks Artifacts: Edit)");
+    });
+
+    it("strips terminal control sequences from Cloudflare's reason for refusing the creation", async () => {
+        expect.assertions(1);
+
+        const api = vi.fn<typeof globalThis.fetch>(async (_url, init) =>
+            init?.method === "POST"
+                ? Response.json({ errors: [{ code: 10_000, message: HOSTILE_BODY }], success: false }, { status: 403 })
+                : Response.json({ errors: [{ code: 404, message: "not found" }], success: false }, { status: 404 }),
+        );
+        const result = await check(api, "eu", credentials, true);
+
+        expect(result.message).toContain(`could not be created (HTTP 403: ${HOSTILE_BODY_INERT})`);
     });
 
     it("still reports a missing namespace when the second look cannot find it either", async () => {

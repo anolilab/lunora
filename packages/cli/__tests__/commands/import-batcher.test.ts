@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { StreamingFetchLike } from "../../src/commands/data-transfer";
 import { runImportCommand } from "../../src/commands/data-transfer";
 import type { Logger } from "../../src/util/logger";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const capturingLogger = (): { logger: Logger; logs: { error: string[]; warn: string[] } } => {
     const logs = { error: [] as string[], warn: [] as string[] };
@@ -285,6 +286,84 @@ describe("the import batcher", () => {
         expect(logs.error.join("\n")).toContain("import failed part-way through");
     });
 
+    it("strips terminal control sequences from the worker's error body in the failure line", async () => {
+        expect.assertions(3);
+
+        const root = writeConvexExport({}, { users: [{ _id: "u0" }] });
+        const worker = fakeWorker();
+        const hostileFetch: StreamingFetchLike = async (input, init) => {
+            if (new URL(input).pathname === "/_lunora/admin/import" && new URL(input).searchParams.get("dryRun") !== "true") {
+                return {
+                    body: null,
+                    json: async () => {
+                        return {};
+                    },
+                    ok: false,
+                    status: 500,
+                    text: async () => HOSTILE_BODY,
+                };
+            }
+
+            return worker.fetchImpl(input, init);
+        };
+        const { logger, logs } = capturingLogger();
+        const result = await runImportCommand({
+            batchSize: 2,
+            cwd: workDir,
+            fetchImpl: hostileFetch,
+            file: root,
+            logger,
+            token: "t",
+            url: "http://localhost:8787",
+        });
+        const message = logs.error.join(" ");
+
+        expect(result.code).toBe(1);
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toContain(HOSTILE_BODY_INERT);
+    });
+
+    it.each([
+        ["write pass", false],
+        ["check pass", true],
+    ])("fails a %s whose success answer is not JSON without quoting the body", async (_pass, dryRun) => {
+        expect.assertions(3);
+
+        const root = writeConvexExport({}, { users: [{ _id: "u0" }] });
+        const worker = fakeWorker();
+        const hostileFetch: StreamingFetchLike = async (input, init) => {
+            if (new URL(input).pathname === "/_lunora/admin/import" && (new URL(input).searchParams.get("dryRun") === "true") === dryRun) {
+                const answer = new Response(HOSTILE_BODY);
+
+                return { body: null, json: async () => answer.json(), ok: true, status: 200, text: async () => HOSTILE_BODY };
+            }
+
+            return worker.fetchImpl(input, init);
+        };
+        const { logger, logs } = capturingLogger();
+        const outcome = await runImportCommand({
+            batchSize: 2,
+            cwd: workDir,
+            fetchImpl: hostileFetch,
+            file: root,
+            logger,
+            token: "t",
+            url: "http://localhost:8787",
+        }).then(
+            (result) => {
+                return { code: result.code, message: result.error ?? "" };
+            },
+            (error_: unknown) => {
+                return { code: 1, message: (error_ as Error).message };
+            },
+        );
+        const output = `${outcome.message} ${Object.values(logs).flat().join(" ")}`;
+
+        expect(outcome.code).toBe(1);
+        expect(output).not.toMatch(TERMINAL_CONTROL);
+        expect(output).toContain("is not JSON");
+    });
+
     it("fails the run on a 207 partial import instead of reporting success", async () => {
         expect.assertions(4);
 
@@ -349,6 +428,128 @@ describe("the import batcher", () => {
         expect(logs.error.join("\n")).toContain("tenant-7");
         expect(logs.error.join("\n")).toContain("timed out");
         expect(result.body?.failed).toStrictEqual([{ message: "shard did not respond", shardKey: "tenant-7", timedOut: true }]);
+    });
+
+    it("strips terminal control sequences from a shard failure the worker reports, in the log line and the printed summary", async () => {
+        expect.assertions(3);
+
+        const root = writeConvexExport({}, { users: [{ _id: "u0" }] });
+        const worker = fakeWorker();
+        const partialFetch: StreamingFetchLike = async (input, init) => {
+            if (new URL(input).pathname !== "/_lunora/admin/import" || new URL(input).searchParams.get("dryRun") === "true") {
+                return worker.fetchImpl(input, init);
+            }
+
+            return {
+                body: null,
+                json: async () => {
+                    return {
+                        conflicts: 0,
+                        errors: [],
+                        failed: [{ message: `${HOSTILE_BODY}\u009B8m`, shardKey: "t\u001B[2J7", timedOut: false }],
+                        received: 1,
+                    };
+                },
+                ok: true,
+                status: 207,
+                text: async () => "",
+            };
+        };
+        const { logger, logs } = capturingLogger();
+        const infos: string[] = [];
+
+        await runImportCommand({
+            cwd: workDir,
+            fetchImpl: partialFetch,
+            file: root,
+            logger: { ...logger, info: (message) => infos.push(message) },
+            token: "t",
+            url: "http://localhost:8787",
+        });
+
+        expect(logs.error.filter((line) => TERMINAL_CONTROL.test(line))).toStrictEqual([]);
+        expect(logs.error.join("\n")).toContain(`shard "t[2J7" was never reached — its rows were NOT written: ${HOSTILE_BODY_INERT}8m`);
+        expect(infos.find((line) => line.includes("failed"))).toMatch(/\\u009b8m/u);
+    });
+
+    it("strips terminal control sequences from the warnings and counts the import answer reports", async () => {
+        expect.assertions(4);
+
+        const root = writeConvexExport({}, { users: [{ _id: "u0" }] });
+        const worker = fakeWorker();
+        const hostileFetch: StreamingFetchLike = async (input, init) => {
+            if (new URL(input).pathname !== "/_lunora/admin/import" || new URL(input).searchParams.get("dryRun") === "true") {
+                return worker.fetchImpl(input, init);
+            }
+
+            return {
+                body: null,
+                json: async () => {
+                    return {
+                        conflicts: HOSTILE_BODY,
+                        deleted: HOSTILE_BODY,
+                        errors: [],
+                        inserted: { users: HOSTILE_BODY },
+                        received: HOSTILE_BODY,
+                        replaced: HOSTILE_BODY,
+                        warnings: [HOSTILE_BODY],
+                    };
+                },
+                ok: true,
+                status: 200,
+                text: async () => "",
+            };
+        };
+        const { logger, logs } = capturingLogger();
+        const successes: string[] = [];
+
+        await runImportCommand({
+            cwd: workDir,
+            fetchImpl: hostileFetch,
+            file: root,
+            logger: { ...logger, success: (message) => successes.push(message) },
+            token: "t",
+            url: "http://localhost:8787",
+        });
+
+        // The count fields are folded with `+=`, so a string "count" arrives prefixed by the starting 0.
+        const inert = `0${HOSTILE_BODY_INERT}`;
+
+        expect(logs.warn).toContain(HOSTILE_BODY_INERT);
+        expect([...logs.warn, ...logs.error, ...successes].filter((line) => TERMINAL_CONTROL.test(line))).toStrictEqual([]);
+        expect(successes.join(" ")).toContain(`rows (${inert} conflicts, 0 errors)`);
+        expect(successes.join(" ")).toContain(`of ${inert} rows`);
+    });
+
+    it("prints the warnings and counts of a plain import answer unchanged", async () => {
+        expect.assertions(2);
+
+        const root = writeConvexExport({}, { users: [{ _id: "u0" }] });
+        const { logger, logs } = capturingLogger();
+        const successes: string[] = [];
+        const worker = fakeWorker();
+        const warningFetch: StreamingFetchLike = async (input, init) => {
+            const answer = await worker.fetchImpl(input, init);
+
+            return {
+                ...answer,
+                json: async () => {
+                    return { ...((await answer.json()) as object), warnings: ["routed to the default shard"] };
+                },
+            };
+        };
+
+        await runImportCommand({
+            cwd: workDir,
+            fetchImpl: warningFetch,
+            file: root,
+            logger: { ...logger, success: (message) => successes.push(message) },
+            token: "t",
+            url: "http://localhost:8787",
+        });
+
+        expect(logs.warn).toContain("routed to the default shard");
+        expect(successes.join(" ")).toContain("imported 1 of 1 rows (0 conflicts, 0 errors)");
     });
 
     /** A worker that honours `?dryRun=true`: it refuses any row marked `refuse`, and writes the rest only on a real pass. */

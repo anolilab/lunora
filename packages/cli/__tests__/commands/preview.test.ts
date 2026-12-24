@@ -15,11 +15,12 @@ import { readAppId } from "../../src/commands/preview/app-id";
 import { runPreviewCommand } from "../../src/commands/preview/handler";
 import type { PreviewConfig, PreviewPlan } from "../../src/commands/preview/plan";
 import { environmentConfig, planPreview, previewEnvironmentBlock, previewNames, productionCollisions, resourceKey } from "../../src/commands/preview/plan";
-import { keepLease, lockDatabase, releaseLease, takeLease } from "../../src/commands/preview/registry";
+import { keepLease, lockDatabase, readRecord, releaseLease, takeLease } from "../../src/commands/preview/registry";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { HealthFetch } from "../../src/util/health-probe";
 import type { Logger } from "../../src/util/logger";
 import type { Spawner } from "../../src/util/spawn";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Lets a test see, when the baseline is put back, whether the checkout lock is still held.
@@ -125,7 +126,14 @@ const ACCOUNT_PREFIX = /^\/client\/v4\/accounts\/[^/]+/u;
  * deploy that has not yet seen another's create would.
  */
 const fakeAccount = (
-    options: { foreignLockDatabase?: boolean; hiddenKvListings?: number; keysPageSize?: number; lateMarker?: number; noSubdomain?: boolean } = {},
+    options: {
+        foreignLockDatabase?: boolean;
+        hiddenKvListings?: number;
+        keysPageSize?: number;
+        lateMarker?: number;
+        noSubdomain?: boolean;
+        subdomain?: string;
+    } = {},
 ): {
     calls: { method: string; path: string }[];
     d1: Map<string, string>;
@@ -496,7 +504,7 @@ const fakeAccount = (
         if (path === "/workers/subdomain") {
             return options.noSubdomain === true
                 ? json({ errors: [{ code: 10_007, message: "no subdomain" }], result: null, success: false }, 404)
-                : envelope({ subdomain: "acme" });
+                : envelope({ subdomain: options.subdomain ?? "acme" });
         }
 
         const settings = SCRIPT_SETTINGS_PATH.exec(path);
@@ -3765,6 +3773,23 @@ describe("lunora preview", { timeout: 120_000 }, () => {
             expect(warns.join("\n")).toContain(`"${APP_ID}/hand-edited" is not a preview record`);
         });
 
+        it("lists a record whose unchecked fields are not strings instead of failing the whole listing", async () => {
+            expect.assertions(2);
+
+            const account = await deployed();
+            const registry = [...account.kv].find(([, title]) => title === "lunora-preview-registry")?.[0] ?? "";
+            const values = account.kvValues.get(registry);
+            const record = JSON.parse(values?.get(`${APP_ID}/42`) ?? "{}") as Record<string, unknown>;
+
+            values?.set(`${APP_ID}/42`, JSON.stringify({ ...record, updatedAt: 1_700_000_000_000, url: { href: "x" } }));
+
+            const { infos, logger } = silentLogger();
+            const listed = await runPreviewCommand({ cwd: workdir, environment: CREDENTIALS, fetch: account.fetch, logger, subcommand: "list" });
+
+            expect(listed.code).toBe(0);
+            expect(infos.join("\n")).toContain("[object Object]  Worker lunora-app-preview-42");
+        });
+
         it("lists every recorded preview across pages of the registry's keys", async () => {
             expect.assertions(1);
 
@@ -3808,5 +3833,126 @@ describe("lunora preview", { timeout: 120_000 }, () => {
             expect(infos.join("\n")).toContain('would delete Worker "lunora-app-preview-42"');
             expect(changes(account, "DELETE")).toHaveLength(0);
         });
+
+        describe("remote values that carry terminal controls", () => {
+            // Each case needs a plain control: "refuses to rebind a recorded resource whose id now names a different resource" (the
+            // recorded id), "is listed with a note, and re-keyed by the next deploy" (the listing), "--dry-run lists what would be deleted
+            // and deletes nothing" (the dry run) print plain values unchanged.
+            const allOutput = (captured: { errors: string[]; infos: string[]; warns: string[] }): string =>
+                [...captured.errors, ...captured.infos, ...captured.warns].join(" ");
+
+            it("strips them from a recorded id that no longer names the recorded resource, when a deploy refuses to rebind it", async () => {
+                expect.assertions(3);
+
+                const account = await deployed();
+                const record = recordOf(account);
+
+                record.set({
+                    ...record.value,
+                    resources: record.value.resources.map((resource) => (resource.kind === "d1" ? { ...resource, id: HOSTILE_BODY } : resource)),
+                });
+
+                const { spawner } = wranglerAt(workdir, account.workers);
+                const result = await deployWith(account, spawner);
+
+                expect(result.code).not.toBe(0);
+                expect(result.error).not.toMatch(TERMINAL_CONTROL);
+                expect(result.error).toContain(`(${HOSTILE_BODY_INERT}), which is gone`);
+            });
+
+            it("strips them from the recorded id of a resource that now names another, when a delete refuses", async () => {
+                expect.assertions(3);
+
+                const account = await deployed();
+                const record = recordOf(account);
+
+                // The recorded id now belongs to an unrelated database.
+                account.d1.delete("lunora-app-preview-42-db");
+                // The fake keys databases by the id as it appears in the request path, which is percent-encoded.
+                account.d1.set("billing-db", encodeURIComponent(HOSTILE_BODY));
+                record.set({
+                    ...record.value,
+                    resources: record.value.resources.map((resource) => (resource.kind === "d1" ? { ...resource, id: HOSTILE_BODY } : resource)),
+                });
+
+                const result = await deleteIt(account);
+
+                expect(result.code).not.toBe(0);
+                expect(result.error).not.toMatch(TERMINAL_CONTROL);
+                expect(result.error).toContain(`lists d1 ${HOSTILE_BODY_INERT}, which no longer name(s) the recorded resource`);
+            });
+
+            it("strips them from the Worker a record names when it is not this preview's", async () => {
+                expect.assertions(2);
+
+                const account = await deployed();
+                const record = recordOf(account);
+
+                record.set({ ...record.value, resources: [], worker: HOSTILE_BODY });
+
+                const result = await deleteIt(account);
+
+                expect(result.error).not.toMatch(TERMINAL_CONTROL);
+                expect(result.error).toContain(`Worker "${HOSTILE_BODY_INERT}", which is not the Worker of this preview`);
+            });
+
+            it("strips them from the Worker a record names when a deploy finds the app was renamed", async () => {
+                expect.assertions(2);
+
+                const account = await deployed();
+                const record = recordOf(account);
+
+                record.set({ ...record.value, resources: [], worker: HOSTILE_BODY });
+
+                const { spawner } = wranglerAt(workdir, account.workers);
+                const result = await deployWith(account, spawner);
+
+                expect(result.error).not.toMatch(TERMINAL_CONTROL);
+                expect(result.error).toContain(`names Worker "${HOSTILE_BODY_INERT}", not "lunora-app-preview-42"`);
+            });
+
+            it("strips them from every field of a listed record and from a registry key that is not one", async () => {
+                expect.assertions(5);
+
+                const account = await deployed();
+                const record = recordOf(account);
+                const registry = [...account.kv].find(([, title]) => title === "lunora-preview-registry")?.[0] ?? "";
+
+                registryValues(account).set(
+                    `${APP_ID}/hostile`,
+                    JSON.stringify({ ...record.value, name: HOSTILE_BODY, resources: [], updatedAt: HOSTILE_BODY, url: HOSTILE_BODY, worker: HOSTILE_BODY }),
+                );
+                registryValues(account).set(`${APP_ID}/${HOSTILE_BODY}`, JSON.stringify({ version: 1 }));
+
+                const captured = silentLogger();
+                const listed = await runPreviewCommand({
+                    cwd: workdir,
+                    environment: CREDENTIALS,
+                    fetch: account.fetch,
+                    logger: captured.logger,
+                    subcommand: "list",
+                });
+
+                expect(listed.code).toBe(0);
+                expect(allOutput(captured)).not.toMatch(TERMINAL_CONTROL);
+                expect(captured.infos).toContain(
+                    `${HOSTILE_BODY_INERT}  ${HOSTILE_BODY_INERT}  Worker ${HOSTILE_BODY_INERT}, 0 resource(s), updated ${HOSTILE_BODY_INERT}`,
+                );
+                expect(captured.warns.join("\n")).toContain(`the registry key "${APP_ID}/${HOSTILE_BODY_INERT}" is not a preview record`);
+                expect(registry).not.toBe("");
+            });
+        });
+    });
+});
+
+describe("the preview registry", () => {
+    it("strips terminal control sequences from Cloudflare's reason for a failed read", async () => {
+        expect.assertions(1);
+
+        const request = async (): Promise<{ ok: false; status: number; text: string }> => {
+            return { ok: false, status: 500, text: JSON.stringify({ errors: [{ message: HOSTILE_BODY }], success: false }) };
+        };
+
+        await expect(readRecord(request, "ns", "key")).rejects.toThrow(`reading the preview record "key" failed (HTTP 500: ${HOSTILE_BODY_INERT})`);
     });
 });

@@ -9,6 +9,7 @@
  * live (see `MALFORMED_TOKEN_CODE`).
  */
 import { cloudflareRestRequest } from "../../../../../../shared/cloudflare-rest";
+import { displaySafe } from "../../../../../../shared/display-safe";
 import { EXIT_CODE } from "../../../util/exit-code";
 
 /** How long one Cloudflare call may take. */
@@ -87,14 +88,14 @@ const errorMessages = (text: string): string[] => {
                 .filter((message): message is string => message !== undefined && message.length > 0);
 
             if (messages.length > 0) {
-                return messages;
+                return messages.map((message) => displaySafe(message));
             }
         }
     } catch {
         // Not JSON — a gateway page; fall through to the trimmed text.
     }
 
-    const trimmed = text.trim().slice(0, 200);
+    const trimmed = displaySafe(text.trim().slice(0, 200));
 
     return trimmed.length > 0 ? [trimmed] : [];
 };

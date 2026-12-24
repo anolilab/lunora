@@ -10,6 +10,7 @@ import type { StreamingFetchLike } from "../../src/commands/data-transfer";
 import type { FetchLike } from "../../src/commands/run/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, rawBodyFetch, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const capturingLogger = (): { logger: Logger; logs: string[] } => {
     const logs: string[] = [];
@@ -742,6 +743,87 @@ describe("lunora backup", () => {
             // The snapshot is named, not its sidecar — that is the file an
             // operator would go looking for.
             expect(logs.some((line) => line.includes("  backups/lunora-backup-2026-06-01T03-00-00-000Z.ndjson"))).toBe(true);
+        });
+
+        it("strips terminal control sequences from the prefix and snapshot keys the worker reports", async () => {
+            expect.assertions(3);
+
+            const { logger, logs } = capturingLogger();
+
+            await runBackupCommand({
+                cwd: workDir,
+                logger,
+                adminFetch: previewFetch({
+                    cron: "0 3 * * *",
+                    eligible: 5,
+                    keep: 3,
+                    prefix: `p${HOSTILE_BODY}/`,
+                    wouldDelete: [`p/x${HOSTILE_BODY}.ndjson.manifest.json`],
+                }),
+                subcommand: "retention",
+                token: "t",
+                url: "http://localhost:8787",
+            });
+
+            expect(logs.join("")).not.toMatch(TERMINAL_CONTROL);
+            expect(logs).toContain(`backup retention would keep the newest 3 of 5 under p${HOSTILE_BODY_INERT}/ and delete 1`);
+            expect(logs).toContain(`  p/x${HOSTILE_BODY_INERT}.ndjson`);
+        });
+
+        it("strips terminal control sequences from counts the worker sends as strings", async () => {
+            expect.assertions(2);
+
+            const { logger, logs } = capturingLogger();
+
+            await runBackupCommand({
+                cwd: workDir,
+                logger,
+                adminFetch: previewFetch({ cron: "0 3 * * *", eligible: `5${HOSTILE_BODY}`, keep: `3${HOSTILE_BODY}`, prefix: "backups/", wouldDelete: [] }),
+                subcommand: "retention",
+                token: "t",
+                url: "http://localhost:8787",
+            });
+
+            expect(logs.join("")).not.toMatch(TERMINAL_CONTROL);
+            expect(logs).toContain(`backup retention would keep the newest 3${HOSTILE_BODY_INERT} of 5${HOSTILE_BODY_INERT} under backups/ and delete 0`);
+        });
+
+        it("strips terminal control sequences from the cron a disabled retention names", async () => {
+            expect.assertions(2);
+
+            const { logger, logs } = capturingLogger();
+
+            await runBackupCommand({
+                cwd: workDir,
+                logger,
+                adminFetch: previewFetch({ cron: HOSTILE_BODY, eligible: 0, keep: 0, prefix: "backups/", wouldDelete: [] }),
+                subcommand: "retention",
+                token: "t",
+                url: "http://localhost:8787",
+            });
+
+            expect(logs.join("")).not.toMatch(TERMINAL_CONTROL);
+            expect(logs.some((line) => line.includes(`for cron "${HOSTILE_BODY_INERT}"`))).toBe(true);
+        });
+
+        it("fails a retention answer that is not JSON without quoting the body", async () => {
+            expect.assertions(2);
+
+            const { logger, logs } = capturingLogger();
+            const message = await runBackupCommand({
+                cwd: workDir,
+                logger,
+                adminFetch: rawBodyFetch(200, HOSTILE_BODY),
+                subcommand: "retention",
+                token: "t",
+                url: "http://localhost:8787",
+            }).then(
+                (result) => `${result.error ?? ""} ${logs.join(" ")}`,
+                (error_: unknown) => (error_ as Error).message,
+            );
+
+            expect(message).not.toMatch(TERMINAL_CONTROL);
+            expect(message).toContain("the worker's retention answer is not JSON");
         });
 
         it("says so when retention is off rather than reporting an empty deletion", async () => {

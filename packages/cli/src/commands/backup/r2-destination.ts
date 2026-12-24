@@ -27,6 +27,7 @@ import { LunoraError } from "@lunora/errors";
 import type { BackupManifestEntry } from "@lunora/runtime";
 import { BACKUP_KEY_PREFIX, backupManifestKey, backupObjectKey, isBackupManifestEntry, isBackupManifestKey, normalizeBackupPrefix } from "@lunora/runtime";
 
+import { displaySafe } from "../../../../../shared/display-safe";
 import type { Logger } from "../../util/logger";
 import type { BlobUploadContext } from "../data-transfer/storage-blobs";
 import { bucketQuery, listStorageObjects, MAX_VERIFIED_UPLOAD_BYTES, uploadStorageBlob } from "../data-transfer/storage-blobs";
@@ -87,7 +88,7 @@ const createR2Destination = (options: R2DestinationOptions): BackupDestination =
         if (!response.ok) {
             const text = await response.text().catch(() => "<no body>");
 
-            throw new LunoraError("INTERNAL", `backup: could not read ${key} (HTTP ${String(response.status)}): ${text}`);
+            throw new LunoraError("INTERNAL", `backup: could not read ${displaySafe(key)} (HTTP ${String(response.status)}): ${displaySafe(text)}`);
         }
 
         return response.text();
@@ -102,9 +103,9 @@ const createR2Destination = (options: R2DestinationOptions): BackupDestination =
                 return parsed;
             }
 
-            logger.warn(`backup: ignoring ${key} — not a backup manifest`);
+            logger.warn(`backup: ignoring ${displaySafe(key)} — not a backup manifest`);
         } catch (error: unknown) {
-            logger.warn(`backup: ignoring ${key} — ${error instanceof Error ? error.message : String(error)}`);
+            logger.warn(`backup: ignoring ${displaySafe(key)} — ${displaySafe(error instanceof Error ? error.message : String(error))}`);
         }
 
         return undefined;
@@ -166,7 +167,7 @@ const createR2Destination = (options: R2DestinationOptions): BackupDestination =
             if (!response.ok || response.body === null) {
                 const text = await response.text().catch(() => "<no body>");
 
-                throw new LunoraError("INTERNAL", `backup: could not download ${key} (HTTP ${String(response.status)}): ${text}`);
+                throw new LunoraError("INTERNAL", `backup: could not download ${displaySafe(key)} (HTTP ${String(response.status)}): ${displaySafe(text)}`);
             }
 
             // Stream to a temp file rather than buffering: a restore reads the
@@ -201,7 +202,7 @@ const createR2Destination = (options: R2DestinationOptions): BackupDestination =
 
                 throw new LunoraError(
                     "INTERNAL",
-                    `backup: snapshot ${entry.file} was written but its manifest was not (HTTP ${String(response.status)}): ${text}`,
+                    `backup: snapshot ${entry.file} was written but its manifest was not (HTTP ${String(response.status)}): ${displaySafe(text)}`,
                 );
             }
         },

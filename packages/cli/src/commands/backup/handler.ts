@@ -28,6 +28,7 @@ import { isInteractive, promptYesNo } from "@lunora/config/cli";
 import type { BackupManifestEntry, BackupRetentionPreview, PrunedBackups } from "@lunora/runtime";
 import { backupObjectKeyOfManifest } from "@lunora/runtime";
 
+import { displaySafe } from "../../../../../shared/display-safe";
 import { resolveAdminCredential, targetsRemoteWorker } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
@@ -36,6 +37,7 @@ import type { Refusal } from "../../util/exit-code";
 import { EXIT_CODE, exitCodeForStatus, isRefusal } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { CommandResult, OutputFormat } from "../../util/output-format";
+import readJson from "../../util/read-json";
 import { resolveProductionWorkerUrl } from "../../util/resolve-target";
 import { runExportCommand } from "../data-transfer/export";
 import { runImportCommand } from "../data-transfer/import";
@@ -251,7 +253,7 @@ const verifySnapshot = async (path: string, entry: BackupManifestEntry | undefin
         logger.error(
             entry === undefined
                 ? "--verify needs a recorded checksum, and a snapshot restored by path/key has no manifest entry — restore it by its backup id instead"
-                : `--verify: backup ${entry.id} carries no recorded checksum — it was taken by a release before checksums existed`,
+                : `--verify: backup ${displaySafe(entry.id)} carries no recorded checksum — it was taken by a release before checksums existed`,
         );
 
         return { code: EXIT_CODE.USAGE };
@@ -260,12 +262,14 @@ const verifySnapshot = async (path: string, entry: BackupManifestEntry | undefin
     const digest = await digestFile(path);
 
     if (digest.sha256 !== entry.sha256) {
-        logger.error(`--verify: ${entry.file} does not match its recorded checksum (expected ${entry.sha256}, got ${digest.sha256}) — nothing was imported`);
+        logger.error(
+            `--verify: ${displaySafe(entry.file)} does not match its recorded checksum (expected ${displaySafe(entry.sha256)}, got ${digest.sha256}) — nothing was imported`,
+        );
 
         return { code: 1 };
     }
 
-    logger.success(`verified ${entry.file} against its recorded sha256`);
+    logger.success(`verified ${displaySafe(entry.file)} against its recorded sha256`);
 
     return undefined;
 };
@@ -280,7 +284,7 @@ const runBackupList = async (options: BackupCommandOptions, destination: BackupD
     }
 
     for (const entry of manifest) {
-        options.logger.info(`${entry.id}  ${entry.rows.toString()} rows  ${entry.bytes.toString()} bytes  ${entry.file}`);
+        options.logger.info(`${displaySafe(entry.id)}  ${displaySafe(entry.rows)} rows  ${displaySafe(entry.bytes)} bytes  ${displaySafe(entry.file)}`);
     }
 
     return { code: 0, entries: manifest };
@@ -603,11 +607,11 @@ const resolveBackupAdminRequest = async (options: BackupCommandOptions): Promise
 /** Print a retention selection the way the cron reports it and the prune records it. */
 const reportSelection = (options: BackupCommandOptions, preview: BackupRetentionPreview): void => {
     options.logger.info(
-        `backup retention would keep the newest ${preview.keep.toString()} of ${preview.eligible.toString()} under ${preview.prefix} and delete ${preview.wouldDelete.length.toString()}`,
+        `backup retention would keep the newest ${displaySafe(preview.keep)} of ${displaySafe(preview.eligible)} under ${displaySafe(preview.prefix)} and delete ${preview.wouldDelete.length.toString()}`,
     );
 
     for (const key of preview.wouldDelete) {
-        options.logger.info(`  ${backupObjectKeyOfManifest(key)}`);
+        options.logger.info(`  ${displaySafe(backupObjectKeyOfManifest(key))}`);
     }
 };
 
@@ -639,7 +643,7 @@ const runBackupRetention = async (options: BackupCommandOptions): Promise<Backup
         return { code: exitCodeForStatus(response.status) };
     }
 
-    const preview = (await response.json()) as BackupRetentionPreview;
+    const preview = await readJson<BackupRetentionPreview>(response, "the worker's retention answer");
 
     if (preview.cron === undefined) {
         options.logger.info("no scheduled backup is configured (`backupCron`), so retention would delete nothing");
@@ -648,7 +652,9 @@ const runBackupRetention = async (options: BackupCommandOptions): Promise<Backup
     }
 
     if (preview.keep <= 0) {
-        options.logger.info(`retention is off for cron "${preview.cron}" (\`backupRetain\` unset) — every snapshot under ${preview.prefix} is kept`);
+        options.logger.info(
+            `retention is off for cron "${displaySafe(preview.cron)}" (\`backupRetain\` unset) — every snapshot under ${displaySafe(preview.prefix)} is kept`,
+        );
 
         return { code: 0, preview };
     }
@@ -660,7 +666,7 @@ const runBackupRetention = async (options: BackupCommandOptions): Promise<Backup
     if (preview.eligible === 0) {
         // The likeliest surprise on a real bucket: snapshots exist, but none
         // carry this cron's marker, so retention owns none of them.
-        options.logger.info(`no snapshot under ${preview.prefix} was written by this cron, so retention has nothing of its own to remove`);
+        options.logger.info(`no snapshot under ${displaySafe(preview.prefix)} was written by this cron, so retention has nothing of its own to remove`);
     }
 
     return { code: 0, preview };
@@ -674,7 +680,7 @@ const reportPruneResult = (options: BackupCommandOptions, result: PrunedBackups)
     options.logger.success(`deleted ${result.deleted.length.toString()} backup(s)`);
 
     for (const key of result.deleted) {
-        options.logger.info(`  ${backupObjectKeyOfManifest(key)}`);
+        options.logger.info(`  ${displaySafe(backupObjectKeyOfManifest(key))}`);
     }
 
     if (result.failed.length > 0) {
@@ -684,11 +690,11 @@ const reportPruneResult = (options: BackupCommandOptions, result: PrunedBackups)
     }
 
     if (result.ignored > 0) {
-        options.logger.info(`${result.ignored.toString()} were already gone by the time the delete ran`);
+        options.logger.info(`${displaySafe(result.ignored)} were already gone by the time the delete ran`);
     }
 
     if (result.remaining > 0) {
-        options.logger.info(`${result.remaining.toString()} more are past the window — run \`lunora backup prune\` again`);
+        options.logger.info(`${displaySafe(result.remaining)} more are past the window — run \`lunora backup prune\` again`);
     }
 };
 
@@ -725,7 +731,7 @@ const runBackupPrune = async (options: BackupCommandOptions): Promise<BackupComm
         return { code: exitCodeForStatus(previewResponse.status) };
     }
 
-    const preview = (await previewResponse.json()) as BackupRetentionPreview;
+    const preview = await readJson<BackupRetentionPreview>(previewResponse, "the worker's retention answer");
 
     if (preview.keep <= 0 || preview.cron === undefined) {
         options.logger.error(
@@ -737,7 +743,7 @@ const runBackupPrune = async (options: BackupCommandOptions): Promise<BackupComm
 
     if (preview.wouldDelete.length === 0) {
         options.logger.info(
-            `nothing to prune — ${preview.eligible.toString()} snapshot(s) under ${preview.prefix} and retention keeps the newest ${preview.keep.toString()}`,
+            `nothing to prune — ${displaySafe(preview.eligible)} snapshot(s) under ${displaySafe(preview.prefix)} and retention keeps the newest ${displaySafe(preview.keep)}`,
         );
 
         return { code: 0, preview };
@@ -780,7 +786,7 @@ const runBackupPrune = async (options: BackupCommandOptions): Promise<BackupComm
     }
 
     // Report what actually went, which is not always what was predicted.
-    const result = (await response.json()) as PrunedBackups;
+    const result = await readJson<PrunedBackups>(response, "the worker's prune answer");
 
     reportPruneResult(options, result);
 

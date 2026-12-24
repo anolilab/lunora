@@ -14,6 +14,7 @@ import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
 import { createRecordingSpawner } from "../../src/util/spawn";
 import { runExecute } from "../helpers/execute";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 interface Recorded {
     errors: string[];
@@ -1045,6 +1046,29 @@ describe("lunora env", () => {
             expect(result.code).toBe(0);
             expect(readFileSync(join(workdir, ".dev.vars.production"), "utf8")).toMatch(/AUTH_SECRET="?[a-f0-9]{64}/u);
             expect(existsSync(join(workdir, ".dev.vars"))).toBe(false);
+        });
+
+        it.each([
+            ["a plain remote secret name", "REMOTE_KEY", "REMOTE_KEY"],
+            ["a remote secret name carrying terminal controls", HOSTILE_BODY, HOSTILE_BODY_INERT],
+        ])("diff prints %s without terminal controls", async (_label, remoteName, printed) => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars"), 'REAL_KEY="x"\n', "utf8");
+
+            const { logger, recorded } = recordingLogger();
+
+            await runEnvCommand({
+                cwd: workdir,
+                logger,
+                secretLister: async () => {
+                    return { names: ["REAL_KEY", remoteName], ok: true };
+                },
+                subcommand: "diff",
+            });
+
+            expect(recorded.infos.join(" ")).not.toMatch(TERMINAL_CONTROL);
+            expect(recorded.infos).toContain(`remote only (in Cloudflare, not .dev.vars): ${printed}`);
         });
 
         it("diff does not list a development-only key as local drift to push", async () => {

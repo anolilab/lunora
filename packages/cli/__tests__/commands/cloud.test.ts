@@ -3,11 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { buildBindingManifest } from "@lunora/config/cloudflare";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CloudCommandDeps } from "../../src/commands/cloud/handler";
 import { runCloudCommand } from "../../src/commands/cloud/handler";
+import { deployToCloud } from "../../src/util/cloud-client";
 import type { Logger } from "../../src/util/logger";
+import { createLogger } from "../../src/util/logger";
+import { TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const capturingLogger = (): { errors: string[]; infos: string[]; logger: Logger; successes: string[]; warnings: string[] } => {
     const errors: string[] = [];
@@ -741,5 +744,112 @@ describe("lunora cloud", () => {
         expect(result.code).toBe(1);
         expect(written).toStrictEqual([]);
         expect(errors[0]).toMatch(/eject failed \(404\)/);
+    });
+});
+
+/** A deploy whose control plane streams `events` as NDJSON, through the real client. */
+const streamingDeploy = (events: object[]): Partial<CloudCommandDeps> =>
+    deps({
+        deployFn: async (options, onEvent) =>
+            deployToCloud(
+                {
+                    ...options,
+                    fetch: async () => new Response(events.map((event) => JSON.stringify(event)).join("\n"), { status: 200 }),
+                },
+                onEvent,
+            ),
+    });
+
+describe("lunora cloud terminal output", () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it("prints plain deploy events as the control plane sent them", async () => {
+        expect.assertions(2);
+
+        const { errors, infos, logger } = capturingLogger();
+
+        await runCloudCommand({
+            argument: ["deploy"],
+            bundlePath: "b",
+            cwd: "/x",
+            deps: streamingDeploy([{ phase: "uploading" }, { event: "provisioned" }, { error: "quota close" }, { done: true, status: "live" }]),
+            logger,
+            project: "prj_1",
+        });
+
+        expect(infos).toStrictEqual(expect.arrayContaining(["  uploading", "  provisioned"]));
+        expect(errors).toStrictEqual(["  quota close"]);
+    });
+
+    it("strips terminal control sequences from deploy events and the final status", async () => {
+        expect.assertions(3);
+
+        const { errors, infos, logger } = capturingLogger();
+
+        await runCloudCommand({
+            argument: ["deploy"],
+            bundlePath: "b",
+            cwd: "/x",
+            deps: streamingDeploy([
+                { phase: "upload\u001B]0;owned\u0007ing\u001B[2J" },
+                { event: "provi\u009B31msioned" },
+                { error: "bad\u001B[8m\u202Ehidden" },
+                { done: true, status: "fail\u001B[1Aed" },
+            ]),
+            logger,
+            project: "prj_1",
+        });
+
+        expect(infos).toStrictEqual(expect.arrayContaining(["  upload]0;owneding[2J", "  provi31msioned"]));
+        expect(errors).toStrictEqual(["  bad[8mhidden", "cloud deploy: ended fail[1Aed"]);
+        expect([...infos, ...errors].filter((line) => TERMINAL_CONTROL.test(line))).toStrictEqual([]);
+    });
+
+    it("strips terminal control sequences from the rollback answer", async () => {
+        expect.assertions(1);
+
+        const { logger, successes } = capturingLogger();
+
+        await runCloudCommand({
+            argument: ["rollback", "dep_1"],
+            cwd: "/x",
+            deps: deps({
+                rollbackFn: async () => {
+                    return { scriptName: "app\u001B]0;owned\u0007-v2", version: 2 };
+                },
+            }),
+            logger,
+            org: "org_1",
+            yes: true,
+        });
+
+        expect(successes).toStrictEqual(["cloud rollback: now serving app]0;owned-v2 (v2)"]);
+    });
+
+    it("keeps a deploy error's escape sequence off the real terminal stream", async () => {
+        expect.assertions(2);
+
+        const written: string[] = [];
+        const capture = (chunk: unknown): boolean => written.push(String(chunk)) > 0;
+
+        vi.spyOn(process.stdout, "write").mockImplementation(capture);
+        vi.spyOn(process.stderr, "write").mockImplementation(capture);
+
+        await runCloudCommand({
+            argument: ["deploy"],
+            bundlePath: "b",
+            cwd: "/x",
+            deps: streamingDeploy([{ error: "bad\u001B[8mhidden" }, { done: true, status: "failed" }]),
+            logger: createLogger(),
+            project: "prj_1",
+        });
+
+        vi.restoreAllMocks();
+
+        // The reporter colours its own output, so the check is for the payload, next to the text it rode in on.
+        expect(written.some((chunk) => chunk.includes("bad[8mhidden"))).toBe(true);
+        expect(written.some((chunk) => chunk.includes("\u001B[8m"))).toBe(false);
     });
 });

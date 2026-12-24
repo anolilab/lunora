@@ -1,5 +1,6 @@
 import type { OptionDefinition } from "@visulima/cerebro";
 
+import { displaySafeJson } from "../../../../shared/display-safe";
 import type { Logger } from "./logger";
 import { createStderrLogger, isProcessStreamLogger } from "./logger";
 
@@ -96,7 +97,7 @@ const loggerForFormat = (format: OutputFormat, prettyLogger: Logger): Logger =>
  * stdout (trailing newline), so `… --format json` stays cleanly pipeable.
  */
 const printJson = (result: unknown): void => {
-    process.stdout.write(`${JSON.stringify(result, undefined, 2)}\n`);
+    process.stdout.write(`${displaySafeJson(result, 2)}\n`);
 };
 
 export type { CommandResult, OutputFormat };

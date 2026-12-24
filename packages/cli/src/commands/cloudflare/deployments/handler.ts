@@ -1,3 +1,4 @@
+import { displaySafe } from "../../../../../../shared/display-safe";
 import { detectPackageManager, execArgsFor } from "../../../util/detect-package-manager";
 import { EXIT_CODE } from "../../../util/exit-code";
 import type { Logger } from "../../../util/logger";
@@ -241,7 +242,7 @@ const checkFromIsLive = async (options: DeploymentsCommandOptions, spawner: Spaw
     }
 
     if (options.from !== undefined && !live.includes(options.from)) {
-        const error = `deployments promote --from ${options.from} is not a live version (live: ${live.join(", ") || "none"}). Check \`lunora cloudflare deployments status\`.`;
+        const error = `deployments promote --from ${options.from} is not a live version (live: ${displaySafe(live.join(", ")) || "none"}). Check \`lunora cloudflare deployments status\`.`;
 
         options.logger.error(error);
 

@@ -1,5 +1,6 @@
 import { LunoraError } from "@lunora/errors";
 
+import { displaySafeJson } from "../../../../../shared/display-safe";
 import { describeAdminTokenSource, resolveAdminBearer } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl, resolveDefaultAdminUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
@@ -111,7 +112,7 @@ const readAndLogBody = async (response: { text: () => Promise<string> }, logger:
         body = text;
     }
 
-    logger.info(JSON.stringify(body, undefined, 2));
+    logger.info(displaySafeJson(body, 2));
 
     return body;
 };

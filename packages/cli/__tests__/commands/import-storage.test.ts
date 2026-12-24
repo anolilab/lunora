@@ -14,8 +14,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { StreamingFetchLike } from "../../src/commands/data-transfer";
 import { runImportCommand } from "../../src/commands/data-transfer";
+import { listSupabaseObjects, transferStorageObjects } from "../../src/commands/data-transfer/sources/storage-transfer";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const sha256Hex = (bytes: string): string => createHash("sha256").update(bytes).digest("hex");
 
@@ -733,6 +735,40 @@ describe("lunora import --with-storage", () => {
             expect(worker.deleted).toStrictEqual([key]);
             expect(worker.bucket.has(key)).toBe(false);
         });
+
+        it("strips terminal control sequences from the checksum and size the bucket reports for what landed", async () => {
+            expect.assertions(3);
+
+            const root = writeConvexExport({ kg_big: LARGE }, { files: [{ _id: "f1" }] });
+            const worker = fakeWorker();
+            const key = sha256Hex(LARGE);
+            const lyingFetch: StreamingFetchLike = async (input, init) => {
+                const response = await worker.fetchImpl(input, init);
+
+                if (new URL(input).hostname === "cdn.test") {
+                    worker.bucket.set(key, { bytes: "short", sha256: HOSTILE_BODY, size: HOSTILE_BODY as unknown as number });
+                }
+
+                return response;
+            };
+
+            const message = await runImportCommand({
+                cwd: workDir,
+                fetchImpl: lyingFetch,
+                file: root,
+                logger: capturingLogger().logger,
+                token: "t",
+                url: "http://localhost:8787",
+                withStorage: true,
+            }).then(
+                () => "",
+                (error_: unknown) => (error_ as Error).message,
+            );
+
+            expect(message).not.toMatch(TERMINAL_CONTROL);
+            expect(message).toContain(`got sha256=${HOSTILE_BODY_INERT} size=${HOSTILE_BODY_INERT} (the object was removed)`);
+            expect(worker.deleted).toStrictEqual([key]);
+        });
     });
 
     it("follows the list cursor when the bucket pages", async () => {
@@ -1228,5 +1264,196 @@ describe("lunora import --with-storage", () => {
 
             expect(result.code).toBe(0);
         });
+    });
+});
+
+describe("the Supabase storage reader", () => {
+    it("strips terminal control sequences from the project's error body", async () => {
+        expect.assertions(2);
+
+        const fetchImpl: StreamingFetchLike = async () => {
+            return {
+                body: null,
+                json: async () => {
+                    return {};
+                },
+                ok: false,
+                status: 401,
+                text: async () => HOSTILE_BODY,
+            };
+        };
+        const message = await listSupabaseObjects({ serviceKey: "k", url: "https://p.supabase.example" }, fetchImpl, capturingLogger().logger).then(
+            () => "",
+            (error_: unknown) => (error_ as Error).message,
+        );
+
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toContain(HOSTILE_BODY_INERT);
+    });
+
+    it("fails a bucket list answer that is not JSON without quoting the body", async () => {
+        expect.assertions(1);
+
+        const fetchImpl: StreamingFetchLike = async () => {
+            const answer = new Response(HOSTILE_BODY);
+
+            return { body: null, json: async () => answer.json(), ok: true, status: 200, text: async () => HOSTILE_BODY };
+        };
+
+        await expect(listSupabaseObjects({ serviceKey: "k", url: "https://p.supabase.example" }, fetchImpl, capturingLogger().logger)).rejects.toThrow(
+            /^Supabase bucket list is not JSON$/u,
+        );
+    });
+
+    it("strips terminal control sequences from a bucket name in the progress line", async () => {
+        expect.assertions(2);
+
+        const fetchImpl: StreamingFetchLike = async (input) => {
+            const answer = new URL(input).pathname.endsWith("/bucket") ? [{ name: `b${HOSTILE_BODY}` }] : [];
+
+            return { body: null, json: async () => answer, ok: true, status: 200, text: async () => JSON.stringify(answer) };
+        };
+        const lines: string[] = [];
+        const logger: Logger = { error: () => {}, info: (message: string) => lines.push(message), success: () => {}, warn: () => {} };
+
+        await listSupabaseObjects({ serviceKey: "k", url: "https://p.supabase.example" }, fetchImpl, logger);
+
+        expect(lines.join("")).not.toMatch(TERMINAL_CONTROL);
+        expect(lines.join("\n")).toContain(`supabase bucket b${HOSTILE_BODY_INERT}: 0 object(s)`);
+    });
+
+    const CREDENTIALS = { serviceKey: "k", url: "https://p.supabase.example" };
+    const bucketsAnswer =
+        (names: string[], objects: (bucket: string) => { body: string; ok: boolean; status: number }): StreamingFetchLike =>
+        async (input) => {
+            const url = new URL(input);
+
+            if (url.pathname.endsWith("/bucket")) {
+                const answer = names.map((name) => {
+                    return { name };
+                });
+
+                return { body: null, json: async () => answer, ok: true, status: 200, text: async () => JSON.stringify(answer) };
+            }
+
+            const reply = objects(decodeURIComponent(url.pathname.split("/").pop() ?? ""));
+            const text = reply.body;
+
+            return {
+                body: null,
+                json: async () => JSON.parse(text) as unknown,
+                ok: reply.ok,
+                status: reply.status,
+                text: async () => text,
+            };
+        };
+
+    it("strips terminal control sequences from a bucket name in a failed object listing", async () => {
+        expect.assertions(2);
+
+        const fetchImpl = bucketsAnswer([`b${HOSTILE_BODY}`], () => {
+            return { body: "nope", ok: false, status: 500 };
+        });
+        const message = await listSupabaseObjects(CREDENTIALS, fetchImpl, capturingLogger().logger).then(
+            () => "",
+            (error_: unknown) => (error_ as Error).message,
+        );
+
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toBe(`Supabase storage list failed for bucket b${HOSTILE_BODY_INERT} (HTTP 500): nope`);
+    });
+
+    it("names a plain bucket unchanged in a failed object listing", async () => {
+        expect.assertions(1);
+
+        const fetchImpl = bucketsAnswer(["avatars"], () => {
+            return { body: "nope", ok: false, status: 500 };
+        });
+
+        await expect(listSupabaseObjects(CREDENTIALS, fetchImpl, capturingLogger().logger)).rejects.toThrow(
+            /^Supabase storage list failed for bucket avatars \(HTTP 500\): nope$/u,
+        );
+    });
+
+    it("strips terminal control sequences from a bucket name in the label of an object listing that is not JSON", async () => {
+        expect.assertions(2);
+
+        const fetchImpl = bucketsAnswer([`b${HOSTILE_BODY}`], () => {
+            return { body: HOSTILE_BODY, ok: true, status: 200 };
+        });
+        const message = await listSupabaseObjects(CREDENTIALS, fetchImpl, capturingLogger().logger).then(
+            () => "",
+            (error_: unknown) => (error_ as Error).message,
+        );
+
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toBe(`Supabase storage list for bucket b${HOSTILE_BODY_INERT} is not JSON`);
+    });
+
+    it("strips terminal control sequences from the path of an object that cannot be downloaded", async () => {
+        expect.assertions(2);
+
+        const fetchImpl: StreamingFetchLike = async (input) => {
+            const { pathname } = new URL(input);
+
+            if (pathname.endsWith("/bucket")) {
+                return { body: null, json: async () => [{ name: `b${HOSTILE_BODY}` }], ok: true, status: 200, text: async () => "" };
+            }
+
+            if (pathname.includes("/object/list/")) {
+                return { body: null, json: async () => [{ id: "1", name: `o${HOSTILE_BODY}` }], ok: true, status: 200, text: async () => "" };
+            }
+
+            return {
+                body: null,
+                json: async () => {
+                    return {};
+                },
+                ok: false,
+                status: 404,
+                text: async () => "gone",
+            };
+        };
+        const [object] = await listSupabaseObjects(CREDENTIALS, fetchImpl, capturingLogger().logger);
+        const message = await object!.bytes().then(
+            () => "",
+            (error_: unknown) => (error_ as Error).message,
+        );
+
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toBe(`Supabase download failed for b${HOSTILE_BODY_INERT}/o${HOSTILE_BODY_INERT} (HTTP 404): gone`);
+    });
+
+    it("strips terminal control sequences from the path of an object whose transfer fails", async () => {
+        expect.assertions(2);
+
+        const directory = mkdtempSync(join(tmpdir(), "lunora-transfer-"));
+        const { logger, logs } = capturingLogger();
+        const context = {
+            baseUrl: "https://app.example",
+            fetchImpl: async () => Response.json({ objects: [], truncated: false }),
+            token: "t",
+        };
+
+        try {
+            await transferStorageObjects(
+                context,
+                [
+                    {
+                        bytes: async () => {
+                            throw new Error("boom");
+                        },
+                        path: `p${HOSTILE_BODY}`,
+                    },
+                ],
+                { cwd: directory, keyPrefix: "blobs/", source: "src" },
+                logger,
+            ).catch(() => undefined);
+        } finally {
+            rmSync(directory, { force: true, recursive: true });
+        }
+
+        expect(logs.error.join(" ")).not.toMatch(TERMINAL_CONTROL);
+        expect(logs.error).toContain(`failed transferring p${HOSTILE_BODY_INERT} after 0 object(s): boom`);
     });
 });

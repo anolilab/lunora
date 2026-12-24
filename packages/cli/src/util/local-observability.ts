@@ -18,6 +18,9 @@
  * the read path never touches the network in tests.
  */
 
+import { displaySafe } from "../../../../shared/display-safe";
+import readJson from "./read-json";
+
 /** The dev server's read-only observability endpoint (a `@cloudflare/vite-plugin` local API). */
 const LOCAL_EXPLORER_QUERY_PATH = "/cdn-cgi/local/explorer/api/local/observability/query";
 
@@ -283,17 +286,17 @@ const queryLocalObservability = async (sql: string, options: LocalObservabilityO
     if (!response.ok) {
         const detail = await response.text().catch(() => "");
 
-        throw new LocalObservabilityError(`local observability query failed (${String(response.status)})${detail ? `: ${detail}` : ""}`);
+        throw new LocalObservabilityError(`local observability query failed (${String(response.status)})${detail ? `: ${displaySafe(detail)}` : ""}`);
     }
 
-    const payload = (await response.json()) as ExplorerResponse;
+    const payload = await readJson<ExplorerResponse>(response, "local observability answer");
 
     if (payload.success === false) {
         // `flatMap` rather than `map(...).filter(Boolean)`: one pass, and it drops
         // an error entry with no message instead of joining an empty string in.
         const detail = payload.errors?.flatMap((entry) => (entry.message ? [entry.message] : [])).join("; ");
 
-        throw new LocalObservabilityError(`local observability query rejected${detail ? `: ${detail}` : ""}`);
+        throw new LocalObservabilityError(`local observability query rejected${detail ? `: ${displaySafe(detail)}` : ""}`);
     }
 
     return payload.result;

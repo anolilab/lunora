@@ -8,6 +8,7 @@
  * destination's last successful and failed dispatch, and the notifications
  * Cloudflare actually sent for this command's policies — and never fakes a send.
  */
+import { displaySafe } from "../../../../../../shared/display-safe";
 import type { Logger } from "../../../util/logger";
 import type { CloudflareClient } from "./api";
 import type { Policy } from "./plan";
@@ -84,19 +85,19 @@ const reportDeliveries = async (
     }
 
     for (const missing of [...referenced].filter((id) => !webhooks.some((hook) => hook.id === id))) {
-        logger.warn(`Webhook destination ${missing} is referenced but does not exist on this account.`);
+        logger.warn(`Webhook destination ${displaySafe(missing)} is referenced but does not exist on this account.`);
     }
 
     for (const hook of webhooks.filter((entry) => entry.referenced)) {
         logger.info(
-            `webhook "${hook.name ?? hook.id ?? "?"}" (${hook.type ?? "generic"}): last delivered ${hook.last_success ?? "never"}, last failed ${hook.last_failure ?? "never"}`,
+            `webhook "${displaySafe(hook.name ?? hook.id ?? "?")}" (${displaySafe(hook.type ?? "generic")}): last delivered ${displaySafe(hook.last_success ?? "never")}, last failed ${displaySafe(hook.last_failure ?? "never")}`,
         );
     }
 
     logger.info(WEBHOOK_TEST_PATH);
 
     if (emails.length > 0) {
-        logger.info(`${EMAIL_NOTE} Addresses on the policies: ${emails.join(", ")}.`);
+        logger.info(`${EMAIL_NOTE} Addresses on the policies: ${displaySafe(emails.join(", "))}.`);
     }
 
     if (sent.length === 0) {
@@ -105,7 +106,9 @@ const reportDeliveries = async (
         );
     } else {
         for (const entry of sent) {
-            logger.info(`sent ${entry.sent ?? "?"}: "${entry.name ?? "?"}" via ${entry.mechanism_type ?? "?"} to ${entry.mechanism ?? "?"}`);
+            logger.info(
+                `sent ${displaySafe(entry.sent ?? "?")}: "${displaySafe(entry.name ?? "?")}" via ${displaySafe(entry.mechanism_type ?? "?")} to ${displaySafe(entry.mechanism ?? "?")}`,
+            );
         }
     }
 

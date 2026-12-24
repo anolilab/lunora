@@ -5,6 +5,7 @@ import type { ShardRegistryPruneResult } from "../../src/commands/shards/handler
 import { runShardsCommand } from "../../src/commands/shards/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, rawBodyFetch, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const capturingLogger = (): { lines: string[]; logger: Logger } => {
     const lines: string[] = [];
@@ -102,5 +103,79 @@ describe("lunora shards prune", () => {
         const result = await runShardsCommand({ logger: capturingLogger().logger, subcommand: "list", token: "t", url: "http://localhost:8787" });
 
         expect(result.code).toBe(EXIT_CODE.USAGE);
+    });
+
+    it("strips terminal control sequences from the worker's error body", async () => {
+        expect.assertions(2);
+
+        const result = await runShardsCommand({
+            fetchImpl: rawBodyFetch(500, HOSTILE_BODY),
+            logger: capturingLogger().logger,
+            subcommand: "prune",
+            token: "t",
+            url: "http://localhost:8787",
+        });
+        const message = result.error ?? "";
+
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toContain(HOSTILE_BODY_INERT);
+    });
+
+    it("prints a plain unreachable shard's key, tables and reason unchanged", async () => {
+        expect.assertions(1);
+
+        const { lines, logger } = capturingLogger();
+
+        await runShardsCommand({
+            fetchImpl: pruneFetch({ failed: [{ message: "timed out", shardKey: "c3", tables: ["messages"] }], kept: [], released: [] }, 207, []),
+            logger,
+            subcommand: "prune",
+            token: "t",
+            url: "http://localhost:8787",
+        });
+
+        expect(lines).toContain("error could not check c3 (messages) — kept: timed out");
+    });
+
+    it("strips terminal control sequences from the shard keys, tables and reasons the worker reports", async () => {
+        expect.assertions(3);
+
+        const { lines, logger } = capturingLogger();
+
+        await runShardsCommand({
+            fetchImpl: pruneFetch(
+                {
+                    failed: [{ message: HOSTILE_BODY, shardKey: `k${HOSTILE_BODY}`, tables: [`t${HOSTILE_BODY}`] }],
+                    kept: [],
+                    released: [{ shardKey: `r${HOSTILE_BODY}`, table: `t${HOSTILE_BODY}` }],
+                },
+                207,
+                [],
+            ),
+            logger,
+            subcommand: "prune",
+            token: "t",
+            url: "http://localhost:8787",
+        });
+
+        expect(lines.join("")).not.toMatch(TERMINAL_CONTROL);
+        expect(lines).toContain(`info released r${HOSTILE_BODY_INERT} (t${HOSTILE_BODY_INERT})`);
+        expect(lines).toContain(`error could not check k${HOSTILE_BODY_INERT} (t${HOSTILE_BODY_INERT}) — kept: ${HOSTILE_BODY_INERT}`);
+    });
+
+    it("strips terminal control sequences from a non-JSON success body", async () => {
+        expect.assertions(2);
+
+        const result = await runShardsCommand({
+            fetchImpl: rawBodyFetch(200, HOSTILE_BODY),
+            logger: capturingLogger().logger,
+            subcommand: "prune",
+            token: "t",
+            url: "http://localhost:8787",
+        });
+        const message = result.error ?? "";
+
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toContain(HOSTILE_BODY_INERT);
     });
 });

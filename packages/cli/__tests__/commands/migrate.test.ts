@@ -12,6 +12,7 @@ import { runMigrateSqlCommand } from "../../src/commands/migrate/sql";
 import type { FetchLike } from "../../src/commands/run/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, JSON_RAW_CONTROL, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 /** Run `body` with `process.stdout.write` captured, and return what it wrote. */
 const captureStdout = async (body: () => Promise<void>): Promise<string> => {
@@ -2062,6 +2063,28 @@ describe("lunora migrate apply / status --sql", () => {
         expect(result.error).toMatch(/predates `migrate apply`/u);
     });
 
+    it("escapes C1 and bidi characters in the refused reply it prints, and the printed JSON still parses back to the reply", async () => {
+        expect.assertions(5);
+
+        const reply = { detail: "bad\u009B31m\u202Etail" };
+        const infos: string[] = [];
+        const logger: Logger = { error: () => {}, info: (message: string) => infos.push(message), success: () => {}, warn: () => {} };
+        const result = await runMigrateSqlCommand({
+            cwd: sqlWorkdir,
+            fetchImpl: recordSql([], 500, reply),
+            logger,
+            token: "s3cret",
+            url: "http://localhost:9999",
+        });
+        const printed = infos.find((line) => line.startsWith("{")) ?? "";
+
+        expect(result.code).not.toBe(0);
+        expect(printed).not.toMatch(JSON_RAW_CONTROL);
+        expect(printed).toContain(String.raw`\u009b31m\u202etail`);
+        expect(printed).toContain("bad");
+        expect(JSON.parse(printed)).toStrictEqual(reply);
+    });
+
     it("apply --dry-run through the dispatch plans against a remote worker without --yes, and says so", async () => {
         expect.assertions(3);
 
@@ -2328,6 +2351,99 @@ describe("lunora migrate apply / status --sql", () => {
 
         expect(refused.code).toBe(EXIT_CODE.CONFLICT);
         expect(refused.error).toMatch(/1 SQL file\(s\) would be refused when applied: 002_drop_emails\.sql/u);
+    });
+
+    describe("the per-file plan a dry run prints", () => {
+        const planLogger = (): { lines: string[]; logger: Logger } => {
+            const lines: string[] = [];
+            const record = (message: string): number => lines.push(message);
+
+            return { lines, logger: { error: record, info: record, success: record, warn: record } };
+        };
+
+        it("prints a plain file name, state and statement unchanged", async () => {
+            expect.assertions(2);
+
+            const { lines, logger } = planLogger();
+
+            await runMigrateSqlCommand({
+                cwd: sqlWorkdir,
+                dryRun: true,
+                fetchImpl: recordSql([], 200, {
+                    files: [
+                        {
+                            destructive: [],
+                            name: "001_create_emails.sql",
+                            rootOnly: [],
+                            skipped: [],
+                            state: "pending",
+                            statements: ["CREATE TABLE a (id TEXT);\nSELECT 1;"],
+                        },
+                        { destructive: [], name: "002_drop_emails.sql", rootOnly: [], skipped: [], state: "pending", statements: [] },
+                    ],
+                }),
+                logger,
+                token: "s3cret",
+                url: "http://localhost:9999",
+            });
+
+            expect(lines).toContain("pending   001_create_emails.sql (1 statement(s))");
+            expect(lines).toContain("    CREATE TABLE a (id TEXT);\n    SELECT 1;");
+        });
+
+        it("strips terminal control sequences from the statements of a planned file", async () => {
+            expect.assertions(2);
+
+            const { lines, logger } = planLogger();
+
+            await runMigrateSqlCommand({
+                cwd: sqlWorkdir,
+                dryRun: true,
+                fetchImpl: recordSql([], 200, {
+                    files: [
+                        {
+                            destructive: [],
+                            name: "001_create_emails.sql",
+                            rootOnly: [],
+                            skipped: [],
+                            state: "pending",
+                            statements: [`${HOSTILE_BODY}\nSELECT ${HOSTILE_BODY};`],
+                        },
+                        { destructive: [], name: "002_drop_emails.sql", rootOnly: [], skipped: [], state: "pending", statements: [] },
+                    ],
+                }),
+                logger,
+                token: "s3cret",
+                url: "http://localhost:9999",
+            });
+
+            // The statement is split on the CLI's own line breaks before it is cleaned, so each part is checked on its own.
+            expect(lines.filter((line) => line.split("\n").some((part) => TERMINAL_CONTROL.test(part)))).toStrictEqual([]);
+            expect(lines).toContain(`    ${HOSTILE_BODY_INERT}\n    SELECT ${HOSTILE_BODY_INERT};`);
+        });
+
+        it("strips terminal control sequences from the file names a refused plan lists", async () => {
+            expect.assertions(2);
+
+            const { logger } = planLogger();
+            const refused = await runMigrateSqlCommand({
+                cwd: sqlWorkdir,
+                dryRun: true,
+                fetchImpl: recordSql([], 200, {
+                    files: [
+                        { destructive: [], name: "001_create_emails.sql", rootOnly: [], skipped: [], state: "pending", statements: [] },
+                        { destructive: [], name: "002_drop_emails.sql", rootOnly: [], skipped: [], state: "pending", statements: [] },
+                    ],
+                    refused: [`r${HOSTILE_BODY}.sql`],
+                }),
+                logger,
+                token: "s3cret",
+                url: "http://localhost:9999",
+            });
+
+            expect(refused.error).not.toMatch(TERMINAL_CONTROL);
+            expect(refused.error).toContain(`would be refused when applied: r${HOSTILE_BODY_INERT}.sql.`);
+        });
     });
 
     it("refuses a --baseline-through that names no file, even when the directory has no SQL files", async () => {

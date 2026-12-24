@@ -12,6 +12,7 @@ import type { CloudflareOptions } from "../../src/commands/cloudflare/index";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
 import { runExecute } from "../helpers/execute";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const recordingLogger = (): { lines: string[]; logger: Logger } => {
     const lines: string[] = [];
@@ -189,6 +190,21 @@ describe("lunora cloudflare ai-gateway", () => {
         expect(result.code).toBe(EXIT_CODE.PERMISSION);
         expect(result.error).toContain("403");
         expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toBe(WRANGLER);
+    });
+
+    it.each([
+        ["an errors[].message", () => Response.json({ errors: [{ code: 1, message: HOSTILE_BODY }], result: null, success: false }, { status: 403 })],
+        ["a non-JSON body", () => new Response(HOSTILE_BODY, { status: 502 })],
+    ])("strips terminal control sequences from %s", async (_label, respond) => {
+        expect.assertions(3);
+
+        const fetch = (async () => respond()) as unknown as typeof globalThis.fetch;
+        const result = await runAiGatewayCommand({ cwd: workdir, environment: ENVIRONMENT, fetch, logger: recordingLogger().logger });
+        const message = result.error ?? "";
+
+        expect(result.code).not.toBe(EXIT_CODE.SUCCESS);
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toContain(HOSTILE_BODY_INERT);
     });
 
     it("rejects a stray argument as bad usage, without touching the config", async () => {

@@ -13,6 +13,7 @@
  * duplicating it.
  */
 import { capErrorBody } from "../../../../../shared/cap-error-body";
+import { displaySafe } from "../../../../../shared/display-safe";
 import { resolveAdminBearer } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
@@ -70,13 +71,13 @@ const describeBody = (text: string): string => {
         const body = JSON.parse(text) as { error?: { message?: unknown } };
 
         if (typeof body.error?.message === "string" && body.error.message.length > 0) {
-            return capErrorBody(body.error.message);
+            return displaySafe(capErrorBody(body.error.message));
         }
     } catch {
         // Not JSON: fall through to the raw text.
     }
 
-    return capErrorBody(text.trim());
+    return displaySafe(capErrorBody(text.trim()));
 };
 
 /** Hint appended to the refusals a user can act on. */

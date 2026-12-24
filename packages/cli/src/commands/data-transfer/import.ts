@@ -9,6 +9,7 @@
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 
+import { displaySafe, displaySafeJson } from "../../../../../shared/display-safe";
 import { createExportEndTracker } from "../../../../../shared/export-end";
 import { resolveAdminCredential, targetsRemoteWorker } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
@@ -16,6 +17,7 @@ import type { Refusal } from "../../util/exit-code";
 import { EXIT_CODE, isRefusal } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { CommandResult, OutputFormat } from "../../util/output-format";
+import readJson from "../../util/read-json";
 import { tuiConfirm } from "../../util/tui-prompts";
 import { CONVEX_STORAGE_TABLE } from "../convex-snapshot";
 import type { ImportBatcher, ImportRowError, ImportShardFailure, ImportTotals } from "./import-batcher";
@@ -725,18 +727,18 @@ const reportImportOutcome = (
     },
 ): void => {
     for (const warning of outcome.warnings) {
-        logger.warn(warning);
+        logger.warn(displaySafe(warning));
     }
 
     const unaccounted = outcome.received - outcome.insertedTotal - outcome.replaced - outcome.conflicts - outcome.errorCount;
 
     if (unaccounted > 0) {
-        logger.warn(`${String(unaccounted)} of ${String(outcome.received)} rows were neither inserted, replaced, conflicted, nor reported as errors`);
+        logger.warn(`${displaySafe(unaccounted)} of ${displaySafe(outcome.received)} rows were neither inserted, replaced, conflicted, nor reported as errors`);
     }
 
-    const replaced = `${outcome.replaced > 0 ? `${String(outcome.replaced)} replaced, ` : ""}${outcome.deleted > 0 ? `${String(outcome.deleted)} deleted, ` : ""}`;
+    const replaced = `${outcome.replaced > 0 ? `${displaySafe(outcome.replaced)} replaced, ` : ""}${outcome.deleted > 0 ? `${displaySafe(outcome.deleted)} deleted, ` : ""}`;
     // A replaced row was written too, so it counts toward the imported total; the breakdown names it.
-    const summary = `imported ${String(outcome.insertedTotal + outcome.replaced)} of ${String(outcome.received)} rows (${replaced}${String(outcome.conflicts)} conflicts, ${String(outcome.errorCount)} errors)`;
+    const summary = `imported ${displaySafe(outcome.insertedTotal + outcome.replaced)} of ${displaySafe(outcome.received)} rows (${replaced}${displaySafe(outcome.conflicts)} conflicts, ${String(outcome.errorCount)} errors)`;
 
     // A run that exits 1 must not end on a green line — the summary is the last
     // thing an operator reads, and only the exit code disagreed with it.
@@ -903,7 +905,7 @@ const refuseFile = (options: ImportCommandOptions, check: ImportPass, refusal: s
 
     // Pretty mode only: in json the same object is the document's `summary`.
     if (options.format !== "json") {
-        options.logger.info(JSON.stringify(body, undefined, 2));
+        options.logger.info(displaySafeJson(body, 2));
     }
 
     if (check.streamFailure !== undefined) {
@@ -923,7 +925,7 @@ const refuseFile = (options: ImportCommandOptions, check: ImportPass, refusal: s
 
     for (const shard of check.batcher.totals.failed) {
         options.logger.error(
-            `import: shard "${shard.shardKey}" was never reached${shard.timedOut ? " (timed out)" : ""} — no rows were written: ${shard.message}`,
+            `import: shard "${displaySafe(shard.shardKey)}" was never reached${shard.timedOut ? " (timed out)" : ""} — no rows were written: ${displaySafe(shard.message)}`,
         );
     }
 
@@ -981,7 +983,7 @@ const logUnmigratedRefusal = (options: ImportCommandOptions, check: ImportPass):
 const logUnreachedShards = (logger: Logger, shards: ImportShardFailure[]): void => {
     for (const shard of shards) {
         logger.error(
-            `import: shard "${shard.shardKey}" was never reached${shard.timedOut ? " (timed out)" : ""} — its rows were NOT written: ${shard.message}`,
+            `import: shard "${displaySafe(shard.shardKey)}" was never reached${shard.timedOut ? " (timed out)" : ""} — its rows were NOT written: ${displaySafe(shard.message)}`,
         );
     }
 };
@@ -1008,7 +1010,7 @@ const probeDryRunSupport = async (target: ImportPassTarget, mode: ImportMode): P
             return `the worker at ${target.requestUrl} answered HTTP ${String(response.status)} to the check`;
         }
 
-        const json = (await response.json()) as { deleted?: unknown; dryRun?: unknown; onConflict?: unknown };
+        const json = await readJson<{ deleted?: unknown; dryRun?: unknown; onConflict?: unknown }>(response, "its answer");
 
         if (json.dryRun !== true) {
             return `the worker at ${target.requestUrl} predates ?dryRun=true, so it would write the file while checking it; deploy the current runtime and import again`;
@@ -1163,7 +1165,9 @@ const pruneRefusal = async (plan: ImportPlan | undefined, mode: ImportMode, targ
 
     const [first] = batcher.totals.errors;
 
-    return first === undefined ? undefined : `${String(batcher.totals.errors.length)} planned delete(s) refused, first: ${first.table} ${first.message}`;
+    return first === undefined
+        ? undefined
+        : `${String(batcher.totals.errors.length)} planned delete(s) refused, first: ${displaySafe(first.table)} ${displaySafe(first.message)}`;
 };
 
 /**
@@ -1420,7 +1424,7 @@ const runImportCommand = async (options: ImportCommandOptions): Promise<ImportCo
     // the same object IS the document's `summary`, and printing it here too said
     // the whole thing twice per run.
     if (options.format !== "json") {
-        options.logger.info(JSON.stringify(body, undefined, 2));
+        options.logger.info(displaySafeJson(body, 2));
     }
 
     reportImportOutcome(options.logger, {

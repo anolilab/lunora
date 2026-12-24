@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { displaySafe } from "../../../../../shared/display-safe";
 import { resolveAdminCredential, targetsRemoteWorker } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
@@ -188,12 +189,17 @@ const createPlane = (baseUrl: string, token: string, fetchImpl: FetchLike) => {
             const reason =
                 response.status === 403
                     ? "the root admin token is required (a named admin token cannot create accounts or write memberships)"
-                    : `HTTP ${String(response.status)}: ${answer}`;
+                    : `HTTP ${String(response.status)}: ${displaySafe(answer)}`;
 
             throw new SeedRequestError(`${method} ${path}: ${reason}`, response.status);
         }
 
-        return JSON.parse(answer) as T;
+        try {
+            return JSON.parse(answer) as T;
+        } catch {
+            // The parse error quotes the body raw, terminal controls included.
+            throw new SeedRequestError(`${method} ${path}: the worker's answer is not JSON`, response.status);
+        }
     };
 
     /** Every row of a paged listing: a member or organization past the first page must not look absent. */

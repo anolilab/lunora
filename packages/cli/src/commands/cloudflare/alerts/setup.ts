@@ -1,6 +1,7 @@
 /**
  * `lunora cloudflare alerts setup` — plan, confirm, write, and read back the usage alerts.
  */
+import { displaySafe, displaySafeJson } from "../../../../../../shared/display-safe";
 import { EXIT_CODE } from "../../../util/exit-code";
 import type { Logger } from "../../../util/logger";
 import type { OutputFormat } from "../../../util/output-format";
@@ -106,17 +107,17 @@ const BASIS_LABELS: Record<Basis, (alert: PlannedAlert) => string> = {
 };
 
 const describeRecipients = (recipients: PlannedAlert["recipients"]): string => {
-    const parts = [...recipients.added.map((target) => `+${target}`), ...recipients.removed.map((target) => `-${target}`)];
+    const parts = [...recipients.added.map((target) => `+${displaySafe(target)}`), ...recipients.removed.map((target) => `-${displaySafe(target)}`)];
 
     return parts.length === 0 ? "recipients unchanged" : `recipients ${parts.join(" ")}`;
 };
 
 const describeAlert = (alert: PlannedAlert): string => {
     const source = alert.productSource === "documented" ? "documented id" : "offered by the account";
-    const moved = alert.previousProduct === undefined ? "" : `, product was ${alert.previousProduct.join(", ") || "none"}`;
+    const moved = alert.previousProduct === undefined ? "" : `, product was ${displaySafe(alert.previousProduct.join(", ")) || "none"}`;
 
     return (
-        `${alert.action.padEnd(9)} ${alert.body.name} — product ${alert.product} (${source}${moved}), limit ${formatNumber(alert.threshold)} ` +
+        `${alert.action.padEnd(9)} ${alert.body.name} — product ${displaySafe(alert.product)} (${source}${moved}), limit ${formatNumber(alert.threshold)} ` +
         `(${BASIS_LABELS[alert.basis](alert)}); ${describeRecipients(alert.recipients)}`
     );
 };
@@ -131,21 +132,23 @@ const logPlan = (plan: AlertPlan, multiplier: number, period: UsagePeriod, logge
     }
 
     for (const skip of plan.skipped) {
-        logger.info(`  skipped   ${labelOf(skip.metric)} — ${skip.reason}`);
+        logger.info(`  skipped   ${labelOf(skip.metric)} — ${displaySafe(skip.reason)}`);
 
         if (skip.warning !== undefined) {
-            logger.warn(`${labelOf(skip.metric)}: the existing alert ${skip.warning}.`);
+            logger.warn(`${labelOf(skip.metric)}: the existing alert ${displaySafe(skip.warning)}.`);
         }
     }
 
     for (const orphan of plan.orphans) {
         logger.warn(
-            `"${orphan.name ?? "?"}" (${orphan.id ?? "?"}) is named like a \`lunora cloudflare alerts\` policy but matches no metric; it was left alone.`,
+            `"${displaySafe(orphan.name ?? "?")}" (${displaySafe(orphan.id ?? "?")}) is named like a \`lunora cloudflare alerts\` policy but matches no metric; it was left alone.`,
         );
     }
 
     for (const duplicate of plan.duplicates) {
-        logger.warn(`"${duplicate.name ?? "?"}" exists more than once; ${duplicate.id ?? "?"} was left alone — delete the extra one in the dashboard.`);
+        logger.warn(
+            `"${displaySafe(duplicate.name ?? "?")}" exists more than once; ${displaySafe(duplicate.id ?? "?")} was left alone — delete the extra one in the dashboard.`,
+        );
     }
 
     if (plan.skipped.some((skip) => skip.kind === "unit-unverified" || skip.kind === "ambiguous")) {
@@ -168,7 +171,7 @@ const confirmApply = async (options: SetupOptions, changes: ReadonlyArray<Planne
     }
 
     const removed = changes.flatMap((alert) => alert.recipients.removed);
-    const warning = removed.length === 0 ? "" : ` This REMOVES recipients: ${[...new Set(removed)].join(", ")}.`;
+    const warning = removed.length === 0 ? "" : ` This REMOVES recipients: ${displaySafe([...new Set(removed)].join(", "))}.`;
     const confirmed = await (options.confirm ?? tuiConfirm)(`Apply ${String(changes.length)} notification policy change(s)?${warning}`);
 
     if (!confirmed) {
@@ -244,18 +247,18 @@ const readBack = async (client: CloudflareClient, written: ReadonlyArray<{ alert
                 };
 
                 logger.info(
-                    `Cloudflare stored "${entry.name ?? alert.body.name}": product ${JSON.stringify(entry.product)}, limit ${JSON.stringify(entry.limit)}.`,
+                    `Cloudflare stored "${displaySafe(entry.name ?? alert.body.name)}": product ${displaySafeJson(entry.product)}, limit ${displaySafeJson(entry.limit)}.`,
                 );
 
                 if (JSON.stringify(entry.limit) !== JSON.stringify(alert.body.filters.limit)) {
                     logger.warn(
-                        `"${alert.body.name}": Cloudflare stored limit ${JSON.stringify(entry.limit)}, not the ${JSON.stringify(alert.body.filters.limit)} sent.`,
+                        `"${alert.body.name}": Cloudflare stored limit ${displaySafeJson(entry.limit)}, not the ${displaySafeJson(alert.body.filters.limit)} sent.`,
                     );
                 }
 
                 return entry;
             } catch (error) {
-                logger.warn(`Could not read "${alert.body.name}" back: ${error instanceof Error ? error.message : String(error)}`);
+                logger.warn(`Could not read "${alert.body.name}" back: ${displaySafe(error instanceof Error ? error.message : String(error))}`);
 
                 return { id };
             }

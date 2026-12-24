@@ -10,6 +10,7 @@ import { runAdminTokenCommand } from "../../src/commands/admin-token/handler";
 import type { FetchLike } from "../../src/commands/run/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, rawBodyFetch, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const capturingLogger = (): { lines: string[]; logger: Logger } => {
     const lines: string[] = [];
@@ -107,6 +108,21 @@ describe("lunora admin-token", () => {
         expect(refused.code).not.toBe(0);
     });
 
+    it("strips terminal control sequences from the worker's error body", async () => {
+        expect.assertions(2);
+
+        const result = await runAdminTokenCommand({
+            ...BASE,
+            fetchImpl: rawBodyFetch(500, HOSTILE_BODY),
+            logger: capturingLogger().logger,
+            subcommand: "list",
+        });
+        const message = result.error ?? "";
+
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toContain(HOSTILE_BODY_INERT);
+    });
+
     it("fails a create whose answer carries no token, instead of printing 'undefined' and exiting 0", async () => {
         expect.assertions(3);
 
@@ -140,6 +156,45 @@ describe("lunora admin-token", () => {
         expect(result.code).toBe(EXIT_CODE.FAILURE);
         expect(calls.map((call) => call.method)).toStrictEqual(["POST"]);
         expect(result.error).toContain("lunora admin-token revoke ci");
+    });
+
+    it("strips terminal control sequences from the names, secret and scopes a create answer carries", async () => {
+        expect.assertions(2);
+
+        const { lines, logger } = capturingLogger();
+
+        await runAdminTokenCommand({
+            ...BASE,
+            fetchImpl: answering({ createdAt: 1, name: `ci${HOSTILE_BODY}`, scopes: [`s${HOSTILE_BODY}`], token: `lnat${HOSTILE_BODY}` }, 201, []),
+            logger,
+            name: "ci",
+            subcommand: "create",
+        });
+
+        expect(lines.join("")).not.toMatch(TERMINAL_CONTROL);
+        expect(lines).toStrictEqual([
+            `success created admin token "ci${HOSTILE_BODY_INERT}" — copy it now, it is not shown again:`,
+            `info lnat${HOSTILE_BODY_INERT}`,
+            `info scopes: s${HOSTILE_BODY_INERT}`,
+        ]);
+    });
+
+    it("strips terminal control sequences from the token names and scopes a listing carries", async () => {
+        expect.assertions(2);
+
+        const { lines, logger } = capturingLogger();
+
+        await runAdminTokenCommand({
+            ...BASE,
+            fetchImpl: answering({ tokens: [{ createdAt: 0, name: `ci${HOSTILE_BODY}`, scopes: [`s${HOSTILE_BODY}`] }] }, 200, []),
+            logger,
+            subcommand: "list",
+        });
+
+        expect(lines.join("")).not.toMatch(TERMINAL_CONTROL);
+        expect(lines).toStrictEqual([
+            `info ci${HOSTILE_BODY_INERT}  created 1970-01-01T00:00:00.000Z  last used never  expires never  scopes s${HOSTILE_BODY_INERT}`,
+        ]);
     });
 
     it("marks a listed token whose row outlived its revocation", async () => {

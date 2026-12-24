@@ -9,6 +9,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolveSchemaDirectory } from "@lunora/config";
 import { join } from "@visulima/path";
 
+import { displaySafe, displaySafeJson } from "../../../../../shared/display-safe";
 import { resolveAdminCredential, targetsRemoteWorker } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import { EXIT_CODE, exitCodeForStatus } from "../../util/exit-code";
@@ -95,7 +96,12 @@ const logSqlFilePlan = (logger: Logger, file: MigrateSqlFilePlan, dryRun: boolea
 
     if (dryRun) {
         for (const statement of file.statements) {
-            logger.info(`    ${statement.split("\n").join("\n    ")}`);
+            logger.info(
+                `    ${statement
+                    .split("\n")
+                    .map((line) => displaySafe(line))
+                    .join("\n    ")}`,
+            );
         }
     }
 
@@ -311,7 +317,7 @@ const replyRefusal = (
 
     if (!response.ok) {
         // The reply is only printed when it failed: on success the per-file lines below say what happened.
-        logger.info(JSON.stringify(body, undefined, 2));
+        logger.info(displaySafeJson(body, 2));
 
         return refuse(
             logger,
@@ -344,7 +350,7 @@ const unfinishedRun = (
         if (options.refused.length > 0) {
             return refuse(
                 options.logger,
-                `${String(options.refused.length)} SQL file(s) would be refused when applied: ${options.refused.join(", ")}. See the statements listed above.`,
+                `${String(options.refused.length)} SQL file(s) would be refused when applied: ${displaySafe(options.refused.join(", "))}. See the statements listed above.`,
                 EXIT_CODE.CONFLICT,
             );
         }

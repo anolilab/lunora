@@ -41,13 +41,26 @@ const DISPLAY_UNSAFE_CHARS = /[\u0000-\u0008\u000A-\u001F\u007F-\u009F\u202A-\u2
  */
 const JSON_UNESCAPED_UNSAFE_CHARS = /[\u007F-\u009F\u202A-\u202E\u2066-\u2069]/gu;
 
-/** Strip everything that could repaint or reorder the line this value is rendered on. */
-export const displaySafe = (value: string): string => value.replaceAll(DISPLAY_UNSAFE_CHARS, "");
+/**
+ * Strip everything that could repaint or reorder the line this value is rendered on.
+ *
+ * Takes any value and stringifies it the way a template literal would: remote fields
+ * reach here cast from JSON rather than checked, and a field that arrives as a number
+ * or an object must still print instead of throwing halfway through a listing.
+ */
+export const displaySafe = (value: unknown): string => String(value).replaceAll(DISPLAY_UNSAFE_CHARS, "");
 
 /**
  * `JSON.stringify` for a line printed to a terminal (`--ndjson`): the controls it
  * leaves raw are written as `\uXXXX` escapes instead, which parse back to the
  * same value, so the output stays lossless for `jq` and inert on a TTY.
+ *
+ * `space` indents like `JSON.stringify`'s: the newlines it adds are the
+ * serializer's own, and every newline inside a string value stays escaped.
  */
-export const displaySafeJson = (value: unknown): string =>
-    JSON.stringify(value).replaceAll(JSON_UNESCAPED_UNSAFE_CHARS, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+export const displaySafeJson = (value: unknown, space?: number): string =>
+    // `JSON.stringify` returns undefined for undefined; print it as a template literal would.
+    (JSON.stringify(value, undefined, space) ?? "undefined").replaceAll(
+        JSON_UNESCAPED_UNSAFE_CHARS,
+        (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );

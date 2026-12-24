@@ -11,6 +11,7 @@ import { runResetCommand } from "../../src/commands/reset/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
 import { describePulledSnapshots, PULLED_SNAPSHOT_DIR, readPulledSnapshots, writePulledSnapshot } from "../../src/util/pulled-snapshot";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 type Doc = Record<string, unknown> & { _id: string };
 
@@ -26,6 +27,14 @@ const stream = (text: string): ReadableStream<Uint8Array> =>
             controller.close();
         },
     });
+
+/** The deployed worker answers an export with `body`, whatever was asked; every other origin is the fake pair. */
+const exportingBody =
+    (workers: { fetchImpl: StreamingFetchLike }, body: string): StreamingFetchLike =>
+    async (url, init) =>
+        new URL(url).origin === DEPLOYED
+            ? { body: stream(body), json: async () => undefined, ok: true, status: 200, text: async () => "" }
+            : workers.fetchImpl(url, init);
 
 const json = (value: unknown): Awaited<ReturnType<StreamingFetchLike>> => {
     return { body: null, json: async () => value, ok: true, status: 200, text: async () => JSON.stringify(value) };
@@ -574,6 +583,25 @@ export default defineSchema({
         expect(workers.ids(LOCAL, "posts")).toStrictEqual(["p1"]);
     });
 
+    it.each([
+        { expected: "posts", table: "posts" },
+        { expected: `p${HOSTILE_BODY_INERT}`, table: `p${HOSTILE_BODY}` },
+    ])("names the table of an unrequested export row ($expected) without the terminal controls it carries", async ({ expected, table }) => {
+        expect.assertions(2);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const body = `${JSON.stringify({ doc: { _id: "x1" }, table })}\n${exportEndLine(1)}`;
+        const fetchImpl = exportingBody(workers, body);
+        const { lines, logger } = capture();
+
+        await runPullCommand({ cwd, fetchImpl, from: "production", logger, tables: "users", yes: true });
+
+        expect(lines.join(" ")).not.toMatch(TERMINAL_CONTROL);
+        expect(lines.join(" ")).toContain(`holds rows of ${expected}, which pull did not ask for; nothing was written locally`);
+    });
+
     it.each(["{oops", "null"])("names the line of an export record that is not a JSON object (%s), and writes nothing", async (bad) => {
         expect.assertions(3);
 
@@ -581,10 +609,7 @@ export default defineSchema({
 
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
         const body = `${JSON.stringify({ doc: { _id: "u1", name: "deployed" }, table: "users" })}\n${bad}\n${exportEndLine(2)}`;
-        const fetchImpl: StreamingFetchLike = async (url, init) =>
-            new URL(url).origin === DEPLOYED
-                ? { body: stream(body), json: async () => undefined, ok: true, status: 200, text: async () => "" }
-                : workers.fetchImpl(url, init);
+        const fetchImpl = exportingBody(workers, body);
         const { lines, logger } = capture();
         const result = await runPullCommand({ cwd, fetchImpl, from: "production", logger, tables: "users", yes: true });
 

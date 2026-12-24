@@ -25,6 +25,7 @@ import {
 } from "@lunora/config/cli";
 
 import { DEV_ENVIRONMENT_VARS, isDevelopmentMarker } from "../../../../../shared/dev-environment";
+import { displaySafe } from "../../../../../shared/display-safe";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { detectPackageManager, toolchainExecArgs } from "../../util/detect-package-manager";
@@ -768,7 +769,7 @@ const runEnvDiff = async (context: EnvContext): Promise<EnvCommandResult> => {
     }
 
     for (const key of remoteOnly) {
-        logger.info(`remote only (in Cloudflare, not ${devVariablesFile}): ${key}`);
+        logger.info(`remote only (in Cloudflare, not ${devVariablesFile}): ${displaySafe(key)}`);
     }
 
     await warnRequiredMissing(context, missingRequired, environmentFlag, (key) => secretPutCommand(context, key));

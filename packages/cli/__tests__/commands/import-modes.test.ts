@@ -9,6 +9,7 @@ import type { StreamingFetchLike } from "../../src/commands/data-transfer";
 import { runImportCommand } from "../../src/commands/data-transfer";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 type Doc = Record<string, unknown> & { _id: string };
 
@@ -329,6 +330,63 @@ describe("lunora import --mode", () => {
         expect(result.code).toBe(1);
         expect(result.error).toMatch(/would refuse the deletes/u);
         expect(worker.writes).toStrictEqual([]);
+    });
+
+    describe("a delete check that reports refused rows", () => {
+        const refusingDeletes =
+            (worker: ReturnType<typeof fakeWorker>, table: string, message: string): StreamingFetchLike =>
+            async (input, init) => {
+                const isDeleteCheck = new URL(input).searchParams.get("dryRun") === "true" && String(init?.body ?? "").includes('"op":"delete"');
+
+                return isDeleteCheck
+                    ? json({
+                          conflicts: 0,
+                          deleted: 0,
+                          dryRun: true,
+                          errors: [{ code: "BAD_ROW", line: 1, message, table }],
+                          inserted: {},
+                          received: 1,
+                          replaced: 0,
+                      })
+                    : worker.fetchImpl(input, init);
+            };
+
+        it("names the first refused table and message unchanged when they are plain", async () => {
+            expect.assertions(2);
+
+            const worker = fakeWorker({ users: [{ _id: "u1" }, { _id: "u2" }] });
+
+            const result = await runImportCommand({
+                fetchImpl: refusingDeletes(worker, "users", "not allowed"),
+                file: writeFile(SNAPSHOT),
+                logger: capture().logger,
+                mode: "replace",
+                token: "t",
+                yes: true,
+            });
+
+            expect(result.error).toContain("1 planned delete(s) refused, first: users not allowed");
+            expect(worker.writes).toStrictEqual([]);
+        });
+
+        it("strips terminal control sequences from the first refused table and message", async () => {
+            expect.assertions(2);
+
+            const worker = fakeWorker({ users: [{ _id: "u1" }, { _id: "u2" }] });
+            const { lines, logger } = capture();
+
+            const result = await runImportCommand({
+                fetchImpl: refusingDeletes(worker, `t${HOSTILE_BODY}`, HOSTILE_BODY),
+                file: writeFile(SNAPSHOT),
+                logger,
+                mode: "replace",
+                token: "t",
+                yes: true,
+            });
+
+            expect(`${result.error ?? ""} ${lines.join(" ")}`).not.toMatch(TERMINAL_CONTROL);
+            expect(result.error).toContain(`1 planned delete(s) refused, first: t${HOSTILE_BODY_INERT} ${HOSTILE_BODY_INERT}`);
+        });
     });
 
     it("replace writes nothing when the delete check could not reach every shard", async () => {

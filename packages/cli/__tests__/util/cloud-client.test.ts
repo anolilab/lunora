@@ -6,9 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DeployEvent } from "../../src/util/cloud-client";
 import { collectAssets, deployToCloud, fetchEjectPackage, resolveDeployConfigPath, rollbackDeployment } from "../../src/util/cloud-client";
+import { TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 /** The slice of `fetch` these tests actually drive — the real signature is wider. */
 type FetchStub = (url: string, init: RequestInit) => Promise<Response>;
+
+/** Clears the screen, hides and reorders what follows: stripped of its controls, `[2J8mtail` is inert text. */
+const HOSTILE = "\u001B[2J\u009B8m\u202Etail\u0007";
 
 const ndjsonResponse = (lines: object[]): Response => new Response(`${lines.map((line) => JSON.stringify(line)).join("\n")}\n`, { status: 200 });
 
@@ -66,6 +70,34 @@ describe(deployToCloud, () => {
             ),
         ).rejects.toThrow(/deploy request failed \(403\): bad key/);
     });
+
+    it("strips terminal control sequences from the server detail of a failed deploy", async () => {
+        expect.assertions(2);
+
+        const fetchImpl = vi.fn<FetchStub>(
+            async () => new Response(`bad\u001B]0;owned\u0007key${HOSTILE}`, { status: 403 }),
+        ) as unknown as typeof globalThis.fetch;
+        const error = await deployToCloud(
+            { apiUrl: "https://cloud", bundle: "b", deployKey: "x", fetch: fetchImpl, manifest: { bindings: [] }, projectId: "p", scriptName: "s" },
+            () => {},
+        ).catch((error_: unknown) => error_ as Error);
+
+        expect((error as Error).message).toBe("deploy request failed (403): bad]0;ownedkey[2J8mtail");
+        expect((error as Error).message).not.toMatch(TERMINAL_CONTROL);
+    });
+
+    it("strips terminal control sequences from a deploy stream line that is not JSON", async () => {
+        expect.assertions(2);
+
+        const fetchImpl = vi.fn<FetchStub>(async () => new Response(`<html>${HOSTILE}\n`, { status: 200 })) as unknown as typeof globalThis.fetch;
+        const error = await deployToCloud(
+            { apiUrl: "https://cloud", bundle: "b", deployKey: "x", fetch: fetchImpl, manifest: { bindings: [] }, projectId: "p", scriptName: "s" },
+            () => {},
+        ).catch((error_: unknown) => error_ as Error);
+
+        expect((error as Error).message).toBe("deploy stream sent a line that is not JSON: <html>[2J8mtail");
+        expect((error as Error).message).not.toMatch(TERMINAL_CONTROL);
+    });
 });
 
 describe(rollbackDeployment, () => {
@@ -94,9 +126,54 @@ describe(rollbackDeployment, () => {
             rollbackDeployment({ apiUrl: "https://cloud", deployKey: "dk", deploymentId: "d", fetch: fetchImpl, organizationId: "o" }),
         ).rejects.toThrow(/rollback failed \(409\)/);
     });
+
+    it("strips terminal control sequences from the server detail of a failed rollback", async () => {
+        expect.assertions(1);
+
+        const fetchImpl = vi.fn<FetchStub>(async () => new Response(`nope${HOSTILE}`, { status: 409 })) as unknown as typeof globalThis.fetch;
+
+        await expect(
+            rollbackDeployment({ apiUrl: "https://cloud", deployKey: "dk", deploymentId: "d", fetch: fetchImpl, organizationId: "o" }),
+        ).rejects.toThrow(/^rollback failed \(409\): nope\[2J8mtail$/u);
+    });
+
+    it.each([
+        ["a body that is not JSON", () => new Response(`\u001B[2J${HOSTILE}`, { status: 200 }), "is not JSON — check what is serving now"],
+        ["a scriptName that is not a string", () => Response.json({ scriptName: 7 }, { status: 200 }), "names no script — is it older than this CLI?"],
+    ])("says the rollback was accepted when the answer has %s, quoting none of it", async (_label, respond, reason) => {
+        expect.assertions(1);
+
+        const fetchImpl = vi.fn<FetchStub>(async () => respond()) as unknown as typeof globalThis.fetch;
+
+        await expect(
+            rollbackDeployment({ apiUrl: "https://cloud", deployKey: "dk", deploymentId: "d", fetch: fetchImpl, organizationId: "o" }),
+        ).rejects.toThrow(`rollback accepted, but the control plane's answer ${reason}`);
+    });
+
+    it("drops a version that is not a number instead of printing it", async () => {
+        expect.assertions(1);
+
+        const fetchImpl = vi.fn<FetchStub>(async () =>
+            Response.json({ scriptName: "app", version: "2\u001B[2J" }, { status: 200 }),
+        ) as unknown as typeof globalThis.fetch;
+
+        await expect(
+            rollbackDeployment({ apiUrl: "https://cloud", deployKey: "dk", deploymentId: "d", fetch: fetchImpl, organizationId: "o" }),
+        ).resolves.toStrictEqual({ scriptName: "app" });
+    });
 });
 
 describe(fetchEjectPackage, () => {
+    it("strips terminal control sequences from the server detail of a failed eject", async () => {
+        expect.assertions(1);
+
+        const fetchImpl = vi.fn<FetchStub>(async () => new Response(`gone${HOSTILE}`, { status: 404 })) as unknown as typeof globalThis.fetch;
+
+        await expect(fetchEjectPackage({ apiUrl: "https://cloud", deployKey: "dk", deploymentId: "d", fetch: fetchImpl })).rejects.toThrow(
+            /^eject failed \(404\): gone\[2J8mtail$/u,
+        );
+    });
+
     it("hands back the snapshot body unread, with the identity from the headers", async () => {
         expect.assertions(2);
 

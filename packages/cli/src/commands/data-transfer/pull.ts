@@ -24,6 +24,7 @@ import { isDevServerReady, readLiveDevServerState } from "@lunora/config/cli";
 import { join } from "@visulima/path";
 import { Project } from "ts-morph";
 
+import { displaySafe } from "../../../../../shared/display-safe";
 import { exportEndTables } from "../../../../../shared/export-end";
 import { isLoopbackTarget, readDevVariablesToken } from "../../util/admin-token";
 import { normalizeAdminBaseUrl, resolveAdminBaseUrl } from "../../util/admin-url";
@@ -290,7 +291,7 @@ const readSnapshot = async (snapshot: string, tables: string): Promise<{ covered
             }
 
             if (typeof record.table === "string" && (record.table.startsWith("$") || !requested.has(record.table))) {
-                return { unrequested: `rows of ${record.table}, which pull did not ask for`, withRows };
+                return { unrequested: `rows of ${displaySafe(record.table)}, which pull did not ask for`, withRows };
             }
 
             if (typeof record.table === "string") {

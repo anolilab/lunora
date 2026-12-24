@@ -1,3 +1,4 @@
+import { displaySafe } from "../../../../../shared/display-safe";
 import { resolveAdminCredential } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
@@ -56,11 +57,11 @@ const shardsFailure = (logger: Logger, error: string, code: number): ShardsComma
 /** Print the prune outcome for a human: one line per released and unreachable shard, then the totals. */
 const reportPrune = (logger: Logger, result: ShardRegistryPruneResult, dryRun: boolean): void => {
     for (const { shardKey, table } of result.released) {
-        logger.info(`${dryRun ? "would release" : "released"} ${shardKey} (${table})`);
+        logger.info(`${dryRun ? "would release" : "released"} ${displaySafe(shardKey)} (${displaySafe(table)})`);
     }
 
     for (const { message, shardKey, tables } of result.failed) {
-        logger.error(`could not check ${shardKey} (${tables.join(", ")}) — kept: ${message}`);
+        logger.error(`could not check ${displaySafe(shardKey)} (${displaySafe(tables.join(", "))}) — kept: ${displaySafe(message)}`);
     }
 
     const summary = `${String(result.released.length)} ${dryRun ? "would be released" : "released"}, ${String(result.kept.length)} kept (still hold rows), ${String(result.failed.length)} unreachable`;
@@ -130,7 +131,7 @@ const runShardsCommand = async (options: ShardsCommandOptions): Promise<ShardsCo
 
     // 207 is the route's "some shards were unreachable" answer: a result, not a failure.
     if (!response.ok) {
-        return shardsFailure(logger, `shards prune failed: HTTP ${String(response.status)}: ${text}`, exitCodeForStatus(response.status));
+        return shardsFailure(logger, `shards prune failed: HTTP ${String(response.status)}: ${displaySafe(text)}`, exitCodeForStatus(response.status));
     }
 
     let result: ShardRegistryPruneResult;
@@ -138,7 +139,7 @@ const runShardsCommand = async (options: ShardsCommandOptions): Promise<ShardsCo
     try {
         result = JSON.parse(text) as ShardRegistryPruneResult;
     } catch {
-        return shardsFailure(logger, `shards prune failed: worker returned non-JSON: ${text}`, 1);
+        return shardsFailure(logger, `shards prune failed: worker returned non-JSON: ${displaySafe(text)}`, 1);
     }
 
     if (options.format !== "json") {

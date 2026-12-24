@@ -21,6 +21,7 @@ import { temporaryFileName } from "../../src/commands/backup/r2-destination";
 import type { StreamingFetchLike } from "../../src/commands/data-transfer";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const capturingLogger = (): { logger: Logger; logs: string[] } => {
     const logs: string[] = [];
@@ -400,6 +401,192 @@ describe("lunora backup --bucket", () => {
         expect(result.code).toBe(1);
         expect([...worker.bucket.keys()]).toStrictEqual([]);
         expect(logs.some((line) => line.includes("STORAGE_CHECKSUM_MISMATCH"))).toBe(true);
+    });
+
+    it("strips terminal control sequences from the worker's error body when a snapshot cannot be read", async () => {
+        expect.assertions(3);
+
+        const { logger, logs } = capturingLogger();
+        const worker = createWorkerDouble();
+        const key = "backups/lunora-backup-2026-06-02T03-00-00-000Z.ndjson";
+
+        worker.bucket.set(key, Buffer.from(NDJSON, "utf8"));
+        worker.bucket.set(`${key}.manifest.json`, Buffer.from("{}", "utf8"));
+
+        const hostile: StreamingFetchLike = async (input, init) =>
+            new URL(input).pathname === "/_lunora/admin/storage/object" ? errorResponse(500, HOSTILE_BODY) : worker.fetchImpl(input, init);
+
+        await runBackupCommand({ bucket: "default", cwd: workDir, fetchImpl: hostile, logger, subcommand: "list", token: "t", url: "http://localhost:8787" });
+
+        const output = logs.join(" ");
+
+        expect(output).toContain("could not read");
+        expect(output).not.toMatch(TERMINAL_CONTROL);
+        expect(output).toContain(HOSTILE_BODY_INERT);
+    });
+
+    it("strips terminal control sequences from a manifest key and from the parse error of a manifest that is not JSON", async () => {
+        expect.assertions(2);
+
+        const { logger, logs } = capturingLogger();
+        const worker = createWorkerDouble();
+        const key = `backups/lunora-backup-x${HOSTILE_BODY}.ndjson`;
+
+        worker.bucket.set(key, Buffer.from(NDJSON, "utf8"));
+        worker.bucket.set(`${key}.manifest.json`, Buffer.from(HOSTILE_BODY, "utf8"));
+
+        await runBackupCommand({
+            bucket: "default",
+            cwd: workDir,
+            fetchImpl: worker.fetchImpl,
+            logger,
+            subcommand: "list",
+            token: "t",
+            url: "http://localhost:8787",
+        });
+
+        const output = logs.join(" ");
+
+        expect(output).toContain(`ignoring backups/lunora-backup-x${HOSTILE_BODY_INERT}.ndjson.manifest.json`);
+        expect(output).not.toMatch(TERMINAL_CONTROL);
+    });
+
+    describe("manifest fields the bucket supplies", () => {
+        const HOSTILE_KEY = `backups/lunora-backup-2026-06-04T00-00-00-000Z${HOSTILE_BODY}.ndjson`;
+        const CLEAN_KEY = "backups/lunora-backup-2026-06-04T00-00-00-000Z.ndjson";
+
+        const seed = (
+            worker: ReturnType<typeof createWorkerDouble>,
+            key: string,
+            entry: Record<string, unknown>,
+            body: Buffer = Buffer.from(NDJSON, "utf8"),
+        ): void => {
+            worker.bucket.set(key, body);
+            worker.bucket.set(`${key}.manifest.json`, Buffer.from(JSON.stringify({ createdAt: "2026-06-04T00:00:00.000Z", ...entry }), "utf8"));
+        };
+
+        const restore = async (worker: ReturnType<typeof createWorkerDouble>, logger: Logger, target: string): Promise<{ code: number }> =>
+            runBackupCommand({
+                bucket: "default",
+                cwd: workDir,
+                fetchImpl: worker.fetchImpl,
+                logger,
+                mode: "append",
+                subcommand: "restore",
+                target,
+                token: "t",
+                url: "http://localhost:8787",
+                verify: true,
+            });
+
+        it("lists a snapshot whose manifest holds plain values unchanged", async () => {
+            expect.assertions(1);
+
+            const { logger, logs } = capturingLogger();
+            const worker = createWorkerDouble();
+
+            seed(worker, CLEAN_KEY, { bytes: 12, file: CLEAN_KEY, id: "snap-1", rows: 2 });
+
+            await runBackupCommand({
+                bucket: "default",
+                cwd: workDir,
+                fetchImpl: worker.fetchImpl,
+                logger,
+                subcommand: "list",
+                token: "t",
+                url: "http://localhost:8787",
+            });
+
+            expect(logs).toContain(`info: snap-1  2 rows  12 bytes  ${CLEAN_KEY}`);
+        });
+
+        it("strips terminal control sequences from the id, file, row and byte count of a listed snapshot", async () => {
+            expect.assertions(2);
+
+            const { logger, logs } = capturingLogger();
+            const worker = createWorkerDouble();
+
+            seed(worker, HOSTILE_KEY, { bytes: HOSTILE_BODY, file: HOSTILE_KEY, id: HOSTILE_BODY, rows: HOSTILE_BODY });
+
+            await runBackupCommand({
+                bucket: "default",
+                cwd: workDir,
+                fetchImpl: worker.fetchImpl,
+                logger,
+                subcommand: "list",
+                token: "t",
+                url: "http://localhost:8787",
+            });
+
+            expect(logs.join(" ")).not.toMatch(TERMINAL_CONTROL);
+            expect(logs).toContain(
+                `info: ${HOSTILE_BODY_INERT}  ${HOSTILE_BODY_INERT} rows  ${HOSTILE_BODY_INERT} bytes  backups/lunora-backup-2026-06-04T00-00-00-000Z${HOSTILE_BODY_INERT}.ndjson`,
+            );
+        });
+
+        it("verifies a snapshot whose manifest holds plain values and names its file unchanged", async () => {
+            expect.assertions(2);
+
+            const { logger, logs } = capturingLogger();
+            const worker = createWorkerDouble();
+
+            seed(worker, CLEAN_KEY, { bytes: 12, file: CLEAN_KEY, id: "snap-1", rows: 2, sha256: sha256(Buffer.from(NDJSON, "utf8")) });
+
+            const result = await restore(worker, logger, "snap-1");
+
+            expect(result.code).toBe(0);
+            expect(logs).toContain(`success: verified ${CLEAN_KEY} against its recorded sha256`);
+        });
+
+        it("strips terminal control sequences from the file a verified restore names", async () => {
+            expect.assertions(3);
+
+            const { logger, logs } = capturingLogger();
+            const worker = createWorkerDouble();
+
+            seed(worker, HOSTILE_KEY, { bytes: 12, file: HOSTILE_KEY, id: "snap-1", rows: 2, sha256: sha256(Buffer.from(NDJSON, "utf8")) });
+
+            const result = await restore(worker, logger, "snap-1");
+
+            expect(result.code).toBe(0);
+            // The import summary that follows is pretty-printed JSON, whose newlines are the CLI's own.
+            expect(logs.filter((line) => line.startsWith("success: verified")).join(" ")).not.toMatch(TERMINAL_CONTROL);
+            expect(logs).toContain(`success: verified backups/lunora-backup-2026-06-04T00-00-00-000Z${HOSTILE_BODY_INERT}.ndjson against its recorded sha256`);
+        });
+
+        it("strips terminal control sequences from the file and recorded checksum of a failed verification", async () => {
+            expect.assertions(3);
+
+            const { logger, logs } = capturingLogger();
+            const worker = createWorkerDouble();
+
+            seed(worker, HOSTILE_KEY, { bytes: 12, file: HOSTILE_KEY, id: "snap-1", rows: 2, sha256: HOSTILE_BODY });
+
+            const result = await restore(worker, logger, "snap-1");
+
+            expect(result.code).toBe(1);
+            expect(logs.join(" ")).not.toMatch(TERMINAL_CONTROL);
+            expect(logs).toContain(
+                `error: --verify: backups/lunora-backup-2026-06-04T00-00-00-000Z${HOSTILE_BODY_INERT}.ndjson does not match its recorded checksum (expected ${HOSTILE_BODY_INERT}, got ${sha256(Buffer.from(NDJSON, "utf8"))}) — nothing was imported`,
+            );
+        });
+
+        it("strips terminal control sequences from the id of a snapshot with no recorded checksum", async () => {
+            expect.assertions(3);
+
+            const { logger, logs } = capturingLogger();
+            const worker = createWorkerDouble();
+
+            seed(worker, CLEAN_KEY, { bytes: 12, file: CLEAN_KEY, id: HOSTILE_BODY, rows: 2 });
+
+            const result = await restore(worker, logger, HOSTILE_BODY);
+
+            expect(result.code).toBe(EXIT_CODE.USAGE);
+            expect(logs.join(" ")).not.toMatch(TERMINAL_CONTROL);
+            expect(logs).toContain(
+                `error: --verify: backup ${HOSTILE_BODY_INERT} carries no recorded checksum — it was taken by a release before checksums existed`,
+            );
+        });
     });
 
     it("lists snapshots written before checksums existed, and refuses to claim they verify", async () => {

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PackageManager } from "../../src/util/detect-package-manager";
 import type { Logger } from "../../src/util/logger";
 import { compareVersions, distTagFor, formatUpdateNotice, isCacheFresh, isNewer, maybeNotifyUpdate } from "../../src/util/update-notifier";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const recordingLogger = (): { logger: Logger; warns: string[] } => {
     const warns: string[] = [];
@@ -77,6 +78,16 @@ describe("update-notifier helpers", () => {
         expect(formatUpdateNotice("1.0.0-alpha.1", "1.0.0-alpha.2", "alpha")).toContain("@lunora/cli@alpha");
     });
 
+    it("formatUpdateNotice strips terminal controls from the version the registry reported", () => {
+        expect.assertions(2);
+
+        const notice = formatUpdateNotice("1.0.0", `2.0.0${HOSTILE_BODY}`);
+
+        expect(notice).not.toMatch(TERMINAL_CONTROL);
+        // A plain version prints unchanged: "formatUpdateNotice mentions both versions".
+        expect(notice).toContain(`1.0.0 → 2.0.0${HOSTILE_BODY_INERT}`);
+    });
+
     it("formatUpdateNotice names the detected manager's own add-dependency command", () => {
         expect.assertions(3);
 
@@ -118,6 +129,18 @@ describe("maybeNotifyUpdate", () => {
 
         expect(warns).toHaveLength(1);
         expect(warns[0]).toContain("2.0.0");
+    });
+
+    it("warns with the registry's version stripped of terminal controls", async () => {
+        expect.assertions(2);
+
+        const { logger, warns } = recordingLogger();
+
+        await maybeNotifyUpdate({ cacheDir, current: "1.0.0", env: baseEnv, fetchImpl: okFetch(`2.0.0${HOSTILE_BODY}`), isTTY: true, logger, now: () => 1000 });
+
+        expect(warns).toHaveLength(1);
+        // The control character is the assertion; the plain-version control is "warns when a newer version is published".
+        expect(warns[0]).not.toMatch(TERMINAL_CONTROL);
     });
 
     it("stays silent for the unpublished dev version", async () => {

@@ -2,6 +2,7 @@
  * `lunora cloudflare alerts` / `lunora cloudflare alerts status` — last month's usage per product and
  * what, if anything, alerts on it.
  */
+import { displaySafe, displaySafeJson } from "../../../../../../shared/display-safe";
 import type { Logger } from "../../../util/logger";
 import type { CloudflareClient } from "./api";
 import type { AccountState, AlertsResult, MetricStatus } from "./outcome";
@@ -13,7 +14,7 @@ import type { MetricUsage } from "./usage";
 
 const formatUsage = (usage: MetricUsage): string => {
     if (usage.status !== "ok") {
-        return `unavailable (${usage.reason})`;
+        return `unavailable (${displaySafe(usage.reason)})`;
     }
 
     return usage.unit === "microseconds" ? `${formatNumber(usage.value)} µs` : formatNumber(usage.value);
@@ -37,7 +38,10 @@ const coverageOf = (product: string | undefined, noProduct: boolean, alerts: Met
 
 const describeAlerts = (alerts: MetricStatus["alerts"]): string =>
     alerts
-        .map((alert) => `"${alert.name ?? alert.id ?? "?"}" (limit ${JSON.stringify(alert.limit)})${alert.enabled ? "" : " — disabled, not protecting you"}`)
+        .map(
+            (alert) =>
+                `"${displaySafe(alert.name ?? alert.id ?? "?")}" (limit ${displaySafeJson(alert.limit)})${alert.enabled ? "" : " — disabled, not protecting you"}`,
+        )
         .join(", ");
 
 const DESCRIPTIONS: Record<MetricStatus["coverage"], (metric: MetricStatus) => string> = {

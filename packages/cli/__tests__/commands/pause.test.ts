@@ -5,6 +5,7 @@ import { pauseUsageError, runPauseCommand } from "../../src/commands/pause/handl
 import type { FetchLike } from "../../src/commands/run/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, rawBodyFetch, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const capturingLogger = (): { lines: string[]; logger: Logger } => {
     const lines: string[] = [];
@@ -116,5 +117,36 @@ describe("lunora pause / resume", () => {
         const result = await runPauseCommand({ action: "pause", logger: capturingLogger().logger, prod: true });
 
         expect(result.code).toBe(EXIT_CODE.USAGE);
+    });
+
+    it("strips terminal control sequences from the pause reason the worker reports", async () => {
+        expect.assertions(2);
+
+        const { lines, logger } = capturingLogger();
+
+        await runPauseCommand({ ...TARGET, action: "status", fetchImpl: pauseFetch({ paused: true, reason: HOSTILE_BODY, supported: true }, []), logger });
+
+        expect(lines.join("")).not.toMatch(TERMINAL_CONTROL);
+        expect(lines).toStrictEqual([`info paused — ${HOSTILE_BODY_INERT}`]);
+    });
+
+    it("strips terminal control sequences from the worker's error body", async () => {
+        expect.assertions(2);
+
+        const result = await runPauseCommand({ ...TARGET, action: "pause", fetchImpl: rawBodyFetch(500, HOSTILE_BODY), logger: capturingLogger().logger });
+        const message = result.error ?? "";
+
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toContain(HOSTILE_BODY_INERT);
+    });
+
+    it("strips terminal control sequences from a non-JSON success body", async () => {
+        expect.assertions(2);
+
+        const result = await runPauseCommand({ ...TARGET, action: "pause", fetchImpl: rawBodyFetch(200, HOSTILE_BODY), logger: capturingLogger().logger });
+        const message = result.error ?? "";
+
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toContain(HOSTILE_BODY_INERT);
     });
 });

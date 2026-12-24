@@ -171,6 +171,25 @@ describe("lunora data-transfer", () => {
             expect(readdirSync(workDir)).toStrictEqual([]);
         });
 
+        it("strips terminal control sequences from the worker's error body, keeping its text", async () => {
+            expect.assertions(2);
+
+            const errors: string[] = [];
+            const fetchImpl: StreamingFetchLike = async () => {
+                return { body: null, json: async () => undefined, ok: false, status: 500, text: async () => "bad\u001B]0;owned\u0007\u009B2J\u202Etail" };
+            };
+
+            const result = await runExportCommand({
+                fetchImpl,
+                logger: { ...silentLogger(), error: (message) => errors.push(message) },
+                token: "t",
+                url: "http://localhost:8787",
+            });
+
+            expect(errors).toStrictEqual(["export failed: HTTP 500: bad]0;owned2Jtail"]);
+            expect(result.error).toBe("export failed: HTTP 500: bad]0;owned2Jtail");
+        });
+
         it("forwards --tables to the request body", async () => {
             expect.assertions(1);
 

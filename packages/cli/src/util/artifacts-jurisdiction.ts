@@ -17,6 +17,7 @@
 import type { SchemaInfo } from "@lunora/config";
 
 import { cloudflareRestRequest } from "../../../../shared/cloudflare-rest";
+import { displaySafe } from "../../../../shared/display-safe";
 import type { CloudflareEnvironment } from "./cloudflare-credentials";
 import { resolveCloudflareCredentials } from "./cloudflare-credentials";
 
@@ -72,7 +73,7 @@ const failureReason = (outcome: { status: number; text: string }): string => {
         // Not JSON (a gateway page): the status is all there is.
     }
 
-    return messages === "" ? `HTTP ${String(outcome.status)}` : `HTTP ${String(outcome.status)}: ${messages}`;
+    return messages === "" ? `HTTP ${String(outcome.status)}` : `HTTP ${String(outcome.status)}: ${displaySafe(messages)}`;
 };
 
 /**
@@ -117,7 +118,7 @@ const mismatch = (accountId: string, subject: string, jurisdiction: string, actu
         fix:
             `A namespace's jurisdiction cannot change: create one with ${createCall(accountId, "<name>", jurisdiction)}, ` +
             `point the binding's "namespace" at it, and move the repos over.`,
-        message: `${subject} is in the "${actual}" jurisdiction, but the schema pins data to "${jurisdiction}".`,
+        message: `${subject} is in the "${displaySafe(actual)}" jurisdiction, but the schema pins data to "${jurisdiction}".`,
         verdict: "mismatch",
     };
 };

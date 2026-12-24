@@ -17,6 +17,7 @@ import { generateSecretValue } from "@lunora/config/cli";
 import { applyModify, findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 
 import { cloudflareRestRequest } from "../../../../../shared/cloudflare-rest";
+import { displaySafe } from "../../../../../shared/display-safe";
 import { acquireCheckoutLock } from "../../util/checkout-lock";
 import type { CloudflareEnvironment } from "../../util/cloudflare-credentials";
 import { nonEmpty, resolveCloudflareCredentials } from "../../util/cloudflare-credentials";
@@ -392,11 +393,11 @@ const reuseRecorded = async (request: Request, plan: PreviewPlan, recorded: Reco
     // A recorded id that no longer names the recorded resource is never bound: it may be anyone's now.
     if (state !== "present") {
         throw new Error(
-            `the record lists ${recorded.kind} "${recorded.name}" (${recorded.id}), which is ${state === "missing" ? "gone" : "now a different resource"}; run \`lunora preview delete ${plan.slug}\`, then deploy again`,
+            `the record lists ${displaySafe(recorded.kind)} "${displaySafe(recorded.name)}" (${displaySafe(recorded.id)}), which is ${state === "missing" ? "gone" : "now a different resource"}; run \`lunora preview delete ${plan.slug}\`, then deploy again`,
         );
     }
 
-    logger.info(`reusing preview ${recorded.kind} "${recorded.name}" for ${recorded.binding}`);
+    logger.info(`reusing preview ${displaySafe(recorded.kind)} "${displaySafe(recorded.name)}" for ${displaySafe(recorded.binding)}`);
 
     return recorded.id;
 };
@@ -523,7 +524,7 @@ const unrecordedResources = async (request: Request, planned: ReadonlyArray<Plan
         candidates.map(async (resource) => ((await findResource(request, resource.kind, resource.name)) === undefined ? [] : [resource])),
     );
 
-    return found.flat().map((resource) => `${resource.kind} "${resource.name}"`);
+    return found.flat().map((resource) => `${displaySafe(resource.kind)} "${displaySafe(resource.name)}"`);
 };
 
 /**
@@ -602,7 +603,7 @@ const recordRefusal = async (
     if (existing !== undefined && existing.worker !== plan.worker) {
         return {
             code: EXIT_CODE.USAGE,
-            error: `the record for preview "${plan.slug}" names Worker "${existing.worker}", not "${plan.worker}" (the app was renamed since it was deployed); run \`lunora preview delete ${plan.slug}\` first, then deploy it again`,
+            error: `the record for preview "${plan.slug}" names Worker "${displaySafe(existing.worker)}", not "${plan.worker}" (the app was renamed since it was deployed); run \`lunora preview delete ${plan.slug}\` first, then deploy it again`,
         };
     }
 
@@ -854,7 +855,7 @@ const shipHeld = async (
         }
     }
 
-    logger.success(`preview "${plan.slug}" is live at ${record.url ?? url} — remove it with \`lunora preview delete ${plan.slug}\``);
+    logger.success(`preview "${plan.slug}" is live at ${displaySafe(record.url ?? url)} — remove it with \`lunora preview delete ${plan.slug}\``);
 
     return { code: EXIT_CODE.SUCCESS, data: { preview: summarize(record) } };
 };
@@ -1130,7 +1131,7 @@ const removeRecorded = async (request: Request, entry: RecordedResource, logger:
             }
 
             logger.error(
-                `${entry.kind} "${entry.name}" exists, but the record only claims it (a deploy was interrupted before confirming it), so nothing shows it is this preview's: it was left alone. If it is, delete it by hand, then run \`lunora preview delete\` again`,
+                `${displaySafe(entry.kind)} "${displaySafe(entry.name)}" exists, but the record only claims it (a deploy was interrupted before confirming it), so nothing shows it is this preview's: it was left alone. If it is, delete it by hand, then run \`lunora preview delete\` again`,
             );
 
             return false;
@@ -1139,19 +1140,23 @@ const removeRecorded = async (request: Request, entry: RecordedResource, logger:
         const state = await recordedResourceState(request, entry);
 
         if (state === "changed") {
-            logger.error(`${entry.kind} "${entry.name}" (${entry.id}): the recorded id now names a different resource, so it was left alone`);
+            logger.error(
+                `${displaySafe(entry.kind)} "${displaySafe(entry.name)}" (${displaySafe(entry.id)}): the recorded id now names a different resource, so it was left alone`,
+            );
 
             return false;
         }
 
         if (state === "present") {
             await deleteResource(request, entry);
-            logger.success(`deleted ${entry.kind} "${entry.name}"`);
+            logger.success(`deleted ${displaySafe(entry.kind)} "${displaySafe(entry.name)}"`);
         }
 
         return true;
     } catch (error) {
-        logger.error(`deleting ${entry.kind} "${entry.name}" failed (${reason(error)}); it stays on record for the next \`lunora preview delete\``);
+        logger.error(
+            `deleting ${displaySafe(entry.kind)} "${displaySafe(entry.name)}" failed (${reason(error)}); it stays on record for the next \`lunora preview delete\``,
+        );
 
         return false;
     }
@@ -1177,16 +1182,19 @@ const removePreview = async (
 
         // A Worker by that name without this preview's marker was not deployed by it: deleting it would destroy someone else's.
         if (worker.exists && worker.marker !== previewMarker({ production: record.production, slug: record.name })) {
-            return fail(logger, `Worker "${record.worker}" was not deployed as preview "${record.name}"; refusing to delete anything`);
+            return fail(
+                logger,
+                `Worker "${displaySafe(record.worker)}" was not deployed as preview "${displaySafe(record.name)}"; refusing to delete anything`,
+            );
         }
 
         // The Worker first: a resource must not disappear from under a Worker still serving it.
         if (worker.exists) {
             await deleteWorker(request, record.worker);
-            logger.success(`deleted Worker "${record.worker}"`);
+            logger.success(`deleted Worker "${displaySafe(record.worker)}"`);
         }
     } catch (error) {
-        return fail(logger, `deleting Worker "${record.worker}" failed (${reason(error)}); its resources were left in place`, EXIT_CODE.FAILURE);
+        return fail(logger, `deleting Worker "${displaySafe(record.worker)}" failed (${reason(error)}); its resources were left in place`, EXIT_CODE.FAILURE);
     }
 
     const remaining = [];
@@ -1215,13 +1223,13 @@ const removePreview = async (
             await (remaining.length === 0 ? deleteRecord(request, namespace, record) : writeRecord(request, namespace, left));
         }
     } catch (error) {
-        return fail(logger, `preview "${record.name}": ${reason(error)}`, EXIT_CODE.FAILURE);
+        return fail(logger, `preview "${displaySafe(record.name)}": ${reason(error)}`, EXIT_CODE.FAILURE);
     }
 
     if (unrecorded.length > 0) {
         return fail(
             logger,
-            `${unrecorded.join(", ")} exist(s) under this preview's names but not in the record read (a deploy may have just recorded it); the record was left as it is — run \`lunora preview delete ${record.name}\` again. If that keeps failing, the resource was never recorded (a deploy stopped between creating and recording it): delete it by hand, then run delete once more`,
+            `${unrecorded.join(", ")} exist(s) under this preview's names but not in the record read (a deploy may have just recorded it); the record was left as it is — run \`lunora preview delete ${displaySafe(record.name)}\` again. If that keeps failing, the resource was never recorded (a deploy stopped between creating and recording it): delete it by hand, then run delete once more`,
             EXIT_CODE.FAILURE,
         );
     }
@@ -1298,10 +1306,10 @@ const unrecordedRefusal = async (request: Request, config: PreviewConfig, slug: 
 };
 
 const reportDryRun = (record: PreviewRecord, logger: Logger): PreviewCommandResult => {
-    logger.info(`dry run: would delete Worker "${record.worker}" and its Durable Objects`);
+    logger.info(`dry run: would delete Worker "${displaySafe(record.worker)}" and its Durable Objects`);
 
     for (const resource of record.resources) {
-        logger.info(`  ${resource.kind} "${resource.name}" (${resource.binding})`);
+        logger.info(`  ${displaySafe(resource.kind)} "${displaySafe(resource.name)}" (${displaySafe(resource.binding)})`);
     }
 
     return { code: EXIT_CODE.SUCCESS, data: { plan: summarize(record) } };
@@ -1348,7 +1356,7 @@ const deleteRecorded = async (
     if (!isRecordOfThisPreview(context, record, names.slug) || collisions.length > 0) {
         return fail(
             logger,
-            `the record for preview "${names.slug}" names ${collisions.length > 0 ? `production's ${collisions.join(", ")}` : `Worker "${record.worker}", which is not the Worker of this preview`}; refusing to delete anything`,
+            `the record for preview "${names.slug}" names ${collisions.length > 0 ? `production's ${displaySafe(collisions.join(", "))}` : `Worker "${displaySafe(record.worker)}", which is not the Worker of this preview`}; refusing to delete anything`,
         );
     }
 
@@ -1372,7 +1380,7 @@ const deleteRecorded = async (
     if (changed.length > 0) {
         return fail(
             logger,
-            `the record for preview "${names.slug}" lists ${changed.map((resource) => `${resource.kind} ${resource.id}`).join(", ")}, which no longer name(s) the recorded resource; refusing to delete anything`,
+            `the record for preview "${names.slug}" lists ${displaySafe(changed.map((resource) => `${resource.kind} ${resource.id}`).join(", "))}, which no longer name(s) the recorded resource; refusing to delete anything`,
         );
     }
 
@@ -1507,12 +1515,12 @@ const listPreviews = async (context: PreviewContext, options: PreviewCommandOpti
 
         if (legacy.records.length > 0) {
             logger.warn(
-                `${String(legacy.records.length)} preview(s) are recorded under the Worker name, from before projects had an id: ${legacy.records.map((record) => record.name).join(", ")}. ${context.appId === undefined ? "Add an app id to package.json, then run" : "Run"} \`lunora preview delete <name>\` (or deploy it again) to re-key each`,
+                `${String(legacy.records.length)} preview(s) are recorded under the Worker name, from before projects had an id: ${displaySafe(legacy.records.map((record) => record.name).join(", "))}. ${context.appId === undefined ? "Add an app id to package.json, then run" : "Run"} \`lunora preview delete <name>\` (or deploy it again) to re-key each`,
             );
         }
 
         for (const key of [...listed.unreadable, ...legacy.unreadable]) {
-            logger.warn(`the registry key "${key}" is not a preview record this CLI wrote; it is not listed, and \`delete\` will refuse it`);
+            logger.warn(`the registry key "${displaySafe(key)}" is not a preview record this CLI wrote; it is not listed, and \`delete\` will refuse it`);
         }
     } catch (error) {
         return fail(logger, reason(error), EXIT_CODE.FAILURE);
@@ -1524,7 +1532,7 @@ const listPreviews = async (context: PreviewContext, options: PreviewCommandOpti
 
     for (const record of records) {
         logger.info(
-            `${record.name}  ${record.url ?? "(not deployed)"}  Worker ${record.worker}, ${String(record.resources.length)} resource(s), updated ${record.updatedAt}`,
+            `${displaySafe(record.name)}  ${displaySafe(record.url ?? "(not deployed)")}  Worker ${displaySafe(record.worker)}, ${String(record.resources.length)} resource(s), updated ${displaySafe(record.updatedAt)}`,
         );
     }
 

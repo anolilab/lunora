@@ -12,283 +12,20 @@ import { planAlerts, roundUpNice, thresholdFor } from "../../src/commands/cloudf
 import { discoverProducts, matchProduct } from "../../src/commands/cloudflare/alerts/products";
 import { previousMonth } from "../../src/commands/cloudflare/alerts/usage";
 import { EXIT_CODE } from "../../src/util/exit-code";
-import type { Logger } from "../../src/util/logger";
-
-const ACCOUNT = "acc123";
-const REST_PREFIX = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}`;
-const GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql";
-
-/**
- * The `GET /alerting/v3/available_alerts` example from Cloudflare's OpenAPI
- * schema (`components.schemas["aaa_alerts-response_collection"]`, result
- * example), copied verbatim: PascalCase filter-option keys.
- * @see https://raw.githubusercontent.com/cloudflare/api-schemas/main/openapi.json
- */
-const OPENAPI_AVAILABLE_ALERTS_EXAMPLE = {
-    "Origin Monitoring": [
-        {
-            description: "High levels of 5xx HTTP errors at your origin.",
-            display_name: "Origin Error Rate Alert",
-            filter_options: [
-                { AvailableValues: null, ComparisonOperator: "==", Key: "zones", Range: "1-n" },
-                {
-                    AvailableValues: [
-                        { Description: "Service-Level Objective of 99.7", ID: "99.7" },
-                        { Description: "Service-Level Objective of 99.8", ID: "99.8" },
-                    ],
-                    ComparisonOperator: ">=",
-                    Key: "slo",
-                    Range: "0-1",
-                },
-            ],
-            type: "http_alert_origin_error",
-        },
-    ],
-};
-
-/**
- * A `billing_usage_alert` entry in the same PascalCase shape (constructed — the
- * OpenAPI example has none), offering two of the documented product ids and
- * one undocumented one.
- */
-const billingAlertType = (values: { Description: string; ID: string }[] | null): unknown => {
-    return {
-        description: "Usage Based Billing",
-        display_name: "Usage Based Billing",
-        filter_options: [
-            { AvailableValues: values, ComparisonOperator: "==", Key: "product", Range: "1-1" },
-            { AvailableValues: null, ComparisonOperator: ">", Key: "limit", Range: "1-1" },
-        ],
-        type: "billing_usage_alert",
-    };
-};
-
-const availableAlerts = (values: { Description: string; ID: string }[] | null = null): unknown => {
-    return { ...OPENAPI_AVAILABLE_ALERTS_EXAMPLE, Billing: [billingAlertType(values)] };
-};
-
-interface FakeReply {
-    body: unknown;
-    status: number;
-}
-
-interface FakeAccount {
-    availableAlerts: unknown;
-    graphqlStatus?: number;
-    /** Notification history, one array per page. */
-    historyPages: unknown[][];
-    policies: Policy[];
-    /** `METHOD /path` → a canned failure, checked before the default routes. */
-    restOverrides?: Record<string, FakeReply>;
-    /** Simulate Cloudflare normalising a written limit. */
-    storeLimitAs?: string[];
-    /** Per dataset, the `sum` fields the schema exposes. */
-    sumFields: Record<string, string[]>;
-    /** Per `dataset.field` usage; absent means an empty result (a real zero). */
-    usage: Record<string, number>;
-    webhooks: { id: string; last_failure?: string; last_success?: string; name: string }[];
-}
-
-interface Call {
-    body: unknown;
-    method: string;
-    url: string;
-}
-
-const ok = (result: unknown, extra: Record<string, unknown> = {}): FakeReply => {
-    return { body: { errors: [], messages: [], result, success: true, ...extra }, status: 200 };
-};
-
-/** Introspection answers for the path viewer → accounts → dataset → sum. */
-const typeFields = (account: FakeAccount, typeName: string): { name: string; type: unknown }[] | undefined => {
-    // Wrapped like a real schema: NON_NULL(LIST(NON_NULL(Named))) — the reader must unwrap.
-    const wrapped = (name: string): unknown => {
-        return { name: null, ofType: { name: null, ofType: { name: null, ofType: { name } } } };
-    };
-
-    if (typeName === "Query") {
-        return [{ name: "viewer", type: { name: "viewer", ofType: null } }];
-    }
-
-    if (typeName === "viewer") {
-        return [{ name: "accounts", type: wrapped("account") }];
-    }
-
-    if (typeName === "account") {
-        return Object.keys(account.sumFields).map((dataset) => {
-            return { name: dataset, type: wrapped(`${dataset}Group`) };
-        });
-    }
-
-    if (typeName.endsWith("Group")) {
-        return [{ name: "sum", type: { name: `${typeName.slice(0, -"Group".length)}Sum` } }];
-    }
-
-    if (typeName.endsWith("Sum")) {
-        return (account.sumFields[typeName.slice(0, -"Sum".length)] ?? []).map((name) => {
-            return { name, type: { name: "uint64" } };
-        });
-    }
-
-    return undefined;
-};
-
-const graphqlReply = (account: FakeAccount, query: string): FakeReply => {
-    if (query.includes("__schema")) {
-        return { body: { data: { __schema: { queryType: { name: "Query" } } } }, status: 200 };
-    }
-
-    const typeName = /__type\(name: "(?<name>[^"]+)"\)/u.exec(query)?.groups?.["name"];
-
-    if (typeName !== undefined) {
-        const fields = typeFields(account, typeName);
-
-        return { body: { data: { __type: fields === undefined ? null : { fields } } }, status: 200 };
-    }
-
-    // `… <dataset>(limit: 1, filter: …) { sum { <field> } } …`
-    const beforeArguments = query.slice(0, query.indexOf("(limit: 1"));
-    const dataset = beforeArguments.slice(beforeArguments.lastIndexOf(" ") + 1);
-    const field = query.slice(query.indexOf("sum { ") + "sum { ".length).split(" ")[0] ?? "";
-
-    if (!(account.sumFields[dataset] ?? []).includes(field)) {
-        return { body: { data: null, errors: [{ message: `unknown field "${field}"` }] }, status: 200 };
-    }
-
-    const value = account.usage[`${dataset}.${field}`];
-
-    return { body: { data: { viewer: { accounts: [{ [dataset]: value === undefined ? [] : [{ sum: { [field]: value } }] }] } } }, status: 200 };
-};
-
-const store = (account: FakeAccount, body: unknown, id: string): Policy => {
-    const policy = { ...(body as Policy), id };
-
-    return account.storeLimitAs === undefined ? policy : { ...policy, filters: { ...policy.filters, limit: account.storeLimitAs } };
-};
-
-const POLICY_PATH = "/alerting/v3/policies/";
-
-const restReply = (account: FakeAccount, method: string, path: string, body: unknown): FakeReply => {
-    const override = account.restOverrides?.[`${method} ${path}`];
-
-    if (override !== undefined) {
-        return override;
-    }
-
-    if (path === "/alerting/v3/policies") {
-        if (method === "GET") {
-            return ok(account.policies);
-        }
-
-        const id = `new-${String(account.policies.length + 1)}`;
-
-        account.policies.push(store(account, body, id));
-
-        return ok({ id });
-    }
-
-    if (path.startsWith(POLICY_PATH)) {
-        const id = path.slice(POLICY_PATH.length);
-        const index = account.policies.findIndex((policy) => policy.id === id);
-
-        if (method === "PUT") {
-            account.policies.splice(index, 1, store(account, body, id));
-
-            return ok({ id });
-        }
-
-        return ok(account.policies[index]);
-    }
-
-    if (path === "/alerting/v3/available_alerts") {
-        return ok(account.availableAlerts);
-    }
-
-    if (path === "/alerting/v3/destinations/webhooks") {
-        return ok(account.webhooks);
-    }
-
-    if (path.startsWith("/alerting/v3/destinations/webhooks/")) {
-        const hook = account.webhooks.find((entry) => entry.id === path.slice("/alerting/v3/destinations/webhooks/".length));
-
-        return hook === undefined ? { body: { errors: [{ code: 1003, message: "Not found" }], success: false }, status: 404 } : ok(hook);
-    }
-
-    if (path.startsWith("/alerting/v3/history")) {
-        const page = Number(new URL(`https://x${path}`).searchParams.get("page") ?? "1");
-
-        return ok(account.historyPages[page - 1] ?? [], { result_info: { page, total_pages: account.historyPages.length } });
-    }
-
-    return { body: { errors: [{ message: `unrouted ${method} ${path}` }], success: false }, status: 404 };
-};
-
-const replyFor = (account: FakeAccount, method: string, url: string, body: unknown): FakeReply => {
-    if (url !== GRAPHQL_URL) {
-        return restReply(account, method, url.slice(REST_PREFIX.length), body);
-    }
-
-    if (account.graphqlStatus !== undefined) {
-        return { body: { errors: [{ message: "not authorized" }] }, status: account.graphqlStatus };
-    }
-
-    return graphqlReply(account, (body as { query: string }).query);
-};
-
-const fakeCloudflare =
-    (account: FakeAccount, calls: Call[]): typeof globalThis.fetch =>
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = input instanceof Request ? input.url : input.toString();
-        const method = init?.method ?? "GET";
-        const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
-
-        calls.push({ body, method, url });
-
-        const reply = replyFor(account, method, url, body);
-
-        return Response.json(reply.body, { status: reply.status });
-    };
-
-/** An eligible account offering no product list (the documented ids apply), with history for both request metrics. */
-const baseAccount = (overrides: Partial<FakeAccount> = {}): FakeAccount => {
-    return {
-        availableAlerts: availableAlerts(),
-        historyPages: [],
-        policies: [],
-        sumFields: {
-            d1AnalyticsAdaptiveGroups: ["rowsRead", "rowsWritten", "readQueries"],
-            durableObjectsInvocationsAdaptiveGroups: ["requests"],
-            durableObjectsPeriodicGroups: ["cpuTime"],
-            workersInvocationsAdaptive: ["requests", "errors"],
-        },
-        usage: {
-            // eslint-disable-next-line no-secrets/no-secrets -- a GraphQL dataset.field key, not a credential
-            "durableObjectsInvocationsAdaptiveGroups.requests": 2_500_000,
-            "workersInvocationsAdaptive.requests": 12_345_678,
-        },
-        webhooks: [],
-        ...overrides,
-    };
-};
-
-const captureLogger = (): { lines: string[]; logger: Logger } => {
-    const lines: string[] = [];
-    const push =
-        (level: string) =>
-        (message: string): void => {
-            lines.push(`${level}: ${message}`);
-        };
-
-    return { lines, logger: { error: push("error"), info: push("info"), success: push("success"), warn: push("warn") } };
-};
-
-const writes = (calls: Call[]): Call[] => calls.filter((call) => call.method !== "GET" && call.url !== GRAPHQL_URL);
-
-const route = (call: Call): string => `${call.method} ${call.url.slice(REST_PREFIX.length)}`;
-
-const billingPolicy = (overrides: Partial<Policy> & Pick<Policy, "id" | "name">): Policy => {
-    return { alert_type: "billing_usage_alert", enabled: true, filters: { limit: ["1"], product: ["worker_requests"] }, ...overrides };
-};
+import type { Call, FakeAccount } from "../helpers/fake-cloudflare-alerts";
+import {
+    ACCOUNT,
+    availableAlerts,
+    baseAccount,
+    billingPolicy,
+    captureLogger,
+    fakeCloudflare,
+    GRAPHQL_URL,
+    OPENAPI_AVAILABLE_ALERTS_EXAMPLE,
+    route,
+    writes,
+} from "../helpers/fake-cloudflare-alerts";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, JSON_RAW_CONTROL, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 describe("lunora cloudflare alerts", () => {
     let cwd: string;
@@ -377,6 +114,30 @@ describe("lunora cloudflare alerts", () => {
             expect(result.data?.limitUnitCaveat).toContain("does not document the unit");
         });
 
+        it("strips terminal controls from a policy's name and escapes them in its limit, keeping the real values in the data", async () => {
+            expect.assertions(5);
+
+            const limit = ["a\u009B2J\u202Eb"];
+            const account = baseAccount({ policies: [billingPolicy({ filters: { limit, product: ["worker_requests"] }, id: "p1", name: HOSTILE_BODY })] });
+            const { output, result } = await run(account, { subcommand: "status" });
+            const printed = /\(limit (?<json>\[[^)]*\])\)/u.exec(output)?.groups?.["json"] ?? "";
+
+            expect(output.replaceAll("\n", "")).not.toMatch(TERMINAL_CONTROL);
+            expect(output).toContain(String.raw`alert: "${HOSTILE_BODY_INERT}" (limit ["a\u009b2J\u202eb"])`);
+            expect(printed).not.toMatch(JSON_RAW_CONTROL);
+            expect(JSON.parse(printed)).toStrictEqual(limit);
+            expect(result.data?.metrics?.find((metric) => metric.id === "workers-requests")?.alerts[0]).toMatchObject({ limit, name: HOSTILE_BODY });
+        });
+
+        it("strips terminal controls from the reason a usage reading is unavailable", async () => {
+            expect.assertions(2);
+
+            const { output } = await run(baseAccount({ graphqlMessage: HOSTILE_BODY, graphqlStatus: 403 }), { subcommand: "status" });
+
+            expect(output.replaceAll("\n", "")).not.toMatch(TERMINAL_CONTROL);
+            expect(output).toContain(HOSTILE_BODY_INERT);
+        });
+
         it("says Workers CPU and D1 have no usage alert at all, rather than that discovery failed", async () => {
             expect.assertions(3);
 
@@ -438,6 +199,40 @@ describe("lunora cloudflare alerts", () => {
             expect(result.error).toBe(
                 'Listing notification policies failed (HTTP 403): Authentication error — the API token needs the "Notifications Read" permission on this account.',
             );
+        });
+
+        it("strips terminal control sequences from an errors[].message", async () => {
+            expect.assertions(3);
+
+            const account = baseAccount({
+                restOverrides: { "GET /alerting/v3/policies": { body: { errors: [{ code: 10_000, message: HOSTILE_BODY }], success: false }, status: 403 } },
+            });
+            const { result } = await run(account, { subcommand: "status" });
+            const message = result.error ?? "";
+
+            expect(result.code).toBe(EXIT_CODE.PERMISSION);
+            expect(message).not.toMatch(TERMINAL_CONTROL);
+            expect(message).toContain(HOSTILE_BODY_INERT);
+        });
+
+        it("strips terminal control sequences from a non-JSON body", async () => {
+            expect.assertions(3);
+
+            const { lines, logger } = captureLogger();
+            const result = await runAlertsCommand({
+                confirm: async () => true,
+                cwd,
+                environment: { CLOUDFLARE_ACCOUNT_ID: ACCOUNT, CLOUDFLARE_API_TOKEN: "tok" },
+                fetch: async () => new Response(HOSTILE_BODY, { status: 502 }),
+                logger,
+                now: new Date("2026-10-09T12:00:00Z"),
+                subcommand: "status",
+            });
+            const message = `${result.error ?? ""} ${lines.join(" ")}`;
+
+            expect(result.code).not.toBe(EXIT_CODE.SUCCESS);
+            expect(message).not.toMatch(TERMINAL_CONTROL);
+            expect(message).toContain(HOSTILE_BODY_INERT);
         });
 
         it("treats Cloudflare's malformed-token answer (HTTP 400, code 9106) as an authentication failure", async () => {
@@ -673,6 +468,99 @@ describe("lunora cloudflare alerts", () => {
             expect(output).toContain('"Lunora usage: Workers requests": Cloudflare stored limit ["38"], not the ["38000000"] sent.');
         });
 
+        it("strips terminal controls from every account-supplied name, id and recipient the plan prints", async () => {
+            expect.assertions(6);
+
+            const account = baseAccount({
+                policies: [
+                    billingPolicy({ filters: { limit: ["38"], product: ["worker_requests"] }, id: "u1", name: HOSTILE_BODY }),
+                    billingPolicy({
+                        filters: { limit: ["1"], product: [`old_${HOSTILE_BODY}`] },
+                        id: "o1",
+                        mechanisms: { email: [{ id: HOSTILE_BODY }] },
+                        name: "Lunora usage: Durable Objects requests",
+                    }),
+                    billingPolicy({ id: HOSTILE_BODY, name: `Lunora usage: Orphan ${HOSTILE_BODY}` }),
+                    billingPolicy({ id: "d1", name: "Lunora usage: Durable Objects duration" }),
+                    billingPolicy({ id: HOSTILE_BODY, name: "Lunora usage: Durable Objects duration" }),
+                ],
+            });
+            const { output } = await setup(account, { dryRun: true, replaceRecipients: true, yes: false });
+
+            expect(output.replaceAll("\n", "")).not.toMatch(TERMINAL_CONTROL);
+            expect(output).toContain(`already alerted by the existing policy "${HOSTILE_BODY_INERT}"`);
+            expect(output).toContain(`(documented id, product was old_${HOSTILE_BODY_INERT}), limit`);
+            expect(output).toContain(`recipients +email:ops@example.com -email:${HOSTILE_BODY_INERT}`);
+            expect(output).toContain(`"Lunora usage: Orphan ${HOSTILE_BODY_INERT}" (${HOSTILE_BODY_INERT}) is named like a`);
+            expect(output).toContain(`"Lunora usage: Durable Objects duration" exists more than once; ${HOSTILE_BODY_INERT} was left alone`);
+        });
+
+        it("strips terminal controls from the recipients the confirm prompt says it removes", async () => {
+            expect.assertions(2);
+
+            const prompts: string[] = [];
+            const account = baseAccount({
+                policies: [billingPolicy({ id: "p1", mechanisms: { email: [{ id: HOSTILE_BODY }] }, name: "Lunora usage: Workers requests" })],
+            });
+
+            await setup(account, {
+                confirm: async (message) => {
+                    prompts.push(message);
+
+                    return true;
+                },
+                replaceRecipients: true,
+                yes: false,
+            });
+
+            expect(prompts[0]).not.toMatch(TERMINAL_CONTROL);
+            expect(prompts[0]).toContain(`This REMOVES recipients: email:${HOSTILE_BODY_INERT}.`);
+        });
+
+        it("strips terminal controls from a product id the account offers", async () => {
+            expect.assertions(4);
+
+            const account = baseAccount({
+                availableAlerts: availableAlerts([
+                    { Description: "Workers Requests", ID: `workers_std_requests_${HOSTILE_BODY}` },
+                    { Description: "DO duration", ID: `worker_durable_objects_duration_${HOSTILE_BODY}` },
+                ]),
+            });
+            const { output } = await setup(account, { dryRun: true, yes: false });
+
+            expect(output.replaceAll("\n", "")).not.toMatch(TERMINAL_CONTROL);
+            expect(output).toContain(`product workers_std_requests_${HOSTILE_BODY_INERT} (offered by the account)`);
+            expect(output).toContain(`the unit Cloudflare meters "worker_durable_objects_duration_${HOSTILE_BODY_INERT}" in`);
+            expect(output).toContain("skipped   Durable Objects duration");
+        });
+
+        it("strips terminal controls from what Cloudflare stored, and escapes them in the JSON it prints", async () => {
+            expect.assertions(6);
+
+            const limit = ["a\u009B2J\u202Eb"];
+            const { output, result } = await setup(baseAccount({ storeLimitAs: limit, storeNameAs: HOSTILE_BODY, storeProductAs: limit }));
+            const printed = /product (?<json>\[[^\]]*\]), limit/u.exec(output)?.groups?.["json"] ?? "";
+
+            expect(output.replaceAll("\n", "")).not.toMatch(TERMINAL_CONTROL);
+            expect(output).toContain(String.raw`Cloudflare stored "${HOSTILE_BODY_INERT}": product ["a\u009b2J\u202eb"], limit ["a\u009b2J\u202eb"].`);
+            expect(output).toContain(String.raw`Cloudflare stored limit ["a\u009b2J\u202eb"], not the ["38000000"] sent.`);
+            expect(printed).not.toMatch(JSON_RAW_CONTROL);
+            expect(JSON.parse(printed)).toStrictEqual(limit);
+            expect(result.data?.stored?.[0]).toMatchObject({ limit, name: HOSTILE_BODY });
+        });
+
+        it("strips terminal controls from the error that stops a read-back", async () => {
+            expect.assertions(2);
+
+            const account = baseAccount({
+                restOverrides: { "GET /alerting/v3/policies/new-1": { body: { errors: [{ code: 1, message: HOSTILE_BODY }], success: false }, status: 500 } },
+            });
+            const { output } = await setup(account);
+
+            expect(output.replaceAll("\n", "")).not.toMatch(TERMINAL_CONTROL);
+            expect(output).toContain(HOSTILE_BODY_INERT);
+        });
+
         it("--dry-run shows the plan and writes nothing", async () => {
             expect.assertions(4);
 
@@ -809,6 +697,43 @@ describe("lunora cloudflare alerts", () => {
             expect(output).toContain("has no endpoint that sends a test notification");
         });
 
+        it("strips terminal controls from every webhook, address and history field it prints", async () => {
+            expect.assertions(6);
+
+            const account = baseAccount({
+                historyPages: [
+                    [
+                        {
+                            alert_type: "billing_usage_alert",
+                            mechanism: HOSTILE_BODY,
+                            mechanism_type: HOSTILE_BODY,
+                            name: HOSTILE_BODY,
+                            policy_id: "p1",
+                            sent: HOSTILE_BODY,
+                        },
+                    ],
+                ],
+                policies: [
+                    billingPolicy({
+                        id: "p1",
+                        mechanisms: { email: [{ id: HOSTILE_BODY }], webhooks: [{ id: "wh1" }, { id: HOSTILE_BODY }] },
+                        name: "Lunora usage: Workers requests",
+                    }),
+                ],
+                webhooks: [{ id: "wh1", last_failure: HOSTILE_BODY, last_success: HOSTILE_BODY, name: HOSTILE_BODY, type: HOSTILE_BODY }],
+            });
+            const { output } = await run(account, { subcommand: "test" });
+
+            expect(output.replaceAll("\n", "")).not.toMatch(TERMINAL_CONTROL);
+            expect(output).toContain(`Webhook destination ${HOSTILE_BODY_INERT} is referenced but does not exist on this account.`);
+            expect(output).toContain(
+                `webhook "${HOSTILE_BODY_INERT}" (${HOSTILE_BODY_INERT}): last delivered ${HOSTILE_BODY_INERT}, last failed ${HOSTILE_BODY_INERT}`,
+            );
+            expect(output).toContain(`Addresses on the policies: ${HOSTILE_BODY_INERT}.`);
+            expect(output).toContain(`sent ${HOSTILE_BODY_INERT}: "${HOSTILE_BODY_INERT}" via ${HOSTILE_BODY_INERT} to ${HOSTILE_BODY_INERT}`);
+            expect(output).toContain("Email destinations cannot be tested at all");
+        });
+
         it("reads neither usage nor eligibility", async () => {
             expect.assertions(2);
 
@@ -875,6 +800,26 @@ describe("alert planning", () => {
         });
 
         expect(plan.skipped.find((skip) => skip.metric === "do-requests")?.kind).toBe("ambiguous");
+    });
+
+    it("keeps the real ids of the candidate products in the plan, which --format json carries", () => {
+        expect.assertions(1);
+
+        const plan = planAlerts({
+            emails: ["a@b.co"],
+            multiplier: 3,
+            policies: [],
+            products: [
+                { id: `durable_requests_a${HOSTILE_BODY}`, source: "available-alerts" },
+                { id: "durable_requests_b", source: "available-alerts" },
+            ],
+            usage: [],
+            webhooks: [],
+        });
+        const reason = plan.skipped.find((skip) => skip.metric === "do-requests")?.reason ?? "";
+
+        // Stripping happens where the reason is printed; the envelope escapes the controls losslessly.
+        expect(reason).toContain(`(durable_requests_a${HOSTILE_BODY}, durable_requests_b)`);
     });
 });
 

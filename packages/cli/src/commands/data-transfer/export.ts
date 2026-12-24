@@ -11,6 +11,7 @@ import { rename, unlink } from "node:fs/promises";
 
 import { LunoraError } from "@lunora/errors";
 
+import { displaySafe } from "../../../../../shared/display-safe";
 import { exportEndRows } from "../../../../../shared/export-end";
 import { resolveAdminCredential } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
@@ -391,7 +392,7 @@ const runExportCommand = async (options: ExportCommandOptions): Promise<ExportCo
 
     if (!response.ok) {
         const errorText = await response.text();
-        const message = `export failed: HTTP ${String(response.status)}: ${errorText}`;
+        const message = `export failed: HTTP ${String(response.status)}: ${displaySafe(errorText)}`;
 
         options.logger.error(message);
 

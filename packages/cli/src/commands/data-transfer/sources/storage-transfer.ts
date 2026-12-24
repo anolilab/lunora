@@ -18,8 +18,10 @@ import { join, relative, resolve, sep } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
 
+import { displaySafe } from "../../../../../../shared/display-safe";
 import type { Logger } from "../../../util/logger";
 import isInsideDirectory from "../../../util/path-containment";
+import readJson from "../../../util/read-json";
 import resolveImportFile from "../schema-directory-file";
 import type { StreamingFetchLike } from "../shared";
 import type { BlobUploadContext, StorageMetadataRow } from "../storage-blobs";
@@ -66,10 +68,16 @@ const fetchSupabaseListPage = async (
     if (!response.ok) {
         const text = await response.text().catch(() => "<no body>");
 
-        throw new LunoraError("INTERNAL", `Supabase storage list failed for bucket ${bucket} (HTTP ${String(response.status)}): ${text}`);
+        throw new LunoraError(
+            "INTERNAL",
+            `Supabase storage list failed for bucket ${displaySafe(bucket)} (HTTP ${String(response.status)}): ${displaySafe(text)}`,
+        );
     }
 
-    return (await response.json()) as { id?: null | string; metadata?: { mimetype?: string; size?: number }; name: string }[];
+    return await readJson<{ id?: null | string; metadata?: { mimetype?: string; size?: number }; name: string }[]>(
+        response,
+        `Supabase storage list for bucket ${displaySafe(bucket)}`,
+    );
 };
 
 /** Walk a bucket depth-first, since the list endpoint returns one level at a time. */
@@ -119,18 +127,18 @@ const listSupabaseObjects = async (credentials: SupabaseStorageCredentials, fetc
 
         throw new LunoraError(
             "INTERNAL",
-            `Supabase bucket list failed (HTTP ${String(response.status)}): ${text} — check the project URL and that the key is the service-role key, not the anon key`,
+            `Supabase bucket list failed (HTTP ${String(response.status)}): ${displaySafe(text)} — check the project URL and that the key is the service-role key, not the anon key`,
         );
     }
 
-    const buckets = (await response.json()) as { name: string }[];
+    const buckets = await readJson<{ name: string }[]>(response, "Supabase bucket list");
     const objects: SourceObject[] = [];
 
     for (const bucket of buckets) {
         // eslint-disable-next-line no-await-in-loop -- one bucket at a time keeps the listing memory bounded
         const entries = await listSupabaseBucketObjects(credentials, bucket.name, fetchImpl);
 
-        logger.info(`supabase bucket ${bucket.name}: ${String(entries.length)} object(s)`);
+        logger.info(`supabase bucket ${displaySafe(bucket.name)}: ${String(entries.length)} object(s)`);
 
         for (const entry of entries) {
             const path = `${bucket.name}/${entry.name}`;
@@ -149,7 +157,10 @@ const listSupabaseObjects = async (credentials: SupabaseStorageCredentials, fetc
                     if (!download.ok) {
                         const text = await download.text().catch(() => "<no body>");
 
-                        throw new LunoraError("INTERNAL", `Supabase download failed for ${path} (HTTP ${String(download.status)}): ${text}`);
+                        throw new LunoraError(
+                            "INTERNAL",
+                            `Supabase download failed for ${displaySafe(path)} (HTTP ${String(download.status)}): ${displaySafe(text)}`,
+                        );
                     }
 
                     if (download.arrayBuffer === undefined) {
@@ -312,7 +323,7 @@ const transferStorageObjects = async (
         } catch (error: unknown) {
             const message = error instanceof Error ? error.message : String(error);
 
-            logger.error(`failed transferring ${entry.path} after ${String(completed)} object(s): ${message}`);
+            logger.error(`failed transferring ${displaySafe(entry.path)} after ${String(completed)} object(s): ${message}`);
             logger.error(`progress is saved — re-run the same command to continue from here (delete ${checkpointFile} to start over)`);
 
             throw error;

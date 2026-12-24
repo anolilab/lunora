@@ -9,6 +9,7 @@ import { parseSeedFile } from "../../src/commands/auth/seed-file";
 import type { FetchLike } from "../../src/commands/run/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, rawBodyFetch, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const capturingLogger = (): { lines: string[]; logger: Logger } => {
     const lines: string[] = [];
@@ -455,6 +456,37 @@ describe("lunora auth seed — the command", () => {
 
         expect(result.code).toBe(EXIT_CODE.PERMISSION);
         expect(lines.join("\n")).toContain("root admin token is required");
+    });
+
+    it("strips terminal control sequences from the plane's error body", async () => {
+        expect.assertions(3);
+
+        const { lines, logger } = capturingLogger();
+        const result = await runAuthCommand({ ...base(logger, { passwordEnv: "SHARED_PW" }), fetchImpl: rawBodyFetch(500, HOSTILE_BODY) });
+        const output = `${result.error ?? ""} ${lines.join(" ")}`;
+
+        expect(result.code).not.toBe(0);
+        expect(output).not.toMatch(TERMINAL_CONTROL);
+        expect(output).toContain(HOSTILE_BODY_INERT);
+    });
+
+    it("fails on a success answer that is not JSON without quoting the body", async () => {
+        expect.assertions(3);
+
+        const { lines, logger } = capturingLogger();
+        const outcome = await runAuthCommand({ ...base(logger, { passwordEnv: "SHARED_PW" }), fetchImpl: rawBodyFetch(200, HOSTILE_BODY) }).then(
+            (result) => {
+                return { code: result.code, message: result.error ?? "" };
+            },
+            (error_: unknown) => {
+                return { code: 1, message: (error_ as Error).message };
+            },
+        );
+        const output = `${outcome.message} ${lines.join(" ")}`;
+
+        expect(outcome.code).not.toBe(0);
+        expect(output).not.toMatch(TERMINAL_CONTROL);
+        expect(output).toContain("the worker's answer is not JSON");
     });
 
     it("sends nothing when a later user's address is malformed", async () => {

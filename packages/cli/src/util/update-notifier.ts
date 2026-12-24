@@ -16,6 +16,7 @@ import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { displaySafe } from "../../../../shared/display-safe";
 import type { PackageManager } from "./detect-package-manager";
 import { addArgsFor } from "./detect-package-manager";
 import type { Logger } from "./logger";
@@ -166,7 +167,7 @@ const isCacheFresh = (checkedAt: number, nowMs: number, ttlMs: number): boolean 
  * manager-neutral rather than guessing a wrong (or merely unavailable) tool.
  */
 const formatUpdateNotice = (current: string, latest: string, tag = "latest", manager?: PackageManager): string => {
-    const header = `Update available for @lunora/cli: ${current} → ${latest}`;
+    const header = `Update available for @lunora/cli: ${current} → ${displaySafe(latest)}`;
 
     if (manager === undefined) {
         return `${header} — add @lunora/cli@${tag} as a dev dependency to update`;

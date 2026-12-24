@@ -16,6 +16,7 @@ import { confirmRemoteWrites, remoteDataPersistDirectory, startRemoteDataSession
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
 import { runExecute } from "../helpers/execute";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 /**
  * `lunora dev --remote-data <env>` (plan 798), the CLI half: where the deployed worker is read from, the loopback
@@ -220,6 +221,65 @@ describe("lunora dev --remote-data", () => {
                 error: { code: "ADMIN_FORBIDDEN", message: "admin endpoint requires a valid admin bearer" },
             });
             expect(lines.join("\n")).toMatch(/remote-data\[staging\] shard tenant-7: ADMIN_FORBIDDEN/u);
+        });
+
+        it("strips terminal control sequences from the error code and message of a deployed refusal in the terminal, and passes the answer on whole", async () => {
+            expect.assertions(3);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            const worker = deployedWorker(() => Response.json({ error: { code: HOSTILE_BODY, message: HOSTILE_BODY } }, { status: 403 }));
+            const { lines, logger } = capture();
+
+            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger });
+
+            const response = await post(session, { frame: { sinceSeq: 3, type: "replica_pull" }, shardKey: "tenant-7" });
+
+            expect(lines.join(" ")).not.toMatch(TERMINAL_CONTROL);
+            expect(lines).toContain(`remote-data[staging] shard tenant-7: ${HOSTILE_BODY_INERT}: ${HOSTILE_BODY_INERT}`);
+            // The shard still gets the real values: only what the terminal prints is cleaned.
+            await expect(response.json()).resolves.toStrictEqual({ error: { code: HOSTILE_BODY, message: HOSTILE_BODY } });
+        });
+
+        it("strips terminal control sequences from the reason a deployed worker could not be reached", async () => {
+            expect.assertions(2);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            const unreachable = (async () => {
+                throw new Error(HOSTILE_BODY);
+            }) as typeof fetch;
+            const { lines, logger } = capture();
+
+            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: unreachable, logger });
+
+            await post(session, { frame: { sinceSeq: 3, type: "replica_pull" }, shardKey: "tenant-7" });
+
+            expect(lines.join(" ")).not.toMatch(TERMINAL_CONTROL);
+            expect(lines).toContain(`remote-data[staging] shard tenant-7: could not reach ${DEPLOYED}: ${HOSTILE_BODY_INERT}`);
+        });
+
+        it("strips terminal control sequences from the changelog cursor a deployed commit answers with", async () => {
+            expect.assertions(3);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            const answers = [{ cursor: HOSTILE_BODY }, { cursor: HOSTILE_BODY, replayed: true, result: "n1" }];
+            const worker = deployedWorker(() => Response.json({ result: answers.shift() }));
+            const { lines, logger } = capture();
+
+            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger, writes: true });
+
+            const set = { baseSeq: 4, epoch: "e", tables: ["posts"], writes: [{ doc: { title: "hi" }, id: "p1", op: "insert", table: "posts" }] };
+
+            await post(session, { frame: { set, type: "remote_write" }, shardKey: "tenant-7" });
+            await post(session, { frame: { set, type: "remote_write" }, shardKey: "tenant-7" });
+
+            expect(lines.join(" ")).not.toMatch(TERMINAL_CONTROL);
+            expect(lines).toContain(`remote-data[staging] shard tenant-7: committed 1 write(s) (changelog seq ${HOSTILE_BODY_INERT})`);
+            expect(lines).toContain(
+                `remote-data[staging] shard tenant-7: answered a retried mutation from its earlier commit (changelog seq ${HOSTILE_BODY_INERT})`,
+            );
         });
 
         it("takes the dev server's confirmation of the wiring only with the session key", async () => {

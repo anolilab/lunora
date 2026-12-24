@@ -11,6 +11,7 @@ import type { AccessExplanation, FetchLike } from "../../src/commands/rls/handle
 import { execute, formatExplanation, runRlsCommand } from "../../src/commands/rls/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, JSON_RAW_CONTROL, rawBodyFetch, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const capturingLogger = (lines: string[] = []): Logger => {
     return {
@@ -217,6 +218,26 @@ describe("runRlsCommand", () => {
 
         expect(result.code).toBe(EXIT_CODE.USAGE);
     });
+
+    it("strips terminal control sequences from the worker's error body", async () => {
+        expect.assertions(2);
+
+        const result = await runRlsCommand({ ...baseOptions, fetchImpl: rawBodyFetch(500, HOSTILE_BODY), logger: capturingLogger() });
+        const message = result.error ?? "";
+
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toContain(HOSTILE_BODY_INERT);
+    });
+
+    it("strips terminal control sequences from a non-JSON success body", async () => {
+        expect.assertions(2);
+
+        const result = await runRlsCommand({ ...baseOptions, fetchImpl: rawBodyFetch(200, HOSTILE_BODY), logger: capturingLogger() });
+        const message = result.error ?? "";
+
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toContain(HOSTILE_BODY_INERT);
+    });
 });
 
 describe("execute", () => {
@@ -310,6 +331,34 @@ describe("execute — valueless options", () => {
 });
 
 describe("formatExplanation", () => {
+    it("strips terminal control sequences from the reasons the worker sends", () => {
+        expect.assertions(3);
+
+        const text = formatExplanation({
+            allowed: false,
+            decision: "deny",
+            reason: HOSTILE_BODY,
+            steps: [{ evaluated: [{ index: 0, reason: HOSTILE_BODY, verdict: "deny" }], step: 1 }],
+        });
+
+        expect(text.replaceAll("\n", "")).not.toMatch(TERMINAL_CONTROL);
+        expect(text.split("\n")[0]).toBe(`DENY: ${HOSTILE_BODY_INERT}`);
+        expect(text).toContain(`    policy #0  deny  ${HOSTILE_BODY_INERT}`);
+    });
+
+    it("escapes the C1 and BIDI controls a read filter carries, and the filter still parses back", () => {
+        expect.assertions(3);
+
+        const filter = { owner: "a\u009B2J\u202Eb" };
+        const text = formatExplanation({ allowed: true, decision: "filter", filter, reason: "narrowed", steps: [] });
+        const printed = text.split("reads are narrowed to: ")[1] ?? "";
+
+        // The control: `JSON.stringify` alone leaves these raw.
+        expect(JSON.stringify(filter)).toMatch(JSON_RAW_CONTROL);
+        expect(printed).not.toMatch(JSON_RAW_CONTROL);
+        expect(JSON.parse(printed)).toStrictEqual(filter);
+    });
+
     it("labels each rls() step when the procedure stacks several", () => {
         expect.assertions(2);
 

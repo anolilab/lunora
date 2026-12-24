@@ -9,6 +9,8 @@
  */
 import { LunoraError } from "@lunora/errors";
 
+import { displaySafe } from "../../../../../shared/display-safe";
+import readJson from "../../util/read-json";
 import type { StreamingFetchLike } from "./shared";
 
 /**
@@ -148,10 +150,10 @@ const createImportBatcher = (config: ImportBatcherConfig): ImportBatcher => {
         if (!response.ok && response.status !== PARTIAL_IMPORT_STATUS) {
             const text = await response.text().catch(() => "<no body>");
 
-            throw new LunoraError("INTERNAL", `import batch failed (HTTP ${String(response.status)}): ${text}`);
+            throw new LunoraError("INTERNAL", `import batch failed (HTTP ${String(response.status)}): ${displaySafe(text)}`);
         }
 
-        const json = (await response.json()) as AdminImportResponse;
+        const json = await readJson<AdminImportResponse>(response, "the import endpoint's answer");
 
         merge(json);
 

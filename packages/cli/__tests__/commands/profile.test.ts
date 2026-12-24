@@ -8,6 +8,7 @@ import type { ProfileCommandOptions } from "../../src/commands/profile/handler";
 import { runProfileCommand } from "../../src/commands/profile/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const recordingLogger = (): { lines: string[]; logger: Logger } => {
     const lines: string[] = [];
@@ -151,6 +152,21 @@ describe("lunora profile", () => {
         expect(readFileSync(out)).toStrictEqual(Buffer.from(GZIP_BYTES));
         expect(result.data?.bytes).toBe(GZIP_BYTES.byteLength);
         expect(result.data?.url).toBe(URL);
+    });
+
+    it.each([
+        ["an error.message", () => Response.json({ error: { message: HOSTILE_BODY } }, { status: 500 })],
+        ["a non-JSON body", () => new Response(HOSTILE_BODY, { status: 500 })],
+    ])("strips terminal control sequences from %s", async (_label, respond) => {
+        expect.assertions(3);
+
+        const fetchImpl = (async () => respond()) as unknown as ProfileCommandOptions["fetchImpl"];
+        const result = await runProfileCommand(base({ fetchImpl }));
+        const message = result.error ?? "";
+
+        expect(result.code).not.toBe(EXIT_CODE.SUCCESS);
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toContain(HOSTILE_BODY_INERT);
     });
 
     it("names the default file profile-<type>-<time>.pprof.gz in the working directory", async () => {

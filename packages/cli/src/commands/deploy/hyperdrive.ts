@@ -24,6 +24,7 @@ import { discoverSchemaInfo, resolveSchemaDirectory } from "@lunora/config";
 import { applyModify, findWranglerFile, HYPERDRIVE_PLACEHOLDER_ID, readWranglerJsonc } from "@lunora/config/cloudflare";
 
 import { cloudflareRestRequest } from "../../../../../shared/cloudflare-rest";
+import { displaySafe } from "../../../../../shared/display-safe";
 import boundedName from "../../util/bounded-name";
 import type { CloudflareEnvironment } from "../../util/cloudflare-credentials";
 import { resolveCloudflareCredentials } from "../../util/cloudflare-credentials";
@@ -173,7 +174,7 @@ const describeFailure = (outcome: { status: number; text: string }): string => {
         // Not JSON (a gateway page): the status is all there is.
     }
 
-    return reasons === "" ? `HTTP ${String(outcome.status)}` : `HTTP ${String(outcome.status)}: ${reasons}`;
+    return reasons === "" ? `HTTP ${String(outcome.status)}` : `HTTP ${String(outcome.status)}: ${displaySafe(reasons)}`;
 };
 
 /** A field as text, or `undefined` when it is absent. */

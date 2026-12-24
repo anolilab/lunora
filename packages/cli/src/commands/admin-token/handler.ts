@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 
 import type { AdminTokenScope } from "../../../../../shared/admin-token-scope";
 import { ADMIN_TOKEN_SCOPES, isAdminTokenScope } from "../../../../../shared/admin-token-scope";
+import { displaySafe } from "../../../../../shared/display-safe";
 import { resolveAdminCredential } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
@@ -103,14 +104,14 @@ const parseScopes = (scope: string | undefined): { error: string } | { scopes: A
 const report = (logger: Logger, subcommand: Subcommand, data: Record<string, unknown>, name: string | undefined): void => {
     if (subcommand === "create" || subcommand === "rotate") {
         if (typeof data.output === "string") {
-            logger.success(`created admin token "${String(data.name)}" and wrote it to ${data.output}`);
+            logger.success(`created admin token "${displaySafe(data.name)}" and wrote it to ${data.output}`);
         } else {
-            logger.success(`created admin token "${String(data.name)}" — copy it now, it is not shown again:`);
-            logger.info(String(data.token));
+            logger.success(`created admin token "${displaySafe(data.name)}" — copy it now, it is not shown again:`);
+            logger.info(displaySafe(data.token));
         }
 
         if (Array.isArray(data.scopes) && data.scopes.length > 0) {
-            logger.info(`scopes: ${data.scopes.map(String).join(", ")}`);
+            logger.info(`scopes: ${displaySafe(data.scopes.map(String).join(", "))}`);
         }
 
         return;
@@ -129,10 +130,10 @@ const report = (logger: Logger, subcommand: Subcommand, data: Record<string, unk
     }
 
     for (const row of tokens) {
-        const scopes = row.scopes === undefined || row.scopes.length === 0 ? "" : `  scopes ${row.scopes.join(",")}`;
+        const scopes = row.scopes === undefined || row.scopes.length === 0 ? "" : `  scopes ${displaySafe(row.scopes.join(","))}`;
 
         logger.info(
-            `${row.name}  created ${when(row.createdAt, "?")}  last used ${when(row.lastUsedAt, "never")}  expires ${when(row.expiresAt, "never")}${scopes}${row.revoked === true ? "  revoked (its row still holds the name: revoke it again to free it)" : ""}`,
+            `${displaySafe(row.name)}  created ${when(row.createdAt, "?")}  last used ${when(row.lastUsedAt, "never")}  expires ${when(row.expiresAt, "never")}${scopes}${row.revoked === true ? "  revoked (its row still holds the name: revoke it again to free it)" : ""}`,
         );
     }
 };
@@ -166,14 +167,19 @@ const createSender =
         const { status } = response;
 
         if (!response.ok) {
-            return { code: exitCodeForStatus(status), error: `admin-token ${subcommand} failed: HTTP ${String(status)}: ${text}`, ok: false, status };
+            return {
+                code: exitCodeForStatus(status),
+                error: `admin-token ${subcommand} failed: HTTP ${String(status)}: ${displaySafe(text)}`,
+                ok: false,
+                status,
+            };
         }
 
         try {
             return { data: JSON.parse(text) as Record<string, unknown>, ok: true };
         } catch {
             // A create's answer may hold the new secret even when it cannot be parsed, so its body is not quoted.
-            const quoted = issue === undefined ? `: ${text}` : "";
+            const quoted = issue === undefined ? `: ${displaySafe(text)}` : "";
 
             return { code: EXIT_CODE.FAILURE, error: `admin-token ${subcommand} failed: worker returned non-JSON${quoted}`, ok: false, status };
         }

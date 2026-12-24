@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { checkWorkersSubdomain } from "../../src/util/workers-subdomain";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const TOKEN = "secret-token-value";
 const environment = { CLOUDFLARE_ACCOUNT_ID: "acc", CLOUDFLARE_API_TOKEN: TOKEN };
@@ -15,6 +16,17 @@ describe("checkWorkersSubdomain", () => {
 
         await expect(checkWorkersSubdomain({ environment, fetch: fetchImpl })).resolves.toMatchObject({ verdict: "ok" });
         expect(fetchImpl.mock.calls[0]?.[0]).toBe("https://api.cloudflare.com/client/v4/accounts/acc/workers/subdomain");
+    });
+
+    it("strips terminal controls from the subdomain the API reports", async () => {
+        expect.assertions(3);
+
+        const check = await checkWorkersSubdomain({ environment, fetch: answering({ result: { subdomain: HOSTILE_BODY }, success: true }) });
+
+        expect(check.verdict).toBe("ok");
+        expect(check.message).not.toMatch(TERMINAL_CONTROL);
+        // The plain-value control is "passes an account that has one", which keeps a clean subdomain.
+        expect(check.message).toBe(`the Cloudflare account has a workers.dev subdomain (${HOSTILE_BODY_INERT}).`);
     });
 
     it("asks the config's account before CLOUDFLARE_ACCOUNT_ID, as wrangler does", async () => {

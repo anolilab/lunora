@@ -1,3 +1,4 @@
+import { displaySafe } from "../../../../../shared/display-safe";
 import { resolveAdminBearer } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
@@ -132,7 +133,7 @@ const formatSection = (heading: string, rows: InsightRow[], emptyNote: string, r
 
 /** Format the report as human-readable text — the default (`--format pretty`) output. */
 const formatInsightsReport = (report: InsightsReport): string => {
-    const errorTail = (row: InsightRow): string => (row.lastErrorMessage ? ` — ${row.lastErrorMessage}` : "");
+    const errorTail = (row: InsightRow): string => (row.lastErrorMessage ? ` — ${displaySafe(row.lastErrorMessage)}` : "");
 
     return [
         `Insights over ${report.totalFunctions.toString()} function${report.totalFunctions === 1 ? "" : "s"}`,
@@ -141,21 +142,21 @@ const formatInsightsReport = (report: InsightsReport): string => {
             "Write-conflict hot-spots (OCC contention — candidates for sharding):",
             report.writeContention,
             "none — no write conflicts observed",
-            (row) => `${row.path}  ${row.conflicts.toString()}/${row.calls.toString()} calls (${percent(row.rate)})`,
+            (row) => `${displaySafe(row.path)}  ${displaySafe(row.conflicts)}/${displaySafe(row.calls)} calls (${percent(row.rate)})`,
         ),
         "",
         ...formatSection(
             "Error hot-spots:",
             report.errorHotspots,
             "none — no errors observed",
-            (row) => `${row.path}  ${row.errors.toString()}/${row.calls.toString()} calls (${percent(row.rate)})${errorTail(row)}`,
+            (row) => `${displaySafe(row.path)}  ${displaySafe(row.errors)}/${displaySafe(row.calls)} calls (${percent(row.rate)})${errorTail(row)}`,
         ),
         "",
         ...formatSection(
             "Latency outliers (slowest single call):",
             report.latencyOutliers,
             "none — no functions have run",
-            (row) => `${row.path}  max ${formatMs(row.maxDurationMs)}, mean ${formatMs(row.meanDurationMs)} over ${row.calls.toString()} calls`,
+            (row) => `${displaySafe(row.path)}  max ${formatMs(row.maxDurationMs)}, mean ${formatMs(row.meanDurationMs)} over ${displaySafe(row.calls)} calls`,
         ),
     ].join("\n");
 };
@@ -259,7 +260,7 @@ const runInsightsCommand = async (options: InsightsCommandOptions): Promise<Insi
     const text = await response.text();
 
     if (!response.ok) {
-        return insightsFailure(logger, `insights failed: HTTP ${String(response.status)}: ${text}`, exitCodeForStatus(response.status));
+        return insightsFailure(logger, `insights failed: HTTP ${String(response.status)}: ${displaySafe(text)}`, exitCodeForStatus(response.status));
     }
 
     let parsed: unknown;
@@ -267,7 +268,7 @@ const runInsightsCommand = async (options: InsightsCommandOptions): Promise<Insi
     try {
         parsed = JSON.parse(text);
     } catch {
-        return insightsFailure(logger, `insights failed: worker returned non-JSON: ${text}`, 1);
+        return insightsFailure(logger, `insights failed: worker returned non-JSON: ${displaySafe(text)}`, 1);
     }
 
     // The RPC may wrap the function result in `{ result }` (the runner envelope)

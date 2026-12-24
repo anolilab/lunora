@@ -8,6 +8,7 @@ import type { FetchLike, FunctionStatRow } from "../../src/commands/insights/han
 import { buildInsightsReport, formatInsightsReport, runInsightsCommand } from "../../src/commands/insights/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, rawBodyFetch, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 const silentLogger = (): Logger => {
     return {
@@ -118,6 +119,36 @@ describe("formatInsightsReport", () => {
         const text = formatInsightsReport(buildInsightsReport([statRow({ calls: 100, conflicts: 30, errors: 30, path: "rooms:bump" })], 10));
 
         expect(text).toContain("rooms:bump  30/100 calls (30.0%)");
+    });
+
+    it("prints a plain last error message unchanged", () => {
+        expect.assertions(1);
+
+        const text = formatInsightsReport(buildInsightsReport([statRow({ calls: 4, errors: 1, lastErrorMessage: "row not found", path: "rooms:get" })], 10));
+
+        expect(text).toContain("rooms:get  1/4 calls (25.0%) — row not found");
+    });
+
+    it("strips terminal control sequences from a recorded function path and last error message", () => {
+        expect.assertions(2);
+
+        const text = formatInsightsReport(
+            buildInsightsReport([statRow({ calls: 4, errors: 1, lastErrorMessage: HOSTILE_BODY, path: `x${HOSTILE_BODY}` })], 10),
+        );
+
+        expect(text.replaceAll("\n", "")).not.toMatch(TERMINAL_CONTROL);
+        expect(text).toContain(`x${HOSTILE_BODY_INERT}  1/4 calls (25.0%) — ${HOSTILE_BODY_INERT}`);
+    });
+
+    it("strips terminal control sequences from a call count the worker sends as a string", () => {
+        expect.assertions(2);
+
+        // The stats are cast from JSON, not validated, so a hostile worker can put a string in a count.
+        const calls = `4${HOSTILE_BODY}` as unknown as number;
+        const text = formatInsightsReport(buildInsightsReport([statRow({ calls, errors: 1, path: "rooms:get" })], 10));
+
+        expect(text.replaceAll("\n", "")).not.toMatch(TERMINAL_CONTROL);
+        expect(text).toContain(`rooms:get  1/4${HOSTILE_BODY_INERT} calls`);
     });
 });
 
@@ -237,5 +268,25 @@ describe("runInsightsCommand", () => {
         const result = await runInsightsCommand({ fetchImpl, logger: silentLogger(), token: "secret" });
 
         expect(result.code).toBe(EXIT_CODE.PERMISSION);
+    });
+
+    it("strips terminal control sequences from the worker's error body", async () => {
+        expect.assertions(2);
+
+        const result = await runInsightsCommand({ fetchImpl: rawBodyFetch(500, HOSTILE_BODY), logger: silentLogger(), token: "secret" });
+        const message = result.error ?? "";
+
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toContain(HOSTILE_BODY_INERT);
+    });
+
+    it("strips terminal control sequences from a non-JSON success body", async () => {
+        expect.assertions(2);
+
+        const result = await runInsightsCommand({ fetchImpl: rawBodyFetch(200, HOSTILE_BODY), logger: silentLogger(), token: "secret" });
+        const message = result.error ?? "";
+
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toContain(HOSTILE_BODY_INERT);
     });
 });

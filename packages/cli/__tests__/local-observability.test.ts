@@ -12,6 +12,7 @@ import {
     readLocalLogs,
     unwrapConsoleMessage,
 } from "../src/util/local-observability";
+import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "./helpers/terminal-control";
 
 describe(buildLocalLogQuery, () => {
     it("reads the newest lines by default", () => {
@@ -214,6 +215,42 @@ describe(queryLocalObservability, () => {
         const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response("nope", { status: 404 }));
 
         await expect(queryLocalObservability("SELECT 1", { fetch: fetchMock })).rejects.toThrow(/1\.54/u);
+    });
+
+    it("strips terminal control sequences from the endpoint's error body", async () => {
+        expect.assertions(2);
+
+        const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(HOSTILE_BODY, { status: 500 }));
+        const message = await queryLocalObservability("SELECT 1", { fetch: fetchMock }).then(
+            () => "",
+            (error_: unknown) => (error_ as Error).message,
+        );
+
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toContain(HOSTILE_BODY_INERT);
+    });
+
+    it("fails a success answer that is not JSON without quoting the body", async () => {
+        expect.assertions(1);
+
+        const fetchMock = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(HOSTILE_BODY, { status: 200 }));
+
+        await expect(queryLocalObservability("SELECT 1", { fetch: fetchMock })).rejects.toThrow(/^local observability answer is not JSON$/u);
+    });
+
+    it("strips terminal control sequences from a rejected query's error message", async () => {
+        expect.assertions(2);
+
+        const fetchMock = vi
+            .fn<typeof globalThis.fetch>()
+            .mockResolvedValue(Response.json({ errors: [{ message: HOSTILE_BODY }], success: false }, { status: 200 }));
+        const message = await queryLocalObservability("SELECT 1", { fetch: fetchMock }).then(
+            () => "",
+            (error_: unknown) => (error_ as Error).message,
+        );
+
+        expect(message).not.toMatch(TERMINAL_CONTROL);
+        expect(message).toContain(HOSTILE_BODY_INERT);
     });
 
     it("surfaces a rejected query with the endpoint's own error text", async () => {

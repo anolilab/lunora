@@ -10,6 +10,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { CloudflareRestOutcome } from "../../../../../shared/cloudflare-rest";
+import { displaySafe } from "../../../../../shared/display-safe";
 import { isMissingSubdomain, MISSING_SUBDOMAIN, registerSubdomainFix } from "../../util/workers-subdomain";
 import type { PreviewResourceKind } from "./plan";
 import { previewResourceName } from "./plan";
@@ -67,7 +68,7 @@ const describeFailure = (outcome: { status: number; text: string }): string => {
         const { errors } = JSON.parse(outcome.text) as { errors?: { message?: unknown }[] };
         const reasons = (errors ?? []).flatMap((error) => (typeof error.message === "string" ? [error.message] : [])).join("; ");
 
-        return reasons === "" ? `HTTP ${String(outcome.status)}` : `HTTP ${String(outcome.status)}: ${reasons}`;
+        return reasons === "" ? `HTTP ${String(outcome.status)}` : `HTTP ${String(outcome.status)}: ${displaySafe(reasons)}`;
     } catch {
         return `HTTP ${String(outcome.status)}`;
     }

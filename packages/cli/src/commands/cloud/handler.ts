@@ -6,6 +6,7 @@ import type { ManifestConfigShape } from "@lunora/config/cloudflare";
 import { buildBindingManifest, findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 import { dirname, relative, resolve } from "@visulima/path";
 
+import { displaySafe } from "../../../../../shared/display-safe";
 import type { DeployEvent, DeployRequestBody, DeployToCloudOptions, WranglerAssets } from "../../util/cloud-client";
 import { collectAssets, deployRequestBody, deployToCloud, fetchEjectPackage, resolveDeployConfigPath, rollbackDeployment } from "../../util/cloud-client";
 import type { CommandHandler } from "../../util/command";
@@ -349,15 +350,17 @@ const runDeploy = async (options: CloudCommandOptions, deps: CloudCommandDeps, a
 
     logger.info(`cloud deploy: ${scriptName} (${options.kind ?? "production"}) → ${auth.apiUrl}`);
 
+    // Every string in an event is the control plane's, and so is the terminal status: a hostile or
+    // intercepted one (an `http://` --url) must not get escape sequences onto the operator's terminal.
     const onEvent = (event: DeployEvent): void => {
         if (typeof event["phase"] === "string") {
-            logger.info(`  ${event["phase"]}`);
+            logger.info(`  ${displaySafe(event["phase"])}`);
         } else if (typeof event["event"] === "string") {
-            logger.info(`  ${event["event"]}`);
+            logger.info(`  ${displaySafe(event["event"])}`);
         }
 
         if (typeof event["error"] === "string") {
-            logger.error(`  ${event["error"]}`);
+            logger.error(`  ${displaySafe(event["error"])}`);
         }
     };
 
@@ -369,7 +372,7 @@ const runDeploy = async (options: CloudCommandOptions, deps: CloudCommandDeps, a
         return { code: 0, outcome: result.status };
     }
 
-    logger.error(`cloud deploy: ended ${result.status}`);
+    logger.error(`cloud deploy: ended ${displaySafe(result.status)}`);
 
     return { code: 1, outcome: result.status };
 };
@@ -398,7 +401,7 @@ const runRollback = async (options: CloudCommandOptions, deps: CloudCommandDeps,
 
     const result = await deps.rollbackFn({ apiUrl: auth.apiUrl, deployKey: auth.deployKey, deploymentId, organizationId: options.org });
 
-    logger.success(`cloud rollback: now serving ${result.scriptName}${result.version === undefined ? "" : ` (v${String(result.version)})`}`);
+    logger.success(`cloud rollback: now serving ${displaySafe(result.scriptName)}${result.version === undefined ? "" : ` (v${String(result.version)})`}`);
 
     return { code: 0, outcome: result.scriptName };
 };

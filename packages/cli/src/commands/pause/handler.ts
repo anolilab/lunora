@@ -1,3 +1,4 @@
+import { displaySafe } from "../../../../../shared/display-safe";
 import { resolveAdminCredential } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
@@ -52,7 +53,7 @@ const describe = (status: PauseStatus): string => {
 
     const since = status.pausedAt === undefined ? "" : ` since ${new Date(status.pausedAt).toISOString()}`;
 
-    return `paused${since}${status.reason === undefined ? "" : ` — ${status.reason}`}`;
+    return `paused${since}${status.reason === undefined ? "" : ` — ${displaySafe(status.reason)}`}`;
 };
 
 /**
@@ -100,7 +101,7 @@ const runPauseCommand = async (options: PauseCommandOptions): Promise<PauseComma
     const text = await response.text();
 
     if (!response.ok) {
-        return failure(logger, `${options.action} failed: HTTP ${String(response.status)}: ${text}`, exitCodeForStatus(response.status));
+        return failure(logger, `${options.action} failed: HTTP ${String(response.status)}: ${displaySafe(text)}`, exitCodeForStatus(response.status));
     }
 
     let result: PauseStatus;
@@ -108,7 +109,7 @@ const runPauseCommand = async (options: PauseCommandOptions): Promise<PauseComma
     try {
         result = JSON.parse(text) as PauseStatus;
     } catch {
-        return failure(logger, `${options.action} failed: worker returned non-JSON: ${text}`, 1);
+        return failure(logger, `${options.action} failed: worker returned non-JSON: ${displaySafe(text)}`, 1);
     }
 
     if (options.format !== "json") {

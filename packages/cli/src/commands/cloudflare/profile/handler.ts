@@ -20,6 +20,7 @@ import { dirname, resolve } from "node:path";
 import { findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 
 import { capErrorBody } from "../../../../../../shared/cap-error-body";
+import { displaySafe } from "../../../../../../shared/display-safe";
 import type { CloudflareEnvironment } from "../../../util/cloudflare-credentials";
 import { resolveCloudflareCredentials } from "../../../util/cloudflare-credentials";
 import { EXIT_CODE, exitCodeForStatus } from "../../../util/exit-code";
@@ -114,14 +115,14 @@ const describeBody = (text: string): string => {
                 .filter((message) => message.length > 0);
 
             if (messages.length > 0) {
-                return capErrorBody(messages.join("; "));
+                return displaySafe(capErrorBody(messages.join("; ")));
             }
         }
     } catch {
         // Not JSON — a gateway page; fall through to the raw text.
     }
 
-    return capErrorBody(text.trim());
+    return displaySafe(capErrorBody(text.trim()));
 };
 
 /** Hint appended to the refusals a user can act on. */

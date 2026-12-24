@@ -20,6 +20,7 @@ import { writeFileSync } from "node:fs";
 import { applyModify, findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 
 import { capErrorBody } from "../../../../../../shared/cap-error-body";
+import { displaySafe } from "../../../../../../shared/display-safe";
 import { nonEmpty, resolveCloudflareCredentials } from "../../../util/cloudflare-credentials";
 import { EXIT_CODE, exitCodeForStatus } from "../../../util/exit-code";
 import type { Logger } from "../../../util/logger";
@@ -125,7 +126,7 @@ const callGatewayApi = async (fetchImpl: typeof globalThis.fetch, url: string, t
 const describeFailure = (response: GatewayResponse): string => {
     const messages = (response.body?.errors ?? []).map((entry) => entry.message).filter((message): message is string => typeof message === "string");
 
-    return `${String(response.status)}: ${capErrorBody(messages.length > 0 ? messages.join("; ") : response.text)}`;
+    return `${String(response.status)}: ${displaySafe(capErrorBody(messages.length > 0 ? messages.join("; ") : response.text))}`;
 };
 
 /**
