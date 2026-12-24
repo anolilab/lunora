@@ -29,6 +29,8 @@ const recordingLogger = (): { errors: string[]; lines: string[]; logger: Logger;
 
 let workdir: string;
 
+const hostile = (label: string): string => `${label}\u001B]0;title\u0007\u001B[2J\u009B\u202E`;
+
 const writeWrangler = (config: Record<string, unknown>): void => {
     writeFileSync(join(workdir, "wrangler.jsonc"), JSON.stringify({ compatibility_date: "2026-01-01", main: "src/index.ts", name: "app", ...config }), "utf8");
 };
@@ -196,5 +198,53 @@ describe("lunora info --bindings", () => {
 
         expect(code).toBe(EXIT_CODE.USAGE);
         expect(errors.join(" ")).toContain("no readable wrangler config");
+    });
+
+    it("strips terminal control characters from binding and trigger names in text output", async () => {
+        expect.hasAssertions();
+
+        writeWrangler({
+            d1_databases: [{ binding: hostile("DB"), database_name: hostile("app") }],
+            triggers: { crons: [hostile("0 9 * * *")] },
+            vars: { [hostile("MODE")]: "dev" },
+            [hostile("mystery")]: [],
+        });
+
+        const { lines, logger, warns } = recordingLogger();
+        const result = await runInfoCommand({ bindings: true, cwd: workdir, logger });
+        const output = [...lines, ...warns].join("\n");
+
+        expect(result.code).toBe(0);
+        expect(output).toContain("DB]0;title[2J  app]0;title[2J");
+        expect(output).toContain("cron trigger(s): 0 9 * * *]0;title[2J");
+        expect(output).toContain("var(s): MODE]0;title[2J");
+        expect(output).toContain("not modelled by the manifest: mystery]0;title[2J");
+
+        for (const char of ["\u001B", "\u0007", "\u009B", "\u202E"]) {
+            expect(output).not.toContain(char);
+        }
+
+        // The `--format json` document is the manifest itself, which keeps the names as written.
+        expect(JSON.stringify(result.data)).toContain(JSON.stringify(hostile("DB")));
+    });
+
+    it("strips terminal control characters from the --out warning, but not from the written file", async () => {
+        expect.hasAssertions();
+
+        writeWrangler({ [hostile("mystery")]: [] });
+
+        const destination = join(workdir, "reqs.json");
+        const { logger, warns } = recordingLogger();
+        const { code } = await runInfoCommand({ bindings: true, cwd: workdir, logger, out: destination });
+        const output = warns.join("\n");
+
+        expect(code).toBe(0);
+        expect(output).toContain("does not model these wrangler sections: mystery]0;title[2J");
+
+        for (const char of ["\u001B", "\u0007", "\u009B", "\u202E"]) {
+            expect(output).not.toContain(char);
+        }
+
+        expect((JSON.parse(readFileSync(destination, "utf8")) as { unknown: string[] }).unknown).toStrictEqual([hostile("mystery")]);
     });
 });

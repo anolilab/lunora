@@ -10,6 +10,7 @@ import { findWranglerFile } from "@lunora/config/cloudflare";
 import { parse as parseJsonc } from "jsonc-parser";
 import { Project } from "ts-morph";
 
+import { displaySafe } from "../../../../../shared/display-safe";
 import type { EmittedBindingManifest } from "../../util/binding-manifest-file";
 import { deriveBindingManifest, deriveWranglerManifest, writeBindingManifestFile } from "../../util/binding-manifest-file";
 import type { CommandHandler } from "../../util/command";
@@ -344,12 +345,35 @@ interface InfoCommandResult extends CommandResult<InfoCommandData> {
     snapshot?: InfoSnapshot;
 }
 
+/**
+ * Every line this command prints can carry a value from `wrangler.jsonc`,
+ * `package.json` or `.lunora/project.json` — files a cloned repository ships —
+ * so each one is stripped of terminal controls first. The `--format json`
+ * payload is returned, not logged, and keeps the values as written.
+ */
+const displayLogger = (logger: Logger): Logger => {
+    return {
+        error: (message) => {
+            logger.error(displaySafe(message));
+        },
+        info: (message) => {
+            logger.info(displaySafe(message));
+        },
+        success: (message) => {
+            logger.success(displaySafe(message));
+        },
+        warn: (message) => {
+            logger.warn(displaySafe(message));
+        },
+    };
+};
+
 const runInfoCommand = async (options: InfoCommandOptions): Promise<InfoCommandResult> => {
     const cwd = options.cwd ?? process.cwd();
     const json = options.format === "json";
     // In `--format json` mode the human/progress channel moves to stderr so
     // stdout carries only the JSON document.
-    const { logger } = options;
+    const logger = displayLogger(options.logger);
 
     // `--bindings` narrows this command to the one question a MACHINE asks: what
     // does this Worker need provisioned. Same document `--emit-bindings` writes
