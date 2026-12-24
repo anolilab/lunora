@@ -1,3 +1,7 @@
+## @lunora/storage [1.0.0-alpha.181](https://github.com/anolilab/lunora/compare/@lunora/storage@1.0.0-alpha.180...@lunora/storage@1.0.0-alpha.181) (2026-12-24)
+
+- fix(storage): reject a `.` key segment so signed URLs verify (#2193)
+
 ## @lunora/storage [1.0.0-alpha.180](https://github.com/anolilab/lunora/compare/@lunora/storage@1.0.0-alpha.179...@lunora/storage@1.0.0-alpha.180) (2026-12-23)
 
 - Merge commit from fork

@@ -1,3 +1,7 @@
+## @lunora/cloudflare-access [1.0.0-alpha.262](https://github.com/anolilab/lunora/compare/@lunora/cloudflare-access@1.0.0-alpha.261...@lunora/cloudflare-access@1.0.0-alpha.262) (2026-12-24)
+
+- fix(cloudflare-access): ignore inherited keys in the group-to-role map (#2189)
+
 ## @lunora/cloudflare-access [1.0.0-alpha.261](https://github.com/anolilab/lunora/compare/@lunora/cloudflare-access@1.0.0-alpha.260...@lunora/cloudflare-access@1.0.0-alpha.261) (2026-12-22)
 
 - release every package

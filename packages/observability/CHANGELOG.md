@@ -1,3 +1,8 @@
+## @lunora/observability [1.0.0-alpha.221](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.220...@lunora/observability@1.0.0-alpha.221) (2026-12-24)
+
+- fix(observability): stop ctx.fetch spans exporting tokens in the URL path (#2203)
+- fix(observability): mask header lists logged as pairs or records (#2204)
+
 ## @lunora/observability [1.0.0-alpha.220](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.219...@lunora/observability@1.0.0-alpha.220) (2026-12-23)
 
 - Merge commit from fork

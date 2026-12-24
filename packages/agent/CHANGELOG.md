@@ -1,3 +1,8 @@
+## @lunora/agent [0.1.0-alpha.3](https://github.com/anolilab/lunora/compare/@lunora/agent@0.1.0-alpha.2...@lunora/agent@0.1.0-alpha.3) (2026-12-24)
+
+- fix(agent): resolve tool calls by own property only (#2191)
+- fix(workflow): give a re-created instance id fresh dedup ids (#2196)
+
 ## @lunora/agent [0.1.0-alpha.2](https://github.com/anolilab/lunora/compare/@lunora/agent@0.1.0-alpha.1...@lunora/agent@0.1.0-alpha.2) (2026-12-23)
 
 - Merge commit from fork
