@@ -166,6 +166,7 @@ interface Privacy {
     readonly requestErasure: () => Promise<RequestRecord>;
     readonly requestExport: () => Promise<RequestRecord>;
     readonly restore: (input: {
+        backupTakenAt: Date;
         restoredSubjectIds: ReadonlyArray<string>;
     }) => Promise<ReadonlyArray<string>>;
     readonly runErasure: (requestId: string) => Promise<ErasureOutcome>;
@@ -412,8 +413,8 @@ interface TableSpec {
 ```ts
 interface TombstonePort {
     readonly add: (key: string, erasedAt: Date) => Promise<void>;
-    readonly has: (key: string) => Promise<boolean>;
-    readonly keys: () => Promise<ReadonlySet<string>>;
+    readonly erasedAt: (key: string) => Promise<Date | undefined>;
+    readonly list: () => Promise<ReadonlyMap<string, Date>>;
 }
 ```
 

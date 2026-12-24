@@ -27,16 +27,17 @@ export class PrivacyTombstonesDO extends DurableObject<Record<string, unknown>> 
         );
     }
 
-    /** Whether one subject's erasure is on record: a keyed lookup, so a check does not read every tombstone. */
-    public has(subjectKey: string): boolean {
-        return this.ctx.storage.sql.exec("SELECT 1 FROM tombstones WHERE subject_key = ? LIMIT 1", subjectKey).toArray().length > 0;
+    /** When one subject was last erased, in epoch milliseconds: a keyed lookup, so a check does not read every tombstone. */
+    public erasedAt(subjectKey: string): number | undefined {
+        return this.ctx.storage.sql.exec<{ erased_at: number }>("SELECT erased_at FROM tombstones WHERE subject_key = ? LIMIT 1", subjectKey).toArray()[0]
+            ?.erased_at;
     }
 
-    /** Every tombstone key on record. */
-    public keys(): string[] {
+    /** Every tombstone on record, as key and erasure time in epoch milliseconds. */
+    public list(): [string, number][] {
         return this.ctx.storage.sql
-            .exec<{ subject_key: string }>("SELECT subject_key FROM tombstones")
+            .exec<{ erased_at: number; subject_key: string }>("SELECT subject_key, erased_at FROM tombstones")
             .toArray()
-            .map((row) => row.subject_key);
+            .map((row) => [row.subject_key, row.erased_at]);
     }
 }

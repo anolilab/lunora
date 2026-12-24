@@ -61,21 +61,24 @@ export const restoredSubjectIdsOf = async (ctx: { readonly db: { readonly query:
 };
 
 /**
- * Run after a point-in-time restore of the shard (`lunora backup pitr --restore`). The restored shard
- * can hold rows of subjects who were erased after the backup was taken. This starts the restore
- * workflow with every subject id the restored `tasks` and `invoices` tables hold, so a subject with
- * only invoices is covered too. The workflow reads the tombstone store, which the restore did not roll
- * back, and erases those subjects again.
+ * Run after a point-in-time restore of the shard (`lunora backup pitr --restore`), before the shard serves
+ * traffic again: until it runs, an export collects the restored rows. `backupTakenAt` is the moment the
+ * shard was restored to, in epoch milliseconds: the `--at` time, or earlier, since `--at` resolves to an
+ * approximate bookmark and a later time leaves a subject erased in between restored. A restore by
+ * `--bookmark` passes the moment that bookmark names, or earlier. The restored shard can hold rows of
+ * subjects who were erased at or after it. This starts the restore workflow with every subject id the
+ * restored `tasks` and `invoices` tables hold, so a subject with only invoices is covered too. The
+ * workflow reads the tombstone store, which the restore did not roll back, and erases those subjects again.
  *
  * Internal, like the other operator functions: only the admin plane and server code can call it. It
  * reads the whole of both tables once, which an operator does once per restore.
  */
-export const restorePrivacyErasures = internalAction.action(async ({ ctx }) => {
+export const restorePrivacyErasures = internalAction.input({ backupTakenAt: v.number() }).action(async ({ args: { backupTakenAt }, ctx }) => {
     const restoredSubjectIds = await restoredSubjectIdsOf(ctx);
     const id = `privacy-restore-${String(ctx.now)}`;
 
     try {
-        await ctx.workflows.get("privacyRestore").create({ id, params: { restoredSubjectIds } });
+        await ctx.workflows.get("privacyRestore").create({ id, params: { backupTakenAt, restoredSubjectIds } });
     } catch (error: unknown) {
         throw new LunoraError("INTERNAL", `The privacy-restore workflow could not be started: ${error instanceof Error ? error.message : String(error)}`);
     }

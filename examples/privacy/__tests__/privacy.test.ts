@@ -237,6 +237,8 @@ describe("privacy example", () => {
     it("erases a restored subject again through the restore workflow, and leaves the others", async () => {
         expect.assertions(3);
 
+        // The backup the restore goes back to is from before the erasure.
+        const backupTakenAt = Date.now();
         const request = await openErasure(t, SUBJECT.userId);
 
         await privacyWorkflows.erasureHandler(contextFor(t, request.id, tombstones));
@@ -247,7 +249,7 @@ describe("privacy example", () => {
         const reerased = await privacyWorkflows.restoreHandler(
             workflowContext({
                 env: { DB: d1.db, PRIVACY_TOMBSTONES: tombstones },
-                params: { restoredSubjectIds: [SUBJECT.userId, OTHER.userId] },
+                params: { backupTakenAt, restoredSubjectIds: [SUBJECT.userId, OTHER.userId] },
                 run: async (_reference, args) => t.run(async (ctx) => appCtx(ctx).runMutation(privacyPort, args)),
             }),
         );

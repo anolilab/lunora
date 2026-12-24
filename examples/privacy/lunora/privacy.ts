@@ -55,8 +55,9 @@ export const signInTokens = defineDataset("signInTokens", {
     tables: { verification: { omit: ["identifier", "value"] } },
 });
 
-/** The params of the restore workflow: the subject ids the restored shard holds. */
+/** The params of the restore workflow: when the restored backup was taken, in epoch milliseconds, and the subject ids it holds. */
 export interface RestoreParameters {
+    backupTakenAt: number;
     restoredSubjectIds: string[];
 }
 
@@ -101,12 +102,16 @@ export const privacyFor = definePrivacy(privacyConfig);
 
 /**
  * After a point-in-time restore of the shard, erase again every restored subject the tombstone store
- * says was erased. The package reads the tombstone keys and re-runs each dataset's erasure, which is
- * idempotent, so a retried step finishes the work rather than repeating it. Returns the re-erased ids.
+ * says was erased at or after the backup was taken. A subject erased before it is left alone: the rows the
+ * backup holds for them are from after they came back. The package re-runs each dataset's erasure, which
+ * is idempotent, so a retried step finishes the work rather than repeating it. Returns the re-erased ids.
  */
 const restoreHandler = async (context: WorkflowRunContext<RestoreParameters>): Promise<string[]> => {
     const reerased = await context.step.do("restore", async () => [
-        ...(await privacyFor(context).restore({ restoredSubjectIds: context.params.restoredSubjectIds })),
+        ...(await privacyFor(context).restore({
+            backupTakenAt: new Date(context.params.backupTakenAt),
+            restoredSubjectIds: context.params.restoredSubjectIds,
+        })),
     ]);
 
     // A restore can bring back archived rows whose retention period has already ended. The sweep purges them now, rather than

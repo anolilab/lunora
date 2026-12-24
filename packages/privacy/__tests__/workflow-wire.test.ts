@@ -105,8 +105,9 @@ describe("the port codec table", () => {
         await remote.files.delete("r1/a.bin");
         await remote.tombstones.add("k", NOW);
 
-        await expect(remote.tombstones.has("k")).resolves.toBe(true);
-        await expect(remote.tombstones.keys()).resolves.toStrictEqual(new Set(["k"]));
+        await expect(remote.tombstones.erasedAt("k")).resolves.toStrictEqual(NOW);
+        await expect(remote.tombstones.erasedAt("absent")).resolves.toBeUndefined();
+        await expect(remote.tombstones.list()).resolves.toStrictEqual(new Map([["k", NOW]]));
         await expect(remote.archive.purgeBatch(NOW)).resolves.toStrictEqual({ hasMore: false, purged: 0 });
 
         expect(local.store.rows.get("r1")?.status).toBe("processing");
@@ -128,8 +129,8 @@ describe("the port codec table", () => {
             "store.listOpen",
             "store.update",
             "tombstones.add",
-            "tombstones.has",
-            "tombstones.keys",
+            "tombstones.erasedAt",
+            "tombstones.list",
         ]);
     });
 
