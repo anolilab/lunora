@@ -4,18 +4,19 @@
  * `remove` deletes only whole files that the lock proves `add` wrote. It checks
  * every file of every named item before it deletes the first one.
  */
-import { lstatSync, readdirSync, readFileSync, rmdirSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync } from "node:fs";
 
 import { dirname, join } from "@visulima/path";
+import { ts } from "ts-morph";
 
 import { displaySafe } from "../../../../../shared/display-safe";
-import { EXIT_CODE } from "../../util/exit-code";
+import { EXIT_CODE, exitCodeForError } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { CommandResult } from "../../util/output-format";
 import type { LockItem, RegistryLock } from "../../util/registry-lock";
-import { hashContent, lockItem, readLock, writeLock } from "../../util/registry-lock";
+import { hashContent, LOCK_FILE, lockItem, readLock, writeLock } from "../../util/registry-lock";
 import leftoversOf from "./leftovers";
-import { findWorkerEntry } from "./reconcile";
+import { CODE_FILE_RE, workerEntryFiles } from "./reconcile";
 
 type RegistryFileState = "edited" | "missing" | "unchanged" | "unsafe" | "untracked";
 
@@ -55,14 +56,14 @@ interface RemoveCommandOptions {
 }
 
 /** Never deleted, whatever an item or the lock claims: the project shares them. */
-const PROTECTED_FILES = new Set(["lunora/.lunora-registry.json", "lunora/schema.ts"]);
+const PROTECTED_FILES = new Set([`lunora/${LOCK_FILE}`, "lunora/schema.ts"]);
 
-const IMPORT_SPECIFIER = /(?:\bfrom|\bimport)\s*(?:\(\s*)?["'](?<specifier>\.{1,2}\/[^"']+)["']/gu;
-
-const SOURCE_EXTENSION = /\.[cm]?[jt]sx?$/u;
-
-/** Compare paths the way a case-insensitive filesystem does, so `Core.ts` and `core.ts` count as one file. */
-const pathKey = (path: string): string => path.toLowerCase();
+/**
+ * Compare paths the way a case-insensitive filesystem does, so `Core.ts` and
+ * `core.ts` count as one file. Upper-casing first folds what lower-casing alone
+ * leaves apart, such as U+017F and "s".
+ */
+const pathKey = (path: string): string => path.normalize("NFC").toUpperCase().toLowerCase();
 
 /** Every file an item has a claim on: what it declares, and what `add` ever wrote for it. */
 const itemPaths = (item: LockItem): string[] => [
@@ -109,24 +110,25 @@ const inspectFile = (lock: RegistryLock, projectRoot: string, path: string): Reg
     return hashes.has(hashContent(readFileSync(join(projectRoot, path), "utf8"))) ? "unchanged" : "edited";
 };
 
-const moduleKey = (path: string): string => pathKey(path.replace(SOURCE_EXTENSION, ""));
+const moduleKey = (path: string): string => pathKey(path.replace(CODE_FILE_RE, ""));
 
 /**
- * Which `candidates` are still imported by the `roots` — the shared files `add`
- * edits and `remove` does not — directly or through one another. Maps each to
- * the file importing it.
+ * Which `candidates` are still imported by the `roots` — the files that stay —
+ * directly or through one another. Maps each to the file importing it.
  */
 const stillImported = (projectRoot: string, roots: ReadonlyArray<string>, candidates: ReadonlyArray<string>): Map<string, string> => {
     const imported = new Map<string, string>();
-    const queue = [...roots];
+    const queue = [...new Set(roots)];
 
     for (const importer of queue) {
-        if (lstatSync(join(projectRoot, importer), { throwIfNoEntry: false }) === undefined) {
+        if (statSync(join(projectRoot, importer), { throwIfNoEntry: false })?.isFile() !== true) {
             continue;
         }
 
-        for (const match of readFileSync(join(projectRoot, importer), "utf8").matchAll(IMPORT_SPECIFIER)) {
-            const target = moduleKey(join(dirname(importer), match.groups?.specifier ?? ""));
+        const { importedFiles } = ts.preProcessFile(readFileSync(join(projectRoot, importer), "utf8"), true, true);
+
+        for (const { fileName } of importedFiles.filter((file) => file.fileName.startsWith("."))) {
+            const target = moduleKey(join(dirname(importer), fileName));
 
             for (const candidate of candidates) {
                 const key = moduleKey(candidate);
@@ -188,6 +190,11 @@ const planRemoval = (
     const paths = new Map(removed.flatMap(([, item]) => itemPaths(item)).map((path) => [pathKey(path), path]));
 
     for (const path of paths.values()) {
+        // `add` wrote this beside an edited file; nothing records whether it was edited since.
+        if (existsSync(join(projectRoot, `${path}.new`))) {
+            plan.kept.push({ path: `${path}.new`, reason: "an incoming copy an earlier add left beside a file you had edited" });
+        }
+
         const verdict = judgeFile(lock, projectRoot, path, remaining);
 
         if (verdict === undefined) {
@@ -203,10 +210,16 @@ const planRemoval = (
         }
     }
 
-    const entry = findWorkerEntry(projectRoot);
+    // Whatever stays after the removal must still resolve its imports.
+    const roots = [
+        "lunora/schema.ts",
+        ...workerEntryFiles(projectRoot),
+        ...remaining.flatMap(([, item]) => itemPaths(item)),
+        ...plan.kept.map(({ path }) => path),
+    ];
     const imported = stillImported(
         projectRoot,
-        ["lunora/schema.ts", ...(entry === undefined ? [] : [entry.main])],
+        roots,
         owned.map(({ path }) => path),
     );
 
@@ -314,7 +327,7 @@ const runRegistryStatusCommand = async (options: StatusCommandOptions): Promise<
 
         return { code: 0, data: { items } };
     } catch (error) {
-        return failure(logger, `status failed: ${error instanceof Error ? error.message : String(error)}`, 1);
+        return failure(logger, `status failed: ${error instanceof Error ? error.message : String(error)}`, exitCodeForError(error));
     }
 };
 
@@ -447,7 +460,7 @@ const runRegistryRemoveCommand = async (options: RemoveCommandOptions): Promise<
 
         return { code: 0, data };
     } catch (error) {
-        return failure(logger, `remove failed: ${error instanceof Error ? error.message : String(error)}`, 1);
+        return failure(logger, `remove failed: ${error instanceof Error ? error.message : String(error)}`, exitCodeForError(error));
     }
 };
 

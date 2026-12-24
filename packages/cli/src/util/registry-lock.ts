@@ -20,10 +20,10 @@
  * else uses these files".
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 import { LunoraError } from "@lunora/errors";
-import { join } from "@visulima/path";
+import { dirname, join } from "@visulima/path";
 
 import { isInstallDestination, VALID_ITEM_NAME } from "../commands/registry/manifest";
 
@@ -108,11 +108,16 @@ const parseItem = (value: unknown): LockItem => {
         return invalid("has an item without a files map");
     }
 
+    const manifest = value.manifest === undefined ? undefined : parseLockManifest(value.manifest);
+    // An older CLI let an item write outside lunora/, and recorded it. Nothing may
+    // act on such a path, and failing on it would strand the project, so a record
+    // that old loses it.
+    const entries = Object.entries(value.files).filter(([path]) => manifest !== undefined || isInstallDestination(path));
     const files = Object.fromEntries(
-        Object.entries(value.files).map(([path, hash]) => [destination(path), typeof hash === "string" ? hash : invalid(`has no hash for "${path}"`)]),
+        entries.map(([path, hash]) => [destination(path), typeof hash === "string" ? hash : invalid(`has no hash for "${path}"`)]),
     );
 
-    return value.manifest === undefined ? { files } : { files, manifest: parseLockManifest(value.manifest) };
+    return manifest === undefined ? { files } : { files, manifest };
 };
 
 /** Read and validate the lock; an absent file is an empty lock. */
@@ -153,6 +158,9 @@ const writeLock = (projectRoot: string, lock: RegistryLock): void => {
         return;
     }
 
+    // An item can fail before its first file creates lunora/; without this the
+    // missing directory would replace that error.
+    mkdirSync(dirname(lockPath(projectRoot)), { recursive: true });
     writeFileSync(lockPath(projectRoot), `${JSON.stringify(lock, undefined, 2)}\n`, "utf8");
 };
 
@@ -208,4 +216,4 @@ const recordedHash = (lock: RegistryLock, itemKey: string, destinationRelative: 
     lockItem(lock, itemKey)?.files[destinationRelative];
 
 export type { LockBinding, LockItem, LockManifest, RegistryLock };
-export { hashContent, lockItem, readLock, recordedHash, recordFile, recordManifest, writeLock };
+export { hashContent, LOCK_FILE, lockItem, readLock, recordedHash, recordFile, recordManifest, writeLock };

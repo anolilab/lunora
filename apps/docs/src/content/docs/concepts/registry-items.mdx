@@ -55,8 +55,11 @@ of these is true:
 - another installed item requires one you named. Name both in the same command.
 
 It never deletes a file that another installed item also declares, a file `add`
-did not write, `lunora/schema.ts`, or a file that `lunora/schema.ts` or the worker
-entry still imports.
+did not write, `lunora/schema.ts`, or a file that something staying behind still
+imports: `lunora/schema.ts`, the worker entry, or another item's file. It does not
+search the rest of your code for imports. It also leaves the `.new` copies a
+conflicting `add` wrote, and lists them. A file it keeps is yours from then on:
+once the import is gone, delete it by hand.
 
 `add` also edits files your project shares: `package.json`, `wrangler.jsonc`,
 `.dev.vars`, `pnpm-workspace.yaml`, the worker entry and `lunora/schema.ts`.

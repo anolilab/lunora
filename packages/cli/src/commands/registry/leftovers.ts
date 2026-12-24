@@ -7,17 +7,19 @@
 import { existsSync, readFileSync } from "node:fs";
 
 import { DEV_VARS_FILE, parseDevVariableEntries } from "@lunora/config/cli";
+import { findWranglerFile } from "@lunora/config/cloudflare";
 import { join, relative } from "@visulima/path";
 import { parseDocument } from "yaml";
 
+import { startMarker } from "../../util/insert-schema-extension";
 import type { LockBinding, LockManifest } from "../../util/registry-lock";
-import { bindingNameOf, declaredDependency, findBindingFile, PNPM_WORKSPACE_FILE, readAt } from "./apply";
-import { findWorkerEntry, hasReexport } from "./reconcile";
+import { bindingNames, declaredDependency, PNPM_WORKSPACE_FILE, readAt } from "./apply";
+import { hasReexport, workerEntryFiles } from "./reconcile";
 
 const readIfPresent = (path: string): string => (existsSync(path) ? readFileSync(path, "utf8") : "");
 
 const bindingLeftovers = (bindings: ReadonlyArray<LockBinding>, projectRoot: string): string[] => {
-    const file = findBindingFile(projectRoot);
+    const file = findWranglerFile(projectRoot);
 
     if (file === undefined) {
         return [];
@@ -38,11 +40,9 @@ const bindingLeftovers = (bindings: ReadonlyArray<LockBinding>, projectRoot: str
             return [`${label}: ${key}`];
         }
 
-        const claimed = Array.isArray(current) ? new Set(current.map((entry) => bindingNameOf(entry))) : undefined;
+        const present = new Set(bindingNames(current));
 
-        return names
-            .filter((name) => (claimed === undefined ? typeof current === "object" && current !== null && Object.hasOwn(current, name) : claimed.has(name)))
-            .map((name) => `${label}: ${key} ${name.replace(":", " ")}`);
+        return names.filter((name) => present.has(name)).map((name) => `${label}: ${key} ${name.replace(":", " ")}`);
     });
 };
 
@@ -58,17 +58,15 @@ const deniedBuildLeftovers = (names: ReadonlyArray<string>, projectRoot: string)
     return names.filter((name) => workspace?.allowBuilds?.[name] === false).map((name) => `${PNPM_WORKSPACE_FILE}: allowBuilds "${name}: false"`);
 };
 
-const reexportLeftovers = (modules: ReadonlyArray<string>, projectRoot: string): string[] => {
-    const entry = modules.length === 0 ? undefined : findWorkerEntry(projectRoot);
+const reexportLeftovers = (modules: ReadonlyArray<string>, projectRoot: string): string[] =>
+    workerEntryFiles(projectRoot).flatMap((entry) => {
+        const path = join(projectRoot, entry);
+        const source = readFileSync(path, "utf8");
 
-    if (entry === undefined) {
-        return [];
-    }
-
-    return modules
-        .filter((moduleName) => hasReexport(entry.source, entry.entryPath, projectRoot, moduleName))
-        .map((moduleName) => `${relative(projectRoot, entry.entryPath)}: re-export of lunora/${moduleName}`);
-};
+        return modules
+            .filter((moduleName) => hasReexport(source, path, projectRoot, moduleName))
+            .map((moduleName) => `${entry}: re-export of lunora/${moduleName}`);
+    });
 
 /** Everything `itemName` asked for in shared files that is still there. */
 const leftoversOf = (projectRoot: string, itemName: string, manifest: LockManifest): string[] => [
@@ -77,7 +75,7 @@ const leftoversOf = (projectRoot: string, itemName: string, manifest: LockManife
     ...variableLeftovers(manifest.envVars, projectRoot),
     ...deniedBuildLeftovers(manifest.pnpmDeniedBuilds, projectRoot),
     ...reexportLeftovers(manifest.entrypointReexports, projectRoot),
-    ...(readIfPresent(join(projectRoot, "lunora", "schema.ts")).includes(`// lunora:add:${itemName}:start`)
+    ...(readIfPresent(join(projectRoot, "lunora", "schema.ts")).includes(startMarker(itemName))
         ? [`lunora/schema.ts: the import and .extend() between the lunora:add:${itemName} markers`]
         : []),
 ];

@@ -64,8 +64,16 @@ const execute: CommandHandler<RegistryOptions> = defineHandler<RegistryOptions, 
         });
     }
 
-    if (subcommand === "status" && names.length === 0) {
-        return runRegistryStatusCommand({ cwd, logger });
+    if (subcommand === "status") {
+        if (names.length === 0) {
+            return runRegistryStatusCommand({ cwd, logger });
+        }
+
+        const error = "registry status takes no item names";
+
+        logger.error(error);
+
+        return { code: EXIT_CODE.USAGE, error };
     }
 
     if (subcommand === "remove") {
@@ -83,7 +91,7 @@ const execute: CommandHandler<RegistryOptions> = defineHandler<RegistryOptions, 
         return runBuildIndexCommand({ check: options.check === true, cwd, from: options.from, logger, names: [], out: options.out });
     }
 
-    const message = "registry: unknown subcommand. Usage: lunora registry <add|list|view|remove|build> [names…], or lunora registry status (no names)";
+    const message = "registry: unknown subcommand. Usage: lunora registry <add|list|view|status|remove|build> [names…]";
 
     logger.error(message);
 

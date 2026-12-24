@@ -25,6 +25,11 @@ const logger = (): Logger => {
     return { error: collect, info: collect, success: collect, warn: collect };
 };
 
+/** A lock item record declaring `files` and nothing else. */
+const recordOf = (files: string[]) => {
+    return { bindings: [], deps: [], entrypointReexports: [], envVars: [], files, pnpmDeniedBuilds: [], requires: [] };
+};
+
 interface ItemSpec {
     files: Record<string, string>;
     manifest?: Record<string, unknown>;
@@ -303,20 +308,21 @@ describe("lunora registry status / remove", () => {
     it.each([
         ["invalid JSON", "<<<<<<< HEAD\n"],
         ["a newer version", JSON.stringify({ items: {}, version: 3 })],
-        ["a path outside lunora/", JSON.stringify({ items: { foo: { files: { "../outside.ts": "x" } } }, version: 2 })],
-        ["a backslash path", JSON.stringify({ items: { foo: { files: { "lunora\\..\\outside.ts": "x" } } }, version: 2 })],
+        ["a path outside lunora/", JSON.stringify({ items: { foo: { files: { "../outside.ts": "x" }, manifest: recordOf([]) } }, version: 2 })],
+        ["a backslash path", JSON.stringify({ items: { foo: { files: {}, manifest: recordOf([String.raw`lunora\..\outside.ts`]) } }, version: 2 })],
         ["an unsafe item name", JSON.stringify({ items: { "../foo": { files: {} } }, version: 2 })],
     ])("treats a lock with %s as an error, never as empty", async (_label, content) => {
         expect.hasAssertions();
 
         write(LOCK, content);
 
-        await expect(remove(["foo"])).resolves.toMatchObject({ code: expect.not.stringMatching(/^0$/u) });
-
+        const refused = await remove(["foo"]);
         const failed = await runRegistryStatusCommand({ cwd: workdir, logger: logger() });
         const added = await runAddCommand({ cwd: workdir, from: registryRoot, logger: logger(), names: ["foo"], yes: true });
 
-        expect(failed.code).not.toBe(0);
+        expect(refused.code).toBe(2);
+        expect(refused.error).toContain(".lunora-registry.json");
+        expect(failed.code).toBe(2);
         expect(added.code).not.toBe(0);
         expect(read(LOCK)).toBe(content);
         expect(present("lunora/foo/a.ts")).toBe(false);
@@ -342,33 +348,104 @@ describe("lunora registry status / remove", () => {
         rmSync(outside, { force: true, recursive: true });
     });
 
-    it("never deletes lunora/schema.ts or the lock, whatever the lock claims", async () => {
+    it("never deletes lunora/schema.ts or the lock, however the lock spells them", async () => {
         expect.hasAssertions();
 
+        // U+017F folds to "s" on a case-insensitive filesystem, so it names the same file there.
+        const claimed = ["lunora/schema.ts", "lunora/\u017Fchema.ts", LOCK];
+
         write("lunora/schema.ts", "export default {};\n");
-        write(
-            LOCK,
-            JSON.stringify({
-                items: {
-                    foo: {
-                        files: { "lunora/schema.ts": hashContent("export default {};\n") },
-                        manifest: {
-                            bindings: [],
-                            deps: [],
-                            entrypointReexports: [],
-                            envVars: [],
-                            files: ["lunora/schema.ts"],
-                            pnpmDeniedBuilds: [],
-                            requires: [],
-                        },
-                    },
-                },
-                version: 2,
-            }),
-        );
+        write(LOCK, JSON.stringify({ items: { foo: { files: {}, manifest: recordOf(claimed) } }, version: 2 }));
 
-        await expect(remove(["foo"], { force: true })).resolves.toMatchObject({ code: 0 });
+        const result = await remove(["foo"], { force: true });
 
+        expect(result.code).toBe(0);
+        expect(result.data?.deleted).toStrictEqual([]);
+        expect(result.data?.kept.map((entry) => entry.reason)).toStrictEqual(["a shared project file", "a shared project file"]);
         expect(present("lunora/schema.ts")).toBe(true);
+    });
+
+    it("keeps a file a worker entry imports, whether or not it calls createShardDO", async () => {
+        expect.hasAssertions();
+
+        write("wrangler.jsonc", `{ "name": "demo", "main": "./lunora/server.ts" }`);
+        await add("foo");
+        write("lunora/server.ts", `import { a } from "./foo/a";\n\nexport default defineApp(a);\n`);
+
+        const result = await remove(["foo"]);
+
+        expect(result.code).toBe(0);
+        expect(result.data?.kept).toStrictEqual([{ path: "lunora/foo/a.ts", reason: "lunora/server.ts still imports it" }]);
+        expect(present("lunora/foo/a.ts")).toBe(true);
+        expect(present("lunora/foo/b.ts")).toBe(false);
+    });
+
+    it("does not count a commented-out import", async () => {
+        expect.hasAssertions();
+
+        await add("foo");
+        write("lunora/schema.ts", `// import { a } from "./foo/a";\nexport default {};\n`);
+
+        await expect(remove(["foo"])).resolves.toMatchObject({ code: 0 });
+
+        expect(present("lunora/foo/a.ts")).toBe(false);
+    });
+
+    it("keeps what a file kept for another item imports", async () => {
+        expect.hasAssertions();
+
+        defineItem("react", { files: { "lunora/ui/core.ts": "export const v = 1;\n" } });
+        defineItem("vue", { files: { "lunora/ui/core.ts": "export const v = 1;\n" } });
+        await add("react", "vue");
+        // A newer `react` splits its core; `vue` was not re-added, so it does not declare the new file.
+        defineItem("react", {
+            files: { "lunora/ui/core.ts": `export { v } from "./value";\n`, "lunora/ui/value.ts": "export const v = 2;\n" },
+        });
+        await add("react");
+
+        await expect(remove(["react"])).resolves.toMatchObject({ code: 0 });
+
+        expect(present("lunora/ui/core.ts")).toBe(true);
+        expect(present("lunora/ui/value.ts")).toBe(true);
+    });
+
+    it("reports the incoming copy a conflicting add left behind", async () => {
+        expect.hasAssertions();
+
+        await add("foo");
+        write("lunora/foo/a.ts", "export const a = 'mine';\n");
+        defineItem("foo", { files: { "lunora/foo/a.ts": "export const a = 2;\n", "lunora/foo/b.ts": "export const b = 1;\n" } });
+        await add("foo");
+
+        const result = await remove(["foo"], { force: true });
+
+        expect(result.data?.kept.map((entry) => entry.path)).toStrictEqual(["lunora/foo/a.ts.new"]);
+        expect(present("lunora/foo/a.ts.new")).toBe(true);
+    });
+
+    it("ignores, rather than rejects, a path outside lunora/ in a record from an older CLI", async () => {
+        expect.hasAssertions();
+
+        write("src/ui.ts", "export const ui = 1;\n");
+        write(LOCK, JSON.stringify({ items: { old: { files: { "src/ui.ts": hashContent("export const ui = 1;\n") } } }, version: 1 }));
+        defineItem("old", { files: { "lunora/old/index.ts": "export const o = 1;\n" } });
+
+        await add("old");
+
+        await expect(remove(["old"])).resolves.toMatchObject({ code: 0 });
+
+        expect(present("src/ui.ts")).toBe(true);
+    });
+
+    it("reports the real failure when add stops before lunora/ exists", async () => {
+        expect.hasAssertions();
+
+        rmSync(join(workdir, "lunora"), { recursive: true });
+        defineItem("bad", { files: { "lunora/bad/index.ts": "export const x = 1;\n" } });
+        rmSync(join(registryRoot, "bad", "file0.ts"));
+
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: logger(), names: ["bad"], yes: true });
+
+        expect(result.error).toContain("file0.ts");
     });
 });

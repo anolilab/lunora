@@ -342,6 +342,20 @@ const findWorkerEntry = (projectRoot: string): { entryPath: string; main: string
 };
 
 /**
+ * Every existing file that may be the worker entry, project-relative: wrangler
+ * `main` and the conventional locations. Unlike {@link findWorkerEntry} it does
+ * not ask for `createShardDO(`, since a `defineApp` entry imports project files
+ * without naming it.
+ */
+const workerEntryFiles = (projectRoot: string): string[] => {
+    const main = readWranglerMain(projectRoot);
+    const candidates = main === undefined ? WORKER_ENTRY_FALLBACKS : [main, ...WORKER_ENTRY_FALLBACKS];
+    const normalized = candidates.map((candidate) => relative(projectRoot, join(projectRoot, candidate)));
+
+    return [...new Set(normalized)].filter((candidate) => existsSync(join(projectRoot, candidate)));
+};
+
+/**
  * Compute the relative import specifier from a worker entry file to
  * `lunora/<module>`. E.g. for `src/server/index.ts` the result is
  * `../../lunora/<module>`.
@@ -553,4 +567,4 @@ const reconcileItems = (
     return { bindings: bindingsApplied, deps: depsAdded, familySpecifiers, skipped, written };
 };
 
-export { findWorkerEntry, hasReexport, readItemFile, reconcileItems, toLockManifest };
+export { CODE_FILE_RE, hasReexport, readItemFile, reconcileItems, toLockManifest, workerEntryFiles };

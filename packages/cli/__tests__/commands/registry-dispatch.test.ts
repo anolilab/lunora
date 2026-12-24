@@ -85,6 +85,22 @@ describe("lunora registry dispatch", () => {
         expect(runRegistryRemoveCommand.mock.calls[2]?.[0]).toMatchObject({ dryRun: false, force: true, names: ["auth"] });
     });
 
+    it("says why `status` with item names is refused", async () => {
+        expect.assertions(1);
+
+        const errors: string[] = [];
+        const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+            errors.push(String(chunk));
+
+            return true;
+        });
+
+        await run(["status", "auth"], {});
+        spy.mockRestore();
+
+        expect(errors.join("")).toContain("takes no item names");
+    });
+
     it("leaves the override off when the flag is absent", async () => {
         expect.assertions(1);
 

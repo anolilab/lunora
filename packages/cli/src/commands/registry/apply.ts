@@ -1054,17 +1054,14 @@ const mergedBindingValue = (text: string, binding: RegistryBinding, logger: Logg
     return value;
 };
 
-/** The wrangler config registry bindings are written to, or `undefined` when the project has none. */
-const findBindingFile = (projectRoot: string): string | undefined =>
-    ["wrangler.jsonc", "wrangler.json"].map((candidate) => join(projectRoot, candidate)).find((candidate) => existsSync(candidate));
-
 /** Apply wrangler.jsonc bindings (structural jsonc edits preserving comments). Returns applied paths. */
 const applyBindings = (bindings: ReadonlyArray<RegistryBinding>, projectRoot: string, logger: Logger): ReadonlyArray<string> => {
     if (bindings.length === 0) {
         return [];
     }
 
-    const wranglerPath = findBindingFile(projectRoot);
+    const candidates = ["wrangler.jsonc", "wrangler.json"];
+    const wranglerPath = candidates.map((candidate) => join(projectRoot, candidate)).find((candidate) => existsSync(candidate));
 
     if (!wranglerPath) {
         logger.warn("wrangler.jsonc not found — skipping binding updates");
@@ -1353,11 +1350,9 @@ export {
     ALLOWED_BINDING_ROOTS,
     applyDeps,
     applyItemResources,
-    bindingNameOf,
     bindingNames,
     confirmDepMutation,
     declaredDependency,
-    findBindingFile,
     isCustomRegistrySource,
     planFamilySpecifiers,
     PNPM_WORKSPACE_FILE,
