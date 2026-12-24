@@ -1,3 +1,7 @@
+## @lunora/privacy [0.1.0-alpha.3](https://github.com/anolilab/lunora/compare/@lunora/privacy@0.1.0-alpha.2...@lunora/privacy@0.1.0-alpha.3) (2026-12-24)
+
+- fix(privacy)!: let a subject who returns after erasure export again (#2205)
+
 ## @lunora/privacy [0.1.0-alpha.2](https://github.com/anolilab/lunora/compare/@lunora/privacy@0.1.0-alpha.1...@lunora/privacy@0.1.0-alpha.2) (2026-12-24)
 
 - fix(privacy): refuse an erasure when the sign-in age is not a valid number (#2190)
