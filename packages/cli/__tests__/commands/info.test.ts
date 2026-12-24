@@ -1,8 +1,9 @@
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { LINKED_PROJECT_FILE } from "@lunora/config/cli";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runInfoCommand } from "../../src/commands/info/handler";
@@ -131,6 +132,54 @@ describe("lunora info", () => {
             } finally {
                 spy.mockRestore();
             }
+        });
+
+        it("strips terminal control characters from config values in text output, but not from the snapshot", async () => {
+            expect.hasAssertions();
+
+            const hostile = (label: string): string => `${label}\u001B]0;title\u0007\u001B[2J\u009B\u202E`;
+
+            // JSON.stringify writes the controls as `\u001b` escapes, which jsonc-parser accepts; raw control bytes inside a string
+            // are a parse error, and both readers would silently drop the value rather than print it.
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                JSON.stringify({
+                    compatibility_date: hostile("2026-04-07"),
+                    compatibility_flags: [hostile("nodejs_compat")],
+                    d1_databases: [{ binding: hostile("DB"), database_id: "id", database_name: "db" }],
+                    main: hostile("src/index.ts"),
+                    name: hostile("demo"),
+                }),
+                "utf8",
+            );
+            mkdirSync(dirname(join(workdir, LINKED_PROJECT_FILE)), { recursive: true });
+            writeFileSync(
+                join(workdir, LINKED_PROJECT_FILE),
+                JSON.stringify({ env: hostile("staging"), workerName: hostile("demo"), workerUrl: hostile("https://demo.example") }),
+                "utf8",
+            );
+
+            const { logger, recorded } = recordingLogger();
+            const result = await runInfoCommand({ cwd: workdir, logger });
+            const output = recorded.infos.join("\n");
+
+            expect(result.code).toBe(0);
+            expect(output).toContain("name:               demo]0;title[2J");
+            expect(output).toContain("main:               src/index.ts]0;title[2J");
+            expect(output).toContain("compatibility_date: 2026-04-07]0;title[2J");
+            expect(output).toContain("compatibility_flags: nodejs_compat]0;title[2J");
+            expect(output).toContain("bindings:           d1:DB]0;title[2J");
+            expect(output).toContain("link: demo]0;title[2J -> https://demo.example]0;title[2J");
+            expect(output).toContain("env: staging]0;title[2J");
+
+            for (const char of ["\u001B", "\u0007", "\u009B", "\u202E"]) {
+                expect(output).not.toContain(char);
+            }
+
+            // The `--format json` document is built from the snapshot, which keeps the values as written.
+            expect(result.snapshot?.wrangler?.name).toBe(hostile("demo"));
+            expect(result.snapshot?.wrangler?.bindings).toContain(`d1:${hostile("DB")}`);
+            expect(result.snapshot?.link?.workerUrl).toBe(hostile("https://demo.example"));
         });
 
         it("missing wrangler is reported but does not fail", async () => {

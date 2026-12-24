@@ -10,6 +10,7 @@ import { findWranglerFile } from "@lunora/config/cloudflare";
 import { parse as parseJsonc } from "jsonc-parser";
 import { Project } from "ts-morph";
 
+import { displaySafe } from "../../../../../shared/display-safe";
 import type { EmittedBindingManifest } from "../../util/binding-manifest-file";
 import { deriveBindingManifest, deriveWranglerManifest, writeBindingManifestFile } from "../../util/binding-manifest-file";
 import type { CommandHandler } from "../../util/command";
@@ -198,7 +199,26 @@ const collectInfo = (projectRoot: string): InfoSnapshot => {
     };
 };
 
-const renderText = (snapshot: InfoSnapshot, logger: Logger): void => {
+/**
+ * Text-mode lines carry values from `wrangler.jsonc`, `package.json` and
+ * `.lunora/project.json` — files a cloned repository ships — so each line is
+ * stripped of terminal controls before it is printed. The JSON payload keeps the
+ * raw values; `JSON.stringify` escapes them.
+ */
+const displayLogger = (logger: Logger): Pick<Logger, "info" | "warn"> => {
+    return {
+        info: (message) => {
+            logger.info(displaySafe(message));
+        },
+        warn: (message) => {
+            logger.warn(displaySafe(message));
+        },
+    };
+};
+
+const renderText = (snapshot: InfoSnapshot, rawLogger: Logger): void => {
+    const logger = displayLogger(rawLogger);
+
     logger.info(`project: ${snapshot.projectRoot}`);
 
     logger.info("");
@@ -252,7 +272,7 @@ const renderText = (snapshot: InfoSnapshot, logger: Logger): void => {
     }
 };
 
-const logNames = (logger: Logger, noun: string, names: ReadonlyArray<string>): void => {
+const logNames = (logger: Pick<Logger, "info">, noun: string, names: ReadonlyArray<string>): void => {
     if (names.length > 0) {
         logger.info(`${String(names.length)} ${noun}: ${names.join(", ")}`);
     }
@@ -304,30 +324,32 @@ const renderBindings = async (options: { cwd: string; json: boolean; logger: Log
         return { code: 0, data: manifest };
     }
 
+    const display = displayLogger(logger);
+
     if (manifest.bindings.length === 0) {
-        logger.info("No bindings declared.");
+        display.info("No bindings declared.");
     } else {
         const width = Math.max(...manifest.bindings.map((requirement) => requirement.type.length));
 
-        logger.info(`${String(manifest.bindings.length)} binding(s):`);
+        display.info(`${String(manifest.bindings.length)} binding(s):`);
 
         for (const requirement of manifest.bindings) {
             const detail = [requirement.resource, requirement.className, requirement.resourceId].filter((part) => part !== undefined).join(" ");
 
-            logger.info(`  ${requirement.type.padEnd(width)}  ${requirement.binding}${detail === "" ? "" : `  ${detail}`}`);
+            display.info(`  ${requirement.type.padEnd(width)}  ${requirement.binding}${detail === "" ? "" : `  ${detail}`}`);
         }
     }
 
     if (manifest.crons.length > 0) {
-        logger.info(`${String(manifest.crons.length)} cron trigger(s): ${manifest.crons.join(", ")}`);
+        display.info(`${String(manifest.crons.length)} cron trigger(s): ${manifest.crons.join(", ")}`);
     }
 
     // Names only. The manifest never carries values, which is what lets `lunora dev` write the same document into a working tree unasked.
-    logNames(logger, "var(s)", manifest.vars);
-    logNames(logger, "secret(s) the deploy requires", manifest.secrets);
+    logNames(display, "var(s)", manifest.vars);
+    logNames(display, "secret(s) the deploy requires", manifest.secrets);
 
     if (manifest.unknown.length > 0) {
-        logger.warn(`not modelled by the manifest: ${manifest.unknown.join(", ")} — anything they bind must be provisioned by hand.`);
+        display.warn(`not modelled by the manifest: ${manifest.unknown.join(", ")} — anything they bind must be provisioned by hand.`);
     }
 
     return { code: 0, data: manifest };
