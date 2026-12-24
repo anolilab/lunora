@@ -49,6 +49,32 @@ describe(orgAdminEmails, () => {
 });
 
 describe(deliverAlert, () => {
+    const webhook = { body: "b", channel: "webhook", destination: "https://hooks.example.com/x", subject: "s" } as const;
+
+    it.each([404, 500])("rejects a webhook that answers %i, so the alert is not marked delivered", async (status) => {
+        expect.assertions(1);
+
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status }));
+
+        try {
+            await expect(deliverAlert({}, webhook, [])).rejects.toThrow(`webhook delivery failed: ${String(status)}`);
+        } finally {
+            fetchSpy.mockRestore();
+        }
+    });
+
+    it("accepts a webhook that answers 2xx", async () => {
+        expect.assertions(1);
+
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+
+        try {
+            await expect(deliverAlert({}, webhook, [])).resolves.toBeUndefined();
+        } finally {
+            fetchSpy.mockRestore();
+        }
+    });
+
     it("refuses an owners & admins email with nobody to send to, so the row is marked failed instead of vanishing", async () => {
         expect.assertions(1);
 

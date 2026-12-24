@@ -115,4 +115,10 @@ export const deliverAlert = async (env: Record<string, unknown>, alert: AlertNot
     if (response.status >= 300 && response.status < 400) {
         throw new Error("unsafe webhook redirect");
     }
+
+    // A 4xx/5xx reply means the receiver did not take the alert; resolving here would
+    // mark it delivered and report a wrong destination as working.
+    if (!response.ok) {
+        throw new Error(`webhook delivery failed: ${String(response.status)}`);
+    }
 };
