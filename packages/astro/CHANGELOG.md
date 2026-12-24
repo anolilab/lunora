@@ -1,3 +1,7 @@
+## @lunora/astro [1.0.0-alpha.315](https://github.com/anolilab/lunora/compare/@lunora/astro@1.0.0-alpha.314...@lunora/astro@1.0.0-alpha.315) (2026-12-24)
+
+- Merge commit from fork
+
 ## @lunora/astro [1.0.0-alpha.314](https://github.com/anolilab/lunora/compare/@lunora/astro@1.0.0-alpha.313...@lunora/astro@1.0.0-alpha.314) (2026-12-22)
 
 - release every package

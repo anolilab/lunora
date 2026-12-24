@@ -1,3 +1,13 @@
+## @lunora/cli [1.0.0-alpha.571](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.570...@lunora/cli@1.0.0-alpha.571) (2026-12-24)
+
+- Merge commit from fork
+- fix(cli): verify the dev server pid before dev stop signals it (#2236)
+- fix(cli): stop lunora info printing terminal control sequences from config (#2235)
+- fix(cli): pin a dependency only to a dist-tag that names a version (#2234)
+- Merge commit from fork
+- Merge commit from fork
+- Merge commit from fork
+
 ## @lunora/cli [1.0.0-alpha.570](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.569...@lunora/cli@1.0.0-alpha.570) (2026-12-24)
 
 - feat(cli): sign in to Cloudflare Access with the OAuth device flow (#2227)

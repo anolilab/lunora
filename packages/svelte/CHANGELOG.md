@@ -1,3 +1,8 @@
+## @lunora/svelte [1.0.0-alpha.339](https://github.com/anolilab/lunora/compare/@lunora/svelte@1.0.0-alpha.338...@lunora/svelte@1.0.0-alpha.339) (2026-12-24)
+
+- Merge commit from fork
+- Merge commit from fork
+
 ## @lunora/svelte [1.0.0-alpha.338](https://github.com/anolilab/lunora/compare/@lunora/svelte@1.0.0-alpha.337...@lunora/svelte@1.0.0-alpha.338) (2026-12-23)
 
 - feat(client): report every query answer and seed auth from ssr (#2158)

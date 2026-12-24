@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.353](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.352...@lunora/do@1.0.0-alpha.353) (2026-12-24)
+
+- Merge commit from fork
+
 ## @lunora/do [1.0.0-alpha.352](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.351...@lunora/do@1.0.0-alpha.352) (2026-12-23)
 
 - fix(do): run streams on relay-held sockets against the shard's data (#2197)

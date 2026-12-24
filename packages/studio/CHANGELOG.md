@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.417](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.416...@lunora/studio@1.0.0-alpha.417) (2026-12-24)
+
+- Merge commit from fork
+
 ## @lunora/studio [1.0.0-alpha.416](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.415...@lunora/studio@1.0.0-alpha.416) (2026-12-24)
 
 - fix(client): refuse a `.` or `..` httpStream path param (#2230)

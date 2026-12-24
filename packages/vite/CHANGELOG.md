@@ -1,3 +1,8 @@
+## @lunora/vite [1.0.0-alpha.446](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.445...@lunora/vite@1.0.0-alpha.446) (2026-12-24)
+
+- fix(cli): verify the dev server pid before dev stop signals it (#2236)
+- Merge commit from fork
+
 ## @lunora/vite [1.0.0-alpha.445](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.444...@lunora/vite@1.0.0-alpha.445) (2026-12-22)
 
 - release every package

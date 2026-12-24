@@ -1,3 +1,9 @@
+## @lunora/config [1.0.0-alpha.513](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.512...@lunora/config@1.0.0-alpha.513) (2026-12-24)
+
+- Merge commit from fork
+- fix(cli): verify the dev server pid before dev stop signals it (#2236)
+- Merge commit from fork
+
 ## @lunora/config [1.0.0-alpha.512](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.511...@lunora/config@1.0.0-alpha.512) (2026-12-23)
 
 - Merge commit from fork

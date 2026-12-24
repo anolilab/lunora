@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.262](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.261...@lunora/shard-engine@1.0.0-alpha.262) (2026-12-24)
+
+- Merge commit from fork
+
 ## @lunora/shard-engine [1.0.0-alpha.261](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.260...@lunora/shard-engine@1.0.0-alpha.261) (2026-12-23)
 
 - Merge commit from fork
