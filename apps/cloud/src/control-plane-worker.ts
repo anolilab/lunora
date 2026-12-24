@@ -69,6 +69,21 @@ const httpRouter = {
     },
 };
 
+/**
+ * The identity the worker forwards for a session user. `email` rides along only when
+ * the address is verified: invitation acceptance trusts it as proof of who the caller
+ * is, so an unverified address must not reach `ctx.auth.getIdentity()`.
+ */
+export const identityForUser = (
+    user: { email?: null | string; emailVerified?: boolean; id?: string } | undefined,
+): { email?: string; userId: string } | null => {
+    if (!user?.id) {
+        return null;
+    }
+
+    return user.emailVerified === true && user.email ? { email: user.email, userId: user.id } : { userId: user.id };
+};
+
 const buildWorker = (env: ControlPlaneEnv): LunoraWorker => {
     // Null when a cron is this isolate's first invocation: `scheduled` does not
     // bootstrap auth, which its jobs never need. `controlPlaneWorker` keeps such a
@@ -97,7 +112,7 @@ const buildWorker = (env: ControlPlaneEnv): LunoraWorker => {
 
             const session = await auth.api.getSession({ headers: request.headers });
 
-            return session?.user?.id ? { userId: session.user.id } : null;
+            return identityForUser(session?.user);
         },
         routes: {},
         shardDO: env.SHARD,
