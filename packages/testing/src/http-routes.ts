@@ -16,8 +16,8 @@ type TestHttpRouter = Pick<LunoraHttpApp, "fetch">;
 interface HttpRouteHost {
     auth: AuthState;
     caller: null | ServiceCaller;
-    /** Run the function registered under `path` on `shardKey`, as a request of its own. */
-    dispatch: (shardKey: string, path: string, args: unknown) => Promise<unknown>;
+    /** Run the function registered under `path` on `shardKey`, as a request of its own; `undefined` when none is. */
+    dispatch: (shardKey: string, path: string, args: unknown) => Promise<unknown> | undefined;
     env: Record<string, unknown> | undefined;
     fetch: typeof globalThis.fetch;
     scheduler: Scheduler;
@@ -64,7 +64,8 @@ const routeScheduler = (scheduler: Scheduler): Scheduler => {
 /**
  * Send one request to `router` and return its response, once everything handed to `waitUntil`
  * has settled. A rejection among that work rejects the call: production only logs it, which a
- * test could not see.
+ * test could not see. So does a `ctx.run*` of an unregistered path, whose 404 would otherwise
+ * pass for the route's own.
  */
 const serveHttpRoute = async (host: HttpRouteHost, router: TestHttpRouter, path: string, init?: RequestInit): Promise<Response> => {
     const deferred: Promise<void>[] = [];
@@ -90,7 +91,21 @@ const serveHttpRoute = async (host: HttpRouteHost, router: TestHttpRouter, path:
                 throw new LunoraError("BAD_REQUEST", "ctx.run*: expected a function reference from the generated `api`");
             }
 
-            return host.dispatch(shardKey, functionPath, args);
+            const dispatched = host.dispatch(shardKey, functionPath, args);
+
+            if (dispatched === undefined) {
+                // A generated reference always names a function in production, so this is the test's setup.
+                const error = new LunoraError(
+                    "FUNCTION_NOT_FOUND",
+                    `unknown functionPath "${functionPath}" — pass lunoraTest(schema, { functions: { "${functionPath}": … } })`,
+                );
+
+                failure ??= { error };
+
+                throw error;
+            }
+
+            return dispatched;
         };
 
         return { runAction: run, runMutation: run, runQuery: run };

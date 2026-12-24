@@ -177,7 +177,7 @@ interface LunoraTestOptions {
      *
      * Only required if your handlers schedule work, or an HTTP route under
      * `t.http` calls `ctx.run*`: a route's reference to a path not listed here
-     * rejects with `FUNCTION_NOT_FOUND`. A scheduled job whose path
+     * makes `t.http` reject with `FUNCTION_NOT_FOUND`. A scheduled job whose path
      * is NOT listed here fails with `FUNCTION_NOT_FOUND` when it comes due, as
      * in production. It is retried with backoff on the virtual clock, and once
      * the retry budget is spent the error is recorded on `t.scheduler.failures()`
@@ -333,7 +333,8 @@ interface TestHarness {
      * or rolls back alone. `ctx.fetch` is `options.fetch`; `ctx.storage`, `ctx.live` and `ctx.fetchShard` throw. The
      * Worker's `authorizeShard` and request-level gates are not run.
      *
-     * Resolves once work handed to `ctx.waitUntil` has settled, and rejects if any of it failed. Such work must therefore
+     * Rejects, whatever the route answered, when it runs a path `options.functions` does not list. Resolves once work
+     * handed to `ctx.waitUntil` has settled, and rejects if any of it failed. Such work must therefore
      * not wait for the response body to be read.
      * @example
      * ```ts
@@ -1066,12 +1067,12 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
         );
 
         /** One `ctx.run*` of an HTTP route: the path names the function, and the call is a request of its own. */
-        const dispatchFromRoute = (targetShard: string, path: string, args: unknown): Promise<unknown> => {
+        const dispatchFromRoute = (targetShard: string, path: string, args: unknown): Promise<unknown> | undefined => {
             const registered = functionRegistryMap.get(path);
             const kind = registeredFunctionKind(registered);
 
             if (registered === undefined || kind === undefined) {
-                throw new LunoraError("FUNCTION_NOT_FOUND", `unknown functionPath "${path}" — pass lunoraTest(schema, { functions: { "${path}": … } })`);
+                return undefined;
             }
 
             return runClock.run(currentNow(), () => createView(identity, caller, targetShard).dispatch(kind, registered, wireRoundTrip(args ?? {})));

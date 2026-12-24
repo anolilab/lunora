@@ -260,6 +260,7 @@ The route's context follows the one the Worker builds:
 - **`ctx.run*`** takes a generated `api` / `internal` reference, not a function
   you imported. The harness finds it by path in `options.functions`, and
   `internal*` functions are reachable. Each call commits or rolls back on its own.
+  A path you did not list rejects `t.http` itself, so it cannot pass for a route's 404.
 - **Shards**: a bare `ctx.run*` runs on `"__root__"`, whatever shard the view is
   on. `ctx.forShard(key)` names another one.
 - **`ctx.scheduler`** is the harness's fake and takes references only.

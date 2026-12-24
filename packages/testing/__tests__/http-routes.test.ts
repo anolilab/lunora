@@ -226,22 +226,41 @@ describe("calling an HTTP route", () => {
     });
 
     it("takes only generated references, as production does", async () => {
+        expect.assertions(1);
+
+        const app = httpRouter();
+
+        app.get(
+            "/registered",
+            httpAction(async (ctx) => Response.json(await refusal(() => ctx.runQuery(list, {})))),
+        );
+
+        const t = harnesses.track(lunoraTest(schema, { functions }));
+
+        await expect(jsonOf(t.http(app, "/registered"))).resolves.toMatchObject({
+            code: "BAD_REQUEST",
+            message: expect.stringContaining("function reference") as string,
+        });
+    });
+
+    it("rejects, rather than answering 404, when a route runs a function options.functions does not list", async () => {
         expect.assertions(2);
 
         const app = httpRouter();
 
         app.get(
-            "/refusals",
-            httpAction(async (ctx) =>
-                Response.json([await refusal(() => ctx.runQuery(list, {})), await refusal(() => ctx.runQuery(ref("notes:missing"), {}))]),
-            ),
+            "/uncaught",
+            httpAction(async (ctx) => Response.json(await ctx.runQuery(ref("notes:missing"), {}))),
+        );
+        app.get(
+            "/caught",
+            httpAction(async (ctx) => Response.json(await refusal(() => ctx.runQuery(ref("notes:missing"), {})))),
         );
 
         const t = harnesses.track(lunoraTest(schema, { functions }));
-        const [registered, unknown] = await jsonOf<{ code: string; message: string }[]>(t.http(app, "/refusals"));
 
-        expect(registered).toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("function reference") as string });
-        expect(unknown).toMatchObject({ code: "FUNCTION_NOT_FOUND", message: expect.stringContaining('functions: { "notes:missing"') as string });
+        await expect(t.http(app, "/uncaught")).rejects.toThrow('functions: { "notes:missing"');
+        await expect(t.http(app, "/caught")).rejects.toThrow('functions: { "notes:missing"');
     });
 
     it("gives each run its own clock and sends its result over the wire", async () => {
