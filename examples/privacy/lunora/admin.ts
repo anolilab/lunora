@@ -63,10 +63,12 @@ export const restoredSubjectIdsOf = async (ctx: { readonly db: { readonly query:
 /**
  * Run after a point-in-time restore of the shard (`lunora backup pitr --restore`), before the shard serves
  * traffic again: until it runs, an export collects the restored rows. `backupTakenAt` is the moment the
- * shard was restored to (the `--at` time), in epoch milliseconds. The restored shard can hold rows of
+ * shard was restored to, in epoch milliseconds: the `--at` time, or earlier, since `--at` resolves to an
+ * approximate bookmark and a later time leaves a subject erased in between restored. A restore by
+ * `--bookmark` passes the moment that bookmark names, or earlier. The restored shard can hold rows of
  * subjects who were erased at or after it. This starts the restore workflow with every subject id the
- * restored `tasks` and `invoices` tables hold, so a subject with only invoices is covered too. The workflow
- * reads the tombstone store, which the restore did not roll back, and erases those subjects again.
+ * restored `tasks` and `invoices` tables hold, so a subject with only invoices is covered too. The
+ * workflow reads the tombstone store, which the restore did not roll back, and erases those subjects again.
  *
  * Internal, like the other operator functions: only the admin plane and server code can call it. It
  * reads the whole of both tables once, which an operator does once per restore.

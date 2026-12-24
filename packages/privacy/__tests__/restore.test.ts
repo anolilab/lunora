@@ -1,10 +1,11 @@
 import { LunoraError } from "@lunora/errors";
 import { describe, expect, it } from "vitest";
 
+import type { DataPort } from "../src/ports";
 import type { TombstonePort } from "../src/tombstones";
 import { tombstoneKeyOf } from "../src/tombstones";
 import type { Harness } from "./harness";
-import { DAY_MS, memoryTombstones, NOW, SECRET, setup } from "./harness";
+import { DAY_MS, memoryData, memoryTombstones, NOW, SECRET, setup } from "./harness";
 
 /** A backup taken a minute before the harness clock, so before every erasure these tests run. */
 const BACKUP_TAKEN_AT = new Date(NOW.getTime() - 60_000);
@@ -74,6 +75,41 @@ describe("restore", () => {
             "u1",
         ]);
         expect(harness.rows.tasks).toBe(0);
+    });
+
+    it("erases again a subject restored from a backup taken while their erasure ran, when that erasure then failed", async () => {
+        const memory = memoryData({ tasks: 150 });
+        let harness: Harness | undefined;
+        let failing = true;
+        // The first batch goes a day after the tombstone, then the drain fails with rows already gone.
+        const data: DataPort = {
+            ...memory,
+            eraseBatch: async (...batch) => {
+                if (failing && memory.rows.tasks !== 150) {
+                    throw new Error("data store unavailable");
+                }
+
+                harness?.advance(1);
+
+                return memory.eraseBatch(...batch);
+            },
+        };
+
+        harness = setup({ data, tombstones: memoryTombstones(), tombstoneSecret: SECRET });
+
+        const opened = await harness.privacy.requestErasure();
+
+        await harness.runErasureWorkflow(opened.id);
+
+        expect(harness.store.rows.get(opened.id)?.status).toBe("failed");
+
+        failing = false;
+        memory.rows.tasks = 150;
+
+        await expect(harness.operator.restore({ backupTakenAt: new Date(NOW.getTime() + DAY_MS / 2), restoredSubjectIds: ["u1"] })).resolves.toStrictEqual([
+            "u1",
+        ]);
+        expect(memory.rows.tasks).toBe(0);
     });
 
     it("moves the tombstone to the restore's time, so a backup taken before the re-erasure is erased again too", async () => {
@@ -204,6 +240,36 @@ describe("restore", () => {
         await runErasureWorkflow(opened.id);
 
         expect(store.rows.get(opened.id)?.subjectId).toBe("u1");
+    });
+
+    it("fails an erasure whose tombstone store goes down after the first write, and lets an operator retry it", async () => {
+        const memory = memoryTombstones();
+        // The first write succeeds; the store is down from completion on, so the failure's own write fails too.
+        let healthyWrites = 1;
+        const flaky: TombstonePort = {
+            ...memory,
+            add: async (key, erasedAt) => {
+                if (healthyWrites === 0) {
+                    throw new Error("tombstone store unavailable");
+                }
+
+                healthyWrites -= 1;
+                await memory.add(key, erasedAt);
+            },
+        };
+        const { operator, privacy, runErasureWorkflow, store } = build(flaky);
+        const opened = await privacy.requestErasure();
+
+        await expect(runErasureWorkflow(opened.id)).rejects.toThrow("tombstone store unavailable");
+        expect(store.rows.get(opened.id)?.status).toBe("failed");
+
+        healthyWrites = Number.POSITIVE_INFINITY;
+
+        await expect(operator.admin.retry(opened.id)).resolves.toStrictEqual({ requestId: opened.id, type: "erasure" });
+
+        await runErasureWorkflow(opened.id);
+
+        expect(store.rows.get(opened.id)?.status).toBe("completed");
     });
 
     it("leaves the erasure not completed when the tombstone write fails", async () => {

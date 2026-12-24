@@ -40,6 +40,9 @@ interface TombstonePort {
     readonly list: () => Promise<ReadonlyMap<string, Date>>;
 }
 
+/** Whether a tombstone's time is at or after `at`. A tie counts as erased: the safe side for both an export and a restore. */
+const erasedSince = (erasedAt: Date | undefined, at: Date): boolean => erasedAt !== undefined && erasedAt.getTime() >= at.getTime();
+
 /**
  * The subject ids in a restored backup that were erased after it was taken, so they must be erased again. A subject erased at
  * the backup's time or later counts: the backup may hold rows that erasure removed. A subject erased only before the backup was
@@ -54,12 +57,8 @@ const subjectsToReerase = async (
 ): Promise<ReadonlyArray<string>> => {
     const erased = await tombstones.list();
 
-    return [...new Set(restoredSubjectIds)].filter((subjectId) => {
-        const erasedAt = erased.get(tombstoneKeyOf(subjectId, secret));
-
-        return erasedAt !== undefined && erasedAt.getTime() >= backupTakenAt.getTime();
-    });
+    return [...new Set(restoredSubjectIds)].filter((subjectId) => erasedSince(erased.get(tombstoneKeyOf(subjectId, secret)), backupTakenAt));
 };
 
-export { subjectsToReerase, tombstoneKeyOf };
+export { erasedSince, subjectsToReerase, tombstoneKeyOf };
 export type { TombstonePort };

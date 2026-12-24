@@ -24,7 +24,7 @@ import { isUnboundPort } from "./ports";
 import type { RequestRecord, RequestStore } from "./requests";
 import { requireRequest } from "./requests";
 import type { TombstonePort } from "./tombstones";
-import { tombstoneKeyOf } from "./tombstones";
+import { erasedSince, tombstoneKeyOf } from "./tombstones";
 
 /** What a run reads: the app's resolved settings and the ports of the invocation that runs it. */
 interface RunScope {
@@ -388,7 +388,7 @@ const subjectErasureBlocks = async (store: RequestStore, subjectId: string): Pro
 const archiveBlocked = (requests: ReadonlyArray<RequestRecord>): boolean => requests.some((request) => blocksExports(request));
 
 /**
- * Whether the tombstone store says the request's subject was erased after the request was received. A request an erasure
+ * Whether the tombstone store says the request's subject was erased at or after the request was received. A request an erasure
  * re-keyed carries the tombstone key itself, so it is found by that key and always blocks. A request that carries the raw id
  * is looked up under its HMAC: a restore can roll back the erasure request the store check relies on, and the tombstone survives
  * the restore. Only an erasure at or after the request's receipt blocks it; an earlier one erased data the request never asked for.
@@ -398,9 +398,7 @@ const tombstoneBlocks = async (tombstones: TombstonePort, request: RequestRecord
         return true;
     }
 
-    const erasedAt = await tombstones.erasedAt(tombstoneKeyOf(request.subjectId, secret));
-
-    return erasedAt !== undefined && erasedAt.getTime() >= request.receivedAt.getTime();
+    return erasedSince(await tombstones.erasedAt(tombstoneKeyOf(request.subjectId, secret)), request.receivedAt);
 };
 
 /**
@@ -714,6 +712,17 @@ const failErasure = async (
 
     if (rowsMayBeGone) {
         await steps.do("expire", async () => expireReadyExports(scope.ports, requestId));
+    }
+
+    // The tombstone takes the failure time, as it takes the completion time: a backup taken while the drain ran holds rows it
+    // removed, and `restore` re-erases only subjects erased at or after the backup.
+    if (tombstoned) {
+        await steps.do("tombstone:failed", async () => {
+            const tombstones = requireTombstones(scope);
+            const { subjectId } = await requireRequest(scope.ports.store, requestId);
+
+            await tombstones.port.add(tombstoneKeyOf(subjectId, tombstones.secret), scope.ports.now());
+        });
     }
 
     return status;

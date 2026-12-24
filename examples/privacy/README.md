@@ -40,7 +40,8 @@ data, erases it, cancels a pending erasure, sees their requests, and downloads t
   erasure workflow reaches the store (through `ctx.env`), so an erasure run from a
   mutation is refused rather than completed without its tombstone.
 - **After a restore.** Call the internal `admin:restorePrivacyErasures` once the shard is
-  restored, before it serves traffic, with `backupTakenAt`: the time the shard was restored to.
+  restored, before it serves traffic, with `backupTakenAt`: the time the shard was restored to,
+  or earlier when unsure.
   It starts `privacyRestore` with every subject the restored `tasks` and `invoices` tables hold,
   so a subject with only invoices is included. The workflow reads the tombstones and erases again
   each subject erased at or after that time. A subject erased before it is left alone: the rows the
