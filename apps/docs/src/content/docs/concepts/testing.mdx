@@ -263,12 +263,16 @@ The route's context follows the one the Worker builds:
   A path you did not list rejects `t.http` itself, so it cannot pass for a route's 404.
 - **Shards**: a bare `ctx.run*` runs on `"__root__"`, whatever shard the view is
   on. `ctx.forShard(key)` names another one.
+- **Errors** from `ctx.run*` are what the Worker would throw: the code and
+  message without `data`, and `RPC_FAILED` / `internal error` for an unhandled
+  throw, whose cause is logged to the console.
 - **`ctx.scheduler`** is the harness's fake and takes references only.
 - **`ctx.fetch`** is `options.fetch`, and `ctx.env` values are on the Hono
   `c.env` from `options.env`.
 - **`ctx.waitUntil`** work has settled by the time `t.http` resolves, and a
   rejection among it rejects the call. That work must not wait for the response
-  body to be read.
+  body to be read. A streaming body runs after `t.http` resolved, so what fails
+  there shows in the stream or the console and rejects nothing.
 - **`ctx.storage`, `ctx.live` and `ctx.fetchShard`** throw. As in production, a
   `LunoraError` with an internal code answers a redacted 500 and logs the full
   message to the console.

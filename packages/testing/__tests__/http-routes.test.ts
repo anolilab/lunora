@@ -41,13 +41,31 @@ const sparse = query.query(() => {
     return { absent: undefined, present: -0 };
 });
 
+const signOf = query.input({ present: v.number() }).query(({ args }) => Object.is(args.present, -0));
+
+const crash = query.query(() => {
+    throw new Error("secret detail");
+});
+
+const throttle = query.query(() => {
+    throw new LunoraError("RATE_LIMITED", "slow down", { data: { retryAfterMs: 5 } });
+});
+
+const failAfterCommit = query.query(() => {
+    throw Object.assign(new LunoraError("CONFLICT", "written already"), { committed: true });
+});
+
 const functions = {
     "notes:add": add,
     "notes:addThenFail": addThenFail,
     "notes:clock": clock,
     "notes:count": count,
+    "notes:crash": crash,
+    "notes:failAfterCommit": failAfterCommit,
     "notes:list": list,
+    "notes:signOf": signOf,
     "notes:sparse": sparse,
+    "notes:throttle": throttle,
     "notes:whoAmI": whoAmI,
 };
 
@@ -56,12 +74,14 @@ const ref = (path: keyof typeof functions | "notes:missing" | "seen"): { __lunor
     return { __lunoraRef: path };
 };
 
-/** The code and message of what `work` rejects with. */
-const refusal = async (work: () => unknown): Promise<{ code: string; message: string }> => {
+/** What `work` rejects with: code, message, `data` and the `committed` flag. */
+const refusal = async (work: () => unknown): Promise<{ code: string; committed?: unknown; data?: unknown; message: string }> => {
     try {
         await work();
     } catch (error) {
-        return isLunoraError(error) ? { code: error.code, message: error.message } : { code: "not a LunoraError", message: String(error) };
+        return isLunoraError(error)
+            ? { code: error.code, committed: (error as { committed?: unknown }).committed, data: error.data, message: error.message }
+            : { code: "not a LunoraError", message: String(error) };
     }
 
     return { code: "resolved", message: "" };
@@ -225,6 +245,35 @@ describe("calling an HTTP route", () => {
         await expect(t.query(list, {})).resolves.toHaveLength(0);
     });
 
+    it("rebuilds a function's error as the Worker does: redacted when unhandled, and without data", async () => {
+        expect.assertions(2);
+
+        const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const app = httpRouter();
+
+        app.get(
+            "/errors",
+            httpAction(async (ctx) =>
+                Response.json([
+                    await refusal(() => ctx.runQuery(ref("notes:crash"), {})),
+                    await refusal(() => ctx.runQuery(ref("notes:throttle"), {})),
+                    await refusal(() => ctx.runQuery(ref("notes:failAfterCommit"), {})),
+                ]),
+            ),
+        );
+
+        const t = harnesses.track(lunoraTest(schema, { functions }));
+
+        await expect(jsonOf(t.http(app, "/errors"))).resolves.toStrictEqual([
+            { code: "RPC_FAILED", message: "internal error" },
+            { code: "RATE_LIMITED", message: "slow down" },
+            { code: "CONFLICT", committed: true, message: "written already" },
+        ]);
+        expect(logged).toHaveBeenCalledWith("[lunora] function error (redacted for the route):", expect.objectContaining({ message: "secret detail" }));
+
+        logged.mockRestore();
+    });
+
     it("takes only generated references, as production does", async () => {
         expect.assertions(1);
 
@@ -263,7 +312,7 @@ describe("calling an HTTP route", () => {
         await expect(t.http(app, "/caught")).rejects.toThrow('functions: { "notes:missing"');
     });
 
-    it("gives each run its own clock and sends its result over the wire", async () => {
+    it("gives each run its own clock and sends its arguments and result over the wire", async () => {
         expect.assertions(2);
 
         vi.useFakeTimers({ now: 1000, toFake: ["Date"] });
@@ -274,9 +323,17 @@ describe("calling an HTTP route", () => {
             "/values",
             httpAction(async (ctx) => {
                 const [first, second] = await ctx.runQuery<object, number[]>(ref("notes:clock"), {});
+                const [later] = await ctx.runQuery<object, number[]>(ref("notes:clock"), {});
+                const argumentKeptSign = await ctx.runQuery<object, boolean>(ref("notes:signOf"), { present: -0 });
                 const value = await ctx.runQuery<object, { present: number }>(ref("notes:sparse"), {});
 
-                return Response.json({ keys: Object.keys(value), negativeZero: Object.is(value.present, -0), same: first === second });
+                return Response.json({
+                    argumentKeptSign,
+                    keys: Object.keys(value),
+                    negativeZero: Object.is(value.present, -0),
+                    ownClock: first !== later,
+                    same: first === second,
+                });
             }),
         );
 
@@ -284,7 +341,7 @@ describe("calling an HTTP route", () => {
         const body = await jsonOf<Record<string, unknown>>(t.http(app, "/values"));
 
         expect(body["same"]).toBe(true);
-        expect(body).toMatchObject({ keys: ["present"], negativeZero: false });
+        expect(body).toMatchObject({ argumentKeptSign: false, keys: ["present"], negativeZero: false, ownClock: true });
     });
 
     it("schedules on the default shard, by reference only", async () => {
@@ -311,6 +368,27 @@ describe("calling an HTTP route", () => {
 
         await expect(t.query(list, {})).resolves.toHaveLength(1);
         await expect(t.forShard("org_1").query(list, {})).resolves.toHaveLength(0);
+    });
+
+    it("schedules a workflow reference", async () => {
+        expect.assertions(1);
+
+        const app = httpRouter();
+
+        app.post(
+            "/later",
+            httpAction(async (ctx) => {
+                await ctx.scheduler?.runAfter(1000, { binding: "WORKFLOW_DIGEST", name: "digest" } as never, {});
+
+                return new Response();
+            }),
+        );
+
+        const t = harnesses.track(lunoraTest(schema));
+
+        await t.http(app, "/later", { method: "POST" });
+
+        expect(t.scheduler.list()).toHaveLength(1);
     });
 
     it("uses the injected fetch and env", async () => {
@@ -367,9 +445,17 @@ describe("calling an HTTP route", () => {
                 await context.runMutation(ref("notes:add"), { body });
             };
 
+            // A macrotask away, so a drain that only awaits what was handed over up front returns too early.
+            const writeLater = async (): Promise<void> => {
+                await new Promise((resolve) => {
+                    setImmediate(resolve);
+                });
+                await write("second");
+            };
+
             context.waitUntil?.(
                 write("first").then(() => {
-                    c.executionCtx.waitUntil(write("second"));
+                    c.executionCtx.waitUntil(writeLater());
 
                     return undefined;
                 }),
@@ -402,5 +488,33 @@ describe("calling an HTTP route", () => {
         const t = harnesses.track(lunoraTest(schema));
 
         await expect(t.http(app, "/ack", { method: "POST" })).rejects.toThrow("deferred failed");
+    });
+
+    it("logs waitUntil work that fails after the response, while a stream is read", async () => {
+        expect.assertions(1);
+
+        const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const app = httpRouter();
+        const resolved = Promise.withResolvers<undefined>();
+
+        app.get(
+            "/stream",
+            httpRoute.get("/stream").stream(async function* stream({ ctx }) {
+                await resolved.promise;
+                ctx.waitUntil?.(Promise.reject(new Error("late failure")));
+
+                yield "done";
+            }),
+        );
+
+        const t = harnesses.track(lunoraTest(schema));
+        const response = await t.http(app, "/stream");
+
+        resolved.resolve(undefined);
+        await response.text();
+
+        expect(logged).toHaveBeenCalledWith("[lunora] waitUntil work failed after t.http resolved:", expect.objectContaining({ message: "late failure" }));
+
+        logged.mockRestore();
     });
 });

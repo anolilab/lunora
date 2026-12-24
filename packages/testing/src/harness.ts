@@ -333,9 +333,13 @@ interface TestHarness {
      * or rolls back alone. `ctx.fetch` is `options.fetch`; `ctx.storage`, `ctx.live` and `ctx.fetchShard` throw. The
      * Worker's `authorizeShard` and request-level gates are not run.
      *
+     * A failed `ctx.run*` throws what the Worker would: the code and message, no `data`, and `RPC_FAILED` /
+     * "internal error" for an unhandled throw (the cause is logged).
+     *
      * Rejects, whatever the route answered, when it runs a path `options.functions` does not list. Resolves once work
-     * handed to `ctx.waitUntil` has settled, and rejects if any of it failed. Such work must therefore
-     * not wait for the response body to be read.
+     * handed to `ctx.waitUntil` has settled, and rejects if any of it failed. Such work must therefore not wait for the
+     * response body to be read. A streaming body runs after `t.http` resolved: what fails there shows in the stream or
+     * the console and rejects nothing.
      * @example
      * ```ts
      * const response = await t.withIdentity({ userId: "u1" }).http(app, "/notes", { body: "hi", method: "POST" });
