@@ -752,7 +752,7 @@ const buildSubscribe = (
  *
  * - `ctx.env` (all contexts): inject the validated env via `options.env`; unset it
  * stays `undefined`, matching the optional `ctx.env?` field.
- * - `ctx.fetch` (actions): inject a custom `fetch` via `options.fetch`.
+ * - `ctx.fetch` (actions and HTTP routes): inject a custom `fetch` via `options.fetch`.
  * - `harness.http(router, path, init)`: send a request to an `httpRouter()` route.
  * - `ctx.scheduler` (mutations + actions): fully functional fake with virtual clock;
  * control via `harness.scheduler.advance(ms)` / `runPending()` / `list()`. As in
@@ -1075,7 +1075,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             const registered = functionRegistryMap.get(path);
             const kind = registeredFunctionKind(registered);
 
-            if (registered === undefined || kind === undefined) {
+            if (kind === undefined) {
                 return undefined;
             }
 

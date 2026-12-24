@@ -159,9 +159,8 @@ const serveHttpRoute = async (host: HttpRouteHost, router: TestHttpRouter, path:
         { passThroughOnException: () => undefined, props: {}, waitUntil },
     );
 
-    // An array iterator re-reads the length, so work handed over by settling work is awaited too.
     for (const work of deferred) {
-        // eslint-disable-next-line no-await-in-loop -- the list grows while it is being drained
+        // eslint-disable-next-line no-await-in-loop -- settling work can hand over more, which the array iterator picks up
         await work;
     }
 
