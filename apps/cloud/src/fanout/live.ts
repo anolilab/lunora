@@ -5,6 +5,7 @@
  */
 import type { D1DatabaseLike } from "@lunora/d1";
 
+import { organizationPlanFrom } from "../billing/org-plan";
 import type { AdmissionRow } from "../billing/spend";
 import { organizationServing } from "../billing/spend";
 import type { ControlPlaneStore } from "../d1-store";
@@ -44,9 +45,15 @@ export const readLiveDeployments = async (environment: { DB?: unknown }): Promis
 export const servingDeployments = async (store: ControlPlaneStore, rows: ReadonlyArray<LiveDeploymentRow>, now: number): Promise<LiveDeploymentRow[]> => {
     const organizationIds = [...new Set(rows.flatMap((row) => (row.organizationId === undefined ? [] : [row.organizationId])))];
     const organizations = await Promise.all(
-        organizationIds.map(async (id) => [id, (await store.get("organizations", id).catch(() => null)) as AdmissionRow | null] as const),
+        organizationIds.map(async (id) => {
+            try {
+                return [id, (await store.get("organizations", id)) as AdmissionRow | null, await organizationPlanFrom(store, id)] as const;
+            } catch {
+                return [id, null, "free"] as const;
+            }
+        }),
     );
-    const serving = new Set(organizations.filter(([, row]) => organizationServing(row, now)).map(([id]) => id));
+    const serving = new Set(organizations.filter(([, row, plan]) => organizationServing(row, now, plan)).map(([id]) => id));
 
     return rows.filter((row) => row.organizationId !== undefined && serving.has(row.organizationId));
 };

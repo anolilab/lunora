@@ -306,11 +306,12 @@ export const planForScript = query
         // this lookup cannot find is refused too — unknown state fails closed.
         const organization = (await context.db.get("organizations", deployment.organizationId)) as (AdmissionRow & { recursionPolicy?: null | string }) | null;
 
-        if (!organizationServing(organization, context.now)) {
+        // Priced against the subscription plan, not the `plan` column (always "free").
+        const entitlements = await orgEntitlements(context, deployment.organizationId);
+
+        if (!organizationServing(organization, context.now, highestPlan(entitlements.plans))) {
             return { plan: "suspended" };
         }
-
-        const entitlements = await orgEntitlements(context, deployment.organizationId);
 
         // Deployment protection rides along on the plan lookup rather than getting
         // its own endpoint: this is the dispatcher's ONE cached control-plane call

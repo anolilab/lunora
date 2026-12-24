@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { add, addProven, markVerified, remove, routeForHostname } from "../lunora/domains";
+import { periodStartOf } from "../src/billing/spend";
 import { domainTxtToken } from "../src/domains/verify";
 import { CUSTOM_DOMAIN_ROUTE_HOLD_MS } from "../src/plans/plan-resolver";
 import type { Row } from "./_helpers/fake-ctx";
@@ -25,12 +26,13 @@ import { makeCtx, owner } from "./_helpers/fake-ctx";
 const ORG = "org_1";
 const PROJECT = "prj_1";
 
-const world = (over: { domains?: Row[]; entitlements?: string[] } = {}) => {
+const world = (over: { domains?: Row[]; entitlements?: string[]; organization?: Row } = {}) => {
     return {
         domains: over.domains ?? [],
         members: [owner(ORG)],
         notificationChannels: [],
-        organizations: [{ _id: ORG, plan: "pro", slug: "acme" }],
+        // The column is "free" for every organization (checkout never rewrites it); the plan is the subscription's.
+        organizations: [{ _id: ORG, plan: "free", slug: "acme", ...over.organization }],
         projects: [{ _id: PROJECT, name: "Web", organizationId: ORG, slug: "web" }],
         // Entitlements resolve from the SYNCED SUBSCRIPTION, not the `plan` column,
         // so the fixture needs a real `priceId` out of `LUNORA_CLOUD_PLANS`. Custom
@@ -71,6 +73,13 @@ describe("domains.add", () => {
         const { ctx } = makeCtx(world());
 
         await expect(add.handler(ctx, args({ redirectTo }) as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    });
+
+    it("admits a paying organization whose accrual is past the free cap", async () => {
+        const now = Date.now();
+        const { ctx } = makeCtx(world({ organization: { spendNanoCents: 600e9, spendPeriod: periodStartOf(now) } }), { now });
+
+        await expect(add.handler(ctx, args() as never)).resolves.toMatchObject({ txtName: expect.any(String) });
     });
 
     /** An add proves nothing, so it must not erase a claim its owner may be verifying right now. */

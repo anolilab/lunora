@@ -13,7 +13,7 @@ import type { Doc as Document_, Id } from "./_generated/dataModel";
 import type { MutationCtx as MutationContext, QueryCtx as QueryContext } from "./_generated/server";
 import { action, internalMutation, internalQuery, mutation, query, v } from "./_generated/server";
 import { assertMember, assertRowInOrg } from "./authz";
-import { orgEntitlements } from "./entitlements";
+import { orgEntitlements, orgPlan } from "./entitlements";
 import { rateLimit } from "./guards";
 import { enqueueNotification } from "./notification-outbox";
 import { deployTarget } from "./tables/shared";
@@ -55,7 +55,7 @@ const isRedirectTarget = (value: string): boolean => {
 const assertServing = async (context: QueryContext, organizationId: Id<"organizations">): Promise<void> => {
     const organization = (await context.db.get("organizations", organizationId)) as AdmissionRow | null;
 
-    if (!organizationServing(organization, context.now)) {
+    if (!organizationServing(organization, context.now, await orgPlan(context, organizationId))) {
         throw new LunoraError("FORBIDDEN", "this organization is suspended; custom domains cannot be added or verified until it recovers");
     }
 };

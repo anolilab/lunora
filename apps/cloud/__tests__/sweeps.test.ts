@@ -703,7 +703,7 @@ describe(runReadbackUsageSweep, () => {
 
             expect(database.tables["organizations"]).toStrictEqual([{ _id: "org_a", plan: "pro", spendNanoCents: priced, spendPeriod: june }]);
             // $8.00 of Durable Object rows alone: past a free org's cap, so admission refuses it the moment this lands.
-            expect(accrualBreached({ plan: "free", spendNanoCents: priced, spendPeriod: june }, now)).toBe(true);
+            expect(accrualBreached({ spendNanoCents: priced, spendPeriod: june }, now, "free")).toBe(true);
             expect(database.tables["platformUsage"]).toStrictEqual(
                 ["requests", "d1RowsRead", "d1RowsWritten", "doRowsRead", "doRowsWritten"].map((kind): unknown =>
                     expect.objectContaining({ deploymentId: "dep_shop", kind, organizationId: "org_a", periodStart: june }),

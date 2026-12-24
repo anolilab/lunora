@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { periodStartOf } from "../src/billing/spend";
+import { boxProjects } from "../src/boxes/session-store";
 import { runBoxSuspensionSweep } from "../src/boxes/suspension-sweep";
 import { memoryStore } from "./support/memory-store";
 
@@ -101,5 +103,29 @@ describe(runBoxSuspensionSweep, () => {
         const { push } = await sweep(store);
 
         expect(push).toHaveBeenCalledWith("box_1");
+    });
+});
+
+describe(boxProjects, () => {
+    /** The organization row's `plan` is always "free"; the cap is priced on its subscription. */
+    it("withholds an over-cap free organization but keeps a paying one with the same accrual", async () => {
+        const now = Date.now();
+        const accrual = { plan: "free", spendNanoCents: 600e9, spendPeriod: periodStartOf(now) };
+        const store = memoryStore({
+            organizations: [
+                { _id: "org_1", ...accrual },
+                { _id: "org_2", ...accrual },
+            ],
+            payment_subscriptions: [{ _id: "sub_1", priceId: "price_pro_monthly", provider: "creem", referenceId: "org_1", state: "active" }],
+            projects: [
+                { _id: "proj_1", organizationId: "org_1", placementRef: "box_1" },
+                { _id: "proj_2", organizationId: "org_2", placementRef: "box_1" },
+            ],
+        });
+
+        const result = await boxProjects(store, "box_1", now);
+
+        expect(result.withheld).toStrictEqual(["org_2"]);
+        expect(result.serving.map((project) => project._id)).toStrictEqual(["proj_1"]);
     });
 });
