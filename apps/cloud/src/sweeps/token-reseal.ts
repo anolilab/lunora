@@ -74,11 +74,13 @@ const resealDeployments = async (store: ControlPlaneStore, encryptionKey: string
     const unversioned = await drainTable<DeploymentTokenRow>(store, "deployments", { where: { adminTokenCipherVersion: null } }, () => {
         truncated = true;
     });
-    const rows = unversioned.filter((row) => row.adminTokenCiphertext && row.adminTokenIv);
+    const rows = unversioned.filter((row): row is DeploymentTokenRow & { adminTokenCiphertext: string; adminTokenIv: string } =>
+        Boolean(row.adminTokenCiphertext && row.adminTokenIv),
+    );
 
     const counts = await resealEach(rows, limit, async (row) => {
         const owner = { deploymentId: row._id, organizationId: row.organizationId };
-        const token = await decryptSecret(encryptionKey, { ciphertext: row.adminTokenCiphertext as string, iv: row.adminTokenIv as string });
+        const token = await decryptSecret(encryptionKey, { ciphertext: row.adminTokenCiphertext, iv: row.adminTokenIv });
         const sealed = await sealAdminToken(token, owner, encryptionKey);
 
         // Read back through the path every sink uses before anything is overwritten.

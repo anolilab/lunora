@@ -21,7 +21,7 @@ import { decryptSecret, encryptSecret } from "../secrets/crypto";
 
 /**
  * The `adminTokenCipherVersion` of a token sealed with {@link adminTokenAad}. A
- * row without one was sealed before the binding; `resealLegacyAdminTokens`
+ * row without one was sealed before the binding; `resealLegacyTokens`
  * rewrites those, and until it has, they still open without it.
  */
 export const ADMIN_TOKEN_CIPHER_VERSION = 2 as const;
