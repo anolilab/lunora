@@ -17,7 +17,7 @@ const LTR_ENGLISH_FOOTER = /<p dir="ltr" lang="en" style="[^"]*">If you didn/u;
 const LTR_CODE = /<p dir="ltr" style="[^"]*">424242/u;
 
 /**
- * These are rendered by `@react-email/render` in production, not by
+ * These are rendered by `@lunora/mail` in production, not by
  * testing-library — but that package walks the same React tree, so rendering
  * here is enough to catch the failure that actually happens: a template whose
  * action URL or code never reaches the markup, which ships as an email nobody

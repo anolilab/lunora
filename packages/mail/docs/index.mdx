@@ -85,7 +85,8 @@ The mailer blocks header/CRLF/comma injection in addresses, but it does **not** 
 ## React Email templates
 
 Pass a `@react-email/components` element through the `react` field. The
-mailer renders it via `renderEmail` (a `@react-email/render` wrapper) and
+mailer renders it via `renderEmail` (React's server renderer, so the app needs
+`react` and `react-dom`) and
 fills in `html` + `text` if you didn't provide them yourself:
 
 ```tsx

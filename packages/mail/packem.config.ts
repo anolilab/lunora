@@ -5,7 +5,7 @@ import transformer from "@visulima/packem/transformer/esbuild";
 // eslint-disable-next-line import/no-unused-modules -- consumed by packem CLI
 export default defineConfig({
     runtime: "node",
-    externals: [/^react($|\/)/, /^react-dom($|\/)/, /^@react-email\//, /^@visulima\//, /^postal-mime($|\/)/],
+    externals: [/^react($|\/)/, /^react-dom($|\/)/, /^@visulima\//, /^postal-mime($|\/)/],
     rollup: {
         dts: {
             oxc: true,

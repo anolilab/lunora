@@ -80,7 +80,7 @@ describe("@lunora/mail/testing", () => {
     it("extractLink decodes the &amp; entity that HTML renderers escape into hrefs", () => {
         expect.assertions(2);
 
-        // @react-email/render escapes `&` as `&` inside href attributes, so a
+        // React escapes `&` as `&` inside href attributes, so a
         // multi-query-param reset link must be decoded before it can be followed.
         const escaped = mail({ html: '<a href="https://x.test/reset?uid=1&amp;token=abc">reset</a>' });
 
@@ -92,7 +92,7 @@ describe("@lunora/mail/testing", () => {
         expect(extractLink(numeric, { match: "/verify" })).toBe("https://x.test/verify?a=1&b=2");
     });
 
-    it("extractLink skips the DOCTYPE DTD URL @react-email/render emits", () => {
+    it("extractLink skips the DTD URL of the DOCTYPE renderEmail writes", () => {
         expect.assertions(1);
 
         const rendered = mail({

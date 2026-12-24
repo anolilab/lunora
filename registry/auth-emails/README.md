@@ -5,7 +5,7 @@ better-auth actually sends. Copy-in and yours to edit, like every registry item.
 
 They are rendered by the **Worker**, not by any view layer, so the same mail goes
 out whether your frontend is React, Vue, Svelte, Solid or Angular. TSX is only
-the authoring format: `@react-email/render` turns each one into the HTML + text
+the authoring format: `renderEmail` turns each one into the HTML + text
 pair `@lunora/mail` sends.
 
 ```bash
@@ -14,7 +14,7 @@ lunora registry add auth-emails
 
 This:
 
-1. Adds `@lunora/mail`, `@react-email/render` and `react` to your
+1. Adds `@lunora/mail`, `react` and `react-dom` to your
    `package.json` (run `pnpm install` afterwards).
 2. Copies `lunora/auth/emails.tsx` into your project — this is **yours** to
    edit.

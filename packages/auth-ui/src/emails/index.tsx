@@ -10,11 +10,11 @@
  * `lunora/auth/index.ts` calls `renderEmail(<VerifyEmail … />)` from
  * `@lunora/mail`. That makes them framework-agnostic in the way that matters —
  * a Vue or Svelte app sends exactly the same mail — even though they are written
- * in TSX, because `@react-email/render` is what turns them into HTML + text.
+ * in TSX, because React's server renderer is what turns them into HTML + text.
  *
  * They ship as the separate `auth-emails` registry item rather than inside
  * `auth-ui-<framework>`, so a project only takes on `react` +
- * `@react-email/render` when it actually wants styled mail. Without the item,
+ * `react-dom` when it actually wants styled mail. Without the item,
  * the base `auth` item's plain-text bodies still work.
  *
  * # Languages

@@ -16,7 +16,7 @@ Two classes of defect are invisible to `tsc` here, both by construction.
 
 ## `auth-emails`
 
-Same reason as the auth-ui-* items below: `auth-emails` is TSX rendered by @react-email/render, so it needs a JSX config this backend-oriented program does not have. It is type-checked at its source, `packages/auth-ui/src/emails/index.tsx`.
+Same reason as the auth-ui-* items below: `auth-emails` is TSX rendered by React, so it needs a JSX config this backend-oriented program does not have. It is type-checked at its source, `packages/auth-ui/src/emails/index.tsx`.
 
 ## The `saas-ui-*` items
 

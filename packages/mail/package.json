@@ -69,7 +69,6 @@
     "dependencies": {
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
         "@lunora/wire": "^1.0.0-alpha.10",
-        "@react-email/render": "catalog:mail",
         "@visulima/email": "catalog:mail",
         "postal-mime": "catalog:mail"
     },
@@ -78,20 +77,26 @@
         "@codspeed/vitest-plugin": "catalog:test",
         "@types/node": "catalog:types",
         "@types/react": "catalog:frontend",
+        "@types/react-dom": "catalog:frontend",
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",
         "esbuild": "catalog:build",
         "fallow": "catalog:lint",
         "fast-check": "catalog:test",
         "react": "catalog:frontend",
+        "react-dom": "catalog:frontend",
         "typescript": "catalog:tsc",
         "vitest": "catalog:test"
     },
     "peerDependencies": {
-        "react": "^19.2.7"
+        "react": "^19.2.7",
+        "react-dom": "^19.2.7"
     },
     "peerDependenciesMeta": {
         "react": {
+            "optional": true
+        },
+        "react-dom": {
             "optional": true
         }
     },

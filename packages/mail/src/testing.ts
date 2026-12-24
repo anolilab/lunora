@@ -124,7 +124,7 @@ const waitForMail = async (options: WaitForMailOptions): Promise<CapturedMail> =
 const URL_PATTERN = /https?:\/\/[^\s"'<>)]+/g;
 
 /**
- * An http(s) `href` value. Html is searched by `href` only: `@react-email/render`
+ * An http(s) `href` value. Html is searched by `href` only: `renderEmail`
  * opens every document with an XHTML DOCTYPE whose `w3.org` DTD URL would
  * otherwise be the first link in every message. The lookbehind keeps `data-href`
  * and similar attribute names out.
@@ -135,8 +135,8 @@ const HREF_PATTERN = /(?<![\w-])href\s*=\s*["']?(https?:\/\/[^\s"'<>]+)/giu;
 const AMPERSAND_ENTITY = /&(?:amp|#0*38|#x0*26);/giu;
 
 /**
- * Decode the ampersand entity in an extracted URL. `@react-email/render` (the
- * package's own render path) escapes `&` as `&` inside `href` attributes, so
+ * Decode the ampersand entity in an extracted URL. React (which
+ * `renderEmail` uses) escapes `&` as `&` inside `href` attributes, so
  * a multi-query-param link (`?uid=1&token=abc`) is captured as
  * `?uid=1&token=abc` — following it would send a param literally named
  * `amp;token`. Text bodies are not entity-escaped, so this only affects html.

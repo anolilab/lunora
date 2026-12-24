@@ -693,9 +693,6 @@ catalogs:
       specifier: ^10.5.1
       version: 10.5.1
   mail:
-    '@react-email/render':
-      specifier: 2.3.2
-      version: 2.3.2
     '@visulima/email':
       specifier: 4.2.3
       version: 4.2.3
@@ -4922,12 +4919,9 @@ importers:
       '@lunora/wire':
         specifier: ^1.0.0-alpha.10
         version: link:../wire
-      '@react-email/render':
-        specifier: catalog:mail
-        version: 2.3.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@visulima/email':
         specifier: catalog:mail
-        version: 4.2.3(@opentelemetry/api@1.10.0)(@react-email/render@2.3.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
+        version: 4.2.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
       postal-mime:
         specifier: catalog:mail
         version: 4.2.2
@@ -4944,6 +4938,9 @@ importers:
       '@types/react':
         specifier: catalog:frontend
         version: 19.3.4
+      '@types/react-dom':
+        specifier: catalog:frontend
+        version: 19.3.0(@types/react@19.3.4)
       '@visulima/packem':
         specifier: catalog:build
         version: 4.0.8(22c545856cb99081a4c6e4b45dc54f79)
@@ -4962,6 +4959,9 @@ importers:
       react:
         specifier: 19.3.1
         version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -5040,7 +5040,7 @@ importers:
         version: link:../errors
       '@visulima/notification':
         specifier: catalog:notify
-        version: 2.0.5(@opentelemetry/api@1.10.0)(@visulima/email@4.2.3(@opentelemetry/api@1.10.0)(@react-email/render@2.3.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(@visulima/workflow@4.0.0(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(croner@10.0.1)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
+        version: 2.0.5(@opentelemetry/api@1.10.0)(@visulima/email@4.2.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(@visulima/workflow@4.0.0(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(croner@10.0.1)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
     devDependencies:
       '@cloudflare/vitest-plugin':
         specifier: catalog:cloudflare
@@ -6710,7 +6710,7 @@ importers:
         version: 1.66.1
       '@visulima/notification':
         specifier: catalog:notify
-        version: 2.0.5(@opentelemetry/api@1.10.0)(@visulima/email@4.2.3(@opentelemetry/api@1.10.0)(@react-email/render@2.3.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(@visulima/workflow@4.0.0(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(croner@10.0.1)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
+        version: 2.0.5(@opentelemetry/api@1.10.0)(@visulima/email@4.2.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(@visulima/workflow@4.0.0(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(croner@10.0.1)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
     devDependencies:
       '@ai-sdk/provider-utils':
         specifier: catalog:ai
@@ -12793,13 +12793,6 @@ packages:
         optional: true
       react-dom:
         optional: true
-
-  '@react-email/render@2.3.2':
-    resolution: {integrity: sha512-HL2/Ghh3CnCmJrwHldHAikHJpLKEKBcyaTLDxiDgGgawFuPjnvmgSZBnM0kB1BhOgSuVlTsnB5NLYoEC9jw6dA==}
-    engines: {node: '>=20.19.0'}
-    peerDependencies:
-      react: 19.3.1
-      react-dom: 19.3.1
 
   '@react-native-async-storage/async-storage@3.2.1':
     resolution: {integrity: sha512-ABEpC0ITELBoDXh2Xgam+C9ag/wsAysNbvWglHkTpqSHIn2tTjf1/3z8fVCuTx/HImYdvUOnf5T9ZEVhrHhiXA==}
@@ -21116,9 +21109,6 @@ packages:
 
   html-void-elements@3.0.0:
     resolution: {integrity: sha512-bEqo66MRXsUGxWHV5IP0PUiAWwoEjba4VCzg0LjFJBpchPaTfyfCKTG6bc5F8ucKec3q5y6qOdGyYTSBEvhCrg==}
-
-  html5parser@3.0.1:
-    resolution: {integrity: sha512-gAJoP7SAQ+xPITgjLCb0hLB+1A7y1i3Hil8bETj0ojNUwRPIOuLlv3biVsN0AERYdYnZtf96T+z2ylx963vmaQ==}
 
   htmlparser2@10.1.0:
     resolution: {integrity: sha512-VTZkM9GWRAtEpveh7MSF6SjjrpNVNNVJfFup7xTY3UpFtm67foy9HDVXneLtFVt4pMz5kZtgNcvCniNFb1hlEQ==}
@@ -31950,15 +31940,6 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@react-email/render@2.3.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
-    dependencies:
-      entities: 4.5.0
-      html-to-text: 10.0.1
-      html5parser: 3.0.1
-      prettier: 3.10.3
-      react: 19.3.1
-      react-dom: 19.3.1(react@19.3.1)
-
   '@react-native-async-storage/async-storage@3.2.1(react-native@0.88.2(@babel/core@8.1.9)(@types/react@19.3.4)(react@19.3.1)(supports-color@10.2.2))(react@19.3.1)':
     dependencies:
       idb: 8.0.3
@@ -35539,7 +35520,7 @@ snapshots:
       '@visulima/free-email-domains': 2.0.0
       lru-cache: 11.5.3
 
-  '@visulima/email@4.2.3(@opentelemetry/api@1.10.0)(@react-email/render@2.3.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))':
+  '@visulima/email@4.2.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))':
     dependencies:
       html-to-text: 10.0.1
       ical-generator: 11.1.3(@types/node@26.6.12)(moment@2.31.0)
@@ -35547,7 +35528,6 @@ snapshots:
       mime: 4.1.2
     optionalDependencies:
       '@opentelemetry/api': 1.10.0
-      '@react-email/render': 2.3.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       asn1js: 3.1.0
       fast-xml-parser: 5.12.1
       unstorage: 1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))
@@ -35618,10 +35598,10 @@ snapshots:
 
   '@visulima/is-ansi-color-supported@5.0.0': {}
 
-  '@visulima/notification@2.0.5(@opentelemetry/api@1.10.0)(@visulima/email@4.2.3(@opentelemetry/api@1.10.0)(@react-email/render@2.3.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(@visulima/workflow@4.0.0(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(croner@10.0.1)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))':
+  '@visulima/notification@2.0.5(@opentelemetry/api@1.10.0)(@visulima/email@4.2.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(@visulima/workflow@4.0.0(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(croner@10.0.1)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))':
     optionalDependencies:
       '@opentelemetry/api': 1.10.0
-      '@visulima/email': 4.2.3(@opentelemetry/api@1.10.0)(@react-email/render@2.3.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
+      '@visulima/email': 4.2.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
       '@visulima/workflow': 4.0.0(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
       croner: 10.0.1
       unstorage: 1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))
@@ -40944,8 +40924,6 @@ snapshots:
   html-url-attributes@3.0.1: {}
 
   html-void-elements@3.0.0: {}
-
-  html5parser@3.0.1: {}
 
   htmlparser2@10.1.0:
     dependencies:
