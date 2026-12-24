@@ -398,6 +398,12 @@ describe("argsFromQuery", () => {
         expect(Object.getOwnPropertyDescriptor(args, "__proto__")?.value).toEqual({ x: 1 });
     });
 
+    it("refuses a repeated argument rather than silently keeping one value", () => {
+        expect.assertions(1);
+
+        expect(() => argsFromQuery(new URL("https://app.example/x?limit=1&limit=2"))).toThrow(expect.objectContaining({ code: "BAD_REQUEST", status: 400 }));
+    });
+
     it("excludes the reserved shardKey key", () => {
         expect.assertions(1);
 

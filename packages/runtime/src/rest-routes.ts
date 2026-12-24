@@ -156,6 +156,11 @@ const argsFromQuery = (url: URL): Record<string, unknown> => {
             continue;
         }
 
+        // Keeping one of the two would silently drop the other. A list is sent as one JSON value.
+        if (key in args) {
+            throw new LunoraError(`query parameter "${key}" is repeated: send a list as one JSON array value`, { code: "BAD_REQUEST", status: 400 });
+        }
+
         try {
             args[key] = JSON.parse(value);
         } catch {

@@ -129,8 +129,10 @@ app.get("/api/todos/:id", getTodo);
 decode the URL query, JSON body, and Hono path params into the handler's typed
 `searchParams` / `body` / `params`. Query-string values arrive as strings and are
 coerced to the declared scalar kind (`?limit=5` satisfies `v.number()`). A
-decode failure surfaces as a `400`, a result that violates `.output()` is a
-`500`, and a handler that returns `undefined` produces a `204`.
+`v.array()` search param collects every repeat (`?tag=a&tag=b`); any other kind
+takes one value, so a repeat is refused. A decode failure surfaces as a `400`, a
+result that violates `.output()` is a `500`, and a handler that returns
+`undefined` produces a `204`.
 
 When a read needs a filter richer than a query string, declare it with
 `httpRoute.query(path)`. The HTTP `QUERY` method (RFC 10008) is a safe,
