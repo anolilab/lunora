@@ -300,6 +300,32 @@ describe(jwtIdentityResolver, () => {
         await expect(lenient(request({ authorization: `Bearer ${await sign({ sub: "user_1" }, { exp })}` }))).resolves.toMatchObject({ exp: exp + 30 });
     });
 
+    it.each<unknown>(["60s", "60", "1e9", -1, Number.NaN, Number.POSITIVE_INFINITY])("refuses a clockTolerance of %s at construction", (clockTolerance) => {
+        expect.assertions(1);
+
+        expect(() =>
+            // @ts-expect-error -- a JS caller or an env var hands the resolver an unchecked value
+            jwtIdentityResolver({ audience: AUDIENCE, clockTolerance, issuer: ISSUER, keySet: createLocalJWKSet(jwks) }),
+        ).toThrow(/clock tolerance must be a finite, non-negative number of seconds/);
+    });
+
+    it("refuses a non-numeric clockTolerance in verifyJwt too", async () => {
+        expect.assertions(1);
+
+        await expect(
+            // @ts-expect-error -- a JS caller or an env var hands the verifier a string
+            verifyJwt(await sign({ sub: "user_1" }), { audience: AUDIENCE, clockTolerance: "60s", issuer: ISSUER, keySet: createLocalJWKSet(jwks) }),
+        ).rejects.toThrow(/clock tolerance/);
+    });
+
+    it("accepts a clockTolerance of zero", async () => {
+        expect.assertions(1);
+
+        const strict = jwtIdentityResolver({ audience: AUDIENCE, clockTolerance: 0, issuer: ISSUER, keySet: createLocalJWKSet(jwks) });
+
+        await expect(strict(request({ authorization: `Bearer ${await sign({ sub: "user_1" })}` }))).resolves.toMatchObject({ userId: "user_1" });
+    });
+
     it("refuses OIDC discovery for a non-https issuer at construction", () => {
         expect.assertions(1);
 
