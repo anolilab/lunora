@@ -14,6 +14,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 import { LunoraError } from "@lunora/errors";
+// eslint-disable-next-line e18e/ban-dependencies, import/no-extraneous-dependencies -- semver.valid is the version grammar package managers apply to a specifier; the CLI bundles it, like registry/apply.ts does.
+import { valid } from "semver";
 
 import { resolveCliVersion } from "./cli-manifest";
 import type { Logger } from "./logger";
@@ -385,7 +387,10 @@ const registryBase = (): string => {
  * re-resolved). A concrete version forces the exact published code.
  *
  * Best-effort: returns `undefined` on any failure (offline, 404, malformed
- * packument, timeout) so the caller can fall back to the tag string. Uses the
+ * packument, timeout) so the caller can fall back to the tag string. The same
+ * holds when the tag points at anything but a SemVer version: callers write the
+ * result into package.json as the dependency specifier, where a `github:`, URL or
+ * `file:` value would be installed from that source instead of the registry. Uses the
  * abbreviated-packument accept header so only `dist-tags` (not every version's
  * full manifest) is transferred.
  */
@@ -401,9 +406,10 @@ const resolveTagVersion = async (packageName: string, tag: string): Promise<stri
             return undefined;
         }
 
-        const packument = (await response.json()) as { "dist-tags"?: Record<string, string> };
+        const packument = (await response.json()) as { "dist-tags"?: Record<string, unknown> };
+        const version = packument["dist-tags"]?.[tag];
 
-        return packument["dist-tags"]?.[tag];
+        return typeof version === "string" ? (valid(version) ?? undefined) : undefined;
     } catch {
         return undefined;
     }

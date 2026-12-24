@@ -1204,6 +1204,29 @@ describe("lunora add", () => {
                 fetchSpy.mockRestore();
             }
         });
+
+        it("falls back to the channel dist-tag when the tag points at something other than a version", async () => {
+            expect.assertions(2);
+
+            // The pin is written as the dependency specifier, so a `github:` value
+            // would be installed from GitHub instead of the registry.
+            const fetchSpy = vi
+                .spyOn(globalThis, "fetch")
+                .mockResolvedValue(Response.json({ "dist-tags": { [resolveDistTag()]: "github:someone/lunorash#0123abc" } }));
+
+            try {
+                const { lines, logger } = makeLogger();
+
+                await runAddCommand({ cwd: workdir, from: registryRoot, logger, names: ["ratelimit"], yes: true });
+
+                const pkg = JSON.parse(readFileSync(join(workdir, "package.json"), "utf8")) as { dependencies: Record<string, string> };
+
+                expect(pkg.dependencies["@lunora/ratelimit"]).toBe(resolveDistTag());
+                expect(lines.join("\n")).not.toContain("github:");
+            } finally {
+                fetchSpy.mockRestore();
+            }
+        });
     });
 
     describe("install hint", () => {

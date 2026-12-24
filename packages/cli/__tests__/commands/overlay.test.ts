@@ -88,6 +88,35 @@ describe("applyLunoraOverlay", () => {
         expect(wrangler).toContain('"class_name": "ShardDO"');
     });
 
+    it("stamps the dist-tag when the registry tag points at something other than a version", async () => {
+        expect.assertions(2);
+
+        // The pin is written as the dependency specifier, so a `github:` value
+        // would be installed from GitHub instead of the registry.
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => {
+                return {
+                    json: async () => {
+                        return { "dist-tags": { alpha: "github:someone/lunorash#0123abc" } };
+                    },
+                    ok: true,
+                };
+            }),
+        );
+
+        writeReactBase(base);
+        await applyLunoraOverlay({ adapter: ADAPTERS.react, distTag: "alpha", logger: silentLogger(), name: "my-app", target: base });
+
+        const pkg = JSON.parse(readFileSync(join(base, "package.json"), "utf8")) as {
+            dependencies: Record<string, string>;
+            devDependencies: Record<string, string>;
+        };
+
+        expect(pkg.dependencies.lunorash).toBe("alpha");
+        expect(pkg.devDependencies["@lunora/vite"]).toBe("alpha");
+    });
+
     it("writes the branded Lunora welcome (scoped CSS + a hero App) for every overlay framework", async () => {
         expect.assertions(15);
 
