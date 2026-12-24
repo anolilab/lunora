@@ -109,7 +109,8 @@ class TestDefaultTransportTimeout(unittest.TestCase):
                 self._body = body
 
             def read(self, amt=None):
-                return self._body[:amt]
+                taken, self._body = self._body[:amt], self._body[len(self._body[:amt]) :]
+                return taken
 
             def close(self):
                 pass  # no underlying fp to release
