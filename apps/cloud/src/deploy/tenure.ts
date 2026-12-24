@@ -3,8 +3,8 @@
  * alias changes hands: teardown releases it, another organization may claim it
  * after the cooldown, and the previous holder's `destroyed` rows stay for 30
  * days. Everything keyed by the bare script name (the metering dataset, usage
- * readback, firewall events by hostname) has to be read through these spans, or
- * it covers the other holder's time too.
+ * readback, firewall events by hostname) has to be held to when the reading
+ * organization held it, or it covers the other holder's time too.
  */
 
 /** A deployment row as far as its tenure goes. Optional columns read back from D1 as `null`. */

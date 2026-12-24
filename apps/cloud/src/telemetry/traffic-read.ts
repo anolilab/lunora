@@ -36,6 +36,7 @@
  */
 import type { AnalyticsSqlRequest } from "@lunora/bindings/analytics-sql";
 
+import type { TenureSpan } from "../deploy/tenure";
 import type { AnalyticsSqlCredentials } from "./ae-sql";
 import { analyticsEngineTable, bucketExpression, createRestAnalyticsSql, isoSeconds } from "./ae-sql";
 
@@ -323,12 +324,8 @@ export interface TrafficSnapshot {
     totalRequests: number;
 }
 
-/** One script to read, over the span (epoch ms, `(fromMs, toMs]`) the caller held it. */
-export interface TrafficScript {
-    fromMs: number;
-    name: string;
-    toMs: number;
-}
+/** One script to read, over the span (epoch ms, `(sinceMs, untilMs]`) the caller held it. */
+export type TrafficScript = TenureSpan & { name: string };
 
 /** Read a traffic snapshot for a set of scripts, each over its own span. */
 export interface TrafficReader {
@@ -363,7 +360,7 @@ export const createTrafficReader = (options: TrafficReaderOptions): TrafficReade
         readSnapshot: async ({ hostname, scripts }) => {
             const spans = scripts
                 .map((script) => {
-                    return { name: script.name, sinceSec: Math.floor(script.fromMs / 1000), toSec: Math.floor(script.toMs / 1000) };
+                    return { name: script.name, sinceSec: Math.floor(script.sinceMs / 1000), toSec: Math.floor(script.untilMs / 1000) };
                 })
                 .filter((script) => script.toSec > script.sinceSec);
 

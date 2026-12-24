@@ -26,6 +26,7 @@ import { USAGE_FAMILIES } from "../targets/driver";
 import type { Placement, RowReader } from "../targets/placement";
 import { placementOfDeployment } from "../targets/placement";
 import type { TeardownPorts, TeardownTarget } from "./teardown";
+import type { TenureRow } from "./tenure";
 import { rowTenure, spansOverlap } from "./tenure";
 
 interface TeardownRow {
@@ -217,17 +218,13 @@ export const teardownPorts = (
     };
 };
 
-interface AttributionRow {
+interface AttributionRow extends TenureRow {
     _id: string;
-    createdAt?: null | number;
-    destroyedAt?: null | number;
     organizationId: string;
     placementRef?: null | string;
     resourceRef?: string;
     scriptName: string;
-    status: string;
     target?: string;
-    updatedAt?: null | number;
 }
 
 interface CheckpointRow {
@@ -364,15 +361,18 @@ export const usageAttributionOf = (deploymentRows: ReadonlyArray<AttributionRow>
         // Rows that predate `resourceRef` are addressed by their script name.
         const resourceRef = row.resourceRef ?? row.scriptName;
 
-        byResource.set(resourceRef, [...(byResource.get(resourceRef) ?? []), row]);
+        const rows = byResource.get(resourceRef);
+
+        if (rows === undefined) {
+            byResource.set(resourceRef, [row]);
+        } else {
+            rows.push(row);
+        }
     }
 
     return (resourceRef, window) => {
         const rows = byResource.get(resourceRef) ?? [];
-        const held =
-            new Set(rows.map((row) => row.organizationId)).size > 1
-                ? rows.filter((row) => spansOverlap(rowTenure(row), { sinceMs: window.sinceMs, untilMs: window.untilMs }))
-                : rows;
+        const held = new Set(rows.map((row) => row.organizationId)).size > 1 ? rows.filter((row) => spansOverlap(rowTenure(row), window)) : rows;
 
         if (new Set(held.map((row) => row.organizationId)).size !== 1) {
             return undefined;

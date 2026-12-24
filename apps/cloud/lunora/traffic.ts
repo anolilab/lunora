@@ -1,8 +1,8 @@
 import { clampSpans, heldSpans } from "../src/deploy/tenure";
-import type { TrafficScript } from "../src/telemetry/traffic-read";
 import { createTrafficReader, DEFAULT_TRAFFIC_WINDOW_MS, MAX_TRAFFIC_SCRIPTS } from "../src/telemetry/traffic-read";
 import { action, query, v } from "./_generated/server";
 import { assertMember } from "./authz";
+import { heldClaims } from "./deployment-aliases";
 import { rateLimit } from "./guards";
 import { boundedString, LIMITS } from "./validators";
 
@@ -121,27 +121,18 @@ export const snapshot = action
 
         const to = args.to ?? Date.now();
         const window = { sinceMs: args.from ?? to - DEFAULT_TRAFFIC_WINDOW_MS, untilMs: to };
-        const ledger = await Promise.all(
-            scriptNames.map(async (alias) => {
-                const { page: owners } = await context.db.aliasOwnership.findMany({ limit: 1, where: { alias } });
-
-                return owners[0];
-            }),
-        );
-        const scripts: TrafficScript[] = scriptNames.flatMap((name, index) => {
-            const owner = ledger[index];
-            const claimedAt = owner?.organizationId === args.organizationId ? owner.createdAt : undefined;
-
-            return clampSpans(
+        const claims = await heldClaims(context, scriptNames, args.organizationId);
+        const scripts = scriptNames.flatMap((name) =>
+            clampSpans(
                 heldSpans(
                     page.filter((row) => row.scriptName === name),
-                    claimedAt,
+                    claims.get(name),
                 ),
                 window,
             ).map((span) => {
-                return { fromMs: span.sinceMs, name, toMs: span.untilMs };
-            });
-        });
+                return { ...span, name };
+            }),
+        );
 
         if (scripts.length === 0) {
             return EMPTY_VIEW;

@@ -8,6 +8,7 @@ import type { Doc as Document_, Id } from "./_generated/dataModel";
 import type { MutationCtx as MutationContext } from "./_generated/server";
 import { action, internalMutation, mutation, query, v } from "./_generated/server";
 import { assertMember } from "./authz";
+import { heldClaims } from "./deployment-aliases";
 import { servingDeployment } from "./deployments";
 import { rateLimit } from "./guards";
 import { boundedString, LIMITS } from "./validators";
@@ -260,8 +261,9 @@ export const recordRecursionStop = internalMutation
 /**
  * When the org began to hold each of its edge hostnames: an alias hostname from
  * the org's claim of the alias (else the live release's creation), a custom
- * domain from its verification. A hostname with several rights takes the
- * earliest.
+ * domain from the org adding it — `by_hostname` is unique, so no other
+ * organization's row stood after that, and unlike `verifiedAt` a re-verify does
+ * not move it. A hostname with several rights takes the earliest.
  */
 const hostnameSince = async (
     context: { db: Pick<MutationContext["db"], "aliasOwnership"> },
@@ -272,25 +274,19 @@ const hostnameSince = async (
         targets: OrganizationHostnames["targets"];
     },
 ): Promise<Map<string, number>> => {
-    const deployments = new Map(input.deployments.map((row) => [row._id as string, row]));
-    const domains = new Map(input.domains.map((row) => [row._id as string, row]));
+    const claims = await heldClaims(
+        context,
+        input.deployments.map((row) => row.scriptName),
+        input.organizationId,
+    );
+    const starts = new Map<string, number>([
+        ...input.deployments.map((row) => [row._id, claims.get(row.scriptName) ?? row.createdAt] as const),
+        ...input.domains.map((row) => [row._id, row.createdAt] as const),
+    ]);
     const since = new Map<string, number>();
 
     for (const target of input.targets) {
-        let start: number | undefined;
-
-        if (target.source === "domain") {
-            start = domains.get(target.rowId)?.verifiedAt ?? undefined;
-        } else {
-            const live = deployments.get(target.rowId);
-
-            if (live !== undefined) {
-                // eslint-disable-next-line no-await-in-loop -- one unique-index read per live alias, a handful per org
-                const { page: owners } = await context.db.aliasOwnership.findMany({ limit: 1, where: { alias: live.scriptName } });
-
-                start = owners[0]?.organizationId === input.organizationId ? owners[0].createdAt : live.createdAt;
-            }
-        }
+        const start = starts.get(target.rowId);
 
         if (start !== undefined) {
             since.set(target.hostname, Math.min(start, since.get(target.hostname) ?? Number.POSITIVE_INFINITY));
@@ -321,8 +317,8 @@ interface FirewallView {
  * Scoped by hostname, twice: the query filters to the org's own hostnames, and
  * the reader drops any row outside them. And by time per hostname: an event
  * from before the org held it ({@link hostnameSince}) was another holder's
- * traffic — an alias is released and re-claimed, a custom domain re-verified —
- * and is dropped. Degrades to `unconfigured` without a
+ * traffic — an alias is released and re-claimed, a custom domain removed and
+ * added by another organization — and is dropped. Degrades to `unconfigured` without a
  * zone or token and to `unavailable` with Cloudflare's reason when the token or
  * the zone's plan does not allow the read.
  */

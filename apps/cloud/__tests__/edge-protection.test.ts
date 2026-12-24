@@ -301,13 +301,19 @@ describe("firewall events over a hostname another organization held before", () 
     };
 
     /** Org B's view after it claimed `shop`, released by org A three hours ago; the zone answers `rows`. */
-    const readAsB = async (rows: Record<string, unknown>[], domains: Record<string, unknown>[] = []) => {
+    const readAsB = async (
+        rows: Record<string, unknown>[],
+        {
+            aliasOwnership = [{ _id: "own_shop", alias: "shop", createdAt: claimedAt, organizationId: "org_b", projectId: "p_b" }],
+            domains = [],
+        }: { aliasOwnership?: Record<string, unknown>[]; domains?: Record<string, unknown>[] } = {},
+    ) => {
         const fetch = vi
             .spyOn(globalThis, "fetch")
             .mockResolvedValue(Response.json({ data: { viewer: { zones: [{ firewallEventsAdaptive: rows }] } }, errors: null }));
         const { ctx } = makeCtx(
             {
-                aliasOwnership: [{ _id: "own_shop", alias: "shop", createdAt: claimedAt, organizationId: "org_b", projectId: "p_b" }],
+                aliasOwnership,
                 deployments: [
                     {
                         _id: "d_a",
@@ -363,11 +369,38 @@ describe("firewall events over a hostname another organization held before", () 
         expect(Date.parse(String(since))).toBeGreaterThanOrEqual(claimedAt - 1000);
     });
 
-    it("drops a custom domain's events from before the org verified it", async () => {
-        const domain = { _id: "m_b", hostname: "shop.example.com", organizationId: "org_b", projectId: "p_b", verifiedAt: now - hour / 2 };
-        const { view } = await readAsB([event("shop.example.com", now - hour / 4), event("shop.example.com", now - hour)], [domain]);
+    it("starts an alias without a claim of the org at its live release", async () => {
+        const { view } = await readAsB([event("shop.lunora.app", now - hour / 2), event("shop.lunora.app", now - (3 * hour) / 2)], { aliasOwnership: [] });
+
+        expect(view.events.map((row) => row.datetime)).toStrictEqual([new Date(now - hour / 2).toISOString()]);
+    });
+
+    it("drops a custom domain's events from before the org added it", async () => {
+        const domain = {
+            _id: "m_b",
+            createdAt: now - hour / 2,
+            hostname: "shop.example.com",
+            organizationId: "org_b",
+            projectId: "p_b",
+            verifiedAt: now - hour / 2,
+        };
+        const { view } = await readAsB([event("shop.example.com", now - hour / 4), event("shop.example.com", now - hour)], { domains: [domain] });
 
         expect(view.events.map((row) => row.datetime)).toStrictEqual([new Date(now - hour / 4).toISOString()]);
+    });
+
+    it("keeps a custom domain's own events across a later re-verify", async () => {
+        const domain = {
+            _id: "m_b",
+            createdAt: now - 20 * hour,
+            hostname: "shop.example.com",
+            organizationId: "org_b",
+            projectId: "p_b",
+            verifiedAt: now - hour / 4,
+        };
+        const { view } = await readAsB([event("shop.example.com", now - hour)], { domains: [domain] });
+
+        expect(view.events.map((row) => row.datetime)).toStrictEqual([new Date(now - hour).toISOString()]);
     });
 });
 
