@@ -106,7 +106,7 @@ overrides:
   # ---------------------------------------------------------------------------
   # html-minifier-next / svgo resolve css-what 7; 8.1.0 patches the selector-parsing DoS.
   css-what@<8.1.0: ^8.1.0
-  # css-select 6 (via svgo) and htmlparser2 10 (via html-to-text and eslint-plugin-html) take domutils 3.
+  # css-select 6 (via svgo) and htmlparser2 10 (via eslint-plugin-html) take domutils 3.
   # GHSA-42h4-gpjh-8xhf, GHSA-qx47-vpjg-465w and GHSA-pvqx-4ghw-x6gp are fixed only in 4.1.0.
   domutils@<4.1.0: ^4.1.2
   # @anolilab/eslint-config pins eslint-plugin-import-x 4.16.2, which imports `makeRe`, an export
@@ -673,10 +673,10 @@ catalogs:
     react-native: 0.88.2
     react-native-safe-area-context: ~5.11.1
   mail:
-    "@visulima/email": 4.2.3
+    "@visulima/email": 4.2.5
     "postal-mime": 4.2.2
   notify:
-    "@visulima/notification": 2.0.5
+    "@visulima/notification": 2.0.7
   mcp:
     "@modelcontextprotocol/sdk": ^1.32.3
     # The SDK's eval-free JSON Schema provider (`sdk/validation/cfworker`) needs
@@ -1076,9 +1076,9 @@ allowBuilds:
 #   - 'better-auth@1.6.13 || 1.6.14'
 # When bumping a dependency, UPDATE its existing line — do not append a new one.
 minimumReleaseAgeExclude:
-  # Published 2026-12-15 15:58 UTC with the quoted-printable long-line fix; drop once it ages past the window.
-  - '@visulima/email@4.2.2'
-  - '@visulima/notification@2.0.4'
+  # Published 2026-12-24 01:49 UTC with the bundled html-to-text; drop once it ages past the window.
+  - '@visulima/email@4.2.5'
+  - '@visulima/notification@2.0.7'
   # oxlint/oxfmt presets published 2026-10-21 and 2026-11-03; drop once they age past the window.
   # Published 2026-11-04 21:19 UTC for the vis 6.6.0 bump; drop each entry once it ages past the 24h window.
   - '@visulima/vis@6.6.0'

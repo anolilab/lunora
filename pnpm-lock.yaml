@@ -694,8 +694,8 @@ catalogs:
       version: 10.5.1
   mail:
     '@visulima/email':
-      specifier: 4.2.3
-      version: 4.2.3
+      specifier: 4.2.5
+      version: 4.2.5
     postal-mime:
       specifier: 4.2.2
       version: 4.2.2
@@ -727,8 +727,8 @@ catalogs:
       version: 7.8.6
   notify:
     '@visulima/notification':
-      specifier: 2.0.5
-      version: 2.0.5
+      specifier: 2.0.7
+      version: 2.0.7
   og:
     '@resvg/resvg-wasm':
       specifier: 2.6.2
@@ -4921,7 +4921,7 @@ importers:
         version: link:../wire
       '@visulima/email':
         specifier: catalog:mail
-        version: 4.2.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
+        version: 4.2.5(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
       postal-mime:
         specifier: catalog:mail
         version: 4.2.2
@@ -5040,7 +5040,7 @@ importers:
         version: link:../errors
       '@visulima/notification':
         specifier: catalog:notify
-        version: 2.0.5(@opentelemetry/api@1.10.0)(@visulima/email@4.2.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(@visulima/workflow@4.0.0(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(croner@10.0.1)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
+        version: 2.0.7(@opentelemetry/api@1.10.0)(@visulima/email@4.2.5(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(@visulima/workflow@4.0.0(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(croner@11.2.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
     devDependencies:
       '@cloudflare/vitest-plugin':
         specifier: catalog:cloudflare
@@ -6710,7 +6710,7 @@ importers:
         version: 1.66.1
       '@visulima/notification':
         specifier: catalog:notify
-        version: 2.0.5(@opentelemetry/api@1.10.0)(@visulima/email@4.2.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(@visulima/workflow@4.0.0(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(croner@10.0.1)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
+        version: 2.0.7(@opentelemetry/api@1.10.0)(@visulima/email@4.2.5(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(@visulima/workflow@4.0.0(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(croner@11.2.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
     devDependencies:
       '@ai-sdk/provider-utils':
         specifier: catalog:ai
@@ -13966,11 +13966,6 @@ packages:
     resolution: {integrity: sha512-JpDEhcQBxrB2qpOtCHcvZ3IIkpjCZX0WWeKnzRGyb4m3Fo9Yq/LPH3rEO0DS4eUwUcpDnoTQ7P1nQPAaF2oG5Q==}
     engines: {node: '>=22.18.0'}
 
-  '@selderee/plugin-htmlparser2@0.12.0':
-    resolution: {integrity: sha512-oELmoyA6ML9jDRMV3kgcMQFKxUfBU0yFVn6yTctVaLT5ygXnxH52I3TZEgV9EhXJC68/uFvE5Daj1/25c0Xa/A==}
-    peerDependencies:
-      selderee: ~0.12.0
-
   '@sentry/conventions@0.16.0':
     resolution: {integrity: sha512-fO9PLmHdVURcSPUpWCItWAtgKiMwGdJHbovoSEyLplX5sxs2ugvI4CBPTrkkgqhObnZOD0CnWBKDzSVQYBKEyQ==}
     engines: {node: '>=14'}
@@ -16039,8 +16034,8 @@ packages:
     resolution: {integrity: sha512-1U84c4NynTq7GG+6sM5TzBthWCmAZtroNSEmsw3O8AXzxVwyfN1wjQQvhdVSOo6uVKAw8mLKcFbHGplH/EMCcg==}
     engines: {node: ^22.14.0 || >=24.10.0}
 
-  '@visulima/email@4.2.3':
-    resolution: {integrity: sha512-2NssDOKxMuUPcNcoC5BAMunjxyb+pygMnbWg2XHBMUEUivsRul+GnrYcSS/Df1a1zbRWI+JvjMt8zNFBGaadNg==}
+  '@visulima/email@4.2.5':
+    resolution: {integrity: sha512-PmjxAGeAmHeLWq67BQslrvXd1/4C4qL+59gnqygMeyQOvEhycj8dBf3HHtJ1A4vJFxbByT5xazlf++iDtdDrRg==}
     engines: {node: ^22.14.0 || >=24.10.0}
     peerDependencies:
       '@opentelemetry/api': 1.10.0
@@ -16209,20 +16204,20 @@ packages:
     resolution: {integrity: sha512-Caur/+7Y1HezQZut6GwDzQ+UOG4upzTXYDy29rbVc+Xo8p6x4gvNtPrZk8vxIr0y77OcOASFYVFB2rfv+wKTQQ==}
     engines: {node: ^22.14.0 || >=24.10.0}
 
-  '@visulima/notification@2.0.5':
-    resolution: {integrity: sha512-GWingCvS6LIXZ4Q3RFBIiTaDZqwOim3fVrfZphEXJGLS+z00Dy8SwVMkpdQ274Xlq4NuUnA/ML5lro6ib3o5Og==}
+  '@visulima/notification@2.0.7':
+    resolution: {integrity: sha512-MtiZ83vUvpKnvkcw0Da6SfqxhF7MdXA/2NirOA6rfnvFP8++AWeKm8L4fXBGq4/RmXzbUy9OaGmiWaIc6J3XTQ==}
     engines: {node: ^22.14.0 || >=24.10.0}
     peerDependencies:
       '@aws-sdk/client-sqs': ^3.0.0
       '@opentelemetry/api': 1.10.0
-      '@visulima/email': 4.2.3
+      '@visulima/email': 4.2.5
       '@visulima/workflow': 4.0.0
-      bullmq: ^5.0.0
-      croner: ^10.0.1
+      bullmq: ^5.0.0 || ^6.0.0
+      croner: ^10.0.1 || ^11.0.0
       handlebars: '>=4.7.10'
       intl-messageformat: ^11.0.0
       liquidjs: ^10.0.0
-      pg-boss: ^10.0.0
+      pg-boss: ^10.0.0 || ^11.0.0 || ^12.0.0
       unstorage: ^1.13.0
     peerDependenciesMeta:
       '@aws-sdk/client-sqs':
@@ -19041,10 +19036,6 @@ packages:
   deep-is@0.1.4:
     resolution: {integrity: sha512-oIPzksmTg4/MriiaYGO+okXDT7ztn/w3Eptv/+gSIdMdKsJo0u4CfYNFJPy+4SKMuCqGw2wxnA+URMg3t8a/bQ==}
 
-  deepmerge-ts@8.0.3:
-    resolution: {integrity: sha512-akKjGyLp+T+3Qri8/wwvjtQl6AeQFd2Md9+N0l3Qn0Mf1YjM4GtruoE8ZuF8/KEH1dQJN905XhEFTDd9yAuF/Q==}
-    engines: {node: '>=16.9.0'}
-
   deepmerge@4.3.1:
     resolution: {integrity: sha512-3sUqbMEc77XqpdNO7FRyRog+eW3ph+GYCbj+rK+uYyRMuwsVy0rMiVtPn+QJlKFvWP/1PYpapqYn0Me2knFn+A==}
     engines: {node: '>=0.10.0'}
@@ -19166,9 +19157,6 @@ packages:
 
   dom-accessibility-api@0.6.3:
     resolution: {integrity: sha512-7ZgogeTnjuHbo+ct10G9Ffp0mif17idi0IyWNVA/wcwcm7NPOD/WEHVP3n7n3MhXqxoIYm8d6MuZohYWIZ4T3w==}
-
-  dom-serializer@2.0.0:
-    resolution: {integrity: sha512-wIkAryiqt/nV5EQKqQpo3SToSOV9J0DnbJqwK7Wv/Trc92zIAYZ4FlMu+JPFW1DfGFt81ZTCGgDEabffXeLyJg==}
 
   dom-serializer@3.2.0:
     resolution: {integrity: sha512-qSwy2wBIDAEcElArdIvo2TIarfWJuyKrtmNFPQ43l3ADeEdvXxTcmjFKb+Xw+1ryolATMQLCsecVnypTnFeHKg==}
@@ -21100,10 +21088,6 @@ packages:
   html-to-image@2.0.1:
     resolution: {integrity: sha512-LcNToxsW8xn9X6jNMip0iK1bxFTSsmVKXZSHG2Bc3dnZII7UcTRsST6MqaYaxyqOzuJclcgFUJxTDsN5UCtcAg==}
 
-  html-to-text@10.0.1:
-    resolution: {integrity: sha512-GiVhRI1BatGARSCmlXWNCjDT0cWrwBWoeduLoV0WSKAgaV/wa+hUWy5LiQLUs4UwiUrE52ZCMfBGiKD87TDPrg==}
-    engines: {node: '>=20.19.0'}
-
   html-url-attributes@3.0.1:
     resolution: {integrity: sha512-ol6UPyBWqsrO6EJySPz2O7ZSr856WDrEzM5zMqp+FJJLGMW35cLYmmZnl0vztAZxRUoNZJFTCohfjuIJ8I4QBQ==}
 
@@ -21146,8 +21130,8 @@ packages:
   humanize-ms@1.2.1:
     resolution: {integrity: sha512-Fl70vYtsAFb/C06PTS9dZBo7ihau+Tu/DNCk/OyHhea07S+aeMWpFFkUaXRa8fI+ScZbEI8dfSxwY7gxZ9SAVQ==}
 
-  ical-generator@11.1.3:
-    resolution: {integrity: sha512-Wim2JmodqbNtyXXKU8X8+2RFnm0NPfm/Ww6zXaTuOEa2Ui0ZlNzVrKGr8+1pfrW2ik66dfbqu6p9nRF1B9pA2g==}
+  ical-generator@11.1.5:
+    resolution: {integrity: sha512-CWwZwkHyPQsXUzQBG7u5969UQ6f/rtzneMY1zBTW8kfcYunTRMELlMij0dodjsv1S7KpJ+BBVq3YcmokJ/xEtA==}
     engines: {node: 22 || >=24.0.0}
     peerDependencies:
       '@touch4it/ical-timezones': '>=1.6.0'
@@ -21743,9 +21727,6 @@ packages:
     resolution: {integrity: sha512-b94GiNHQNy6JNTrt5w6zNyffMrNkXZb3KTkCZJb2V1xaEGCk093vkZ2jk3tpaeP33/OiXC+WvK9AxUebnf5nbw==}
     engines: {node: '>= 0.6.3'}
 
-  leac@0.7.0:
-    resolution: {integrity: sha512-qMrZeyEekgdRQ9o6a4NAB2EQZrv827GJdn1vnapwSJ90hWRB4TzUSunvacPkxQ2TnNqHNI1/zSt0hlo0crG8Jw==}
-
   leven@3.1.0:
     resolution: {integrity: sha512-qsda+H8jTaUaN/x5vzW2rzc+8Rw4TAQ/4KjB46IwK5VH+IlVeeeje/EoZRpiXvIqjFgK84QffqPztGI3VBLG1A==}
     engines: {node: '>=6'}
@@ -21935,6 +21916,10 @@ packages:
 
   lru-cache@11.5.3:
     resolution: {integrity: sha512-U4N8FgzmWxc8k1VH8Kr6lQg18U7Fjvby6wXHVRX/ZZ7IwWbRMgrRbP0Wrb5q5NVinryp4SQampHKdvtecItxUg==}
+    engines: {node: 20 || >=22}
+
+  lru-cache@11.6.3:
+    resolution: {integrity: sha512-bRx0MIfLd1NVOLmgnbTRw81pAj6UkXquFg2M3n6e2f8Bsw2C3Woh0gNMIgYdeZ8pbiPCEGAMBC1iy1FOjVLosg==}
     engines: {node: 20 || >=22}
 
   lru-cache@11.6.4:
@@ -23031,9 +23016,6 @@ packages:
   parse5@8.1.1:
     resolution: {integrity: sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w==}
 
-  parseley@0.13.1:
-    resolution: {integrity: sha512-uNBJZzmb60l6p6VWLTmevizNAGnE0xoSf1n0B4q3ntegDNzcS68NRCcBDZTcyXHxt2XhBChsCuqj4M+nChvE/A==}
-
   parseurl@1.3.3:
     resolution: {integrity: sha512-CiyeOxFT/JZyN5m0z9PfXw4SCBJ6Sygz1Dpl0wqjlhDEGGBP1GnsUVEL0p63hoG1fcj3fHynXi9NYO4nWOL+qQ==}
     engines: {node: '>= 0.8'}
@@ -23096,9 +23078,6 @@ packages:
 
   pathe@2.0.3:
     resolution: {integrity: sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==}
-
-  peberminta@0.10.0:
-    resolution: {integrity: sha512-80B2AsU+I4Qdb0ZAPSfe9UwvGzwkM37IKIFEvdS3D/3Ndgv2bsuJ0bfG1+iEYO+l7Gfd4EUJmuRyq7efLgRMzQ==}
 
   pend@1.2.0:
     resolution: {integrity: sha512-F3asv42UuXchdzt+xXqfW1OGlVBe+mxa2mqI0pg5yAHZPvFmY3Y6drSf/GQ1A86WgWEN9Kzh/WrgKa6iGcHXLg==}
@@ -24066,9 +24045,6 @@ packages:
   section-matter@1.0.0:
     resolution: {integrity: sha512-vfD3pmTzGpufjScBh50YHKzEu2lxBWhVEHsNGoEXmCmn2hKGfeNLYMzCJpe8cD7gqX7TJluOVpBkAequ6dgMmA==}
     engines: {node: '>=4'}
-
-  selderee@0.12.0:
-    resolution: {integrity: sha512-b1YMh3+DHZp59DLna3qVwQ5iOla/nrI6mLBNW02XxU77M3046Df6VLkoaJyFz20VsGIG5kkp+FK0kg4K4HnUFw==}
 
   semver@6.3.2:
     resolution: {integrity: sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==}
@@ -32764,12 +32740,6 @@ snapshots:
 
   '@secretlint/walker@15.1.0': {}
 
-  '@selderee/plugin-htmlparser2@0.12.0(selderee@0.12.0)':
-    dependencies:
-      domelementtype: 2.3.0
-      domhandler: 5.0.3
-      selderee: 0.12.0
-
   '@sentry/conventions@0.16.0': {}
 
   '@sentry/core@10.78.2':
@@ -35520,11 +35490,10 @@ snapshots:
       '@visulima/free-email-domains': 2.0.0
       lru-cache: 11.5.3
 
-  '@visulima/email@4.2.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))':
+  '@visulima/email@4.2.5(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))':
     dependencies:
-      html-to-text: 10.0.1
-      ical-generator: 11.1.3(@types/node@26.6.12)(moment@2.31.0)
-      lru-cache: 11.5.3
+      ical-generator: 11.1.5(@types/node@26.6.12)(moment@2.31.0)
+      lru-cache: 11.6.3
       mime: 4.1.2
     optionalDependencies:
       '@opentelemetry/api': 1.10.0
@@ -35598,12 +35567,12 @@ snapshots:
 
   '@visulima/is-ansi-color-supported@5.0.0': {}
 
-  '@visulima/notification@2.0.5(@opentelemetry/api@1.10.0)(@visulima/email@4.2.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(@visulima/workflow@4.0.0(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(croner@10.0.1)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))':
+  '@visulima/notification@2.0.7(@opentelemetry/api@1.10.0)(@visulima/email@4.2.5(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(@visulima/workflow@4.0.0(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))))(croner@11.2.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))':
     optionalDependencies:
       '@opentelemetry/api': 1.10.0
-      '@visulima/email': 4.2.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
+      '@visulima/email': 4.2.5(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(asn1js@3.1.0)(fast-xml-parser@5.12.1)(moment@2.31.0)(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
       '@visulima/workflow': 4.0.0(unstorage@1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12))))
-      croner: 10.0.1
+      croner: 11.2.0
       unstorage: 1.17.6(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.3)(better-sqlite3@13.2.0)(mysql2@3.27.0(@types/node@26.6.12)))
 
   '@visulima/package@4.1.7(@types/node@26.6.12)':
@@ -38563,8 +38532,6 @@ snapshots:
 
   deep-is@0.1.4: {}
 
-  deepmerge-ts@8.0.3: {}
-
   deepmerge@4.3.1: {}
 
   default-browser-id@5.0.1: {}
@@ -38665,12 +38632,6 @@ snapshots:
   dom-accessibility-api@0.5.16: {}
 
   dom-accessibility-api@0.6.3: {}
-
-  dom-serializer@2.0.0:
-    dependencies:
-      domelementtype: 2.3.0
-      domhandler: 5.0.3
-      entities: 4.5.0
 
   dom-serializer@3.2.0:
     dependencies:
@@ -40913,14 +40874,6 @@ snapshots:
 
   html-to-image@2.0.1: {}
 
-  html-to-text@10.0.1:
-    dependencies:
-      '@selderee/plugin-htmlparser2': 0.12.0(selderee@0.12.0)
-      deepmerge-ts: 8.0.3
-      dom-serializer: 2.0.0
-      htmlparser2: 10.1.0
-      selderee: 0.12.0
-
   html-url-attributes@3.0.1: {}
 
   html-void-elements@3.0.0: {}
@@ -40968,7 +40921,7 @@ snapshots:
     dependencies:
       ms: 2.1.3
 
-  ical-generator@11.1.3(@types/node@26.6.12)(moment@2.31.0):
+  ical-generator@11.1.5(@types/node@26.6.12)(moment@2.31.0):
     optionalDependencies:
       '@types/node': 26.6.12
       moment: 2.31.0
@@ -41517,8 +41470,6 @@ snapshots:
     dependencies:
       readable-stream: 2.3.8
 
-  leac@0.7.0: {}
-
   leven@3.1.0: {}
 
   levn@0.4.1:
@@ -41687,6 +41638,8 @@ snapshots:
   lru-cache@10.4.3: {}
 
   lru-cache@11.5.3: {}
+
+  lru-cache@11.6.3: {}
 
   lru-cache@11.6.4: {}
 
@@ -43663,11 +43616,6 @@ snapshots:
     dependencies:
       entities: 9.0.0
 
-  parseley@0.13.1:
-    dependencies:
-      leac: 0.7.0
-      peberminta: 0.10.0
-
   parseurl@1.3.3: {}
 
   partysocket@1.3.0(react@19.3.1):
@@ -43706,8 +43654,6 @@ snapshots:
   path-type@4.0.0: {}
 
   pathe@2.0.3: {}
-
-  peberminta@0.10.0: {}
 
   pend@1.2.0: {}
 
@@ -45043,10 +44989,6 @@ snapshots:
     dependencies:
       extend-shallow: 2.0.1
       kind-of: 6.0.3
-
-  selderee@0.12.0:
-    dependencies:
-      parseley: 0.13.1
 
   semver@6.3.2: {}
 
