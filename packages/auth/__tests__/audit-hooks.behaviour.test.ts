@@ -259,6 +259,44 @@ describe("better-auth 1.7.1 after-hook contract (plan 280 S0 gate)", () => {
         });
     });
 
+    describe("client IP behind declared proxies", () => {
+        it("records the hop past advanced.ipAddress.trustedProxies, read from the live hook context", async () => {
+            expect.assertions(1);
+
+            const sqlite = new DatabaseSync(":memory:");
+            const auditExecutor: SqlExecutor = {
+                all: (sql, parameters) => Promise.resolve(sqlite.prepare(sql).all(...(parameters as never[])) as Record<string, unknown>[]),
+                run: (sql, parameters) => {
+                    sqlite.prepare(sql).run(...(parameters as never[]));
+
+                    return Promise.resolve();
+                },
+            };
+            const options = {
+                // TEST-NET-1 stands in for the proxy network.
+                advanced: { ipAddress: { trustedProxies: ["192.0.2.0/24"] } },
+                database: memoryAdapter(seedMemoryDatabase()),
+                emailAndPassword: { enabled: true },
+                // `withAuthAudit`'s constraint refuses options with no `hooks` key at all.
+                hooks: {},
+                secret: SECRET,
+            };
+            const auth = createAuth(withAuthAudit(options, { executor: auditExecutor, trustProxyHeaders: true }));
+
+            await auth.handler(
+                new Request("http://localhost/api/auth/sign-up/email", {
+                    body: JSON.stringify({ email: EMAIL, name: "Ada", password: STRONG_PASSWORD }),
+                    headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.7, 203.0.113.9, 192.0.2.1" },
+                    method: "POST",
+                }),
+            );
+
+            const rows = await readAuthAuditLog(auditExecutor);
+
+            expect(rows.find((row) => row.event === "sign-up")?.ip).toBe("203.0.113.9");
+        });
+    });
+
     describe("credential sign-in", () => {
         const buildAuth = () =>
             createAuth({
