@@ -4,9 +4,10 @@
  * `accountTokenAad`). Until a row is rewritten its token still opens unbound,
  * so this sweep is what lets that fallback be deleted.
  *
- * Transitional: once it reports `remaining: 0` for both tables on every cell,
- * remove it together with the unbound branch of `resolveAdminToken` and
- * `unsealAccount`.
+ * Transitional: once it reports `remaining: 0` and no `truncated` for both
+ * tables on every cell, remove it together with the unbound branch of
+ * `resolveAdminToken` and `unsealAccount`. `failed` rows do not hold that up:
+ * no key opens them today, bound or not.
  */
 import type { CloudflareAccountRow } from "../cloudflare-accounts/store";
 import { ACCOUNT_TOKEN_CIPHER_VERSION, sealAccountToken, unsealAccount } from "../cloudflare-accounts/store";
@@ -19,12 +20,15 @@ import { drainTable } from "../store";
 /** Rows rewritten per table per tick, so one hourly run stays well inside a scheduled invocation's CPU budget. */
 export const MAX_RESEALS_PER_TICK = 200;
 
-/** What one table's pass did. `remaining` counts unbound rows still left after it. */
+/** What one table's pass did. */
 export interface ResealCounts {
     /** Rows whose ciphertext did not open with the master key: left untouched for an operator. */
     failed: number;
+    /** Unbound rows this pass did not reach, or lost to a concurrent write: the next pass takes them. */
     remaining: number;
     resealed: number;
+    /** The read stopped at the drain's page cap, so the counts cover only part of the table. */
+    truncated?: true;
 }
 
 export interface TokenResealResult {
@@ -35,16 +39,22 @@ export interface TokenResealResult {
 type DeploymentTokenRow = StoredAdminToken & { _id: string; organizationId: string };
 
 /**
- * Rewrite up to `limit` of `rows` through `reseal`, which answers whether the
- * row was written. A row it throws on is counted as failed and never written.
+ * Rewrite `rows` through `reseal`, which answers whether the row was written,
+ * until `limit` writes. A row it throws on is counted as failed and never
+ * written; failures do not count against `limit`, or a run of rows no key opens
+ * at the head of the table would stop every pass before a readable one.
  */
 const resealEach = async <Row>(rows: ReadonlyArray<Row>, limit: number, reseal: (row: Row) => Promise<boolean>): Promise<ResealCounts> => {
     let failed = 0;
     let resealed = 0;
 
-    for (const row of rows.slice(0, limit)) {
+    for (const row of rows) {
+        if (resealed >= limit) {
+            break;
+        }
+
         try {
-            // eslint-disable-next-line no-await-in-loop -- sequential on purpose: bounded work per tick, one D1 write at a time
+            // eslint-disable-next-line no-await-in-loop -- sequential on purpose: bounded writes per tick, one D1 write at a time
             if (await reseal(row)) {
                 resealed += 1;
             }
@@ -53,14 +63,20 @@ const resealEach = async <Row>(rows: ReadonlyArray<Row>, limit: number, reseal: 
         }
     }
 
-    return { failed, remaining: rows.length - resealed, resealed };
+    return { failed, remaining: rows.length - failed - resealed, resealed };
 };
 
+/** `counts`, marked when the read behind them stopped at the drain's page cap. */
+const flagged = (counts: ResealCounts, truncated: boolean): ResealCounts => (truncated ? { ...counts, truncated } : counts);
+
 const resealDeployments = async (store: ControlPlaneStore, encryptionKey: string, limit: number): Promise<ResealCounts> => {
-    const unversioned = await drainTable<DeploymentTokenRow>(store, "deployments", { where: { adminTokenCipherVersion: null } });
+    let truncated = false;
+    const unversioned = await drainTable<DeploymentTokenRow>(store, "deployments", { where: { adminTokenCipherVersion: null } }, () => {
+        truncated = true;
+    });
     const rows = unversioned.filter((row) => row.adminTokenCiphertext && row.adminTokenIv);
 
-    return resealEach(rows, limit, async (row) => {
+    const counts = await resealEach(rows, limit, async (row) => {
         const owner = { deploymentId: row._id, organizationId: row.organizationId };
         const token = await decryptSecret(encryptionKey, { ciphertext: row.adminTokenCiphertext as string, iv: row.adminTokenIv as string });
         const sealed = await sealAdminToken(token, owner, encryptionKey);
@@ -78,12 +94,17 @@ const resealDeployments = async (store: ControlPlaneStore, encryptionKey: string
 
         return applied;
     });
+
+    return flagged(counts, truncated);
 };
 
 const resealAccounts = async (store: ControlPlaneStore, encryptionKey: string, limit: number): Promise<ResealCounts> => {
-    const rows = await drainTable<CloudflareAccountRow>(store, "cloudflareAccounts", { where: { cipherVersion: null } });
+    let truncated = false;
+    const rows = await drainTable<CloudflareAccountRow>(store, "cloudflareAccounts", { where: { cipherVersion: null } }, () => {
+        truncated = true;
+    });
 
-    return resealEach(rows, limit, async (row) => {
+    const counts = await resealEach(rows, limit, async (row) => {
         const token = await decryptSecret(encryptionKey, { ciphertext: row.ciphertext, iv: row.iv });
         const sealed = await sealAccountToken(encryptionKey, row, token);
         const bound = { ...row, ...sealed, cipherVersion: ACCOUNT_TOKEN_CIPHER_VERSION };
@@ -101,6 +122,8 @@ const resealAccounts = async (store: ControlPlaneStore, encryptionKey: string, l
 
         return applied;
     });
+
+    return flagged(counts, truncated);
 };
 
 /** One pass over both tables; `undefined` without a master key, which could open nothing. */

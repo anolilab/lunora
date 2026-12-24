@@ -221,12 +221,12 @@ const backupNow = async (token: StoredAdminToken): Promise<string[]> => {
 
 const fleetsOver = (dispatcher: DispatchNamespaceLike) => registeredFleets({ DISPATCHER: dispatcher }, { fanout: "dispatcher" });
 
-const cronTick = async (token: StoredAdminToken): Promise<string[]> => {
+const cronTick = async (token: StoredAdminToken, others: Row[] = []): Promise<string[]> => {
     const { dispatcher, seen } = recordingDispatcher();
 
     await runTenantCrons({
         fleets: fleetsOver(dispatcher).flatMap(({ dispatch, id }) => (dispatch ? [{ dispatch, target: id }] : [])),
-        live: [liveRow(token) as never],
+        live: [...others, liveRow(token)] as never,
         now: new Date(NOW),
         secretEncryptionKey: KEY,
         store: memoryStore({ organizations: [{ _id: "org_b", plan: "free" }] }),
@@ -302,6 +302,12 @@ describe("admin tokens open only on the row they were sealed for", () => {
 
     it("the cron fan-out sends nothing for a token sealed for another row", async () => {
         await expect(cronTick(await foreign())).resolves.toStrictEqual([]);
+    });
+
+    it("the cron fan-out still ticks every other tenant past a row whose token does not open", async () => {
+        const unreadable = { ...liveRow(await foreign()), _id: "dep_c", alias: "other", resourceRef: "other", scriptName: "other" };
+
+        await expect(cronTick(await own(), [unreadable])).resolves.toStrictEqual([`shop /_lunora/scheduled Bearer ${OWN_TOKEN}`]);
     });
 
     it("the cron fan-out sends nothing for a Cloudflare-account token stamped as a bound admin token", async () => {
@@ -390,6 +396,41 @@ describe("deployments.attachAdminToken", () => {
 });
 
 describe("the deploy edge's createDeployment", () => {
+    it("fails the new row when its token cannot be stored, rather than leaving it queued without one", async () => {
+        const calls: { args: Record<string, unknown>; ref: string }[] = [];
+        const runMutation = vi.fn<(reference: unknown, args?: Record<string, unknown>) => Promise<unknown>>((reference, args = {}) => {
+            const ref = referenceOf(reference);
+
+            calls.push({ args, ref });
+
+            if (ref === "deployments:attachAdminToken") {
+                return Promise.reject(new Error("attach refused"));
+            }
+
+            return Promise.resolve(ref === "deployments:create" ? { deploymentId: "dep_new", version: 1 } : undefined);
+        });
+        const deps = deployDeps(
+            { runAction: vi.fn<() => Promise<never>>(), runMutation, runQuery: vi.fn<() => Promise<never>>() } as never,
+            { RELEASES: {} as never, SECRET_ENCRYPTION_KEY: KEY },
+            createDeployPacer(),
+        );
+
+        await expect(
+            deps?.backend.createDeployment({
+                adminToken: "minted",
+                expectedPlacement: { target: "cloudflare-wfp" },
+                key: DEPLOY_KEY,
+                kind: "production",
+                organizationId: "org_b",
+                projectId: "proj_b",
+                runtime: "lunora",
+                scriptName: "shop",
+                statefulClasses: [],
+            }),
+        ).rejects.toThrow("attach refused");
+        expect(calls.at(-1)).toStrictEqual({ args: { deployKey: DEPLOY_KEY, id: "dep_new", status: "failed" }, ref: "deployments:updateStatus" });
+    });
+
     it("records the row without a token, then attaches one sealed for that row", async () => {
         const calls: { args: Record<string, unknown>; ref: string }[] = [];
         const runMutation = vi.fn<(reference: unknown, args?: Record<string, unknown>) => Promise<unknown>>((reference, args = {}) => {

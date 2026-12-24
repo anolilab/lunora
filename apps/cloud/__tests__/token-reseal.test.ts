@@ -66,8 +66,25 @@ describe(resealLegacyTokens, () => {
         const unreadable = deployment("dep_1", await legacy("tok-1", OTHER_KEY));
         const store = memoryStore({ deployments: [unreadable, deployment("dep_2", await legacy("tok-2"))] });
 
-        await expect(resealLegacyTokens(store, KEY)).resolves.toMatchObject({ deployments: { failed: 1, remaining: 1, resealed: 1 } });
+        await expect(resealLegacyTokens(store, KEY)).resolves.toMatchObject({ deployments: { failed: 1, remaining: 0, resealed: 1 } });
         expect(store.tables["deployments"]?.[0]).toStrictEqual(unreadable);
+    });
+
+    it("does not let unreadable rows use up the limit", async () => {
+        const store = memoryStore({ deployments: [deployment("dep_1", await legacy("tok-1", OTHER_KEY)), deployment("dep_2", await legacy("tok-2"))] });
+
+        await expect(resealLegacyTokens(store, KEY, 1)).resolves.toMatchObject({ deployments: { failed: 1, remaining: 0, resealed: 1 } });
+    });
+
+    it("says when its read stopped at the page cap", async () => {
+        const store = memoryStore();
+
+        // A table that never reports its last page.
+        store.findMany = async () => {
+            return { continueCursor: "next", isDone: false, page: [] };
+        };
+
+        await expect(resealLegacyTokens(store, KEY)).resolves.toMatchObject({ deployments: { truncated: true } });
     });
 
     it("loses to a token written between its read and its write", async () => {
