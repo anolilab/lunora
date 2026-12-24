@@ -77,6 +77,7 @@ const COMMANDS: readonly [
     "pause",
     "resume",
     "admin-token",
+    "access",
     "backup",
     "eval",
     "verify",

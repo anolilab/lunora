@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { processStartedAt } from "@lunora/config";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runBackupCommand } from "../../src/commands/backup/handler";
@@ -32,10 +33,10 @@ describe("dev.json as the default admin target", () => {
         vi.unstubAllEnvs();
     });
 
-    /** A live record: this test's own pid, so the liveness check passes. */
+    /** A live record: this test's own pid and start time, so the liveness check passes. */
     const recordDevServer = (url: string): void => {
         mkdirSync(join(workDir, ".lunora"), { recursive: true });
-        writeFileSync(join(workDir, ".lunora", "dev.json"), JSON.stringify({ mode: "cli", pid: process.pid, url }));
+        writeFileSync(join(workDir, ".lunora", "dev.json"), JSON.stringify({ mode: "cli", pid: process.pid, startedAt: processStartedAt(), url }));
     };
 
     const pitr = async (url?: string): Promise<{ code: number; errors: string[]; sent: Sent[] }> => {
