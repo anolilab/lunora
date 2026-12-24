@@ -20,9 +20,14 @@
  *   so a re-run picks up exactly where the last one stopped, canary first.
  * - A box that is offline is not planned: its session hands it the upgrade the
  *   moment it authenticates (`BoxSessionDO`).
- * - A halted run withdraws the intent from every box of the release it did not
- *   upgrade, so neither the sweep nor a reconnect spreads a release that failed
- *   its canary. Rolling it out again is a new `POST /v1/hostd/rollout`.
+ * - What a box answers its `upgrade` job is up to the box, so failures are
+ *   counted per organization: an organization whose boxes break the threshold
+ *   is halted alone, and the intent is withdrawn from its boxes the run did not
+ *   upgrade. The canary is a box of an operator organization
+ *   (`LUNORA_OPERATOR_ORGANIZATION_IDS`) when one needs the release; a failure
+ *   there halts the whole run and withdraws the intent from every box it did
+ *   not upgrade, so neither the sweep nor a reconnect spreads a release that
+ *   failed its canary. Rolling it out again is a new `POST /v1/hostd/rollout`.
  * - A rollback is the same rollout with `allowDowngrade` (`boxes.allowDowngrade`
  *   beside the intent): its `upgrade` jobs carry `allowDowngrade: true`, which
  *   is what lets a box install an older `lunora-hostd` (protocol §5.2). The
@@ -54,9 +59,26 @@ export const upgradeDispatch =
 
 export interface RolloutTarget {
     boxId: string;
+    organizationId?: string;
     status: string;
     versions?: BoxVersions;
 }
+
+/** The operator's own organizations, from `LUNORA_OPERATOR_ORGANIZATION_IDS` (comma-separated). */
+export const operatorOrganizations = (configured: string | undefined): ReadonlySet<string> =>
+    new Set(
+        (configured ?? "")
+            .split(",")
+            .map((id) => id.trim())
+            .filter((id) => id !== ""),
+    );
+
+/**
+ * The failure-accounting group of a box: its organization, unless the operator owns it. A target without an
+ * organization (none is stored without one) is counted fleet-wide, as the operator's own are.
+ */
+const groupOf = (box: RolloutTarget, operators: ReadonlySet<string>): string | undefined =>
+    box.organizationId === undefined || operators.has(box.organizationId) ? undefined : box.organizationId;
 
 /** A planned rollout: what {@link runHostdRollout} executes, and what the route answers. */
 export interface PlannedRollout {
@@ -68,8 +90,8 @@ export interface PlannedRollout {
     plan: FleetUpgradePlan;
     /** Boxes already on the release. */
     skipped: number;
-    /** Every box of the rollout not yet on the release — whose intent a halt withdraws. */
-    stale: string[];
+    /** Every box of the rollout not yet on the release — whose intent a halt withdraws — with its group. */
+    stale: { boxId: string; group?: string }[];
 }
 
 export interface RolloutResult extends FleetUpgradeResult {
@@ -84,16 +106,26 @@ export const planHostdRollout = (input: {
     boxes: ReadonlyArray<RolloutTarget>;
     canarySize?: number;
     manifestUrl: string;
+    /** Organizations whose boxes canary the rollout and whose failures halt all of it. */
+    operatorOrganizationIds?: ReadonlySet<string>;
     release: { releaseId: string; versions: BoxVersions };
 }): PlannedRollout => {
     const target = versionKey(input.release.versions);
+    const operators = input.operatorOrganizationIds ?? new Set<string>();
     const online = input.boxes.filter((box) => box.status === "online");
     const plan = planFleetUpgrade({
         ...(input.batchSize === undefined ? {} : { batchSize: input.batchSize }),
         ...(input.canarySize === undefined ? {} : { canarySize: input.canarySize }),
         // One "deployment" per box: the planner's unit is whatever is upgraded one at a time.
         deployments: online.map((box) => {
-            return { deploymentId: box.boxId, projectId: box.boxId, ...(box.versions === undefined ? {} : { runtimeVersion: versionKey(box.versions) }) };
+            const group = groupOf(box, operators);
+
+            return {
+                deploymentId: box.boxId,
+                projectId: box.boxId,
+                ...(group === undefined ? {} : { group }),
+                ...(box.versions === undefined ? {} : { runtimeVersion: versionKey(box.versions) }),
+            };
         }),
         targetVersion: target,
     });
@@ -109,11 +141,20 @@ export const planHostdRollout = (input: {
         },
         plan,
         skipped: plan.skipped,
-        stale: input.boxes.filter((box) => box.versions === undefined || versionKey(box.versions) !== target).map((box) => box.boxId),
+        stale: input.boxes
+            .filter((box) => box.versions === undefined || versionKey(box.versions) !== target)
+            .map((box) => {
+                const group = groupOf(box, operators);
+
+                return { boxId: box.boxId, ...(group === undefined ? {} : { group }) };
+            }),
     };
 };
 
-/** Execute a planned rollout; on a halt, withdraw the intent from every box it did not upgrade. */
+/**
+ * Execute a planned rollout. A halted organization has the intent withdrawn from its boxes the run did not
+ * upgrade as soon as it halts; a run halted whole withdraws it from every such box.
+ */
 export const runHostdRollout = async (
     planned: PlannedRollout,
     ports: {
@@ -127,8 +168,19 @@ export const runHostdRollout = async (
     },
 ): Promise<RolloutResult> => {
     const upgraded = new Set<string>();
+    const withdrawn = new Set<string>();
+    const withdrawWhere = async (selects: (box: { boxId: string; group?: string }) => boolean): Promise<void> => {
+        const boxIds = planned.stale.filter((box) => selects(box) && !upgraded.has(box.boxId) && !withdrawn.has(box.boxId)).map((box) => box.boxId);
+
+        for (const boxId of boxIds) {
+            withdrawn.add(boxId);
+        }
+
+        await ports.withdraw(boxIds);
+    };
     const result = await runFleetUpgrade(planned.plan, {
         ...(ports.maxFailureRate === undefined ? {} : { maxFailureRate: ports.maxFailureRate }),
+        onGroupHalt: (group) => withdrawWhere((box) => box.group === group),
         release: async (box) => {
             // Asked per box, not once per plan: a run waits up to a batch's timeout between batches, and a
             // newer rollout, a rollback or another run's halt may have re-pointed the box meanwhile. Such a
@@ -147,15 +199,11 @@ export const runHostdRollout = async (
         },
     });
 
-    if (!result.halted) {
-        return { ...result, withdrawn: 0 };
+    if (result.halted) {
+        await withdrawWhere(() => true);
     }
 
-    const withdrawn = planned.stale.filter((boxId) => !upgraded.has(boxId));
-
-    await ports.withdraw(withdrawn);
-
-    return { ...result, withdrawn: withdrawn.length };
+    return { ...result, withdrawn: withdrawn.size };
 };
 
 /** True while the row names `job`'s release with its `allowDowngrade`: a rollout and a rollback onto one release are different intents. */
@@ -193,9 +241,19 @@ interface DesiringBoxRow {
     _id: string;
     allowDowngrade?: boolean | null;
     desiredReleaseId?: null | string;
+    organizationId?: string;
     status: string;
     versions?: null | BoxVersions;
 }
+
+const rolloutTargetOf = (row: DesiringBoxRow): RolloutTarget => {
+    return {
+        boxId: row._id,
+        status: row.status,
+        ...(row.organizationId === undefined ? {} : { organizationId: row.organizationId }),
+        ...(row.versions == null ? {} : { versions: row.versions }),
+    };
+};
 
 /**
  * The scheduled continuation: re-plan and run every release a box that is not
@@ -209,6 +267,7 @@ export const resumeHostdRollouts = async (ports: {
     database: ControlPlaneStore;
     dispatch: (boxId: string, job: UpgradeJob) => Promise<JobOutcome>;
     manifestUrlFor: (releaseId: string) => string;
+    operatorOrganizationIds: ReadonlySet<string>;
 }): Promise<Record<string, RolloutResult>> => {
     const rows = await drainTable<DesiringBoxRow>(ports.database, "boxes");
     const byRelease = new Map<string, { allowDowngrade: boolean; boxes: RolloutTarget[]; releaseId: string }>();
@@ -219,7 +278,7 @@ export const resumeHostdRollouts = async (ports: {
             const key = allowDowngrade ? `${row.desiredReleaseId} (rollback)` : row.desiredReleaseId;
             const group = byRelease.get(key) ?? { allowDowngrade, boxes: [], releaseId: row.desiredReleaseId };
 
-            group.boxes.push({ boxId: row._id, status: row.status, ...(row.versions == null ? {} : { versions: row.versions }) });
+            group.boxes.push(rolloutTargetOf(row));
             byRelease.set(key, group);
         }
     }
@@ -235,7 +294,13 @@ export const resumeHostdRollouts = async (ports: {
             continue;
         }
 
-        const planned = planHostdRollout({ allowDowngrade, boxes, manifestUrl: ports.manifestUrlFor(releaseId), release });
+        const planned = planHostdRollout({
+            allowDowngrade,
+            boxes,
+            manifestUrl: ports.manifestUrlFor(releaseId),
+            operatorOrganizationIds: ports.operatorOrganizationIds,
+            release,
+        });
 
         if (planned.batches.length > 0) {
             // eslint-disable-next-line no-await-in-loop -- see above

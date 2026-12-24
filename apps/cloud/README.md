@@ -434,9 +434,17 @@ public key and nothing else (plan 458 §3).
   `src/fleet/upgrade.ts`) and answers **202** with the batches; the run starts
   on the request's `waitUntil`. That ends ~30 s after the response, so the
   hourly rollout sweep re-plans every release a box still desires and carries
-  it the rest of the way — boxes already on it are skipped. A halted run
-  withdraws the intent from every box it did not upgrade; rolling out again is
-  a new `POST`. A box fetches the manifest from
+  it the rest of the way — boxes already on it are skipped. A fleet-wide
+  rollout (no `boxIds`) leaves out a box that reports a `lunora-hostd` newer
+  than the release, or one not ordered against it, and lists it under `held`
+  in the 202; naming such a box, or leaving nothing to point, is refused as a
+  rollback. Failures are counted per organization: an organization whose boxes
+  fail is halted alone, and the intent is withdrawn from its boxes the run did
+  not upgrade. The canary is a box of an operator organization
+  (`LUNORA_OPERATOR_ORGANIZATION_IDS`) when one needs the release, and a
+  failure there halts the whole run and withdraws the intent from every box it
+  did not upgrade; rolling out again is a new `POST`. A box fetches the
+  manifest from
   `GET /v1/hostd/releases/:releaseId/manifest`; one that is offline gets the
   upgrade when it reconnects. A box whose celld is not the newest stable
   release's is flagged `outdated`, and after seven days the hourly

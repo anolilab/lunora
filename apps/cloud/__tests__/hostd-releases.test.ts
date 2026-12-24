@@ -201,6 +201,123 @@ describe("rolling a release out", () => {
         expect(withdrawn).toStrictEqual([["box_a", "box_b", "box_d"]]);
     });
 
+    // Organization A's online box fails its upgrade; every other box would succeed.
+    const organizations = (operator: string[] = []) => {
+        const dispatched: string[] = [];
+        const withdrawn: string[][] = [];
+        const planned = planHostdRollout({
+            boxes: [
+                { boxId: "box_a", organizationId: "org_a", status: "online", versions: old },
+                { boxId: "box_a_away", organizationId: "org_a", status: "offline", versions: old },
+                { boxId: "box_b", organizationId: "org_b", status: "online", versions: old },
+                { boxId: "box_c", organizationId: "org_c", status: "online", versions: old },
+                { boxId: "box_d_away", organizationId: "org_d", status: "offline", versions: old },
+                { boxId: "box_op", organizationId: "org_op", status: "online", versions: old },
+            ],
+            manifestUrl,
+            operatorOrganizationIds: new Set(operator),
+            release,
+        });
+        const run = runHostdRollout(planned, {
+            desires: desired,
+            dispatch: (boxId) => {
+                dispatched.push(boxId);
+
+                return Promise.resolve(boxId === "box_a" ? { error: { code: "CHECKSUM", message: "bad" }, ok: false } : { ok: true });
+            },
+            withdraw: (boxIds) => {
+                withdrawn.push(boxIds);
+
+                return Promise.resolve();
+            },
+        });
+
+        return { dispatched, planned, run, withdrawn };
+    };
+
+    it("counts a failed upgrade against its organization alone, and withdraws only that organization's intent", async () => {
+        const { dispatched, planned, run, withdrawn } = organizations();
+
+        // No operator organization is configured: the lowest box id leads, and gates only its own organization.
+        expect(planned.batches[0]).toStrictEqual(["box_a"]);
+        await expect(run).resolves.toStrictEqual({ failed: 1, halted: false, released: 3, remaining: 0, withdrawn: 2 });
+        expect(dispatched.toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["box_a", "box_b", "box_c", "box_op"]);
+        expect(withdrawn).toStrictEqual([["box_a", "box_a_away"]]);
+    });
+
+    it("canaries an operator organization's box first, and halts every organization when it fails", async () => {
+        const { dispatched, planned, run, withdrawn } = organizations(["org_a"]);
+
+        expect(planned.batches[0]).toStrictEqual(["box_a"]);
+        await expect(run).resolves.toMatchObject({ failed: 1, halted: true, released: 0, withdrawn: 6 });
+        expect(dispatched).toStrictEqual(["box_a"]);
+        expect(withdrawn).toStrictEqual([["box_a", "box_a_away", "box_b", "box_c", "box_d_away", "box_op"]]);
+    });
+
+    it("canaries an operator organization's box ahead of a lower box id", async () => {
+        const { dispatched, planned, run } = organizations(["org_op"]);
+
+        expect(planned.batches[0]).toStrictEqual(["box_op"]);
+        await expect(run).resolves.toMatchObject({ failed: 1, halted: false, withdrawn: 2 });
+        expect(dispatched[0]).toBe("box_op");
+    });
+
+    it("keeps other organizations' intent when a resumed run halts one organization", async () => {
+        const records = memoryStore({
+            boxes: [
+                { _id: "box_a", desiredReleaseId: "hostd-v1_1_0", organizationId: "org_a", status: "online", versions: old },
+                { _id: "box_b", desiredReleaseId: "hostd-v1_1_0", organizationId: "org_b", status: "online", versions: old },
+                { _id: "box_c_away", desiredReleaseId: "hostd-v1_1_0", organizationId: "org_c", status: "offline", versions: old },
+            ],
+            hostdReleases: [{ _id: "rel_1", releaseId: "hostd-v1_1_0", versions: release.versions }],
+        });
+        const dispatched: string[] = [];
+
+        await resumeHostdRollouts({
+            database: records,
+            dispatch: (boxId) => {
+                dispatched.push(boxId);
+
+                return Promise.resolve(boxId === "box_a" ? { error: { code: "CHECKSUM", message: "bad" }, ok: false } : { ok: true });
+            },
+            manifestUrlFor: () => manifestUrl,
+            operatorOrganizationIds: new Set(),
+        });
+
+        expect(dispatched).toStrictEqual(["box_a", "box_b"]);
+        expect(Object.fromEntries((records.tables["boxes"] ?? []).map((row) => [row["_id"], row["desiredReleaseId"] ?? null]))).toStrictEqual({
+            box_a: null,
+            box_b: "hostd-v1_1_0",
+            box_c_away: "hostd-v1_1_0",
+        });
+    });
+
+    it("withdraws every organization's intent when a resumed run's operator canary fails", async () => {
+        const records = memoryStore({
+            boxes: [
+                { _id: "box_a", desiredReleaseId: "hostd-v1_1_0", organizationId: "org_a", status: "online", versions: old },
+                { _id: "box_b", desiredReleaseId: "hostd-v1_1_0", organizationId: "org_b", status: "online", versions: old },
+                { _id: "box_op", desiredReleaseId: "hostd-v1_1_0", organizationId: "org_op", status: "online", versions: old },
+            ],
+            hostdReleases: [{ _id: "rel_1", releaseId: "hostd-v1_1_0", versions: release.versions }],
+        });
+        const dispatched: string[] = [];
+
+        await resumeHostdRollouts({
+            database: records,
+            dispatch: (boxId) => {
+                dispatched.push(boxId);
+
+                return Promise.resolve({ error: { code: "CHECKSUM", message: "bad" }, ok: false });
+            },
+            manifestUrlFor: () => manifestUrl,
+            operatorOrganizationIds: new Set(["org_op"]),
+        });
+
+        expect(dispatched).toStrictEqual(["box_op"]);
+        expect((records.tables["boxes"] ?? []).map((row) => row["desiredReleaseId"] ?? null)).toStrictEqual([null, null, null]);
+    });
+
     it("resumes every desired release from the store, skipping boxes already on it, and withdraws on a halt", async () => {
         const records = memoryStore({
             boxes: [
@@ -222,6 +339,7 @@ describe("rolling a release out", () => {
                 return Promise.resolve({ error: { code: "CHECKSUM", message: "bad" }, ok: false });
             },
             manifestUrlFor: (releaseId) => `https://cloud.test/m/${releaseId}`,
+            operatorOrganizationIds: new Set(),
         });
 
         expect(dispatched).toStrictEqual(["box_todo https://cloud.test/m/hostd-v1_1_0"]);
@@ -254,6 +372,7 @@ describe("rolling a release out", () => {
                 return Promise.resolve({ ok: true });
             },
             manifestUrlFor: () => manifestUrl,
+            operatorOrganizationIds: new Set(),
         });
 
         expect(jobs).toStrictEqual({
@@ -351,7 +470,10 @@ describe("rolling a release out", () => {
             hostdReleases: [{ _id: "rel_1", releaseId: "hostd-v1_1_0" }],
         });
 
-        await expect(setDesiredRelease.handler(ctx, { releaseId: "hostd-v1_1_0" })).resolves.toStrictEqual([{ boxId: "box_1", status: "online" }]);
+        await expect(setDesiredRelease.handler(ctx, { releaseId: "hostd-v1_1_0" })).resolves.toStrictEqual({
+            boxes: [{ boxId: "box_1", organizationId: "org_1", status: "online" }],
+            held: [],
+        });
         // A normal rollout clears a rollback's flag and audits nothing.
         expect(ops).toStrictEqual([{ id: "box_1", kind: "patch", patch: { allowDowngrade: false, desiredReleaseId: "hostd-v1_1_0" } }]);
         await expect(setDesiredRelease.handler(ctx, { releaseId: "nope" })).rejects.toMatchObject({ code: "NOT_FOUND" });
@@ -386,7 +508,54 @@ describe("rolling a release out", () => {
 
         const rollback = world();
 
-        await expect(setDesiredRelease.handler(rollback.ctx, { allowDowngrade: true, releaseId: "hostd-v1_1_0" })).resolves.toHaveLength(1);
+        await expect(setDesiredRelease.handler(rollback.ctx, { allowDowngrade: true, releaseId: "hostd-v1_1_0" })).resolves.toMatchObject({
+            boxes: [{ boxId: "box_1" }],
+            held: [],
+        });
+    });
+
+    const mixedFleet = () =>
+        makeCtx({
+            boxes: [
+                boxRow({ publicKey: "" } as never, {
+                    _id: "box_new",
+                    organizationId: "org_1",
+                    slug: "bslug000001",
+                    status: "online",
+                    versions: { ...old, hostd: "9999.0.0" },
+                }),
+                boxRow({ publicKey: "" } as never, {
+                    _id: "box_odd",
+                    organizationId: "org_2",
+                    slug: "bslug000002",
+                    status: "online",
+                    versions: { ...old, hostd: "nightly" },
+                }),
+                boxRow({ publicKey: "" } as never, { _id: "box_old", organizationId: "org_3", slug: "bslug000003", status: "online", versions: old }),
+            ],
+            hostdReleases: [{ _id: "rel_1", releaseId: "hostd-v1_1_0", versions: release.versions }],
+        });
+
+    it("holds back a box reporting a newer or unordered hostd on a fleet-wide rollout, and points every other box", async () => {
+        const { ctx, ops } = mixedFleet();
+
+        await expect(setDesiredRelease.handler(ctx, { releaseId: "hostd-v1_1_0" })).resolves.toStrictEqual({
+            boxes: [{ boxId: "box_old", organizationId: "org_3", status: "online", versions: old }],
+            held: [
+                { boxId: "box_new", hostd: "9999.0.0", slug: "bslug000001" },
+                { boxId: "box_odd", hostd: "nightly", slug: "bslug000002" },
+            ],
+        });
+        expect(ops).toStrictEqual([{ id: "box_old", kind: "patch", patch: { allowDowngrade: false, desiredReleaseId: "hostd-v1_1_0" } }]);
+    });
+
+    it("still refuses a rollout naming a box that reports a newer hostd", async () => {
+        const { ctx, ops } = mixedFleet();
+
+        await expect(setDesiredRelease.handler(ctx, { boxIds: ["box_new", "box_old"] as never, releaseId: "hostd-v1_1_0" })).rejects.toMatchObject({
+            code: "CONFLICT",
+        });
+        expect(ops).toStrictEqual([]);
     });
 
     it("refuses a release whose hostd version cannot be ordered against a box's", async () => {
@@ -547,7 +716,7 @@ describe("the rollout route, POST /v1/hostd/rollout", () => {
                         return { allowDowngrade: allowDowngrade ? 1 : 0, desiredReleaseId: releaseId, id: boxId };
                     });
 
-                    return Promise.resolve(boxes as R);
+                    return Promise.resolve({ boxes, held: [] } as R);
                 },
                 runQuery: <R>() => Promise.resolve(release as R),
             },
@@ -580,6 +749,7 @@ describe("the rollout route, POST /v1/hostd/rollout", () => {
             allowDowngrade: false,
             batches: [["box_a"], ["box_b"]],
             deferred: 1,
+            held: [],
             releaseId: "hostd-v1_1_0",
             skipped: 0,
             started: true,
@@ -627,6 +797,21 @@ describe("the rollout route, POST /v1/hostd/rollout", () => {
 
         expect(normal.mutations).toStrictEqual([{ allowDowngrade: false, releaseId: "hostd-v1_1_0" }]);
         expect(normal.jobs.filter((job) => Object.hasOwn(job as object, "allowDowngrade"))).toStrictEqual([]);
+    });
+
+    it("canaries a box of an operator organization named in LUNORA_OPERATOR_ORGANIZATION_IDS", async () => {
+        const boxes = [
+            { boxId: "box_a", organizationId: "org_tenant", status: "online", versions: old },
+            { boxId: "box_z", organizationId: "org_op", status: "online", versions: old },
+        ];
+        const plain = await handleHostdRolloutRoute(rolloutRequest({ releaseId: "hostd-v1_1_0" }), environmentWith([], [], boxes));
+        const operated = await handleHostdRolloutRoute(rolloutRequest({ releaseId: "hostd-v1_1_0" }), {
+            ...environmentWith([], [], boxes),
+            LUNORA_OPERATOR_ORGANIZATION_IDS: "org_other, org_op",
+        });
+
+        await expect(plain.json()).resolves.toMatchObject({ batches: [["box_a"], ["box_z"]] });
+        await expect(operated.json()).resolves.toMatchObject({ batches: [["box_z"], ["box_a"]] });
     });
 
     it("refuses an allowDowngrade that is not a boolean", async () => {
