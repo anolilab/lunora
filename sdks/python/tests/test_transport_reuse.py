@@ -326,22 +326,6 @@ class TestConnectionReuse(unittest.TestCase):
         self.assertEqual(pool.post(server.url, {}, b"{}"), (200, {"result": 1}))
         self.assertEqual(len(server.connections), 1, "a fully read error reply leaves the connection reusable")
 
-
-class TestReplyBody(unittest.TestCase):
-    """A reply that is not a readable JSON body comes back as its status with no body, as an HTML page does."""
-
-    def _serve(self, script: dict) -> _Server:
-        server = _Server(script)
-        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        return server
-
-    def _pool(self) -> _HttpPool:
-        pool = _HttpPool(TIMEOUT)
-        self.addCleanup(pool.close)
-        return pool
-
     def _cap(self, size: int) -> None:
         patch = unittest.mock.patch.object(client_module, "MAX_WS_FRAME_BYTES", size)
         patch.start()
@@ -379,8 +363,7 @@ class TestReplyBody(unittest.TestCase):
 
     def test_a_reply_past_the_size_bound_is_a_status_with_no_body(self):
         self._cap(len(RESULT) - 1)
-        envelope = json.dumps({"error": {"code": "INTERNAL", "message": "bad gateway"}}).encode("utf-8")
-        server = self._serve({1: (200, RESULT), 2: (502, envelope)})
+        server = self._serve({2: "error"})
         pool = self._pool()
 
         self.assertEqual(pool.post(server.url, {}, b"{}"), (200, None))
@@ -389,8 +372,7 @@ class TestReplyBody(unittest.TestCase):
 
     def test_a_reply_past_the_size_bound_through_a_proxy_is_a_status_with_no_body(self):
         self._cap(len(RESULT) - 1)
-        envelope = json.dumps({"error": {"code": "INTERNAL", "message": "bad gateway"}}).encode("utf-8")
-        server = self._serve({1: (200, RESULT), 2: (502, envelope)})
+        server = self._serve({2: "error"})
 
         def send() -> tuple:
             return _urlopen_post(urllib.request.Request(server.url, data=b"{}", method="POST"), TIMEOUT)
