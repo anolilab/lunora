@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as AuthedRouteImport } from './routes/_authed'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AuthedIndexRouteImport } from './routes/_authed.index'
+import { Route as AuthedAcceptInviteRouteImport } from './routes/_authed.accept-invite'
 import { Route as AuthedOrgsOrganizationIdRouteImport } from './routes/_authed.orgs.$organizationId'
 import { Route as AuthedOrgsOrganizationIdIndexRouteImport } from './routes/_authed.orgs.$organizationId.index'
 import { Route as AuthedOrgsOrganizationIdActivityRouteImport } from './routes/_authed.orgs.$organizationId.activity'
@@ -53,6 +54,11 @@ const LoginRoute = LoginRouteImport.update({
 const AuthedIndexRoute = AuthedIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedAcceptInviteRoute = AuthedAcceptInviteRouteImport.update({
+  id: '/accept-invite',
+  path: '/accept-invite',
   getParentRoute: () => AuthedRoute,
 } as any)
 const AuthedOrgsOrganizationIdRoute =
@@ -227,6 +233,7 @@ const AuthedOrgsOrganizationIdUsageRoute =
 export interface FileRoutesByFullPath {
   '/': typeof AuthedIndexRoute
   '/login': typeof LoginRoute
+  '/accept-invite': typeof AuthedAcceptInviteRoute
   '/orgs/$organizationId': typeof AuthedOrgsOrganizationIdRouteWithChildren
   '/orgs/$organizationId/activity': typeof AuthedOrgsOrganizationIdActivityRoute
   '/orgs/$organizationId/alerts': typeof AuthedOrgsOrganizationIdAlertsRoute
@@ -258,6 +265,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
+  '/accept-invite': typeof AuthedAcceptInviteRoute
   '/': typeof AuthedIndexRoute
   '/orgs/$organizationId/activity': typeof AuthedOrgsOrganizationIdActivityRoute
   '/orgs/$organizationId/alerts': typeof AuthedOrgsOrganizationIdAlertsRoute
@@ -291,6 +299,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_authed': typeof AuthedRouteWithChildren
   '/login': typeof LoginRoute
+  '/_authed/accept-invite': typeof AuthedAcceptInviteRoute
   '/_authed/': typeof AuthedIndexRoute
   '/_authed/orgs/$organizationId': typeof AuthedOrgsOrganizationIdRouteWithChildren
   '/_authed/orgs/$organizationId/activity': typeof AuthedOrgsOrganizationIdActivityRoute
@@ -326,6 +335,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/login'
+    | '/accept-invite'
     | '/orgs/$organizationId'
     | '/orgs/$organizationId/activity'
     | '/orgs/$organizationId/alerts'
@@ -357,6 +367,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/login'
+    | '/accept-invite'
     | '/'
     | '/orgs/$organizationId/activity'
     | '/orgs/$organizationId/alerts'
@@ -389,6 +400,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_authed'
     | '/login'
+    | '/_authed/accept-invite'
     | '/_authed/'
     | '/_authed/orgs/$organizationId'
     | '/_authed/orgs/$organizationId/activity'
@@ -446,6 +458,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof AuthedIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/accept-invite': {
+      id: '/_authed/accept-invite'
+      path: '/accept-invite'
+      fullPath: '/accept-invite'
+      preLoaderRoute: typeof AuthedAcceptInviteRouteImport
       parentRoute: typeof AuthedRoute
     }
     '/_authed/orgs/$organizationId': {
@@ -724,11 +743,13 @@ const AuthedOrgsOrganizationIdRouteWithChildren =
   )
 
 interface AuthedRouteChildren {
+  AuthedAcceptInviteRoute: typeof AuthedAcceptInviteRoute
   AuthedIndexRoute: typeof AuthedIndexRoute
   AuthedOrgsOrganizationIdRoute: typeof AuthedOrgsOrganizationIdRouteWithChildren
 }
 
 const AuthedRouteChildren: AuthedRouteChildren = {
+  AuthedAcceptInviteRoute: AuthedAcceptInviteRoute,
   AuthedIndexRoute: AuthedIndexRoute,
   AuthedOrgsOrganizationIdRoute: AuthedOrgsOrganizationIdRouteWithChildren,
 }
@@ -743,13 +764,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}

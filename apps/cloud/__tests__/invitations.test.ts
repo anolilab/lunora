@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { MutationCtx } from "../lunora/_generated/server";
 import { accept } from "../lunora/invitations";
+import { identityForUser } from "../src/control-plane-worker";
 import { sha256Hex } from "../src/deploy/keys";
 import withRateLimitStore from "./support/rate-limit-db";
 
@@ -11,6 +12,7 @@ const makeCtx = (
     userId: null | string,
     tables: Record<string, Row[]>,
     email: null | string = "invitee@example.com",
+    emailVerified = true,
 ): { ctx: MutationCtx; inserted: { doc: Row; table: string }[]; patched: { id: string; patch: Row }[] } => {
     const inserted: { doc: Row; table: string }[] = [];
     const patched: { id: string; patch: Row }[] = [];
@@ -39,7 +41,8 @@ const makeCtx = (
 
     return {
         ctx: {
-            auth: { getIdentity: () => Promise.resolve(email === null ? null : { email }), userId },
+            // The identity the worker forwards for this session user, not a hand-built claim set.
+            auth: { getIdentity: () => Promise.resolve(userId === null ? null : identityForUser({ email, emailVerified, id: userId })), userId },
             db: withRateLimitStore(database),
             log: {},
             // Handlers read the clock through `ctx.now`; without it the expiry
@@ -97,9 +100,11 @@ describe("invitations.accept", () => {
         };
         const other = makeCtx("u_other", { invitations: [invitation], members: [] }, "someone-else@example.com");
         const anonymousIdentity = makeCtx("u_other", { invitations: [invitation], members: [] }, null);
+        const unverified = makeCtx("u_other", { invitations: [invitation], members: [] }, "invitee@example.com", false);
 
         await expect(accept.handler(other.ctx, { token })).rejects.toMatchObject({ code: "FORBIDDEN" });
         await expect(accept.handler(anonymousIdentity.ctx, { token })).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(accept.handler(unverified.ctx, { token })).rejects.toMatchObject({ code: "FORBIDDEN" });
 
         expect(other.inserted).toStrictEqual([]);
         expect(other.patched).toStrictEqual([]);
