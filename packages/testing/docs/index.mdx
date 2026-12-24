@@ -266,7 +266,7 @@ read fans out over the shards; test it against a running worker.
 `t.http(router, path, init?)` sends a request to an `httpRouter()` route and
 resolves to its `Response`. The route answers as the view's identity and caller:
 
-```ts
+```ts title="tests/webhook.test.ts"
 const t = lunoraTest(schema, { functions: { "messages:send": send } });
 
 const response = await t.withIdentity({ userId: "u1" }).http(app, "/webhook", { body: "hi", method: "POST" });

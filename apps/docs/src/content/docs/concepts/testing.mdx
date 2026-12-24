@@ -234,13 +234,18 @@ test("internal functions are only reachable via ctx.run*", async () => {
 `t.http(router, path, init?)` sends a request to a route on an
 [`httpRouter()`](/docs/concepts/http-endpoints) app and resolves to its
 `Response`. `path` is resolved against `http://localhost`, and `init` is the
-standard `RequestInit`.
+standard `RequestInit`. The following test calls a webhook route as a signed-in
+user:
 
-```ts
+```ts title="tests/webhook.test.ts"
+import { lunoraTest } from "@lunora/testing";
+import { expect, test } from "vitest";
+
 import { createHttp } from "../lunora/http";
 import { send } from "../lunora/messages";
+import schema from "../lunora/schema";
 
-test("the webhook stores a message as the caller", async () => {
+test("the webhook stores a message for the user", async () => {
     const t = lunoraTest(schema, { functions: { "messages:send": send } });
 
     const response = await t.withIdentity({ userId: "u1" }).http(createHttp(), "/webhook", {
@@ -260,7 +265,8 @@ The route's context follows the one the Worker builds:
 - **`ctx.run*`** takes a generated `api` / `internal` reference, not a function
   you imported. The harness finds it by path in `options.functions`, and
   `internal*` functions are reachable. Each call commits or rolls back on its own.
-  A path you did not list rejects `t.http` itself, so it cannot pass for a route's 404.
+  A path you did not list rejects `t.http` itself with
+  [`FUNCTION_NOT_FOUND`](/docs/errors), so it cannot pass for a route's 404.
 - **Shards**: a bare `ctx.run*` runs on `"__root__"`, whatever shard the view is
   on. `ctx.forShard(key)` names another one.
 - **Errors** from `ctx.run*` are what the Worker would throw: the code and
