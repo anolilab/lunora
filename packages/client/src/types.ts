@@ -1489,7 +1489,7 @@ export interface ScheduleRecord {
     pool?: string;
     /** Per-job retry policy; absent means the scheduler's built-in defaults. */
     retry?: ScheduleRetryPolicy;
-    /** The id of the user who scheduled a workflow/agent job; absent for a function target and for a job no user scheduled. */
+    /** Never present here: the SchedulerDO strips it from every record it answers, since only its dispatch reads it. Kept so this full mirror matches the scheduler's type. */
     runOwner?: string;
     scheduledFor: number;
 
