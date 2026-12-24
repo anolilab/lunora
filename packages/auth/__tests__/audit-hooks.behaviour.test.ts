@@ -272,12 +272,13 @@ describe("better-auth 1.7.1 after-hook contract (plan 280 S0 gate)", () => {
                     return Promise.resolve();
                 },
             };
-            // Declared apart: inline, `withAuthAudit` cannot infer options that carry no `hooks`.
             const options = {
                 // TEST-NET-1 stands in for the proxy network.
                 advanced: { ipAddress: { trustedProxies: ["192.0.2.0/24"] } },
                 database: memoryAdapter(seedMemoryDatabase()),
                 emailAndPassword: { enabled: true },
+                // `withAuthAudit`'s constraint refuses options with no `hooks` key at all.
+                hooks: {},
                 secret: SECRET,
             };
             const auth = createAuth(withAuthAudit(options, { executor: auditExecutor, trustProxyHeaders: true }));
