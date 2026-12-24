@@ -2746,6 +2746,17 @@ const withoutCallToken = (request: Request, body: "consume" | "copy" = "consume"
     return stripped;
 };
 
+/** Every header that names one dispatch: the replay key, and a write's place in its client's stream. */
+const REPLAY_HEADERS = new Set<string>(["x-lunora-base-seq", "x-lunora-client-id", "x-lunora-client-seq", "x-lunora-mutation-id", ...CLIENT_ORDER_HEADERS]);
+
+/**
+ * `headers` without the caller's replay state, for a request that composes its own dispatches (an `httpRouter` route, an
+ * SSR `serverQuery`). The shard stores a result under the replay key alone, so a key shared by two calls answers the
+ * second from the first without running it.
+ */
+const withoutReplayState = (headers: Record<string, string>): Record<string, string> =>
+    Object.fromEntries(Object.entries(headers).filter(([name]) => !REPLAY_HEADERS.has(name)));
+
 /**
  * The caller's own credential and replay headers, forwarded to the shard for an ordinary request. A service call
  * (a verified call token) forwards none of them.
@@ -5646,9 +5657,10 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // sign-in page, webhooks — before any route matched, so a refusal would
         // lock a user with a stale cookie out of the very page that refreshes it.
         // A route that needs a caller answers its own 401 off `auth.userId`.
-        const { caller, claims, headers, identity, userId } = withoutLapsedCredential(
-            await forwardContext(request, env, publicResolveIdentity, { callToken: "route" }),
-        );
+        const resolved = withoutLapsedCredential(await forwardContext(request, env, publicResolveIdentity, { callToken: "route" }));
+        const { caller, claims, identity, userId } = resolved;
+        // A route makes any number of `ctx.run*` calls, so none of them may carry the caller's replay key.
+        const headers = withoutReplayState(resolved.headers);
 
         const shardCaller = { caller: caller ?? undefined, identity };
 
@@ -7127,7 +7139,9 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             // past the gzip threshold is exported asynchronously, so without it an
             // error span can be dropped when the isolate tears down.
             const serverSinkContext = buildSinkContext(env, request, callOptions.waitUntil);
-            const dispatch = (): Promise<Response> => dispatchSingleShard(request, functionPath, args, shardKey, forwardedHeaders, serverSinkContext);
+            // An SSR loader calls this once per query with the same page request.
+            const headers = withoutReplayState(forwardedHeaders);
+            const dispatch = (): Promise<Response> => dispatchSingleShard(request, functionPath, args, shardKey, headers, serverSinkContext);
 
             // Step 4 of the parity contract: a `.x402({ price })` procedure is
             // paywalled here exactly as on `/_lunora/rpc` and the REST surface
