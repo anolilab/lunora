@@ -82,6 +82,22 @@ describe("domains.add", () => {
         await expect(add.handler(ctx, args() as never)).resolves.toMatchObject({ txtName: expect.any(String) });
     });
 
+    it.each([300, 304, 399, 200, 0])("refuses redirectStatusCode %i, which Response.redirect cannot send", async (redirectStatusCode) => {
+        const { ctx } = makeCtx(world());
+
+        await expect(add.handler(ctx, args({ redirectStatusCode, redirectTo: "https://elsewhere.example" }) as never)).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+        });
+    });
+
+    it.each([301, 302, 303, 307, 308])("accepts redirectStatusCode %i", async (redirectStatusCode) => {
+        const { ctx } = makeCtx(world());
+
+        await expect(add.handler(ctx, args({ redirectStatusCode, redirectTo: "https://elsewhere.example" }) as never)).resolves.toMatchObject({
+            txtName: expect.any(String),
+        });
+    });
+
     /** An add proves nothing, so it must not erase a claim its owner may be verifying right now. */
     it("refuses another organization's unverified claim instead of removing it", async () => {
         const pending = { _id: "dom_pending", createdAt: 1, hostname: "app.example.com", organizationId: "org_other", projectId: "prj_2", txtToken: "t" };

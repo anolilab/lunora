@@ -1,4 +1,5 @@
 import { limitsForPlan } from "../billing/plans";
+import { REDIRECT_STATUS_CODES } from "../domains/redirect-status";
 import { egressOutbound } from "../egress/policy";
 import type { PlanFacts } from "../plans/plan-facts";
 import { SERVABLE_PLANS } from "../plans/plan-facts";
@@ -336,7 +337,7 @@ const redirectOnlyDomain = async (url: URL, appDomain: string, plane: Configured
 
     const status = custom.redirectStatusCode ?? 308;
 
-    return URL.canParse(custom.redirectTo) && status >= 300 && status <= 399 ? Response.redirect(custom.redirectTo, status) : undefined;
+    return URL.canParse(custom.redirectTo) && REDIRECT_STATUS_CODES.includes(status) ? Response.redirect(custom.redirectTo, status) : undefined;
 };
 
 /** The slice of the execution context the dispatcher uses. */

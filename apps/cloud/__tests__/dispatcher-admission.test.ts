@@ -24,6 +24,8 @@ const PLANS: Record<string, unknown> = {
 const DOMAINS: Record<string, unknown> = {
     "go.suspended.example": { suspended: true },
     "go.redirect.example": { redirectTo: "https://elsewhere.example/" },
+    "go.teapot.example": { redirectStatusCode: 304, redirectTo: "https://elsewhere.example/" },
+    "go.temporary.example": { redirectStatusCode: 307, redirectTo: "https://elsewhere.example/" },
     "shop.ok.example": { scriptName: "acme-ok" },
 };
 
@@ -108,6 +110,11 @@ describe("dispatcher admission", () => {
     it("refuses a suspended org's redirect-only domain before redirecting", async () => {
         await expect(status("https://go.suspended.example/")).resolves.toBe(503);
         await expect(status("https://go.redirect.example/")).resolves.toBe(308);
+    });
+
+    it("answers a redirect with a status Response.redirect accepts, and routes past one it would throw on", async () => {
+        await expect(status("https://go.temporary.example/")).resolves.toBe(307);
+        await expect(status("https://go.teapot.example/")).resolves.toBe(404);
     });
 
     it("404s an unknown hostname rather than guessing a tenant", async () => {
