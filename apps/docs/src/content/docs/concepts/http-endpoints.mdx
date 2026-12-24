@@ -224,6 +224,10 @@ The lifting middleware throws if the context is absent, so this only trips when
 the router is run outside the runtime. The misconfiguration surfaces loudly
 rather than leaving `c.var.lunora` silently `undefined`.
 
+In a test, `t.http(router, path, init)` from `@lunora/testing` supplies that
+context from the in-memory harness, without a worker. See
+[Testing HTTP routes](/docs/concepts/testing#http-routes).
+
 ## Adding routes to a router another module owns
 
 A router that has answered a request refuses new routes, with an error such as

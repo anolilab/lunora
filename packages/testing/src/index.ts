@@ -21,6 +21,7 @@ export type {
     SentQueueMessage,
     SweepOptions,
     TestHarness,
+    TestHttpRouter,
     TestIdentity,
     TestSubscription,
 } from "./harness";

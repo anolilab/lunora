@@ -103,9 +103,9 @@ afterEach(() => {
 | ------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `enforceRls`        | `true`        | Runs procedures through the RLS guard that production uses. Under `.rls("required")`, a procedure without `.use(rls(...))` rejects with `RlsRequiredError`. Set `false` to restore the permissive behavior. |
 | `env`               | `undefined`   | The object that `ctx.env` returns in every context.                                                                                                                                                         |
-| `fetch`             | throwing stub | The implementation `ctx.fetch` calls inside actions. See [Injecting `ctx.fetch`](#injecting-ctxfetch).                                                                                                      |
+| `fetch`             | throwing stub | The implementation `ctx.fetch` calls inside actions and HTTP routes. See [Injecting `ctx.fetch`](#injecting-ctxfetch).                                                                                      |
 | `services`          | `undefined`   | A fake for each `lunora.config` service an action calls. See [Injectable `ctx.services`](#injectable-ctxservices).                                                                                          |
-| `functions`         | `undefined`   | The registered functions by path, which the scheduler dispatches to. See [Scheduler](#scheduler).                                                                                                           |
+| `functions`         | `undefined`   | The registered functions by path, for the scheduler and HTTP routes. See [Scheduler](#scheduler) and [HTTP routes](#http-routes).                                                                           |
 | `queues` / `topics` | `undefined`   | The export names of the queues and topics that `ctx.queues` and `ctx.topics` accept.                                                                                                                        |
 | `notify`            | `undefined`   | The `lunora/notify.ts` default export that builds `ctx.notify` and `ctx.push`.                                                                                                                              |
 | `events`            | `undefined`   | The `lunora/events.ts` default export that builds `ctx.events`. See [Application events](#application-events).                                                                                              |
@@ -125,6 +125,7 @@ afterEach(() => {
 | `mutation(inline)`           | Run an inline `(ctx) => …` with a read-write `MutationCtx`.                                                                                                                                                       |
 | `action(inline)`             | Run an inline `(ctx) => …` with an `ActionCtx`.                                                                                                                                                                   |
 | `run(fn)`                    | Direct db access at mutation level (read + write).                                                                                                                                                                |
+| `http(router, path, init?)`  | Send a request to an `httpRouter()` route and get its `Response`. See [HTTP routes](#http-routes).                                                                                                                |
 | `subscribe(reference, args)` | Async iterable yielding the query result now, then re-emitting after each mutation.                                                                                                                               |
 | `scheduler`                  | Controls for the in-memory scheduler (`list` / `advance` / `runPending`).                                                                                                                                         |
 | `queues`                     | What handlers enqueued through `ctx.queues` (`sent(name?)` / `clear()`).                                                                                                                                          |
@@ -260,9 +261,28 @@ test("one org never sees another's orders", async () => {
 Loading a shard-local relation from a `.global()` row throws here. When deployed, that
 read fans out over the shards; test it against a running worker.
 
+### HTTP routes
+
+`t.http(router, path, init?)` sends a request to an `httpRouter()` route and
+resolves to its `Response`. The route answers as the view's identity and caller:
+
+```ts title="tests/webhook.test.ts"
+const t = lunoraTest(schema, { functions: { "messages:send": send } });
+
+const response = await t.withIdentity({ userId: "u1" }).http(app, "/webhook", { body: "hi", method: "POST" });
+
+expect(response.status).toBe(200);
+```
+
+The route's `ctx.run*` takes a generated `api` / `internal` reference, found in
+`options.functions`, and runs on the default shard unless the route calls
+`ctx.forShard(key)`. `ctx.storage`, `ctx.live` and `ctx.fetchShard` throw. See
+[Testing HTTP routes](/docs/concepts/testing#http-routes) for the rest of the
+context and what the harness leaves to a running worker.
+
 ### Injecting `ctx.fetch`
 
-Actions can call `ctx.fetch`. Pass a `fetch` option to `lunoraTest` to replace
+Actions and HTTP routes can call `ctx.fetch`. Pass a `fetch` option to `lunoraTest` to replace
 the throwing stub with your own implementation:
 
 ```ts
@@ -271,7 +291,7 @@ import { vi } from "vitest";
 const fakeFetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ ok: true }));
 
 const t = lunoraTest(schema, { fetch: fakeFetch });
-// `ctx.fetch` inside any action now calls `fakeFetch`.
+// `ctx.fetch` inside any action or HTTP route now calls `fakeFetch`.
 ```
 
 Without the option, `ctx.fetch` throws the v1 error the first time an action
