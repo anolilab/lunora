@@ -688,7 +688,8 @@ const coerceScalar = (kind: ValidatorKind, raw: string): unknown => {
  * Decode one declared query parameter from the hono request. Absent →
  * `undefined` (so `v.optional` passes and a required validator fails). An
  * `array` validator collects every repeated occurrence (`?tag=a&tag=b`) via
- * `c.req.queries`, coercing each element.
+ * `c.req.queries`, coercing each element. Any other validator takes one value, and
+ * a repeat is refused: picking one would silently drop the rest.
  */
 const coerceSearchParameter = (validator: Validator, c: Context<LunoraHttpEnv>, key: string): unknown => {
     const effective = unwrapOptional(validator);
@@ -705,7 +706,13 @@ const coerceSearchParameter = (validator: Validator, c: Context<LunoraHttpEnv>, 
         return values.map((raw) => coerceScalar(element?.kind ?? "string", raw));
     }
 
-    const raw = c.req.query(key);
+    const values = c.req.queries(key) ?? [];
+
+    if (values.length > 1) {
+        throw new LunoraError("BAD_REQUEST", `searchParams.${key}: expected one value, got ${String(values.length)}`);
+    }
+
+    const [raw] = values;
 
     return raw === undefined ? undefined : coerceScalar(effective.kind, raw);
 };

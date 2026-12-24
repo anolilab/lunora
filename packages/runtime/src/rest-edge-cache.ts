@@ -192,9 +192,9 @@ const restEdgeCacheFor = (policy: RestCachePolicy | undefined, edgeCache: HttpCa
 
         url.searchParams.delete(KEY_SCOPE_PARAM);
         // Procedure args are read by name, so `?a=1&b=2` and `?b=2&a=1` are the
-        // same call and must share one entry. The sort is stable: a repeated name
-        // keeps its values' relative order, which matters because the last one
-        // is the arg (`argsFromQuery`), so `?a=1&a=2` and `?a=2&a=1` stay apart.
+        // same call and must share one entry. A repeated name is refused on a miss
+        // (`argsFromQuery`), and the stable sort keeps such a URL's key apart from
+        // every accepted one.
         url.searchParams.sort();
 
         const deploymentId = workerVersionId(env);

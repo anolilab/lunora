@@ -114,6 +114,23 @@ describe("httpRoute searchParams", () => {
         await expect(response.json()).resolves.toEqual(["a", "b"]);
     });
 
+    it("a repeated scalar param fails with a 400 rather than silently keeping one value", async () => {
+        expect.assertions(2);
+
+        const route = httpRoute
+            .get("/api/items")
+            .searchParams({ limit: v.optional(v.number()) })
+            .handler(({ searchParams }) => searchParams);
+
+        const response = await dispatch(route, "GET", "/api/items", new Request("https://x/api/items?limit=1&limit=2"));
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toMatchObject({
+            code: "BAD_REQUEST",
+            error: expect.stringContaining("searchParams.limit"),
+        });
+    });
+
     it("a malformed scalar fails with a 400 naming the field", async () => {
         expect.assertions(2);
 

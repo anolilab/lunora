@@ -122,9 +122,15 @@ const restSurfaceFromRegistry = (functions: RestRegistryLike): ReturnType<typeof
 
 /** Read `shardKey` from `?shardKey=` or the `x-lunora-shard-key` header; `undefined` routes to the default shard. */
 const readShardKey = (url: URL, request: Request): string | undefined => {
-    const fromQuery = url.searchParams.get("shardKey");
+    const fromQueryValues = url.searchParams.getAll("shardKey");
 
-    if (fromQuery !== null && fromQuery !== "") {
+    if (fromQueryValues.length > 1) {
+        throw new LunoraError(`query parameter "shardKey" is repeated`, { code: "BAD_REQUEST", status: 400 });
+    }
+
+    const [fromQuery] = fromQueryValues;
+
+    if (fromQuery !== undefined && fromQuery !== "") {
         return fromQuery;
     }
 
@@ -154,6 +160,11 @@ const argsFromQuery = (url: URL): Record<string, unknown> => {
         // cache key.
         if (key === "shardKey" || key === KEY_SCOPE_PARAM) {
             continue;
+        }
+
+        // Keeping one of the two would silently drop the other. A list is sent as one JSON value.
+        if (key in args) {
+            throw new LunoraError(`query parameter "${key}" is repeated: send a list as one JSON array value`, { code: "BAD_REQUEST", status: 400 });
         }
 
         try {
@@ -376,4 +387,4 @@ const createRestRateLimit =
     };
 
 export type { RateLimiterLike, RestInvoke, RestRateLimit, RestRegistryEntry, RestRegistryLike, RestRoute, RestRouteDeps };
-export { argsFromQuery, buildRestRoutes, createRestRateLimit, restSurfaceFromRegistry };
+export { argsFromQuery, buildRestRoutes, createRestRateLimit, readShardKey, restSurfaceFromRegistry };
