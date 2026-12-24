@@ -99,6 +99,7 @@ describe("cloudflareAccounts.costTarget", () => {
             accountId: "a".repeat(32),
             ciphertext: "sealed",
             iv: "iv",
+            organizationId: "org_1",
             permissions: ["billing"],
         });
     });

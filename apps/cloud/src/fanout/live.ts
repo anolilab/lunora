@@ -10,12 +10,11 @@ import type { AdmissionRow } from "../billing/spend";
 import { organizationServing } from "../billing/spend";
 import type { ControlPlaneStore } from "../d1-store";
 import { controlPlaneDatabase } from "../d1-store";
+import type { AdminTokenOwner, StoredAdminToken } from "../deploy/admin-token";
 import { drainTable } from "../store";
 
-export interface LiveDeploymentRow {
-    adminToken?: string;
-    adminTokenCiphertext?: string;
-    adminTokenIv?: string;
+export interface LiveDeploymentRow extends StoredAdminToken {
+    _id: string;
     alias?: string;
     cronSpecs?: string[];
     liveAt?: number;
@@ -25,6 +24,15 @@ export interface LiveDeploymentRow {
     scriptName: string;
     target?: string;
 }
+
+/**
+ * The row a live deployment's admin token is sealed for. A row with no
+ * organization never reaches here past {@link servingDeployments}; if one did,
+ * the empty binding opens no bound token.
+ */
+export const adminTokenOwnerOf = (row: Pick<LiveDeploymentRow, "_id" | "organizationId">): AdminTokenOwner => {
+    return { deploymentId: row._id, organizationId: row.organizationId ?? "" };
+};
 
 /**
  * Read every live deployment; none without the control-plane D1. Drained, not

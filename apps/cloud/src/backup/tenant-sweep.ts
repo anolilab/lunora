@@ -47,6 +47,7 @@ export interface BackupTargetRow {
     _id: string;
     adminToken?: string;
     adminTokenCiphertext?: string;
+    adminTokenCipherVersion?: null | number;
     adminTokenIv?: string;
     alias?: string;
     createdAt: number;

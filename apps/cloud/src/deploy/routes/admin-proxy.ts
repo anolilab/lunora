@@ -1,6 +1,6 @@
 import { internal } from "../../../lunora/_generated/internal";
 import { proxyAdminRequest } from "../../admin/proxy";
-import type { StoredAdminToken } from "../admin-token";
+import type { AdminTokenOwner, StoredAdminToken } from "../admin-token";
 import { resolveAdminToken } from "../admin-token";
 import type { RouterEnv } from "./shared";
 import { jsonError, readJsonObject, rejected, requireContext } from "./shared";
@@ -49,7 +49,7 @@ export const handleAdminRoute = async (request: Request, environment: RouterEnv)
                     await context.runMutation(internal.audit_log.record, { action: entry.action, organizationId: entry.organizationId });
                 },
                 resolveTarget: async (targetOrganizationId, targetDeploymentId) => {
-                    const target = await context.runQuery<(StoredAdminToken & { url: string }) | null>(internal.deployments.adminTarget, {
+                    const target = await context.runQuery<(AdminTokenOwner & StoredAdminToken & { url: string }) | null>(internal.deployments.adminTarget, {
                         adminMethod: method,
                         adminPath,
                         deploymentId: targetDeploymentId,
@@ -61,7 +61,7 @@ export const handleAdminRoute = async (request: Request, environment: RouterEnv)
                     }
 
                     // Decrypt the sealed admin token at the edge (never over RPC).
-                    const adminToken = await resolveAdminToken(target, environment.SECRET_ENCRYPTION_KEY);
+                    const adminToken = await resolveAdminToken(target, target, environment.SECRET_ENCRYPTION_KEY);
 
                     return adminToken ? { adminToken, url: target.url } : null;
                 },

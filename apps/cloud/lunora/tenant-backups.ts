@@ -1,6 +1,8 @@
 import { LunoraError } from "@lunora/server";
 
 import { activeOperation, tenantBackupKey } from "../src/backup/tenant-policy";
+import type { StoredAdminToken } from "../src/deploy/admin-token";
+import { storedAdminTokenOf } from "../src/deploy/admin-token";
 import { PLAIN_WORKER_NO_ADMIN } from "../src/project-runtime";
 import type { Doc as Document_, Id } from "./_generated/dataModel";
 import type { MutationCtx as MutationContext, QueryCtx as QueryContext } from "./_generated/server";
@@ -25,12 +27,10 @@ type BackupId = Id<"tenantBackups">;
 type BackupRow = Document_<"tenantBackups">;
 
 /** What the router needs to reach a project's production Worker: its identity and the SEALED admin token (unsealed at the edge). */
-interface TenantTarget {
-    adminToken?: string;
-    adminTokenCiphertext?: string;
-    adminTokenIv?: string;
+interface TenantTarget extends StoredAdminToken {
     alias: string;
     deploymentId: Id<"deployments">;
+    organizationId: Id<"organizations">;
     /** The deployment's handle on its target (the script name on rows that predate it). */
     resourceRef: string;
     scriptName: string;
@@ -91,10 +91,10 @@ const productionTarget = async (context: QueryContext, projectId: Id<"projects">
     }
 
     return {
-        ...(live.adminToken ? { adminToken: live.adminToken } : {}),
-        ...(live.adminTokenCiphertext && live.adminTokenIv ? { adminTokenCiphertext: live.adminTokenCiphertext, adminTokenIv: live.adminTokenIv } : {}),
+        ...storedAdminTokenOf(live),
         alias: live.alias,
         deploymentId: live._id,
+        organizationId: live.organizationId,
         resourceRef: live.resourceRef ?? live.scriptName,
         scriptName: live.scriptName,
         ...(live.target == null ? {} : { target: live.target }),

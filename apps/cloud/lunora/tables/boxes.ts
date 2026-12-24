@@ -133,6 +133,10 @@ export const boxesTables = {
         // converges and meters it, and reads its accounts in one query (`by_cell`).
         cellId: v.id("cells"),
         ciphertext: v.string(),
+        // 2: bound to the organization and `accountId` as AES-GCM additional data
+        // (`accountTokenAad` in `src/cloudflare-accounts/store.ts`). Absent on a row
+        // sealed before that, which opens unbound until the hourly re-seal rewrites it.
+        cipherVersion: v.optional(v.literal(2)),
         createdAt: v.number(),
         createdBy: v.string(),
         // The account's display name, when the token may read it (Account Settings Read is optional).

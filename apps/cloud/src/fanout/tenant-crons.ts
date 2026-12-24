@@ -12,7 +12,7 @@ import type { TargetFleet } from "../targets/driver";
 import type { CronTarget, CronTick } from "./cron";
 import { fanOutCron } from "./cron";
 import type { LiveDeploymentRow } from "./live";
-import { resourceRefOf, servingDeployments } from "./live";
+import { adminTokenOwnerOf, resourceRefOf, servingDeployments } from "./live";
 
 type TenantDispatch = NonNullable<TargetFleet["dispatch"]>;
 
@@ -33,7 +33,11 @@ export interface TenantCronPorts {
 const cronTargets = async (live: ReadonlyArray<LiveDeploymentRow>, secretEncryptionKey: string | undefined): Promise<CronTarget[]> => {
     const resolved = await Promise.all(
         live.map(async (row) => {
-            return { adminToken: await resolveAdminToken(row, secretEncryptionKey), cronSpecs: row.cronSpecs, scriptName: resourceRefOf(row) };
+            return {
+                adminToken: await resolveAdminToken(row, adminTokenOwnerOf(row), secretEncryptionKey),
+                cronSpecs: row.cronSpecs,
+                scriptName: resourceRefOf(row),
+            };
         }),
     );
 

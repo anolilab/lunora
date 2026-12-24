@@ -267,8 +267,9 @@ namespace — at `https://{alias}.{account subdomain}.workers.dev`.
   account must have a workers.dev subdomain. D1, KV, R2, Queues, Account
   Analytics, Billing and Notifications are probed with read-only calls and recorded on the
   row, which also carries its organization's cell (`cellId`). The token
-  is then sealed with `SECRET_ENCRYPTION_KEY` like a tenant secret
-  (`cloudflareAccounts`, `lunora/cloudflare-accounts.ts`); rotate replaces it
+  is then sealed with `SECRET_ENCRYPTION_KEY` like a tenant secret, bound to
+  the organization and account id (`cloudflareAccounts`,
+  `lunora/cloudflare-accounts.ts`; see "Sealed platform tokens"); rotate replaces it
   for the same account only; disconnect deletes it, and is refused while a
   project or an un-torn-down deployment still uses the account. Cloudflare's
   OAuth for third-party clients would replace the paste — a follow-up.
@@ -1172,6 +1173,29 @@ control-plane D1 only ever holds ciphertext + a per-secret IV. `list` returns
 names only; at deploy time the handler fetches `listEncrypted` and decrypts the
 values into the tenant Worker's script secrets (alongside the platform-owned
 `LUNORA_ADMIN_TOKEN`). The plaintext never reaches a browser.
+
+### Sealed platform tokens (`src/deploy/admin-token.ts`, `src/cloudflare-accounts/store.ts`)
+
+A deployment's admin token and a connected Cloudflare account's API token are
+sealed with the same master key, each bound as AES-GCM additional data to the
+row it belongs to: the admin token to `(deployment id, organization)`, the
+account token to `(organization, Cloudflare account id)`. Eject, the studio
+admin proxy, tenant backups, the cron fan-out, the platform queue consumer and
+rollback all unseal the token of the row they act on and send it to that row's
+tenant, so a ciphertext copied onto any other row opens nowhere. Only the
+control plane writes these columns: `deployments.create` takes no token, and the
+deploy edge seals the minted token for the new row and stores it through the
+internal `deployments.attachAdminToken` (write-once, while `queued`).
+
+Rows sealed before the binding carry no version (`adminTokenCipherVersion`,
+`cloudflareAccounts.cipherVersion`) and still open unbound. The hourly
+`token-reseal` sweep (`src/sweeps/token-reseal.ts`) rewrites up to 200 of them
+per table per tick and logs `[token-reseal] {…"remaining":N…}`. Once
+`remaining` is 0 for both tables on every cell, delete the sweep and the
+unbound branch of `resolveAdminToken` and `unsealAccount`; until then a control-plane
+dump taken before the re-seal restores with working tokens. A re-sealed row
+does not open in a build from before this binding, so rolling the Worker back
+past it breaks every deployment's admin proxy, fan-out and rollback.
 
 ### Tenant data backups (`src/backup/tenant-*.ts`, `lunora/tenant-backups.ts`)
 

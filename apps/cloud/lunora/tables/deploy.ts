@@ -23,6 +23,10 @@ export const deployTables = {
         // (plaintext) is the dev-only fallback written when no master key is set.
         adminToken: v.optional(v.string()),
         adminTokenCiphertext: v.optional(v.string()),
+        // 2: bound to this row's id and organization as AES-GCM additional data
+        // (`adminTokenAad` in `src/deploy/admin-token.ts`). Absent on a row sealed
+        // before that, which opens unbound until the hourly re-seal rewrites it.
+        adminTokenCipherVersion: v.optional(v.literal(2)),
         adminTokenIv: v.optional(v.string()),
         // The project's stable label — its public subdomain and the name of its
         // one dispatch-namespace script, which every release updates in place.

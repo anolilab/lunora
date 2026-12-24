@@ -13,7 +13,15 @@
 import { LunoraError } from "@lunora/server";
 
 import type { CloudflarePermission } from "../provision-contract";
-import { decryptSecret } from "../secrets/crypto";
+import type { EncryptedSecret } from "../secrets/crypto";
+import { decryptSecret, encryptSecret } from "../secrets/crypto";
+
+/**
+ * The `cipherVersion` of a token sealed with {@link accountTokenAad}. A row
+ * without one was sealed before the binding; the hourly re-seal rewrites those,
+ * and until it has, they still open without it.
+ */
+export const ACCOUNT_TOKEN_CIPHER_VERSION = 2 as const;
 
 /** A `cloudflareAccounts` row as stored. `.global()` rows answer SQL NULL for an unset column. */
 export interface CloudflareAccountRow {
@@ -23,6 +31,8 @@ export interface CloudflareAccountRow {
     /** The cell of the organization that connected it (`organizations.cellId`, which never changes). */
     cellId: string;
     ciphertext: string;
+    /** {@link ACCOUNT_TOKEN_CIPHER_VERSION} once the token is bound to its organization and account. */
+    cipherVersion?: null | number;
     createdAt: number;
     createdBy: string;
     displayName?: null | string;
@@ -66,9 +76,36 @@ export interface AccountAccess {
     apiToken: string;
 }
 
+/**
+ * The additional data a connected account's token is bound to: its organization
+ * and the Cloudflare account it was verified against. Not the row id, which does
+ * not exist when `POST /v1/cloudflare-accounts` seals a first connection; an
+ * organization connects an account at most once, and a rotation refuses a token
+ * for a different account, so the pair names one row for its whole life.
+ */
+export const accountTokenAad = (owner: Pick<CloudflareAccountRow, "accountId" | "organizationId">): string =>
+    ["cloudflare-account-token", owner.organizationId, owner.accountId].join("\0");
+
+/** Seal a verified token for `owner`'s connection. */
+export const sealAccountToken = async (
+    encryptionKey: string,
+    owner: Pick<CloudflareAccountRow, "accountId" | "organizationId">,
+    apiToken: string,
+): Promise<EncryptedSecret> => encryptSecret(encryptionKey, apiToken, accountTokenAad(owner));
+
+/** The columns {@link unsealAccount} reads. */
+export type SealedAccount = Pick<CloudflareAccountRow, "accountId" | "ciphertext" | "cipherVersion" | "iv" | "organizationId">;
+
 /** Unseal `row`'s token with the control plane's master key. */
-export const unsealAccount = async (row: Pick<CloudflareAccountRow, "accountId" | "ciphertext" | "iv">, encryptionKey: string): Promise<AccountAccess> => {
-    return { accountId: row.accountId, apiToken: await decryptSecret(encryptionKey, { ciphertext: row.ciphertext, iv: row.iv }) };
+export const unsealAccount = async (row: SealedAccount, encryptionKey: string): Promise<AccountAccess> => {
+    return {
+        accountId: row.accountId,
+        apiToken: await decryptSecret(
+            encryptionKey,
+            { ciphertext: row.ciphertext, iv: row.iv },
+            row.cipherVersion === ACCOUNT_TOKEN_CIPHER_VERSION ? accountTokenAad(row) : undefined,
+        ),
+    };
 };
 
 /** Whether the token was seen to hold `permission` when the account was last verified. */

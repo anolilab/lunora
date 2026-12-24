@@ -15,6 +15,7 @@ const NOW = Date.UTC(2026, 9, 9, 12);
 
 const live = (alias: string, organizationId: string | undefined): LiveDeploymentRow => {
     return {
+        _id: `dep_${alias}`,
         adminToken: `token-${alias}`,
         alias,
         cronSpecs: ["*/5 * * * *"],

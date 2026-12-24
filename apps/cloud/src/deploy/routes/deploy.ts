@@ -133,8 +133,9 @@ const releaseDeps = (context: LunoraActionContext, environment: RouterEnv, pacer
                         target?: string;
                     }
                 >(internal.deployments.releaseTarget, { deployKey: key, id: deploymentId, organizationId });
-                // Unsealed here, at the edge, exactly as the studio proxy does.
-                const adminToken = await resolveAdminToken(row, environment.SECRET_ENCRYPTION_KEY);
+                // Unsealed here, at the edge, exactly as the studio proxy does. The
+                // query answered this row only after checking it is in `organizationId`.
+                const adminToken = await resolveAdminToken(row, { deploymentId, organizationId }, environment.SECRET_ENCRYPTION_KEY);
 
                 if (!adminToken) {
                     throw new LunoraError("CONFLICT", "this deployment has no usable admin token");
@@ -233,12 +234,7 @@ export const deployDeps = (context: LunoraActionContext, environment: RouterEnv,
             runtime,
             scriptName,
         }) => {
-            // Seal the admin token at the edge — the control-plane D1 stores
-            // ciphertext + IV (plaintext only in dev without a master key).
-            const sealed = await sealAdminToken(adminToken, environment.SECRET_ENCRYPTION_KEY);
-
-            return context.runMutation<{ deploymentId: string; previousDeploymentId?: string; version: number }>(api.deployments.create, {
-                ...sealed,
+            const created = await context.runMutation<{ deploymentId: string; previousDeploymentId?: string; version: number }>(api.deployments.create, {
                 ...(allowDeleteClasses === undefined ? {} : { allowDeleteClasses }),
                 branch,
                 statefulClasses,
@@ -252,6 +248,20 @@ export const deployDeps = (context: LunoraActionContext, environment: RouterEnv,
                 ...runtimeColumn(runtime),
                 scriptName,
             });
+            // Sealed at the edge for the row just created — the control-plane D1 stores
+            // ciphertext + IV (plaintext only in dev without a master key).
+            const sealed = await sealAdminToken(adminToken, { deploymentId: created.deploymentId, organizationId }, environment.SECRET_ENCRYPTION_KEY);
+
+            try {
+                await context.runMutation(internal.deployments.attachAdminToken, { ...sealed, deployKey: key, id: created.deploymentId, organizationId });
+            } catch (error) {
+                // A row without the token its Worker gets would deploy into a tenant nothing can administer.
+                await context.runMutation(api.deployments.updateStatus, { deployKey: key, id: created.deploymentId, status: "failed" }).catch(() => undefined);
+
+                throw error;
+            }
+
+            return created;
         },
         updateStatus: async ({ bundleHash, deploymentId, key, status, url }) => {
             await context.runMutation(api.deployments.updateStatus, { bundleHash, deployKey: key, id: deploymentId, status, url });

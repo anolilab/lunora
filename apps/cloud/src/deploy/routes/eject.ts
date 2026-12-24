@@ -1,6 +1,6 @@
 import { internal } from "../../../lunora/_generated/internal";
 import { exportTenantSnapshot, TenantAdminError, tenantSender } from "../../backup/tenant-transport";
-import type { StoredAdminToken } from "../admin-token";
+import type { AdminTokenOwner, StoredAdminToken } from "../admin-token";
 import { resolveAdminToken } from "../admin-token";
 import type { RouterEnv } from "./shared";
 import { jsonError, nonEmptyString, otlpBearer, readJsonObject, rejected, requireContext } from "./shared";
@@ -52,7 +52,7 @@ export const handleEjectRoute = async (request: Request, environment: RouterEnv)
     // mistake this route shipped with: `orgForDeployKey` exists for the OTLP
     // endpoints and deliberately accepts ANY live key, which made a full tenant
     // export reachable from an ingest token.
-    let target: (StoredAdminToken & { deployKeyId: string; organizationId: string; projectSlug: string; scriptName: string; url: string }) | null;
+    let target: (AdminTokenOwner & StoredAdminToken & { deployKeyId: string; projectSlug: string; scriptName: string; url: string }) | null;
 
     try {
         target = await context.runQuery(internal.deployments.ejectTarget, { deployKey: key, deploymentId });
@@ -65,7 +65,7 @@ export const handleEjectRoute = async (request: Request, environment: RouterEnv)
     }
 
     // Decrypt the sealed admin token at the edge, exactly as the studio proxy does.
-    const adminToken = await resolveAdminToken(target, environment.SECRET_ENCRYPTION_KEY);
+    const adminToken = await resolveAdminToken(target, target, environment.SECRET_ENCRYPTION_KEY);
 
     if (!adminToken) {
         return jsonError(409, "deployment has no usable admin token");

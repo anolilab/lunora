@@ -28,7 +28,17 @@ const delivery = (halted: ReadonlySet<string>) => {
         ports: {
             dispatches: new Map([["cloudflare-wfp" as const, dispatch]]),
             halted,
-            live: [{ adminToken: "admin", alias: "shop", organizationId: "org_ok", projectId: "p_shop", scriptName: "shop", target: "cloudflare-wfp" }],
+            live: [
+                {
+                    _id: "dep_shop",
+                    adminToken: "admin",
+                    alias: "shop",
+                    organizationId: "org_ok",
+                    projectId: "p_shop",
+                    scriptName: "shop",
+                    target: "cloudflare-wfp",
+                },
+            ],
             now: NOW,
             store: memoryStore({ organizations: [{ _id: "org_ok", plan: "pro" }] }),
         },

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { CloudflareAccountTable } from "../src/cloudflare-accounts/store";
-import { cloudflareAccountStore, unsealAccount } from "../src/cloudflare-accounts/store";
+import { ACCOUNT_TOKEN_CIPHER_VERSION, cloudflareAccountStore, sealAccountToken, unsealAccount } from "../src/cloudflare-accounts/store";
 import { encryptSecret } from "../src/secrets/crypto";
 
 const KEY = "22".repeat(32);
@@ -65,9 +65,34 @@ describe(cloudflareAccountStore, () => {
 });
 
 describe(unsealAccount, () => {
+    const owner = { accountId: "a".repeat(32), organizationId: "org_1" };
+
     it("answers the account id with the plaintext token", async () => {
+        const sealed = await sealAccountToken(KEY, owner, TOKEN);
+
+        await expect(unsealAccount({ ...owner, ...sealed, cipherVersion: ACCOUNT_TOKEN_CIPHER_VERSION }, KEY)).resolves.toStrictEqual({
+            accountId: owner.accountId,
+            apiToken: TOKEN,
+        });
+    });
+
+    it("refuses a bound token on another organization's connection of the same account", async () => {
+        const sealed = await sealAccountToken(KEY, owner, TOKEN);
+
+        await expect(unsealAccount({ ...owner, ...sealed, cipherVersion: ACCOUNT_TOKEN_CIPHER_VERSION, organizationId: "org_2" }, KEY)).rejects.toThrow(Error);
+    });
+
+    it("refuses a bound token on a connection of another account", async () => {
+        const sealed = await sealAccountToken(KEY, owner, TOKEN);
+
+        await expect(unsealAccount({ ...owner, ...sealed, accountId: "b".repeat(32), cipherVersion: ACCOUNT_TOKEN_CIPHER_VERSION }, KEY)).rejects.toThrow(
+            Error,
+        );
+    });
+
+    it("still opens a token sealed before the binding, on a row with no cipher version", async () => {
         const sealed = await encryptSecret(KEY, TOKEN);
 
-        await expect(unsealAccount({ accountId: "a".repeat(32), ...sealed }, KEY)).resolves.toStrictEqual({ accountId: "a".repeat(32), apiToken: TOKEN });
+        await expect(unsealAccount({ ...owner, ...sealed }, KEY)).resolves.toStrictEqual({ accountId: owner.accountId, apiToken: TOKEN });
     });
 });

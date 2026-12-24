@@ -19,7 +19,7 @@ import readJson from "../read-json";
 import type { TargetFleet } from "../targets/driver";
 import { registeredFleets } from "../targets/registry";
 import type { LiveDeploymentRow } from "./live";
-import { haltKey, readHalted, readLiveDeployments, resourceRefOf, servingDeployments } from "./live";
+import { adminTokenOwnerOf, haltKey, readHalted, readLiveDeployments, resourceRefOf, servingDeployments } from "./live";
 import type { QueueRouteCandidate } from "./queue";
 import { routeQueue } from "./queue";
 
@@ -221,7 +221,7 @@ const readQueueTarget = async (queue: string, ports: QueueDeliveryPorts): Promis
         return { kind: "held" };
     }
 
-    const adminToken = await resolveAdminToken(target, ports.secretEncryptionKey);
+    const adminToken = await resolveAdminToken(target, adminTokenOwnerOf(target), ports.secretEncryptionKey);
 
     if (adminToken) {
         return { adminToken, dispatch, kind: "deliver", resourceRef: resourceRefOf(target) };

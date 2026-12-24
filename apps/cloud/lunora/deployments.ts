@@ -5,6 +5,8 @@ import { highestPlan } from "../src/billing/plans";
 import type { AdmissionRow } from "../src/billing/spend";
 import { organizationServing } from "../src/billing/spend";
 import { endInstallBadge, restoreInstallBadge } from "../src/catalog/install-badge";
+import type { StoredAdminToken } from "../src/deploy/admin-token";
+import { ADMIN_TOKEN_CIPHER_VERSION, storedAdminTokenOf } from "../src/deploy/admin-token";
 import { sha256Hex } from "../src/deploy/keys";
 import { previewExpiry } from "../src/deploy/preview";
 import { assertStatusMove } from "../src/deploy/status-transitions";
@@ -192,7 +194,7 @@ export const adminTarget = internalQuery
         async ({
             ctx: context,
             args: { adminMethod, adminPath, deploymentId, organizationId },
-        }): Promise<null | { adminToken?: string; adminTokenCiphertext?: string; adminTokenIv?: string; url: string }> => {
+        }): Promise<null | (StoredAdminToken & { deploymentId: Id<"deployments">; organizationId: Id<"organizations">; url: string })> => {
             // Not bare `assertMember`. This resolves the tenant's ADMIN bearer for
             // the studio proxy, which forwards writes to the tenant's own admin
             // API — so a `viewer`, whose whole role is read-only, was able to
@@ -222,13 +224,7 @@ export const adminTarget = internalQuery
                 throw new LunoraError("CONFLICT", PLAIN_WORKER_NO_ADMIN);
             }
 
-            return {
-                ...(deployment.adminToken ? { adminToken: deployment.adminToken } : {}),
-                ...(deployment.adminTokenCiphertext && deployment.adminTokenIv
-                    ? { adminTokenCiphertext: deployment.adminTokenCiphertext, adminTokenIv: deployment.adminTokenIv }
-                    : {}),
-                url: deployment.url,
-            };
+            return { ...storedAdminTokenOf(deployment), deploymentId: deployment._id, organizationId: deployment.organizationId, url: deployment.url };
         },
     );
 
@@ -462,12 +458,6 @@ interface CreatedDeployment {
 export const create = mutation
     .use(rateLimit("provision"))
     .input({
-        // Tenant admin token the platform set on the worker (for the admin proxy).
-        // Sealed at the edge before it reaches here: the encrypted fields are the
-        // norm; `adminToken` (plaintext) is only the no-master-key dev fallback.
-        adminToken: v.optional(boundedString(LIMITS.sealedToken)),
-        adminTokenCiphertext: v.optional(boundedString(LIMITS.cipher)),
-        adminTokenIv: v.optional(boundedString(LIMITS.id)),
         // What the tenant's wrangler config binds, captured at deploy time — the
         // studio renders this as the deployment's binding graph.
         bindings: v.optional(
@@ -562,10 +552,6 @@ export const create = mutation
         );
 
         const deploymentId = await context.db.insert("deployments", {
-            ...(arguments_.adminToken ? { adminToken: arguments_.adminToken } : {}),
-            ...(arguments_.adminTokenCiphertext && arguments_.adminTokenIv
-                ? { adminTokenCiphertext: arguments_.adminTokenCiphertext, adminTokenIv: arguments_.adminTokenIv }
-                : {}),
             alias: arguments_.scriptName,
             ...placement,
             branch: arguments_.branch,
@@ -606,6 +592,54 @@ export const create = mutation
         }
 
         return { deploymentId, ...(previous ? { previousDeploymentId: previous._id } : {}), version };
+    });
+
+/**
+ * Store the admin token of a deployment {@link create} just recorded, sealed by
+ * the edge for this row (`sealAdminToken`). Not part of `create`: the seal is
+ * bound to the row's id, which does not exist until the insert, and a mutation
+ * has no master key to seal with.
+ *
+ * Internal, so no caller outside the control plane chooses a row's ciphertext.
+ * Write-once and only while `queued`: a release's token is the one the Worker
+ * was provisioned with, and replacing it would leave the row naming a token the
+ * Worker rejects. A sealed token is always stored with its cipher version.
+ */
+export const attachAdminToken = internalMutation
+    .input({
+        adminToken: v.optional(boundedString(LIMITS.sealedToken)),
+        adminTokenCiphertext: v.optional(boundedString(LIMITS.cipher)),
+        adminTokenIv: v.optional(boundedString(LIMITS.id)),
+        deployKey: v.optional(boundedString(LIMITS.token)),
+        id: v.id("deployments"),
+        organizationId: v.id("organizations"),
+    })
+    .mutation(async ({ ctx: context, args: { adminToken, adminTokenCiphertext, adminTokenIv, deployKey, id, organizationId } }): Promise<void> => {
+        const deployment = await context.db.get("deployments", id);
+
+        if (deployment?.organizationId !== organizationId) {
+            throw new LunoraError("NOT_FOUND", "deployment not found in this organization");
+        }
+
+        await (deployKey
+            ? authorizeDeployKeyForKind(context, organizationId, deployKey, deployment.projectId, deployment.kind)
+            : assertMember(context, organizationId, ["owner", "admin", "member"]));
+
+        if (deployment.status !== "queued" || deployment.adminToken || deployment.adminTokenCiphertext) {
+            throw new LunoraError("CONFLICT", "this deployment's admin token is already set");
+        }
+
+        if (adminTokenCiphertext && adminTokenIv) {
+            await context.db.patch("deployments", id, { adminTokenCiphertext, adminTokenCipherVersion: ADMIN_TOKEN_CIPHER_VERSION, adminTokenIv });
+
+            return;
+        }
+
+        if (!adminToken) {
+            throw new LunoraError("BAD_REQUEST", "an admin token is required");
+        }
+
+        await context.db.patch("deployments", id, { adminToken });
     });
 
 /**
@@ -784,18 +818,17 @@ export const releaseTarget = internalQuery
         async ({
             ctx: context,
             args: { deployKey, id, organizationId },
-        }): Promise<{
-            adminToken?: string;
-            adminTokenCiphertext?: string;
-            adminTokenIv?: string;
-            alias: string;
-            cronSpecs?: string[];
-            kind: DeploymentRow["kind"];
-            liveDeploymentId?: Id<"deployments">;
-            projectId: Id<"projects">;
-            runtime?: "worker";
-            target?: string;
-        }> => {
+        }): Promise<
+            StoredAdminToken & {
+                alias: string;
+                cronSpecs?: string[];
+                kind: DeploymentRow["kind"];
+                liveDeploymentId?: Id<"deployments">;
+                projectId: Id<"projects">;
+                runtime?: "worker";
+                target?: string;
+            }
+        > => {
             const target = await context.db.get("deployments", id);
 
             if (target?.organizationId !== organizationId) {
@@ -816,10 +849,7 @@ export const releaseTarget = internalQuery
             const live = await liveRelease(context, target);
 
             return {
-                ...(target.adminToken ? { adminToken: target.adminToken } : {}),
-                ...(target.adminTokenCiphertext && target.adminTokenIv
-                    ? { adminTokenCiphertext: target.adminTokenCiphertext, adminTokenIv: target.adminTokenIv }
-                    : {}),
+                ...storedAdminTokenOf(target),
                 alias: target.alias ?? target.scriptName,
                 ...(target.cronSpecs != null && target.cronSpecs.length > 0 ? { cronSpecs: target.cronSpecs } : {}),
                 kind: target.kind,
@@ -1027,16 +1057,17 @@ export const ejectTarget = internalQuery.input({ deployKey: boundedString(LIMITS
     async ({
         ctx: context,
         args: { deployKey, deploymentId },
-    }): Promise<null | {
-        adminToken?: string;
-        adminTokenCiphertext?: string;
-        adminTokenIv?: string;
-        deployKeyId: string;
-        organizationId: Id<"organizations">;
-        projectSlug: string;
-        scriptName: string;
-        url: string;
-    }> => {
+    }): Promise<
+        | null
+        | (StoredAdminToken & {
+              deployKeyId: string;
+              deploymentId: Id<"deployments">;
+              organizationId: Id<"organizations">;
+              projectSlug: string;
+              scriptName: string;
+              url: string;
+          })
+    > => {
         const deployment = await context.db.get("deployments", deploymentId);
 
         if (!deployment) {
@@ -1064,11 +1095,9 @@ export const ejectTarget = internalQuery.input({ deployKey: boundedString(LIMITS
         const project = (await context.db.get("projects", deployment.projectId)) as { slug?: string } | null;
 
         return {
-            ...(deployment.adminToken ? { adminToken: deployment.adminToken } : {}),
-            ...(deployment.adminTokenCiphertext && deployment.adminTokenIv
-                ? { adminTokenCiphertext: deployment.adminTokenCiphertext, adminTokenIv: deployment.adminTokenIv }
-                : {}),
+            ...storedAdminTokenOf(deployment),
             deployKeyId,
+            deploymentId: deployment._id,
             organizationId: deployment.organizationId,
             projectSlug: project?.slug ?? deployment.scriptName,
             scriptName: deployment.scriptName,
