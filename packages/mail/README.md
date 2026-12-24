@@ -44,18 +44,18 @@ Part of the [Lunora](https://github.com/anolilab/lunora) framework — a type-sa
 npm install @lunora/mail
 ```
 
-To send React templates, install React 19 with its server renderer as well:
-
-```sh
-npm install react react-dom
-```
-
 ```sh
 yarn add @lunora/mail
 ```
 
 ```sh
 pnpm add @lunora/mail
+```
+
+To send React templates, install React 19 with its server renderer as well:
+
+```sh
+npm install react react-dom
 ```
 
 ## Usage
