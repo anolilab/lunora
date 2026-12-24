@@ -455,7 +455,10 @@ describe("the deploy edge's createDeployment", () => {
         await expect(resolveAdminToken(storedAdminTokenOf(stored), KEY)).resolves.toBe("minted");
     });
 
-    it("fails the new row when its token cannot be stored, rather than leaving it queued without one", async () => {
+    it.each([
+        ["the attach is refused", KEY, "attach refused"],
+        ["the master key is malformed, so the seal throws", "zz", "SECRET_ENCRYPTION_KEY"],
+    ])("fails the new row when %s, rather than leaving it queued without a token", async (_case, masterKey, message) => {
         const calls: { args: Record<string, unknown>; ref: string }[] = [];
         const runMutation = vi.fn<(reference: unknown, args?: Record<string, unknown>) => Promise<unknown>>((reference, args = {}) => {
             const ref = referenceOf(reference);
@@ -470,7 +473,7 @@ describe("the deploy edge's createDeployment", () => {
         });
         const deps = deployDeps(
             { runAction: vi.fn<() => Promise<never>>(), runMutation, runQuery: vi.fn<() => Promise<never>>() } as never,
-            { RELEASES: {} as never, SECRET_ENCRYPTION_KEY: KEY },
+            { RELEASES: {} as never, SECRET_ENCRYPTION_KEY: masterKey },
             createDeployPacer(),
         );
 
@@ -486,7 +489,7 @@ describe("the deploy edge's createDeployment", () => {
                 scriptName: "shop",
                 statefulClasses: [],
             }),
-        ).rejects.toThrow("attach refused");
+        ).rejects.toThrow(message);
         expect(calls.at(-1)).toStrictEqual({ args: { deployKey: DEPLOY_KEY, id: "dep_new", status: "failed" }, ref: "deployments:updateStatus" });
     });
 

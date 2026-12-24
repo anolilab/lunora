@@ -1192,12 +1192,15 @@ Rows sealed before the binding carry no version (`adminTokenCipherVersion`,
 `token-reseal` sweep (`src/sweeps/token-reseal.ts`) rewrites up to 200 of them
 per table per tick and logs `[token-reseal]` with `resealed`, `remaining`,
 `failed` (no key opens the row, so it is left alone) and `truncated` (the read
-stopped at the page cap). Once `remaining` is 0 and nothing is `truncated` for
-both tables on every cell, delete the sweep and the unbound branch of
+stopped at the page cap). Once `remaining` and `failed` are 0 and nothing is
+`truncated` for both tables on every cell, delete the sweep and the unbound branch of
 `resolveAdminToken` and `unsealAccount` — but not before the oldest control-plane
 dump anyone would restore postdates the re-seal (`docs/RESTORE.md`). A re-sealed
 row does not open in a build from before this binding, so rolling the Worker
-back past it breaks every deployment's admin proxy, fan-out and rollback.
+back past it breaks every deployment's admin proxy, fan-out and rollback. A
+pre-binding build also still writes: a Cloudflare-account rotation it handles
+keeps the row's cipher version over an unbound token, which then opens nowhere
+once this build is back, so rotate any account rotated during such a rollback again.
 
 ### Tenant data backups (`src/backup/tenant-*.ts`, `lunora/tenant-backups.ts`)
 

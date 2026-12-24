@@ -4,10 +4,10 @@
  * `accountTokenAad`). Until a row is rewritten its token still opens unbound,
  * so this sweep is what lets that fallback be deleted.
  *
- * Transitional: once it reports `remaining: 0` and no `truncated` for both
- * tables on every cell, remove it together with the unbound branch of
- * `resolveAdminToken` and `unsealAccount`. `failed` rows do not hold that up:
- * no key opens them today, bound or not.
+ * Transitional: once it reports `remaining: 0`, `failed: 0` and no `truncated`
+ * for both tables on every cell, remove it together with the unbound branch of
+ * `resolveAdminToken` and `unsealAccount`. A `failed` row may only be waiting
+ * for the right key, so it is resolved (re-keyed or replaced) before that.
  */
 import type { CloudflareAccountRow } from "../cloudflare-accounts/store";
 import { sealAccountToken, unsealAccount } from "../cloudflare-accounts/store";

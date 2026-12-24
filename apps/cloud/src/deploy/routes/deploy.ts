@@ -247,11 +247,11 @@ export const deployDeps = (context: LunoraActionContext, environment: RouterEnv,
                 ...runtimeColumn(runtime),
                 scriptName,
             });
-            // Sealed at the edge for the row just created — the control-plane D1 stores
-            // ciphertext + IV (plaintext only in dev without a master key).
-            const sealed = await sealAdminToken(adminToken, { deploymentId: created.deploymentId, organizationId }, environment.SECRET_ENCRYPTION_KEY);
-
             try {
+                // Sealed at the edge for the row just created — the control-plane D1 stores
+                // ciphertext + IV (plaintext only in dev without a master key).
+                const sealed = await sealAdminToken(adminToken, { deploymentId: created.deploymentId, organizationId }, environment.SECRET_ENCRYPTION_KEY);
+
                 await context.runMutation(internal.deployments.attachAdminToken, { ...sealed, deployKey: key, id: created.deploymentId, organizationId });
             } catch (error) {
                 // A row without the token its Worker gets would deploy into a tenant nothing can administer.
