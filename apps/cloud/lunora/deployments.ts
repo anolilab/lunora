@@ -6,7 +6,7 @@ import type { AdmissionRow } from "../src/billing/spend";
 import { organizationServing } from "../src/billing/spend";
 import { endInstallBadge, restoreInstallBadge } from "../src/catalog/install-badge";
 import type { StoredAdminToken } from "../src/deploy/admin-token";
-import { ADMIN_TOKEN_CIPHER_VERSION, storedAdminTokenOf } from "../src/deploy/admin-token";
+import { storedAdminTokenOf } from "../src/deploy/admin-token";
 import { sha256Hex } from "../src/deploy/keys";
 import { previewExpiry } from "../src/deploy/preview";
 import { assertStatusMove } from "../src/deploy/status-transitions";
@@ -609,8 +609,9 @@ export const attachAdminToken = internalMutation
     .input({
         adminToken: v.optional(boundedString(LIMITS.sealedToken)),
         adminTokenCiphertext: v.optional(boundedString(LIMITS.cipher)),
-        // What `sealAdminToken` stamped: a sealed token is stored only as the bound kind.
-        adminTokenCipherVersion: v.optional(v.literal(ADMIN_TOKEN_CIPHER_VERSION)),
+        // What `sealAdminToken` stamped (`ADMIN_TOKEN_CIPHER_VERSION`; codegen reads the literal, not a constant):
+        // a sealed token is stored only as the bound kind.
+        adminTokenCipherVersion: v.optional(v.literal(2)),
         adminTokenIv: v.optional(boundedString(LIMITS.id)),
         // The key the release was created with: `create` is its one caller, always over a deploy key.
         deployKey: boundedString(LIMITS.token),

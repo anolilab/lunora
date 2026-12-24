@@ -2,7 +2,7 @@ import { LunoraError } from "@lunora/server";
 
 import { readAccountCosts } from "../src/cloudflare-accounts/costs";
 import type { CloudflareAccountRow, SealedAccount } from "../src/cloudflare-accounts/store";
-import { ACCOUNT_TOKEN_CIPHER_VERSION, cloudflareAccountStore } from "../src/cloudflare-accounts/store";
+import { cloudflareAccountStore } from "../src/cloudflare-accounts/store";
 import type { Id } from "./_generated/dataModel";
 import type { QueryCtx as QueryContext } from "./_generated/server";
 import { action, internalMutation, internalQuery, mutation, query, v } from "./_generated/server";
@@ -92,8 +92,9 @@ const connection = {
     accountId: boundedString(LIMITS.id),
     displayName: v.optional(boundedString(LIMITS.name)),
     ciphertext: boundedString(LIMITS.secret),
-    // What `sealAccountToken` stamped, carried with the ciphertext: this mutation cannot tell a bound one from an unbound one.
-    cipherVersion: v.literal(ACCOUNT_TOKEN_CIPHER_VERSION),
+    // What `sealAccountToken` stamped (`ACCOUNT_TOKEN_CIPHER_VERSION`; codegen reads the literal, not a constant),
+    // carried with the ciphertext: this mutation cannot tell a bound one from an unbound one.
+    cipherVersion: v.literal(2),
     iv: boundedString(LIMITS.id),
     permissions: v.array(boundedString(LIMITS.tag)),
     tokenExpiresAt: v.optional(v.number()),
