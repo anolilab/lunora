@@ -1030,6 +1030,7 @@ export const ejectTarget = internalQuery.input({ deployKey: boundedString(LIMITS
         adminToken?: string;
         adminTokenCiphertext?: string;
         adminTokenIv?: string;
+        deployKeyId: string;
         organizationId: Id<"organizations">;
         projectSlug: string;
         scriptName: string;
@@ -1044,7 +1045,7 @@ export const ejectTarget = internalQuery.input({ deployKey: boundedString(LIMITS
         // Throws for a revoked key, a telemetry-only ingest key, or a key scoped to
         // another project — the tenant boundary, enforced before anything about the
         // deployment is read out.
-        await authorizeDeployKeyForKind(context, deployment.organizationId, deployKey, deployment.projectId, deployment.kind);
+        const deployKeyId = await authorizeDeployKeyForKind(context, deployment.organizationId, deployKey, deployment.projectId, deployment.kind);
 
         const hasToken = deployment.adminToken ?? (deployment.adminTokenCiphertext && deployment.adminTokenIv);
 
@@ -1066,6 +1067,7 @@ export const ejectTarget = internalQuery.input({ deployKey: boundedString(LIMITS
             ...(deployment.adminTokenCiphertext && deployment.adminTokenIv
                 ? { adminTokenCiphertext: deployment.adminTokenCiphertext, adminTokenIv: deployment.adminTokenIv }
                 : {}),
+            deployKeyId,
             organizationId: deployment.organizationId,
             projectSlug: project?.slug ?? deployment.scriptName,
             scriptName: deployment.scriptName,

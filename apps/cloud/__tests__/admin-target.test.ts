@@ -66,6 +66,7 @@ describe("the studio admin proxy's target", () => {
 
         // The same key ejects a Lunora app's deployment: only the runtime differs.
         await expect(ejectTarget.handler(makeCtx(tables()).ctx, { deployKey: key, deploymentId: "dep_1" as never })).resolves.toMatchObject({
+            deployKeyId: "dk_1",
             url: "https://acme.example",
         });
         await expect(ejectTarget.handler(makeCtx(tables("worker")).ctx, { deployKey: key, deploymentId: "dep_1" as never })).rejects.toMatchObject({
