@@ -109,6 +109,8 @@ describe("deployments.cleanupExpiredPreviews", () => {
         expect(result).toStrictEqual({ destroyed: 2 });
         expect(patched.map((entry) => entry.id).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["live_expired", "queued_expired"]);
         expect(patched.every((entry) => entry.patch["status"] === "destroyed")).toBe(true);
+        // The stamp is where the alias's tenure ends (`src/deploy/tenure.ts`); `updatedAt` moves on later.
+        expect(patched.every((entry) => entry.patch["destroyedAt"] === entry.patch["updatedAt"])).toBe(true);
     });
 
     it("is a no-op when nothing is expired", async () => {

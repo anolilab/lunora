@@ -23,10 +23,9 @@ export interface TenureSpan {
 
 /**
  * The span one row held its script name: from its creation until it was
- * destroyed, or still open. A row destroyed without a `destroyedAt` (a path that
- * did not stamp it) ends at its `updatedAt`, which is never earlier: the claim
- * cooldown is measured from the previous rows' `updatedAt`
- * (`lunora/deployment-aliases.ts`), so no other holder starts before it.
+ * destroyed, or still open. A row destroyed before every destroy path stamped
+ * `destroyedAt` ends at its `updatedAt`, the closest record left of when it
+ * went; a later write to the row can only move that end later.
  */
 export const rowTenure = (row: TenureRow): TenureSpan => {
     const sinceMs = row.createdAt ?? 0;

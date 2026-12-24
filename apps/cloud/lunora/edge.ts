@@ -1,6 +1,5 @@
 import { LunoraError } from "@lunora/server";
 
-import { heldSpans } from "../src/deploy/tenure";
 import type { FirewallEvent, OrganizationHostnames } from "../src/edge/protection";
 import { edgeBudget, MAX_FIREWALL_WINDOW_MS, organizationHostnames, RATE_LIMIT_PERIODS, RATE_LIMIT_REQUESTS } from "../src/edge/protection";
 import type { TargetEnvironment } from "../src/targets/registry";
@@ -11,7 +10,6 @@ import { action, internalMutation, mutation, query, v } from "./_generated/serve
 import { assertMember } from "./authz";
 import { servingDeployment } from "./deployments";
 import { rateLimit } from "./guards";
-import { collectAll } from "./paginate";
 import { boundedString, LIMITS } from "./validators";
 
 /**
@@ -261,9 +259,9 @@ export const recordRecursionStop = internalMutation
 
 /**
  * When the org began to hold each of its edge hostnames: an alias hostname from
- * the start of the org's current tenure of the alias (its open span, the claim
- * included), a custom domain from its verification. A hostname with several
- * rights takes the earliest.
+ * the org's claim of the alias (else the live release's creation), a custom
+ * domain from its verification. A hostname with several rights takes the
+ * earliest.
  */
 const hostnameSince = async (
     context: { db: Pick<MutationContext["db"], "aliasOwnership"> },
@@ -274,26 +272,23 @@ const hostnameSince = async (
         targets: OrganizationHostnames["targets"];
     },
 ): Promise<Map<string, number>> => {
+    const deployments = new Map(input.deployments.map((row) => [row._id as string, row]));
+    const domains = new Map(input.domains.map((row) => [row._id as string, row]));
     const since = new Map<string, number>();
 
     for (const target of input.targets) {
         let start: number | undefined;
 
         if (target.source === "domain") {
-            start = input.domains.find((row) => row._id === target.rowId)?.verifiedAt ?? undefined;
+            start = domains.get(target.rowId)?.verifiedAt ?? undefined;
         } else {
-            const live = input.deployments.find((row) => row._id === target.rowId);
+            const live = deployments.get(target.rowId);
 
             if (live !== undefined) {
                 // eslint-disable-next-line no-await-in-loop -- one unique-index read per live alias, a handful per org
                 const { page: owners } = await context.db.aliasOwnership.findMany({ limit: 1, where: { alias: live.scriptName } });
-                const claimedAt = owners[0]?.organizationId === input.organizationId ? owners[0].createdAt : undefined;
-                const spans = heldSpans(
-                    input.deployments.filter((row) => row.scriptName === live.scriptName),
-                    claimedAt,
-                );
 
-                start = spans.find((span) => span.untilMs === Number.POSITIVE_INFINITY)?.sinceMs;
+                start = owners[0]?.organizationId === input.organizationId ? owners[0].createdAt : live.createdAt;
             }
         }
 
@@ -337,8 +332,8 @@ export const firewall = action
     .action(async ({ ctx: context, args }): Promise<FirewallView> => {
         const { organizationId } = await assertMember(context, args.organizationId);
         const environment = (context.env ?? {}) as EdgeEnv;
-        const [deployments, { page: domains }, { page: projects }] = await Promise.all([
-            collectAll<Document_<"deployments">>((cursor) => context.db.deployments.findMany({ cursor, where: { organizationId } })),
+        const [{ page: deployments }, { page: domains }, { page: projects }] = await Promise.all([
+            context.db.deployments.findMany({ where: { organizationId, status: "live" } }),
             context.db.domains.findMany({ where: { organizationId } }),
             context.db.projects.findMany({ where: { organizationId } }),
         ]);

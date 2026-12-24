@@ -221,7 +221,7 @@ describe("recursion audit and policy", () => {
         });
     });
 
-    it("audits under the alias's current holder, not a former holder whose destroyed rows remain", async () => {
+    it("records the stop under the alias's current holder, not a former holder whose destroyed rows remain", async () => {
         const { ctx, ops } = makeCtx(
             {
                 aliasOwnership: [{ _id: "own", alias: "shared", organizationId: "org_b", projectId: "proj_b" }],

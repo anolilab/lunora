@@ -896,7 +896,7 @@ export const cleanupExpiredPreviews = internalMutation.mutation(async ({ ctx: co
 
     for (const deployment of expired) {
         // eslint-disable-next-line no-await-in-loop -- small batch; sequential keeps the writer simple
-        await context.db.patch("deployments", deployment._id, { status: "destroyed", updatedAt: now });
+        await context.db.patch("deployments", deployment._id, { destroyedAt: now, status: "destroyed", updatedAt: now });
         // eslint-disable-next-line no-await-in-loop -- see above
         await enqueueNotification(context, deployment.organizationId, "preview.expired", {
             detail: `Preview ${deployment.alias ?? deployment.scriptName} was removed after its expiry time.`,
