@@ -73,6 +73,79 @@ export const MAX_RESOURCE_NAME = 63;
 export const isReleaseAlias = (alias: string): boolean => alias.length <= MAX_RELEASE_ALIAS_LENGTH && RELEASE_ALIAS_PATTERN.test(alias);
 
 /**
+ * Labels no project may claim as an alias. An alias is also a hostname under
+ * the tenant apex (`{alias}.{LUNORA_APP_DOMAIN}`), and the platform puts its own
+ * names there: the box zone (`boxes.`), the staging cell's apex (`staging.`),
+ * the custom-hostname fallback origin (`fallback.`). The rest are names a
+ * visitor or a certificate authority reads as the platform's own (`www`,
+ * `admin`, `status`), or that mail and DNS clients probe (`autodiscover`,
+ * `mx`). Kept apart from {@link isReleaseAlias}: that is the grammar existing
+ * resources are named and parsed by, and a label claimed before it was reserved
+ * must still parse.
+ */
+export const RESERVED_RELEASE_ALIASES: ReadonlySet<string> = new Set([
+    "account",
+    "accounts",
+    "admin",
+    "alpha",
+    "api",
+    "auth",
+    "autoconfig",
+    "autodiscover",
+    "beta",
+    "billing",
+    "box",
+    "boxes",
+    "canary",
+    "cdn",
+    "celld",
+    "cloud",
+    "console",
+    "control",
+    "dashboard",
+    "dev",
+    "dispatcher",
+    "dns",
+    "docs",
+    "fallback",
+    "ftp",
+    "help",
+    "hostd",
+    "imap",
+    "internal",
+    "localhost",
+    "login",
+    "lunora",
+    "mail",
+    "mx",
+    "next",
+    "ns1",
+    "ns2",
+    "ns3",
+    "ns4",
+    "oauth",
+    "outbound",
+    "pop",
+    "pop3",
+    "preview",
+    "prod",
+    "production",
+    "smtp",
+    "sso",
+    "staging",
+    "static",
+    "status",
+    "support",
+    "tail",
+    "webmail",
+    "wpad",
+    "www",
+]);
+
+/** Whether `alias` is one of the {@link RESERVED_RELEASE_ALIASES}. */
+export const isReservedReleaseAlias = (alias: string): boolean => RESERVED_RELEASE_ALIASES.has(alias);
+
+/**
  * The per-project name of a D1 database, KV namespace, R2 bucket or queue:
  * `{alias}--{binding}`, the binding lowercased with `_` → `-`. Injective, since an
  * alias never contains `--`; `apps/cloud`'s `tenantResourceName` names every

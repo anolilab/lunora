@@ -8,8 +8,10 @@ import {
     celldConfigFromRelease,
     CelldReleaseConfigError,
     isReleaseAlias,
+    isReservedReleaseAlias,
     MAX_RELEASE_ALIAS_LENGTH,
     releaseResourceName,
+    RESERVED_RELEASE_ALIASES,
 } from "../src/celld";
 import type { BindingRequirement } from "../src/cloudflare/binding-manifest";
 
@@ -170,6 +172,26 @@ describe(isReleaseAlias, () => {
         expect(isReleaseAlias("my--app")).toBe(false);
         expect(isReleaseAlias("-app")).toBe(false);
         expect(isReleaseAlias("My_App")).toBe(false);
+    });
+});
+
+describe(isReservedReleaseAlias, () => {
+    it("reserves the labels the platform serves under the tenant apex, and no ordinary project name", () => {
+        expect.assertions(5);
+
+        expect(isReservedReleaseAlias("boxes")).toBe(true);
+        expect(isReservedReleaseAlias("staging")).toBe(true);
+        expect(isReservedReleaseAlias("www")).toBe(true);
+        expect(isReservedReleaseAlias("my-app")).toBe(false);
+        expect(isReservedReleaseAlias("www-shop")).toBe(false);
+    });
+
+    it("holds only labels the alias grammar accepts, so every entry can match a claim", () => {
+        expect.hasAssertions();
+
+        for (const label of RESERVED_RELEASE_ALIASES) {
+            expect(isReleaseAlias(label)).toBe(true);
+        }
     });
 });
 

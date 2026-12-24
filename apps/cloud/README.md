@@ -1408,7 +1408,11 @@ A connected repository deploys without the CLI. The flow, end to end:
    or — for its first release — the **production alias** reserved when the
    project was created (`projects.productionAlias`: the slug, or
    `<slug>-<first 8 characters of the org id>` when another organization owns
-   the slug, claimed in `aliasOwnership` so the release cannot collide; the
+   the slug or the slug is a label the platform reserves for its own hostnames
+   (`RESERVED_RELEASE_ALIASES` in `@lunora/config/celld-names`: `boxes`,
+   `staging`, `www`, …), claimed in `aliasOwnership` so the release cannot
+   collide; a deploy under a reserved name is refused unless its project
+   already held it before the label was reserved; the
    projects list shows it, and a CLI deploy whose wrangler `name` someone else
    owns is told to deploy as it). Only a project created before reservations
    falls back to its wrangler `name`, then its slug. A pull request releases to a **preview**,
