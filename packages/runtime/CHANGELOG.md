@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.338](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.337...@lunora/runtime@1.0.0-alpha.338) (2026-12-24)
+
+- fix(runtime)!: keep replay headers off route calls
+
 ## @lunora/runtime [1.0.0-alpha.337](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.336...@lunora/runtime@1.0.0-alpha.337) (2026-12-23)
 
 - Merge commit from fork
