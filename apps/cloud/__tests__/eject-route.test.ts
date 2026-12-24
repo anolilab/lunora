@@ -1,10 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { recordEject } from "../lunora/audit-log";
 import { EJECT_HEADERS, handleEjectRoute } from "../src/deploy/routes/eject";
+import { makeCtx } from "./_helpers/fake-ctx";
 
 type Port = (reference: unknown, args?: Record<string, unknown>) => Promise<unknown>;
 
-const TARGET = { adminToken: "tenant-admin", organizationId: "org_1", projectSlug: "acme", scriptName: "acme-v3", url: "https://acme.lunora.app" };
+const TARGET = {
+    adminToken: "tenant-admin",
+    deployKeyId: "dk_1",
+    organizationId: "org_1",
+    projectSlug: "acme",
+    scriptName: "acme-v3",
+    url: "https://acme.lunora.app",
+};
 
 const ejectRequest = (): Request =>
     new Request("https://control.lunora.app/v1/eject", {
@@ -64,5 +73,30 @@ describe("post /v1/eject", () => {
         finish();
 
         await expect(reader.read()).resolves.toMatchObject({ done: true });
+    });
+
+    it("records the eject for a bearer-only caller through the real audit handler", async () => {
+        expect.assertions(3);
+
+        vi.stubGlobal(
+            "fetch",
+            vi.fn<typeof fetch>(() => Promise.resolve(new Response("", { status: 200 }))),
+        );
+
+        // No session: a deploy key is the only credential, as in the CLI.
+        const { ctx, ops } = makeCtx({}, { now: 1000, userId: null });
+        const runMutation = vi.fn<Port>(async (_reference, args) => recordEject.handler(ctx, args as never));
+        const context = { runMutation, runQuery: vi.fn<Port>().mockResolvedValue(TARGET) };
+        const response = await handleEjectRoute(ejectRequest(), { __lunoraCtx: context } as never);
+
+        expect(response.status).toBe(200);
+        expect(runMutation).toHaveBeenCalledTimes(1);
+        expect(ops.filter((op) => op.kind === "insert" && op.table === "auditLog")).toStrictEqual([
+            {
+                document: { action: "deployment.eject", actorUserId: "deploy-key:dk_1", createdAt: 1000, organizationId: "org_1", target: "acme-v3" },
+                kind: "insert",
+                table: "auditLog",
+            },
+        ]);
     });
 });

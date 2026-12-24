@@ -34,6 +34,23 @@ export const record = internalMutation
         });
     });
 
+/**
+ * Append the audit entry for a deploy-key eject. The caller holds a bearer key, not a
+ * session, so {@link record}'s membership check cannot apply; the key was already
+ * authorized against the deployment's own organization by `deployments.ejectTarget`.
+ */
+export const recordEject = internalMutation
+    .input({ deployKeyId: v.string(), organizationId: v.id("organizations"), target: boundedString(LIMITS.token) })
+    .mutation(async ({ ctx: context, args: arguments_ }): Promise<Id<"auditLog">> =>
+        context.db.insert("auditLog", {
+            action: "deployment.eject",
+            actorUserId: `deploy-key:${arguments_.deployKeyId}`,
+            createdAt: context.now,
+            organizationId: arguments_.organizationId,
+            target: arguments_.target,
+        }),
+    );
+
 /** Newest entries one read returns. */
 const AUDIT_LOG_PAGE = 200;
 
