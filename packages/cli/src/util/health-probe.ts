@@ -11,6 +11,7 @@
  * The probe is transport-only: it never throws, and reports its verdict as an
  * `{ error }` message the caller decides what to do with.
  */
+import { resolveAccessToken } from "./access-oauth";
 
 /**
  * The fetch surface the probe needs — a subset of the global `fetch`,
@@ -23,6 +24,9 @@ type HealthFetch = (
 ) => Promise<{ headers: { get: (name: string) => string | null }; ok: boolean; status: number }>;
 
 type HealthResponse = Awaited<ReturnType<HealthFetch>>;
+
+/** The sign-in `lunora access login` stored for an origin, as a bearer token; `undefined` when there is none to send. */
+type OAuthTokenResolver = (url: string) => Promise<string | undefined>;
 
 /** The Cloudflare Access service-token id the probe sends as `CF-Access-Client-Id`. */
 const ACCESS_CLIENT_ID_ENV = "CF_ACCESS_CLIENT_ID";
@@ -78,6 +82,12 @@ interface HealthProbeInputs {
      * failure. Defaults to the aggregate route alone.
      */
     paths?: ReadonlyArray<string>;
+
+    /**
+     * The Cloudflare Access sign-in to send when no service token is set, as a bearer for `baseUrl`'s
+     * `https:` origin. Defaults to the one `lunora access login` stored; injected in tests.
+     */
+    resolveOAuthToken?: OAuthTokenResolver;
     /** Injectable clock for the inter-attempt delay; defaults to a real timer. */
     sleep?: (ms: number) => Promise<void>;
 
@@ -98,10 +108,12 @@ interface HealthProbeResult {
 }
 
 /**
- * What the probe does with the Access service token for one request. `insecure`
- * is a token that is set but not sent, because the URL is not `https:`.
+ * What the probe does with the Access credential for one request: the service
+ * token (`sent`) or a stored OAuth sign-in (`oauth`). `insecure` is a token that
+ * is set but not sent, because the URL is not `https:`.
  */
 type AccessState =
+    | { headers: Record<string, string>; kind: "oauth" }
     | { headers: Record<string, string>; kind: "sent" }
     | { kind: "insecure" }
     | { kind: "invalid"; variable: string }
@@ -140,9 +152,21 @@ const accessState = (env: Readonly<Record<string, string | undefined>>): AccessS
 const isHttps = (url: string): boolean => URL.canParse(url) && new URL(url).protocol === "https:";
 
 /** The state for a request to `url`: a token is never sent over plain `http:`, where anyone on the path could read it. */
-const accessFor = (state: AccessState, url: string): AccessState => (state.kind === "sent" && !isHttps(url) ? { kind: "insecure" } : state);
+const accessFor = (state: AccessState, url: string): AccessState =>
+    (state.kind === "sent" || state.kind === "oauth") && !isHttps(url) ? { kind: "insecure" } : state;
 
-const headersOf = (state: AccessState): Record<string, string> => (state.kind === "sent" ? state.headers : {});
+const headersOf = (state: AccessState): Record<string, string> => (state.kind === "sent" || state.kind === "oauth" ? state.headers : {});
+
+/** A stored sign-in is only used when no service token is set: a service token is the CI path and always wins. */
+const withOAuth = async (state: AccessState, baseUrl: string, resolveToken: OAuthTokenResolver): Promise<AccessState> => {
+    if (state.kind !== "none") {
+        return state;
+    }
+
+    const token = await resolveToken(baseUrl);
+
+    return token === undefined || !isHeaderToken(token) ? state : { headers: { authorization: `Bearer ${token}` }, kind: "oauth" };
+};
 
 /** How the deployment answered, decided once so each message is a lookup rather than a branch of its own. */
 type Outcome =
@@ -212,6 +236,9 @@ const accessLoginMessage = (state: AccessState, url: string): string => {
         case "insecure": {
             return `${behindAccess} ${BOTH} are set, but the service token is sent only over https and ${url} is http; probe the https:// URL.`;
         }
+        case "oauth": {
+            return `Cloudflare Access refused the stored sign-in and redirected to its login; run \`lunora access login ${new URL(url).origin} --client-id <id>\` again.`;
+        }
         case "partial": {
             return `${behindAccess} Only one of ${BOTH} is set; set ${state.missing} too, to ${allowed}, and the probe sends both.`;
         }
@@ -244,6 +271,14 @@ const failureMessage = (request: ProbeRequest, response: HealthResponse, outcome
                 return `${status} with the Cloudflare Access service token from ${BOTH} sent — if the host is behind Access, check that the token is current and a Service Auth policy includes it.`;
             }
 
+            if (access.kind === "oauth") {
+                return `${status} with the stored Cloudflare Access sign-in sent — it may have been revoked or no longer pass the application's policy; run \`lunora access login ${new URL(request.url).origin} --client-id <id>\` again.`;
+            }
+
+            if (access.kind === "none" && isHttps(request.url)) {
+                return `${status} — if the host is behind Cloudflare Access managed OAuth, sign in with \`lunora access login ${new URL(request.url).origin} --client-id <id>\`.`;
+            }
+
             return access.kind === "insecure" ? `${status}; the Cloudflare Access service token was not sent, because ${request.url} is not https.` : status;
         }
         // A second upgrade after the one followed is a loop, not a hop.
@@ -251,7 +286,7 @@ const failureMessage = (request: ProbeRequest, response: HealthResponse, outcome
         case "redirect": {
             // A request that carried the service token names no destination: a host that reflects what it receives could put
             // the token anywhere in it, a subdomain included. Without the token, the origin is all that is reported.
-            const shown = access.kind === "sent" ? "" : outcome.location;
+            const shown = access.kind === "sent" || access.kind === "oauth" ? "" : outcome.location;
 
             return `${status}${shown === "" ? "" : ` redirecting to ${shown}`} — the health route does not redirect, so something in front of the Worker answered.`;
         }
@@ -343,17 +378,20 @@ const probeHealth = async ({
     fetchImpl,
     now = () => performance.now(),
     paths = [HEALTH_PATH],
+    resolveOAuthToken = async (url) => resolveAccessToken(url),
     sleep = realSleep,
     timeoutMs = 10_000,
 }: HealthProbeInputs): Promise<HealthProbeResult> => {
-    const state = accessState(env);
+    const serviceToken = accessState(env);
+    // Before the deadline starts: renewing a lapsed sign-in is a network call of its own and must not eat the probe's budget.
+    const state = await withOAuth(serviceToken, baseUrl, resolveOAuthToken);
     const startedAt = now();
     const remaining = (): number => deadlineMs - (now() - startedAt);
 
     // A value no header can carry is refused before any request: the error a request would raise quotes the value.
-    if (state.kind === "invalid") {
+    if (serviceToken.kind === "invalid") {
         return {
-            error: `health probe not sent: ${state.variable} contains a character an HTTP header cannot carry (a line break or a space?). Set it to the service token's value alone.`,
+            error: `health probe not sent: ${serviceToken.variable} contains a character an HTTP header cannot carry (a line break or a space?). Set it to the service token's value alone.`,
             url: joinHealthUrl(baseUrl, paths[0]),
         };
     }

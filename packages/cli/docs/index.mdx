@@ -112,6 +112,8 @@ lunora pause [status] [--reason <text>] # incident switch: refuse calls, hold jo
 lunora resume                           # undo `lunora pause`; held jobs run at once
 lunora admin-token create|rotate|list|revoke  # named, revocable admin tokens (root token only)
             [--expires-days n] [--output <file>] [--format json]
+lunora access login <url> --client-id <id>   # sign in to a host behind Cloudflare Access by approving a code in any browser
+lunora access status|logout [url]            # list the stored sign-ins; forget one or all
 lunora auth seed <file> [--password-env <VAR>]  # ensure sign-in-able accounts exist on a worker
             [--dry-run] [--prod --url <u> --yes]
 lunora cloud <deploy|rollback|eject>    # managed Lunora Cloud (LUNORA_DEPLOY_KEY)
@@ -1081,6 +1083,10 @@ probe. A redirect to the Access login page is reported as Access, with what to
 set, rather than as a deployment that did not answer. A token value with a line
 break or another character a header cannot carry stops the probe before any
 request, naming the variable but not its value.
+
+Without a service token, the probe sends the sign-in stored by
+[`lunora access login`](#lunora-access) as `Authorization: Bearer`, for a host
+behind Access Managed OAuth. A service token always takes precedence.
 
 #### Machine-readable output
 
@@ -2579,6 +2585,63 @@ in the meantime: the worker answers 409 and leaves the other token alone.
 
 `--expires-days` must be a positive number. Revoking a token takes effect at once
 on the isolate that served the revoke and within 30 seconds on every other.
+
+### `lunora access`
+
+Signs in to a deployment behind Cloudflare Access when the terminal has no browser
+(an SSH session, a container). It uses the OAuth 2.0 Device Authorization Grant: the
+command prints a URL and a short code, you open the URL in a browser on any device
+and approve the code, and the CLI receives its token. Nothing connects back to the
+CLI, so no callback port needs forwarding.
+
+```bash
+lunora access login https://app.example.com --client-id $CLIENT_ID  # prints a URL and a code, then waits for approval
+lunora access status                                                # each stored sign-in and when its token lapses
+lunora access logout https://app.example.com                        # forget one sign-in
+lunora access logout                                                # forget every sign-in
+```
+
+The Access application must be self-hosted or an MCP server application with
+Managed OAuth and **Allow device authorization** turned on (**Additional settings**
+
+> **OAuth**). The device flow is off by default, and MCP portals and Access for SaaS
+> applications do not support it. `--client-id` (or `CF_ACCESS_OAUTH_CLIENT_ID`) is the
+> public OAuth client id registered with that Access application; the command takes it
+> as given and registers nothing. The URL must be `https://`.
+
+Access evaluates its sign-in policies, including device posture and source IP,
+against the browser that approves the code, not the machine running the CLI.
+Approve only a code you started.
+
+The access token is short-lived (15 minutes by default). The CLI stores it with its
+refresh token in `$XDG_CONFIG_HOME/lunora/access-oauth.json` (else
+`~/.config/lunora/access-oauth.json`), readable only by you, and renews it on use.
+When the refresh token lapses or the server issued none, the next command fails as
+unauthenticated and you run `login` again. A stored token is sent only to the exact
+`https://` origin it was issued for.
+
+The stored sign-in is used in two places, and only when no other credential is set:
+
+- `lunora verify --health-url` and `lunora deploy --health-check` send it as
+  `Authorization: Bearer` when `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`
+  are not set. A service token stays the way for unattended CI, since the device flow
+  needs a person.
+- The admin commands that call the worker's `/_lunora/admin/*` or `/_lunora/migrate`
+  routes (`pause`, `resume`, `migrate`, `backup`, `export`, `import`, `shards`,
+  `admin-token`, `auth`) send it against a deployed `https://` worker when no `--token`
+  and no `LUNORA_ADMIN_TOKEN` is set. The OAuth token travels in the same
+  `Authorization` header as the admin token, so one request carries one or the
+  other: a static admin token always wins. The worker admits the sign-in through
+  [`accessAdminGate`](/docs/packages/cloudflare-access#gating-the-studio-behind-access),
+  which must be configured. The commands that go through `/_lunora/rpc` (`run`,
+  `insights`, `rls`, `dev --remote-data`), and `pull` and the deploy drift check's
+  stored-row read, which share the remote-data resolver, do not use it: that path reaches
+  the shard's own bearer check, which the gate does not cover.
+
+A sign-in is stored per origin. An Access application scoped to a path under an
+origin, such as a dedicated one over `/_lunora/admin`, is not told apart from another
+application on the same origin, and the device request names the origin as its
+`resource`.
 
 ### `lunora workflow`
 

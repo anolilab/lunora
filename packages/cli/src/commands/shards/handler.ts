@@ -1,4 +1,4 @@
-import { resolveAdminBearer } from "../../util/admin-token";
+import { resolveAdminCredential } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
@@ -100,12 +100,12 @@ const runShardsCommand = async (options: ShardsCommandOptions): Promise<ShardsCo
         return { code: EXIT_CODE.USAGE, error: "could not resolve a usable worker URL" };
     }
 
-    const { token } = resolveAdminBearer({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
+    const { token } = await resolveAdminCredential({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
 
     if (!token) {
         return shardsFailure(
             logger,
-            "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only)",
+            "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only); behind Cloudflare Access, `lunora access login <url> --client-id <id>`",
             EXIT_CODE.AUTH,
         );
     }

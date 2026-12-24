@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { resolveAdminBearer, targetsRemoteWorker } from "../../util/admin-token";
+import { resolveAdminCredential, targetsRemoteWorker } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
@@ -448,10 +448,14 @@ const runAuthSeed = async (options: AuthCommandOptions): Promise<AuthCommandResu
         return { code: EXIT_CODE.USAGE, error: "could not resolve a usable worker URL" };
     }
 
-    const { token } = resolveAdminBearer({ cwd, token: options.token, url: baseUrl });
+    const { token } = await resolveAdminCredential({ cwd, token: options.token, url: baseUrl });
 
     if (!token) {
-        return failure(logger, "root admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only)", EXIT_CODE.AUTH);
+        return failure(
+            logger,
+            "root admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only); behind Cloudflare Access, `lunora access login <url> --client-id <id>`",
+            EXIT_CODE.AUTH,
+        );
     }
 
     const aborted = await confirmRemoteTarget(options, parsed.file);

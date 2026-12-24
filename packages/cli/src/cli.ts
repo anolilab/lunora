@@ -5,6 +5,7 @@ import completionCommand from "@visulima/cerebro/command/completion";
 import versionCommand from "@visulima/cerebro/command/version";
 
 import { closestMatch } from "../../../shared/suggest";
+import { accessCommand } from "./commands/access";
 import { addCommand } from "./commands/add";
 import { adminTokenCommand } from "./commands/admin-token";
 import { advisorCommand } from "./commands/advisor";
@@ -88,6 +89,7 @@ const COMMANDS = [
     "pause",
     "resume",
     "admin-token",
+    "access",
     "backup",
     "eval",
     "verify",
@@ -140,6 +142,7 @@ const CLI_COMMANDS = [
     pauseCommand,
     resumeCommand,
     adminTokenCommand,
+    accessCommand,
     introspectCommand,
     backupCommand,
     evalCommand,
