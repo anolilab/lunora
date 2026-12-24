@@ -14,12 +14,13 @@
  */
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
-import { join, relative, resolve, sep } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
 
 import { displaySafe } from "../../../../../../shared/display-safe";
 import type { Logger } from "../../../util/logger";
+import { assertNoSymlinkInside, writeRootFor } from "../../../util/no-follow-write";
 import isInsideDirectory from "../../../util/path-containment";
 import readJson from "../../../util/read-json";
 import resolveImportFile from "../schema-directory-file";
@@ -228,7 +229,7 @@ const listLocalObjects = async (directory: string): Promise<SourceObject[]> => {
 const moveOneObject = async (
     context: BlobUploadContext,
     entry: SourceObject,
-    options: { checkpointPath: string; keyPrefix: string },
+    options: { checkpointPath: string; checkpointRoot: string; keyPrefix: string },
     alreadyStored: Map<string, { size?: number }>,
     logger: Logger,
 ): Promise<string> => {
@@ -242,7 +243,7 @@ const moveOneObject = async (
         await uploadStorageBlob(context, key, bytes, metadata, logger);
     }
 
-    await recordTransfer(options.checkpointPath, { key, path: entry.path, size: bytes.length });
+    await recordTransfer(options.checkpointRoot, options.checkpointPath, { key, path: entry.path, size: bytes.length });
 
     return key;
 };
@@ -283,7 +284,11 @@ const transferStorageObjects = async (
     const transferred = new Map<string, string>();
     // Resolved once: the run must append to the file it resumed from.
     const checkpointFile = await resolveImportFile(options.cwd, progressFileFor(options.source), logger);
-    const checkpointPath = join(options.cwd, checkpointFile);
+    // Refused here, before the first download, rather than at the first append:
+    // by then an object has already moved and the run dies half done.
+    const checkpointTarget = resolve(options.cwd, checkpointFile);
+    const checkpointRoot = writeRootFor(options.cwd, dirname(checkpointTarget));
+    const checkpointPath = assertNoSymlinkInside(checkpointRoot, checkpointTarget);
     const done = await readTransferProgress(checkpointPath, logger);
     const stored = await listStorageObjects(context, options.keyPrefix);
     const alreadyStored = new Map(stored.map((entry) => [entry.key, entry]));
@@ -317,7 +322,7 @@ const transferStorageObjects = async (
 
         try {
             // eslint-disable-next-line no-await-in-loop -- one object at a time; the checkpoint is only exact if the upload precedes the next read
-            const key = await moveOneObject(context, entry, { checkpointPath, keyPrefix: options.keyPrefix }, alreadyStored, logger);
+            const key = await moveOneObject(context, entry, { checkpointPath, checkpointRoot, keyPrefix: options.keyPrefix }, alreadyStored, logger);
 
             transferred.set(entry.path, key);
         } catch (error: unknown) {

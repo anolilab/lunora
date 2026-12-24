@@ -36,6 +36,7 @@ const vendorOptions = () => {
         ref: undefined,
         source: undefined,
         target,
+        writeRoot: outputDirectory,
     };
 };
 

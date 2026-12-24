@@ -25,6 +25,7 @@ import { LunoraError } from "@lunora/errors";
 
 import { resolveCliVersion } from "../../util/cli-manifest";
 import type { Logger } from "../../util/logger";
+import { assertNoSymlinkInside } from "../../util/no-follow-write";
 import { resolveCliVersionRef, resolvePinnedCustomSourceRef, resolvePinnedSourceRef } from "../../util/source-ref";
 import { resolveItemDirectory } from "../registry/resolve";
 import type { AddCommandOptions } from "../registry/types";
@@ -151,12 +152,17 @@ const listEntry = (sourceRoot: string, entry: SdkTarget["vendor"][number]): stri
  *
  * `cpSync` rather than a hand-rolled copy: it already creates parents, copies
  * recursively and preserves file modes, and a filter returning `false` for a
- * directory prunes the whole subtree.
+ * directory prunes the whole subtree. It also follows a symlink already at the
+ * destination, so every destination is checked against `writeRoot` first.
  */
-const copyEntries = (sourceRoot: string, outputDirectory: string, vendor: SdkTarget["vendor"]): string[] => {
+const copyEntries = (sourceRoot: string, outputDirectory: string, vendor: SdkTarget["vendor"], writeRoot: string): string[] => {
     assertEntriesVendorable(sourceRoot, vendor);
 
     const files = vendor.flatMap((entry) => listEntry(sourceRoot, entry));
+
+    for (const file of files) {
+        assertNoSymlinkInside(writeRoot, join(outputDirectory, file));
+    }
 
     for (const entry of vendor) {
         cpSync(join(sourceRoot, entry.from), join(outputDirectory, entry.to), {
@@ -189,9 +195,17 @@ const carriesTransport = (directory: string, target: SdkTarget): boolean => targ
  */
 const vendorAtRef = async (
     ref: string,
-    options: { base: string; language: string; logger: Logger; outputDirectory: string; registryOptions: AddCommandOptions; target: SdkTarget },
+    options: {
+        base: string;
+        language: string;
+        logger: Logger;
+        outputDirectory: string;
+        registryOptions: AddCommandOptions;
+        target: SdkTarget;
+        writeRoot: string;
+    },
 ): Promise<VendorResult | undefined> => {
-    const { base, language, logger, outputDirectory, registryOptions, target } = options;
+    const { base, language, logger, outputDirectory, registryOptions, target, writeRoot } = options;
     const { cleanup, directory } = await resolveItemDirectory(language, { ...registryOptions, ref }, base);
 
     try {
@@ -202,7 +216,7 @@ const vendorAtRef = async (
         }
 
         return {
-            transportFiles: copyEntries(directory, outputDirectory, target.vendor),
+            transportFiles: copyEntries(directory, outputDirectory, target.vendor, writeRoot),
             ref,
             source: `${base}/${language}`,
             versionMatched: ref === resolveCliVersionRef(),
@@ -213,8 +227,8 @@ const vendorAtRef = async (
 };
 
 /** Copy the transport straight out of a local `--from` directory. */
-const vendorFromLocal = (from: string, options: { language: string; outputDirectory: string; target: SdkTarget }): VendorResult => {
-    const { language, outputDirectory, target } = options;
+const vendorFromLocal = (from: string, options: { language: string; outputDirectory: string; target: SdkTarget; writeRoot: string }): VendorResult => {
+    const { language, outputDirectory, target, writeRoot } = options;
     const directory = join(from, language);
 
     if (!existsSync(directory)) {
@@ -228,7 +242,7 @@ const vendorFromLocal = (from: string, options: { language: string; outputDirect
     }
 
     return {
-        transportFiles: copyEntries(directory, outputDirectory, target.vendor),
+        transportFiles: copyEntries(directory, outputDirectory, target.vendor, writeRoot),
         // Deliberately not a git ref. The stamp's job is to say what the output
         // holds, and a working copy is whatever it is on disk — recording the
         // checkout's HEAD would claim a provenance the files may not have.
@@ -260,11 +274,13 @@ const vendorTransport = async (options: {
     ref: string | undefined;
     source: string | undefined;
     target: SdkTarget;
+    /** The directory below which no destination component may be a symlink. */
+    writeRoot: string;
 }): Promise<VendorResult> => {
-    const { allowUnsafeSource, from, language, logger, outputDirectory, ref, source, target } = options;
+    const { allowUnsafeSource, from, language, logger, outputDirectory, ref, source, target, writeRoot } = options;
 
     if (from !== undefined) {
-        return vendorFromLocal(from, { language, outputDirectory, target });
+        return vendorFromLocal(from, { language, outputDirectory, target, writeRoot });
     }
 
     // The registry's option bag, which carries the `--source` gate and the ref
@@ -281,7 +297,7 @@ const vendorTransport = async (options: {
     const attempt = async (candidate: string | undefined): Promise<VendorResult | undefined> => {
         const resolved = source === undefined ? await resolvePinnedSourceRef(candidate, logger) : await resolvePinnedCustomSourceRef(source, candidate);
 
-        return vendorAtRef(resolved, { base, language, logger, outputDirectory, registryOptions, target });
+        return vendorAtRef(resolved, { base, language, logger, outputDirectory, registryOptions, target, writeRoot });
     };
 
     if (ref !== undefined && ref.length > 0) {

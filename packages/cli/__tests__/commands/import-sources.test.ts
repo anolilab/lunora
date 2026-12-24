@@ -872,6 +872,75 @@ describe("storage transfer with a resumable checkpoint", () => {
         expect(worker.uploads).toStrictEqual([]);
     });
 
+    describe("a checkpoint path the checkout made a symlink", () => {
+        let outsideDirectory: string;
+
+        beforeEach(() => {
+            outsideDirectory = mkdtempSync(join(tmpdir(), "lunora-cli-import-outside-"));
+        });
+
+        afterEach(() => {
+            rmSync(outsideDirectory, { force: true, recursive: true });
+        });
+
+        const runTransfer = async (worker: ReturnType<typeof storageWorker>) => {
+            const root = writeDump({ "t.json": JSON.stringify({ x1: {} }) });
+            const storage = join(workDir, "bucket");
+
+            mkdirSync(storage, { recursive: true });
+            writeFileSync(join(storage, "a.txt"), "content", "utf8");
+
+            return runImportCommand({
+                cwd: workDir,
+                fetchImpl: worker.fetchImpl,
+                file: root,
+                from: "firebase",
+                logger: capturingLogger().logger,
+                storageDir: storage,
+                token: "t",
+                url: "http://localhost:8787",
+                withStorage: true,
+            });
+        };
+
+        it("writes a real checkpoint file when nothing is linked", async () => {
+            expect.assertions(2);
+
+            const result = await runTransfer(storageWorker());
+
+            expect(result.code).toBe(0);
+            expect(readFileSync(join(workDir, "lunora", ".import-storage-firebase.ndjson"), "utf8")).toContain('"path":"a.txt"');
+        });
+
+        it("refuses a committed checkpoint symlink before moving any object, leaving its target unchanged", async () => {
+            expect.assertions(3);
+
+            const victim = join(outsideDirectory, "victim");
+
+            writeFileSync(victim, "keep\n", "utf8");
+            mkdirSync(join(workDir, "lunora"), { recursive: true });
+            symlinkSync(victim, join(workDir, "lunora", ".import-storage-firebase.ndjson"));
+
+            const worker = storageWorker();
+            const result = await runTransfer(worker);
+
+            expect(result.code).not.toBe(0);
+            expect(readFileSync(victim, "utf8")).toBe("keep\n");
+            expect(worker.uploads).toStrictEqual([]);
+        });
+
+        it("refuses a checkpoint whose schema directory is a symlink", async () => {
+            expect.assertions(2);
+
+            symlinkSync(outsideDirectory, join(workDir, "lunora"), "dir");
+
+            const result = await runTransfer(storageWorker());
+
+            expect(result.code).not.toBe(0);
+            expect(existsSync(join(outsideDirectory, ".import-storage-firebase.ndjson"))).toBe(false);
+        });
+    });
+
     it("reports a mapped path the transfer never saw instead of guessing at it", async () => {
         expect.assertions(3);
 

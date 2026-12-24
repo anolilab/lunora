@@ -143,12 +143,13 @@ describe("sdk stamp", () => {
             writeOutput("lunora/client.py", "client\n");
             writeOutput("lunora_api/api.py", "api\n");
 
-            writeStamp(
+            writeStamp({
+                generatedFiles: ["lunora_api/models.py", "lunora_api/api.py"],
+                language: "python",
                 outputDirectory,
-                "python",
-                { ref: "local", source: "/x", transportFiles: ["lunora/values.py", "lunora/client.py"], versionMatched: false },
-                ["lunora_api/models.py", "lunora_api/api.py"],
-            );
+                result: { ref: "local", source: "/x", transportFiles: ["lunora/values.py", "lunora/client.py"], versionMatched: false },
+                writeRoot: outputDirectory,
+            });
 
             const stamp = JSON.parse(readFileSync(join(outputDirectory, STAMP_FILE), "utf8")) as Record<string, unknown>;
 

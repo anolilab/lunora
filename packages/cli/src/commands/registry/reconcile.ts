@@ -6,7 +6,7 @@
  * Also handles `entrypointReexports` — injecting `export * from "./lunora/<module>"`
  * into the class-B/C worker entry file.
  */
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 
 import { projectUsesUmbrella } from "@lunora/config";
 import { findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
@@ -15,8 +15,9 @@ import { dirname, join, relative } from "@visulima/path";
 
 import { insertSchemaExtension } from "../../util/insert-schema-extension";
 import type { Logger } from "../../util/logger";
+import { assertNoSymlinkInside, writeFileInside } from "../../util/no-follow-write";
 import type { LockManifest, RegistryLock } from "../../util/registry-lock";
-import { hashContent, readLock, recordedHash, recordFile, recordManifest, writeLock } from "../../util/registry-lock";
+import { assertLockWritable, hashContent, readLock, recordedHash, recordFile, recordManifest, writeLock } from "../../util/registry-lock";
 import renderDiff from "../../util/text-diff";
 import { ALLOWED_BINDING_ROOTS, applyItemResources, bindingNames, planFamilySpecifiers, rewriteUmbrellaImports } from "./apply";
 import type { EntrypointReexport, ReconcileOptions, ReconcileOutcome, RegistryFile, RegistryManifest, ResolvedItem } from "./types";
@@ -116,8 +117,7 @@ const reconcileSchemaExtension = (
     const incoming = readItemFile(itemDirectory, file, useUmbrella, itemKey);
 
     if (!existsSync(destinationPath)) {
-        mkdirSync(dirname(destinationPath), { recursive: true });
-        writeFileSync(destinationPath, incoming, "utf8");
+        writeFileInside(projectRoot, destinationPath, incoming);
     }
 
     // Provenance for `remove`, only for bytes that are the item's own.
@@ -130,8 +130,7 @@ const reconcileSchemaExtension = (
     const result = insertSchemaExtension(existingSchema, itemKey);
 
     if (result.ok) {
-        mkdirSync(dirname(schemaPath), { recursive: true });
-        writeFileSync(schemaPath, result.text, "utf8");
+        writeFileInside(projectRoot, schemaPath, result.text);
         logger.success(`merged .extend(${itemKey}.extension) into lunora/schema.ts`);
 
         return { kind: "written", path: schemaPath };
@@ -190,8 +189,7 @@ const reconcileWholeFile = (
     const current = exists ? readFileSync(destinationPath, "utf8") : "";
 
     const write = (message: string): ReconcileOutcome => {
-        mkdirSync(dirname(destinationPath), { recursive: true });
-        writeFileSync(destinationPath, incoming, "utf8");
+        writeFileInside(projectRoot, destinationPath, incoming);
         recordFile(lock, itemKey, file.to, incoming);
         logger.success(`${message}: ${file.to}`);
 
@@ -246,7 +244,7 @@ const reconcileWholeFile = (
     }
 
     // Changed on both sides — never clobber; drop the incoming copy for manual merge.
-    writeFileSync(`${destinationPath}.new`, incoming, "utf8");
+    writeFileInside(projectRoot, `${destinationPath}.new`, incoming);
     logger.warn(`conflict: ${file.to} has local edits and an upstream update — wrote ${file.to}.new (use --overwrite to take theirs)`);
 
     return { kind: "skipped", path: destinationPath };
@@ -477,6 +475,24 @@ const toLockManifest = (manifest: RegistryManifest, requires: ReadonlyArray<stri
     };
 };
 
+/**
+ * Refuse a linked destination or lock before the first file is written, rather than part-way down the plan with the
+ * project half changed. A `--diff` preview writes nothing, so it checks nothing.
+ */
+const assertPlanWritable = (items: ReadonlyArray<ResolvedItem>, cwd: string, diff: boolean): void => {
+    if (diff) {
+        return;
+    }
+
+    assertLockWritable(cwd);
+
+    for (const { manifest } of items) {
+        for (const file of manifest.files) {
+            assertNoSymlinkInside(cwd, join(cwd, file.to));
+        }
+    }
+};
+
 /** Run the reconcile phase across every resolved item; returns the aggregate outcome. */
 const reconcileItems = (
     items: ReadonlyArray<ResolvedItem>,
@@ -501,6 +517,8 @@ const reconcileItems = (
                   items.map((item) => item.manifest),
                   cwd,
               ));
+
+    assertPlanWritable(items, cwd, reconcileOptions.diff === true);
 
     const lock = readLock(cwd);
 

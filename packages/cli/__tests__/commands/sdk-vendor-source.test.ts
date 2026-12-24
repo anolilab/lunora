@@ -93,6 +93,7 @@ const vendorOptions = (overrides: { ref?: string; source?: string }) => {
         ref: overrides.ref,
         source: overrides.source,
         target,
+        writeRoot: outputDirectory,
     };
 };
 

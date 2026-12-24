@@ -13,10 +13,10 @@
  * parses as garbage and is skipped, costing one repeated object rather than a
  * corrupt file that strands the whole migration.
  */
-import { appendFile, mkdir, readFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { readFile } from "node:fs/promises";
 
 import type { Logger } from "../../../util/logger";
+import { appendFileInside } from "../../../util/no-follow-write";
 
 /** One completed transfer: the provider-side `path` and the R2 `key` it landed at. */
 interface TransferredObject {
@@ -82,10 +82,12 @@ const readTransferProgress = async (checkpointPath: string, logger: Logger): Pro
     return done;
 };
 
-/** Record one completed transfer. Appended immediately, so the checkpoint never trails the work by more than one object. */
-const recordTransfer = async (checkpointPath: string, entry: TransferredObject): Promise<void> => {
-    await mkdir(dirname(checkpointPath), { recursive: true });
-    await appendFile(checkpointPath, `${JSON.stringify(entry)}\n`, "utf8");
+/**
+ * Record one completed transfer. Appended immediately, so the checkpoint never trails the work by more than one object.
+ * The file sits in the checkout, which can commit a symlink in its place, so the append refuses to follow one.
+ */
+const recordTransfer = async (checkpointRoot: string, checkpointPath: string, entry: TransferredObject): Promise<void> => {
+    await appendFileInside(checkpointRoot, checkpointPath, `${JSON.stringify(entry)}\n`);
 };
 
 export { progressFileFor, readTransferProgress, recordTransfer };

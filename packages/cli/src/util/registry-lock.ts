@@ -20,12 +20,13 @@
  * else uses these files".
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 
 import { LunoraError } from "@lunora/errors";
-import { dirname, join } from "@visulima/path";
+import { join } from "@visulima/path";
 
 import { isInstallDestination, VALID_ITEM_NAME } from "../commands/registry/manifest";
+import { assertNoSymlinkInside, writeFileInside } from "./no-follow-write";
 
 /** Current on-disk lock format version. */
 const LOCK_VERSION = 2 as const;
@@ -150,6 +151,11 @@ const readLock = (projectRoot: string): RegistryLock => {
     };
 };
 
+/** Throw if the lock cannot be written without following a symlink; called before a run changes any file. */
+const assertLockWritable = (projectRoot: string): void => {
+    assertNoSymlinkInside(projectRoot, lockPath(projectRoot));
+};
+
 /** Persist the lock (pretty-printed, trailing newline); a lock with no items is deleted. */
 const writeLock = (projectRoot: string, lock: RegistryLock): void => {
     if (Object.keys(lock.items).length === 0) {
@@ -158,10 +164,9 @@ const writeLock = (projectRoot: string, lock: RegistryLock): void => {
         return;
     }
 
-    // An item can fail before its first file creates lunora/; without this the
-    // missing directory would replace that error.
-    mkdirSync(dirname(lockPath(projectRoot)), { recursive: true });
-    writeFileSync(lockPath(projectRoot), `${JSON.stringify(lock, undefined, 2)}\n`, "utf8");
+    // Creates lunora/ too: an item can fail before its first file does, and the
+    // missing directory would otherwise replace that error.
+    writeFileInside(projectRoot, lockPath(projectRoot), `${JSON.stringify(lock, undefined, 2)}\n`);
 };
 
 /** The item recorded under `itemKey`. `Object.hasOwn`, because `constructor` is a valid item name. */
@@ -216,4 +221,4 @@ const recordedHash = (lock: RegistryLock, itemKey: string, destinationRelative: 
     lockItem(lock, itemKey)?.files[destinationRelative];
 
 export type { LockBinding, LockItem, LockManifest, RegistryLock };
-export { hashContent, LOCK_FILE, lockItem, readLock, recordedHash, recordFile, recordManifest, writeLock };
+export { assertLockWritable, hashContent, LOCK_FILE, lockItem, readLock, recordedHash, recordFile, recordManifest, writeLock };

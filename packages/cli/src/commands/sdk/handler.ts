@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 import type { OpenRpcDocument } from "@lunora/codegen";
 import { generateSdk, isTypedSchema, SDK_LANGUAGES, SDK_TARGETS } from "@lunora/codegen";
@@ -9,6 +9,7 @@ import { LunoraError } from "@lunora/errors";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import type { Logger } from "../../util/logger";
+import { assertNoSymlinkInside, writeFileInside, writeRootFor } from "../../util/no-follow-write";
 import { sourceGateError } from "../registry/resolve";
 import type { SdkOptions } from "./index";
 import type { PruneResult } from "./stamp";
@@ -94,7 +95,11 @@ const execute: CommandHandler<SdkOptions> = defineHandler<SdkOptions>(async ({ a
     const specPath = resolve(cwd, options.spec ?? join(resolveSchemaDirectory(cwd), "_generated", "openrpc.json"));
     const outputDirectory = resolve(cwd, options.out ?? join("sdk", language));
 
+    const writeRoot = writeRootFor(cwd, outputDirectory);
+
     const document = readOpenRpcDocument(specPath);
+
+    assertNoSymlinkInside(writeRoot, join(outputDirectory, STAMP_FILE));
 
     // Read before anything is written: the directory's own stamp is what the
     // previous run left behind, and writing the new one overwrites it.
@@ -109,6 +114,13 @@ const execute: CommandHandler<SdkOptions> = defineHandler<SdkOptions>(async ({ a
     }
 
     const { files, undeclared, unrepresentable } = await generateSdk(document, target);
+    const generatedFiles = Object.keys(files);
+
+    // Every generated path is checked before anything is written, so a refusal
+    // leaves the previous generation intact rather than half overwritten.
+    for (const relativePath of generatedFiles) {
+        assertNoSymlinkInside(writeRoot, join(outputDirectory, relativePath));
+    }
 
     // The transport FIRST, and before any generated file is written. It is the
     // step that can fail on a ref, a network or a missing language, and failing
@@ -125,22 +137,18 @@ const execute: CommandHandler<SdkOptions> = defineHandler<SdkOptions>(async ({ a
         ref: options.ref,
         source: options.source,
         target,
+        writeRoot,
     });
 
-    const generatedFiles = Object.keys(files);
-
     for (const [relativePath, contents] of Object.entries(files)) {
-        const destination = join(outputDirectory, relativePath);
-
-        mkdirSync(dirname(destination), { recursive: true });
-        writeFileSync(destination, contents, "utf8");
+        writeFileInside(writeRoot, join(outputDirectory, relativePath), contents);
     }
 
     reportPruned(logger, pruneStale(outputDirectory, previous, { generatedFiles, transportFiles: vendored.transportFiles }));
 
     // Last, so a run that fails anywhere above keeps the previous stamp and the
     // next run can still prune what this one left behind.
-    writeStamp(outputDirectory, language, vendored, generatedFiles);
+    writeStamp({ generatedFiles, language, outputDirectory, result: vendored, writeRoot });
 
     // How many functions still return the untyped placeholder — i.e. declare no
     // `.output()`. Uses the same predicate the emitter does, so the warning can

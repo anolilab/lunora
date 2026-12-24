@@ -12,13 +12,14 @@
  * dev --target node` resolves the latter: both are heavy (a per-platform binary
  * and a native addon), and every other `lunora` install would pay for them.
  */
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 import { COMPOSED_WORKER_ENTRY, resolveSchemaDirectory } from "@lunora/config";
 import { findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 
+import { assertNoSymlinkInside, writeFileInside } from "../../util/no-follow-write";
 import {
     bindingNames,
     declaredVariables,
@@ -1024,6 +1025,9 @@ const realPath = (path: string): string => {
 /** The name esbuild gives the generated server entry it reads from stdin. */
 const SERVER_SOURCEFILE = "lunora-node-server.mjs";
 
+/** Every file the build context holds, each written by this module, esbuild or npm. */
+const NODE_CONTEXT_FILES = [".dockerignore", "Dockerfile", "package-lock.json", "package.json", "README.md", "server.mjs"] as const;
+
 /** Whether `path` is a file on disk, not a virtual module or a directory. */
 const isFile = (path: string): boolean => {
     try {
@@ -1250,6 +1254,13 @@ const buildNodeContainer = async (projectRoot: string, spawner: Spawner): Promis
 
     const directory = join(projectRoot, NODE_DEPLOY_DIRECTORY);
 
+    // esbuild and npm write two of these, and neither refuses a symlink the
+    // checkout committed at the path or at `.lunora/`, so all of them are checked
+    // before the first is written.
+    for (const file of NODE_CONTEXT_FILES) {
+        assertNoSymlinkInside(projectRoot, join(directory, file));
+    }
+
     mkdirSync(directory, { recursive: true });
 
     // Optional native modules the project installs stay external and ship in the image at the same version.
@@ -1289,13 +1300,13 @@ const buildNodeContainer = async (projectRoot: string, spawner: Spawner): Promis
         type: "module",
     };
 
-    writeFileSync(join(directory, "package.json"), `${JSON.stringify(manifest, undefined, 4)}\n`, "utf8");
+    writeFileInside(projectRoot, join(directory, "package.json"), `${JSON.stringify(manifest, undefined, 4)}\n`);
     // A previous deploy's lockfile would pin the previous manifest; npm would reuse what still fits rather than resolve afresh.
     rmSync(join(directory, "package-lock.json"), { force: true });
     await writeLockfile(directory, spawner);
-    writeFileSync(join(directory, "Dockerfile"), renderDockerfile(), "utf8");
-    writeFileSync(join(directory, ".dockerignore"), DOCKERIGNORE, "utf8");
-    writeFileSync(join(directory, "README.md"), renderReadme(env, project.mailQueues), "utf8");
+    writeFileInside(projectRoot, join(directory, "Dockerfile"), renderDockerfile());
+    writeFileInside(projectRoot, join(directory, ".dockerignore"), DOCKERIGNORE);
+    writeFileInside(projectRoot, join(directory, "README.md"), renderReadme(env, project.mailQueues));
 
     return {
         directory,

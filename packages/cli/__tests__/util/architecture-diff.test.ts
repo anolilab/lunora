@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -56,6 +56,31 @@ describe(reportArchitectureDiff, () => {
 
         expect(JSON.parse(readFileSync(join(cwd, ".lunora", "architecture.json"), "utf8"))).toStrictEqual(current);
         expect(reportArchitectureDiff({ current: undefined, cwd: tempDirectory(), environment: undefined, logger: log })).toBeUndefined();
+    });
+
+    it("records nothing through a baseline or state directory the checkout made a symlink, and says so", () => {
+        expect.assertions(4);
+
+        const fileCheckout = tempDirectory();
+        const outside = tempDirectory();
+        const victim = join(outside, "victim");
+        const log = logger();
+
+        writeFileSync(victim, "keep\n", "utf8");
+        mkdirSync(join(fileCheckout, ".lunora"));
+        symlinkSync(victim, join(fileCheckout, ".lunora", "architecture.json"));
+        reportArchitectureDiff({ current: manifest(["billing"], []), cwd: fileCheckout, environment: undefined, logger: log })?.();
+
+        expect(readFileSync(victim, "utf8")).toBe("keep\n");
+        expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("is a symlink"));
+
+        const directoryCheckout = tempDirectory();
+
+        symlinkSync(outside, join(directoryCheckout, ".lunora"), "dir");
+        reportArchitectureDiff({ current: manifest(["billing"], []), cwd: directoryCheckout, environment: "staging", logger: log })?.();
+
+        expect(readdirSync(outside)).toStrictEqual(["victim"]);
+        expect(log.warn).toHaveBeenLastCalledWith(expect.stringContaining(".lunora is a symlink"));
     });
 
     it("reports the last module's removal, and ignores a malformed baseline", () => {

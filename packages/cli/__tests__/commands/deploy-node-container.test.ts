@@ -1367,6 +1367,29 @@ globalThis.fetch = async (input, init) => {
             });
         });
 
+        it.each([
+            ["the state directory", ".lunora"],
+            ["the bundle esbuild writes", join(NODE_DEPLOY_DIRECTORY, "server.mjs")],
+        ])("refuses to write the build context through %s the checkout made a symlink", async (_label, linked) => {
+            expect.assertions(3);
+
+            writeFixture(workdir);
+
+            const outside = mkdtempSync(join(tmpdir(), "lunora-node-outside-"));
+
+            try {
+                mkdirSync(dirname(join(workdir, linked)), { recursive: true });
+                symlinkSync(linked === ".lunora" ? outside : join(outside, "server.mjs"), join(workdir, linked));
+
+                await expect(deploy(workdir)).resolves.toMatchObject({ code: 1, error: expect.stringContaining("is a symlink") });
+                expect(readdirSync(outside)).toStrictEqual([]);
+                // Refused before the first context file, so no half-written context is left beside the link.
+                expect(existsSync(join(workdir, NODE_DEPLOY_DIRECTORY, "package.json"))).toBe(false);
+            } finally {
+                rmSync(outside, { force: true, recursive: true });
+            }
+        });
+
         it.each<[string, Record<string, unknown>, string]>([
             ["a Hyperdrive entry with no binding", { hyperdrive: [{ id: "abc" }] }, "hyperdrive[0] in wrangler.jsonc has none"],
             ["a Hyperdrive binding that is not a string", { hyperdrive: [{ binding: 3, id: "abc" }] }, "hyperdrive[0] in wrangler.jsonc has 3"],

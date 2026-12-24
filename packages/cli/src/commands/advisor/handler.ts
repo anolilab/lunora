@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 
 import type { AdvisorMap, BaselineComparison, Finding } from "@lunora/advisor";
 import { compareToBaseline, parseAdvisorMap, scoreAdvisor } from "@lunora/advisor";
@@ -11,6 +11,7 @@ import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
+import { writeFileInside, writeRootFor } from "../../util/no-follow-write";
 import type { OutputFormat } from "../../util/output-format";
 import DEFAULT_MAP_PATH from "./constants";
 import type { AdvisorOptions } from "./index";
@@ -187,8 +188,7 @@ const runAdvisorCommand = (options: AdvisorCommandOptions): AdvisorCommandResult
 
     if (options.write !== false) {
         const target = resolveIn(projectRoot, options.out ?? DEFAULT_MAP_PATH);
-
-        writeFileSync(target, `${JSON.stringify(map, undefined, 4)}\n`, "utf8");
+        writeFileInside(writeRootFor(projectRoot, dirname(target)), target, `${JSON.stringify(map, undefined, 4)}\n`);
         result.written = target;
     }
 

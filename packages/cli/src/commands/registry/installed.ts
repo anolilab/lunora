@@ -14,7 +14,7 @@ import { EXIT_CODE, exitCodeForError } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { CommandResult } from "../../util/output-format";
 import type { LockItem, RegistryLock } from "../../util/registry-lock";
-import { hashContent, LOCK_FILE, lockItem, readLock, writeLock } from "../../util/registry-lock";
+import { assertLockWritable, hashContent, LOCK_FILE, lockItem, readLock, writeLock } from "../../util/registry-lock";
 import leftoversOf from "./leftovers";
 import { CODE_FILE_RE, workerEntryFiles } from "./reconcile";
 
@@ -452,7 +452,10 @@ const runRegistryRemoveCommand = async (options: RemoveCommandOptions): Promise<
 
         if (options.dryRun !== true) {
             // The lock is written last: after a failed delete, re-running finds
-            // the files already gone as `missing` and finishes.
+            // the files already gone as `missing` and finishes. A lock that cannot
+            // be written is refused before anything is deleted.
+            assertLockWritable(cwd);
+
             for (const path of plan.deleted) {
                 deleteFile(cwd, path);
             }

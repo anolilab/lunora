@@ -448,4 +448,53 @@ describe("lunora registry status / remove", () => {
 
         expect(result.error).toContain("file0.ts");
     });
+
+    describe("a destination the checkout made a symlink", () => {
+        let outside: string;
+
+        beforeEach(() => {
+            outside = mkdtempSync(join(tmpdir(), "lunora-reg-outside-"));
+        });
+
+        afterEach(() => {
+            rmSync(outside, { force: true, recursive: true });
+        });
+
+        it.each([
+            ["an item file", "lunora/foo/a.ts"],
+            ["the registry lock", LOCK],
+        ])("refuses to write %s through a dangling symlink, creating nothing outside", async (_label, linked) => {
+            expect.assertions(3);
+
+            mkdirSync(dirname(join(workdir, linked)), { recursive: true });
+            symlinkSync(join(outside, "created"), join(workdir, linked));
+
+            const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: logger(), names: ["foo"], yes: true });
+
+            expect(result.error).toContain("is a symlink");
+            expect(existsSync(join(outside, "created"))).toBe(false);
+            // Refused before the first item file, not part-way down the plan.
+            expect(present("lunora/foo/b.ts")).toBe(false);
+        });
+
+        it("refuses to remove when the lock is a symlink, before deleting any file", async () => {
+            expect.assertions(5);
+
+            await add("foo");
+
+            const victim = join(outside, "victim.json");
+
+            writeFileSync(victim, read(LOCK), "utf8");
+            rmSync(join(workdir, LOCK));
+            symlinkSync(victim, join(workdir, LOCK));
+
+            const before = readFileSync(victim, "utf8");
+            const result = await remove(["foo"]);
+
+            expect(result.error).toContain("is a symlink");
+            expect(readFileSync(victim, "utf8")).toBe(before);
+            expect(present("lunora/foo/a.ts")).toBe(true);
+            expect(present("lunora/foo/b.ts")).toBe(true);
+        });
+    });
 });

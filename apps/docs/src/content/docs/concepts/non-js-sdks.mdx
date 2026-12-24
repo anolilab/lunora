@@ -68,6 +68,12 @@ escapes the output directory or runs through a symlink, reporting each refusal a
 warning. A stamp from an older CLI does not record what it generated, so the first
 regeneration after an upgrade removes nothing; delete any leftover files by hand.
 
+Writing is stricter than pruning. If any file the run would write, or any directory
+between the project root and that file, is a symlink, the command fails before it
+writes any file, and names the link. A repository can commit a symlink at those
+paths, and following it would overwrite a file outside the project. With an `--out`
+outside the project, only the paths below that directory are checked.
+
 | Flag            | For                                                                |
 | --------------- | ------------------------------------------------------------------ |
 | `--out <dir>`   | Output directory (default `./sdk/<lang>`)                          |

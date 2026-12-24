@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -68,6 +68,35 @@ describe("lunora advisor", () => {
         const onDisk = JSON.parse(readFileSync(join(workdir, "lunora.advisor.map.json"), "utf8"));
 
         expect(onDisk.version).toBe(result.map?.version);
+    });
+
+    it("refuses to write the default map through a symlink the checkout committed", () => {
+        expect.assertions(2);
+
+        const outside = mkdtempSync(join(tmpdir(), "lunora-advisor-outside-"));
+
+        try {
+            symlinkSync(join(outside, "created"), join(workdir, "lunora.advisor.map.json"));
+
+            expect(() => runAdvisorCommand({ cwd: workdir, logger: recordingLogger().logger })).toThrow("lunora.advisor.map.json is a symlink");
+            expect(existsSync(join(outside, "created"))).toBe(false);
+        } finally {
+            rmSync(outside, { force: true, recursive: true });
+        }
+    });
+
+    it("still writes to an explicit --out outside the project", () => {
+        expect.assertions(1);
+
+        const outside = mkdtempSync(join(tmpdir(), "lunora-advisor-outside-"));
+
+        try {
+            const result = runAdvisorCommand({ cwd: workdir, logger: recordingLogger().logger, out: join(outside, "map.json") });
+
+            expect(result.written).toBe(join(outside, "map.json"));
+        } finally {
+            rmSync(outside, { force: true, recursive: true });
+        }
     });
 
     it("honours --write false", () => {

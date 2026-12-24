@@ -9,10 +9,11 @@
 
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 
 import { resolveCliVersion } from "../../util/cli-manifest";
+import { writeFileInside } from "../../util/no-follow-write";
 
 /** The sidecar recording which transport vintage the output holds, and what it wrote. */
 const STAMP_FILE = "lunora-transport.json";
@@ -140,7 +141,15 @@ const hashWrittenFiles = (outputDirectory: string, paths: ReadonlyArray<string>)
  * transport and the surface above it came from one release, which is exactly what
  * the fallback path can silently break.
  */
-const writeStamp = (outputDirectory: string, language: string, result: VendorResult, generatedFiles: ReadonlyArray<string>): void => {
+const writeStamp = (options: {
+    generatedFiles: ReadonlyArray<string>;
+    language: string;
+    outputDirectory: string;
+    result: VendorResult;
+    /** The directory below which no path component may be a symlink. */
+    writeRoot: string;
+}): void => {
+    const { generatedFiles, language, outputDirectory, result, writeRoot } = options;
     const stamp = {
         cliVersion: resolveCliVersion(),
         format: STAMP_FORMAT,
@@ -156,7 +165,7 @@ const writeStamp = (outputDirectory: string, language: string, result: VendorRes
         versionMatched: result.versionMatched,
     };
 
-    writeFileSync(join(outputDirectory, STAMP_FILE), `${JSON.stringify(stamp, undefined, 4)}\n`, "utf8");
+    writeFileInside(writeRoot, join(outputDirectory, STAMP_FILE), `${JSON.stringify(stamp, undefined, 4)}\n`);
 };
 
 /** The comparable form of a stamp entry; a non-string has none and so matches nothing. */

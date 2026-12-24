@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -961,6 +961,34 @@ describe("lunora dev lifecycle", () => {
                 }
             }
         }, 20_000);
+
+        it("refuses a capture log the checkout made a symlink, before truncating its target or spawning", async () => {
+            expect.assertions(2);
+
+            const outside = mkdtempSync(join(tmpdir(), "lunora-dev-outside-"));
+            const victim = join(outside, "victim");
+
+            try {
+                writeFileSync(victim, "keep\n", "utf8");
+                mkdirSync(join(workdir, ".lunora"), { recursive: true });
+                symlinkSync(victim, join(workdir, DEV_LOG_FILE));
+
+                await expect(
+                    runDevBackground({
+                        command: { args: ["-e", ""], command: process.execPath },
+                        cwd: workdir,
+                        json: false,
+                        logger: recordingLogger().logger,
+                        pollIntervalMs: 1,
+                        probe: async () => false,
+                        readyTimeoutMs: 2000,
+                    }),
+                ).rejects.toThrow("is a symlink");
+                expect(readFileSync(victim, "utf8")).toBe("keep\n");
+            } finally {
+                rmSync(outside, { force: true, recursive: true });
+            }
+        });
 
         it("blocks until the state record + probe confirm readiness, then prints URL and pid", async () => {
             expect.assertions(4);

@@ -13,8 +13,7 @@
  */
 import type { ChildProcess } from "node:child_process";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
-import { dirname } from "node:path";
+import { closeSync, existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import type { DevServerState } from "@lunora/config";
@@ -51,6 +50,7 @@ import type { ReadinessProbe } from "../../util/dev-probe";
 import { defaultProbe, POLL_INTERVAL_MS, resolveReadyTimeoutMs } from "../../util/dev-probe";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
+import { openFileInside } from "../../util/no-follow-write";
 import { printJson } from "../../util/output-format";
 import { spawnShellCompat } from "../../util/spawn";
 import daemonArguments from "./daemon-arguments";
@@ -182,12 +182,11 @@ type DetachedSpawner = (descriptor: {
  * and unrefs so the parent can exit while the child lives on. The log is
  * created owner-only (0600): dev output routinely echoes `.dev.vars` secrets,
  * tokens, and connection strings, which must not be world-readable on a
- * multi-user machine.
+ * multi-user machine. The log sits in the checkout, which can commit a symlink
+ * in its place, so the truncating open refuses to follow one.
  */
 const defaultDetachedSpawner: DetachedSpawner = (descriptor) => {
-    mkdirSync(dirname(descriptor.logPath), { recursive: true });
-
-    const logFd = openSync(descriptor.logPath, "w", 0o600);
+    const logFd = openFileInside(descriptor.cwd, descriptor.logPath, 0o600);
 
     let child: ChildProcess;
 

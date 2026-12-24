@@ -367,4 +367,76 @@ describe("lunora sdk generate", () => {
         // files and no stamp behind in the (created but empty) output directory.
         expect(existsSync(outputDirectory) ? readdirSync(outputDirectory) : []).toStrictEqual([]);
     });
+
+    describe("a destination the checkout made a symlink", () => {
+        let outsideDirectory: string;
+
+        beforeEach(() => {
+            outsideDirectory = mkdtempSync(join(tmpdir(), "lunora-sdk-outside-"));
+        });
+
+        afterEach(() => {
+            rmSync(outsideDirectory, { force: true, recursive: true });
+        });
+
+        it("still writes to an explicit --out outside the working directory", async () => {
+            expect.assertions(2);
+
+            const outputDirectory = join(outsideDirectory, "python-sdk");
+            const { code } = await runSdk({ from: transportRoot, lang: "python", out: outputDirectory, spec: writeSpec(SPEC) });
+
+            expect(code).toBe(0);
+            expect(existsSync(join(outputDirectory, "lunora-transport.json"))).toBe(true);
+        });
+
+        it("refuses a stamp symlink before writing anything, leaving its target unchanged", async () => {
+            expect.assertions(4);
+
+            const victim = join(outsideDirectory, "victim");
+            const outputDirectory = join(workdir, "sdk", "python");
+
+            writeFileSync(victim, "keep\n", "utf8");
+            mkdirSync(outputDirectory, { recursive: true });
+            symlinkSync(victim, join(outputDirectory, "lunora-transport.json"));
+
+            const { code, output } = await runSdk({ from: transportRoot, lang: "python", spec: writeSpec(SPEC) });
+
+            expect(code).toBe(2);
+            expect(output).toContain("lunora-transport.json is a symlink");
+            expect(readFileSync(victim, "utf8")).toBe("keep\n");
+            expect(readdirSync(outputDirectory)).toStrictEqual(["lunora-transport.json"]);
+        });
+
+        it.each([
+            ["a generated-surface directory", join("sdk", "python", "lunora_api")],
+            ["the output directory itself", join("sdk", "python")],
+        ])("writes nothing through %s that is a symlink", async (_label, linked) => {
+            expect.assertions(3);
+
+            mkdirSync(join(workdir, linked, ".."), { recursive: true });
+            symlinkSync(outsideDirectory, join(workdir, linked), "dir");
+
+            const { code } = await runSdk({ from: transportRoot, lang: "python", spec: writeSpec(SPEC) });
+
+            expect(code).toBe(2);
+            expect(readdirSync(outsideDirectory)).toStrictEqual([]);
+            // Refused before the transport is vendored, not after it landed beside the link.
+            expect(existsSync(join(workdir, "sdk", "python", "lunora", "client.py"))).toBe(false);
+        });
+
+        it("refuses a transport file that is a symlink, leaving its target unchanged", async () => {
+            expect.assertions(2);
+
+            const victim = join(outsideDirectory, "victim");
+
+            writeFileSync(victim, "keep\n", "utf8");
+            mkdirSync(join(workdir, "sdk", "python", "lunora"), { recursive: true });
+            symlinkSync(victim, join(workdir, "sdk", "python", "lunora", "client.py"));
+
+            const { code } = await runSdk({ from: transportRoot, lang: "python", spec: writeSpec(SPEC) });
+
+            expect(code).toBe(2);
+            expect(readFileSync(victim, "utf8")).toBe("keep\n");
+        });
+    });
 });

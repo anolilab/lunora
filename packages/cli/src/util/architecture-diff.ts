@@ -7,12 +7,13 @@
  * Like the schema baseline, the manifest is recorded only AFTER the deploy
  * succeeds, so a failed deploy keeps diffing against what is actually live.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import type { ArchitectureEdge, ArchitectureManifest } from "../../../../shared/architecture-manifest";
 import { EMPTY_ARCHITECTURE } from "../../../../shared/architecture-manifest";
 import type { Logger } from "./logger";
+import { writeFileInside } from "./no-follow-write";
 
 /** Lines listed per section before the rest collapse into a count. */
 const MAX_LINES = 20;
@@ -124,8 +125,7 @@ const reportArchitectureDiff = (options: {
     return () => {
         // The deploy is already live; a baseline that cannot be written only costs the next diff.
         try {
-            mkdirSync(dirname(path), { recursive: true });
-            writeFileSync(path, `${JSON.stringify(current, undefined, 2)}\n`, "utf8");
+            writeFileInside(cwd, path, `${JSON.stringify(current, undefined, 2)}\n`);
         } catch (error) {
             logger.warn(`could not record the deployed architecture at ${path}: ${error instanceof Error ? error.message : String(error)}`);
         }
