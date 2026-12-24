@@ -30,8 +30,14 @@ import { fromBase64Url, toBase64Url } from "../../../../shared/base64";
 import { PLAN_LOOKUP_TIMEOUT_MS } from "../plans/plan-resolver";
 import { constantTimeEqual } from "../security/constant-time-equal";
 
-/** Cookie the dispatcher sets once a preview password has been accepted. */
-const PREVIEW_COOKIE_NAME = "__lunora_preview";
+/**
+ * Cookie the dispatcher sets once a preview password has been accepted.
+ *
+ * `__Host-` so browsers accept it only host-only, `Secure` and on `Path=/`. Previews share
+ * a parent domain, and without the prefix code on a sibling preview could set a same-named
+ * cookie for that domain which the browser sends first, hiding the real one.
+ */
+const PREVIEW_COOKIE_NAME = "__Host-lunora_preview";
 
 /** Domain-separation label — see the module note on why the key is derived rather than reused. */
 const SIGNING_LABEL = "lunora-preview-auth-v1";
@@ -156,7 +162,8 @@ export const readCookie = (header: null | string): string | undefined => {
  * half-finished code runs; `Secure` because previews are HTTPS-only; `SameSite=Lax`
  * so following a shared link still carries it while a cross-site POST does not.
  * Host-scoped (no `Domain`) so the browser does not offer it to sibling previews —
- * belt to the signed scope's braces.
+ * belt to the signed scope's braces. The `__Host-` name requires exactly these
+ * attributes; a browser drops the cookie if one is missing.
  */
 export const previewCookieHeader = (token: string): string =>
     `${PREVIEW_COOKIE_NAME}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${String(Math.floor(PREVIEW_SESSION_MS / 1000))}`;
@@ -177,16 +184,32 @@ const PREVIEW_LOGIN_STYLE =
     "input{background:#161c24;color:inherit}button{background:#e3e8ef;color:#0d1117;border:0;cursor:pointer;font-weight:600}" +
     ".e{color:#de7a70;font-size:14px}";
 
-/** What the login page tells the visitor under the form: nothing, a wrong password, or a control plane that did not answer. */
-type LoginNotice = "none" | "rejected" | "unavailable";
+/**
+ * What the login page tells the visitor under the form: nothing, a wrong password, a control
+ * plane that refused to check it (429: the project's or this client's attempts are spent), or a
+ * control plane that did not answer.
+ */
+type LoginNotice = "none" | "rejected" | "throttled" | "unavailable";
 
 const LOGIN_NOTICES: Record<LoginNotice, string> = {
     none: "",
     rejected: `<p class="e">That password did not match.</p>`,
+    throttled: `<p class="e">Too many wrong passwords for this preview. Try again in a few minutes.</p>`,
     unavailable: `<p class="e">The password could not be checked right now. Try again in a moment.</p>`,
 };
 
-const previewLoginPage = (notice: LoginNotice): Response =>
+const NO_STORE_HTML = { "cache-control": "no-store", "content-type": "text/html; charset=utf-8" } as const;
+
+/** Status and headers per notice; see {@link previewLoginPage}. */
+const LOGIN_RESPONSES: Record<LoginNotice, { headers: Record<string, string>; status: number }> = {
+    none: { headers: NO_STORE_HTML, status: 401 },
+    rejected: { headers: NO_STORE_HTML, status: 401 },
+    // Only when the control plane's 429 carries no usable `retry-after` of its own.
+    throttled: { headers: { ...NO_STORE_HTML, "retry-after": "60" }, status: 429 },
+    unavailable: { headers: { ...NO_STORE_HTML, "retry-after": "30" }, status: 503 },
+};
+
+const previewLoginPage = (notice: LoginNotice, retryAfter?: string): Response =>
     new Response(
         `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -204,11 +227,15 @@ ${LOGIN_NOTICES[notice]}
         // or an uptime check must not record a protected preview as healthy
         // content. `no-store` because a cached prompt would survive the login. An
         // unanswered check is the dispatcher's 503 with `retry-after`, as when the
-        // control plane is unconfigured, not a wrong password.
-        notice === "unavailable"
-            ? { headers: { "cache-control": "no-store", "content-type": "text/html; charset=utf-8", "retry-after": "30" }, status: 503 }
-            : { headers: { "cache-control": "no-store", "content-type": "text/html; charset=utf-8" }, status: 401 },
+        // control plane is unconfigured, not a wrong password. A spent budget is a
+        // 429: the password was not checked, so "did not match" would be untrue.
+        retryAfter === undefined
+            ? LOGIN_RESPONSES[notice]
+            : { ...LOGIN_RESPONSES[notice], headers: { ...LOGIN_RESPONSES[notice].headers, "retry-after": retryAfter } },
     );
+
+/** A `retry-after` in whole seconds, the only form the login page passes on. */
+const RETRY_AFTER_SECONDS = /^\d{1,6}$/u;
 
 /** The control plane as the login flow uses it: the bearer, and the base URL with no trailing slash. */
 interface PreviewControlPlane {
@@ -225,13 +252,16 @@ interface PreviewControlPlane {
  * Forwards the END USER's address so the control plane can throttle guesses per
  * attacker. Without it every attempt keys on the dispatcher, which neither
  * isolates one grinder nor stops them throttling everybody else.
+ *
+ * A 429 keeps the control plane's `retry-after` (whole seconds), because the two
+ * throttles behind it refill at very different rates.
  */
 const passwordVerdict = async (
     password: string,
     scriptName: string,
     plane: PreviewControlPlane,
     clientIp: null | string,
-): Promise<"accepted" | "rejected" | "unavailable"> => {
+): Promise<{ notice: "accepted" | "rejected" | "unavailable" } | { notice: "throttled"; retryAfter: string | undefined }> => {
     try {
         const response = await fetch(`${plane.url}/v1/tenants/preview-auth`, {
             body: JSON.stringify({ password, scriptName }),
@@ -246,18 +276,24 @@ const passwordVerdict = async (
         });
 
         if (response.status >= 500) {
-            return "unavailable";
+            return { notice: "unavailable" };
+        }
+
+        if (response.status === 429) {
+            const retryAfter = response.headers.get("retry-after") ?? "";
+
+            return { notice: "throttled", retryAfter: RETRY_AFTER_SECONDS.test(retryAfter) ? retryAfter : undefined };
         }
 
         if (!response.ok) {
-            return "rejected";
+            return { notice: "rejected" };
         }
 
         const body: { ok?: boolean } = await response.json();
 
-        return body.ok === true ? "accepted" : "rejected";
+        return { notice: body.ok === true ? "accepted" : "rejected" };
     } catch {
-        return "unavailable";
+        return { notice: "unavailable" };
     }
 };
 
@@ -316,8 +352,12 @@ const handlePreviewLogin = async (request: Request, scriptName: string, scope: s
 
     const verdict = await passwordVerdict(password, scriptName, plane, request.headers.get("cf-connecting-ip"));
 
-    if (verdict !== "accepted") {
-        return previewLoginPage(verdict);
+    if (verdict.notice === "throttled") {
+        return previewLoginPage("throttled", verdict.retryAfter);
+    }
+
+    if (verdict.notice !== "accepted") {
+        return previewLoginPage(verdict.notice);
     }
 
     // 303 so the browser follows with GET — a 302 would replay the POST.

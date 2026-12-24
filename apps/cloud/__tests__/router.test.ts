@@ -623,7 +623,7 @@ describe("mistyped JSON body fields", () => {
 
     it("400s a preview password that is not a string", async () => {
         const ADMIN_BEARER = "admin-secret";
-        const runQuery = vi.fn<ActionPort>();
+        const runMutation = vi.fn<ActionPort>();
         const request = new Request("https://control.lunora.app/v1/tenants/preview-auth", {
             body: JSON.stringify({ password: 1234, scriptName: "acme-preview" }),
             headers: {
@@ -634,10 +634,10 @@ describe("mistyped JSON body fields", () => {
             method: "POST",
         });
 
-        const response = await createDeployRouter().fetch(request, routerEnv(vi.fn<ActionPort>(), runQuery));
+        const response = await createDeployRouter().fetch(request, routerEnv(runMutation, vi.fn<ActionPort>()));
 
         expect(response.status).toBe(400);
-        expect(runQuery).not.toHaveBeenCalled();
+        expect(runMutation).not.toHaveBeenCalled();
     });
 
     it("skips a tail batch that is not an object or names no string script, and ingests the rest", async () => {

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
     guardProtectedPreview,
+    PREVIEW_COOKIE_NAME,
     PREVIEW_SESSION_MS,
     previewCookieHeader,
     readCookie,
@@ -99,21 +100,26 @@ describe(signPreviewToken, () => {
 
 describe(readCookie, () => {
     it("reads the preview cookie out of a multi-cookie header", () => {
-        expect(readCookie("a=1; __lunora_preview=abc.def; b=2")).toBe("abc.def");
+        expect(readCookie(`a=1; ${PREVIEW_COOKIE_NAME}=abc.def; b=2`)).toBe("abc.def");
     });
 
     /** A base64url token can contain no `=`, but the joined value does — a naive split would truncate it. */
     it("keeps a value containing an equals sign intact", () => {
-        expect(readCookie("__lunora_preview=abc=def")).toBe("abc=def");
+        expect(readCookie(`${PREVIEW_COOKIE_NAME}=abc=def`)).toBe("abc=def");
     });
 
     it("does not match a cookie whose name merely ends with the target", () => {
-        expect(readCookie("not__lunora_preview=abc")).toBeUndefined();
+        expect(readCookie(`not${PREVIEW_COOKIE_NAME}=abc`)).toBeUndefined();
     });
 
     it("answers undefined for an absent header or cookie", () => {
         expect(readCookie(null)).toBeUndefined();
         expect(readCookie("other=1")).toBeUndefined();
+    });
+
+    /** Browsers accept a `__Host-` cookie only host-only, so a sibling preview cannot set one for the shared parent domain. */
+    it("reads the host-only cookie past an unprefixed one of the same base name sent ahead of it", () => {
+        expect(readCookie(`__lunora_preview=other.sig; ${PREVIEW_COOKIE_NAME}=valid.sig`)).toBe("valid.sig");
     });
 });
 
@@ -131,6 +137,11 @@ describe(previewCookieHeader, () => {
         expect(header).toContain("SameSite=Lax");
         expect(header).toContain("Path=/");
         expect(header).not.toContain("Domain=");
+    });
+
+    /** The prefix is what stops a parent-domain cookie from shadowing this one; its attributes are what browsers require of it. */
+    it("names the cookie with the __Host- prefix", () => {
+        expect(previewCookieHeader("abc.def")).toMatch(/^__Host-[^=]+=abc\.def; Path=\/;/u);
     });
 });
 
@@ -211,5 +222,22 @@ describe(guardProtectedPreview, () => {
 
         expect(response?.status).toBe(401);
         await expect(response?.text()).resolves.toContain("did not match");
+    });
+
+    /** The control plane did not check the password, so the page must not claim it was wrong. */
+    it("answers 429 without a cookie when the project's wrong-password budget is spent", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn<typeof fetch>(async () =>
+                Response.json({ error: "too many wrong passwords for this preview" }, { headers: { "retry-after": "97" }, status: 429 }),
+            ),
+        );
+
+        const response = await guardProtectedPreview(login("password=hunter2"), LOGIN, "acme-pr-42", SCOPE, PLANE);
+
+        expect(response?.status).toBe(429);
+        expect(response?.headers.get("retry-after")).toBe("97");
+        expect(response?.headers.get("set-cookie")).toBeNull();
+        await expect(response?.text()).resolves.toContain("Too many wrong passwords");
     });
 });

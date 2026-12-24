@@ -16,6 +16,12 @@ The preview password gate protects previews only. Setting a password on a
 preview does not restrict production, and a production app with no sign-in
 configured is open to everyone who finds it.
 
+Wrong passwords are limited per project, across all of its previews: after 30
+in an hour, the gate stops checking passwords, even the right one, and refills
+at one attempt every two minutes. Visitors who have already signed in stay
+signed in, and setting a new password clears the limit. Choose a long password,
+because the limit slows guessing down but does not stop it.
+
 ## Make a production app sign-in only
 
 Add authentication to the app with the CLI:

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { previewCookieHeader, signPreviewToken } from "../src/dispatcher/preview-auth";
+import { PREVIEW_COOKIE_NAME, previewCookieHeader, signPreviewToken } from "../src/dispatcher/preview-auth";
 import dispatcher from "../src/dispatcher/worker";
 import { dispatcherEnv } from "./_helpers/dispatcher-env";
 
@@ -89,7 +89,19 @@ describe("deployment protection", () => {
 
     it("lets a request with a valid cookie through to the tenant", async () => {
         const token = await signPreviewToken(SCRIPT, SCOPE, CONTROL_PLANE_TOKEN);
-        const response = await dispatcher.fetch(get(`__lunora_preview=${token}`), makeEnv());
+        const response = await dispatcher.fetch(get(`${PREVIEW_COOKIE_NAME}=${token}`), makeEnv());
+
+        expect(response.status).toBe(200);
+        expect(tenantFetch).toHaveBeenCalledTimes(1);
+    });
+
+    /**
+     * Previews share a parent domain. Code on one preview can set an unprefixed cookie for that
+     * domain, and browsers send it ahead of the host's own; the host-only cookie must still open it.
+     */
+    it("lets a valid cookie through when a parent-domain cookie of the same base name is sent first", async () => {
+        const token = await signPreviewToken(SCRIPT, SCOPE, CONTROL_PLANE_TOKEN);
+        const response = await dispatcher.fetch(get(`__lunora_preview=other.sig; ${PREVIEW_COOKIE_NAME}=${token}`), makeEnv());
 
         expect(response.status).toBe(200);
         expect(tenantFetch).toHaveBeenCalledTimes(1);
@@ -101,7 +113,7 @@ describe("deployment protection", () => {
      */
     it("rejects a cookie minted for a different preview", async () => {
         const token = await signPreviewToken("acme-pr-99", SCOPE, CONTROL_PLANE_TOKEN);
-        const response = await dispatcher.fetch(get(`__lunora_preview=${token}`), makeEnv());
+        const response = await dispatcher.fetch(get(`${PREVIEW_COOKIE_NAME}=${token}`), makeEnv());
 
         expect(response.status).toBe(401);
         expect(tenantFetch).not.toHaveBeenCalled();
@@ -110,7 +122,7 @@ describe("deployment protection", () => {
     /** Changing the password changes the scope the plan lookup sends, which revokes every cookie issued before. */
     it("rejects a cookie issued under the project's previous password", async () => {
         const token = await signPreviewToken(ROTATED_SCRIPT, "scope-old", CONTROL_PLANE_TOKEN);
-        const response = await dispatcher.fetch(get(`__lunora_preview=${token}`, ROTATED_SCRIPT), makeEnv());
+        const response = await dispatcher.fetch(get(`${PREVIEW_COOKIE_NAME}=${token}`, ROTATED_SCRIPT), makeEnv());
 
         expect(response.status).toBe(401);
         expect(tenantFetch).not.toHaveBeenCalled();

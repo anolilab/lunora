@@ -35,7 +35,7 @@ interface IndexRange {
 const RATE_LIMIT_TABLE = "rateLimits";
 
 /**
- * Add a working `query()` (plus `rateLimits`-scoped `insert`/`patch`/`delete`)
+ * Add a working `query()` (plus `rateLimits`-scoped `insert`/`patch`/`patchIf`/`delete`)
  * to a hand-rolled `ctx.db` double. Returns a new object; the input is untouched.
  */
 const withRateLimitStore = (database: Record<string, unknown>): Record<string, unknown> => {
@@ -93,6 +93,30 @@ const withRateLimitStore = (database: Record<string, unknown>): Record<string, u
             }
 
             return Promise.resolve();
+        },
+
+        // The store writes an existing bucket through this compare-and-set, matching the value it
+        // read; a stored row with no `prev` answers a `prev: null` condition, as the real store does.
+        patchIf: (table: string, id: string, args: { patch: Record<string, unknown>; where: Record<string, unknown> }) => {
+            const key = keyById.get(id);
+
+            if (key === undefined) {
+                const original = database.patchIf as ((table: string, id: string, args: unknown) => Promise<unknown>) | undefined;
+
+                return original?.(table, id, args) ?? Promise.resolve({ applied: false, doc: null });
+            }
+
+            const existing = byKey.get(key);
+
+            if (existing === undefined || !Object.entries(args.where).every(([field, value]) => (Reflect.get(existing, field) ?? null) === (value ?? null))) {
+                return Promise.resolve({ applied: false, doc: existing ?? null });
+            }
+
+            const updated = { ...existing, ...args.patch };
+
+            byKey.set(key, updated);
+
+            return Promise.resolve({ applied: true, doc: updated });
         },
 
         // The store reads by equality through `findFirst` (`packages/ratelimit/src/store.ts`),

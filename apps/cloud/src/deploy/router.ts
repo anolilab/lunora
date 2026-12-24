@@ -1,6 +1,7 @@
 import { RateLimiter } from "@lunora/ratelimit";
 import type { ExecutionContextLike } from "@lunora/runtime";
 
+import { ipRateLimitKey } from "../../../../shared/ip-rate-limit-key";
 import { api } from "../../lunora/_generated/api";
 import { handleBackupNowRoute, handleDownloadRoute, handleRestoreRoute } from "../backup/tenant-routes";
 import { BOX_RELEASE_PATH, HOSTD_MANIFEST_PATH } from "../boxes/urls";
@@ -321,7 +322,13 @@ export const createDeployRouter = (): HttpRouterLike => {
             // DoS (send a victim's address ten times, lock them out of their own
             // preview). Composed, a spoofer can only ever divide their OWN budget, and
             // a victim's bucket is unreachable from another connection.
-            verdict = await limiter.limit("previewAuth", { key: `${ip}|${request.headers.get("x-lunora-client-ip") ?? ""}` });
+            //
+            // Each half is collapsed to its IPv6 /64 here because the limiter only
+            // collapses a key that is a bare address, which this composite is not;
+            // otherwise every address in one subscriber's /64 gets its own bucket.
+            // This bucket is per isolate; the project-wide budget in
+            // `projects.verifyPreviewPassword` is the durable bound.
+            verdict = await limiter.limit("previewAuth", { key: `${ipRateLimitKey(ip)}|${ipRateLimitKey(request.headers.get("x-lunora-client-ip") ?? "")}` });
         } else if (tier === "telemetry") {
             const ipVerdict = await limiter.limit("telemetryIp", { key: ip });
 
