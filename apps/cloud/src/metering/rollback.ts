@@ -89,8 +89,12 @@ export interface UsageRollbackPorts {
     read: (window: UsageWindow) => Promise<UsageRow[]>;
     /** Append one row to the `platformUsage` ledger. */
     record: (record: UsageRecord) => Promise<void>;
-    /** Resolve a resource (`deployments.resourceRef`) → its org/deployment, or undefined if unknown. */
-    resolveResource: (resourceRef: string) => UsageAttribution | undefined;
+
+    /**
+     * Resolve a resource (`deployments.resourceRef`) → the org/deployment that held it over `window`,
+     * or undefined if that cannot be stated.
+     */
+    resolveResource: (resourceRef: string, window: UsageWindow) => UsageAttribution | undefined;
     /** Advance the checkpoint to `ms`, after a window was read and recorded. */
     setCheckpoint: (ms: number) => Promise<void>;
 }
@@ -209,7 +213,7 @@ const recordRow = async (ports: UsageRollbackPorts, row: UsageRow, part: UsageWi
         return tally;
     }
 
-    const attribution = ports.resolveResource(row.resourceRef);
+    const attribution = ports.resolveResource(row.resourceRef, part);
 
     if (!attribution) {
         return { ...tally, skipped: 1, unattributed: meters.reduce((sum, { quantity }) => sum + quantity, 0) };

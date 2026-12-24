@@ -1,14 +1,17 @@
 import { LunoraError } from "@lunora/server";
 
+import { heldSpans } from "../src/deploy/tenure";
 import type { FirewallEvent, OrganizationHostnames } from "../src/edge/protection";
 import { edgeBudget, MAX_FIREWALL_WINDOW_MS, organizationHostnames, RATE_LIMIT_PERIODS, RATE_LIMIT_REQUESTS } from "../src/edge/protection";
 import type { TargetEnvironment } from "../src/targets/registry";
 import { registeredFleet } from "../src/targets/registry";
-import type { Id } from "./_generated/dataModel";
+import type { Doc as Document_, Id } from "./_generated/dataModel";
 import type { MutationCtx as MutationContext } from "./_generated/server";
 import { action, internalMutation, mutation, query, v } from "./_generated/server";
 import { assertMember } from "./authz";
+import { servingDeployment } from "./deployments";
 import { rateLimit } from "./guards";
+import { collectAll } from "./paginate";
 import { boundedString, LIMITS } from "./validators";
 
 /**
@@ -218,15 +221,16 @@ const RECURSION_AUDIT_WINDOW_MS = 60_000;
 
 /**
  * Record that the dispatcher terminated a request chain (`POST /v1/tenants/recursion`,
- * admin-token gated). The organization is the one that owns the script's
- * deployment row — never a value the caller sends — and a script that is not
- * a deployment records nothing. Bounded: one entry per script per minute.
+ * admin-token gated). The organization is the one whose deployment the script
+ * serves now ({@link servingDeployment}) — never a value the caller sends, and
+ * never a previous holder of the alias whose `destroyed` rows remain. A script
+ * whose serving deployment cannot be stated records nothing. Bounded: one entry
+ * per script per minute.
  */
 export const recordRecursionStop = internalMutation
     .input({ depth: v.number(), scriptName: boundedString(LIMITS.name) })
     .mutation(async ({ ctx: context, args }): Promise<{ recorded: boolean }> => {
-        const { page } = await context.db.deployments.findMany({ limit: 1, where: { scriptName: args.scriptName } });
-        const deployment = page[0];
+        const deployment = await servingDeployment(context, args.scriptName);
 
         if (!deployment) {
             return { recorded: false };
@@ -255,6 +259,52 @@ export const recordRecursionStop = internalMutation
         return { recorded: true };
     });
 
+/**
+ * When the org began to hold each of its edge hostnames: an alias hostname from
+ * the start of the org's current tenure of the alias (its open span, the claim
+ * included), a custom domain from its verification. A hostname with several
+ * rights takes the earliest.
+ */
+const hostnameSince = async (
+    context: { db: Pick<MutationContext["db"], "aliasOwnership"> },
+    input: {
+        deployments: ReadonlyArray<Document_<"deployments">>;
+        domains: ReadonlyArray<Document_<"domains">>;
+        organizationId: Id<"organizations">;
+        targets: OrganizationHostnames["targets"];
+    },
+): Promise<Map<string, number>> => {
+    const since = new Map<string, number>();
+
+    for (const target of input.targets) {
+        let start: number | undefined;
+
+        if (target.source === "domain") {
+            start = input.domains.find((row) => row._id === target.rowId)?.verifiedAt ?? undefined;
+        } else {
+            const live = input.deployments.find((row) => row._id === target.rowId);
+
+            if (live !== undefined) {
+                // eslint-disable-next-line no-await-in-loop -- one unique-index read per live alias, a handful per org
+                const { page: owners } = await context.db.aliasOwnership.findMany({ limit: 1, where: { alias: live.scriptName } });
+                const claimedAt = owners[0]?.organizationId === input.organizationId ? owners[0].createdAt : undefined;
+                const spans = heldSpans(
+                    input.deployments.filter((row) => row.scriptName === live.scriptName),
+                    claimedAt,
+                );
+
+                start = spans.find((span) => span.untilMs === Number.POSITIVE_INFINITY)?.sinceMs;
+            }
+        }
+
+        if (start !== undefined) {
+            since.set(target.hostname, Math.min(start, since.get(target.hostname) ?? Number.POSITIVE_INFINITY));
+        }
+    }
+
+    return since;
+};
+
 /** The firewall view, from one read. */
 interface FirewallView {
     /** Whether this cell lets an org hold each edge rule at all (the operator's budget is above zero). */
@@ -274,7 +324,10 @@ interface FirewallView {
  * is a `fetch` to the GraphQL Analytics API with the cell's token.
  *
  * Scoped by hostname, twice: the query filters to the org's own hostnames, and
- * the reader drops any row outside them. Degrades to `unconfigured` without a
+ * the reader drops any row outside them. And by time per hostname: an event
+ * from before the org held it ({@link hostnameSince}) was another holder's
+ * traffic — an alias is released and re-claimed, a custom domain re-verified —
+ * and is dropped. Degrades to `unconfigured` without a
  * zone or token and to `unavailable` with Cloudflare's reason when the token or
  * the zone's plan does not allow the read.
  */
@@ -284,12 +337,12 @@ export const firewall = action
     .action(async ({ ctx: context, args }): Promise<FirewallView> => {
         const { organizationId } = await assertMember(context, args.organizationId);
         const environment = (context.env ?? {}) as EdgeEnv;
-        const [{ page: deployments }, { page: domains }, { page: projects }] = await Promise.all([
-            context.db.deployments.findMany({ where: { organizationId, status: "live" } }),
+        const [deployments, { page: domains }, { page: projects }] = await Promise.all([
+            collectAll<Document_<"deployments">>((cursor) => context.db.deployments.findMany({ cursor, where: { organizationId } })),
             context.db.domains.findMany({ where: { organizationId } }),
             context.db.projects.findMany({ where: { organizationId } }),
         ]);
-        const { hostnames, unsupported } = organizationHostnames({
+        const { hostnames, targets, unsupported } = organizationHostnames({
             appDomain: environment.LUNORA_APP_DOMAIN ?? "lunora.app",
             deployments,
             domains,
@@ -318,9 +371,16 @@ export const firewall = action
         }
 
         const to = args.to ?? Date.now();
-        const result = await edge.firewallEvents({ from: args.from ?? to - MAX_FIREWALL_WINDOW_MS, hostnames, to });
+        const since = await hostnameSince(context, { deployments, domains, organizationId, targets });
+        const earliest = Math.min(...since.values());
+        const from = Math.max(args.from ?? to - MAX_FIREWALL_WINDOW_MS, Number.isFinite(earliest) ? earliest : 0);
+        const result = await edge.firewallEvents({ from, hostnames, to });
 
         return result.status === "ok"
-            ? { ...base, events: result.events, status: "ok" }
+            ? {
+                  ...base,
+                  events: result.events.filter((event) => Date.parse(event.datetime) >= (since.get(event.host.toLowerCase()) ?? Number.POSITIVE_INFINITY)),
+                  status: "ok",
+              }
             : { ...base, events: [], reason: result.reason, status: result.status };
     });

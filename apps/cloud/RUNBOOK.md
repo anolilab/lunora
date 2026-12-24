@@ -107,7 +107,9 @@ excluded, so a steady non-zero value there (also logged hourly as `[usage]
 cloudflare-wfp <cell>#durableObjects: N read for resources no deployment
 matches`) means tenant usage is going unbilled: typically Durable Object
 namespaces of the dispatch namespace that the namespace list does not report,
-or a script name two environments share in one account.
+or a script name two environments share in one account. A one-off value can
+also be a window that spanned an alias passing from one organization to
+another, which is not billed to either.
 
 Tokens an organization pastes for its own account (the `cloudflare-workers`
 target, Cloudflare accounts tab) are not operator tokens and never go here.

@@ -225,7 +225,7 @@ describe(createTrafficReader, () => {
         });
 
         const reader = createTrafficReader({ accountId: "acc", apiToken: "tok", dataset: "usage", fetch: fetchMock });
-        const snapshot = await reader.readSnapshot({ from: 1_700_000_000_000, scriptNames: ["acme-app"], to: 1_700_086_400_000 });
+        const snapshot = await reader.readSnapshot({ scripts: [{ fromMs: 1_700_000_000_000, name: "acme-app", toMs: 1_700_086_400_000 }] });
 
         expect(fetchMock).toHaveBeenCalledTimes(5);
         expect(snapshot.countries.map((row) => row.key)).toStrictEqual(["US", "BR"]);
@@ -252,7 +252,7 @@ describe(createTrafficReader, () => {
 
         const reader = createTrafficReader({ accountId: "acc", apiToken: "tok", dataset: "usage", fetch: fetchMock });
 
-        await reader.readSnapshot({ from: 0, hostname: "app.acme.com", scriptNames: ["acme-app"], to: 1_000_000 });
+        await reader.readSnapshot({ hostname: "app.acme.com", scripts: [{ fromMs: 0, name: "acme-app", toMs: 1_000_000 }] });
 
         const hostnameQuery = queries.find((request) => request.query.includes("blob6 AS key"));
         const countryQuery = queries.find((request) => request.query.includes("blob5 AS key"));
@@ -276,7 +276,7 @@ describe(createTrafficReader, () => {
         const fetchMock = vi.fn<typeof globalThis.fetch>();
         const reader = createTrafficReader({ accountId: "acc", apiToken: "tok", dataset: "usage", fetch: fetchMock });
 
-        const snapshot = await reader.readSnapshot({ from: 0, scriptNames: [], to: 1 });
+        const snapshot = await reader.readSnapshot({ scripts: [] });
 
         expect(fetchMock).not.toHaveBeenCalled();
         expect(snapshot.totalRequests).toBe(0);

@@ -315,7 +315,10 @@ const source = (rows: UsageRow[], scope: string): UsageSource & { scope: string 
     return { cadence: "continuous", read: () => Promise.resolve(rows), scope };
 };
 
-/** The attribution map the sweep builds, over the test's deployments. */
+/** A window the single-organization fixtures below resolve over; they do not depend on it. */
+const ANY_WINDOW = { sinceMs: 0, untilMs: 1000 };
+
+/** The attribution index the sweep builds, over the test's deployments. */
 const attributionOf = async (database: ControlPlaneDatabase, target: TargetId) => usageAttributionOf(await drainTable(database, "deployments"), target);
 
 describe(usageRollbackPorts, () => {
@@ -336,8 +339,8 @@ describe(usageRollbackPorts, () => {
         });
 
         // Every release shares the alias's script; its usage lands on the live one.
-        expect(ports.resolveResource("a")).toStrictEqual({ deploymentId: "dep_a", organizationId: "org_a" });
-        expect(ports.resolveResource("missing")).toBeUndefined();
+        expect(ports.resolveResource("a", ANY_WINDOW)).toStrictEqual({ deploymentId: "dep_a", organizationId: "org_a" });
+        expect(ports.resolveResource("missing", ANY_WINDOW)).toBeUndefined();
     });
 
     it("attributes only the swept target's deployments, by resourceRef where a row has one", async () => {
@@ -355,10 +358,10 @@ describe(usageRollbackPorts, () => {
             target: "cloudflare-wfp",
         });
 
-        expect(ports.resolveResource("a")).toStrictEqual({ deploymentId: "dep_wfp", organizationId: "org_a" });
+        expect(ports.resolveResource("a", ANY_WINDOW)).toStrictEqual({ deploymentId: "dep_wfp", organizationId: "org_a" });
         // Another target's resource never lands on this target's bill.
-        expect(ports.resolveResource("fleets/b")).toBeUndefined();
-        expect(ports.resolveResource("b")).toBeUndefined();
+        expect(ports.resolveResource("fleets/b", ANY_WINDOW)).toBeUndefined();
+        expect(ports.resolveResource("b", ANY_WINDOW)).toBeUndefined();
     });
 
     it("records a requests row into platformUsage with the period + attribution", async () => {
@@ -366,7 +369,7 @@ describe(usageRollbackPorts, () => {
         const database = fakeControlPlaneDb({ deployments: [] }, { insert });
 
         const ports = await usageRollbackPorts(database, source([], "default"), {
-            attribution: new Map(),
+            attribution: () => undefined,
             family: "requests",
             now: 1000,
             target: "cloudflare-wfp",
@@ -416,10 +419,10 @@ describe(usageRollbackPorts, () => {
             now: 1000,
             target: "cloudflare-workers",
         });
-        const attribution = ports.resolveResource("cfa_1/web");
+        const attribution = ports.resolveResource("cfa_1/web", ANY_WINDOW);
 
         // A same-named script in another account is never this tenant's.
-        expect(ports.resolveResource("cfa_2/web")).toBeUndefined();
+        expect(ports.resolveResource("cfa_2/web", ANY_WINDOW)).toBeUndefined();
 
         await ports.record({
             attribution: attribution as NonNullable<typeof attribution>,
@@ -442,7 +445,7 @@ describe(usageRollbackPorts, () => {
         const run = async (target: TargetId): Promise<Parameters<ControlPlaneDatabase["patch"]>[]> => {
             const patch = vi.fn<ControlPlaneDatabase["patch"]>(() => Promise.resolve(undefined));
             const database = fakeControlPlaneDb({ organizations: [{ _id: "org_a", spendNanoCents: 7, spendPeriod: period }], usageCheckpoints: [] }, { patch });
-            const ports = await usageRollbackPorts(database, source([], "s"), { attribution: new Map(), family: "requests", now, target });
+            const ports = await usageRollbackPorts(database, source([], "s"), { attribution: () => undefined, family: "requests", now, target });
 
             await ports.record({
                 attribution: { organizationId: "org_a" },
@@ -465,7 +468,7 @@ describe(usageRollbackPorts, () => {
         const database = fakeControlPlaneDb({ deployments: [], usageCheckpoints: [] });
 
         const ports = await usageRollbackPorts(database, source([], "default"), {
-            attribution: new Map(),
+            attribution: () => undefined,
             family: "requests",
             now: 1000,
             target: "cloudflare-wfp",
@@ -484,7 +487,7 @@ describe(usageRollbackPorts, () => {
         });
 
         const ports = await usageRollbackPorts(database, source([], "default"), {
-            attribution: new Map(),
+            attribution: () => undefined,
             family: "requests",
             now: 1000,
             target: "cloudflare-wfp",
@@ -499,7 +502,7 @@ describe(usageRollbackPorts, () => {
         const first = fakeControlPlaneDb({ deployments: [], usageCheckpoints: [] }, { insert, patch });
 
         const firstPorts = await usageRollbackPorts(first, source([], "acct_1"), {
-            attribution: new Map(),
+            attribution: () => undefined,
             family: "requests",
             now: 1000,
             target: "cloudflare-wfp",
@@ -516,7 +519,7 @@ describe(usageRollbackPorts, () => {
         );
 
         const laterPorts = await usageRollbackPorts(later, source([], "acct_1"), {
-            attribution: new Map(),
+            attribution: () => undefined,
             family: "requests",
             now: 2000,
             target: "cloudflare-wfp",
@@ -531,7 +534,7 @@ describe(usageRollbackPorts, () => {
         const database = fakeControlPlaneDb({ deployments: [], usageCheckpoints: [] });
 
         const ports = await usageRollbackPorts(database, source([], "ghost"), {
-            attribution: new Map(),
+            attribution: () => undefined,
             family: "requests",
             now: 1000,
             target: "cloudflare-wfp",
@@ -1031,5 +1034,99 @@ describe(runReadbackUsageSweep, () => {
 
             expect(notes).toStrictEqual(["default#durableObjects: 70 read for resources no deployment matches (not billed)"]);
         });
+    });
+});
+
+describe("readback attribution across an alias handover", () => {
+    const hour = 60 * 60 * 1000;
+    const releasedAt = Date.UTC(2026, 5, 15, 10, 1);
+    const claimedAt = Date.UTC(2026, 5, 15, 10, 8);
+    // Org A held `shop` from May and released it at 10:01; org B claimed it at 10:08.
+    const formerA = {
+        _id: "dep_a",
+        createdAt: Date.UTC(2026, 4, 1),
+        destroyedAt: releasedAt,
+        organizationId: "org_a",
+        resourceRef: "shop",
+        scriptName: "shop",
+        status: "destroyed",
+        target: "cloudflare-wfp",
+        updatedAt: releasedAt,
+    };
+    const liveB = {
+        _id: "dep_b",
+        createdAt: claimedAt,
+        organizationId: "org_b",
+        resourceRef: "shop",
+        scriptName: "shop",
+        status: "live",
+        target: "cloudflare-wfp",
+        updatedAt: claimedAt,
+    };
+
+    /** Run one sweep of a source that reports `requests` of `shop` for whatever window it is asked; return the ledger. */
+    const sweep = async (deployments: Record<string, unknown>[], options: { checkpoint?: number; now: number }) => {
+        const database = memoryStore({
+            deployments,
+            organizations: [
+                { _id: "org_a", plan: "free" },
+                { _id: "org_b", plan: "free" },
+            ],
+            usageCheckpoints:
+                options.checkpoint === undefined ? [] : [{ _id: "cp", readAtMs: options.checkpoint, scopeKey: "default", target: "cloudflare-wfp" }],
+        });
+        const fleet: ReadbackFleet = {
+            id: "cloudflare-wfp",
+            usage: {
+                scopes: () => Promise.resolve(["default"]),
+                sources: { requests: { cadence: "continuous", read: () => Promise.resolve([{ meters: { requests: 1000 }, resourceRef: "shop" }]) } },
+            },
+        };
+        const notes: string[] = [];
+
+        await runReadbackUsageSweep(database, [fleet], {
+            now: options.now,
+            onNote: (_target, _scope, message) => notes.push(message),
+            onScopeFailed: () => undefined,
+        });
+
+        return {
+            ledger: (database.tables["platformUsage"] ?? []).map((row) => [row["organizationId"], row["deploymentId"]]),
+            notes,
+            spend: (organizationId: string) => (database.tables["organizations"] ?? []).find((row) => row["_id"] === organizationId)?.["spendNanoCents"],
+        };
+    };
+
+    it("bills a window inside the former holder's tenure to the former holder", async () => {
+        const { ledger } = await sweep([formerA, liveB], { checkpoint: releasedAt - hour, now: releasedAt });
+
+        expect(ledger).toStrictEqual([["org_a", "dep_a"]]);
+    });
+
+    it("bills a window after the handover to the new holder, not the former one", async () => {
+        const { ledger } = await sweep([formerA, liveB], { checkpoint: claimedAt, now: claimedAt + hour });
+
+        expect(ledger).toStrictEqual([["org_b", "dep_b"]]);
+    });
+
+    it("bills a new holder that deleted its project before the sweep, and leaves the former holder's spend alone", async () => {
+        const destroyedB = { ...liveB, destroyedAt: claimedAt + hour - 60_000, status: "destroyed", updatedAt: claimedAt + hour - 60_000 };
+        const { ledger, spend } = await sweep([formerA, destroyedB], { checkpoint: claimedAt, now: claimedAt + hour });
+
+        expect(ledger).toStrictEqual([["org_b", "dep_b"]]);
+        expect(spend("org_a")).toBeUndefined();
+    });
+
+    it("leaves a window that spans both tenures unattributed and reports it", async () => {
+        const { ledger, notes } = await sweep([formerA, liveB], { checkpoint: releasedAt - hour, now: claimedAt + hour });
+
+        expect(ledger).toStrictEqual([]);
+        expect(notes).toContainEqual(expect.stringContaining("1000 read for resources no deployment matches"));
+    });
+
+    it("bills a resource only one organization ever held, whatever window its rows show", async () => {
+        const { ledger } = await sweep([{ ...liveB, createdAt: claimedAt + 10 * hour }], { checkpoint: claimedAt, now: claimedAt + hour });
+
+        expect(ledger).toStrictEqual([["org_b", "dep_b"]]);
     });
 });

@@ -9,13 +9,14 @@
  * `blob6=hostname`, `blob7=status`, `double1=count`, `double2=durationMs`,
  * `double3=responseBytes`, `index1=script`.
  *
- * **Org scoping is by script name, and that is deliberate.** The dataset carries
- * no organization dimension — it is the billing meter, keyed on `index1=script`.
- * So every read here takes the caller's resolved script names and filters
- * `index1 IN ($script0, …)`, each name a bound parameter. A caller that cannot name a script cannot read a row, which
- * makes cross-tenant leakage a property of the query shape rather than something
- * a `WHERE` clause has to be trusted to remember. It is also what makes a
- * single-deployment health chart free: pass one script name.
+ * **Org scoping is by script name and time.** The dataset carries no
+ * organization dimension — it is the billing meter, keyed on `index1=script`.
+ * A script name is an alias, and an alias changes hands (`src/deploy/tenure.ts`),
+ * so a name alone does not scope a read to one organization. Every read takes
+ * the caller's scripts, each with the span the caller held it, and filters on
+ * both: a script held over the whole window goes in `index1 IN ($script0, …)`,
+ * one held for part of it gets its own `(index1 = … AND timestamp …)` group.
+ * Every value is a bound parameter.
  *
  * **Sampling — the honest limit.** AE retains one row in place of many past a
  * write rate, each carrying the sample interval it stands in for. Every
@@ -67,14 +68,23 @@ export const TRAFFIC_DIMENSIONS = {
 /** A groupable traffic dimension. */
 export type TrafficDimension = keyof typeof TRAFFIC_DIMENSIONS;
 
+/** One script held for part of the read window, with the span it was held (epoch seconds, `(sinceSec, toSec]`). */
+export interface TrafficScriptWindow {
+    name: string;
+    sinceSec: number;
+    toSec: number;
+}
+
 /** Shared filters for every traffic read: the window, the org's scripts, and an optional domain. */
 export interface TrafficFilter {
     /** AE dataset the dispatcher meters into. */
     dataset: string;
     /** Restrict to one hostname (the Traffic tab's domain filter); omitted → all domains. */
     hostname?: string;
-    /** The org's script names — the org scope. An empty list can match nothing. */
+    /** Scripts the org held over the whole window. With {@link scriptWindows} empty too, the read matches nothing. */
     scriptNames: ReadonlyArray<string>;
+    /** Scripts the org held for only part of the window, each read over its own span. */
+    scriptWindows?: ReadonlyArray<TrafficScriptWindow>;
     /** Lower bound (epoch seconds, exclusive). */
     sinceSec: number;
     /** Upper bound (epoch seconds, inclusive). */
@@ -87,15 +97,28 @@ export type TrafficQuery = AnalyticsSqlRequest & { params: Record<string, string
 /**
  * The `WHERE` shared by every query here — window, org scope, optional domain —
  * with the values it binds. Each script name gets its own `$scriptN` placeholder,
- * capped at {@link MAX_TRAFFIC_SCRIPTS}.
+ * and a windowed script its own `$windowSinceN` / `$windowToN`; together capped
+ * at {@link MAX_TRAFFIC_SCRIPTS}.
  */
 const whereClause = (filter: TrafficFilter): { params: Record<string, string>; sql: string } => {
     const params: Record<string, string> = { since: isoSeconds(filter.sinceSec), to: isoSeconds(filter.toSec) };
-    const placeholders = filter.scriptNames.slice(0, MAX_TRAFFIC_SCRIPTS).map((name, index) => {
+    const names = filter.scriptNames.slice(0, MAX_TRAFFIC_SCRIPTS);
+    const placeholders = names.map((name, index) => {
         params[`script${String(index)}`] = name;
 
         return `$script${String(index)}`;
     });
+    const windowed = (filter.scriptWindows ?? []).slice(0, MAX_TRAFFIC_SCRIPTS - names.length).map((window, offset) => {
+        const index = String(names.length + offset);
+
+        params[`script${index}`] = window.name;
+        params[`windowSince${index}`] = isoSeconds(window.sinceSec);
+        params[`windowTo${index}`] = isoSeconds(window.toSec);
+
+        return `(index1 = $script${index} AND timestamp > $windowSince${index} AND timestamp <= $windowTo${index})`;
+    });
+    const scopes = [...(placeholders.length > 0 || windowed.length === 0 ? [`index1 IN (${placeholders.join(", ")})`] : []), ...windowed];
+    const scope = scopes.length === 1 ? scopes.join("") : `(${scopes.join(" OR ")})`;
 
     let domain = "";
 
@@ -104,7 +127,7 @@ const whereClause = (filter: TrafficFilter): { params: Record<string, string>; s
         domain = " AND blob6 = $hostname";
     }
 
-    return { params, sql: `WHERE timestamp > $since AND timestamp <= $to AND index1 IN (${placeholders.join(", ")})${domain}` };
+    return { params, sql: `WHERE timestamp > $since AND timestamp <= $to AND ${scope}${domain}` };
 };
 
 /** A positive integer `LIMIT` literal — the dialect takes no parameter there. */
@@ -300,9 +323,16 @@ export interface TrafficSnapshot {
     totalRequests: number;
 }
 
-/** Read a traffic snapshot for a set of scripts over a window. */
+/** One script to read, over the span (epoch ms, `(fromMs, toMs]`) the caller held it. */
+export interface TrafficScript {
+    fromMs: number;
+    name: string;
+    toMs: number;
+}
+
+/** Read a traffic snapshot for a set of scripts, each over its own span. */
 export interface TrafficReader {
-    readSnapshot: (input: { from: number; hostname?: string; scriptNames: ReadonlyArray<string>; to: number }) => Promise<TrafficSnapshot>;
+    readSnapshot: (input: { hostname?: string; scripts: ReadonlyArray<TrafficScript> }) => Promise<TrafficSnapshot>;
 }
 
 /** Options for {@link createTrafficReader}: account creds + dataset (+ injectable `fetch`/bucket). */
@@ -330,18 +360,32 @@ export const createTrafficReader = (options: TrafficReaderOptions): TrafficReade
     const bucketSec = Math.max(Math.floor((options.bucketMs ?? DEFAULT_TRAFFIC_BUCKET_MS) / 1000), 1);
 
     return {
-        readSnapshot: async ({ from, hostname, scriptNames, to }) => {
-            // No scripts means the org has deployed nothing, and `index1 IN ()` is
+        readSnapshot: async ({ hostname, scripts }) => {
+            const spans = scripts
+                .map((script) => {
+                    return { name: script.name, sinceSec: Math.floor(script.fromMs / 1000), toSec: Math.floor(script.toMs / 1000) };
+                })
+                .filter((script) => script.toSec > script.sinceSec);
+
+            // No scripts means the org held nothing in the window, and `index1 IN ()` is
             // not valid SQL (`IN` takes a non-empty list) — answer without a round trip rather than building it.
-            if (scriptNames.length === 0) {
+            if (spans.length === 0) {
                 return EMPTY_SNAPSHOT;
             }
 
+            // The outer bounds are the hull of the spans; a script held across all of
+            // it needs no window of its own, which keeps the common read unchanged.
+            const sinceSec = Math.min(...spans.map((script) => script.sinceSec));
+            const toSec = Math.max(...spans.map((script) => script.toSec));
+            const whole = (script: TrafficScriptWindow): boolean => script.sinceSec <= sinceSec && script.toSec >= toSec;
+            const scriptNames = spans.filter((script) => whole(script)).map((script) => script.name);
+            const scriptWindows = spans.filter((script) => !whole(script));
             const filter: TrafficFilter = {
                 dataset: options.dataset,
                 scriptNames,
-                sinceSec: Math.floor(from / 1000),
-                toSec: Math.floor(to / 1000),
+                scriptWindows,
+                sinceSec,
+                toSec,
                 ...(hostname === undefined ? {} : { hostname }),
             };
 
@@ -350,7 +394,7 @@ export const createTrafficReader = (options: TrafficReaderOptions): TrafficReade
             // leave the picker holding exactly one choice the moment you used it —
             // and it is also the only view that answers "how does my traffic split
             // across my domains", which a filtered read cannot.
-            const unfiltered: TrafficFilter = { dataset: filter.dataset, scriptNames, sinceSec: filter.sinceSec, toSec: filter.toSec };
+            const unfiltered: TrafficFilter = { dataset: filter.dataset, scriptNames, scriptWindows, sinceSec, toSec };
 
             const [countries, routes, hostnames, statuses, series] = await Promise.all([
                 run(buildTrafficDimensionQuery(filter, "country")),

@@ -1,3 +1,5 @@
+import { clampSpans, heldSpans } from "../src/deploy/tenure";
+import type { TrafficScript } from "../src/telemetry/traffic-read";
 import { createTrafficReader, DEFAULT_TRAFFIC_WINDOW_MS, MAX_TRAFFIC_SCRIPTS } from "../src/telemetry/traffic-read";
 import { action, query, v } from "./_generated/server";
 import { assertMember } from "./authz";
@@ -59,13 +61,14 @@ const EMPTY_VIEW: TrafficSnapshotView = { countries: [], hostnames: [], routes: 
  * Request analytics for the org over `[from, to]`, optionally filtered to one
  * domain.
  *
- * **How the org scope works, and why it is the query shape rather than a filter.**
- * The metering dataset has no organization dimension — it is keyed on the script
- * name, because that is what the billing meter needs. So this resolves the org's
- * own deployments to script names first and the reader filters `index1 IN (…)`.
- * An org that has deployed nothing reads nothing, and an org can never name a
- * script it does not own, so cross-tenant leakage is structurally impossible here
- * rather than depending on a `WHERE` clause staying correct through future edits.
+ * **How the org scope works.** The metering dataset has no organization
+ * dimension — it is keyed on the script name, because that is what the billing
+ * meter needs. A script name is an alias, and an alias passes to another
+ * organization once released, so a name alone is not an org scope: the org's
+ * own rows of `shop` from before the handover would read the next holder's
+ * traffic, and the next holder would read theirs. So each script is read only
+ * over the spans this org held it ({@link heldSpans}), cut to `[from, to]`, and
+ * a script it did not hold inside the window is not read at all.
  *
  * An **action**, not a query: the read is a `fetch` over the Analytics SQL API and the
  * account id / API token live on `ctx.env`, both action-only. Members only.
@@ -117,13 +120,36 @@ export const snapshot = action
         });
 
         const to = args.to ?? Date.now();
-        const from = args.from ?? to - DEFAULT_TRAFFIC_WINDOW_MS;
+        const window = { sinceMs: args.from ?? to - DEFAULT_TRAFFIC_WINDOW_MS, untilMs: to };
+        const ledger = await Promise.all(
+            scriptNames.map(async (alias) => {
+                const { page: owners } = await context.db.aliasOwnership.findMany({ limit: 1, where: { alias } });
+
+                return owners[0];
+            }),
+        );
+        const scripts: TrafficScript[] = scriptNames.flatMap((name, index) => {
+            const owner = ledger[index];
+            const claimedAt = owner?.organizationId === args.organizationId ? owner.createdAt : undefined;
+
+            return clampSpans(
+                heldSpans(
+                    page.filter((row) => row.scriptName === name),
+                    claimedAt,
+                ),
+                window,
+            ).map((span) => {
+                return { fromMs: span.sinceMs, name, toMs: span.untilMs };
+            });
+        });
+
+        if (scripts.length === 0) {
+            return EMPTY_VIEW;
+        }
 
         try {
             const result = await reader.readSnapshot({
-                from,
-                scriptNames,
-                to,
+                scripts,
                 ...(args.hostname === undefined ? {} : { hostname: args.hostname }),
             });
 
