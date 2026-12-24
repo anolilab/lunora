@@ -18,7 +18,7 @@ import { reconcileAllOverages } from "../billing/overage";
 import { buildOverageReconcileData, overageFleetPorts } from "../billing/reconcile";
 import { runOutdatedBoxAlerts } from "../boxes/outdated";
 import { runBoxSweep, sixHourlyTickRunsBoxSweep } from "../boxes/reconcile";
-import { resumeHostdRollouts, upgradeDispatch } from "../boxes/rollout";
+import { operatorOrganizations, resumeHostdRollouts, upgradeDispatch } from "../boxes/rollout";
 import { boxSession, retireBox } from "../boxes/session-client";
 import { runBoxSuspensionSweep } from "../boxes/suspension-sweep";
 import { manifestUrlOf } from "../boxes/urls";
@@ -404,6 +404,7 @@ const sweepHostdRollouts = async (database: ControlPlaneStore, env: ControlPlane
         database,
         dispatch: upgradeDispatch(namespace),
         manifestUrlFor: (releaseId) => manifestUrlOf(origin, releaseId),
+        operatorOrganizationIds: operatorOrganizations(env.LUNORA_OPERATOR_ORGANIZATION_IDS),
     });
 
     // eslint-disable-next-line no-console -- counts only; the one record of what a tick did

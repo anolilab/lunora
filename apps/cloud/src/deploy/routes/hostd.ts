@@ -15,10 +15,10 @@
 import type { D1DatabaseLike } from "@lunora/d1";
 
 import { internal } from "../../../lunora/_generated/internal";
-import type { RolloutBox } from "../../../lunora/boxes";
+import type { HeldBox, RolloutBox } from "../../../lunora/boxes";
 import type { HostdReleaseView } from "../../../lunora/hostd-releases";
 import { versionsOf } from "../../boxes/hostd-releases";
-import { desiresRelease, planHostdRollout, runHostdRollout, upgradeDispatch, withdrawDesiredRelease } from "../../boxes/rollout";
+import { desiresRelease, operatorOrganizations, planHostdRollout, runHostdRollout, upgradeDispatch, withdrawDesiredRelease } from "../../boxes/rollout";
 import { manifestUrlOf } from "../../boxes/urls";
 import { controlPlaneDatabase } from "../../d1-store";
 import { HOSTD_TRUSTED_RELEASE_KEYS, verifyReleaseManifest } from "../../hostd/release";
@@ -28,7 +28,7 @@ import { verifiedBoxRequest } from "./boxes";
 import type { RouterEnv } from "./shared";
 import { jsonError, readJsonObject, rejected, requireContext } from "./shared";
 
-type HostdRouterEnv = BoxRouteEnvironment & RouterEnv & { LUNORA_ORIGIN_URL?: string };
+type HostdRouterEnv = BoxRouteEnvironment & RouterEnv & { LUNORA_OPERATOR_ORGANIZATION_IDS?: string; LUNORA_ORIGIN_URL?: string };
 
 /**
  * `POST /v1/hostd/releases` — store a signed release. Body: `{ envelope, channel? }`,
@@ -105,10 +105,11 @@ const positiveInteger = (value: unknown): number | undefined => (typeof value ==
  * `POST /v1/hostd/rollout` — body `{ releaseId, boxIds?, canarySize?, batchSize?, allowDowngrade? }`.
  * Sets `desiredReleaseId` on the named boxes (or every box that is not
  * revoked) — the durable intent — plans the upgrade of the ones online now,
- * and answers 202 with the batches, canary first. The run starts on the
- * request's `waitUntil`; the hourly sweep resumes whatever that run did not
- * reach, and boxes that are offline upgrade when they reconnect
- * (`src/boxes/rollout.ts`).
+ * and answers 202 with the batches, canary first, and the boxes held back
+ * (`held`: a fleet-wide rollout skips a box that reports a newer hostd, or one
+ * not ordered against the release). The run starts on the request's
+ * `waitUntil`; the hourly sweep resumes whatever that run did not reach, and
+ * boxes that are offline upgrade when they reconnect (`src/boxes/rollout.ts`).
  *
  * `allowDowngrade: true` is a rollback onto an older release: its `upgrade`
  * jobs carry `allowDowngrade`, without which a box refuses an older
@@ -146,7 +147,7 @@ export const handleHostdRolloutRoute = async (request: Request, environment: Hos
             return jsonError(404, "no such hostd release");
         }
 
-        const boxes = await context.runMutation<RolloutBox[]>(internal.boxes.setDesiredRelease, {
+        const { boxes, held } = await context.runMutation<{ boxes: RolloutBox[]; held: HeldBox[] }>(internal.boxes.setDesiredRelease, {
             allowDowngrade,
             ...(boxIds === undefined ? {} : { boxIds }),
             releaseId,
@@ -159,6 +160,7 @@ export const handleHostdRolloutRoute = async (request: Request, environment: Hos
             boxes,
             ...(canarySize === undefined ? {} : { canarySize }),
             manifestUrl: manifestUrlOf(origin, releaseId),
+            operatorOrganizationIds: operatorOrganizations(environment.LUNORA_OPERATOR_ORGANIZATION_IDS),
             release,
         });
         const database = controlPlaneDatabase(environment.DB as D1DatabaseLike);
@@ -188,7 +190,7 @@ export const handleHostdRolloutRoute = async (request: Request, environment: Hos
         }
 
         return Response.json(
-            { allowDowngrade, batches: planned.batches, deferred: planned.deferred, releaseId, skipped: planned.skipped, started },
+            { allowDowngrade, batches: planned.batches, deferred: planned.deferred, held, releaseId, skipped: planned.skipped, started },
             { status: 202 },
         );
     } catch (error) {

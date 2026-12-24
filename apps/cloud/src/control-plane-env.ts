@@ -77,7 +77,17 @@ export type ControlPlaneEnv = OffsiteEnvironment &
 
         /** Per-org edge rules of each kind the platform zone may hold (plan 365 W7, `edgeBudget`); unset → 0 → none applied. */
         LUNORA_DDOS_OVERRIDE_BUDGET?: string;
+
+        /**
+         * Comma-separated ids of the operator's own organizations. Their boxes canary a `lunora-hostd`
+         * rollout and a failure on one halts all of it; unset → no canary gates the run, and each
+         * organization's failures halt only its own boxes (`src/boxes/rollout.ts`).
+         */
+        LUNORA_OPERATOR_ORGANIZATION_IDS?: string;
+
+        /** As `LUNORA_DDOS_OVERRIDE_BUDGET`, for rate-limit rules. */
         LUNORA_RATE_LIMIT_RULE_BUDGET?: string;
+
         /** Sender address for auth (verification / reset) email; captured in dev. */
         MAIL_FROM?: string;
         /** Stored tenant plan records the hourly sweep keeps current (plan 476). Type only: no wrangler binding until a namespace exists. */

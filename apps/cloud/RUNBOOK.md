@@ -400,6 +400,11 @@ Exact steps in [`../hostd/README.md`](../hostd/README.md) § Releases & signing:
 3. Create GitHub Environment `hostd-release` **with a required reviewer**; store
    the whole PEM as secret `HOSTD_RELEASE_SIGNING_KEY`.
 4. Keep an offline backup; delete the local copy.
+5. Set the Worker var `LUNORA_OPERATOR_ORGANIZATION_IDS` on `lunora-cloud` to
+   the comma-separated ids of the organizations whose boxes you run yourself.
+   A rollout canaries one of their boxes first and halts entirely if it fails.
+   Unset, no box gates the whole run: each organization's failures halt only
+   that organization.
 
 **Check:** run `hostd-release.yml` (`workflow_dispatch`); it builds, signs and
 publishes `hostd-v<version>`. Then `POST /v1/hostd/releases` (admin token) with

@@ -32,6 +32,18 @@ describe(planFleetUpgrade, () => {
         expect(plan.batches.flat().map((d) => d.projectId)).toStrictEqual(["proj_000", "proj_001"]);
     });
 
+    it("puts ungrouped deployments first, so the canary is the operator's own", () => {
+        const deployments = [
+            { ...fleet(1, "1.0.0")[0], group: "org_a" },
+            ...fleet(2, "1.0.0").map((d) => {
+                return { ...d, projectId: `zzz_${d.projectId}` };
+            }),
+        ];
+        const plan = planFleetUpgrade({ batchSize: 4, deployments, targetVersion: "2.0.0" });
+
+        expect(plan.batches.map((batch) => batch.map((d) => d.projectId))).toStrictEqual([["zzz_proj_000"], ["zzz_proj_001", "proj_000"]]);
+    });
+
     it("produces no batches when the whole fleet is current", () => {
         const plan = planFleetUpgrade({ deployments: fleet(5, "2.0.0"), targetVersion: "2.0.0" });
 
@@ -80,6 +92,51 @@ describe(runFleetUpgrade, () => {
         expect(result.halted).toBe(true);
         expect(result.remaining).toBeGreaterThan(0);
         expect(result.released + result.failed + result.remaining).toBe(13);
+    });
+
+    // Five groups of two; group g0 holds the canary and fails every release.
+    const grouped = (): FleetDeployment[] =>
+        fleet(10, "1.0.0").map((d, index) => {
+            return { ...d, group: `g${String(Math.floor(index / 2))}` };
+        });
+
+    it("halts only the group whose failures break the threshold, and runs every other group", async () => {
+        const plan = planFleetUpgrade({ batchSize: 3, deployments: grouped(), targetVersion: "2.0.0" });
+        const attempted: string[] = [];
+        const halts: string[] = [];
+        const result = await runFleetUpgrade(plan, {
+            onGroupHalt: (group) => {
+                halts.push(group);
+
+                return Promise.resolve();
+            },
+            release: (deployment) => {
+                attempted.push(deployment.projectId);
+
+                return Promise.resolve(deployment.group !== "g0");
+            },
+        });
+
+        expect(halts).toStrictEqual(["g0"]);
+        // proj_001, g0's second deployment, is never attempted.
+        expect(attempted).not.toContain("proj_001");
+        expect(result).toStrictEqual({ failed: 1, halted: false, released: 8, remaining: 1 });
+    });
+
+    it("halts the whole run when an ungrouped canary fails, even with grouped deployments behind it", async () => {
+        const plan = planFleetUpgrade({
+            batchSize: 3,
+            deployments: [
+                ...fleet(1, "1.0.0").map((d) => {
+                    return { ...d, projectId: "zzz" };
+                }),
+                ...grouped(),
+            ],
+            targetVersion: "2.0.0",
+        });
+        const result = await runFleetUpgrade(plan, { release: (deployment) => Promise.resolve(deployment.group !== undefined) });
+
+        expect(result).toStrictEqual({ failed: 1, halted: true, released: 0, remaining: 10 });
     });
 
     it("treats a throwing release as a failure, not a crash", async () => {

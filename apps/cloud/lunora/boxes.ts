@@ -500,14 +500,23 @@ export const ownsDeployment = internalQuery
 /** A box a rollout targets: who it is and what it runs. */
 export interface RolloutBox {
     boxId: Id<"boxes">;
+    organizationId: Id<"organizations">;
     status: BoxStatus;
     versions?: BoxVersions;
+}
+
+/** A box a fleet-wide rollout left alone: it reports a hostd newer than the release, or one not ordered against it. */
+export interface HeldBox {
+    boxId: Id<"boxes">;
+    hostd?: string;
+    slug: string;
 }
 
 /**
  * Point boxes at a stored `lunora-hostd` release (SYSTEM — the admin-token
  * rollout route): the named boxes, or every box that is not revoked. Revoked
- * boxes are never touched. Answers the boxes it set, for the rollout to plan.
+ * boxes are never touched. Answers the boxes it set, for the rollout to plan,
+ * and the boxes it held back.
  *
  * `allowDowngrade` makes it a rollback: the release may be older than what a
  * box runs, which the box refuses unless its `upgrade` job says so. Never
@@ -517,7 +526,7 @@ export interface RolloutBox {
  */
 export const setDesiredRelease = internalMutation
     .input({ allowDowngrade: v.optional(v.boolean()), boxIds: v.optional(v.array(v.id("boxes"))), releaseId: boundedString(LIMITS.name) })
-    .mutation(async ({ ctx: context, args: { allowDowngrade = false, boxIds, releaseId } }): Promise<RolloutBox[]> => {
+    .mutation(async ({ ctx: context, args: { allowDowngrade = false, boxIds, releaseId } }): Promise<{ boxes: RolloutBox[]; held: HeldBox[] }> => {
         const { page: releases } = await context.db.hostdReleases.findMany({ where: { releaseId } });
 
         if (releases.length === 0) {
@@ -527,21 +536,22 @@ export const setDesiredRelease = internalMutation
         const everyBox = boxIds === undefined ? await context.db.boxes.findMany({}) : undefined;
         const fetched = everyBox === undefined ? await Promise.all((boxIds ?? []).map((id) => context.db.get("boxes", id))) : [];
         const rows = everyBox === undefined ? fetched.filter((row): row is BoxRow => row !== null) : (everyBox.page as BoxRow[]);
-        const targets = rows.filter((row) => row.status !== "revoked");
+        const live = rows.filter((row) => row.status !== "revoked");
         const release = releases[0] as { versions: BoxVersions };
-
         // The box refuses an older release unless its job allows the downgrade, and a desired
-        // release it refuses is re-sent on every reconnect. Refused here instead, before any
-        // box is pointed at it, so the operator learns it is a rollback and asks for one.
-        if (!allowDowngrade) {
-            const newer = targets.filter((row) => refusesWithoutDowngrade(release.versions, row.versions ?? undefined));
+        // release it refuses is re-sent on every reconnect, so such a box is never pointed at it.
+        const refuses = (row: BoxRow): boolean => !allowDowngrade && refusesWithoutDowngrade(release.versions, row.versions ?? undefined);
+        const newer = live.filter((row) => refuses(row));
+        const targets = live.filter((row) => !refuses(row));
 
-            if (newer.length > 0) {
-                throw new LunoraError(
-                    "CONFLICT",
-                    `${releaseId} is older than what ${newer.map((row) => row.slug).join(", ")} run (or not ordered against it); roll back with allowDowngrade`,
-                );
-            }
+        // The versions are what each box reports of itself, so on a fleet-wide rollout one box's
+        // claim holds back only that box. Boxes the operator named, or a fleet where nothing is
+        // left to point, are refused whole: the operator learns it is a rollback and asks for one.
+        if (newer.length > 0 && (boxIds !== undefined || targets.length === 0)) {
+            throw new LunoraError(
+                "CONFLICT",
+                `${releaseId} is older than what ${newer.map((row) => row.slug).join(", ")} run (or not ordered against it); roll back with allowDowngrade`,
+            );
         }
 
         for (const row of targets) {
@@ -560,7 +570,12 @@ export const setDesiredRelease = internalMutation
             }
         }
 
-        return targets.map((row) => {
-            return { boxId: row._id, status: row.status, ...(row.versions == null ? {} : { versions: row.versions }) };
-        });
+        return {
+            boxes: targets.map((row) => {
+                return { boxId: row._id, organizationId: row.organizationId, status: row.status, ...(row.versions == null ? {} : { versions: row.versions }) };
+            }),
+            held: newer.map((row) => {
+                return { boxId: row._id, slug: row.slug, ...(row.versions?.hostd === undefined ? {} : { hostd: row.versions.hostd }) };
+            }),
+        };
     });
