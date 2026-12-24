@@ -395,16 +395,29 @@ describe("lunora init", () => {
             expect(raw).not.toContain("^0.0.0");
         });
 
-        it("falls back to the channel dist-tag when the registry lookup fails (offline)", async () => {
+        it.each([
+            [
+                "the registry lookup fails (offline)",
+                (): void => {
+                    vi.stubGlobal(
+                        "fetch",
+                        vi.fn(async () => {
+                            throw new Error("offline");
+                        }),
+                    );
+                },
+            ],
+            // The pin is written as the dependency specifier, so a `github:` value would be installed from GitHub.
+            [
+                "the tag points at something other than a version",
+                (): void => {
+                    stubRegistry("github:someone/lunorash#0123abc");
+                },
+            ],
+        ])("falls back to the channel dist-tag when %s", async (_reason, stubFetch) => {
             expect.assertions(2);
 
-            // Registry unreachable → resolveTagVersion returns undefined → keep the tag.
-            vi.stubGlobal(
-                "fetch",
-                vi.fn(async () => {
-                    throw new Error("offline");
-                }),
-            );
+            stubFetch();
 
             await runInitCommand({
                 cwd: workdir,

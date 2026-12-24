@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Logger } from "../../src/util/logger";
-import { isImmutableRef, resolveDistTag, resolvePinnedSourceRef, resolveSourceRef, resolveVersionRef, sourceGitRemote } from "../../src/util/source-ref";
+import {
+    isImmutableRef,
+    resolveDistTag,
+    resolvePinnedSourceRef,
+    resolveSourceRef,
+    resolveTagVersions,
+    resolveVersionRef,
+    sourceGitRemote,
+} from "../../src/util/source-ref";
 
 /** A recording logger so the pin / warn provenance lines can be asserted. */
 const recordingLogger = (): { infos: string[]; logger: Logger; warnings: string[] } => {
@@ -329,6 +337,62 @@ describe("resolvePinnedSourceRef", () => {
         expect(resolved).toBe("v2.0.0");
         expect(fetchMock).not.toHaveBeenCalled();
     });
+});
+
+describe("resolveTagVersions", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    /** Stub the registry so the `alpha` dist-tag of every package points at `value`. */
+    const stubDistTag = (value: unknown): void => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn<FetchStub>(async () => {
+                return {
+                    json: async () => {
+                        return { "dist-tags": { alpha: value } };
+                    },
+                    ok: true,
+                };
+            }),
+        );
+    };
+
+    it.each(["1.2.3", "1.0.0-alpha.12"])("pins the published version %s", async (version) => {
+        expect.assertions(1);
+
+        stubDistTag(version);
+
+        const resolved = await resolveTagVersions(["lunorash"], "alpha");
+
+        expect(resolved.get("lunorash")).toBe(version);
+    });
+
+    it("writes a version in its canonical form", async () => {
+        expect.assertions(1);
+
+        stubDistTag("v1.2.3");
+
+        const resolved = await resolveTagVersions(["lunorash"], "alpha");
+
+        expect(resolved.get("lunorash")).toBe("1.2.3");
+    });
+
+    // The value becomes a package.json dependency specifier, so anything but a
+    // version would make the package manager install from wherever it points.
+    it.each([["github:someone/lunorash#0123abc"], ["https://example.com/lunorash-1.0.0.tgz"], ["file:../lunorash"], ["^1.0.0"], ["latest"], [42], [{}]])(
+        "leaves %j out so the caller falls back to the tag",
+        async (value) => {
+            expect.assertions(1);
+
+            stubDistTag(value);
+
+            const resolved = await resolveTagVersions(["lunorash"], "alpha");
+
+            expect(resolved.has("lunorash")).toBe(false);
+        },
+    );
 });
 
 describe("sourceGitRemote", () => {

@@ -14,6 +14,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 import { LunoraError } from "@lunora/errors";
+// eslint-disable-next-line e18e/ban-dependencies, import/no-extraneous-dependencies -- semver.valid is the version grammar package managers apply to a specifier; the CLI bundles it, like features.ts and tunnel.ts do.
+import { valid } from "semver";
 
 import { resolveCliVersion } from "./cli-manifest";
 import type { Logger } from "./logger";
@@ -375,6 +377,15 @@ const registryBase = (): string => {
     return base.endsWith("/") ? base.slice(0, -1) : base;
 };
 
+/** An exact version, with an optional `v`: `1.7.28`, `v1.7.28`, `1.7.28-rc.2`. */
+const EXACT_VERSION = /^v?\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/u;
+
+const LEADING_V = /^v/u;
+
+/** The parsed version of an exact specifier (build metadata dropped), or `undefined` for a range, tag or anything else. */
+const exactVersion = (specifier: string): string | undefined =>
+    EXACT_VERSION.test(specifier) ? (valid(specifier.replace(LEADING_V, "")) ?? undefined) : undefined;
+
 /**
  * Resolve a dist-tag (`alpha` / `latest` / …) to the CONCRETE published version
  * it currently points at (e.g. `alpha` → `1.0.0-alpha.12`), via the npm registry.
@@ -388,6 +399,11 @@ const registryBase = (): string => {
  * packument, timeout) so the caller can fall back to the tag string. Uses the
  * abbreviated-packument accept header so only `dist-tags` (not every version's
  * full manifest) is transferred.
+ *
+ * A tag that points at anything but an exact version also returns `undefined`:
+ * callers write the result into package.json as the dependency specifier, where a
+ * `github:`, URL or `file:` value would be installed from that source instead of
+ * the registry.
  */
 const resolveTagVersion = async (packageName: string, tag: string): Promise<string | undefined> => {
     try {
@@ -401,9 +417,10 @@ const resolveTagVersion = async (packageName: string, tag: string): Promise<stri
             return undefined;
         }
 
-        const packument = (await response.json()) as { "dist-tags"?: Record<string, string> };
+        const packument = (await response.json()) as { "dist-tags"?: Record<string, unknown> };
+        const version = packument["dist-tags"]?.[tag];
 
-        return packument["dist-tags"]?.[tag];
+        return typeof version === "string" ? exactVersion(version) : undefined;
     } catch {
         return undefined;
     }
@@ -411,8 +428,8 @@ const resolveTagVersion = async (packageName: string, tag: string): Promise<stri
 
 /**
  * Resolve many package names' `tag` → concrete version in parallel (deduped).
- * A name whose lookup fails is simply absent from the returned map, so callers
- * fall back to the tag for it. See {@link resolveTagVersion}.
+ * A name whose lookup fails, or whose tag names no exact version, is absent from
+ * the returned map, so callers fall back to the tag for it. See {@link resolveTagVersion}.
  */
 const resolveTagVersions = async (names: Iterable<string>, tag: string): Promise<ReadonlyMap<string, string>> => {
     const resolved = new Map<string, string>();
@@ -431,6 +448,7 @@ const resolveTagVersions = async (names: Iterable<string>, tag: string): Promise
 };
 
 export {
+    exactVersion,
     isImmutableRef,
     resolveCliVersionRef,
     resolveDistTag,

@@ -1185,13 +1185,20 @@ describe("lunora add", () => {
             }
         });
 
-        it("falls back to the channel dist-tag when the registry is unreachable", async () => {
+        it.each([
+            ["the registry is unreachable", (): Promise<Response> => Promise.reject(new Error("getaddrinfo ENOTFOUND registry.npmjs.org"))],
+            // The pin is written as the dependency specifier, so a `github:` value would be installed from GitHub.
+            [
+                "the tag points at something other than a version",
+                (): Promise<Response> => Promise.resolve(Response.json({ "dist-tags": { [resolveDistTag()]: "github:someone/lunorash#0123abc" } })),
+            ],
+        ])("falls back to the channel dist-tag when %s", async (_reason, respond) => {
             expect.assertions(2);
 
             // Offline, there is no version to pin. The channel tag still resolves
             // to installable code (unlike `latest` on a pre-release channel), so
             // it is the right fallback — never the `workspace:` protocol.
-            const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("getaddrinfo ENOTFOUND registry.npmjs.org"));
+            const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(respond);
 
             try {
                 await runAddCommand({ cwd: workdir, from: registryRoot, logger: makeLogger().logger, names: ["ratelimit"], yes: true });
