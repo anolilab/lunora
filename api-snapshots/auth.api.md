@@ -6066,6 +6066,13 @@ interface AuditHookContext {
                 id?: string;
             };
         } | null;
+        options?: {
+            advanced?: {
+                ipAddress?: {
+                    trustedProxies?: string[];
+                };
+            };
+        };
         responseHeaders?: Headers;
         returned?: unknown;
         secret?: string;

@@ -11,6 +11,7 @@
  */
 
 import { decodeBasicCredentials } from "@better-auth/core/oauth2";
+import { getIPFromHeader } from "@better-auth/core/utils/ip";
 import { cyrb53 } from "@lunora/values";
 import { createAuthMiddleware, getOAuthState } from "better-auth/api";
 
@@ -58,6 +59,8 @@ interface AuditHookContext {
     body?: Record<string, unknown>;
     context?: {
         newSession?: { session?: { activeOrganizationId?: string; impersonatedBy?: string; userId?: string }; user?: { email?: string; id?: string } } | null;
+        /** The instance's options, read for the proxies it was told to trust. */
+        options?: { advanced?: { ipAddress?: { trustedProxies?: string[] } } };
         /** Cookies and headers the endpoint set on its way to the response, which the response is built from. */
         responseHeaders?: Headers;
         returned?: unknown;
@@ -386,9 +389,13 @@ const header = (context: AuditHookContext, name: string): string | undefined => 
  * Resolve the client IP: `cf-connecting-ip` when present **and running on
  * Cloudflare**, where the edge sets it itself and a client cannot influence it.
  * Otherwise `undefined`, unless the caller has opted into `trustProxyHeaders`,
- * in which case the leftmost `x-forwarded-for` entry is used. No other proxy
- * header is consulted — none is more trustworthy than `x-forwarded-for`, and an
- * attacker-chosen IP in an audit row is worse than a missing one.
+ * in which case `x-forwarded-for` is read the way better-auth reads it for rate
+ * limiting: right to left past the instance's `advanced.ipAddress.trustedProxies`,
+ * and with none declared only a single-value header. A proxy that appends keeps
+ * the client's own value on the left, so the leftmost entry is never picked out of
+ * a chain. No other proxy header is consulted — none is more trustworthy than
+ * `x-forwarded-for`, and an attacker-chosen IP in an audit row is worse than a
+ * missing one.
  *
  * The {@link onCloudflareEdge} gate is the same shared one `create-auth.ts`'s
  * `defaultIpAddressHeaders` applies, deliberately: off Cloudflare (the Node
@@ -410,7 +417,16 @@ const resolveIp = (context: AuditHookContext, trustProxyHeaders: boolean | undef
         return undefined;
     }
 
-    return header(context, "x-forwarded-for")?.split(",")[0]?.trim();
+    const forwarded = header(context, "x-forwarded-for");
+
+    if (forwarded === undefined) {
+        return undefined;
+    }
+
+    const trustedProxies = context.context?.options?.advanced?.ipAddress?.trustedProxies;
+
+    // The full address: better-auth's /64 default suits a rate-limit bucket, not an audit row.
+    return getIPFromHeader(forwarded, { ipv6Subnet: 128, trustedProxies }) ?? undefined;
 };
 
 const stringOf = (value: unknown): string | undefined => (typeof value === "string" && value.length > 0 ? value : undefined);

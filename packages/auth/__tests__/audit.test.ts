@@ -870,18 +870,28 @@ describe("auth audit trail", () => {
             expect(entry?.ip).toBeUndefined();
         });
 
-        it("records the leftmost x-forwarded-for entry when cf-connecting-ip is absent and proxy trust is on", () => {
+        it.each([
+            // A proxy that appends keeps whatever the client sent on the left.
+            { chain: "6.6.6.6, 203.0.113.9", expected: "203.0.113.9", trustedProxies: ["192.0.2.0/24"] },
+            { chain: "198.51.100.9, 192.0.2.1", expected: "198.51.100.9", trustedProxies: ["192.0.2.0/24"] },
+            // With no declared proxies nothing says which hop of a chain is the client.
+            { chain: "6.6.6.6, 203.0.113.9", expected: undefined, trustedProxies: undefined },
+            { chain: "203.0.113.9", expected: "203.0.113.9", trustedProxies: undefined },
+            // eslint-disable-next-line sonarjs/no-hardcoded-ip -- the RFC 3849 documentation address, written out in full
+            { chain: "2001:db8::1", expected: "2001:0db8:0000:0000:0000:0000:0000:0001", trustedProxies: undefined },
+        ])("reads x-forwarded-for $chain as $expected behind the declared proxies, as the rate limiter does", ({ chain, expected, trustedProxies }) => {
             expect.assertions(1);
 
             const entry = buildAuditEntry(
                 {
-                    headers: new Headers({ "x-forwarded-for": "198.51.100.9, 10.0.0.1" }),
+                    context: { options: { advanced: { ipAddress: { trustedProxies } } } },
+                    headers: new Headers({ "x-forwarded-for": chain }),
                     path: "/api/auth/sign-in/email",
                 },
                 { trustProxyHeaders: true },
             );
 
-            expect(entry?.ip).toBe("198.51.100.9");
+            expect(entry?.ip).toBe(expected);
         });
 
         it("never records x-real-ip, with proxy trust off or on", () => {
