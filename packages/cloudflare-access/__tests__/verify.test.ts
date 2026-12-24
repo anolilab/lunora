@@ -132,6 +132,17 @@ describe("verifyAccessJwt", () => {
         });
     });
 
+    it("refuses a clockToleranceSec that is not a number of seconds", async () => {
+        expect.assertions(1);
+
+        const token = await sign({ sub: "user-1" });
+
+        await expect(
+            // @ts-expect-error -- an env var hands the verifier a string
+            verifyAccessJwt(token, { aud: AUD, clockToleranceSec: "60", keySet: publicKey, teamDomain: TEAM }),
+        ).rejects.toThrow(/clock tolerance must be a finite, non-negative number of seconds, got "60"/);
+    });
+
     it("rejects an HS256-signed forgery (algorithm is pinned to RS256)", async () => {
         expect.assertions(1);
 

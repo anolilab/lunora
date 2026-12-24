@@ -328,6 +328,22 @@ const createJwtVerification = <Key, Claims extends JwtClaims>({
                 `${name}: set \`audience\` to the value your provider puts in \`aud\`, or pass \`audience: false\` if it issues none and another claim binds the token to this app`,
             );
         }
+
+        // `unknown` again: a value read from an env var is a string, which `jose` either rejects on every token ("60")
+        // or accepts as a duration ("60s") that the identity's `exp + clockTolerance` then concatenates.
+        const clockTolerance: unknown = options.clockTolerance;
+
+        if (clockTolerance !== undefined && (typeof clockTolerance !== "number" || !Number.isFinite(clockTolerance) || clockTolerance < 0)) {
+            // Only the type for anything else: `String()` throws on an object whose `toString` is not callable.
+            const shown =
+                typeof clockTolerance === "string"
+                    ? `"${clockTolerance}"`
+                    : typeof clockTolerance === "number" || clockTolerance === null
+                      ? String(clockTolerance)
+                      : `a value of type ${typeof clockTolerance}`;
+
+            throw fail(`${name}: the clock tolerance must be a finite, non-negative number of seconds, got ${shown}`);
+        }
     };
 
     const verifyJwt = async (token: string, options: Omit<JwtVerifierOptionsOf<Key>, "onError" | "token">): Promise<Claims> => {
