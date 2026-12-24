@@ -199,7 +199,7 @@ const FLAG_EVALUATION_KEYS = ["errorCode", "key", "reason", "type", "value", "va
 
 const FLAG_EVALUATION_KEY_GUARD: KeysMatch<keyof FlagEvaluation, (typeof FLAG_EVALUATION_KEYS)[number]> = true;
 
-const FLAGS_RESULT_KEYS = ["configured", "flags"] as const;
+const FLAGS_RESULT_KEYS = ["clientKeys", "configured", "flags"] as const;
 
 const FLAGS_RESULT_KEY_GUARD: KeysMatch<keyof FlagsResult, (typeof FLAGS_RESULT_KEYS)[number]> = true;
 
@@ -804,17 +804,19 @@ describe("shardDO admin introspection", () => {
         const base = new AdminShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
         const baseResponse = await base.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.listFlags, {}, ADMIN_TOKEN));
 
-        await expect(baseResponse.json()).resolves.toEqual({ result: { configured: false, flags: [] } });
+        await expect(baseResponse.json()).resolves.toEqual({ result: { clientKeys: [], configured: false, flags: [] } });
 
         // The codegen subclass overrides `evaluateFlags` with live evaluation; it
         // receives the editable targeting context the studio supplies.
         class FlaggedShard extends AdminShard {
             // eslint-disable-next-line class-methods-use-this -- test stub mirroring the codegen override
             protected override evaluateFlags(context?: Record<string, unknown>): Promise<{
+                clientKeys: string[];
                 configured: boolean;
                 flags: { key: string; reason: string; type: "boolean" | "number" | "object" | "string"; value: unknown }[];
             }> {
                 return Promise.resolve({
+                    clientKeys: ["dark-mode"],
                     configured: true,
                     flags: [{ key: "dark-mode", reason: "TARGETING_MATCH", type: "boolean", value: context?.plan === "premium" }],
                 });
@@ -825,7 +827,7 @@ describe("shardDO admin introspection", () => {
         const response = await flagged.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.listFlags, { context: { plan: "premium" } }, ADMIN_TOKEN));
 
         await expect(response.json()).resolves.toEqual({
-            result: { configured: true, flags: [{ key: "dark-mode", reason: "TARGETING_MATCH", type: "boolean", value: true }] },
+            result: { clientKeys: ["dark-mode"], configured: true, flags: [{ key: "dark-mode", reason: "TARGETING_MATCH", type: "boolean", value: true }] },
         });
     });
 
@@ -943,7 +945,7 @@ describe("shardDO admin introspection", () => {
         expect(FLAG_EVALUATION_KEY_GUARD).toBe(true);
         expect([...FLAG_EVALUATION_KEYS]).toStrictEqual(["errorCode", "key", "reason", "type", "value", "variant"]);
         expect(FLAGS_RESULT_KEY_GUARD).toBe(true);
-        expect([...FLAGS_RESULT_KEYS]).toStrictEqual(["configured", "flags"]);
+        expect([...FLAGS_RESULT_KEYS]).toStrictEqual(["clientKeys", "configured", "flags"]);
     });
 
     it("keeps the getFanoutMetrics wire shapes in lockstep with the studio's hand-mirror", () => {

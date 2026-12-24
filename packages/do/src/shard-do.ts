@@ -5454,11 +5454,12 @@ abstract class ShardDO {
      * `ctx.flags.<type>("key", …)` reads and evaluated through the configured
      * `@lunora/flags` provider — work only the codegen subclass can do, so it
      * overrides this. The base class wires no provider and reports
-     * `configured: false` with zero flags (an un-generated `ShardDO` has none).
+     * `configured: false` with zero flags and no client keys (an un-generated
+     * `ShardDO` has none).
      */
     // eslint-disable-next-line class-methods-use-this -- base-class override hook: the codegen subclass overrides this with live OpenFeature evaluation over the discovered flag keys
     protected evaluateFlags(_context?: Record<string, unknown>): Promise<FlagsResult> {
-        return Promise.resolve({ configured: false, flags: [] });
+        return Promise.resolve({ clientKeys: [], configured: false, flags: [] });
     }
 
     /**

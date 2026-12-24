@@ -867,9 +867,12 @@ export interface FlagEvaluation {
  * Payload of a `__lunora_admin__:listFlags` call, hand-mirroring `@lunora/do`'s
  * `FlagsResult`. `configured` is `false` when the app wires no `@lunora/flags`
  * provider, so the Flags page can distinguish "no flags configured" from
- * "configured but zero flags read".
+ * "configured but zero flags read". `clientKeys` lists what the public flag
+ * channel serves; a deployment built before it existed omits it, which is why
+ * it is optional here and not in `@lunora/do`.
  */
 export interface FlagsResult {
+    clientKeys?: string[];
     configured: boolean;
     flags: FlagEvaluation[];
 }

@@ -35,8 +35,13 @@ import { flagshipProvider } from "@lunora/flags/providers/flagship";
 export default defineFlags({
     provider: flagshipProvider({ binding: "FLAGS" }), // Workers binding mode — no HTTP, no token
     identify: (auth) => auth.userId ?? undefined, // default targetingKey
+    clientKeys: ["dark-mode"], // the only flags useFlag & co. may read; any socket can read them
 });
 ```
+
+The client adapters (`useFlag`, `createFlag`, `flag`, …) read flags over a public WebSocket
+channel, so they are served only the keys in `clientKeys`. Every other key, including one
+your server functions read, resolves to the client's default there.
 
 Binding mode reads `env.FLAGS`; configure it in `wrangler.jsonc`:
 

@@ -42,7 +42,9 @@ import type { FlagSchema, FlagSchemaVerdict, FlagValue } from "./flag-schema";
  * verified identity (`defineFlags({ identify })`). Putting a caller-supplied
  * context on this wire would let any subscriber spoof targeting attributes
  * (`{ plan: "premium" }`) to unlock a flag gated on them. Context-dependent
- * evaluation belongs in a server function, via `ctx.flags.*`.
+ * evaluation belongs in a server function, via `ctx.flags.*`. For the same
+ * reason the server answers only keys the app lists in
+ * `defineFlags({ clientKeys })`; any other key leaves the caller on its default.
  */
 const FLAGS_EVAL_PATH = "__lunora_flags__:eval";
 

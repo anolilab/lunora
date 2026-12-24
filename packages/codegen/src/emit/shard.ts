@@ -85,7 +85,7 @@ interface EmitShardOptions {
      * and the target supports events — wires `ctx.events` onto mutation and action ctx.
      */
     eventListeners?: Readonly<Record<string, ReadonlyArray<string>>>;
-    /** Statically-discovered `ctx.flags.<type>("key")` reads — the studio Flags page + reactive evaluation iterate these. */
+    /** Statically-discovered `ctx.flags.<type>("key")` reads — the studio Flags page iterates these; the public channel serves `defineFlags({ clientKeys })`. */
     flagKeys?: ReadonlyArray<{ key: string; type: "boolean" | "number" | "object" | "string" }>;
     /** The project declares `lunora/alerts.ts` — the shard evaluates its `defineAlerts` rules on the alarm. */
     hasAlerts?: boolean;

@@ -1,32 +1,25 @@
-import { ts } from "ts-morph";
 import { describe, expect, it } from "vitest";
 
 import { emitShard } from "../src/index";
+import loadEmittedFlagsHost from "./_helpers/emitted-flags-host";
 
 interface Deferred {
     key: string;
     resolve: (value: unknown) => void;
 }
 
-/**
- * Lift the emitted `evaluateFlags` override out of the generated ShardDO and run
- * it against a fake flags client, so the test observes what the generated code
- * does rather than what its text looks like.
- */
+interface Evaluated {
+    clientKeys: string[];
+    flags: { key: string; value: unknown }[];
+}
+
 const loadEvaluateFlags = (
     output: string,
     createFlags: () => unknown,
-): ((context?: Record<string, unknown>) => Promise<{ flags: { key: string; value: unknown }[] }>) => {
-    const start = output.indexOf("protected override async evaluateFlags(");
-    const end = output.indexOf("\n        }\n", start);
-    const method = output.slice(start, end + "\n        }".length).replace("protected override ", "");
-    const keysStart = output.indexOf("const LUNORA_FLAG_KEYS = ");
-    const keys = output.slice(keysStart, output.indexOf(";\n", keysStart) + 1);
-    const source = `${keys}\nclass Host { env = {}; ${method} }\nreturn new Host();`;
-    const js = ts.transpile(source, { target: ts.ScriptTarget.ES2022 });
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval, sonarjs/code-eval -- executes the emitted method body under test; the source is this test's own codegen output
-    const host = new Function("createFlags", "flagsConfig", "config", js)(createFlags, {}, {}) as {
-        evaluateFlags: (context?: Record<string, unknown>) => Promise<{ flags: { key: string; value: unknown }[] }>;
+    flagsConfig: Record<string, unknown> = {},
+): ((context?: Record<string, unknown>) => Promise<Evaluated>) => {
+    const host = loadEmittedFlagsHost(output, "async evaluateFlags(", createFlags, flagsConfig) as {
+        evaluateFlags: (context?: Record<string, unknown>) => Promise<Evaluated>;
     };
 
     return host.evaluateFlags.bind(host);
@@ -74,5 +67,39 @@ describe("emitShard — evaluateFlags", () => {
             ["page-size", "page-size"],
             ["theme", "theme"],
         ]);
+    });
+
+    describe("clientKeys", () => {
+        const output = emitShard({ flagKeys: [{ key: "dark-mode", type: "boolean" }], hasFlags: true, schema: { tables: [], vectorIndexes: [] } });
+        const read = async (key: string): Promise<unknown> => {
+            return { reason: "STATIC", value: key };
+        };
+        const createFlags = () => {
+            return { details: { boolean: read, number: read, object: read, string: read } };
+        };
+
+        it("reports the declared client keys, including one no server code reads", async () => {
+            expect.assertions(1);
+
+            const result = await loadEvaluateFlags(output, createFlags, { clientKeys: ["dark-mode", "client-only"] })();
+
+            expect(result.clientKeys).toStrictEqual(["dark-mode", "client-only"]);
+        });
+
+        it("reports no client keys when the app declares none", async () => {
+            expect.assertions(1);
+
+            const result = await loadEvaluateFlags(output, createFlags)();
+
+            expect(result.clientKeys).toStrictEqual([]);
+        });
+
+        it("reports no client keys for a string-valued clientKeys, matching what the channel serves", async () => {
+            expect.assertions(1);
+
+            const result = await loadEvaluateFlags(output, createFlags, { clientKeys: "dark-mode" })();
+
+            expect(result.clientKeys).toStrictEqual([]);
+        });
     });
 });

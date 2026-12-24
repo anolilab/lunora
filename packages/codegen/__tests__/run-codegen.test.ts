@@ -4314,11 +4314,11 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             expect(output).toContain("FlagsResult");
             // The per-type chain keeps the typed details.* calls sound.
             expect(output).toContain("await flags.details.boolean(entry.key, false, evalContext)");
-            // Security: the public reactive channel must (a) serve only statically
-            // discovered flag keys, so a subscriber can't probe arbitrary/internal
-            // flags, and (b) never honor client-supplied targeting context, so a
-            // subscriber can't spoof attributes to unlock a gated flag.
-            expect(output).toContain("!LUNORA_FLAG_KEYS.some((entry) => entry.key === key)");
+            // Security: the public reactive channel must (a) serve only the keys the
+            // app declared client-visible, never every key the server reads, and
+            // (b) never honor client-supplied targeting context, so a subscriber
+            // can't spoof attributes to unlock a gated flag.
+            expect(output).toContain("!lunoraClientFlagKeys().includes(key)");
             // Robustness: identify is wrapped in a thunk so a throwing identify fails open.
             expect(output).toContain("targetingKey: () => flagsConfig.identify?.(");
         });

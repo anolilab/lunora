@@ -62,7 +62,11 @@ const { value, variant, reason } = await ctx.flags.details.boolean("dark_mode", 
 
 ### Client-side hooks
 
-The `@lunora/flags` package ships framework hooks for React, Vue, Solid, and Svelte:
+The client adapters for React, Vue, Solid, Svelte and Angular read flags live. They read only the keys listed in `defineFlags({ clientKeys })`, and any socket, signed in or not, can read those, so list only flags every visitor may see. Any other key resolves to the default you pass in:
+
+```ts
+export default defineFlags({ clientKeys: ["dark_mode"], provider: memoryProvider({ dark_mode: false }) });
+```
 
 ```tsx
 // React

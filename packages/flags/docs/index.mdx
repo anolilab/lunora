@@ -54,10 +54,12 @@ export default defineFlags({
     // provider: (env) => new SomeOpenFeatureProvider({ apiKey: env.FLAGS_API_KEY }),
     // Optional: default targetingKey for every evaluation (usually the user id).
     identify: (auth) => auth.userId ?? undefined,
+    // Optional: the flags `useFlag` and the other client adapters may read. Any socket can read these.
+    clientKeys: ["dark-mode", "theme", "page-size"],
 });
 ```
 
-The `provider` is a factory `(env) => OpenFeatureProvider`: `flagshipProvider(...)`, `memoryProvider(...)` and `envProvider(...)` each return one, and you can write your own. `hooks` (OpenFeature hooks run on every evaluation) and `logger` are optional. `identify` derives the default `targetingKey` from each request's auth, so per-user targeting works without threading the key through every call.
+The `provider` is a factory `(env) => OpenFeatureProvider`: `flagshipProvider(...)`, `memoryProvider(...)` and `envProvider(...)` each return one, and you can write your own. `hooks` (OpenFeature hooks run on every evaluation) and `logger` are optional. `identify` derives the default `targetingKey` from each request's auth, so per-user targeting works without threading the key through every call. `clientKeys` lists the flags the client adapters may read; see [Client usage](#client-usage).
 
 HTTP mode's `authToken` takes either the literal token or a thunk resolved against the Worker `env` at construction, so the secret never has to be inlined in source. A thunk that resolves to anything but a non-empty string throws rather than sending `Bearer undefined`.
 
@@ -150,6 +152,8 @@ The check runs after your OpenFeature `hooks`, which therefore see the provider'
 
 ## Client usage
 
+The client adapters read only the flags you list in `defineFlags({ clientKeys })`. The reactive channel they use is public: any socket, signed in or not, can subscribe to a listed key and receive its value. List only flags that every visitor may see. A key that is not listed resolves to the default you pass in, even when server code reads it with `ctx.flags`, so server-only and unreleased flags stay on the server. Without `clientKeys`, every client read resolves to its default.
+
 `@lunora/react` exposes `useFlag` and `useFlags`. Evaluations are reactive and live over the WebSocket: when a flag's value changes for the current targeting context the component re-renders.
 
 ```tsx
@@ -176,7 +180,7 @@ const layout = useFlag("layout", { columns: 2 }, { schema: Layout });
 
 Each pushed value then goes through the schema and you receive its output. A value that fails it, or makes it throw, resolves your default and is logged with `console.error`. A value equal to your default still goes through the schema, because the channel cannot tell a configured value from a missing flag's default; if the schema rejects such a value you get the default without a log line. An async schema is awaited, and a verdict that a newer push overtakes is dropped. The schema is read when the subscription opens. The other adapters take it the same way: Vue `useFlag` and Solid `createFlag` as a third argument, Svelte `flag` after the default, and Angular `flag` as `options.schema`. The batch readers (`useFlags`, `createFlags`, `flags`) take no schema; read a shape-sensitive flag on its own.
 
-The reactive WebSocket channel is **server-trusted**, and therefore takes no targeting context at all. Each evaluation runs under the socket's own server-verified identity: the `targetingKey` comes from your server-side `identify(...)` (and any server-set context), never from the client. There is deliberately no per-call `context` argument on `useFlag`/`useFlags` or any of the other adapters — a subscriber could otherwise spoof targeting attributes (plan, role, …) to unlock a flag gated on them. The channel also serves **only** the flag keys codegen discovered statically from your `ctx.flags.<type>(...)` reads; an arbitrary or unknown key resolves to the supplied default, so a subscriber can't probe internal or unreleased flags.
+The reactive WebSocket channel is **server-trusted**, and therefore takes no targeting context at all. Each evaluation runs under the socket's own server-verified identity: the `targetingKey` comes from your server-side `identify(...)` (and any server-set context), never from the client. There is deliberately no per-call `context` argument on `useFlag`/`useFlags` or any of the other adapters — a subscriber could otherwise spoof targeting attributes (plan, role, …) to unlock a flag gated on them. The channel also serves **only** the keys in `defineFlags({ clientKeys })`. Any other key resolves to the supplied default, so a subscriber cannot read a flag you did not list, whether or not your server functions read it.
 
 To evaluate under a context of your own, do it server-side: call `ctx.flags.<type>(key, default, context)` (or `ctx.flags.details.*`) inside a query, mutation, or action, build the context from data your server already trusts, and return the resolved value. That path is not reactive — the value refreshes when the query re-runs, not when the provider flips.
 
@@ -217,8 +221,10 @@ The entries below cover the public exports. The full list is in
 **Type:** `(config: FlagsConfig) => FlagsDefinition`
 
 Configures the flags provider for the app. `config.provider` is required and takes
-a `(env) => Provider` factory, such as the result of `flagshipProvider`. `identify`, `logger`
-and `hooks` are optional. Codegen imports the default export of `lunora/flags.ts`.
+a `(env) => Provider` factory, such as the result of `flagshipProvider`. `identify`, `logger`,
+`hooks` and `clientKeys` are optional. `clientKeys` is a list of non-empty flag keys that the
+client adapters may read over the public reactive channel; anything else resolves to the
+caller's default there. Codegen imports the default export of `lunora/flags.ts`.
 
 ### `flagshipProvider(options)`
 
@@ -264,7 +270,7 @@ constructor options.
 
 ## Studio
 
-The Lunora Studio surfaces a read-only **Flags** page listing every configured flag and its live evaluation under an editable targeting context. Change the targeting key (or other context attributes) and the resolved values update in place, so you can preview exactly what a given user would see.
+The Lunora Studio surfaces a read-only **Flags** page listing every configured flag and its live evaluation under an editable targeting context. Change the targeting key (or other context attributes) and the resolved values update in place, so you can preview exactly what a given user would see. A **Visibility** column marks each key listed in `clientKeys` as public, meaning any socket can read it, and every other flag as server only. A client key that no server code reads still gets a row, with no value, because the page evaluates only the flags your server reads.
 
 ## Wrangler binding
 

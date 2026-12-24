@@ -21,6 +21,13 @@ import { defineFlags } from "@lunora/flags";
 import { memoryProvider } from "@lunora/flags/providers/memory";
 
 export default defineFlags({
+    /**
+     * The flags the client adapters (`useFlag`, …) may read. Any socket, signed
+     * in or not, can read these, so list only flags every visitor may see.
+     * Every other key resolves to the client's default.
+     */
+    clientKeys: ["dark_mode"],
+
     /** Derive the OpenFeature targeting key from the authenticated user. */
     identify: (auth) => auth.userId ?? undefined,
 

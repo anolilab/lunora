@@ -46,7 +46,7 @@ const RELATION_FUNCTION_PREFIX = "__lunora_relation__:";
  * verified identity — the wire args carry the key, its kind and the fallback,
  * never a client-supplied targeting context. Like the other reserved prefixes it
  * is NOT admin-gated (a flag read is public, evaluated for the socket's own
- * identity and restricted to statically-discovered keys), and
+ * identity and restricted to the keys in `defineFlags({ clientKeys })`), and
  * the `__lunora_` namespace is reserved so a real `<file>:<function>` can't
  * collide. Re-evaluated on every write-flush so values stay live within a
  * session (provider-side flips with no intervening write surface on reconnect).
@@ -632,8 +632,12 @@ interface FlagEvaluation {
  * flag evaluated under the supplied targeting context. `configured` is `false`
  * when the app wires no `@lunora/flags` provider (the base hook), so the studio
  * can distinguish "no flags configured" from "configured but zero flags read".
+ * `clientKeys` is what the public `__lunora_flags__:` channel serves, which can
+ * include keys no server code reads, so those have no row in `flags`.
  */
 interface FlagsResult {
+    /** The keys listed in `defineFlags({ clientKeys })`: any socket, signed in or not, can read these. */
+    clientKeys: string[];
     /** `true` when an `@lunora/flags` provider is wired (the codegen override ran). */
     configured: boolean;
     /** Each discovered flag evaluated under the request's targeting context. */

@@ -1458,6 +1458,11 @@ const MESSAGE_IDS = [
     "Value",
     "Reason",
     "Variant",
+    "Visibility",
+    "Public",
+    "Server only",
+    "Not read by server code, so not evaluated here.",
+    "Public flags are the keys listed in defineFlags({ clientKeys }). Any socket, signed in or not, can read them with useFlag.",
     // Workflows view.
     "Workflows",
     "Inspect declared Cloudflare Workflows and their bindings.",

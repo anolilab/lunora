@@ -492,6 +492,7 @@ A provider error resolves the default. Pass an explicit `client` as the first
 argument to override the ambient one.
 `flag` takes `{ schema }` after the default: a Standard Schema that checks an object
 flag, so the store holds the schema's output, or the default when the value fails it.
+Only keys listed in `defineFlags({ clientKeys })` are served; any other key stays at the default.
 
 ### `rateLimit(config, options?)`
 

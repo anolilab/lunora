@@ -14,6 +14,7 @@ import type { FlagsConfig, FlagsDefinition } from "./types";
  * export default defineFlags({
  *     provider: flagshipProvider({ binding: "FLAGS" }), // Cloudflare Flagship (binding mode)
  *     identify: (auth) => auth.userId ?? undefined,      // default targetingKey
+ *     clientKeys: ["dark-mode"],                          // readable by any socket via useFlag
  * });
  * ```
  *
@@ -30,6 +31,14 @@ const defineFlags = (config: FlagsConfig): FlagsDefinition => {
 
     if (config.identify !== undefined && typeof config.identify !== "function") {
         throw new TypeError("defineFlags: `identify` must be a function `(auth) => string | undefined` when provided");
+    }
+
+    // A bare string would pass a later `.includes(key)` as a substring match.
+    if (
+        config.clientKeys !== undefined &&
+        (!Array.isArray(config.clientKeys) || !config.clientKeys.every((key: unknown) => typeof key === "string" && key.length > 0))
+    ) {
+        throw new TypeError("defineFlags: `clientKeys` must be an array of non-empty flag keys when provided");
     }
 
     if (config.hooks !== undefined && !Array.isArray(config.hooks)) {

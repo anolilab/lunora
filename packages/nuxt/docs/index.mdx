@@ -197,7 +197,7 @@ the reactive layer here; `@lunora/nuxt` only owns the server-side composition.
 pass the resolved value down, or call `useFlag` / `useFlags` from
 [`@lunora/vue`](/docs/packages/vue) directly in a component for live updates
 over the WebSocket. Requires [`@lunora/flags`](/docs/packages/flags) wired in
-`lunora/flags.ts`.
+`lunora/flags.ts`, with each key a component reads listed in `defineFlags({ clientKeys })`.
 
 ```vue
 <script setup lang="ts">

@@ -686,8 +686,9 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     assertNoMaskedShapeTable(shapes, maskMetadata, discoverMaskHasNonLiteralPolicy(project, lunoraDirectory));
 
     // Statically-discovered `ctx.flags.<type>("key")` reads — the generated
-    // ShardDO's `evaluateFlags` (studio Flags page) + the reactive read override
-    // (`useFlag`) iterate these. Only meaningful when a provider is wired.
+    // ShardDO's `evaluateFlags` (studio Flags page) iterates these. The public
+    // `useFlag` channel does not: it serves `defineFlags({ clientKeys })` only.
+    // Only meaningful when a provider is wired.
     const flagKeys = hasFlags ? discoverFlagKeys(project, lunoraDirectory) : [];
 
     // The platform gate's `vectorStore` verdict, named once for every consumer

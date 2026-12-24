@@ -50,7 +50,7 @@ const flagReadInSubscription: Lint = {
     level: "WARN",
     name: "flag_read_in_subscription",
     remediation:
-        "A flag read inside a query is evaluated once per query run and will NOT update when the flag flips — subscribers keep the old branch until something else invalidates the query. For a flag whose value must reach a live client, subscribe to it directly with `useFlag(...)`, which is served on the reactive flag path and re-evaluated on every write-flush, and branch in the component. If the query genuinely wants a point-in-time evaluation (a gate read once at call time), the read is correct as written and the finding can be dismissed.",
+        "A flag read inside a query is evaluated once per query run and will NOT update when the flag flips — subscribers keep the old branch until something else invalidates the query. For a flag whose value must reach a live client, subscribe to it directly with `useFlag(...)`, which is served on the reactive flag path and re-evaluated on every write-flush, and branch in the component. `useFlag` reads only keys listed in `defineFlags({ clientKeys })`, and any socket, signed in or not, can read a listed key, so move a flag there only when every visitor may see its value. If the query genuinely wants a point-in-time evaluation (a gate read once at call time), the read is correct as written and the finding can be dismissed.",
     run: (context) => {
         // No read evidence supplied → nothing to assert (mirrors r2sql_outside_action).
         if (context.flagReads === undefined) {
@@ -79,7 +79,7 @@ const flagReadInSubscription: Lint = {
             findings.push(
                 emit(flagReadInSubscription, {
                     cacheKey: `flag_read_in_subscription:${baseKey}${occurrenceSuffix}`,
-                    detail: `\`${read.callee}(…)\` in ${read.exportName} (${read.file}:${read.line.toString()}) reads a feature flag inside a query handler. The read is evaluated once per query run: flipping the flag appends nothing to the change feed, so no live subscription re-runs and subscribers keep the branch this query last picked. Subscribe with \`useFlag\` on the client if the value must stay live.`,
+                    detail: `\`${read.callee}(…)\` in ${read.exportName} (${read.file}:${read.line.toString()}) reads a feature flag inside a query handler. The read is evaluated once per query run: flipping the flag appends nothing to the change feed, so no live subscription re-runs and subscribers keep the branch this query last picked. Subscribe with \`useFlag\` on the client if the value must stay live and every visitor may see it (list the key in \`defineFlags({ clientKeys })\`).`,
                     metadata: { callee: read.callee, exportName: read.exportName, file: read.file, line: read.line },
                 }),
             );

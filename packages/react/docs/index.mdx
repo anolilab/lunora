@@ -907,7 +907,7 @@ Opens a full-duplex voice call against a voice-enabled agent on the same thread 
 
 **Type:** `<T extends FlagValue>(key: string, defaultValue: T, options?: { schema?: FlagSchema<T> }) => T`
 
-Subscribes to one feature flag and returns its live value. It returns `defaultValue` until the first evaluation arrives, and the flag's kind comes from the type of `defaultValue`. Pass a Standard Schema as `options.schema` to check an object flag: you get the schema's output, or `defaultValue` when the value fails it.
+Subscribes to one feature flag and returns its live value. It returns `defaultValue` until the first evaluation arrives, and the flag's kind comes from the type of `defaultValue`. Pass a Standard Schema as `options.schema` to check an object flag: you get the schema's output, or `defaultValue` when the value fails it. Only keys listed in `defineFlags({ clientKeys })` are served; any other key stays at the default.
 
 ### Payments
 

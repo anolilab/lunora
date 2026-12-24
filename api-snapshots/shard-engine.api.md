@@ -1142,6 +1142,7 @@ interface FlagEvaluation {
 
 ```ts
 interface FlagsResult {
+    clientKeys: string[];
     configured: boolean;
     flags: FlagEvaluation[];
 }

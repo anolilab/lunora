@@ -65,6 +65,7 @@ interface FlagsAuth {
 
 ```ts
 interface FlagsConfig {
+    clientKeys?: ReadonlyArray<string>;
     hooks?: Hook[];
     identify?: (auth: FlagsAuth) => string | undefined;
     logger?: Logger;

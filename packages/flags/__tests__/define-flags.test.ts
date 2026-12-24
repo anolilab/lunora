@@ -40,6 +40,29 @@ describe("defineFlags", () => {
         expect(() => defineFlags({ identify: "user", provider })).toThrow(/identify/);
     });
 
+    it("preserves a list of client keys", () => {
+        expect.assertions(1);
+
+        const clientKeys = ["dark-mode", "page-size"];
+
+        expect(defineFlags({ clientKeys, provider }).clientKeys).toBe(clientKeys);
+    });
+
+    it("throws when clientKeys is a string rather than a list", () => {
+        expect.assertions(1);
+
+        // @ts-expect-error — exercising the runtime guard
+        expect(() => defineFlags({ clientKeys: "dark-mode", provider })).toThrow(/clientKeys/);
+    });
+
+    it("throws when clientKeys holds an empty or non-string key", () => {
+        expect.assertions(2);
+
+        expect(() => defineFlags({ clientKeys: ["dark-mode", ""], provider })).toThrow(/clientKeys/);
+        // @ts-expect-error — exercising the runtime guard
+        expect(() => defineFlags({ clientKeys: [42], provider })).toThrow(/clientKeys/);
+    });
+
     it("throws when hooks is not an array", () => {
         expect.assertions(1);
 

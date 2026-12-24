@@ -219,7 +219,7 @@ const FLAG_EVALUATION_KEYS = ["errorCode", "key", "reason", "type", "value", "va
 
 const FLAG_EVALUATION_KEY_GUARD: KeysMatch<keyof FlagEvaluation, (typeof FLAG_EVALUATION_KEYS)[number]> = true;
 
-const FLAGS_RESULT_KEYS = ["configured", "flags"] as const;
+const FLAGS_RESULT_KEYS = ["clientKeys", "configured", "flags"] as const;
 
 const FLAGS_RESULT_KEY_GUARD: KeysMatch<keyof FlagsResult, (typeof FLAGS_RESULT_KEYS)[number]> = true;
 
@@ -537,7 +537,7 @@ describe("studio", () => {
         expect(FLAG_EVALUATION_KEY_GUARD).toBe(true);
         expect([...FLAG_EVALUATION_KEYS]).toStrictEqual(["errorCode", "key", "reason", "type", "value", "variant"]);
         expect(FLAGS_RESULT_KEY_GUARD).toBe(true);
-        expect([...FLAGS_RESULT_KEYS]).toStrictEqual(["configured", "flags"]);
+        expect([...FLAGS_RESULT_KEYS]).toStrictEqual(["clientKeys", "configured", "flags"]);
     });
 
     it("keeps the studio's getFanoutMetrics mirror in lockstep with @lunora/do's contract", () => {

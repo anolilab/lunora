@@ -252,9 +252,9 @@ const emitEnvFragments = (env: EnvIR | undefined): HelperFragments => {
 /**
  * The studio + reactive feature-flag fragments woven into the generated ShardDO,
  * or empty strings when the project wires no flags:
- * - `constant`: `LUNORA_FLAG_KEYS`, the statically-discovered `ctx.flags.<type>` reads (key + value type) the overrides iterate.
+ * - `constant`: `LUNORA_FLAG_KEYS`, the statically-discovered `ctx.flags.<type>` reads (key + value type) the studio override iterates, and `lunoraClientFlagKeys`, the declared client keys both overrides read.
  * - `evaluateOverride`: the `evaluateFlags()` override backing `__lunora_admin__:listFlags` — evaluates every discovered key under the studio's editable targeting context and returns full `EvaluationDetails`.
- * - `subscriptionOverride`: the reactive override backing the React client's `useFlag`/`useFlags` over the reserved `__lunora_flags__:` channel — evaluates one flag under the socket's own verified identity.
+ * - `subscriptionOverride`: the reactive override backing the client adapters' `useFlag`/`useFlags` over the reserved `__lunora_flags__:` channel — evaluates one flag under the socket's own verified identity, and only for a key in `defineFlags({ clientKeys })`. It is checked at runtime against the imported definition rather than collected statically, so a spread or an imported key list cannot be missed.
  *
  * Both build the flags client exactly like `emitFlagsFragments.build` (provider
  * resolved via the `config.flags` test thunk, else the project's `flagsConfig`).
@@ -279,8 +279,10 @@ const emitFlagsOverrides = (
             });`;
 
     const constant = `
-/** Statically-discovered feature flags (\`ctx.flags.<type>("key")\` reads) served via \`__lunora_admin__:listFlags\` + the reactive \`__lunora_flags__:\` channel. */
+/** Statically-discovered feature flags (\`ctx.flags.<type>("key")\` reads) listed by \`__lunora_admin__:listFlags\`. The public \`__lunora_flags__:\` channel serves \`defineFlags({ clientKeys })\` instead. */
 const LUNORA_FLAG_KEYS = ${renderJsonData(flagKeys, `ReadonlyArray<{ key: string; type: "boolean" | "number" | "object" | "string" }>`)};
+/** The keys \`defineFlags({ clientKeys })\` makes public: the reactive channel serves only these, and the studio lists them. Read on call, not at module load, so a \`lunora/flags.ts\` in an import cycle with this module cannot fail the Worker at startup. \`Array.isArray\` keeps a stray string from turning \`includes\` into a substring match. */
+const lunoraClientFlagKeys = (): string[] => (Array.isArray(flagsConfig.clientKeys) ? flagsConfig.clientKeys.filter((key: unknown): key is string => typeof key === "string") : []);
 `;
 
     const mapFlagKeys = "LUNORA_FLAG_KEYS.map(async";
@@ -304,7 +306,7 @@ const LUNORA_FLAG_KEYS = ${renderJsonData(flagKeys, `ReadonlyArray<{ key: string
                 }),
             );
 
-            return { configured: true, flags: evaluations };
+            return { clientKeys: lunoraClientFlagKeys(), configured: true, flags: evaluations };
         }
 `;
 
@@ -312,12 +314,12 @@ const LUNORA_FLAG_KEYS = ${renderJsonData(flagKeys, `ReadonlyArray<{ key: string
         protected override runFlagSubscriptionRead(_functionPath: string, args: Record<string, unknown>, identity?: SubscriptionIdentity): Promise<unknown> {${clientBuild("() => flagsConfig.identify?.({ identity: identity?.identity ?? null, userId: identity?.userId ?? null })")}
             const key = typeof args.key === "string" ? args.key : "";
 
-            // SECURITY: the reactive channel is public (any socket, no auth). Serve
-            // ONLY statically-discovered flag keys — an arbitrary client-supplied key
-            // would let a subscriber probe the value of internal/unreleased flags the
-            // app never exposes. Unknown key ⇒ the "nothing to deliver" sentinel.
+            // SECURITY: the reactive channel is public (any socket, no auth), so it
+            // serves ONLY the keys the app declared in \`defineFlags({ clientKeys })\`.
+            // A key the server merely reads is not enough: those include internal and
+            // unreleased flags no client should see.
             // eslint-disable-next-line unicorn/no-null -- the base hook's "nothing to deliver" sentinel
-            if (key.length === 0 || !LUNORA_FLAG_KEYS.some((entry) => entry.key === key)) {
+            if (key.length === 0 || !lunoraClientFlagKeys().includes(key)) {
                 return Promise.resolve(null);
             }
 

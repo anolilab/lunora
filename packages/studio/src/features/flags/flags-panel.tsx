@@ -9,6 +9,7 @@ import { Label } from "../../components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { Textarea } from "../../components/ui/textarea";
 import { useAdminQuery } from "../../hooks/use-admin-query";
+import type { TFunction } from "../../i18n/i18n-context";
 import { useT } from "../../i18n/i18n-context";
 import type { FlagEvaluation, FlagsResult } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
@@ -54,10 +55,60 @@ const formatValue = (evaluation: FlagEvaluation): string => {
     return String(evaluation.value);
 };
 
+/** Everything the Visibility column adds to the page. */
+interface VisibilityColumn {
+    /** The Public / Server only cell for one row. */
+    cell: (key: string) => ReactElement;
+    /** Public keys no server code reads, so they have no evaluated row of their own. */
+    clientOnlyKeys: string[];
+    head: ReactElement;
+    note: ReactElement;
+}
+
+/**
+ * The Visibility column, or `undefined` when the deployment does not report
+ * `clientKeys`. One built before client keys existed omits the field and serves
+ * every discovered key, so labelling its rows "Server only" would be false.
+ */
+const visibilityColumn = (t: TFunction, flags: FlagEvaluation[], clientKeys: FlagsResult["clientKeys"]): VisibilityColumn | undefined => {
+    if (!Array.isArray(clientKeys)) {
+        return undefined;
+    }
+
+    const publicKeys = new Set(clientKeys);
+    const readKeys = new Set(flags.map((flag) => flag.key));
+
+    return {
+        cell: (key) => (
+            <TableCell>
+                {publicKeys.has(key) ? (
+                    <Badge data-testid={`flags-public-${key}`} variant="secondary">
+                        {t("Public")}
+                    </Badge>
+                ) : (
+                    <span className="text-xs text-muted-foreground" data-testid={`flags-server-only-${key}`}>
+                        {t("Server only")}
+                    </span>
+                )}
+            </TableCell>
+        ),
+        clientOnlyKeys: [...publicKeys].filter((key) => !readKeys.has(key)).toSorted((a, b) => a.localeCompare(b)),
+        head: <TableHead>{t("Visibility")}</TableHead>,
+        note: (
+            <p className="text-sm text-muted-foreground">
+                {t("Public flags are the keys listed in defineFlags({ clientKeys }). Any socket, signed in or not, can read them with useFlag.")}
+            </p>
+        ),
+    };
+};
+
 /**
  * The Flags inspector — lists the deployment's statically-discovered feature
  * flags (`ctx.flags.<type>("key")` reads) and their live evaluation under an
- * editable targeting context. Flags evaluate through whatever OpenFeature
+ * editable targeting context, and marks which of them `defineFlags({ clientKeys })`
+ * makes public. A client key no server code reads has no type to evaluate under,
+ * so it gets a row with no value: it is still readable by any socket, which is
+ * the thing an operator needs to see. Flags evaluate through whatever OpenFeature
  * provider the app wired in `lunora/flags.ts`; the studio renders read-only
  * inspection (the source of truth — e.g. Cloudflare Flagship — owns editing).
  * The values stream over the live admin subscription, so editing the targeting
@@ -83,6 +134,8 @@ const FlagsPanel = ({ initialShardKey = "" }: FlagsPanelProps): ReactElement => 
     const loaded = data !== undefined;
     const configured = data?.configured ?? false;
     const flags = Array.isArray(data?.flags) ? [...data.flags].toSorted((a, b) => a.key.localeCompare(b.key)) : [];
+    const visibility = visibilityColumn(t, flags, data?.clientKeys);
+    const clientOnlyKeys = visibility?.clientOnlyKeys ?? [];
 
     let body: ReactElement;
 
@@ -96,7 +149,7 @@ const FlagsPanel = ({ initialShardKey = "" }: FlagsPanelProps): ReactElement => 
                 title={t("No flags provider configured")}
             />
         );
-    } else if (loaded && flags.length === 0) {
+    } else if (loaded && flags.length === 0 && clientOnlyKeys.length === 0) {
         body = (
             <EmptyState
                 description={t(
@@ -118,6 +171,7 @@ const FlagsPanel = ({ initialShardKey = "" }: FlagsPanelProps): ReactElement => 
                                 <TableHead>{t("Value")}</TableHead>
                                 <TableHead>{t("Reason")}</TableHead>
                                 <TableHead>{t("Variant")}</TableHead>
+                                {visibility?.head}
                             </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -136,6 +190,17 @@ const FlagsPanel = ({ initialShardKey = "" }: FlagsPanelProps): ReactElement => 
                                         )}
                                     </TableCell>
                                     <TableCell className="font-mono text-xs text-muted-foreground">{flag.variant ?? "—"}</TableCell>
+                                    {visibility?.cell(flag.key)}
+                                </TableRow>
+                            ))}
+                            {clientOnlyKeys.map((key) => (
+                                <TableRow data-testid={`flags-row-${key}`} key={key}>
+                                    <TableCell className="font-mono text-xs">{key}</TableCell>
+                                    <TableCell className="font-mono text-xs text-muted-foreground">—</TableCell>
+                                    <TableCell className="text-xs text-muted-foreground" colSpan={3}>
+                                        {t("Not read by server code, so not evaluated here.")}
+                                    </TableCell>
+                                    {visibility?.cell(key)}
                                 </TableRow>
                             ))}
                         </TableBody>
@@ -154,6 +219,7 @@ const FlagsPanel = ({ initialShardKey = "" }: FlagsPanelProps): ReactElement => 
                     'Feature flags are read in code with ctx.flags.<type>("key", default). They evaluate through the OpenFeature provider configured in lunora/flags.ts; edit the targeting context below to see how each flag resolves for a given audience.',
                 )}
             </p>
+            {visibility?.note}
 
             <div className="flex flex-col gap-2">
                 <Label htmlFor="flags-targeting-context">{t("Targeting context (JSON)")}</Label>

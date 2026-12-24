@@ -38,8 +38,10 @@ const flagTypeFromAccess = (access: PropertyAccessExpression): FlagKey["type"] |
  * Statically discover every feature flag the app's `lunora/` handlers read, by
  * scanning for `ctx.flags.<type>("key", …)` (and `ctx.flags.details.<type>(…)`)
  * calls whose first argument is a string literal. Powers the studio's read-only
- * Flags page (`__lunora_admin__:listFlags`) and the generated `evaluateFlags`
+ * Flags page (`__lunora_admin__:listFlags`) through the generated `evaluateFlags`
  * override, which evaluates each discovered key through the configured provider.
+ * It is not the client allowlist: server-only reads land here too, so the public
+ * `useFlag` channel serves `defineFlags({ clientKeys })` instead.
  *
  * Best-effort: only literal keys behind a literal `ctx` receiver are captured (a
  * dynamic key or a destructured `flags` binding is skipped — the page simply

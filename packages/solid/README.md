@@ -108,7 +108,7 @@ render(
 | `createAuth`                                        | `useAuth`             | Reactive auth state (`token`, `user`, `status` signals + `setToken`).                                                  |
 | `Authenticated` / `AuthLoading` / `Unauthenticated` | —                     | Auth-gate components rendering `children` per identity state.                                                          |
 | `createPresence`                                    | `usePresence`         | Collaborative-awareness — heartbeat + live present-members signal.                                                     |
-| `createFlag`                                        | `useFlag`             | Live OpenFeature flag accessor — returns `default` until the server answers.                                           |
+| `createFlag`                                        | `useFlag`             | Live OpenFeature flag accessor — returns `default` until the server answers. Only `clientKeys` are served.             |
 | `createFlags`                                       | `useFlags`            | Batch variant — an accessor of one value per key in the defaults map.                                                  |
 | `createRateLimit`                                   | `useRateLimit`        | Client-side rate-limit mirror — `ok`, `disabled`, `retryAfter` as signals.                                             |
 | `createConnectionStatus`                            | `useConnectionStatus` | Reactive connection state signal.                                                                                      |

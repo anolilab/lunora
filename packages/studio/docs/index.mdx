@@ -336,7 +336,8 @@ forwarding, push notifications, payments, and feature flags.
   Refresh.
 - **Payments**: _Synced customers, subscriptions, and webhook events._
 - **Flags**: _Inspect feature flags and their live evaluation under a
-  targeting context_ ([`@lunora/flags`](/docs/packages/flags)).
+  targeting context_ ([`@lunora/flags`](/docs/packages/flags)). Marks which flags
+  `defineFlags({ clientKeys })` makes public.
 - **Privacy requests**: _Open data-subject requests, with a retry for a failed
   one._ Pass a `privacyRequests` source, built from your app's own admin
   functions (`listOpenPrivacyRequests`, `retryPrivacyRequest`); without one the

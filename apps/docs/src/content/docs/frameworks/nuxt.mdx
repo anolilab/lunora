@@ -248,7 +248,8 @@ handoff.
 server-side (a Nitro route, a function, or a reactive loader) and pass the
 resolved value down, or call `useFlag` / `useFlags` from `@lunora/vue`
 directly in a component for live updates over the WebSocket. Requires
-[`@lunora/flags`](/docs/packages/flags) wired in `lunora/flags.ts`.
+[`@lunora/flags`](/docs/packages/flags) wired in `lunora/flags.ts`, with each key
+a component reads listed in `defineFlags({ clientKeys })`.
 
 ## Verify before deploy
 

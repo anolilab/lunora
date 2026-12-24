@@ -105,6 +105,16 @@ export type FlagsProviderFactory = (env: Record<string, unknown>) => Provider;
 /** Options accepted by `defineFlags`. */
 export interface FlagsConfig {
     /**
+     * The flag keys the client adapters (`useFlag`, `createFlag`, `flag`, …) may
+     * read over the reactive `__lunora_flags__:` channel. That channel is public:
+     * any socket, signed in or not, can subscribe to any key listed here and
+     * receive its value under the socket's own identity. A key not listed is
+     * never served there, however the server reads it, so leave server-only and
+     * unreleased flags out. Absent or empty, no flag reaches a client.
+     */
+    clientKeys?: ReadonlyArray<string>;
+
+    /**
      * OpenFeature hooks run on every evaluation (logging, telemetry, …). Applied
      * to the Lunora flags client when the provider is bound.
      */

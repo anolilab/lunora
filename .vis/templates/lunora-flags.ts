@@ -23,7 +23,10 @@ export default defineFlags({
     // or supply any OpenFeature provider factory: (env) => new SomeProvider(...).
     provider: flagshipProvider({ binding: "FLAGS" }),
     // Optional: default targetingKey for every evaluation (usually the user id).
-    identify: (ctx) => ctx.auth?.userId,
+    identify: (auth) => auth.userId ?? undefined,
+    // The flags useFlag and the other client adapters may read. Any socket can read
+    // these, so list only flags every visitor may see; other keys get the default.
+    clientKeys: [],
 });
 `;
 
@@ -54,6 +57,7 @@ export default createTemplate({
                 "Created lunora/flags.ts with the Cloudflare Flagship provider (binding mode).",
                 'Add the Flagship binding to wrangler.jsonc: { "flagship": [{ "binding": "FLAGS", "app_id": "<your-app-id>" }] }.',
                 "Run `lunora codegen` (or just `lunora dev`) to wire `ctx.flags` and the `useFlag` client hooks.",
+                "List each flag the browser reads in `clientKeys`; any socket can read those, and every other key stays at its default.",
             ],
         };
     },

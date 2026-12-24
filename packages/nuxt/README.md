@@ -172,7 +172,7 @@ resolved value down, or call `useFlag` / `useFlags` from
 [`@lunora/vue`](https://www.npmjs.com/package/@lunora/vue) directly in a
 component for live updates over the WebSocket. Requires
 [`@lunora/flags`](https://www.npmjs.com/package/@lunora/flags) wired in
-`lunora/flags.ts`.
+`lunora/flags.ts`, with each key a component reads listed in `defineFlags({ clientKeys })`.
 
 ```vue
 <script setup lang="ts">
