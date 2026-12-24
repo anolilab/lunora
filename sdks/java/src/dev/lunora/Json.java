@@ -1,6 +1,7 @@
 package dev.lunora;
 
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -302,11 +303,10 @@ public final class Json {
                             throw new IllegalArgumentException("json: truncated \\u escape");
                         }
 
+                        // HexFormat, not Integer.parseInt: parseInt also takes a sign and other
+                        // scripts' digits, which JSON.parse refuses.
                         try {
-                            out.append(
-                                    (char)
-                                            Integer.parseInt(
-                                                    text.substring(offset, offset + 4), 16));
+                            out.append((char) HexFormat.fromHexDigits(text, offset, offset + 4));
                         } catch (NumberFormatException error) {
                             throw new IllegalArgumentException("json: invalid \\u escape", error);
                         }
@@ -319,33 +319,53 @@ public final class Json {
             }
         }
 
+        /**
+         * Reads a number exactly as the JSON grammar spells it. {@link Double#valueOf} alone takes
+         * "+1", "01", "1." and ".5", which {@code JSON.parse} refuses, so the slice is checked
+         * first and only then converted.
+         */
         private Double readNumber() {
             int start = offset;
 
-            if (!atEnd() && (text.charAt(offset) == '-' || text.charAt(offset) == '+')) {
+            if (!atEnd() && text.charAt(offset) == '-') {
                 offset++;
             }
 
-            while (!atEnd()) {
-                char character = text.charAt(offset);
-
-                if (Character.isDigit(character)
-                        || character == '.'
-                        || character == 'e'
-                        || character == 'E'
-                        || character == '+'
-                        || character == '-') {
-                    offset++;
-                } else {
-                    break;
-                }
+            if (!atEnd() && text.charAt(offset) == '0') {
+                offset++;
+            } else {
+                readDigits();
             }
 
-            if (start == offset) {
-                throw new IllegalArgumentException("json: expected a number at offset " + start);
+            if (!atEnd() && text.charAt(offset) == '.') {
+                offset++;
+                readDigits();
+            }
+
+            if (!atEnd() && (text.charAt(offset) == 'e' || text.charAt(offset) == 'E')) {
+                offset++;
+
+                if (!atEnd() && (text.charAt(offset) == '+' || text.charAt(offset) == '-')) {
+                    offset++;
+                }
+
+                readDigits();
             }
 
             return Double.valueOf(text.substring(start, offset));
+        }
+
+        /** At least one ASCII digit; {@link Character#isDigit} would admit any script's digits. */
+        private void readDigits() {
+            int first = offset;
+
+            while (!atEnd() && text.charAt(offset) >= '0' && text.charAt(offset) <= '9') {
+                offset++;
+            }
+
+            if (offset == first) {
+                throw new IllegalArgumentException("json: expected a digit at offset " + offset);
+            }
         }
     }
 }

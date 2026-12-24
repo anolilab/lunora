@@ -38,6 +38,7 @@ public final class ConformanceTest {
         overLongBigIntRejected();
         malformedValuesRejected();
         depthCapEnforced();
+        jsonParserFollowsTheGrammar();
         exactIntegerRangeEnforced();
         stableWireKeyFixtures();
         formatNumberMatchesEcmaScript();
@@ -629,6 +630,76 @@ public final class ConformanceTest {
         check(
                 Json.parse(Json.write(batch)) != null,
                 "a MAX_DEPTH value must survive the batch-response envelope");
+    }
+
+    /**
+     * The frame parser takes exactly what {@code JSON.parse} takes. A number the grammar refuses,
+     * or a unicode escape with a sign or a non-ASCII digit, parsed here and not in the reference
+     * client, so the two decoded one frame differently.
+     */
+    private static void jsonParserFollowsTheGrammar() {
+        List<String> numbers =
+                List.of(
+                        "+1", "01", "-01", "00", "1.", ".5", "-.5", "1.e5", "1e", "1e+", "1E-", "-",
+                        "+", "1.5.2", "1e5e5", "\u0661");
+        List<String> escapes =
+                List.of(
+                        "\\u+041",
+                        "\\u-041",
+                        "\\u+04",
+                        "\\u004",
+                        "\\u\uFF10\uFF10\uFF14\uFF11",
+                        "\\u00G1");
+        List<String> texts = new ArrayList<>();
+
+        for (String number : numbers) {
+            texts.add(number);
+            texts.add("[" + number + "]");
+        }
+
+        for (String escape : escapes) {
+            texts.add("\"" + escape + "\"");
+            texts.add("[\"" + escape + "\"]");
+        }
+
+        List<String> accepted = new ArrayList<>();
+
+        for (String text : texts) {
+            try {
+                Json.parse(text);
+                accepted.add(text);
+            } catch (IllegalArgumentException expected) {
+                // Refused, as JSON.parse refuses it.
+            }
+        }
+
+        check(accepted.isEmpty(), "non-JSON input must be refused, accepted: " + accepted);
+
+        Map<String, Object> values = new LinkedHashMap<>();
+
+        values.put("0", 0.0);
+        values.put("10", 10.0);
+        values.put("0.5", 0.5);
+        values.put("-1.25e2", -125.0);
+        values.put("1e5", 1e5);
+        values.put("1E+5", 1e5);
+        values.put("1e-5", 1e-5);
+        values.put("[0,-0.0]", List.of(0.0, -0.0));
+        values.put("\"\\u0041\"", "A");
+        values.put("\"\\u00e9\\u00E9\"", "\u00e9\u00e9");
+        values.put("\"\\uD83D\\uDE00\"", "\uD83D\uDE00");
+
+        for (Map.Entry<String, Object> entry : values.entrySet()) {
+            Object parsed = Json.parse(entry.getKey());
+
+            check(
+                    entry.getValue().equals(parsed),
+                    entry.getKey() + " must parse as " + entry.getValue() + ", got " + parsed);
+        }
+
+        double negativeZero = (Double) Json.parse("-0");
+
+        check(negativeZero == 0.0 && 1.0 / negativeZero < 0.0, "-0 must keep its sign");
     }
 
     @SuppressWarnings("unchecked")

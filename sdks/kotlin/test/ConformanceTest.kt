@@ -1398,6 +1398,51 @@ private fun depthCapEnforced() {
     check(Json.parse(batch) != null, "a MAX_DEPTH value must survive the batch-response envelope")
 }
 
+/**
+ * The frame parser takes exactly what `JSON.parse` takes. A number the grammar
+ * refuses, or a `\u` escape with a sign or a non-ASCII digit, parsed here and
+ * not in the reference client, so the two decoded one frame differently.
+ */
+private fun jsonParserFollowsTheGrammar() {
+    fun parses(text: String): Boolean = try {
+        Json.parse(text)
+        true
+    } catch (error: IllegalArgumentException) {
+        false
+    }
+
+    val numbers = listOf("+1", "01", "-01", "00", "1.", ".5", "-.5", "1.e5", "1e", "1e+", "1E-", "-", "+", "1.5.2", "1e5e5", "\u0661")
+    val escapes = listOf("\\u+041", "\\u-041", "\\u+04", "\\u004", "\\u\uFF10\uFF10\uFF14\uFF11", "\\u00G1")
+    val texts = numbers.flatMap { listOf(it, "[$it]") } + escapes.flatMap { listOf("\"$it\"", "[\"$it\"]") }
+    val accepted = texts.filter(::parses)
+
+    check(accepted.isEmpty(), "non-JSON input must be refused, accepted: $accepted")
+
+    val values = mapOf(
+        "0" to 0.0,
+        "10" to 10.0,
+        "0.5" to 0.5,
+        "-1.25e2" to -125.0,
+        "1e5" to 1e5,
+        "1E+5" to 1e5,
+        "1e-5" to 1e-5,
+        "[0,-0.0]" to listOf(0.0, -0.0),
+        "\"\\u0041\"" to "A",
+        "\"\\u00e9\\u00E9\"" to "\u00e9\u00e9",
+        "\"\\uD83D\\uDE00\"" to "\uD83D\uDE00",
+    )
+
+    for ((text, expected) in values) {
+        val parsed = Json.parse(text)
+
+        check(parsed == expected, "$text must parse as $expected, got $parsed")
+    }
+
+    val negativeZero = Json.parse("-0") as Double
+
+    check(negativeZero == 0.0 && 1.0 / negativeZero < 0.0, "-0 must keep its sign")
+}
+
 private fun stableWireKeyFixtures() {
     covers("stable_wire_key_fixtures")
 
@@ -2637,6 +2682,7 @@ fun main() {
     overLongBigIntRejected()
     malformedValuesRejected()
     depthCapEnforced()
+    jsonParserFollowsTheGrammar()
     exactIntegerRangeEnforced()
     stableWireKeyFixtures()
     formatNumberMatchesEcmaScript()
