@@ -270,6 +270,7 @@ const rollbackToken = async (token: StoredAdminToken): Promise<string> => {
 describe("admin tokens open only on the row they were sealed for", () => {
     afterEach(() => {
         vi.unstubAllGlobals();
+        vi.restoreAllMocks();
     });
 
     it("eject sends the row's own token", async () => {
@@ -304,10 +305,14 @@ describe("admin tokens open only on the row they were sealed for", () => {
         await expect(cronTick(await foreign())).resolves.toStrictEqual([]);
     });
 
-    it("the cron fan-out still ticks every other tenant past a row whose token does not open", async () => {
+    it("the cron fan-out still ticks every other tenant past a row whose token does not open, and names the skipped one", async () => {
         const unreadable = { ...liveRow(await foreign()), _id: "dep_c", alias: "other", resourceRef: "other", scriptName: "other" };
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
         await expect(cronTick(await own(), [unreadable])).resolves.toStrictEqual([`shop /_lunora/scheduled Bearer ${OWN_TOKEN}`]);
+        expect(warn.mock.calls.map(([line]) => String(line))).toStrictEqual([
+            "[cron] crons skipped: the admin token of other does not open with this cell's key",
+        ]);
     });
 
     it("the cron fan-out sends nothing for a Cloudflare-account token stamped as a bound admin token", async () => {

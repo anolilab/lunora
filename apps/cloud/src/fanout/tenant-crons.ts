@@ -40,15 +40,20 @@ const cronTargets = async (
                 adminToken: await resolveAdminToken(storedAdminTokenOf(row), secretEncryptionKey),
                 cronSpecs: row.cronSpecs,
                 scriptName: resourceRefOf(row),
+                sealed: Boolean(row.adminTokenCiphertext && secretEncryptionKey),
             };
         }),
     );
 
-    return resolved.flatMap((row) =>
-        row.adminToken && Array.isArray(row.cronSpecs) && row.cronSpecs.length > 0
-            ? [{ adminToken: row.adminToken, cronSpecs: row.cronSpecs, scriptName: row.scriptName }]
-            : [],
-    );
+    const scheduled = resolved.filter((row): row is typeof row & { cronSpecs: string[] } => Array.isArray(row.cronSpecs) && row.cronSpecs.length > 0);
+    const unopened = scheduled.filter((row) => !row.adminToken && row.sealed);
+
+    if (unopened.length > 0) {
+        // eslint-disable-next-line no-console -- a tenant whose crons stop is only visible here, in Workers Logs
+        console.warn(`[cron] crons skipped: the admin token of ${unopened.map((row) => row.scriptName).join(", ")} does not open with this cell's key`);
+    }
+
+    return scheduled.flatMap((row) => (row.adminToken ? [{ adminToken: row.adminToken, cronSpecs: row.cronSpecs, scriptName: row.scriptName }] : []));
 };
 
 /** Tick one tenant's cron over its driver's in-network path, gated by its admin token. */
