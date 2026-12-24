@@ -40,7 +40,7 @@ from functools import partial
 from typing import Any, Callable, Optional, Union
 
 from .delta import apply_delta, is_mutation_delta
-from .errors import WIRE_DECODE_FAILED, LunoraError, SubscriptionError, decode_failed, reply_error
+from .errors import REPLY_TOO_LARGE, WIRE_DECODE_FAILED, LunoraError, SubscriptionError, decode_failed, reply_error
 from .offline import Identity, OfflineQueue, random_id
 from .optimistic import drop_confirmed_layers, fold_optimistic
 from .submit import (
@@ -91,6 +91,9 @@ MAX_PENDING_POKES = 64
 # it sends is bounded by the Workers platform's per-message WebSocket limit,
 # 32 MiB, so this matches that rather than inventing a smaller one.
 MAX_WS_FRAME_BYTES = 32 * 1024 * 1024
+
+# How much of an HTTP reply one read takes; see `_read_reply`.
+_READ_STEP = 64 * 1024
 
 # Close codes the server ends a socket with (protocol/README.md 6). 4001: the
 # session expired. 4003: the credential was refused, unless the reason is the
@@ -3229,7 +3232,7 @@ class _HttpPool:
                         continue
                     raise
                 try:
-                    raw = response.read()
+                    raw = _read_reply(response)
                 except OSError:
                     # A refused redirect or a proxy's challenge page often closes the socket with no
                     # body, and resets a POST whose body it never read. The STATUS is what the
@@ -3243,7 +3246,8 @@ class _HttpPool:
                 raise
             break
 
-        if response.will_close or connection.sock is None:
+        # A response not yet closed has body bytes left unread on the socket.
+        if response.will_close or connection.sock is None or not response.isclosed():
             connection.close()
         else:
             self._park(key, connection)
@@ -3298,12 +3302,42 @@ def _urllib_post(url: str, headers: dict, body: bytes, timeout: float = DEFAULT_
         pool.close()
 
 
+def _read_reply(response: Any) -> bytes:
+    """The reply body, read no further than ``MAX_WS_FRAME_BYTES``: the bound the socket puts on one
+    inbound message, so an HTTP reply cannot make the client buffer and parse more than a frame could.
+
+    Past the bound, a 2xx raises ``REPLY_TOO_LARGE``: the call ran, so reporting it as a reply with
+    no body would make it transient and replay a committed write into the same reply forever. Any
+    other status is read as an empty body, which nothing reached a function to write.
+
+    In steps, because one ``read(amt)`` of the whole bound allocates all of it up front for a reply
+    delimited by the connection closing, however short that reply is.
+    """
+
+    chunks: list[bytes] = []
+    size = 0
+    while size <= MAX_WS_FRAME_BYTES:
+        chunk = response.read(min(_READ_STEP, MAX_WS_FRAME_BYTES + 1 - size))
+        if not chunk:
+            # `read(amt)` ends a body cut short of its Content-Length quietly, where `read()` raised.
+            if getattr(response, "length", None):
+                raise http.client.IncompleteRead(b"".join(chunks), response.length)
+            return b"".join(chunks)
+        chunks.append(chunk)
+        size += len(chunk)
+    if 200 <= response.status < 300:
+        raise LunoraError(REPLY_TOO_LARGE, f"the reply is longer than {MAX_WS_FRAME_BYTES} bytes")
+    return b""
+
+
 def _parse_reply(status: int, raw: str) -> tuple[int, Any]:
     """``(status, parsed body)`` for a reply read in full.
 
     A 2xx body is whatever the JSON parses to — ``parse_rpc_response`` reads only a ``dict`` — or
     ``None`` when it is not JSON at all. A 2xx HTML page (a captive portal, a misrouted edge) raised
-    ``JSONDecodeError`` out of here, past every handler written for this SDK's errors.
+    ``JSONDecodeError`` out of here, past every handler written for this SDK's errors. The other
+    failures ``json.loads`` raises count as not JSON too: ``RecursionError`` on a deeply nested
+    body, ``ValueError`` on an integer past the interpreter's digit limit.
 
     Any other status keeps its JSON error envelope, or gets ``{}``: an HTML error page from a proxy,
     or a refused redirect's empty body. Reported as the status with NO envelope, never a synthesized
@@ -3316,11 +3350,11 @@ def _parse_reply(status: int, raw: str) -> tuple[int, Any]:
     if 200 <= status < 300:
         try:
             return status, json.loads(raw)
-        except json.JSONDecodeError:
+        except (ValueError, TypeError, RecursionError):
             return status, None
     try:
         return status, json.loads(raw) if raw else {}
-    except json.JSONDecodeError:
+    except (ValueError, TypeError, RecursionError):
         return status, {}
 
 
@@ -3332,10 +3366,10 @@ def _urlopen_post(request: urllib.request.Request, timeout: float) -> tuple[int,
 
     try:
         with _NO_REDIRECT_OPENER.open(request, timeout=timeout) as response:
-            return _parse_reply(response.status, response.read().decode("utf-8", errors="replace"))
+            return _parse_reply(response.status, _read_reply(response).decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as exc:  # error envelopes still carry a JSON body
         try:
-            raw = exc.read().decode("utf-8", errors="replace")
+            raw = _read_reply(exc).decode("utf-8", errors="replace")
         except OSError:
             # As in `_HttpPool.post`: a failed body read must not replace the status.
             raw = ""

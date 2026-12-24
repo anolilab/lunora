@@ -21,6 +21,13 @@ WIRE_DECODE_FAILED = "WIRE_DECODE_FAILED"
 #: on the REQUEST's size, not its content, whether or not it carries an envelope.
 PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
 
+#: A success whose body is longer than the default transport reads
+#: (``MAX_WS_FRAME_BYTES``). The call RAN, so it is a verdict, never transient:
+#: replaying a keyed write returns the same recorded reply. A batch is split as
+#: for ``PAYLOAD_TOO_LARGE``; a lone write settles rejected with it. Raised by
+#: this client only; no server envelope carries it.
+REPLY_TOO_LARGE = "REPLY_TOO_LARGE"
+
 
 class LunoraError(Exception):
     """A coded error raised from an RPC ``{ "error": { code, message, data } }`` envelope.

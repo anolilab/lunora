@@ -28,11 +28,16 @@ from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lunora.client import LunoraClient, _HttpPool, _urlopen_post
+from lunora import client as client_module
+from lunora.client import LunoraClient, _HttpPool, _urlopen_post, parse_rpc_response
+from lunora.errors import REPLY_TOO_LARGE, LunoraError
+from lunora.offline import OfflineQueue, QueuedMutation
 
 TIMEOUT = 5.0
 
 RESULT = json.dumps({"result": 1}).encode("utf-8")
+
+PADDING = "x" * 100
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -56,6 +61,27 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         with self.server.lock:
             self.server.requests.append((self.index, dict(self.headers), body))
             action = self.server.script.get(len(self.server.requests), "ok")
+        if isinstance(action, tuple):
+            self._reply(*action)
+            return
+        if action == "short":
+            # Fewer bytes than the Content-Length promised, then gone.
+            self.send_response(200)
+            self.send_header("content-length", str(len(RESULT) + 10))
+            self.end_headers()
+            self.wfile.write(RESULT)
+            self.close_connection = True
+            return
+        if action == "echo":
+            # One slot per batch entry, or one reply for a single call, each result `PADDING` long.
+            calls = json.loads(body).get("calls")
+            reply = (
+                {"results": [{"body": {"commitCursor": 1, "result": PADDING}, "id": call["id"]} for call in calls]}
+                if calls
+                else {"commitCursor": 1, "result": PADDING}
+            )
+            self._reply(200, json.dumps(reply).encode("utf-8"))
+            return
         if action == "drop":
             # Read in full, then gone without a byte of reply: the server may have run it.
             self.close_connection = True
@@ -81,6 +107,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(RESULT)
 
+    def _reply(self, status: int, reply: bytes) -> None:
+        self.send_response(status)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(reply)))
+        self.end_headers()
+        self.wfile.write(reply)
+
     def log_message(self, *_args: object) -> None:
         pass
 
@@ -94,7 +127,8 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         self.connections: list = []
         self.ended: list = []
         self.requests: list = []
-        #: What to do with the Nth request (1-based); anything unnamed is answered 200.
+        #: What to do with the Nth request (1-based): a named action, or a ``(status, body)`` reply.
+        #: Anything unnamed is answered 200.
         self.script = script or {}
 
     @property
@@ -314,6 +348,109 @@ class TestConnectionReuse(unittest.TestCase):
         self.assertEqual(pool.post(server.url, {}, b"{}"), (502, {"error": {"code": "INTERNAL", "message": "bad gateway"}}))
         self.assertEqual(pool.post(server.url, {}, b"{}"), (200, {"result": 1}))
         self.assertEqual(len(server.connections), 1, "a fully read error reply leaves the connection reusable")
+
+    def _cap(self, size: int) -> None:
+        patch = unittest.mock.patch.object(client_module, "MAX_WS_FRAME_BYTES", size)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_deeply_nested_body_is_a_status_with_no_body(self):
+        nested = b"[" * 200_000 + b"]" * 200_000
+        server = self._serve({1: (200, nested), 2: (502, nested)})
+        pool = self._pool()
+
+        self.assertEqual(pool.post(server.url, {}, b"{}"), (200, None))
+        self.assertEqual(pool.post(server.url, {}, b"{}"), (502, {}))
+
+    @unittest.skipUnless(hasattr(sys, "get_int_max_str_digits"), "this interpreter has no integer digit limit")
+    def test_an_integer_past_the_digit_limit_is_a_status_with_no_body(self):
+        huge = b'{"result":' + b"9" * (sys.get_int_max_str_digits() + 1) + b"}"
+        server = self._serve({1: (200, huge)})
+        pool = self._pool()
+
+        status, parsed = pool.post(server.url, {}, b"{}")
+
+        self.assertEqual((status, parsed), (200, None))
+        with self.assertRaises(LunoraError) as caught:
+            parse_rpc_response(parsed, status)
+        self.assertEqual(caught.exception.code, "INTERNAL")
+
+    def test_a_reply_at_the_size_bound_is_parsed_and_its_connection_reused(self):
+        self._cap(len(RESULT))
+        server = self._serve({})
+        pool = self._pool()
+
+        self.assertEqual(pool.post(server.url, {}, b"{}"), (200, {"result": 1}))
+        self.assertEqual(pool.post(server.url, {}, b"{}"), (200, {"result": 1}))
+        self.assertEqual(len(server.connections), 1)
+
+    def test_a_success_past_the_size_bound_raises_and_its_connection_is_not_reused(self):
+        self._cap(len(RESULT) - 1)
+        server = self._serve({2: "error", 3: "error"})
+        pool = self._pool()
+
+        with self.assertRaises(LunoraError) as caught:
+            pool.post(server.url, {}, b"{}")
+        self.assertEqual(caught.exception.code, REPLY_TOO_LARGE)
+        self.assertFalse(caught.exception.transient, "the call ran; replaying it returns the same reply")
+
+        for _ in range(2):
+            self.assertEqual(pool.post(server.url, {}, b"{}"), (502, {}), "an error page past the bound is a status with no body")
+        self.assertEqual(len(server.connections), 3, "a connection with an unread body is not reused")
+
+    def test_a_reply_past_the_size_bound_through_the_opener_is_refused_the_same_way(self):
+        self._cap(len(RESULT) - 1)
+        server = self._serve({2: "error"})
+
+        def send() -> tuple:
+            return _urlopen_post(urllib.request.Request(server.url, data=b"{}", method="POST"), TIMEOUT)
+
+        with self.assertRaises(LunoraError) as caught:
+            send()
+        self.assertEqual(caught.exception.code, REPLY_TOO_LARGE)
+        self.assertEqual(send(), (502, {}))
+
+    def test_a_reply_cut_short_of_its_length_raises(self):
+        server = self._serve({1: "short"})
+        pool = self._pool()
+
+        with self.assertRaises(http.client.IncompleteRead):
+            pool.post(server.url, {}, b"{}")
+
+    def _client_with_queue(self, server: _Server, count: int) -> tuple:
+        client = LunoraClient(server.url.rsplit("/_lunora", 1)[0], client_id="c-1")
+        self.addCleanup(client.close)
+        client.offline_queue = OfflineQueue()
+        queued = [f"m-{index}" for index in range(count)]
+        for mutation_id in queued:
+            client.offline_queue.enqueue(QueuedMutation(args={}, function_path="messages:send", mutation_id=mutation_id))
+        return client, queued
+
+    def test_a_batch_reply_past_the_size_bound_is_split_until_it_fits(self):
+        slot = {"body": {"commitCursor": 1, "result": PADDING}, "id": 0}
+        self._cap(len(json.dumps({"results": [slot]})) + 10)
+        server = self._serve(dict.fromkeys(range(1, 10), "echo"))
+        client, queued = self._client_with_queue(server, 4)
+
+        report = asyncio.run(client.flush_offline_queue())
+
+        self.assertEqual(report.committed, queued)
+        self.assertEqual(report.rejected, [])
+        self.assertEqual(client.offline_queue.items(), [])
+        self.assertEqual(len(server.requests), 7, "4, then 2 and 2, then each of the four alone")
+
+    def test_a_lone_write_whose_reply_is_past_the_size_bound_settles_and_is_not_replayed(self):
+        self._cap(len(PADDING))
+        server = self._serve({1: "echo"})
+        client, queued = self._client_with_queue(server, 1)
+
+        report = asyncio.run(client.flush_offline_queue())
+        again = asyncio.run(client.flush_offline_queue())
+
+        self.assertEqual(report.rejected, queued)
+        self.assertEqual(client.offline_queue.items(), [])
+        self.assertEqual((again.committed, again.rejected), ([], []))
+        self.assertEqual(len(server.requests), 1)
 
 
 class _Capture:

@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
-from .errors import PAYLOAD_TOO_LARGE, LunoraError, decode_failed, envelope_error, reply_error
+from .errors import PAYLOAD_TOO_LARGE, REPLY_TOO_LARGE, LunoraError, decode_failed, envelope_error, reply_error
 from .offline import (
     CLIENT_CLOSED,
     OFFLINE_IDENTITY_CHANGED,
@@ -701,29 +701,35 @@ async def _replay_batched(client: LunoraClient, queue: Any, items: list, report:
 
     try:
         status, body = await client._rpc_batch(calls, token)
+    except LunoraError as failure:
+        # The default transport's reply bound: the calls ran, so it is classified below like a 413.
+        if failure.code != REPLY_TOO_LARGE:
+            return True
+        error = failure
     except Exception:
         # Transport failure — nothing committed, so retry everything.
         return True
+    else:
+        results = body.get("results") if isinstance(body, dict) else None
 
-    results = body.get("results") if isinstance(body, dict) else None
+        if isinstance(results, list):
+            _settle_batch_slots(client, queue, items, results, report)
 
-    if isinstance(results, list):
-        _settle_batch_slots(client, queue, items, results, report)
+            return False
 
-        return False
-
-    # No per-slot results, so the reply is about the WHOLE batch, and it is
-    # classified by the very predicate a single call's reply is: a coded envelope
-    # by its code, a 413 as PAYLOAD_TOO_LARGE, anything else as transport. A 2xx
-    # carrying neither results nor an envelope said nothing about any entry.
-    error = reply_error(body, status) or LunoraError("INTERNAL", "batch reply carried no results", transient=True)
+        # No per-slot results, so the reply is about the WHOLE batch, and it is
+        # classified by the very predicate a single call's reply is: a coded envelope
+        # by its code, a 413 as PAYLOAD_TOO_LARGE, anything else as transport. A 2xx
+        # carrying neither results nor an envelope said nothing about any entry.
+        error = reply_error(body, status) or LunoraError("INTERNAL", "batch reply carried no results", transient=True)
 
     # The body was too big, not wrong — every entry in it would have committed
     # alone. Halve and retry, on ANY 413: an edge refuses an oversized body with
     # its own page, and re-queuing that chunk whole sent the identical body into
     # the identical refusal on every flush. A lone write still refused settles
-    # below, terminally, as a coded 413 does.
-    if error.code == PAYLOAD_TOO_LARGE and len(items) > 1:
+    # below, terminally, as a coded 413 does. A reply too long to read is split
+    # the same way: each half's reply carries half the results.
+    if error.code in (PAYLOAD_TOO_LARGE, REPLY_TOO_LARGE) and len(items) > 1:
         middle = len(items) // 2
 
         return await _replay_batched(client, queue, items[:middle], report, token) or await _replay_batched(client, queue, items[middle:], report, token)
