@@ -1,6 +1,7 @@
 package dev.lunora
 
 import java.math.BigDecimal
+import java.util.HexFormat
 import java.util.Locale
 
 /**
@@ -225,9 +226,14 @@ object Json {
                         // JVM strings are UTF-16, so the pair reassembles itself.
                         require(offset + 4 <= text.length) { "json: truncated \\u escape" }
 
-                        val code = text.substring(offset, offset + 4).toIntOrNull(16)
+                        // java.util.HexFormat, not toIntOrNull(16): that also takes a sign and
+                        // other scripts' digits, which JSON.parse refuses.
+                        val code = try {
+                            HexFormat.fromHexDigits(text, offset, offset + 4)
+                        } catch (error: NumberFormatException) {
+                            throw IllegalArgumentException("json: invalid \\u escape", error)
+                        }
 
-                        requireNotNull(code) { "json: invalid \\u escape" }
                         out.append(code.toChar())
                         offset += 4
                     }
@@ -236,16 +242,41 @@ object Json {
             }
         }
 
+        /**
+         * Reads a number exactly as the JSON grammar spells it. `toDouble` alone
+         * takes "+1", "01", "1." and ".5", which `JSON.parse` refuses, so the
+         * slice is checked first and only then converted.
+         */
         private fun readNumber(): Double {
             val start = offset
 
-            if (!atEnd() && (text[offset] == '-' || text[offset] == '+')) offset++
+            if (!atEnd() && text[offset] == '-') offset++
 
-            while (!atEnd() && (text[offset].isDigit() || text[offset] in ".eE+-")) offset++
+            if (!atEnd() && text[offset] == '0') offset++ else readDigits()
 
-            require(start != offset) { "json: expected a number at offset $start" }
+            if (!atEnd() && text[offset] == '.') {
+                offset++
+                readDigits()
+            }
+
+            if (!atEnd() && (text[offset] == 'e' || text[offset] == 'E')) {
+                offset++
+
+                if (!atEnd() && (text[offset] == '+' || text[offset] == '-')) offset++
+
+                readDigits()
+            }
 
             return text.substring(start, offset).toDouble()
+        }
+
+        /** At least one ASCII digit; `isDigit` would admit any script's digits. */
+        private fun readDigits() {
+            val first = offset
+
+            while (!atEnd() && text[offset] in '0'..'9') offset++
+
+            require(offset != first) { "json: expected a digit at offset $offset" }
         }
     }
 }
