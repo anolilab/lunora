@@ -15,7 +15,7 @@ const baseDeps = (overrides: Partial<AdminProxyDeps>): AdminProxyDeps => {
 describe(proxyAdminRequest, () => {
     it("forwards to the tenant admin endpoint with the bearer token and records audit", async () => {
         const fetchMock = vi.fn<(input: string, init: RequestInit) => Promise<Response>>(async () => new Response("[]", { status: 200 }));
-        const audits: { action: string; organizationId: string }[] = [];
+        const audits: { method: string; organizationId: string; path: string }[] = [];
         const deps = baseDeps({
             fetch: fetchMock as unknown as typeof fetch,
             recordAudit: (entry) => {
@@ -32,7 +32,37 @@ describe(proxyAdminRequest, () => {
         expect(url).toBe("https://tenant.example.com/_lunora/admin/functions");
         expect((init.headers as Record<string, string>)["authorization"]).toBe("Bearer tok");
         expect(response.status).toBe(200);
-        expect(audits).toStrictEqual([{ action: "admin.functions", organizationId: "org_1" }]);
+        expect(audits).toStrictEqual([{ method: "GET", organizationId: "org_1", path: "functions" }]);
+    });
+
+    it("writes the audit row before the request reaches the tenant", async () => {
+        const events: string[] = [];
+        const deps = baseDeps({
+            fetch: () => {
+                events.push("fetch");
+
+                return Promise.resolve(new Response("[]", { status: 200 }));
+            },
+            recordAudit: () => {
+                events.push("audit");
+
+                return Promise.resolve();
+            },
+        });
+
+        await proxyAdminRequest({ deploymentId: "dep_1", method: "POST", organizationId: "org_1", path: "functions" }, deps);
+
+        expect(events).toStrictEqual(["audit", "fetch"]);
+    });
+
+    it("never contacts the tenant when the audit write fails", async () => {
+        const fetchMock = vi.fn<typeof fetch>(async () => new Response("[]", { status: 200 }));
+        const deps = baseDeps({ fetch: fetchMock, recordAudit: () => Promise.reject(new Error("rate limited")) });
+
+        await expect(proxyAdminRequest({ deploymentId: "dep_1", method: "POST", organizationId: "org_1", path: "functions" }, deps)).rejects.toThrow(
+            "rate limited",
+        );
+        expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it("404s when the deployment can't be resolved", async () => {

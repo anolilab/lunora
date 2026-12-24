@@ -1,9 +1,10 @@
 /**
  * Hosted-studio admin-RPC proxy. The hosted dashboard never
  * talks to a tenant Worker directly; it goes through this proxy, which (1)
- * authorizes the caller's org membership, (2) forwards the admin RPC to the
- * tenant's `/_lunora/admin/*` with that deployment's admin token, and (3) records
- * an audit entry. Pure — all I/O is injected, so it's unit-testable with fakes.
+ * authorizes the caller's org membership, (2) records an audit entry, and (3)
+ * forwards the admin RPC to the tenant's `/_lunora/admin/*` with that
+ * deployment's admin token. Pure — all I/O is injected, so it's unit-testable
+ * with fakes.
  */
 
 export interface AdminProxyTarget {
@@ -26,8 +27,8 @@ export interface AdminProxyDeps {
     /** Authorize the caller for the org; throws (FORBIDDEN/UNAUTHORIZED) if not. */
     authorize: (organizationId: string) => Promise<void>;
     fetch?: typeof globalThis.fetch;
-    /** Append an audit-log entry for the proxied admin action. */
-    recordAudit: (entry: { action: string; organizationId: string }) => Promise<void>;
+    /** Append the audit-log entry for the admin request about to be forwarded; throws to refuse it. */
+    recordAudit: (entry: { method: string; organizationId: string; path: string }) => Promise<void>;
     /** Resolve the target deployment's URL + admin token, or null if unknown. */
     resolveTarget: (organizationId: string, deploymentId: string) => Promise<AdminProxyTarget | null>;
 }
@@ -110,6 +111,14 @@ const MEMBER_READS: ReadonlyMap<string, "GET" | "POST"> = new Map([
  */
 export const isMemberAdminRead = (method: string, path: string): boolean => MEMBER_READS.get(path) === method;
 
+/**
+ * The org roles that may have this admin request forwarded. Both the target
+ * lookup and the audit write check it, and they must agree: a narrower audit
+ * check would refuse every request the lookup allowed.
+ */
+export const adminRequestRoles = (method: string, path: string): ReadonlyArray<"admin" | "member" | "owner"> =>
+    isMemberAdminRead(method, path) ? ["owner", "admin", "member"] : ["owner", "admin"];
+
 /** Whether a caller-supplied admin path is safe to append to the tenant's admin base. */
 const isAdminPath = (path: string): boolean => path.length > 0 && path.length <= 200 && ADMIN_PATH.test(path);
 
@@ -136,14 +145,16 @@ export const proxyAdminRequest = async (request: AdminProxyRequest, deps: AdminP
         return json(405, { error: "method not allowed" });
     }
 
+    // Before the forward, and fatal: once the tenant has the request it acts on
+    // it, so a failed audit write afterwards would leave an applied, unrecorded
+    // change made with the platform's own credential.
+    await deps.recordAudit({ method: request.method, organizationId: request.organizationId, path: request.path });
+
     const fetchImpl = deps.fetch ?? globalThis.fetch;
-    const response = await fetchImpl(`${stripTrailingSlashes(target.url)}/_lunora/admin/${request.path}`, {
+
+    return fetchImpl(`${stripTrailingSlashes(target.url)}/_lunora/admin/${request.path}`, {
         body: request.body === undefined ? undefined : JSON.stringify(request.body),
         headers: { authorization: `Bearer ${target.adminToken}`, "content-type": "application/json" },
         method: request.method,
     });
-
-    await deps.recordAudit({ action: `admin.${request.path}`, organizationId: request.organizationId });
-
-    return response;
 };

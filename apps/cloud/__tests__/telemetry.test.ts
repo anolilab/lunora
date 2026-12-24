@@ -212,6 +212,40 @@ describe(isSafeWebhookUrl, () => {
             expect(isSafeWebhookUrl(bad)).toBe(false);
         }
     });
+
+    it.each([
+        ["https://[64:ff9b::a9fe:a9fe]/x", "NAT64 prefix"],
+        ["https://[64:ff9b:1::a9fe:a9fe]/x", "local-use NAT64 prefix"],
+        ["https://[2002:7f00:1::1]/x", "6to4 around loopback"],
+        ["https://[2002:a9fe:a9fe::1]/x", "6to4 around link-local"],
+        ["https://[fec0::1]/x", "site-local"],
+        ["https://[ff02::1]/x", "multicast"],
+        ["https://[100::1]/x", "discard-only"],
+        ["https://198.18.0.1/x", "benchmarking"],
+        ["https://198.19.255.254/x", "benchmarking, upper half"],
+        ["https://224.0.0.1/x", "multicast"],
+        ["https://240.0.0.1/x", "reserved"],
+        ["https://255.255.255.255/x", "broadcast"],
+    ])("refuses the non-public IP literal %s (%s)", (destination) => {
+        expect(isSafeWebhookUrl(destination)).toBe(false);
+    });
+
+    it.each([
+        ["https://[2002:cb00:710a::1]/x", "6to4 around a public IPv4"],
+        ["https://198.20.0.1/x", "just past the benchmarking block"],
+        ["https://223.255.255.1/x", "just below multicast"],
+    ])("accepts the public IP literal %s (%s)", (destination) => {
+        expect(isSafeWebhookUrl(destination)).toBe(true);
+    });
+
+    // The IPv6 prefix rules describe addresses, not names: a public host whose
+    // first label happens to start with the same letters is still a public host.
+    it.each(["https://fdroid.example.com/x", "https://fc.example.com/x", "https://fe80.example.com/x", "https://fea.example.com/x"])(
+        "accepts the DNS name %s",
+        (destination) => {
+            expect(isSafeWebhookUrl(destination)).toBe(true);
+        },
+    );
 });
 
 describe(buildTriagePrompt, () => {

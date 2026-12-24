@@ -116,6 +116,19 @@ describe("box addresses", () => {
             expect(isPublicIpv6(address)).toBe(false);
         },
     );
+
+    // 6to4 carries an IPv4 address in its second and third groups; the relay
+    // delivers to that address, so it is only as public as the address it wraps.
+    it("accepts a 6to4 address around a public IPv4", () => {
+        expect(isPublicIpv6("2002:cb00:710a::1")).toBe(true);
+    });
+
+    it.each(["2002:7f00:1::1", "2002:a9fe:a9fe::1", "2002:c0a8:101::1", "2002:c612:1::1"])(
+        "refuses the 6to4 address %s around a non-public IPv4",
+        (address) => {
+            expect(isPublicIpv6(address)).toBe(false);
+        },
+    );
 });
 
 describe(installCommandFor, () => {

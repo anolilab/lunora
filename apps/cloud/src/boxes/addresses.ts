@@ -7,6 +7,9 @@
  * a DNS-rebinding foothold under our name — so only global unicast addresses
  * are accepted. A box behind NAT with no public address is out of scope for v1
  * (plan 458 §9 Q8).
+ *
+ * The webhook gate (`isSafeWebhookUrl`) classifies IP literals with the same
+ * rules, so the two never disagree about which addresses are public.
  */
 
 const IPV6_CHARACTERS = /^[\d:a-f]+$/iu;
@@ -94,10 +97,17 @@ export const isPublicIpv6 = (value: string): boolean => {
         return false;
     }
 
-    const [first = 0] = groups;
+    const [first = 0, second = 0, third = 0] = groups;
+
+    // 6to4 (2002::/16) sits inside global unicast but is delivered to the IPv4
+    // address in its next 32 bits, so it is exactly as public as that address.
+    if (first === 0x20_02) {
+        return isPublicIpv4([Math.floor(second / 256), second % 256, Math.floor(third / 256), third % 256].join("."));
+    }
 
     // 2000::/3 is the whole of global unicast; everything else — loopback, ULA
-    // (fc00::/7), link-local (fe80::/10), multicast, mapped IPv4 — is not.
-    // Documentation space (2001:db8::/32) is global-unicast-shaped but never routed.
-    return first >= 0x20_00 && first <= 0x3f_ff && !(first === 0x20_01 && groups[1] === 0x0d_b8);
+    // (fc00::/7), site-local, link-local, multicast, NAT64 (64:ff9b::/96), mapped
+    // IPv4 — is not. Documentation space (2001:db8::/32) is global-unicast-shaped
+    // but never routed.
+    return first >= 0x20_00 && first <= 0x3f_ff && !(first === 0x20_01 && second === 0x0d_b8);
 };
