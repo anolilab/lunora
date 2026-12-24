@@ -17,7 +17,7 @@
  * a key is present). Pure over the key, so both the edge (router) and the
  * scheduled Worker (fan-out) share one seal/resolve implementation.
  */
-import { decryptSecret, encryptSecret } from "../secrets/crypto";
+import { decryptSecret, encryptSecret, isAuthenticationFailure } from "../secrets/crypto";
 
 /**
  * The `adminTokenCipherVersion` of a token sealed with {@link adminTokenAad}. A
@@ -38,11 +38,14 @@ export interface StoredAdminToken {
     adminTokenIv?: string;
 }
 
-/** The deployment row an admin token belongs to — read off that row, never off a request. */
+/** The deployment row an admin token belongs to. */
 export interface AdminTokenOwner {
     deploymentId: string;
     organizationId: string;
 }
+
+/** A stored admin token with the row it was read off, which is what it opens for. */
+export interface SealedAdminToken extends AdminTokenOwner, StoredAdminToken {}
 
 /** The additional data an admin-token ciphertext is bound to. */
 export const adminTokenAad = (owner: AdminTokenOwner): string => ["deployment-admin-token", owner.organizationId, owner.deploymentId].join("\0");
@@ -61,17 +64,14 @@ export const sealAdminToken = async (token: string, owner: AdminTokenOwner, keyH
     return { adminTokenCiphertext: ciphertext, adminTokenCipherVersion: ADMIN_TOKEN_CIPHER_VERSION, adminTokenIv: iv };
 };
 
-/** WebCrypto's error for a ciphertext that does not authenticate (wrong key, wrong row, or tampered). */
-const isAuthenticationFailure = (error: unknown): boolean => error instanceof Error && error.name === "OperationError";
-
 /**
- * Recover the plaintext admin token of `owner`'s row. Answers `undefined` — the
+ * Recover the plaintext admin token of `row`. Answers `undefined` — the
  * callers' "no usable token" — when the row is sealed but no key is available,
  * or when its ciphertext does not open for this row: one such row must not stop
  * the cron or queue fan-out for every other tenant, and its ciphertext is never
  * passed off as the token.
  */
-export const resolveAdminToken = async (row: StoredAdminToken, owner: AdminTokenOwner, keyHex?: string): Promise<string | undefined> => {
+export const resolveAdminToken = async (row: SealedAdminToken, keyHex?: string): Promise<string | undefined> => {
     if (row.adminTokenCiphertext && row.adminTokenIv) {
         if (!keyHex) {
             return undefined;
@@ -81,7 +81,7 @@ export const resolveAdminToken = async (row: StoredAdminToken, owner: AdminToken
             return await decryptSecret(
                 keyHex,
                 { ciphertext: row.adminTokenCiphertext, iv: row.adminTokenIv },
-                row.adminTokenCipherVersion === ADMIN_TOKEN_CIPHER_VERSION ? adminTokenAad(owner) : undefined,
+                row.adminTokenCipherVersion === ADMIN_TOKEN_CIPHER_VERSION ? adminTokenAad(row) : undefined,
             );
         } catch (error) {
             if (isAuthenticationFailure(error)) {
@@ -96,17 +96,26 @@ export const resolveAdminToken = async (row: StoredAdminToken, owner: AdminToken
 };
 
 /**
- * The admin-token fields of a stored deployment row, and nothing else of it. One
- * projection for every query that hands a sealed token to the edge: one that
- * dropped the version would make a bound token unreadable on that path.
+ * The admin-token fields of a stored deployment row and the row they belong to,
+ * and nothing else of it. One projection for every path that unseals a token:
+ * one that dropped the version would make a bound token unreadable there, and
+ * one that took the owner from anywhere but the row would bind it to the wrong one.
  */
-export const storedAdminTokenOf = (row: {
-    adminToken?: null | string;
-    adminTokenCiphertext?: null | string;
-    adminTokenCipherVersion?: null | number;
-    adminTokenIv?: null | string;
-}): StoredAdminToken => {
+export const storedAdminTokenOf = <
+    Row extends {
+        _id: string;
+        adminToken?: null | string;
+        adminTokenCiphertext?: null | string;
+        adminTokenCipherVersion?: null | number;
+        adminTokenIv?: null | string;
+        organizationId: string;
+    },
+>(
+    row: Row,
+): SealedAdminToken & { deploymentId: Row["_id"]; organizationId: Row["organizationId"] } => {
     return {
+        deploymentId: row._id,
+        organizationId: row.organizationId,
         ...(row.adminToken ? { adminToken: row.adminToken } : {}),
         ...(row.adminTokenCiphertext && row.adminTokenIv
             ? {

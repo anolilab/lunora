@@ -5,14 +5,14 @@
  * `dispatch`, gated by the release's admin token.
  */
 import type { ControlPlaneStore } from "../d1-store";
-import { resolveAdminToken } from "../deploy/admin-token";
+import { resolveAdminToken, storedAdminTokenOf } from "../deploy/admin-token";
 import type { TargetId } from "../provision-contract";
 import { storedTarget } from "../provision-contract";
 import type { TargetFleet } from "../targets/driver";
 import type { CronTarget, CronTick } from "./cron";
 import { fanOutCron } from "./cron";
 import type { LiveDeploymentRow } from "./live";
-import { adminTokenOwnerOf, resourceRefOf, servingDeployments } from "./live";
+import { resourceRefOf, servingDeployments } from "./live";
 
 type TenantDispatch = NonNullable<TargetFleet["dispatch"]>;
 
@@ -30,11 +30,14 @@ export interface TenantCronPorts {
  * The stored admin token is sealed at rest (§7), so it is decrypted in-process
  * here with the master key before it becomes the tenant Bearer.
  */
-const cronTargets = async (live: ReadonlyArray<LiveDeploymentRow>, secretEncryptionKey: string | undefined): Promise<CronTarget[]> => {
+const cronTargets = async (
+    live: ReadonlyArray<LiveDeploymentRow & { organizationId: string }>,
+    secretEncryptionKey: string | undefined,
+): Promise<CronTarget[]> => {
     const resolved = await Promise.all(
         live.map(async (row) => {
             return {
-                adminToken: await resolveAdminToken(row, adminTokenOwnerOf(row), secretEncryptionKey),
+                adminToken: await resolveAdminToken(storedAdminTokenOf(row), secretEncryptionKey),
                 cronSpecs: row.cronSpecs,
                 scriptName: resourceRefOf(row),
             };

@@ -61,7 +61,7 @@ export const handleAdminRoute = async (request: Request, environment: RouterEnv)
                     }
 
                     // Decrypt the sealed admin token at the edge (never over RPC).
-                    const adminToken = await resolveAdminToken(target, target, environment.SECRET_ENCRYPTION_KEY);
+                    const adminToken = await resolveAdminToken(target, environment.SECRET_ENCRYPTION_KEY);
 
                     return adminToken ? { adminToken, url: target.url } : null;
                 },

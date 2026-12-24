@@ -216,11 +216,7 @@ const storeReleaseDeps = (deps: HaltConvergeDeps, deployment: DeploymentRow, liv
         backend: {
             placement: async ({ organizationId, projectId }) => projectPlacement(deps, organizationId, projectId),
             releaseTarget: async () => {
-                const adminToken = await resolveAdminToken(
-                    storedAdminTokenOf(deployment),
-                    { deploymentId: deployment._id, organizationId: deployment.organizationId },
-                    deps.masterKey,
-                );
+                const adminToken = await resolveAdminToken(storedAdminTokenOf(deployment), deps.masterKey);
 
                 if (!adminToken) {
                     throw new LunoraError("CONFLICT", "the release to resume onto has no usable admin token");

@@ -200,6 +200,7 @@ const connectArgs = (overrides: Record<string, unknown> = {}) => {
     return {
         accountId: ACCOUNT,
         ciphertext: "sealed-2",
+        cipherVersion: 2,
         iv: "iv-2",
         label: "production",
         organizationId: "org_1",

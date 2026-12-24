@@ -18,6 +18,7 @@ import { unsealAccount } from "../../src/cloudflare-accounts/store";
 import { buildExec, controlPlaneDatabase } from "../../src/d1-store";
 import type { StoredAdminToken } from "../../src/deploy/admin-token";
 import { resolveAdminToken, sealAdminToken } from "../../src/deploy/admin-token";
+import { hashDeployKey } from "../../src/deploy/keys";
 import { encryptSecret } from "../../src/secrets/crypto";
 import { resealLegacyTokens } from "../../src/sweeps/token-reseal";
 
@@ -26,8 +27,8 @@ const database = controlPlaneDatabase(env.DB);
 
 type Fn = { handler: (ctx: unknown, args: Record<string, unknown>) => Promise<unknown> };
 
-/** A function context over the real store, signed in as `userId`. */
-const context = (userId: string): MutationCtx => {
+/** A function context over the real store, as the deploy edge calls it: no session, a deploy key in the arguments. */
+const context = (): MutationCtx => {
     const facades = database as unknown as Record<string, ReturnType<typeof bindTableFacade>>;
 
     for (const table of Object.keys((schema as unknown as { tables: Record<string, unknown> }).tables)) {
@@ -35,12 +36,7 @@ const context = (userId: string): MutationCtx => {
     }
 
     return {
-        auth: {
-            getIdentity: async () => {
-                return { subject: userId };
-            },
-            userId,
-        },
+        auth: { getIdentity: async () => null, userId: null },
         db: database,
         now: Date.now(),
         rateLimiter: {
@@ -123,8 +119,8 @@ describe("token cipher versions on the control-plane D1", () => {
         const resealed = (await database.get("deployments", legacyId)) as StoredAdminToken;
 
         expect(resealed.adminTokenCipherVersion).toBe(2);
-        await expect(resolveAdminToken(resealed, { deploymentId: legacyId, organizationId }, KEY)).resolves.toBe("tok-legacy");
-        await expect(resolveAdminToken(resealed, { deploymentId: boundId, organizationId }, KEY)).resolves.toBeUndefined();
+        await expect(resolveAdminToken({ ...resealed, deploymentId: legacyId, organizationId }, KEY)).resolves.toBe("tok-legacy");
+        await expect(resolveAdminToken({ ...resealed, deploymentId: boundId, organizationId }, KEY)).resolves.toBeUndefined();
         await expect(database.get("deployments", boundId)).resolves.toMatchObject(bound);
     });
 
@@ -159,21 +155,24 @@ describe("token cipher versions on the control-plane D1", () => {
     it("stores an attached token with its cipher version", async () => {
         const organizationId = await organization();
 
-        await database.insert("members", { createdAt: Date.now(), organizationId, role: "owner", userId: "usr_attach" });
+        const deployKey = `production:${organizationId}|${"0".repeat(48)}`;
+
+        await database.insert("deployKeys", {
+            createdAt: Date.now(),
+            hashedKey: await hashDeployKey(deployKey),
+            name: "ci",
+            organizationId,
+            type: "production",
+        });
 
         const id = await deploymentRow(organizationId, { status: "queued" });
         const sealed = await sealAdminToken("tok-new", { deploymentId: id, organizationId }, KEY);
 
-        await (attachAdminToken as unknown as Fn).handler(context("usr_attach"), {
-            adminTokenCiphertext: sealed.adminTokenCiphertext,
-            adminTokenIv: sealed.adminTokenIv,
-            id,
-            organizationId,
-        });
+        await (attachAdminToken as unknown as Fn).handler(context(), { ...sealed, deployKey, id, organizationId });
 
         const row = (await database.get("deployments", id)) as StoredAdminToken;
 
         expect(row.adminTokenCipherVersion).toBe(2);
-        await expect(resolveAdminToken(row, { deploymentId: id, organizationId }, KEY)).resolves.toBe("tok-new");
+        await expect(resolveAdminToken({ ...row, deploymentId: id, organizationId }, KEY)).resolves.toBe("tok-new");
     });
 });

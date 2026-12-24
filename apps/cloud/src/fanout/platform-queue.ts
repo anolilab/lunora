@@ -12,14 +12,14 @@ import type { D1DatabaseLike } from "@lunora/d1";
 import type { ControlPlaneEnv } from "../control-plane-env";
 import type { ControlPlaneStore } from "../d1-store";
 import { controlPlaneDatabase } from "../d1-store";
-import { resolveAdminToken } from "../deploy/admin-token";
+import { resolveAdminToken, storedAdminTokenOf } from "../deploy/admin-token";
 import type { TargetId } from "../provision-contract";
 import { bindingOfResourceName, storedTarget } from "../provision-contract";
 import readJson from "../read-json";
 import type { TargetFleet } from "../targets/driver";
 import { registeredFleets } from "../targets/registry";
 import type { LiveDeploymentRow } from "./live";
-import { adminTokenOwnerOf, haltKey, readHalted, readLiveDeployments, resourceRefOf, servingDeployments } from "./live";
+import { haltKey, readHalted, readLiveDeployments, resourceRefOf, servingDeployments } from "./live";
 import type { QueueRouteCandidate } from "./queue";
 import { routeQueue } from "./queue";
 
@@ -215,13 +215,13 @@ const readQueueTarget = async (queue: string, ports: QueueDeliveryPorts): Promis
 
     // This path dispatches to the tenant directly, past the dispatcher's
     // admission check, so suspension has to be enforced here as well.
-    const serving = ports.store === undefined ? [] : await servingDeployments(ports.store, [target], ports.now);
+    const serving = (ports.store === undefined ? [] : await servingDeployments(ports.store, [target], ports.now)).at(0);
 
-    if (serving.length === 0) {
+    if (serving === undefined) {
         return { kind: "held" };
     }
 
-    const adminToken = await resolveAdminToken(target, adminTokenOwnerOf(target), ports.secretEncryptionKey);
+    const adminToken = await resolveAdminToken(storedAdminTokenOf(serving), ports.secretEncryptionKey);
 
     if (adminToken) {
         return { adminToken, dispatch, kind: "deliver", resourceRef: resourceRefOf(target) };

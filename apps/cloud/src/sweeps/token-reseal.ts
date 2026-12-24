@@ -10,11 +10,12 @@
  * no key opens them today, bound or not.
  */
 import type { CloudflareAccountRow } from "../cloudflare-accounts/store";
-import { ACCOUNT_TOKEN_CIPHER_VERSION, sealAccountToken, unsealAccount } from "../cloudflare-accounts/store";
+import { sealAccountToken, unsealAccount } from "../cloudflare-accounts/store";
 import type { ControlPlaneStore } from "../d1-store";
 import type { StoredAdminToken } from "../deploy/admin-token";
 import { resolveAdminToken, sealAdminToken } from "../deploy/admin-token";
-import { decryptSecret } from "../secrets/crypto";
+import type { EncryptedSecret } from "../secrets/crypto";
+import { decryptSecret, isAuthenticationFailure } from "../secrets/crypto";
 import { drainTable } from "../store";
 
 /** Rows rewritten per table per tick, so one hourly run stays well inside a scheduled invocation's CPU budget. */
@@ -38,13 +39,34 @@ export interface TokenResealResult {
 
 type DeploymentTokenRow = StoredAdminToken & { _id: string; organizationId: string };
 
+/** What re-sealing one row came to: written, left for the next pass (lost a race), or not openable with the master key. */
+type Outcome = "left" | "resealed" | "unreadable";
+
 /**
- * Rewrite `rows` through `reseal`, which answers whether the row was written,
- * until `limit` writes. A row it throws on is counted as failed and never
- * written; failures do not count against `limit`, or a run of rows no key opens
- * at the head of the table would stop every pass before a readable one.
+ * Open a token sealed before the binding, or answer `undefined` when the master
+ * key does not open it. Every other error (a malformed key, say) throws, so it
+ * is never counted as a row no key opens.
  */
-const resealEach = async <Row>(rows: ReadonlyArray<Row>, limit: number, reseal: (row: Row) => Promise<boolean>): Promise<ResealCounts> => {
+const openUnbound = async (encryptionKey: string, sealed: EncryptedSecret): Promise<string | undefined> => {
+    try {
+        return await decryptSecret(encryptionKey, sealed);
+    } catch (error) {
+        if (isAuthenticationFailure(error)) {
+            return undefined;
+        }
+
+        throw error;
+    }
+};
+
+/**
+ * Re-seal `rows` until `limit` writes. Only a row the master key cannot open
+ * counts as `failed`, and neither that nor any other miss counts against
+ * `limit`, or a run of such rows at the head of the table would stop every pass
+ * before a readable one. A row that threw (a D1 error, a read-back mismatch) is
+ * left in `remaining` for the next pass.
+ */
+const resealEach = async <Row>(rows: ReadonlyArray<Row>, limit: number, reseal: (row: Row) => Promise<Outcome>): Promise<ResealCounts> => {
     let failed = 0;
     let resealed = 0;
 
@@ -53,12 +75,12 @@ const resealEach = async <Row>(rows: ReadonlyArray<Row>, limit: number, reseal: 
             break;
         }
 
-        try {
-            // eslint-disable-next-line no-await-in-loop -- sequential on purpose: bounded writes per tick, one D1 write at a time
-            if (await reseal(row)) {
-                resealed += 1;
-            }
-        } catch {
+        // eslint-disable-next-line no-await-in-loop -- sequential on purpose: bounded writes per tick, one D1 write at a time
+        const outcome = await reseal(row).catch((): Outcome => "left");
+
+        if (outcome === "resealed") {
+            resealed += 1;
+        } else if (outcome === "unreadable") {
             failed += 1;
         }
     }
@@ -80,11 +102,16 @@ const resealDeployments = async (store: ControlPlaneStore, encryptionKey: string
 
     const counts = await resealEach(rows, limit, async (row) => {
         const owner = { deploymentId: row._id, organizationId: row.organizationId };
-        const token = await decryptSecret(encryptionKey, { ciphertext: row.adminTokenCiphertext, iv: row.adminTokenIv });
+        const token = await openUnbound(encryptionKey, { ciphertext: row.adminTokenCiphertext, iv: row.adminTokenIv });
+
+        if (token === undefined) {
+            return "unreadable";
+        }
+
         const sealed = await sealAdminToken(token, owner, encryptionKey);
 
         // Read back through the path every sink uses before anything is overwritten.
-        if ((await resolveAdminToken(sealed, owner, encryptionKey)) !== token) {
+        if ((await resolveAdminToken({ ...sealed, ...owner }, encryptionKey)) !== token) {
             throw new Error("re-sealed admin token did not read back");
         }
 
@@ -94,7 +121,7 @@ const resealDeployments = async (store: ControlPlaneStore, encryptionKey: string
             where: { adminTokenCiphertext: row.adminTokenCiphertext, adminTokenCipherVersion: null },
         });
 
-        return applied;
+        return applied ? "resealed" : "left";
     });
 
     return flagged(counts, truncated);
@@ -107,22 +134,25 @@ const resealAccounts = async (store: ControlPlaneStore, encryptionKey: string, l
     });
 
     const counts = await resealEach(rows, limit, async (row) => {
-        const token = await decryptSecret(encryptionKey, { ciphertext: row.ciphertext, iv: row.iv });
-        const sealed = await sealAccountToken(encryptionKey, row, token);
-        const bound = { ...row, ...sealed, cipherVersion: ACCOUNT_TOKEN_CIPHER_VERSION };
+        const token = await openUnbound(encryptionKey, { ciphertext: row.ciphertext, iv: row.iv });
 
-        const { apiToken } = await unsealAccount(bound, encryptionKey);
+        if (token === undefined) {
+            return "unreadable";
+        }
+
+        const sealed = await sealAccountToken(encryptionKey, row, token);
+        const { apiToken } = await unsealAccount({ ...row, ...sealed }, encryptionKey);
 
         if (apiToken !== token) {
             throw new Error("re-sealed account token did not read back");
         }
 
         const { applied } = await store.patchIf("cloudflareAccounts", row._id, {
-            patch: { cipherVersion: ACCOUNT_TOKEN_CIPHER_VERSION, ciphertext: sealed.ciphertext, iv: sealed.iv },
+            patch: { ...sealed },
             where: { cipherVersion: null, ciphertext: row.ciphertext },
         });
 
-        return applied;
+        return applied ? "resealed" : "left";
     });
 
     return flagged(counts, truncated);

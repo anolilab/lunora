@@ -224,7 +224,7 @@ export const adminTarget = internalQuery
                 throw new LunoraError("CONFLICT", PLAIN_WORKER_NO_ADMIN);
             }
 
-            return { ...storedAdminTokenOf(deployment), deploymentId: deployment._id, organizationId: deployment.organizationId, url: deployment.url };
+            return { ...storedAdminTokenOf(deployment), url: deployment.url };
         },
     );
 
@@ -609,38 +609,48 @@ export const attachAdminToken = internalMutation
     .input({
         adminToken: v.optional(boundedString(LIMITS.sealedToken)),
         adminTokenCiphertext: v.optional(boundedString(LIMITS.cipher)),
+        // What `sealAdminToken` stamped: a sealed token is stored only as the bound kind.
+        adminTokenCipherVersion: v.optional(v.literal(ADMIN_TOKEN_CIPHER_VERSION)),
         adminTokenIv: v.optional(boundedString(LIMITS.id)),
-        deployKey: v.optional(boundedString(LIMITS.token)),
+        // The key the release was created with: `create` is its one caller, always over a deploy key.
+        deployKey: boundedString(LIMITS.token),
         id: v.id("deployments"),
         organizationId: v.id("organizations"),
     })
-    .mutation(async ({ ctx: context, args: { adminToken, adminTokenCiphertext, adminTokenIv, deployKey, id, organizationId } }): Promise<void> => {
-        const deployment = await context.db.get("deployments", id);
+    .mutation(
+        async ({
+            ctx: context,
+            args: { adminToken, adminTokenCiphertext, adminTokenCipherVersion, adminTokenIv, deployKey, id, organizationId },
+        }): Promise<void> => {
+            const deployment = await context.db.get("deployments", id);
 
-        if (deployment?.organizationId !== organizationId) {
-            throw new LunoraError("NOT_FOUND", "deployment not found in this organization");
-        }
+            if (deployment?.organizationId !== organizationId) {
+                throw new LunoraError("NOT_FOUND", "deployment not found in this organization");
+            }
 
-        await (deployKey
-            ? authorizeDeployKeyForKind(context, organizationId, deployKey, deployment.projectId, deployment.kind)
-            : assertMember(context, organizationId, ["owner", "admin", "member"]));
+            await authorizeDeployKeyForKind(context, organizationId, deployKey, deployment.projectId, deployment.kind);
 
-        if (deployment.status !== "queued" || deployment.adminToken || deployment.adminTokenCiphertext) {
-            throw new LunoraError("CONFLICT", "this deployment's admin token is already set");
-        }
+            if (deployment.status !== "queued" || deployment.adminToken || deployment.adminTokenCiphertext) {
+                throw new LunoraError("CONFLICT", "this deployment's admin token is already set");
+            }
 
-        if (adminTokenCiphertext && adminTokenIv) {
-            await context.db.patch("deployments", id, { adminTokenCiphertext, adminTokenCipherVersion: ADMIN_TOKEN_CIPHER_VERSION, adminTokenIv });
+            if (adminTokenCiphertext && adminTokenIv) {
+                if (adminTokenCipherVersion === undefined) {
+                    throw new LunoraError("BAD_REQUEST", "a sealed admin token must be bound to its deployment");
+                }
 
-            return;
-        }
+                await context.db.patch("deployments", id, { adminTokenCiphertext, adminTokenCipherVersion, adminTokenIv });
 
-        if (!adminToken) {
-            throw new LunoraError("BAD_REQUEST", "an admin token is required");
-        }
+                return;
+            }
 
-        await context.db.patch("deployments", id, { adminToken });
-    });
+            if (!adminToken) {
+                throw new LunoraError("BAD_REQUEST", "an admin token is required");
+            }
+
+            await context.db.patch("deployments", id, { adminToken });
+        },
+    );
 
 /**
  * Record a health-checked deployment as its alias's live release (GAPS.md A1).
@@ -1097,8 +1107,6 @@ export const ejectTarget = internalQuery.input({ deployKey: boundedString(LIMITS
         return {
             ...storedAdminTokenOf(deployment),
             deployKeyId,
-            deploymentId: deployment._id,
-            organizationId: deployment.organizationId,
             projectSlug: project?.slug ?? deployment.scriptName,
             scriptName: deployment.scriptName,
             url: deployment.url,

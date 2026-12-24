@@ -55,7 +55,7 @@ const readIds = async <K extends string>(request: Request, keys: ReadonlyArray<K
 
 /** Unseal the target's admin token and reach it through its driver, or throw when it has none usable. */
 const senderFor = async (target: TenantTarget, environment: RouterEnv): Promise<TenantSend> => {
-    const adminToken = await resolveAdminToken(target, target, environment.SECRET_ENCRYPTION_KEY);
+    const adminToken = await resolveAdminToken(target, environment.SECRET_ENCRYPTION_KEY);
 
     if (!adminToken) {
         throw new Error("deployment has no usable admin token");

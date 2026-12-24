@@ -93,8 +93,6 @@ const productionTarget = async (context: QueryContext, projectId: Id<"projects">
     return {
         ...storedAdminTokenOf(live),
         alias: live.alias,
-        deploymentId: live._id,
-        organizationId: live.organizationId,
         resourceRef: live.resourceRef ?? live.scriptName,
         scriptName: live.scriptName,
         ...(live.target == null ? {} : { target: live.target }),

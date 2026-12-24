@@ -24,6 +24,7 @@
  */
 import { toSubscription } from "../../lunora/entitlements";
 import { plansByReference } from "../billing/plan-of";
+import type { StoredAdminToken } from "../deploy/admin-token";
 import type { ControlPlaneDatabase } from "../store";
 import { drainTable } from "../store";
 import type { CopyOutcome } from "./multipart";
@@ -43,12 +44,8 @@ import type { TenantBackupBucket, TenantSend } from "./tenant-transport";
 import { captureTenantSnapshot, withHeartbeat } from "./tenant-transport";
 
 /** A live production deployment the sweep can snapshot. */
-export interface BackupTargetRow {
+export interface BackupTargetRow extends StoredAdminToken {
     _id: string;
-    adminToken?: string;
-    adminTokenCiphertext?: string;
-    adminTokenCipherVersion?: null | number;
-    adminTokenIv?: string;
     alias?: string;
     createdAt: number;
     kind: string;

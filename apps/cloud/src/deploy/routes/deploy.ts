@@ -28,7 +28,7 @@ import { resolveTargetDriver } from "../../targets/registry";
 import { resolveTelemetryConfig } from "../../telemetry/ingest-key";
 import type { ProvisionStep } from "../../telemetry/platform-metrics";
 import { recordProvisionFailure } from "../../telemetry/platform-metrics";
-import type { StoredAdminToken } from "../admin-token";
+import type { SealedAdminToken } from "../admin-token";
 import { resolveAdminToken, sealAdminToken } from "../admin-token";
 import { HALTED_REFUSAL } from "../halt";
 import { handleDeployRequest } from "../handler";
@@ -123,7 +123,7 @@ const releaseDeps = (context: LunoraActionContext, environment: RouterEnv, pacer
             placement: ({ organizationId, projectId }) => placementFor(context, environment, organizationId, projectId),
             releaseTarget: async ({ deploymentId, key, organizationId }) => {
                 const row = await context.runQuery<
-                    StoredAdminToken & {
+                    SealedAdminToken & {
                         alias: string;
                         cronSpecs?: string[];
                         kind: DeployKind;
@@ -133,9 +133,8 @@ const releaseDeps = (context: LunoraActionContext, environment: RouterEnv, pacer
                         target?: string;
                     }
                 >(internal.deployments.releaseTarget, { deployKey: key, id: deploymentId, organizationId });
-                // Unsealed here, at the edge, exactly as the studio proxy does. The
-                // query answered this row only after checking it is in `organizationId`.
-                const adminToken = await resolveAdminToken(row, { deploymentId, organizationId }, environment.SECRET_ENCRYPTION_KEY);
+                // Unsealed here, at the edge, exactly as the studio proxy does.
+                const adminToken = await resolveAdminToken(row, environment.SECRET_ENCRYPTION_KEY);
 
                 if (!adminToken) {
                     throw new LunoraError("CONFLICT", "this deployment has no usable admin token");

@@ -183,6 +183,8 @@ describe("deployments.releaseTarget", () => {
         await expect(releaseTarget.handler(ctx, { id: "dep_old" as never, organizationId: ORG as never })).resolves.toStrictEqual({
             adminTokenCiphertext: "c",
             adminTokenIv: "i",
+            deploymentId: "dep_old",
+            organizationId: ORG,
             alias: "app",
             kind: "production",
             liveDeploymentId: "dep_live",

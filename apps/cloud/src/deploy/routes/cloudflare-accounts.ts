@@ -18,7 +18,6 @@ import { authUserEmails } from "../../auth";
 import { CloudflareTokenError } from "../../cloudflare/fetch";
 import { sealAccountToken } from "../../cloudflare-accounts/store";
 import { controlPlaneDatabase } from "../../d1-store";
-import type { EncryptedSecret } from "../../secrets/crypto";
 import { inspectAccount, isCloudflareAccountId } from "../../targets/cloudflare-workers/api";
 import { orgAdminEmails } from "../../telemetry/recipients";
 import type { RouterEnv } from "./shared";
@@ -82,7 +81,7 @@ export const handleCloudflareAccountConnectRoute = async (request: Request, envi
             : jsonError(502, "could not reach Cloudflare to check the token; try again");
     }
 
-    let sealed: EncryptedSecret;
+    let sealed: Awaited<ReturnType<typeof sealAccountToken>>;
 
     try {
         sealed = await sealAccountToken(environment.SECRET_ENCRYPTION_KEY, { accountId, organizationId: body.organizationId }, body.token);
@@ -95,6 +94,7 @@ export const handleCloudflareAccountConnectRoute = async (request: Request, envi
             accountId,
             ...(inspection.displayName === null ? {} : { displayName: inspection.displayName }),
             ciphertext: sealed.ciphertext,
+            cipherVersion: sealed.cipherVersion,
             ...(body.id === undefined ? {} : { id: body.id }),
             iv: sealed.iv,
             label: body.label,

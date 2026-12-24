@@ -37,8 +37,8 @@ describe(resealLegacyTokens, () => {
         const row = store.tables["deployments"]?.[0] as StoredAdminToken;
 
         expect(row.adminTokenCipherVersion).toBe(ADMIN_TOKEN_CIPHER_VERSION);
-        await expect(resolveAdminToken(row, { deploymentId: "dep_1", organizationId: "org_1" }, KEY)).resolves.toBe("tok-1");
-        await expect(resolveAdminToken(row, { deploymentId: "dep_2", organizationId: "org_1" }, KEY)).resolves.toBeUndefined();
+        await expect(resolveAdminToken({ ...row, deploymentId: "dep_1", organizationId: "org_1" }, KEY)).resolves.toBe("tok-1");
+        await expect(resolveAdminToken({ ...row, deploymentId: "dep_2", organizationId: "org_1" }, KEY)).resolves.toBeUndefined();
     });
 
     it("rewrites a connected account's unbound token bound to its organization and account", async () => {
@@ -68,6 +68,22 @@ describe(resealLegacyTokens, () => {
 
         await expect(resealLegacyTokens(store, KEY)).resolves.toMatchObject({ deployments: { failed: 1, remaining: 0, resealed: 1 } });
         expect(store.tables["deployments"]?.[0]).toStrictEqual(unreadable);
+    });
+
+    it("counts a row whose write failed as remaining, not as one no key opens", async () => {
+        const store = memoryStore({ deployments: [deployment("dep_1", await legacy("tok-1"))] });
+
+        store.patchIf = async () => {
+            throw new Error("D1_ERROR: network connection lost");
+        };
+
+        await expect(resealLegacyTokens(store, KEY)).resolves.toMatchObject({ deployments: { failed: 0, remaining: 1, resealed: 0 } });
+    });
+
+    it("counts every row as remaining under a malformed master key", async () => {
+        const store = memoryStore({ deployments: [deployment("dep_1", await legacy("tok-1"))] });
+
+        await expect(resealLegacyTokens(store, "zz")).resolves.toMatchObject({ deployments: { failed: 0, remaining: 1, resealed: 0 } });
     });
 
     it("does not let unreadable rows use up the limit", async () => {
@@ -108,7 +124,7 @@ describe(resealLegacyTokens, () => {
 
         await expect(resealLegacyTokens(store, KEY)).resolves.toMatchObject({ deployments: { resealed: 0 } });
         await expect(
-            resolveAdminToken(store.tables["deployments"]?.[0] as StoredAdminToken, { deploymentId: "dep_1", organizationId: "org_1" }, KEY),
+            resolveAdminToken({ ...(store.tables["deployments"]?.[0] as StoredAdminToken), deploymentId: "dep_1", organizationId: "org_1" }, KEY),
         ).resolves.toBe("tok-new");
     });
 

@@ -91,7 +91,9 @@ export const sealAccountToken = async (
     encryptionKey: string,
     owner: Pick<CloudflareAccountRow, "accountId" | "organizationId">,
     apiToken: string,
-): Promise<EncryptedSecret> => encryptSecret(encryptionKey, apiToken, accountTokenAad(owner));
+): Promise<EncryptedSecret & { cipherVersion: typeof ACCOUNT_TOKEN_CIPHER_VERSION }> => {
+    return { ...(await encryptSecret(encryptionKey, apiToken, accountTokenAad(owner))), cipherVersion: ACCOUNT_TOKEN_CIPHER_VERSION };
+};
 
 /** The columns {@link unsealAccount} reads. */
 export type SealedAccount = Pick<CloudflareAccountRow, "accountId" | "ciphertext" | "cipherVersion" | "iv" | "organizationId">;

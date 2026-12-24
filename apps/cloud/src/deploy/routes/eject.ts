@@ -65,7 +65,7 @@ export const handleEjectRoute = async (request: Request, environment: RouterEnv)
     }
 
     // Decrypt the sealed admin token at the edge, exactly as the studio proxy does.
-    const adminToken = await resolveAdminToken(target, target, environment.SECRET_ENCRYPTION_KEY);
+    const adminToken = await resolveAdminToken(target, environment.SECRET_ENCRYPTION_KEY);
 
     if (!adminToken) {
         return jsonError(409, "deployment has no usable admin token");

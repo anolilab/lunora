@@ -92,6 +92,8 @@ const connection = {
     accountId: boundedString(LIMITS.id),
     displayName: v.optional(boundedString(LIMITS.name)),
     ciphertext: boundedString(LIMITS.secret),
+    // What `sealAccountToken` stamped, carried with the ciphertext: this mutation cannot tell a bound one from an unbound one.
+    cipherVersion: v.literal(ACCOUNT_TOKEN_CIPHER_VERSION),
     iv: boundedString(LIMITS.id),
     permissions: v.array(boundedString(LIMITS.tag)),
     tokenExpiresAt: v.optional(v.number()),
@@ -126,8 +128,7 @@ export const connect = internalMutation
             accountId: verified.accountId,
             ...(verified.displayName === undefined ? {} : { displayName: verified.displayName }),
             ciphertext: verified.ciphertext,
-            // Its one caller seals with `sealAccountToken`, bound to this organization and account.
-            cipherVersion: ACCOUNT_TOKEN_CIPHER_VERSION,
+            cipherVersion: verified.cipherVersion,
             iv: verified.iv,
             permissions: verified.permissions,
             ...(verified.tokenExpiresAt === undefined ? {} : { tokenExpiresAt: verified.tokenExpiresAt }),

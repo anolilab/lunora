@@ -5,7 +5,7 @@ import { adminTarget, attachAdminToken, create, ejectTarget, releaseTarget } fro
 import { beginBackup, finish, heartbeat } from "../lunora/tenant-backups";
 import { sealAccountToken } from "../src/cloudflare-accounts/store";
 import type { AdminTokenOwner, StoredAdminToken } from "../src/deploy/admin-token";
-import { adminTokenAad, resolveAdminToken, sealAdminToken } from "../src/deploy/admin-token";
+import { adminTokenAad, resolveAdminToken, sealAdminToken, storedAdminTokenOf } from "../src/deploy/admin-token";
 import { hashDeployKey } from "../src/deploy/keys";
 import { createDeployPacer } from "../src/deploy/pacing";
 import { createDeployRouter } from "../src/deploy/router";
@@ -363,7 +363,7 @@ describe("deployments.attachAdminToken", () => {
     const attach = async (row: Row, args: Record<string, unknown>) => {
         const fake = makeCtx({ ...(await world({})), deployments: [row] }, { now: NOW });
 
-        await (attachAdminToken as unknown as Fn).handler(fake.ctx, { id: "dep_b", organizationId: "org_b", ...args });
+        await (attachAdminToken as unknown as Fn).handler(fake.ctx, { deployKey: DEPLOY_KEY, id: "dep_b", organizationId: "org_b", ...args });
 
         return fake.ops.filter((op) => op.kind === "patch");
     };
@@ -371,13 +371,27 @@ describe("deployments.attachAdminToken", () => {
     it("stores a sealed token on its queued row, stamped with its cipher version", async () => {
         const sealed = await own();
 
-        await expect(attach(queued(), { adminTokenCiphertext: sealed.adminTokenCiphertext, adminTokenIv: sealed.adminTokenIv })).resolves.toStrictEqual([
+        await expect(attach(queued(), { ...sealed })).resolves.toStrictEqual([
             {
                 id: "dep_b",
                 kind: "patch",
                 patch: { adminTokenCiphertext: sealed.adminTokenCiphertext, adminTokenCipherVersion: 2, adminTokenIv: sealed.adminTokenIv },
             },
         ]);
+    });
+
+    it("refuses a sealed token that does not say it is bound", async () => {
+        const sealed = await own();
+
+        await expect(attach(queued(), { adminTokenCiphertext: sealed.adminTokenCiphertext, adminTokenIv: sealed.adminTokenIv })).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+        });
+    });
+
+    it("refuses a deploy key of another organization", async () => {
+        await expect(
+            attach(queued(), { ...(await own()), deployKey: "production:org_a|deploy-key-000000000000000000000000000000000000000000" }),
+        ).rejects.toThrow(Error);
     });
 
     it("refuses to replace a token already set", async () => {
@@ -396,6 +410,51 @@ describe("deployments.attachAdminToken", () => {
 });
 
 describe("the deploy edge's createDeployment", () => {
+    it("stores the minted token through the real create and attach, over the deploy key, sealed for the new row", async () => {
+        const tables = { ...(await world({})), deployments: [] as Row[] };
+        const { ctx, ops } = makeCtx(tables, { now: NOW, userId: null });
+        const handlers: Record<string, unknown> = { "deployments:attachAdminToken": attachAdminToken, "deployments:create": create };
+        const run = async (reference: unknown, args: Record<string, unknown> = {}): Promise<unknown> => {
+            const fn = handlers[referenceOf(reference)] as Fn | undefined;
+
+            if (!fn) {
+                throw new Error(`no handler for ${referenceOf(reference)}`);
+            }
+
+            const result = await fn.handler(ctx, args);
+            const insert = ops.find((op) => op.kind === "insert" && op.table === "deployments");
+
+            // The double records an insert without keeping it; the attach that follows reads the row back.
+            if (referenceOf(reference) === "deployments:create" && insert?.kind === "insert") {
+                tables.deployments.push({ ...insert.document, _id: (result as { deploymentId: string }).deploymentId });
+            }
+
+            return result;
+        };
+        const deps = deployDeps(
+            { runAction: run, runMutation: run, runQuery: run } as never,
+            { RELEASES: {} as never, SECRET_ENCRYPTION_KEY: KEY },
+            createDeployPacer(),
+        );
+
+        const created = await deps?.backend.createDeployment({
+            adminToken: "minted",
+            expectedPlacement: { target: "cloudflare-wfp" },
+            key: DEPLOY_KEY,
+            kind: "production",
+            organizationId: "org_b",
+            projectId: "proj_b",
+            runtime: "lunora",
+            scriptName: "shop",
+            statefulClasses: [],
+        });
+        const attached = ops.find((op) => op.kind === "patch" && op.id === created?.deploymentId);
+        const stored = { _id: created?.deploymentId ?? "", organizationId: "org_b", ...(attached?.kind === "patch" ? attached.patch : {}) };
+
+        expect(stored).toMatchObject({ adminTokenCipherVersion: 2 });
+        await expect(resolveAdminToken(storedAdminTokenOf(stored), KEY)).resolves.toBe("minted");
+    });
+
     it("fails the new row when its token cannot be stored, rather than leaving it queued without one", async () => {
         const calls: { args: Record<string, unknown>; ref: string }[] = [];
         const runMutation = vi.fn<(reference: unknown, args?: Record<string, unknown>) => Promise<unknown>>((reference, args = {}) => {
@@ -465,7 +524,7 @@ describe("the deploy edge's createDeployment", () => {
         expect(attached.id).toBe("dep_new");
         await expect(decryptSecret(KEY, sealed, adminTokenAad({ deploymentId: "dep_new", organizationId: "org_b" }))).resolves.toBe("minted");
         await expect(
-            resolveAdminToken({ ...attached, adminTokenCipherVersion: 2 }, { deploymentId: "dep_other", organizationId: "org_b" }, KEY),
+            resolveAdminToken({ ...attached, adminTokenCipherVersion: 2, deploymentId: "dep_other", organizationId: "org_b" }, KEY),
         ).resolves.toBeUndefined();
     });
 });
