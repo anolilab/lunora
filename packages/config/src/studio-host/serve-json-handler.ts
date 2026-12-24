@@ -15,6 +15,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { CodegenOptions } from "@lunora/codegen";
 
+import originRejectionReason from "./origin-guard";
 import { headerValue } from "./transport-guard";
 
 /** Max request body the local-dev endpoints accept (1 MB) — guards dev against a runaway upload. */
@@ -88,41 +89,6 @@ const respondJson = (response: ServerResponse, status: number, body: unknown): v
     response.end(JSON.stringify(body));
 };
 
-/** Allowed `Sec-Fetch-Site` values — anything else is a cross-origin navigation. */
-const SAME_SITE_FETCH_VALUES = new Set(["none", "same-origin", "same-site"]);
-
-/**
- * Layer 1 of the CSRF defense — the Origin check. Prefer the `Sec-Fetch-Site`
- * Fetch Metadata header the browser sets itself (unforgeable by page script);
- * fall back to comparing the `Origin` header's host against the request `Host`.
- * Returns a rejection reason, or `undefined` when the origin is acceptable.
- */
-const originRejectionReason = (request: IncomingMessage): string | undefined => {
-    const secFetchSite = headerValue(request.headers["sec-fetch-site"]);
-
-    if (secFetchSite !== undefined) {
-        return SAME_SITE_FETCH_VALUES.has(secFetchSite) ? undefined : "cross-origin request rejected";
-    }
-
-    const origin = headerValue(request.headers.origin);
-
-    if (origin === undefined || origin === "null") {
-        return undefined;
-    }
-
-    // Compare the Origin's host:port against the request Host. A mismatch (or an
-    // unparseable Origin) is cross-origin and refused.
-    let originHost: string;
-
-    try {
-        originHost = new URL(origin).host.toLowerCase();
-    } catch {
-        return "invalid origin header";
-    }
-
-    return originHost === headerValue(request.headers.host) ? undefined : "cross-origin request rejected";
-};
-
 /**
  * Reject cross-origin / CSRF requests before any body is read or handler runs.
  *
@@ -135,8 +101,9 @@ const originRejectionReason = (request: IncomingMessage): string | undefined => 
  *
  * Two layers, both must pass.
  *
- * Layer 1 — Origin ({@link originRejectionReason}): trust `Sec-Fetch-Site` when
- * the browser sends it; otherwise compare the `Origin` host against `Host`.
+ * Layer 1 — Origin ({@link originRejectionReason}), the same check the `/__lunora`
+ * middleware runs on every studio route. It runs here as well because the CLI host
+ * routes its endpoints through this adapter without that middleware.
  *
  * Layer 2 — Content-Type: every state-changing method must be `application/json`.
  * This closes the "simple request" CORS bypass — a cross-origin `fetch` can send
@@ -146,11 +113,7 @@ const originRejectionReason = (request: IncomingMessage): string | undefined => 
  *
  * Module-private on purpose: this runs inside {@link serveJsonHandler}, before
  * a body is read or a handler runs, so every host that routes an endpoint
- * through that adapter is gated without doing anything. The Vite host used to
- * carry its own line-for-line copy and call it first — the exact drift pattern
- * `./transport-guard` records (the two hosts diverged on a guard and the
- * token-bearing document went to a relay). One implementation, no call sites
- * to keep in step.
+ * through that adapter is gated without a call site of its own to keep in step.
  */
 const csrfRejectionReason = (request: IncomingMessage): string | undefined => {
     const method = (request.method ?? "GET").toUpperCase();

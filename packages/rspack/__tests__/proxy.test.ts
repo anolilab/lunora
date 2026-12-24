@@ -1,6 +1,7 @@
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 
 import { createRsbuild } from "@rsbuild/core";
 import { afterEach, describe, expect, it } from "vitest";
@@ -178,5 +179,43 @@ describe("the injected /_lunora proxy", () => {
         const response = await fetch(`http://127.0.0.1:${String(server.port)}/__lunora`);
 
         expect(response.status).toBe(403);
+    }, 120_000);
+
+    it("refuses the token-bearing studio to a cross-site page under server.cors, and serves a typed URL", async () => {
+        expect.assertions(6);
+
+        const token = "rsbuild-origin-gate-admin-token";
+        const root = createFixture();
+
+        roots.push(root);
+        writeFileSync(join(root, ".dev.vars"), `LUNORA_ADMIN_TOKEN=${token}\n`);
+
+        const rsbuild = await createRsbuild({
+            cwd: root,
+            rsbuildConfig: {
+                plugins: [lunoraRsbuild({ projectRoot: root, validateWrangler: false, worker: false })],
+                server: { cors: true, host: "127.0.0.1", port: 0 },
+                source: { entry: { index: "./index.js" } },
+            },
+        });
+
+        const server = await rsbuild.startDevServer();
+
+        cleanups.push(async () => {
+            await server.server.close();
+        });
+
+        const url = `http://127.0.0.1:${String(server.port)}/__lunora`;
+        const crossSite = await fetch(url, { headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site" } });
+
+        expect(crossSite.status).toBe(403);
+        expect(crossSite.headers.get("access-control-allow-origin")).toBeNull();
+        await expect(crossSite.text()).resolves.not.toContain(token);
+
+        const typed = await fetch(url, { headers: { "sec-fetch-mode": "navigate", "sec-fetch-site": "none" } });
+
+        expect(typed.status).toBe(200);
+        expect(typed.headers.get("access-control-allow-origin")).toBeNull();
+        await expect(typed.text()).resolves.toContain(token);
     }, 120_000);
 });

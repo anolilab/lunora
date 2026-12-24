@@ -88,7 +88,7 @@ describe("studioPlugin", () => {
         expect.assertions(7);
 
         const plugin = studioPlugin(makeOptions());
-        let middleware: ((request: { url?: string }, response: ServerResponse, next: () => void) => void) | undefined;
+        let middleware: ((request: { headers?: Record<string, string>; url?: string }, response: ServerResponse, next: () => void) => void) | undefined;
 
         const server = {
             config: { base: "/", logger: { info: vi.fn<(message: string) => void>() } },
@@ -116,6 +116,7 @@ describe("studioPlugin", () => {
         const next = vi.fn<() => void>();
         const passthroughResponse = {
             end: vi.fn<(chunk?: string) => void>(),
+            removeHeader: vi.fn<(name: string) => void>(),
             setHeader: vi.fn<(name: string, value: string) => void>(),
             statusCode: 0,
         } as unknown as ServerResponse;
@@ -131,10 +132,15 @@ describe("studioPlugin", () => {
         const end = vi.fn<(chunk?: string) => void>(() => {
             dashEnded.resolve(undefined);
         });
-        const dashResponse = { end, setHeader: vi.fn<(name: string, value: string) => void>(), statusCode: 0 } as unknown as ServerResponse;
+        const dashResponse = {
+            end,
+            removeHeader: vi.fn<(name: string) => void>(),
+            setHeader: vi.fn<(name: string, value: string) => void>(),
+            statusCode: 0,
+        } as unknown as ServerResponse;
         const dashNext = vi.fn<() => void>();
 
-        middleware?.({ url: STUDIO_PATH }, dashResponse, dashNext);
+        middleware?.({ headers: {}, url: STUDIO_PATH }, dashResponse, dashNext);
         await dashEnded.promise;
 
         expect(dashNext).not.toHaveBeenCalled();
@@ -215,9 +221,9 @@ describe("studioPlugin", () => {
         base = "/",
         options: ResolvedLunoraPluginOptions = makeOptions(),
         runsOnCelld?: () => boolean,
-    ): ((request: { url?: string }, response: ServerResponse, next: () => void) => void) => {
+    ): ((request: { headers?: Record<string, string>; url?: string }, response: ServerResponse, next: () => void) => void) => {
         const plugin = studioPlugin(options, runsOnCelld);
-        let middleware: ((request: { url?: string }, response: ServerResponse, next: () => void) => void) | undefined;
+        let middleware: ((request: { headers?: Record<string, string>; url?: string }, response: ServerResponse, next: () => void) => void) | undefined;
 
         const server = {
             config: {
@@ -241,7 +247,12 @@ describe("studioPlugin", () => {
             throw new Error("middleware was not installed");
         }
 
-        return middleware;
+        const installed = middleware;
+
+        // Node always sets `headers`; a test that leaves them out stands for a client that sends none.
+        return (request, response, next) => {
+            installed({ headers: {}, ...request }, response, next);
+        };
     };
 
     // The document is sent once its render settles, so a test of it awaits `ended`.
@@ -250,7 +261,12 @@ describe("studioPlugin", () => {
         const end = vi.fn<(chunk?: string) => void>(() => {
             ended.resolve(undefined);
         });
-        const response = { end, setHeader: vi.fn<(name: string, value: string) => void>(), statusCode: 0 } as unknown as ServerResponse;
+        const response = {
+            end,
+            removeHeader: vi.fn<(name: string) => void>(),
+            setHeader: vi.fn<(name: string, value: string) => void>(),
+            statusCode: 0,
+        } as unknown as ServerResponse;
 
         return { end, ended: ended.promise, response };
     };

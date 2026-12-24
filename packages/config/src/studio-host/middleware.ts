@@ -6,6 +6,7 @@ import { ADVISOR_PROCEDURES_ENDPOINT, handleAdvisorProceduresRequest } from "./a
 import { sendStudioAsset, sendStudioDocument } from "./asset-cache";
 import { assetContentType, isStandaloneModulePath, loadStudioAssets, readStandaloneAsset, studioAssetsStamp } from "./assets";
 import createStudioDocumentCache from "./document-cache";
+import originRejectionReason from "./origin-guard";
 import { handlePolicyScaffoldRequest, POLICY_SCAFFOLD_ENDPOINT } from "./policy-scaffold-handler";
 import renderStudioHtml from "./render-html";
 import { handleSchemaEditRequest, SCHEMA_EDIT_ENDPOINT } from "./schema-edit-handler";
@@ -91,6 +92,26 @@ const requestPathname = (url: string): string => {
 
         return queryIndex === -1 ? url : url.slice(0, queryIndex);
     }
+};
+
+/** Response headers a CORS middleware mounted ahead of the studio (Vite's `server.cors`) may already have set. */
+const CORS_RESPONSE_HEADERS = ["Access-Control-Allow-Origin", "Access-Control-Allow-Credentials", "Access-Control-Expose-Headers"] as const;
+
+/**
+ * Answer a refused studio request with a fixed-text 403. Vite runs its CORS
+ * middleware before any plugin's, so a permissive `server.cors` has already put
+ * `Access-Control-Allow-Origin` on this response; it is removed so the page that
+ * sent the request cannot read even the refusal.
+ */
+const refuse = (response: ServerResponse, message: string): void => {
+    for (const header of CORS_RESPONSE_HEADERS) {
+        response.removeHeader(header);
+    }
+
+    response.statusCode = 403;
+    response.setHeader("Cache-Control", "no-store");
+    response.setHeader("Content-Type", "text/plain");
+    response.end(message);
 };
 
 /**
@@ -217,17 +238,27 @@ const createStudioMiddleware = (options: StudioMiddlewareOptions): ((request: In
         // server's own host is undefined while the embedding server listens
         // publicly, plus DNS rebinding via the Host header).
         if (options.isNonLoopbackBind || transportRejectionReason(request, logger) !== undefined) {
-            response.statusCode = 403;
-            response.setHeader("Content-Type", "text/plain");
-            response.end("Lunora studio is only available on loopback hosts in dev.");
+            refuse(response, "Lunora studio is only available on loopback hosts in dev.");
+
+            return;
+        }
+
+        // The transport guard proves the request came from this machine, not
+        // which page sent it: a page on any site, open in the developer's
+        // browser, reaches loopback too. The document embeds the admin token
+        // and the JSON endpoints write source files, so only the studio's own
+        // origin (or a typed URL) is served — whatever CORS policy the bundler
+        // applies to the rest of the dev server.
+        if (originRejectionReason(request) !== undefined) {
+            refuse(response, "Lunora studio refuses a cross-origin request in dev. Open the studio URL directly in the browser.");
 
             return;
         }
 
         // Local state-changing JSON endpoints (schema-edit / policy-scaffold /
-        // seed). Loopback-gated above; `serveJsonHandler` applies the shared
-        // CSRF gate itself, before it reads a body or runs a handler, so this
-        // route carries no copy of that check. Never the worker. Intercepted
+        // seed). Origin-gated above; `serveJsonHandler` repeats that check for
+        // the CLI host, which has no such middleware, so here only its
+        // Content-Type check can still refuse. Never the worker. Intercepted
         // before the SPA fallback so they aren't shadowed. Each runs source
         // writes + codegen (or, for seed, Node-side row generation) so faker and
         // the toolchain stay out of the browser bundle and the worker.

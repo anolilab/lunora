@@ -89,6 +89,9 @@ const capture = (): CapturedResponse => {
             body = chunk === undefined ? "" : String(chunk);
             markEnded();
         },
+        removeHeader: (name: string) => {
+            headers.delete(name.toLowerCase());
+        },
         setHeader: (name: string, value: number | string) => {
             headers.set(name.toLowerCase(), String(value));
 
@@ -139,16 +142,16 @@ describe(createStudioMiddleware, () => {
         expect(captured.body()).toContain("/__lunora/studio.js");
     });
 
-    it("answers a cross-site frame load with the document but forbids the browser from rendering it framed", async () => {
+    it("answers a same-origin frame load with the document but forbids the browser from rendering it framed", async () => {
         expect.assertions(4);
 
         const middleware = createStudioMiddleware({ isNonLoopbackBind: false, projectRoot: projectRoot() });
         const captured = capture();
 
-        // What a cross-site page's `<iframe>` sends from the developer's own browser: loopback peer, localhost Host,
-        // no forwarding headers. The transport guard has nothing to refuse, so only the response headers stop it.
+        // A cross-site frame is refused by the origin gate; a frame on the dev server's own origin passes it, so only
+        // the response headers stop the studio rendering inside it.
         middleware(
-            request("/__lunora/data", "127.0.0.1", { headers: { "sec-fetch-dest": "iframe", "sec-fetch-mode": "navigate", "sec-fetch-site": "cross-site" } }),
+            request("/__lunora/data", "127.0.0.1", { headers: { "sec-fetch-dest": "iframe", "sec-fetch-mode": "navigate", "sec-fetch-site": "same-origin" } }),
             captured.response,
             () => undefined,
         );
@@ -317,6 +320,100 @@ describe(createStudioMiddleware, () => {
     });
 });
 
+describe("createStudioMiddleware origin gate", () => {
+    const TOKEN = "origin-gate-admin-token";
+
+    afterEach(() => {
+        for (const root of roots.splice(0)) {
+            rmSync(root, { force: true, recursive: true });
+        }
+    });
+
+    /** A middleware whose document embeds {@link TOKEN}. */
+    const middlewareWithToken = (): ReturnType<typeof createStudioMiddleware> => {
+        const root = projectRoot();
+
+        writeFileSync(join(root, ".dev.vars"), `LUNORA_ADMIN_TOKEN=${TOKEN}\n`);
+
+        return createStudioMiddleware({ isNonLoopbackBind: false, projectRoot: root });
+    };
+
+    // Every request here comes from a loopback peer with a localhost Host, so the transport guard lets it through.
+    it.each([
+        ["a cross-site page", { origin: "https://evil.example", "sec-fetch-site": "cross-site" }],
+        ["a page on another localhost port", { origin: "http://localhost:5173", "sec-fetch-site": "same-site" }],
+        ["an unknown fetch-site value", { "sec-fetch-site": "cross-origin" }],
+        ["a foreign Origin without fetch metadata", { origin: "https://evil.example" }],
+        ["an opaque Origin without fetch metadata", { origin: "null" }],
+    ])("refuses the document to %s", async (_label, headers: Record<string, string>) => {
+        expect.assertions(4);
+
+        const captured = capture();
+        const next = vi.fn<() => void>();
+
+        middlewareWithToken()(request("/__lunora", "127.0.0.1", { headers }), captured.response, next);
+        await captured.ended;
+
+        expect(next).not.toHaveBeenCalled();
+        expect(captured.status()).toBe(403);
+        expect(captured.body()).not.toContain(TOKEN);
+        expect(captured.headers.get("cache-control")).toBe("no-store");
+    });
+
+    it("drops the Access-Control-Allow-Origin a permissive CORS middleware set ahead of it", async () => {
+        expect.assertions(4);
+
+        const captured = capture();
+
+        // What Vite's `server.cors: true` leaves on the response before any plugin middleware runs.
+        captured.response.setHeader("Access-Control-Allow-Origin", "*");
+        captured.response.setHeader("Access-Control-Allow-Credentials", "true");
+
+        middlewareWithToken()(
+            request("/__lunora", "127.0.0.1", { headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site" } }),
+            captured.response,
+            vi.fn<() => void>(),
+        );
+        await captured.ended;
+
+        expect(captured.status()).toBe(403);
+        expect(captured.headers.has("access-control-allow-origin")).toBe(false);
+        expect(captured.headers.has("access-control-allow-credentials")).toBe(false);
+        expect(captured.body()).not.toContain(TOKEN);
+    });
+
+    it.each([["/__lunora/studio.js"], ["/__lunora/styles.css"], ["/__lunora/advisor-procedures"]])("refuses %s to a page on another localhost port", (path) => {
+        expect.assertions(1);
+
+        const captured = capture();
+
+        middlewareWithToken()(
+            request(path, "127.0.0.1", { headers: { origin: "http://localhost:5173", "sec-fetch-site": "same-site" } }),
+            captured.response,
+            vi.fn<() => void>(),
+        );
+
+        expect(captured.status()).toBe(403);
+    });
+
+    it.each([
+        ["a typed URL or terminal link", { "sec-fetch-dest": "document", "sec-fetch-mode": "navigate", "sec-fetch-site": "none" }],
+        ["the studio's own origin", { origin: "http://localhost:3000", "sec-fetch-site": "same-origin" }],
+        ["its own Origin without fetch metadata", { origin: "http://localhost:3000" }],
+        ["a client that sends neither header", {}],
+    ])("serves the document to %s", async (_label, headers: Record<string, string>) => {
+        expect.assertions(2);
+
+        const captured = capture();
+
+        middlewareWithToken()(request("/__lunora", "127.0.0.1", { headers }), captured.response, vi.fn<() => void>());
+        await captured.ended;
+
+        expect(captured.status()).toBe(200);
+        expect(captured.body()).toContain(TOKEN);
+    });
+});
+
 describe("createStudioMiddleware assets and endpoints", () => {
     afterEach(() => {
         assets.available = true;
@@ -379,14 +476,13 @@ describe("createStudioMiddleware assets and endpoints", () => {
         expect(captured.body()).toContain("@lunora/studio");
     });
 
-    it("routes a local endpoint to its JSON handler, CSRF gate first", () => {
+    it("refuses a cross-site POST to a local endpoint before its JSON handler runs", () => {
         expect.assertions(2);
 
         const middleware = createStudioMiddleware({ isNonLoopbackBind: false, projectRoot: projectRoot() });
         const captured = capture();
 
-        // A cross-site POST: refused as JSON by the endpoint's own gate, never
-        // answered with the studio document.
+        // Never answered with the studio document, and never handed to the handler.
         middleware(
             request("/__lunora/seed", "127.0.0.1", { headers: { "sec-fetch-site": "cross-site" }, method: "POST" }),
             captured.response,

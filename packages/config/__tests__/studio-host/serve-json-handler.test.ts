@@ -77,6 +77,29 @@ describe("serveJsonHandler CSRF defense", () => {
         expect(result.status).toBe(403);
     });
 
+    it("rejects a json POST from a page on another localhost port", async () => {
+        expect.assertions(1);
+
+        // Vite's default CORS policy answers this origin's preflight, so the origin check is what stops it.
+        const result = await run(
+            makeRequest(
+                "POST",
+                { "content-type": "application/json", host: "localhost:5173", origin: "http://localhost:3000", "sec-fetch-site": "same-site" },
+                "{}",
+            ),
+        );
+
+        expect(result.status).toBe(403);
+    });
+
+    it("rejects an opaque Origin when the browser sends no fetch metadata", async () => {
+        expect.assertions(1);
+
+        const result = await run(makeRequest("POST", { "content-type": "application/json", host: "127.0.0.1:5173", origin: "null" }, "{}"));
+
+        expect(result.status).toBe(403);
+    });
+
     it("rejects when the Origin host does not match the request Host", async () => {
         expect.assertions(1);
 
