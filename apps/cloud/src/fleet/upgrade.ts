@@ -10,13 +10,13 @@
  * A deployment may carry a `group` (its tenant). A grouped deployment's outcome
  * is something its tenant controls, so its failures count, and halt, only
  * within its group: one tenant failing every upgrade stops that tenant's run,
- * not everyone's. Ungrouped deployments are the operator's own; they go first,
+ * not everyone's. Ungrouped deployments are counted fleet-wide; they go first,
  * so they are the canary, and their failures halt the whole run.
  */
 
 export interface FleetDeployment {
     deploymentId: string;
-    /** The tenant the deployment belongs to; absent for the operator's own. */
+    /** The tenant whose failures this deployment counts towards; absent → counted fleet-wide. */
     group?: string;
     projectId: string; // secret-scanner:allow -- domain field name
     /** Runtime version currently live for this project (absent = unknown/oldest). */
@@ -41,9 +41,9 @@ export interface PlanOptions {
 /**
  * Plan a fleet upgrade: dedupe to one deployment per project (the live one is
  * passed in), skip projects already on the target, canary first, then even
- * batches. Ungrouped deployments lead, so the canary is the operator's own
- * when there is one. Deterministic order (by projectId) so a halted run
- * resumes stably.
+ * batches. Ungrouped deployments lead, so the canary is one of them when
+ * there is one. Deterministic order (by projectId) so a halted run resumes
+ * stably.
  */
 export const planFleetUpgrade = (options: PlanOptions): FleetUpgradePlan => {
     const batchSize = options.batchSize ?? 25;

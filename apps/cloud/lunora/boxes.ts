@@ -512,6 +512,12 @@ export interface HeldBox {
     slug: string;
 }
 
+/** What {@link setDesiredRelease} answers: the boxes it pointed, and the boxes it held back. */
+export interface DesiredReleaseResult {
+    boxes: RolloutBox[];
+    held: HeldBox[];
+}
+
 /**
  * Point boxes at a stored `lunora-hostd` release (SYSTEM — the admin-token
  * rollout route): the named boxes, or every box that is not revoked. Revoked
@@ -526,7 +532,7 @@ export interface HeldBox {
  */
 export const setDesiredRelease = internalMutation
     .input({ allowDowngrade: v.optional(v.boolean()), boxIds: v.optional(v.array(v.id("boxes"))), releaseId: boundedString(LIMITS.name) })
-    .mutation(async ({ ctx: context, args: { allowDowngrade = false, boxIds, releaseId } }): Promise<{ boxes: RolloutBox[]; held: HeldBox[] }> => {
+    .mutation(async ({ ctx: context, args: { allowDowngrade = false, boxIds, releaseId } }): Promise<DesiredReleaseResult> => {
         const { page: releases } = await context.db.hostdReleases.findMany({ where: { releaseId } });
 
         if (releases.length === 0) {

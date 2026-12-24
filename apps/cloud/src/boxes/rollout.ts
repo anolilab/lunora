@@ -267,7 +267,7 @@ export const resumeHostdRollouts = async (ports: {
     database: ControlPlaneStore;
     dispatch: (boxId: string, job: UpgradeJob) => Promise<JobOutcome>;
     manifestUrlFor: (releaseId: string) => string;
-    operatorOrganizationIds?: ReadonlySet<string>;
+    operatorOrganizationIds: ReadonlySet<string>;
 }): Promise<Record<string, RolloutResult>> => {
     const rows = await drainTable<DesiringBoxRow>(ports.database, "boxes");
     const byRelease = new Map<string, { allowDowngrade: boolean; boxes: RolloutTarget[]; releaseId: string }>();
@@ -298,7 +298,7 @@ export const resumeHostdRollouts = async (ports: {
             allowDowngrade,
             boxes,
             manifestUrl: ports.manifestUrlFor(releaseId),
-            ...(ports.operatorOrganizationIds === undefined ? {} : { operatorOrganizationIds: ports.operatorOrganizationIds }),
+            operatorOrganizationIds: ports.operatorOrganizationIds,
             release,
         });
 

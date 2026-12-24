@@ -281,6 +281,7 @@ describe("rolling a release out", () => {
                 return Promise.resolve(boxId === "box_a" ? { error: { code: "CHECKSUM", message: "bad" }, ok: false } : { ok: true });
             },
             manifestUrlFor: () => manifestUrl,
+            operatorOrganizationIds: new Set(),
         });
 
         expect(dispatched).toStrictEqual(["box_a", "box_b"]);
@@ -289,6 +290,32 @@ describe("rolling a release out", () => {
             box_b: "hostd-v1_1_0",
             box_c_away: "hostd-v1_1_0",
         });
+    });
+
+    it("withdraws every organization's intent when a resumed run's operator canary fails", async () => {
+        const records = memoryStore({
+            boxes: [
+                { _id: "box_a", desiredReleaseId: "hostd-v1_1_0", organizationId: "org_a", status: "online", versions: old },
+                { _id: "box_b", desiredReleaseId: "hostd-v1_1_0", organizationId: "org_b", status: "online", versions: old },
+                { _id: "box_op", desiredReleaseId: "hostd-v1_1_0", organizationId: "org_op", status: "online", versions: old },
+            ],
+            hostdReleases: [{ _id: "rel_1", releaseId: "hostd-v1_1_0", versions: release.versions }],
+        });
+        const dispatched: string[] = [];
+
+        await resumeHostdRollouts({
+            database: records,
+            dispatch: (boxId) => {
+                dispatched.push(boxId);
+
+                return Promise.resolve({ error: { code: "CHECKSUM", message: "bad" }, ok: false });
+            },
+            manifestUrlFor: () => manifestUrl,
+            operatorOrganizationIds: new Set(["org_op"]),
+        });
+
+        expect(dispatched).toStrictEqual(["box_op"]);
+        expect((records.tables["boxes"] ?? []).map((row) => row["desiredReleaseId"] ?? null)).toStrictEqual([null, null, null]);
     });
 
     it("resumes every desired release from the store, skipping boxes already on it, and withdraws on a halt", async () => {
@@ -312,6 +339,7 @@ describe("rolling a release out", () => {
                 return Promise.resolve({ error: { code: "CHECKSUM", message: "bad" }, ok: false });
             },
             manifestUrlFor: (releaseId) => `https://cloud.test/m/${releaseId}`,
+            operatorOrganizationIds: new Set(),
         });
 
         expect(dispatched).toStrictEqual(["box_todo https://cloud.test/m/hostd-v1_1_0"]);
@@ -344,6 +372,7 @@ describe("rolling a release out", () => {
                 return Promise.resolve({ ok: true });
             },
             manifestUrlFor: () => manifestUrl,
+            operatorOrganizationIds: new Set(),
         });
 
         expect(jobs).toStrictEqual({

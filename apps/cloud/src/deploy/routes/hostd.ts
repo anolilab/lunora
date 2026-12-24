@@ -15,7 +15,7 @@
 import type { D1DatabaseLike } from "@lunora/d1";
 
 import { internal } from "../../../lunora/_generated/internal";
-import type { HeldBox, RolloutBox } from "../../../lunora/boxes";
+import type { DesiredReleaseResult } from "../../../lunora/boxes";
 import type { HostdReleaseView } from "../../../lunora/hostd-releases";
 import { versionsOf } from "../../boxes/hostd-releases";
 import { desiresRelease, operatorOrganizations, planHostdRollout, runHostdRollout, upgradeDispatch, withdrawDesiredRelease } from "../../boxes/rollout";
@@ -147,7 +147,7 @@ export const handleHostdRolloutRoute = async (request: Request, environment: Hos
             return jsonError(404, "no such hostd release");
         }
 
-        const { boxes, held } = await context.runMutation<{ boxes: RolloutBox[]; held: HeldBox[] }>(internal.boxes.setDesiredRelease, {
+        const { boxes, held } = await context.runMutation<DesiredReleaseResult>(internal.boxes.setDesiredRelease, {
             allowDowngrade,
             ...(boxIds === undefined ? {} : { boxIds }),
             releaseId,
