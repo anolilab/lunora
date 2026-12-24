@@ -53,8 +53,9 @@ const isBareWorkspaceRange = (range: string): boolean => {
  * metadata cache silently keep an older release — the specifier still
  * "matches", so the lockfile is never re-resolved. This is the same reason
  * `init` pins. When the lookup failed (offline, registry unreachable) or the tag
- * names no exact version, the name is absent from `pinned` and we fall back to the channel tag, which still
- * resolves to installable code — unlike `latest` on a pre-release channel.
+ * names no exact version, the name is absent from `pinned` and we fall back to
+ * the channel tag, which still resolves to installable code — unlike `latest` on
+ * a pre-release channel.
  * See {@link resolveDistTag} and {@link resolveTagVersions}.
  */
 const resolveDepRange = (range: string, pinned?: ReadonlyMap<string, string>, name?: string): string => {
