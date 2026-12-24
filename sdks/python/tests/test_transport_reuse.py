@@ -28,7 +28,9 @@ from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lunora.client import LunoraClient, _HttpPool, _urlopen_post
+from lunora import client as client_module
+from lunora.client import LunoraClient, _HttpPool, _urlopen_post, parse_rpc_response
+from lunora.errors import LunoraError
 
 TIMEOUT = 5.0
 
@@ -56,6 +58,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         with self.server.lock:
             self.server.requests.append((self.index, dict(self.headers), body))
             action = self.server.script.get(len(self.server.requests), "ok")
+        if isinstance(action, tuple):
+            status, reply = action
+            self.send_response(status)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(reply)))
+            self.end_headers()
+            self.wfile.write(reply)
+            return
         if action == "drop":
             # Read in full, then gone without a byte of reply: the server may have run it.
             self.close_connection = True
@@ -94,7 +104,8 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         self.connections: list = []
         self.ended: list = []
         self.requests: list = []
-        #: What to do with the Nth request (1-based); anything unnamed is answered 200.
+        #: What to do with the Nth request (1-based): a named action, or a ``(status, body)`` reply.
+        #: Anything unnamed is answered 200.
         self.script = script or {}
 
     @property
@@ -314,6 +325,78 @@ class TestConnectionReuse(unittest.TestCase):
         self.assertEqual(pool.post(server.url, {}, b"{}"), (502, {"error": {"code": "INTERNAL", "message": "bad gateway"}}))
         self.assertEqual(pool.post(server.url, {}, b"{}"), (200, {"result": 1}))
         self.assertEqual(len(server.connections), 1, "a fully read error reply leaves the connection reusable")
+
+
+class TestReplyBody(unittest.TestCase):
+    """A reply that is not a readable JSON body comes back as its status with no body, as an HTML page does."""
+
+    def _serve(self, script: dict) -> _Server:
+        server = _Server(script)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    def _pool(self) -> _HttpPool:
+        pool = _HttpPool(TIMEOUT)
+        self.addCleanup(pool.close)
+        return pool
+
+    def _cap(self, size: int) -> None:
+        patch = unittest.mock.patch.object(client_module, "MAX_WS_FRAME_BYTES", size)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_deeply_nested_body_is_a_status_with_no_body(self):
+        nested = b"[" * 200_000 + b"]" * 200_000
+        server = self._serve({1: (200, nested), 2: (502, nested)})
+        pool = self._pool()
+
+        self.assertEqual(pool.post(server.url, {}, b"{}"), (200, None))
+        self.assertEqual(pool.post(server.url, {}, b"{}"), (502, {}))
+
+    @unittest.skipUnless(hasattr(sys, "get_int_max_str_digits"), "this interpreter has no integer digit limit")
+    def test_an_integer_past_the_digit_limit_is_a_status_with_no_body(self):
+        huge = b'{"result":' + b"9" * (sys.get_int_max_str_digits() + 1) + b"}"
+        server = self._serve({1: (200, huge)})
+        pool = self._pool()
+
+        status, parsed = pool.post(server.url, {}, b"{}")
+
+        self.assertEqual((status, parsed), (200, None))
+        with self.assertRaises(LunoraError) as caught:
+            parse_rpc_response(parsed, status)
+        self.assertEqual(caught.exception.code, "INTERNAL")
+
+    def test_a_reply_at_the_size_bound_is_parsed_and_its_connection_reused(self):
+        self._cap(len(RESULT))
+        server = self._serve({})
+        pool = self._pool()
+
+        self.assertEqual(pool.post(server.url, {}, b"{}"), (200, {"result": 1}))
+        self.assertEqual(pool.post(server.url, {}, b"{}"), (200, {"result": 1}))
+        self.assertEqual(len(server.connections), 1)
+
+    def test_a_reply_past_the_size_bound_is_a_status_with_no_body(self):
+        self._cap(len(RESULT) - 1)
+        envelope = json.dumps({"error": {"code": "INTERNAL", "message": "bad gateway"}}).encode("utf-8")
+        server = self._serve({1: (200, RESULT), 2: (502, envelope)})
+        pool = self._pool()
+
+        self.assertEqual(pool.post(server.url, {}, b"{}"), (200, None))
+        self.assertEqual(pool.post(server.url, {}, b"{}"), (502, {}))
+        self.assertEqual(len(server.connections), 2, "a connection with an unread body is not reused")
+
+    def test_a_reply_past_the_size_bound_through_a_proxy_is_a_status_with_no_body(self):
+        self._cap(len(RESULT) - 1)
+        envelope = json.dumps({"error": {"code": "INTERNAL", "message": "bad gateway"}}).encode("utf-8")
+        server = self._serve({1: (200, RESULT), 2: (502, envelope)})
+
+        def send() -> tuple:
+            return _urlopen_post(urllib.request.Request(server.url, data=b"{}", method="POST"), TIMEOUT)
+
+        self.assertEqual(send(), (200, None))
+        self.assertEqual(send(), (502, {}))
 
 
 class _Capture:

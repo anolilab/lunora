@@ -215,6 +215,10 @@ is where those guarantees are asserted instead.
   closed the socket with 1009 on any larger query result or shape seed — on every
   reconnect, since the reseed is the same frame. The Durable Object caps only the
   frames it RECEIVES; what it sends is bounded by the Workers per-message limit.
+  The default HTTP transport reads a reply under the same 32 MiB bound and
+  returns a longer one as its status with no body, as it does a reply that is not
+  JSON. The other ports read no reply themselves; their injected poster owns that
+  bound.
 - **`close()` ends it.** `close()` makes `connect_and_run` return and ends every
   `watch()` generator; frames that arrive after close are ignored.
 - **No `lunora-ping`, deliberately.** The reference client sends one every 30 s

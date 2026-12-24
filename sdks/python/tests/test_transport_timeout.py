@@ -108,8 +108,8 @@ class TestDefaultTransportTimeout(unittest.TestCase):
                 super().__init__("http://app.example/_lunora/rpc", code, "err", {}, None)
                 self._body = body
 
-            def read(self):
-                return self._body
+            def read(self, amt=None):
+                return self._body[:amt]
 
             def close(self):
                 pass  # no underlying fp to release
