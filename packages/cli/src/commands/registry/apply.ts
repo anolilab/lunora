@@ -11,12 +11,12 @@ import { LunoraError } from "@lunora/errors";
 import { dirname, join } from "@visulima/path";
 import { applyEdits, modify, parse } from "jsonc-parser";
 // eslint-disable-next-line e18e/ban-dependencies, import/no-extraneous-dependencies -- semver.satisfies is the range semantics package managers use for the installed-version check; the CLI bundles it, like features.ts and tunnel.ts do.
-import { gt, intersects, lt, minVersion, Range, satisfies, valid, validRange } from "semver";
+import { gt, intersects, lt, minVersion, Range, satisfies, validRange } from "semver";
 import { isMap, isScalar, parseDocument } from "yaml";
 
 import { detectPackageManager } from "../../util/detect-package-manager";
 import type { Logger } from "../../util/logger";
-import { resolveDistTag, resolveTagVersions } from "../../util/source-ref";
+import { exactVersion, resolveDistTag, resolveTagVersions } from "../../util/source-ref";
 import { tuiConfirm } from "../../util/tui-prompts";
 import type { AddCommandOptions, RegistryBinding, RegistryEnvVariable, RegistryManifest } from "./types";
 
@@ -52,8 +52,8 @@ const isBareWorkspaceRange = (range: string): boolean => {
  * rather than the floating tag, because a tag lets a stale lockfile or pnpm
  * metadata cache silently keep an older release — the specifier still
  * "matches", so the lockfile is never re-resolved. This is the same reason
- * `init` pins. When the lookup failed (offline, registry unreachable) the name
- * is absent from `pinned` and we fall back to the channel tag, which still
+ * `init` pins. When the lookup failed (offline, registry unreachable) or the tag
+ * names no exact version, the name is absent from `pinned` and we fall back to the channel tag, which still
  * resolves to installable code — unlike `latest` on a pre-release channel.
  * See {@link resolveDistTag} and {@link resolveTagVersions}.
  */
@@ -217,15 +217,6 @@ const declaredSpecifier = (parsed: PackageManifest, name: string): string | unde
 
     return undefined;
 };
-
-/** An exact version, with an optional `v`: `1.7.28`, `v1.7.28`, `1.7.28-rc.2`. */
-const EXACT_VERSION = /^v?\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/u;
-
-const LEADING_V = /^v/u;
-
-/** The parsed version of an exact specifier (build metadata dropped), or `undefined` for a range, tag or anything else. */
-const exactVersion = (specifier: string): string | undefined =>
-    EXACT_VERSION.test(specifier) ? (valid(specifier.replace(LEADING_V, "")) ?? undefined) : undefined;
 
 /**
  * The version of `name` installed for the project (for a `workspace:` link, the linked package's), or `undefined` when

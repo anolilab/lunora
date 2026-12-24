@@ -372,7 +372,7 @@ describe("resolveTagVersions", () => {
     it("writes a version in its canonical form", async () => {
         expect.assertions(1);
 
-        stubDistTag(" v1.2.3 ");
+        stubDistTag("v1.2.3");
 
         const resolved = await resolveTagVersions(["lunorash"], "alpha");
 

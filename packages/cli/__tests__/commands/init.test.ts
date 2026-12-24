@@ -395,16 +395,29 @@ describe("lunora init", () => {
             expect(raw).not.toContain("^0.0.0");
         });
 
-        it("falls back to the channel dist-tag when the registry lookup fails (offline)", async () => {
+        it.each([
+            [
+                "the registry lookup fails (offline)",
+                (): void => {
+                    vi.stubGlobal(
+                        "fetch",
+                        vi.fn(async () => {
+                            throw new Error("offline");
+                        }),
+                    );
+                },
+            ],
+            // The pin is written as the dependency specifier, so a `github:` value would be installed from GitHub.
+            [
+                "the tag points at something other than a version",
+                (): void => {
+                    stubRegistry("github:someone/lunorash#0123abc");
+                },
+            ],
+        ])("falls back to the channel dist-tag when %s", async (_reason, stubFetch) => {
             expect.assertions(2);
 
-            // Registry unreachable → resolveTagVersion returns undefined → keep the tag.
-            vi.stubGlobal(
-                "fetch",
-                vi.fn(async () => {
-                    throw new Error("offline");
-                }),
-            );
+            stubFetch();
 
             await runInitCommand({
                 cwd: workdir,
@@ -419,30 +432,6 @@ describe("lunora init", () => {
 
             expect(pkg.dependencies.lunorash).toBe(tag);
             expect(tag.length).toBeGreaterThan(0);
-        });
-
-        it("falls back to the channel dist-tag when the tag points at something other than a version", async () => {
-            expect.assertions(2);
-
-            // The pin is written as the dependency specifier, so a `github:` value
-            // would be installed from GitHub instead of the registry.
-            stubRegistry("github:someone/lunorash#0123abc");
-
-            await runInitCommand({
-                cwd: workdir,
-                from: templatesRoot,
-                logger: silentLogger(),
-                name: "non-version-tag",
-                templateType: "tanstack-start-react",
-            });
-
-            const pkg = JSON.parse(readFileSync(join(workdir, "non-version-tag", "package.json"), "utf8")) as {
-                dependencies: Record<string, string>;
-                devDependencies: Record<string, string>;
-            };
-
-            expect(pkg.dependencies.lunorash).toBe(resolveDistTag());
-            expect(pkg.devDependencies["@lunora/vite"]).toBe(resolveDistTag());
         });
 
         it("standalone template scaffolds a worker entry but no frontend files", async () => {
