@@ -334,9 +334,15 @@ const createJwtVerification = <Key, Claims extends JwtClaims>({
         const clockTolerance: unknown = options.clockTolerance;
 
         if (clockTolerance !== undefined && (typeof clockTolerance !== "number" || !Number.isFinite(clockTolerance) || clockTolerance < 0)) {
-            throw fail(
-                `${name}: the clock tolerance must be a finite, non-negative number of seconds, got ${typeof clockTolerance === "string" ? `"${clockTolerance}"` : String(clockTolerance)}`,
-            );
+            // Only the type for anything else: `String()` throws on an object whose `toString` is not callable.
+            const shown =
+                typeof clockTolerance === "string"
+                    ? `"${clockTolerance}"`
+                    : typeof clockTolerance === "number" || clockTolerance === null
+                      ? String(clockTolerance)
+                      : `a value of type ${typeof clockTolerance}`;
+
+            throw fail(`${name}: the clock tolerance must be a finite, non-negative number of seconds, got ${shown}`);
         }
     };
 

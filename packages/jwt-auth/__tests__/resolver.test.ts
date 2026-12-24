@@ -300,14 +300,17 @@ describe(jwtIdentityResolver, () => {
         await expect(lenient(request({ authorization: `Bearer ${await sign({ sub: "user_1" }, { exp })}` }))).resolves.toMatchObject({ exp: exp + 30 });
     });
 
-    it.each<unknown>(["60s", "60", "1e9", -1, Number.NaN, Number.POSITIVE_INFINITY])("refuses a clockTolerance of %s at construction", (clockTolerance) => {
-        expect.assertions(1);
+    it.each<unknown>(["60s", "60", "1e9", -1, Number.NaN, Number.POSITIVE_INFINITY, null, { toString: null }])(
+        "refuses a clockTolerance of %s at construction",
+        (clockTolerance) => {
+            expect.assertions(1);
 
-        expect(() =>
-            // @ts-expect-error -- a JS caller or an env var hands the resolver an unchecked value
-            jwtIdentityResolver({ audience: AUDIENCE, clockTolerance, issuer: ISSUER, keySet: createLocalJWKSet(jwks) }),
-        ).toThrow(/clock tolerance must be a finite, non-negative number of seconds/);
-    });
+            expect(() =>
+                // @ts-expect-error -- a JS caller or an env var hands the resolver an unchecked value
+                jwtIdentityResolver({ audience: AUDIENCE, clockTolerance, issuer: ISSUER, keySet: createLocalJWKSet(jwks) }),
+            ).toThrow(/clock tolerance must be a finite, non-negative number of seconds/);
+        },
+    );
 
     it("refuses a non-numeric clockTolerance in verifyJwt too", async () => {
         expect.assertions(1);
