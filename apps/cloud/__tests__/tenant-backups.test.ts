@@ -388,8 +388,10 @@ describe(runTenantBackupSweep, () => {
             deployments: [],
             organizations: [
                 { _id: "org_1", plan: "free" },
-                { _id: "org_pro", plan: "pro" },
+                // The column is "free" for every organization; the plan is the subscription's.
+                { _id: "org_pro", plan: "free" },
             ],
+            payment_subscriptions: [{ _id: "sub_1", priceId: "price_pro_monthly", provider: "creem", referenceId: "org_pro", state: "active" }],
             projects: [{ _id: "p_free" }, { _id: "p_pro" }],
             tenantBackups: all,
         });

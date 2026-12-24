@@ -170,7 +170,10 @@ describe("deployments.pruneSuperseded", () => {
 describe("deployments.planForScript", () => {
     const period = periodStartOf(Date.now());
     const live: Row = { _id: "d1", createdAt: 2, kind: "production", organizationId: "org_1", projectId: "p1", scriptName: "app", status: "live" };
-    const queryCtx = (organization: null | Row, world: { deployments?: Row[]; ledger?: Row[]; organizations?: Row[]; projects?: Row[] } = {}): QueryCtx => {
+    const queryCtx = (
+        organization: null | Row,
+        world: { deployments?: Row[]; ledger?: Row[]; organizations?: Row[]; projects?: Row[]; subscriptions?: Row[] } = {},
+    ): QueryCtx => {
         const rows = [...(world.organizations ?? (organization === null ? [] : [{ _id: "org_1", ...organization }])), ...(world.projects ?? [])];
         const page = (all: Row[]) => Promise.resolve({ continueCursor: null, isDone: true, page: all });
 
@@ -179,7 +182,7 @@ describe("deployments.planForScript", () => {
                 aliasOwnership: { findMany: () => page(world.ledger ?? []) },
                 deployments: { findMany: () => page(world.deployments ?? [live]) },
                 get: (_table: string, id: string) => Promise.resolve(rows.find((row) => row["_id"] === id) ?? null),
-                payment_subscriptions: { findMany: () => page([]) },
+                payment_subscriptions: { findMany: () => page(world.subscriptions ?? []) },
             },
             now: Date.now(),
         } as unknown as QueryCtx;
@@ -283,6 +286,15 @@ describe("deployments.planForScript", () => {
     it("refuses an org whose running spend breaches its cap before the cron has run", async () => {
         // free cap is 500 cents; 600 cents of accrual this period.
         await expect(plan({ _id: "org_1", plan: "free", spendNanoCents: 600e9, spendPeriod: period })).resolves.toBe("suspended");
+    });
+
+    /** Checkout never rewrites `organizations.plan`, so a paying organization's row still says "free". */
+    it("prices the cap on the subscription plan, so a paying org past the free cap is still served", async () => {
+        const subscriptions = [{ _id: "sub_1", priceId: "price_pro_monthly", provider: "creem", referenceId: "org_1", state: "active" }];
+        const accrued = { _id: "org_1", plan: "free", spendNanoCents: 600e9, spendPeriod: period };
+
+        await expect(plan(accrued, { subscriptions })).resolves.toBe("pro");
+        await expect(plan(accrued)).resolves.toBe("suspended");
     });
 
     it("ignores last period's accrual", async () => {

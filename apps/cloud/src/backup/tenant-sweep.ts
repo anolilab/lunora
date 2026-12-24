@@ -22,6 +22,8 @@
  * (`offsiteStatus` / `offsiteError`); a failed copy leaves the snapshot
  * `succeeded`. Retention deletes the off-site object along with the primary.
  */
+import { toSubscription } from "../../lunora/entitlements";
+import { plansByReference } from "../billing/plan-of";
 import type { ControlPlaneDatabase } from "../store";
 import { drainTable } from "../store";
 import type { CopyOutcome } from "./multipart";
@@ -179,12 +181,7 @@ const snapshotOne = async (deps: TenantBackupSweepDeps, deployment: BackupTarget
  * pointing at nothing (retried next tick) rather than an object no row can find:
  * the off-site copy of a deleted project must not outlive it either.
  */
-const prune = async (
-    deps: TenantBackupSweepDeps,
-    rows: StoredBackupRow[],
-    liveProjects: Set<string>,
-    planByOrg: Map<string, string | undefined>,
-): Promise<number> => {
+const prune = async (deps: TenantBackupSweepDeps, rows: StoredBackupRow[], liveProjects: Set<string>, planByOrg: Map<string, string>): Promise<number> => {
     const { bucket, database, now } = deps;
     const doomed = new Map<string, StoredBackupRow>();
 
@@ -229,14 +226,17 @@ const prune = async (
     return pruned;
 };
 
+/** A subscription row as `toSubscription` reads it. */
+type SubscriptionRow = Parameters<typeof toSubscription>[0];
+
 /** One tick: reap dead operations, snapshot the due projects, apply retention. */
 export const runTenantBackupSweep = async (deps: TenantBackupSweepDeps): Promise<TenantBackupSweepResult> => {
     const { database, now } = deps;
-    const [rows, deployments, projects, organizations] = await Promise.all([
+    const [rows, deployments, projects, subscriptions] = await Promise.all([
         drainTable<StoredBackupRow>(database, "tenantBackups"),
         drainTable<BackupTargetRow>(database, "deployments", { where: { status: "live" } }),
         drainTable<{ _id: string }>(database, "projects"),
-        drainTable<{ _id: string; plan?: string }>(database, "organizations"),
+        drainTable<SubscriptionRow>(database, "payment_subscriptions"),
     ]);
 
     const reaped = await reapStale(database, rows, now);
@@ -264,12 +264,7 @@ export const runTenantBackupSweep = async (deps: TenantBackupSweepDeps): Promise
         succeeded += (await snapshotOne(deps, target)) ? 1 : 0;
     }
 
-    const pruned = await prune(
-        deps,
-        rows,
-        new Set(projects.map((project) => project._id)),
-        new Map(organizations.map((organization) => [organization._id, organization.plan])),
-    );
+    const pruned = await prune(deps, rows, new Set(projects.map((project) => project._id)), plansByReference(subscriptions.map((row) => toSubscription(row))));
 
     return { failed: due.length - succeeded, pruned, reaped, succeeded };
 };

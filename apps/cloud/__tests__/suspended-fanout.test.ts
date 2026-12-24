@@ -40,6 +40,23 @@ describe(servingDeployments, () => {
         await expect(servingDeployments(memoryStore({ organizations }), rows, NOW)).resolves.toStrictEqual([rows[0]]);
     });
 
+    /** `plan` on the organization row stays "free" for every organization; the plan a cap is priced on comes from its subscription. */
+    it("prices an organization's cap on its subscription plan, not the plan column", async () => {
+        expect.assertions(1);
+
+        const accrual = { plan: "free", spendNanoCents: 600e9, spendPeriod: periodStartOf(NOW) };
+        const store = memoryStore({
+            organizations: [
+                { _id: "org_paid", ...accrual },
+                { _id: "org_free", ...accrual },
+            ],
+            payment_subscriptions: [{ _id: "sub_1", priceId: "price_pro_monthly", provider: "creem", referenceId: "org_paid", state: "active" }],
+        });
+        const rows = [live("shop", "org_paid"), live("blog", "org_free")];
+
+        await expect(servingDeployments(store, rows, NOW)).resolves.toStrictEqual([rows[0]]);
+    });
+
     it("fails closed for a row with no organization or an organization that cannot be read", async () => {
         expect.assertions(1);
 

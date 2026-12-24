@@ -9,6 +9,7 @@
  */
 import { isReleaseAlias } from "@lunora/config/celld";
 
+import { organizationPlanFrom } from "../billing/org-plan";
 import type { AdmissionRow } from "../billing/spend";
 import { organizationServing } from "../billing/spend";
 import type { ControlPlaneStore } from "../d1-store";
@@ -203,8 +204,16 @@ export const boxProjects = async (database: ControlPlaneStore, boxId: string, no
     const organizationIds = [...new Set(projects.map((project) => project.organizationId))];
     // An organization whose row cannot be read is treated as not serving: unknown state fails closed,
     // and the next push (the suspension sweep retries every minute) reads it again.
-    const rows = await Promise.all(organizationIds.map(async (id) => (await database.get("organizations", id).catch(() => null)) as AdmissionRow | null));
-    const withheld = new Set(organizationIds.filter((_id, index) => !organizationServing(rows[index] ?? null, now)));
+    const rows = await Promise.all(
+        organizationIds.map(async (id): Promise<{ plan: string; row: AdmissionRow | null }> => {
+            try {
+                return { plan: await organizationPlanFrom(database, id), row: (await database.get("organizations", id)) as AdmissionRow | null };
+            } catch {
+                return { plan: "free", row: null };
+            }
+        }),
+    );
+    const withheld = new Set(organizationIds.filter((_id, index) => !organizationServing(rows[index]?.row ?? null, now, rows[index]?.plan ?? "free")));
 
     return { serving: projects.filter((project) => !withheld.has(project.organizationId)), withheld: [...withheld].toSorted((a, b) => a.localeCompare(b)) };
 };

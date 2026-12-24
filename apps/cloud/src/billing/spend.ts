@@ -349,18 +349,16 @@ export const accruedSpend = (
  * Whether an organization row's running spend already breaches its cap — the
  * breach bit the dispatcher's plan lookup carries, so an over-cap org is
  * refused at admission as soon as the ledger write lands rather than at the
- * next hourly sweep. A stale period's accrual never counts.
+ * next hourly sweep. A stale period's accrual never counts. `plan` is the
+ * organization's subscription plan (`plan-of.ts`), never the row's `plan` column.
  */
-export const accrualBreached = (organization: SpendAccrual & { plan: string; spendCapMinor?: null | number }, now: number): boolean =>
+export const accrualBreached = (organization: SpendAccrual & { spendCapMinor?: null | number }, now: number, plan: string): boolean =>
     organization.spendPeriod === periodStartOf(now) &&
-    spendLevel(
-        Math.round((organization.spendNanoCents ?? 0) / NANO_CENTS_PER_CENT),
-        spendLimits({ capMinorOverride: organization.spendCapMinor, plan: organization.plan }),
-    ) === "breach";
+    spendLevel(Math.round((organization.spendNanoCents ?? 0) / NANO_CENTS_PER_CENT), spendLimits({ capMinorOverride: organization.spendCapMinor, plan })) ===
+        "breach";
 
 /** The organization columns admission reads. `.global()` rows answer SQL NULL for an unset column. */
 export interface AdmissionRow extends SpendAccrual {
-    plan: string;
     spendCapMinor?: null | number;
     suspendedAt?: null | number;
 }
@@ -371,5 +369,5 @@ export interface AdmissionRow extends SpendAccrual {
  * does not already breach its cap (plan 365 W3). The one admission test the
  * dispatcher's plan lookup, the domain routes and the box routing table share.
  */
-export const organizationServing = (organization: AdmissionRow | null, now: number): boolean =>
-    organization !== null && organization.suspendedAt == null && !accrualBreached(organization, now);
+export const organizationServing = (organization: AdmissionRow | null, now: number, plan: string): boolean =>
+    organization !== null && organization.suspendedAt == null && !accrualBreached(organization, now, plan);
