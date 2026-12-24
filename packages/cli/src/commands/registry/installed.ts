@@ -347,7 +347,7 @@ const refusalFor = (lock: RegistryLock, names: ReadonlyArray<string>): { code: n
     if (outdated.length > 0) {
         return {
             code: EXIT_CODE.USAGE,
-            message: `remove: nothing was removed. lunora/.lunora-registry.json was written by an older CLI and does not say what ${outdated.join(", ")} use or require. Run \`lunora registry add ${outdated.join(" ")}\` first (with the same --from/--source, if any), or delete their entries if you already removed their files by hand.`,
+            message: `remove: nothing was removed. lunora/.lunora-registry.json was written by an older CLI and does not say what these items use or require: ${outdated.join(", ")}. Run \`lunora registry add ${outdated.join(" ")}\` first (with the same --from/--source, if any), or delete their entries if you already removed their files by hand.`,
         };
     }
 
@@ -430,11 +430,16 @@ const runRegistryRemoveCommand = async (options: RemoveCommandOptions): Promise<
         const plan = planRemoval(lock, cwd, removed, remaining, options.force === true);
 
         if (plan.blocked.length > 0) {
-            for (const { path, reason } of plan.blocked) {
-                logger.error(displaySafe(`${path} ${reason}`));
+            // One line per file on the terminal; the envelope carries them all in one string.
+            const reasons = plan.blocked.map(({ path, reason }) => displaySafe(`${path} ${reason}`));
+
+            for (const reason of reasons) {
+                logger.error(reason);
             }
 
-            return failure(logger, `remove: nothing was removed: ${plan.blocked.map(({ path, reason }) => `${path} ${reason}`).join("; ")}`);
+            logger.error("remove: nothing was removed");
+
+            return { code: EXIT_CODE.USAGE, error: `remove: nothing was removed: ${reasons.join("; ")}` };
         }
 
         // Read before deleting, so an unreadable shared file fails with the project intact.
