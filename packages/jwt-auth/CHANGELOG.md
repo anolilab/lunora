@@ -1,3 +1,7 @@
+## @lunora/jwt-auth [0.1.0-alpha.3](https://github.com/anolilab/lunora/compare/@lunora/jwt-auth@0.1.0-alpha.2...@lunora/jwt-auth@0.1.0-alpha.3) (2026-12-24)
+
+- fix(jwt-auth): refuse a non-numeric clockTolerance at startup (#2207)
+
 ## @lunora/jwt-auth [0.1.0-alpha.2](https://github.com/anolilab/lunora/compare/@lunora/jwt-auth@0.1.0-alpha.1...@lunora/jwt-auth@0.1.0-alpha.2) (2026-12-23)
 
 - Merge commit from fork

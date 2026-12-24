@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.569](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.568...@lunora/cli@1.0.0-alpha.569) (2026-12-24)
+
+- feat(cli)!: add registry status and remove (#2211)
+
 ## @lunora/cli [1.0.0-alpha.568](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.567...@lunora/cli@1.0.0-alpha.568) (2026-12-23)
 
 - Merge commit from fork

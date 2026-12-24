@@ -1,3 +1,7 @@
+## @lunora/auth [1.0.0-alpha.302](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.301...@lunora/auth@1.0.0-alpha.302) (2026-12-24)
+
+- fix(auth)!: read the audit client IP past trusted proxies (#2213)
+
 ## @lunora/auth [1.0.0-alpha.301](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.300...@lunora/auth@1.0.0-alpha.301) (2026-12-23)
 
 - Merge commit from fork

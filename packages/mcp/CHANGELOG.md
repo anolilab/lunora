@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.313](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.312...@lunora/mcp@1.0.0-alpha.313) (2026-12-24)
+
+- fix(mcp)!: refuse unlisted browser origins on the HTTP handler (#2215)
+
 ## @lunora/mcp [1.0.0-alpha.312](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.311...@lunora/mcp@1.0.0-alpha.312) (2026-12-23)
 
 - Merge commit from fork

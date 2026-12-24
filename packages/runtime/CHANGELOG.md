@@ -1,3 +1,8 @@
+## @lunora/runtime [1.0.0-alpha.339](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.338...@lunora/runtime@1.0.0-alpha.339) (2026-12-24)
+
+- fix(server)!: refuse a repeated single-value query param (#2214)
+- feat(server)!: cap typed route bodies at 1 MiB (#2209)
+
 ## @lunora/runtime [1.0.0-alpha.338](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.337...@lunora/runtime@1.0.0-alpha.338) (2026-12-24)
 
 - fix(runtime)!: keep replay headers off route calls

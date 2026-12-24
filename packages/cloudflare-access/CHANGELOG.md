@@ -1,3 +1,7 @@
+## @lunora/cloudflare-access [1.0.0-alpha.263](https://github.com/anolilab/lunora/compare/@lunora/cloudflare-access@1.0.0-alpha.262...@lunora/cloudflare-access@1.0.0-alpha.263) (2026-12-24)
+
+- fix(jwt-auth): refuse a non-numeric clockTolerance at startup (#2207)
+
 ## @lunora/cloudflare-access [1.0.0-alpha.262](https://github.com/anolilab/lunora/compare/@lunora/cloudflare-access@1.0.0-alpha.261...@lunora/cloudflare-access@1.0.0-alpha.262) (2026-12-24)
 
 - fix(cloudflare-access): ignore inherited keys in the group-to-role map (#2189)

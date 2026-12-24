@@ -1,3 +1,8 @@
+## @lunora/server [1.0.0-alpha.333](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.332...@lunora/server@1.0.0-alpha.333) (2026-12-24)
+
+- fix(server)!: refuse a repeated single-value query param (#2214)
+- feat(server)!: cap typed route bodies at 1 MiB (#2209)
+
 ## @lunora/server [1.0.0-alpha.332](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.331...@lunora/server@1.0.0-alpha.332) (2026-12-23)
 
 - Merge commit from fork
