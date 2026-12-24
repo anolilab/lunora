@@ -32,18 +32,36 @@ const REST_OPERATION: ApiOperation = {
     title: "health",
 };
 
+/** A route with one `{id}` path parameter. */
+const ROOM_OPERATION: ApiOperation = {
+    ...REST_OPERATION,
+    httpPath: "/api/rooms/{id}",
+    key: "/api/rooms/{id}",
+    operationId: "room",
+    parameters: [{ in: "path", name: "id" }],
+};
+
 /** Surfaces the context so a test can drive `send()` and read the status back. */
 const Harness = (): ReactElement => {
     const run = useOperationRun();
 
     return (
         <>
+            <button
+                onClick={() => {
+                    run.setArgsText(JSON.stringify({ id: ".." }));
+                }}
+                type="button"
+            >
+                dot segment
+            </button>
             {/* `send` is already fire-and-forget on the context — it records its
                 own failure in `status`/`error` rather than rejecting. */}
             <button onClick={run.send} type="button">
                 send
             </button>
             <p>status: {run.status}</p>
+            <p>error: {run.error}</p>
         </>
     );
 };
@@ -72,5 +90,18 @@ describe("operationRunProvider", () => {
         // — the console must forward all four, or the request goes to the studio's
         // own server unauthenticated and the SPA fallback answers it with HTML.
         expect(restDispatch).toHaveBeenCalledWith({ httpPath: "/api/health", method: "GET" }, {}, "http://127.0.0.1:8787", "mock-admin-token");
+    });
+
+    it("refuses a `..` path parameter instead of dispatching to another route", async () => {
+        expect.assertions(2);
+
+        restDispatch.mockClear();
+        renderRun(ROOM_OPERATION);
+
+        fireEvent.click(screen.getByRole("button", { name: "dot segment" }));
+        fireEvent.click(screen.getByRole("button", { name: "send" }));
+
+        await expect(screen.findByText("error: A path parameter cannot be `.` or `..`: id")).resolves.toBeDefined();
+        expect(restDispatch).not.toHaveBeenCalled();
     });
 });

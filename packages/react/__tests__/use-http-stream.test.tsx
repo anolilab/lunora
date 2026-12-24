@@ -130,6 +130,29 @@ describe("useHttpStream", () => {
         expect(screen.getByTestId("status").textContent).toBe("idle");
     });
 
+    it("reports a synchronous throw from `client.httpStream` as the stream's error", async () => {
+        expect.hasAssertions();
+
+        const client = {
+            httpStream: () => {
+                throw new Error('path param ":roomId" cannot be `..`');
+            },
+            onIdentityChange: () => () => undefined,
+        } as unknown as LunoraClient;
+
+        render(
+            <LunoraProvider client={client}>
+                <Display />
+            </LunoraProvider>,
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId("status").textContent).toBe("error");
+        });
+
+        expect(screen.getByTestId("error").textContent).toBe('path param ":roomId" cannot be `..`');
+    });
+
     it("unmount cancels the in-flight stream (abort reaches the fetch)", async () => {
         expect.hasAssertions();
 

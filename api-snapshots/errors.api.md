@@ -1152,6 +1152,10 @@ const ERROR_CATALOG: {
         readonly status: 502;
         readonly title: "HTTP stream interrupted";
     };
+    readonly HTTP_STREAM_INVALID_PARAM: {
+        readonly status: 400;
+        readonly title: "HTTP stream path parameter is a dot segment";
+    };
     readonly HTTP_STREAM_MISSING_PARAM: {
         readonly status: 400;
         readonly title: "HTTP stream missing path parameter";

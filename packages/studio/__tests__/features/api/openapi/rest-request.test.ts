@@ -25,7 +25,7 @@ describe("buildRestRequest", () => {
     it("sends the arguments as the body when the operation declares no parameters", () => {
         expect.assertions(1);
 
-        expect(buildRestRequest(operation({ httpPath: "/todos" }), ["a"])).toStrictEqual({ body: ["a"], missing: [], path: "/todos" });
+        expect(buildRestRequest(operation({ httpPath: "/todos" }), ["a"])).toStrictEqual({ body: ["a"], invalid: [], missing: [], path: "/todos" });
     });
 
     it("encodes a path parameter and leaves the rest for the body", () => {
@@ -33,9 +33,22 @@ describe("buildRestRequest", () => {
 
         expect(buildRestRequest(operation({ parameters: [idParameter] }), { id: "a/b", title: "x" })).toStrictEqual({
             body: { title: "x" },
+            invalid: [],
             missing: [],
             path: "/todos/a%2Fb",
         });
+    });
+
+    it.each([".", ".."])("reports a %j path parameter, which would resolve to another route", (id) => {
+        expect.assertions(1);
+
+        expect(buildRestRequest(operation({ parameters: [idParameter] }), { id })).toMatchObject({ invalid: ["id"], missing: [], path: "/todos/{id}" });
+    });
+
+    it.each(["a..b", "..."])("encodes a %j path parameter that is not a dot segment", (id) => {
+        expect.assertions(1);
+
+        expect(buildRestRequest(operation({ parameters: [idParameter] }), { id })).toMatchObject({ invalid: [], path: `/todos/${id}` });
     });
 
     it.each([undefined, null, "", { id: "" }, { id: null }])("reports a path parameter without a value (%j)", (args) => {

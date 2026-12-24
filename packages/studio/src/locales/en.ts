@@ -378,6 +378,7 @@ const MESSAGE_IDS = [
     "List",
     "Live",
     "Fill in the path parameters before sending: {names}",
+    "A path parameter cannot be `.` or `..`: {names}",
     "Live — changes stream in automatically",
     "Live unavailable",
     "Live unavailable: {liveError}",

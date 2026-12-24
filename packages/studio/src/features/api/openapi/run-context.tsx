@@ -105,6 +105,12 @@ const OperationRunProvider = ({ children, operation }: OperationRunProviderProps
             return;
         }
 
+        if (request.invalid.length > 0) {
+            refuse(t("A path parameter cannot be `.` or `..`: {names}", { names: request.invalid.join(", ") }));
+
+            return;
+        }
+
         setStatus("running");
         setError(null);
         setHttpStatus(null);

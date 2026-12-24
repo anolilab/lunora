@@ -1,6 +1,6 @@
 "use client";
 
-import type { HttpStreamArgsOf, HttpStreamChunkOf, HttpStreamRef } from "@lunora/client";
+import type { HttpStreamArgsOf, HttpStreamChunkOf, HttpStreamRef, StreamIterable } from "@lunora/client";
 import { useEffect, useReducer, useRef } from "react";
 
 import { useLunora } from "./lunora-provider";
@@ -79,10 +79,19 @@ const useHttpStream = <Ref extends HttpStreamRef>(
         dispatch({ type: "reset" });
         dispatch({ type: "start" });
 
-        const { cancel, cleanup } = consumeStream(
-            client.httpStream(route, args, { idleTimeoutMs: options.idleTimeoutMs, maxBuffer: options.maxBuffer }),
-            dispatch,
-        );
+        let iterable: StreamIterable<Chunk>;
+
+        try {
+            iterable = client.httpStream(route, args, { idleTimeoutMs: options.idleTimeoutMs, maxBuffer: options.maxBuffer });
+        } catch (error: unknown) {
+            // A path param the URL cannot carry throws before any request. Report it as the
+            // stream's error, or it escapes the effect and unmounts the tree.
+            dispatch({ error: error instanceof Error ? error : new Error(String(error)), type: "error" });
+
+            return () => {};
+        }
+
+        const { cancel, cleanup } = consumeStream(iterable, dispatch);
 
         cancelRef.current = cancel;
 
