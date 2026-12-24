@@ -19,7 +19,11 @@ const pullCommand: Command = {
         { description: "Environment to copy from (required; production is read only when named)", name: "from", type: String },
         { description: "Comma-separated table allowlist", name: "tables", type: String },
         { description: "Read the snapshot and print the local plan; write nothing", name: "dry-run", type: Boolean },
-        { description: "Replace local rows without asking (required when stdin is not a TTY)", name: "yes", type: Boolean },
+        {
+            description: "Accept the worker linked for --from and replace local rows without asking (required when stdin is not a TTY)",
+            name: "yes",
+            type: Boolean,
+        },
         { description: "Deployed worker URL (default: the `lunora link` record for --from)", name: "url", type: String },
         {
             description: "The deployed worker's admin token (prefer LUNORA_ADMIN_TOKEN; --token is visible to other local processes)",

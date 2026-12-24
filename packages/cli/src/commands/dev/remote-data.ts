@@ -62,6 +62,8 @@ interface RemoteDataSession {
 }
 
 interface RemoteDataSessionOptions {
+    /** The linked worker was accepted (`confirmLinkedSource`); the session refuses one that was not. */
+    acceptLinked?: boolean;
     cwd: string;
     environment: string;
     /** Injection seam for tests — the request to the deployed worker. */
@@ -393,7 +395,14 @@ const createProxyHandler =
 const startRemoteDataSession = async (options: RemoteDataSessionOptions): Promise<RemoteDataSession> => {
     const { cwd, environment, logger } = options;
     const writes = options.writes === true;
-    const source = resolveDeployedSource({ command: "dev", cwd, environment, flag: "--remote-data", logger });
+    const source = resolveDeployedSource({
+        acceptLinked: options.acceptLinked,
+        command: "dev",
+        cwd,
+        environment,
+        flag: "--remote-data",
+        logger,
+    });
 
     if ("error" in source) {
         throw new Error(source.error);

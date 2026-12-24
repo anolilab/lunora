@@ -11,12 +11,13 @@ import { Project } from "ts-morph";
 
 import { exportEndLine } from "../../../../../shared/export-end";
 import { targetsRemoteWorker } from "../../util/admin-token";
+import { allowLinkedTarget } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { CommandResult, OutputFormat } from "../../util/output-format";
-import { resolveProductionWorkerUrl } from "../../util/resolve-target";
+import { resolveProductionTarget } from "../../util/resolve-target";
 import { tuiConfirm } from "../../util/tui-prompts";
 import type { StreamingFetchLike } from "../data-transfer";
 import { runImportCommand } from "../data-transfer";
@@ -36,6 +37,8 @@ interface SeedCommandOptions {
     fetchImpl?: StreamingFetchLike;
     /** Output format: `pretty` (default) or `json`. */
     format?: OutputFormat;
+    /** `url` was read from `.lunora/project.json`, not given as `--url`: a remote one then needs `--yes`. */
+    linked?: boolean;
     logger: Logger;
     /** Epoch-ms reference for time-valued columns; pin with `seed` for byte-identical rows. */
     now?: number;
@@ -119,6 +122,8 @@ const insertSeedRows = async (ndjson: string, generated: number, tables: number,
             // implementation detail here, and its own summary document would be a
             // second JSON blob on stdout. Only the logger routing is inherited.
             logger: options.logger,
+            // Decided once in `confirmRemoteSeedTarget`, so the import leg neither refuses nor logs it again.
+            linked: false,
             prod: options.prod,
             token: options.token,
             url: options.url,
@@ -191,6 +196,14 @@ const confirmRemoteSeedTarget = async (
         options.logger.error(message);
 
         return { code: EXIT_CODE.USAGE, data: { conflicts: 0, generated, inserted: 0, tables }, error: message, ndjson };
+    }
+
+    if (
+        options.url !== undefined &&
+        URL.canParse(options.url) &&
+        !allowLinkedTarget(new URL(options.url), { linked: options.linked, prod: options.prod, yes: options.yes }, options.logger, options.cwd ?? process.cwd())
+    ) {
+        return seedFailure(EXIT_CODE.USAGE, "seed: a --prod target from .lunora/project.json needs --yes");
     }
 
     const targetsRemote = targetsRemoteWorker({ prod: options.prod, url: options.url });
@@ -336,7 +349,7 @@ const execute: CommandHandler<SeedOptions> = defineHandler<SeedOptions, SeedComm
         token: options.token,
         // Resolve the link here (only under --prod) so seed's own remote/confirm
         // logic and the downstream import both see the same effective target.
-        url: resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url }),
+        ...resolveProductionTarget({ cwd, prod: options.prod === true, url: options.url }),
         yes: options.yes === true,
     });
 

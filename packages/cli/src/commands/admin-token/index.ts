@@ -52,6 +52,7 @@ const adminTokenCommand: Command = {
         },
         OUTPUT_FORMAT_OPTION,
         { description: "Target production: --url, else the production link from `lunora link` (unscoped or --env production)", name: "prod", type: Boolean },
+        { description: "Accept the worker .lunora/project.json links as the --prod target (needed without --url)", name: "yes", type: Boolean },
         { description: "Worker URL (defaults to the running dev server)", name: "url", type: String },
         { description: "Root admin bearer token (or LUNORA_ADMIN_TOKEN); a named token cannot manage tokens", name: "token", type: String },
     ],
@@ -68,4 +69,5 @@ export type AdminTokenOptions = CreateOptions<{
     scope: string | undefined;
     token: string | undefined;
     url: string | undefined;
+    yes: boolean | undefined;
 }>;

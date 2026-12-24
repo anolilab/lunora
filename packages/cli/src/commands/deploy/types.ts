@@ -167,6 +167,12 @@ interface DeployCommandOptions {
     migrateUrl?: string;
 
     /**
+     * `migrateUrl` was read from `.lunora/project.json`, not given as `--migrate-url`. A checkout can carry that file, so
+     * its host is named, and the admin token goes there only once `--migrate-yes` accepts it.
+     */
+    migrateUrlLinked?: boolean;
+
+    /**
      * Confirm a production data migration triggered via `--migrate` (the
      * `migrate up --prod` confirmation the standalone command requires). Without
      * it a `--migrate --migrate-url <prod>` deploy refuses to run the migration.

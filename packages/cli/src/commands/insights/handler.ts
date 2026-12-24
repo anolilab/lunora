@@ -6,7 +6,7 @@ import { defineHandler } from "../../util/command";
 import { EXIT_CODE, exitCodeForStatus } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
-import { resolveProductionWorkerUrl } from "../../util/resolve-target";
+import { resolveProductionTarget } from "../../util/resolve-target";
 import type { FetchLike } from "../run/handler";
 import type { InsightsOptions } from "./index";
 
@@ -168,11 +168,15 @@ interface InsightsCommandOptions {
     /** Output format: `pretty` (default) or `json`. */
     format?: OutputFormat;
     limit?: number;
+    /** `url` was read from `.lunora/project.json`, not given as `--url`: a remote one then needs `--yes`. */
+    linked?: boolean;
     logger: Logger;
     prod?: boolean;
     shard?: string;
     token?: string;
     url?: string;
+    /** `--yes`: accept a linked `--prod` target off this machine. */
+    yes?: boolean;
 }
 
 interface InsightsCommandResult {
@@ -219,7 +223,7 @@ const runInsightsCommand = async (options: InsightsCommandOptions): Promise<Insi
         );
     }
 
-    const baseUrl = resolveAdminBaseUrl(options.url, logger, options.cwd);
+    const baseUrl = resolveAdminBaseUrl(options.url, logger, options.cwd, { linked: options.linked, prod: options.prod, yes: options.yes });
 
     if (baseUrl === undefined) {
         // `resolveAdminBaseUrl` logged the reason it refused the target.
@@ -304,7 +308,8 @@ const execute: CommandHandler<InsightsOptions> = defineHandler<InsightsOptions, 
         token: options.token,
         // Fall back to the `.lunora/project.json` link when `--prod` is set, so a
         // linked checkout doesn't need --url repeated for prod insights.
-        url: resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url }),
+        ...resolveProductionTarget({ cwd, prod: options.prod === true, url: options.url }),
+        yes: options.yes === true,
     });
 
     return { code: result.code, data: result.report, error: result.error };

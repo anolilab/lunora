@@ -87,6 +87,7 @@ describe("lunora dev --remote-data", () => {
     });
 
     afterEach(() => {
+        vi.restoreAllMocks();
         vi.unstubAllEnvs();
         rmSync(cwd, { force: true, recursive: true });
     });
@@ -101,7 +102,9 @@ describe("lunora dev --remote-data", () => {
 
             const { logger } = capture();
 
-            await expect(startRemoteDataSession({ cwd, environment: "staging", logger })).rejects.toThrow(/no worker is linked for "staging"/u);
+            await expect(startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", logger })).rejects.toThrow(
+                /no worker is linked for "staging"/u,
+            );
         });
 
         it("refuses the production worker under another name", async () => {
@@ -112,7 +115,9 @@ describe("lunora dev --remote-data", () => {
             const { logger } = capture();
 
             // A link with no env is the production link, so naming it "staging" must not reach it.
-            await expect(startRemoteDataSession({ cwd, environment: "staging", logger })).rejects.toThrow(/no worker is linked|--remote-data production/u);
+            await expect(startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", logger })).rejects.toThrow(
+                /no worker is linked|--remote-data production/u,
+            );
         });
 
         it("refuses a deployed worker over plain http", async () => {
@@ -123,7 +128,19 @@ describe("lunora dev --remote-data", () => {
 
             const { logger } = capture();
 
-            await expect(startRemoteDataSession({ cwd, environment: "staging", logger })).rejects.toThrow(/unusable/u);
+            await expect(startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", logger })).rejects.toThrow(/unusable/u);
+        });
+
+        it("refuses to start against a linked worker nobody accepted", async () => {
+            expect.assertions(1);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            const { logger } = capture();
+
+            await expect(startRemoteDataSession({ cwd, environment: "staging", logger })).rejects.toThrow(
+                /app-staging\.example\.workers\.dev is the worker \.lunora\/project\.json links for "staging" and was not accepted/u,
+            );
         });
 
         it("never sends the .dev.vars token to a deployed worker", async () => {
@@ -134,7 +151,7 @@ describe("lunora dev --remote-data", () => {
 
             const { logger } = capture();
 
-            await expect(startRemoteDataSession({ cwd, environment: "staging", logger })).rejects.toThrow(/needs its admin token/u);
+            await expect(startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", logger })).rejects.toThrow(/needs its admin token/u);
         });
     });
 
@@ -150,7 +167,7 @@ describe("lunora dev --remote-data", () => {
             expect.assertions(3);
 
             link(cwd, { env: "staging", workerUrl: DEPLOYED });
-            session = await startRemoteDataSession({ cwd, environment: "staging", logger: capture().logger });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", logger: capture().logger });
 
             expect(session.vars[REMOTE_DATA_PROXY_VAR]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/frame$/u);
             expect(session.vars[REMOTE_DATA_ENVIRONMENT_VAR]).toBe("staging");
@@ -165,7 +182,7 @@ describe("lunora dev --remote-data", () => {
             const worker = deployedWorker(() => Response.json({ result: { cursor: 4, epoch: "e", rows: [{ doc: { _id: "a" }, table: "posts" }] } }));
             const { lines, logger } = capture();
 
-            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger });
 
             const response = await post(session, { frame: { type: "replica_bootstrap" }, shardKey: "tenant-7" });
 
@@ -188,7 +205,7 @@ describe("lunora dev --remote-data", () => {
 
             const worker = deployedWorker(() => Response.json({ result: {} }));
 
-            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger: capture().logger });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger: capture().logger });
 
             const response = await post(session, { frame: { type: "replica_bootstrap" }, shardKey: "tenant-7" }, "guess");
 
@@ -203,7 +220,7 @@ describe("lunora dev --remote-data", () => {
 
             const worker = deployedWorker(() => Response.json({ result: {} }));
 
-            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger: capture().logger });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger: capture().logger });
 
             await expect(post(session, { frame: { changes: [], type: "applyCdc" }, shardKey: "tenant-7" }).then((response) => response.status)).resolves.toBe(
                 400,
@@ -225,7 +242,7 @@ describe("lunora dev --remote-data", () => {
             );
             const { lines, logger } = capture();
 
-            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger });
 
             const response = await post(session, { frame: { sinceSeq: 3, type: "replica_pull" }, shardKey: "tenant-7" });
 
@@ -244,7 +261,7 @@ describe("lunora dev --remote-data", () => {
             const worker = deployedWorker(() => Response.json({ error: { code: HOSTILE_BODY, message: HOSTILE_BODY } }, { status: 403 }));
             const { lines, logger } = capture();
 
-            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger });
 
             const response = await post(session, { frame: { sinceSeq: 3, type: "replica_pull" }, shardKey: "tenant-7" });
 
@@ -264,7 +281,7 @@ describe("lunora dev --remote-data", () => {
             }) as typeof fetch;
             const { lines, logger } = capture();
 
-            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: unreachable, logger });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", fetchImpl: unreachable, logger });
 
             await post(session, { frame: { sinceSeq: 3, type: "replica_pull" }, shardKey: "tenant-7" });
 
@@ -281,7 +298,7 @@ describe("lunora dev --remote-data", () => {
             const worker = deployedWorker(() => Response.json({ result: answers.shift() }));
             const { lines, logger } = capture();
 
-            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger, writes: true });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger, writes: true });
 
             const set = { baseSeq: 4, epoch: "e", tables: ["posts"], writes: [{ doc: { title: "hi" }, id: "p1", op: "insert", table: "posts" }] };
 
@@ -299,7 +316,7 @@ describe("lunora dev --remote-data", () => {
             expect.assertions(4);
 
             link(cwd, { env: "staging", workerUrl: DEPLOYED });
-            session = await startRemoteDataSession({ cwd, environment: "staging", logger: capture().logger });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", logger: capture().logger });
 
             const confirm = async (key: string): Promise<number> => {
                 const response = await fetch(session?.ackUrl ?? "", { headers: { authorization: `Bearer ${key}` }, method: "POST" });
@@ -320,7 +337,7 @@ describe("lunora dev --remote-data", () => {
 
             const worker = deployedWorker(() => Response.json({ result: { cursor: 9 } }));
 
-            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger: capture().logger });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger: capture().logger });
 
             const response = await post(session, { frame: { set: { writes: [] }, type: "remote_write" }, shardKey: "tenant-7" });
 
@@ -337,7 +354,7 @@ describe("lunora dev --remote-data", () => {
             const worker = deployedWorker(() => Response.json({ result: { cursor: 9 } }));
             const { lines, logger } = capture();
 
-            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger, writes: true });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger, writes: true });
 
             const set = { baseSeq: 4, epoch: "e", tables: ["posts"], writes: [{ doc: { title: "hi" }, id: "p1", op: "insert", table: "posts" }] };
             const response = await post(session, { frame: { set, type: "remote_write" }, shardKey: "tenant-7" });
@@ -359,7 +376,7 @@ describe("lunora dev --remote-data", () => {
             const worker = deployedWorker(() => Response.json({ result: answers.shift() }));
             const { lines, logger } = capture();
 
-            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger, writes: true });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger, writes: true });
 
             const probe = { baseSeq: 4, epoch: "e", replay: { mutationId: "m-1", namespace: "u" }, tables: [], writes: [] };
 
@@ -380,7 +397,14 @@ describe("lunora dev --remote-data", () => {
             const conflict = { code: "REMOTE_WRITE_CONFLICT", data: { conflict: "changed", cursor: 12 }, message: "changed since" };
             const worker = deployedWorker(() => Response.json({ error: conflict }, { status: 409 }));
 
-            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger: capture().logger, writes: true });
+            session = await startRemoteDataSession({
+                acceptLinked: true,
+                cwd,
+                environment: "staging",
+                fetchImpl: worker.fetchImpl,
+                logger: capture().logger,
+                writes: true,
+            });
 
             const response = await post(session, { frame: { set: { writes: [] }, type: "remote_write" }, shardKey: "tenant-7" });
 
@@ -397,7 +421,7 @@ describe("lunora dev --remote-data", () => {
 
             mkdirSync(directory, { recursive: true });
             writeFileSync(join(directory, "stale.sqlite"), "old follow position", "utf8");
-            session = await startRemoteDataSession({ cwd, environment: "staging", logger: capture().logger });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", logger: capture().logger });
 
             expect(session.persistDirectory).toBe(directory);
             expect(existsSync(join(directory, "stale.sqlite"))).toBe(false);
@@ -419,7 +443,7 @@ describe("lunora dev --remote-data", () => {
 
             mkdirSync(live, { recursive: true });
             mkdirSync(dead, { recursive: true });
-            session = await startRemoteDataSession({ cwd, environment: "staging", logger: capture().logger });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", logger: capture().logger });
 
             expect(existsSync(dead)).toBe(false);
             expect(existsSync(live)).toBe(true);
@@ -433,7 +457,7 @@ describe("lunora dev --remote-data", () => {
             expect.assertions(3);
 
             link(cwd, { env: "..", workerUrl: DEPLOYED });
-            session = await startRemoteDataSession({ cwd, environment: "..", logger: capture().logger });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "..", logger: capture().logger });
 
             expect(session.persistDirectory).toBe(join(cwd, ".lunora", "remote-data", "_.", String(process.pid)));
             expect(existsSync(join(cwd, ".lunora", "project.json"))).toBe(true);
@@ -462,7 +486,7 @@ describe("lunora dev --remote-data", () => {
                 });
             }) as typeof fetch;
 
-            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: hanging, logger: capture().logger });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", fetchImpl: hanging, logger: capture().logger });
             vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
             try {
@@ -504,7 +528,7 @@ describe("lunora dev --remote-data", () => {
                 return new Response(body, { headers: { "content-type": "application/json" }, status: 200 });
             }) as typeof fetch;
 
-            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: stalling, logger: capture().logger });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", fetchImpl: stalling, logger: capture().logger });
             vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
             try {
@@ -525,7 +549,7 @@ describe("lunora dev --remote-data", () => {
             expect.assertions(1);
 
             link(cwd, { env: "staging", workerUrl: DEPLOYED });
-            session = await startRemoteDataSession({ cwd, environment: "staging", logger: capture().logger });
+            session = await startRemoteDataSession({ acceptLinked: true, cwd, environment: "staging", logger: capture().logger });
             mkdirSync(session.persistDirectory, { recursive: true });
 
             const closing = session.close();
@@ -1187,6 +1211,42 @@ describe("lunora dev --remote-data", () => {
             expect(outcome.document).toStrictEqual({ code: EXIT_CODE.USAGE });
         });
 
+        it("does not start against the linked worker until it is accepted, and names its host either way", async () => {
+            expect.assertions(4);
+
+            vi.stubEnv("LUNORA_AGENT_MODE", "0");
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            const stderr: string[] = [];
+
+            vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => {
+                stderr.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+
+                return true;
+            });
+
+            const refused = await runExecute<DevOptions & { format: string }>(execute, {
+                commandName: "dev",
+                cwd,
+                options: { format: "json", remoteData: "staging" },
+            });
+
+            expect(refused.document).toStrictEqual({ code: EXIT_CODE.USAGE });
+            expect(stderr.join("")).toMatch(/app-staging\.example\.workers\.dev is the worker \.lunora\/project\.json links for "staging".*pass --yes/u);
+
+            stderr.length = 0;
+
+            // Past the gate, the bad --api-spec stops the start before anything is spawned.
+            await runExecute<DevOptions & { format: string }>(execute, {
+                commandName: "dev",
+                cwd,
+                options: { apiSpec: "bogus", format: "json", remoteData: "staging", yes: true },
+            });
+
+            expect(stderr.join("")).toMatch(/sending the admin token to app-staging\.example\.workers\.dev.*accepted by --yes/u);
+            expect(stderr.join("")).toContain("invalid --api-spec");
+        });
+
         it("refuses --local with it, and an empty environment", () => {
             expect.assertions(2);
 
@@ -1196,13 +1256,15 @@ describe("lunora dev --remote-data", () => {
             expect(devFlagConflict({ ...base, remoteData: "" })).toMatch(/names the deployed environment/u);
         });
 
-        it("refuses --allow-remote-writes without --remote-data, and --yes without --allow-remote-writes", () => {
-            expect.assertions(3);
+        it("refuses --allow-remote-writes without --remote-data, and --yes without --remote-data", () => {
+            expect.assertions(4);
 
             const base = { allowMail: undefined, local: undefined, remote: undefined, tunnel: undefined };
 
             expect(devFlagConflict({ ...base, allowRemoteWrites: true })).toMatch(/add `--remote-data <env>`/u);
-            expect(devFlagConflict({ ...base, remoteData: "staging", yes: true })).toMatch(/--yes` confirms/u);
+            expect(devFlagConflict({ ...base, yes: true })).toMatch(/--yes` accepts the worker `--remote-data` reads/u);
+            // `--yes` also accepts the linked worker, so it stands without --allow-remote-writes.
+            expect(devFlagConflict({ ...base, remoteData: "staging", yes: true })).toBeUndefined();
             expect(devFlagConflict({ ...base, allowRemoteWrites: true, remoteData: "staging", yes: true })).toBeUndefined();
         });
 
@@ -1214,12 +1276,13 @@ describe("lunora dev --remote-data", () => {
             expect(args.slice(args.indexOf("--remote-data"))).toStrictEqual(["--remote-data", "staging", "--allow-remote-writes", "--yes"]);
         });
 
-        it("forwards the environment to a background daemon", () => {
+        it("forwards the environment, and the accepted link, to a background daemon", () => {
             expect.assertions(1);
 
             const args = daemonArguments({ remoteData: "staging" } as DevOptions);
 
-            expect(args.slice(args.indexOf("--remote-data"))).toStrictEqual(["--remote-data", "staging"]);
+            // The foreground accepted the linked worker before the daemon started, and the daemon cannot ask again.
+            expect(args.slice(args.indexOf("--remote-data"))).toStrictEqual(["--remote-data", "staging", "--yes"]);
         });
 
         it("says in the banner where the shard rows come from", async () => {
@@ -1266,6 +1329,7 @@ describe("lunora dev --remote-data", () => {
                 },
                 remote: true,
                 remoteData: "staging",
+                remoteDataAccepted: true,
                 remoteDataWrites: true,
                 startRemoteData: started,
                 studio: false,
@@ -1275,7 +1339,8 @@ describe("lunora dev --remote-data", () => {
             });
 
             expect(result.code).toBe(0);
-            expect(started.mock.calls[0]?.[0]).toMatchObject({ environment: "staging", writes: true });
+            // The handler's acceptance of the linked worker reaches the session, which refuses to start without it.
+            expect(started.mock.calls[0]?.[0]).toMatchObject({ acceptLinked: true, environment: "staging", writes: true });
             expect(warnings.some((line) => line.includes("Data:") && line.includes(`LIVE from staging (${DEPLOYED}), writes enabled`))).toBe(true);
         });
     });

@@ -33,7 +33,7 @@ import {
 import { Spinner } from "@visulima/spinner";
 
 import { resolveAdminBearer } from "../../util/admin-token";
-import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
+import { adminFetch, describeHost, resolveAdminBaseUrl } from "../../util/admin-url";
 import { evaluateAdvisoryGate, resolveStrictAdvisories } from "../../util/advisory-gate";
 import type { ApiSpec } from "../../util/api-spec";
 import { parseApiSpec } from "../../util/api-spec";
@@ -70,7 +70,14 @@ import type { ExportTarget } from "../data-transfer/export-rows";
 import { accountPreflightError, appConfig, builtAccountError } from "./account-preflight";
 import assetsRulesError from "./assets-rules";
 import type { PreDeployCommand } from "./checks";
-import { checkD1Placeholder, resolveComposedWorkerEntry, runOpenShardGate, runPreDeployChecks, validateMigrateDeployPreflight } from "./checks";
+import {
+    checkD1Placeholder,
+    isLinkedMigrateUrl,
+    resolveComposedWorkerEntry,
+    runOpenShardGate,
+    runPreDeployChecks,
+    validateMigrateDeployPreflight,
+} from "./checks";
 import applySuppliedD1Ids from "./d1-ids";
 import { healthCheckTimeoutError } from "./health-check";
 import { generatedConfigPath, hasHyperdrivePlaceholder, provisionDeployHyperdrive } from "./hyperdrive";
@@ -809,13 +816,25 @@ const rowReadTarget = (cwd: string, options: DeployCommandOptions): { reason: st
     const baseUrl = url === undefined ? undefined : resolveAdminBaseUrl(url, options.logger, cwd);
     const token = baseUrl === undefined ? undefined : resolveAdminBearer({ cwd, token: options.migrateToken, url: baseUrl }).token;
 
+    if (baseUrl !== undefined && token && url !== undefined && isLinkedMigrateUrl(cwd, options, url)) {
+        if (options.migrateYes !== true) {
+            return {
+                reason: `${describeHost(baseUrl)} is the worker .lunora/project.json links, and the admin token is not sent to a linked worker unconfirmed; pass --migrate-yes to accept it, or name it with --migrate-url, to check them`,
+            };
+        }
+
+        options.logger.warn(`deploy: reading the stored rows from ${describeHost(baseUrl)}, the worker .lunora/project.json links (accepted by --migrate-yes)`);
+    }
+
     return { target: baseUrl === undefined || !token ? undefined : { baseUrl, fetchImpl: options.fetchImpl ?? adminFetch, token } };
 };
 
+type RowReadTarget = ReturnType<typeof rowReadTarget>;
+
 const storedRowChecker =
-    (cwd: string, options: DeployCommandOptions, codegen: CodegenResult): StoredRowChecker =>
+    (target: () => RowReadTarget, codegen: CodegenResult): StoredRowChecker =>
     async (changes) => {
-        const read = rowReadTarget(cwd, options);
+        const read = target();
 
         return "reason" in read
             ? { kind: "inconclusive", reason: read.reason }
@@ -824,9 +843,9 @@ const storedRowChecker =
 
 /** The count behind a TTL warning: how many stored rows the next sweep deletes. Best-effort, from the same target as the row check. */
 const expiringRowCounter =
-    (cwd: string, options: DeployCommandOptions): ExpiringRowCounter =>
+    (target: () => RowReadTarget): ExpiringRowCounter =>
     async (changes) => {
-        const read = rowReadTarget(cwd, options);
+        const read = target();
 
         return "reason" in read ? read.reason : countExpiringRows({ changes, now: Date.now(), target: read.target });
     };
@@ -837,8 +856,21 @@ const rowReaders = (
     cwd: string,
     options: DeployCommandOptions,
     codegen: CodegenResult,
-): { checkStoredRows?: StoredRowChecker; countExpiringRows?: ExpiringRowCounter } =>
-    command === "deploy" ? { checkStoredRows: storedRowChecker(cwd, options, codegen), countExpiringRows: expiringRowCounter(cwd, options) } : {};
+): { checkStoredRows?: StoredRowChecker; countExpiringRows?: ExpiringRowCounter } => {
+    if (command !== "deploy") {
+        return {};
+    }
+
+    // Resolved on first use and shared, so a linked target accepted by --migrate-yes is announced once per deploy.
+    let resolved: RowReadTarget | undefined;
+    const target = (): RowReadTarget => {
+        resolved ??= rowReadTarget(cwd, options);
+
+        return resolved;
+    };
+
+    return { checkStoredRows: storedRowChecker(target, codegen), countExpiringRows: expiringRowCounter(target) };
+};
 
 /**
  * The D1 ids the environment supplies, written into the project's config and, when this run's client build made one, its generated copy.
@@ -2096,6 +2128,12 @@ const execute: CommandHandler<DeployOptions> = defineHandler<DeployOptions, Depl
     // Only wrangler follows `CLOUDFLARE_ENV`: a container or celld deploy has no environment, and refuses `--env`.
     const environment = target === "cloudflare" ? effectiveEnvironment(options.env, cwd) : options.env;
 
+    // Fall back to the `.lunora/project.json` link so a linked checkout no longer needs --migrate-url repeated on every
+    // `deploy --migrate`. The link is only trusted when it was recorded for THIS `--env` — a production-linked checkout
+    // must not silently supply its URL to a `--env staging --migrate` run (see resolveWorkerUrl's env guard).
+    // A container deploy has no worker to migrate and refuses `--migrate-url`, so only the flag itself reaches it.
+    const migrateUrl = deploysAsContainer(target ?? "") ? options.migrateUrl : resolveWorkerUrl({ cwd, env: environment, url: options.migrateUrl });
+
     const result = await runDeployCommand({
         allowOpenShards: options.allowOpenShards === true,
         allowSchemaDrift: options.allowSchemaDrift === true,
@@ -2113,13 +2151,8 @@ const execute: CommandHandler<DeployOptions> = defineHandler<DeployOptions, Depl
         logger,
         migrate: options.migrate === true,
         migrateToken: options.migrateToken,
-        // Fall back to the `.lunora/project.json` link so a linked checkout no
-        // longer needs --migrate-url repeated on every `deploy --migrate`. The
-        // link is only trusted when it was recorded for THIS `--env` — a
-        // production-linked checkout must not silently supply its URL to a
-        // `--env staging --migrate` run (see resolveWorkerUrl's env guard).
-        // A container deploy has no worker to migrate and refuses `--migrate-url`, so only the flag itself reaches it.
-        migrateUrl: deploysAsContainer(target ?? "") ? options.migrateUrl : resolveWorkerUrl({ cwd, env: environment, url: options.migrateUrl }),
+        migrateUrl,
+        migrateUrlLinked: migrateUrl !== undefined && (options.migrateUrl === undefined || options.migrateUrl === ""),
         migrateAllowDestructive: options.migrateAllowDestructive === true,
         migrateYes: options.migrateYes === true,
         preview: options.preview === true,

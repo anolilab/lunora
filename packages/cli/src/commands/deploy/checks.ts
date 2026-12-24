@@ -18,11 +18,13 @@ import { dirname, join, relative } from "@visulima/path";
 import type { BinaryExpression, CallExpression, ElementAccessExpression, ImportEqualsDeclaration } from "ts-morph";
 import { Node, Project, SyntaxKind } from "ts-morph";
 
+import { describeHost, normalizeAdminBaseUrl } from "../../util/admin-url";
 import type { DockerProbe } from "../../util/docker";
 import { isDockerAvailable } from "../../util/docker";
 import type { ExitCode } from "../../util/exit-code";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
+import { resolveWorkerUrl } from "../../util/resolve-target";
 import { d1IdVariable, isUnfinishedD1Id } from "../doctor/fix";
 import type { DeployCommandOptions } from "./types";
 
@@ -232,6 +234,23 @@ const findD1PlaceholderEntry = (cwd: string, target: string, environment?: strin
     (readWranglerShape(cwd, environment, configPath)?.d1_databases ?? []).find((entry) => isBlockingPlaceholder(entry.database_id, target));
 
 /**
+ * Whether `url` is the worker `.lunora/project.json` links for this `--env`, which a checkout can carry. The deploy
+ * handler says so in `migrateUrlLinked`; for a caller that does not, the URL is compared with the link, so passing the
+ * link's URL as `migrateUrl` still needs `--migrate-yes`.
+ */
+const isLinkedMigrateUrl = (cwd: string, options: DeployCommandOptions, url: string): boolean => {
+    if (options.migrateUrlLinked !== undefined) {
+        return options.migrateUrlLinked;
+    }
+
+    const link = resolveWorkerUrl({ cwd, env: options.env });
+
+    return (
+        link !== undefined && URL.canParse(link) && URL.canParse(url) && normalizeAdminBaseUrl(new URL(link).href) === normalizeAdminBaseUrl(new URL(url).href)
+    );
+};
+
+/**
  * Validate the migration options that would otherwise fail only after the live
  * worker has already been replaced by `wrangler deploy`.
  */
@@ -260,12 +279,20 @@ const validateMigrateDeployPreflight = (options: DeployCommandOptions): string |
         return message;
     }
 
+    // A linked URL comes from a file a checkout can carry, so its host is named before --migrate-yes sends the token there.
+    const linkedHost = isLinkedMigrateUrl(options.cwd ?? process.cwd(), options, options.migrateUrl) ? describeHost(options.migrateUrl) : undefined;
+
     if (options.migrateYes !== true) {
-        const message = "--migrate runs production SQL migrations and data migrations after deploy. Re-run with --migrate-yes to confirm the target.";
+        const target = linkedHost === undefined ? "" : ` against ${linkedHost}, the worker .lunora/project.json links`;
+        const message = `--migrate runs production SQL migrations and data migrations after deploy${target}. Re-run with --migrate-yes to confirm the target.`;
 
         options.logger.error(message);
 
         return message;
+    }
+
+    if (linkedHost !== undefined) {
+        options.logger.warn(`--migrate: sending the admin token to ${linkedHost}, the worker .lunora/project.json links (accepted by --migrate-yes)`);
     }
 
     const migrateToken = options.migrateToken ?? process.env.LUNORA_ADMIN_TOKEN;
@@ -899,4 +926,4 @@ const runPreDeployChecks = (
 };
 
 export type { PreDeployCommand };
-export { checkD1Placeholder, resolveComposedWorkerEntry, runOpenShardGate, runPreDeployChecks, validateMigrateDeployPreflight };
+export { checkD1Placeholder, isLinkedMigrateUrl, resolveComposedWorkerEntry, runOpenShardGate, runPreDeployChecks, validateMigrateDeployPreflight };

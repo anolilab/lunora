@@ -853,3 +853,104 @@ describe("lunora cloud terminal output", () => {
         expect(written.some((chunk) => chunk.includes("\u001B[8m"))).toBe(false);
     });
 });
+
+/**
+ * The deploy key goes out as a bearer, so it gets the admin commands' transport rule: https, or cleartext only to
+ * this machine. The check runs before any client call, so a refused URL never sees the key.
+ */
+describe("lunora cloud deploy-key transport", () => {
+    const allCalled = (): {
+        called: string[];
+        over: Partial<CloudCommandDeps>;
+    } => {
+        const called: string[] = [];
+
+        return {
+            called,
+            over: {
+                deployFn: async (options) => {
+                    called.push(options.apiUrl);
+
+                    return { status: "live" };
+                },
+                ejectFn: async (options) => {
+                    called.push(options.apiUrl);
+
+                    return {
+                        projectSlug: "acme",
+                        scriptName: "acme-v3",
+                        snapshot: new Response("").body as ReadableStream<Uint8Array>,
+                        url: "https://acme.lunora.app",
+                    };
+                },
+                rollbackFn: async (options) => {
+                    called.push(options.apiUrl);
+
+                    return { scriptName: "app-v2", version: 2 };
+                },
+            },
+        };
+    };
+
+    const attempt = async (
+        subcommand: "deploy" | "eject" | "rollback",
+        url: string,
+        source: "env" | "flag",
+    ): Promise<{ called: string[]; code: number; errors: string[] }> => {
+        const { called, over } = allCalled();
+        const { errors, logger } = capturingLogger();
+        const env = source === "env" ? { LUNORA_CLOUD_URL: url, LUNORA_DEPLOY_KEY: "dk_secret" } : { LUNORA_DEPLOY_KEY: "dk_secret" };
+        const result = await runCloudCommand({
+            argument: subcommand === "deploy" ? ["deploy"] : [subcommand, "dep_1"],
+            bundlePath: "b",
+            cwd: "/x",
+            deps: deps({ ...over, env }),
+            logger,
+            org: "org_1",
+            project: "prj_1",
+            url: source === "flag" ? url : undefined,
+            yes: true,
+        });
+
+        return { called, code: result.code, errors };
+    };
+
+    it.each(["deploy", "eject", "rollback"] as const)("%s refuses a cleartext non-loopback URL before sending the key", async (subcommand) => {
+        expect.assertions(6);
+
+        for (const source of ["env", "flag"] as const) {
+            // eslint-disable-next-line no-await-in-loop -- each source is checked in turn against fresh stubs
+            const { called, code, errors } = await attempt(subcommand, "http://cloud.example", source);
+
+            expect(called).toHaveLength(0);
+            expect(code).toBe(1);
+            expect(errors.join("\n")).toContain("https");
+        }
+    });
+
+    it.each(["deploy", "eject", "rollback"] as const)("%s sends the key to an https URL", async (subcommand) => {
+        expect.assertions(1);
+
+        const { called } = await attempt(subcommand, "https://cloud.example", "env");
+
+        expect(called).toStrictEqual(["https://cloud.example"]);
+    });
+
+    // eslint-disable-next-line sonarjs/no-clear-text-protocols -- cleartext to this machine is the case that must keep working
+    it.each(["http://localhost:8788", "http://127.0.0.1:8788", "http://[::1]:8788"])("deploy sends the key in cleartext to this machine (%s)", async (url) => {
+        expect.assertions(1);
+
+        const { called } = await attempt("deploy", url, "flag");
+
+        expect(called).toStrictEqual([url]);
+    });
+
+    it("refuses an API URL that does not parse", async () => {
+        expect.assertions(2);
+
+        const { called, code } = await attempt("deploy", "not a url", "flag");
+
+        expect(called).toHaveLength(0);
+        expect(code).toBe(1);
+    });
+});

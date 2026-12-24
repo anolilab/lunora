@@ -6,7 +6,7 @@ import { defineHandler } from "../../util/command";
 import { EXIT_CODE, exitCodeForStatus } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
-import { resolveProductionWorkerUrl } from "../../util/resolve-target";
+import { resolveProductionTarget } from "../../util/resolve-target";
 import type { FetchLike } from "../run/handler";
 import type { PauseOptions } from "./index";
 
@@ -27,11 +27,15 @@ interface PauseCommandOptions {
     cwd?: string;
     fetchImpl?: FetchLike;
     format?: OutputFormat;
+    /** `url` was read from `.lunora/project.json`, not given as `--url`: a remote one then needs `--yes`. */
+    linked?: boolean;
     logger: Logger;
     prod?: boolean;
     reason?: string;
     token?: string;
     url?: string;
+    /** `--yes`: accept a linked `--prod` target off this machine. */
+    yes?: boolean;
 }
 
 interface PauseCommandResult {
@@ -71,7 +75,7 @@ const runPauseCommand = async (options: PauseCommandOptions): Promise<PauseComma
         );
     }
 
-    const baseUrl = resolveAdminBaseUrl(options.url, logger, options.cwd);
+    const baseUrl = resolveAdminBaseUrl(options.url, logger, options.cwd, { linked: options.linked, prod: options.prod, yes: options.yes });
 
     if (baseUrl === undefined) {
         // `resolveAdminBaseUrl` logged the reason it refused the target.
@@ -162,7 +166,8 @@ const executePause: CommandHandler<PauseOptions> = defineHandler<PauseOptions, P
         prod: options.prod,
         reason: options.reason,
         token: options.token,
-        url: resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url }),
+        ...resolveProductionTarget({ cwd, prod: options.prod === true, url: options.url }),
+        yes: options.yes === true,
     });
 
     return { code: result.code, data: result.result, error: result.error };
@@ -185,7 +190,8 @@ const executeResume: CommandHandler<PauseOptions> = defineHandler<PauseOptions, 
         logger,
         prod: options.prod,
         token: options.token,
-        url: resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url }),
+        ...resolveProductionTarget({ cwd, prod: options.prod === true, url: options.url }),
+        yes: options.yes === true,
     });
 
     return { code: result.code, data: result.result, error: result.error };

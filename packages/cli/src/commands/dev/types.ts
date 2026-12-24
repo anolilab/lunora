@@ -175,6 +175,8 @@ interface DevCommandOptions {
      * `remote`.
      */
     remoteData?: string;
+    /** The worker `.lunora/project.json` links for `--remote-data` was accepted; without it the session refuses to start. */
+    remoteDataAccepted?: boolean;
     /** The running `--remote-data` proxy the planner wires into the worker; set by `buildDevPlan`, not by a caller. */
     remoteDataSession?: RemoteDataSession;
     /** `--allow-remote-writes`, already confirmed: the `--remote-data` proxy forwards mutations' write sets. */

@@ -27,6 +27,7 @@ const insightsCommand: Command = {
         { description: "Max rows per section (default 10)", name: "limit", type: String },
         OUTPUT_FORMAT_OPTION,
         { description: "Target production: --url, else the production link from `lunora link` (unscoped or --env production)", name: "prod", type: Boolean },
+        { description: "Accept the worker .lunora/project.json links as the --prod target (needed without --url)", name: "yes", type: Boolean },
         { description: "Worker URL (default http://localhost:8787)", name: "url", type: String },
         { description: "Admin bearer token (or LUNORA_ADMIN_TOKEN)", name: "token", type: String },
     ],
@@ -41,4 +42,5 @@ export type InsightsOptions = CreateOptions<{
     shard: string | undefined;
     token: string | undefined;
     url: string | undefined;
+    yes: boolean | undefined;
 }>;

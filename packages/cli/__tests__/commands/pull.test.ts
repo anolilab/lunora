@@ -440,8 +440,8 @@ export default defineSchema({
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
         const { lines, logger } = capture();
 
-        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger });
-        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger, tables: "account" });
+        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
+        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger, tables: "account", yes: true });
 
         const exports = workers.seen.filter((request) => new URL(request.url).origin === DEPLOYED);
 
@@ -470,7 +470,7 @@ export default defineSchema({
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
         const { logger } = capture();
 
-        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger });
+        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
 
         const exports = workers.seen.filter((request) => new URL(request.url).origin === DEPLOYED);
 
@@ -496,7 +496,7 @@ export default defineSchema({
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
         const { logger } = capture();
 
-        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger });
+        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
 
         const exports = workers.seen.filter((request) => new URL(request.url).origin === DEPLOYED);
 
@@ -527,7 +527,7 @@ export default defineSchema({
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
         const { logger } = capture();
 
-        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger });
+        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
 
         const exports = workers.seen.filter((request) => new URL(request.url).origin === DEPLOYED);
 
@@ -560,7 +560,7 @@ export default defineSchema({
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
         const { logger } = capture();
 
-        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger });
+        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
 
         const exports = workers.seen.filter((request) => new URL(request.url).origin === DEPLOYED);
 
@@ -666,6 +666,62 @@ export default defineSchema({
         expect(workers.seen).toHaveLength(0);
     });
 
+    describe("a worker .lunora/project.json links", () => {
+        it("is not read without --yes when nothing can ask, --dry-run included", async () => {
+            expect.assertions(3);
+
+            link(cwd, { workerUrl: DEPLOYED });
+
+            const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+            const { lines, logger } = capture();
+            const result = await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger });
+
+            expect(result.code).toBe(EXIT_CODE.USAGE);
+            expect(workers.seen).toHaveLength(0);
+            expect(lines.join("\n")).toMatch(/app\.example\.workers\.dev is the worker \.lunora\/project\.json links for "production".*pass --yes/u);
+        });
+
+        it("is not read when the prompt naming its host is declined", async () => {
+            expect.assertions(3);
+
+            link(cwd, { workerUrl: DEPLOYED });
+
+            const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+            const confirm = vi.fn<(prompt: string) => Promise<boolean>>(async () => false);
+            const { logger } = capture();
+            const result = await runPullCommand({ confirm, cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger });
+
+            expect(result.code).toBe(EXIT_CODE.USAGE);
+            expect(workers.seen).toHaveLength(0);
+            expect(confirm).toHaveBeenCalledWith(expect.stringContaining("app.example.workers.dev"));
+        });
+
+        it("is read under --yes, which names its host", async () => {
+            expect.assertions(2);
+
+            link(cwd, { workerUrl: DEPLOYED });
+
+            const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+            const { lines, logger } = capture();
+            const result = await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
+
+            expect(result.code, lines.join("\n")).toBe(0);
+            expect(lines.join("\n")).toMatch(/sending the admin token to app\.example\.workers\.dev.*accepted by --yes/u);
+        });
+
+        it("needs nothing to accept when --url names the worker", async () => {
+            expect.assertions(1);
+
+            link(cwd, { workerUrl: DEPLOYED });
+
+            const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+            const { lines, logger } = capture();
+            const result = await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger, url: DEPLOYED });
+
+            expect(result.code, lines.join("\n")).toBe(0);
+        });
+    });
+
     it("writes nothing locally on --dry-run", async () => {
         expect.assertions(3);
 
@@ -673,7 +729,7 @@ export default defineSchema({
 
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
         const { logger } = capture();
-        const result = await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger });
+        const result = await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
 
         expect(result.code).toBe(0);
         expect(workers.ids(LOCAL, "users")).toStrictEqual(["u1", "u2"]);
@@ -686,12 +742,13 @@ export default defineSchema({
         link(cwd, { workerUrl: DEPLOYED });
 
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
-        const confirm = vi.fn<(prompt: string) => Promise<boolean>>(async () => false);
+        // Accepts the linked worker, then declines the replace.
+        const confirm = vi.fn<(prompt: string) => Promise<boolean>>(async (prompt) => prompt.startsWith("Send the admin token"));
         const { logger } = capture();
         const result = await runPullCommand({ confirm, cwd, fetchImpl: workers.fetchImpl, from: "production", logger });
 
         expect(result.code).toBe(EXIT_CODE.CANCELLED);
-        expect(confirm).toHaveBeenCalledTimes(1);
+        expect(confirm).toHaveBeenCalledTimes(2);
         expect(workers.ids(LOCAL, "users")).toStrictEqual(["u1", "u2"]);
     });
 
@@ -887,7 +944,7 @@ export default defineSchema({
 
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
         const { logger } = capture();
-        const result = await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, format: "json", from: "production", logger });
+        const result = await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, format: "json", from: "production", logger, yes: true });
 
         expect(result.data?.plan).toMatchObject([
             { add: 0, delete: 1, matched: 0, table: "posts" },

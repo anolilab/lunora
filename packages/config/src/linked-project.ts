@@ -10,8 +10,12 @@
  *
  * It is deliberately distinct from `lunora.config.*` (committed project settings)
  * and from `wrangler.jsonc` (Cloudflare worker config). It carries no secrets —
- * only public identifiers — so even though it is gitignored by convention, an
- * accidental commit leaks nothing sensitive.
+ * only public identifiers — but it is not harmless to commit: `workerUrl` decides
+ * where `--prod` commands, `pull`, `dev --remote-data` and the deploy's row check
+ * send the admin token, so a checkout that carries the file chooses that
+ * destination. The admin commands therefore refuse a linked `--prod` target off
+ * this machine unless `--yes` accepts it, `pull` and `dev` ask first (`--yes`
+ * without a TTY), and deploy needs `--migrate-yes`; `--url` bypasses the link.
  *
  * Every read is best-effort: a missing file, malformed JSON, or unexpected
  * shape all collapse to `undefined` so a stale link never throws mid-command.

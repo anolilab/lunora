@@ -91,7 +91,7 @@ const devCommand: Command = {
         { description: "Proxy D1/KV/R2 bindings to the deployed worker (or set LUNORA_REMOTE=1)", name: "remote", type: Boolean },
         {
             description:
-                "Read shard data live from this deployed environment, read-only: mutations are refused. Implies --remote; needs LUNORA_ADMIN_TOKEN, the environment's `lunora link` and .cdc() on the deployed app. production only when named",
+                "Read shard data live from this deployed environment, read-only: mutations are refused. Implies --remote; needs LUNORA_ADMIN_TOKEN, the environment's `lunora link` and .cdc() on the deployed app; asks before the token goes to the linked host. production only when named",
             name: "remote-data",
             type: String,
         },
@@ -101,7 +101,11 @@ const devCommand: Command = {
             name: "allow-remote-writes",
             type: Boolean,
         },
-        { description: "Confirm --allow-remote-writes without the prompt (required when stdin is not a TTY)", name: "yes", type: Boolean },
+        {
+            description: "Accept the worker --remote-data reads and confirm --allow-remote-writes without the prompts (required when stdin is not a TTY)",
+            name: "yes",
+            type: Boolean,
+        },
         {
             description:
                 "Pass --local to wrangler dev: no remote proxy session, so an `ai` binding (in the app or a service) cannot stop dev from starting without Cloudflare credentials — it fails when called instead",

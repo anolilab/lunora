@@ -15,11 +15,12 @@ import type { FSWatcher } from "node:fs";
 import { existsSync, readFileSync, statSync, watch } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { readLiveDevServerState } from "@lunora/config/cli";
 import { resolveAdminToken } from "@lunora/config/studio-host";
 import type { FunctionMcpServerOptions, LocalDeployment, LocalMcpServerOptions } from "@lunora/mcp";
 import { connectFunctionStdio, connectLocalStdio } from "@lunora/mcp";
 
+import { isLoopbackTarget } from "../../util/admin-token";
+import { readLocalDevServerUrl } from "../../util/admin-url";
 import { devTools } from "./dev-tools";
 
 interface McpServeOptions {
@@ -83,19 +84,11 @@ interface LoadedSpec {
     spec: unknown;
 }
 
-/** Hostnames that are unambiguously this machine. */
-const LOOPBACK_HOST_NAMES: ReadonlySet<string> = new Set(["127.0.0.1", "::1", "localhost"]);
+/** The recorded dev server's URL when it is on this machine (see {@link readLocalDevServerUrl}); a foreign one names no deployment. */
+const recordedDeploymentUrl = (cwd: string): string | undefined => {
+    const recorded = readLocalDevServerUrl(cwd);
 
-/** True when `url` points at this machine — where a locally-discovered token belongs. */
-const isLoopbackUrl = (url: string): boolean => {
-    try {
-        const { hostname } = new URL(url);
-
-        // `new URL` keeps IPv6 literals bracketed.
-        return LOOPBACK_HOST_NAMES.has(hostname.startsWith("[") ? hostname.slice(1, -1) : hostname);
-    } catch {
-        return false;
-    }
+    return recorded !== undefined && "url" in recorded ? recorded.url : undefined;
 };
 
 /**
@@ -110,14 +103,14 @@ const isLoopbackUrl = (url: string): boolean => {
  * to an arbitrary origin — including over plain HTTP — on the strength of one
  * flag in a committed `.mcp.json`. Pass `--token` to send one deliberately.
  *
- * The loopback check applies to the resolved URL, WHICHEVER SOURCE it came
- * from. `.lunora/dev.json` is an on-disk record this command reads without
- * being asked to — written by whatever last ran in the checkout, and carried
- * along by anything that copies a project directory — so gating only the
- * explicit `--url` left the un-asked-for source as the trusted one.
+ * `.lunora/dev.json` is an on-disk record this command reads without being
+ * asked to — written by whatever last ran in the checkout, and carried along by
+ * anything that copies a project directory — so it names a deployment only when
+ * it names this machine (see {@link recordedDeploymentUrl}); the token rules
+ * below then apply to either source.
  */
 const resolveDeployment = (options: McpServeOptions): LocalDeployment | undefined => {
-    const url = options.url ?? readLiveDevServerState(options.cwd)?.url;
+    const url = options.url ?? recordedDeploymentUrl(options.cwd);
 
     if (url === undefined || url.length === 0) {
         return undefined;
@@ -127,7 +120,7 @@ const resolveDeployment = (options: McpServeOptions): LocalDeployment | undefine
         return { token: options.token, url };
     }
 
-    if (!isLoopbackUrl(url)) {
+    if (!isLoopbackTarget(url)) {
         return { url };
     }
 
@@ -178,7 +171,7 @@ const describeStartup = (deployment: LocalDeployment | undefined): string => {
         return `lunora mcp serve: ready — deployment at ${deployment.url}\n`;
     }
 
-    const withheld = !isLoopbackUrl(deployment.url);
+    const withheld = !isLoopbackTarget(deployment.url);
     const why = withheld
         ? "the project's admin token was NOT sent to this non-local url; pass --token to authenticate deliberately"
         : "no LUNORA_ADMIN_TOKEN in the environment or .dev.vars; the deployment tools will be refused until one is set";
@@ -207,7 +200,7 @@ const serveFunctions = async (options: McpServeOptions, connect: (options: Funct
 
     // Resolved on every call, not once: the editor starts this process before `lunora dev`
     // is running, and the server keeps the URL current when the dev server moves.
-    const deploymentUrl = (): string | undefined => options.url ?? readLiveDevServerState(options.cwd)?.url;
+    const deploymentUrl = (): string | undefined => options.url ?? recordedDeploymentUrl(options.cwd);
 
     // A document that exists but cannot be parsed is reported once per modification time, so a
     // file that stays broken is not repeated on every `tools/list`.

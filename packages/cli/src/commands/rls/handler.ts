@@ -8,7 +8,7 @@ import { defineHandler } from "../../util/command";
 import { EXIT_CODE, exitCodeForStatus } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
-import { resolveProductionWorkerUrl } from "../../util/resolve-target";
+import { resolveProductionTarget } from "../../util/resolve-target";
 import type { FetchLike } from "../run/handler";
 import type { RlsOptions } from "./index";
 
@@ -45,6 +45,8 @@ interface RlsCommandOptions {
     fetchImpl?: FetchLike;
     format?: OutputFormat;
     functionPath?: string;
+    /** `url` was read from `.lunora/project.json`, not given as `--url`: a remote one then needs `--yes`. */
+    linked?: boolean;
     logger: Logger;
     nextRow?: string;
     operation?: string;
@@ -55,6 +57,8 @@ interface RlsCommandOptions {
     token?: string;
     url?: string;
     userId?: string;
+    /** `--yes`: accept a linked `--prod` target off this machine. */
+    yes?: boolean;
 }
 
 interface RlsCommandResult {
@@ -189,7 +193,7 @@ const runRlsCommand = async (options: RlsCommandOptions): Promise<RlsCommandResu
         return rlsFailure(logger, "--prod needs --url or a project linked to production with `lunora link`", EXIT_CODE.USAGE);
     }
 
-    const baseUrl = resolveAdminBaseUrl(options.url, logger, options.cwd);
+    const baseUrl = resolveAdminBaseUrl(options.url, logger, options.cwd, { linked: options.linked, prod: options.prod, yes: options.yes });
 
     if (baseUrl === undefined) {
         // `resolveAdminBaseUrl` logged the reason it refused the target.
@@ -295,8 +299,9 @@ const execute: CommandHandler<RlsOptions> = defineHandler<RlsOptions, AccessExpl
             subcommand: argument[0],
             table: options.table,
             token: options.token,
-            url: resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url }),
+            ...resolveProductionTarget({ cwd, prod: options.prod === true, url: options.url }),
             userId: options.user,
+            yes: options.yes === true,
         });
 
         return { code: result.code, data: result.explanation, error: result.error };

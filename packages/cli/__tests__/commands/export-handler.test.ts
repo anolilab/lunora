@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -101,5 +101,23 @@ describe("lunora export handler", () => {
         expect.assertions(1);
 
         await expect(run([], { prod: true, url: "https://worker.example" })).resolves.toMatchObject({ prod: true });
+    });
+
+    it("tells the runner a --prod target came from the link", async () => {
+        expect.assertions(1);
+
+        mkdirSync(join(cwd, ".lunora"), { recursive: true });
+        writeFileSync(join(cwd, ".lunora", "project.json"), JSON.stringify({ workerUrl: "https://linked.example" }));
+
+        await expect(run([], { prod: true, yes: true })).resolves.toMatchObject({ linked: true, prod: true, url: "https://linked.example", yes: true });
+    });
+
+    it("does not mark an explicit --url as linked", async () => {
+        expect.assertions(1);
+
+        mkdirSync(join(cwd, ".lunora"), { recursive: true });
+        writeFileSync(join(cwd, ".lunora", "project.json"), JSON.stringify({ workerUrl: "https://linked.example" }));
+
+        await expect(run([], { prod: true, url: "https://explicit.example" })).resolves.toMatchObject({ linked: false, url: "https://explicit.example" });
     });
 });

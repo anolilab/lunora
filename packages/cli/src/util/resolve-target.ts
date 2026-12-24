@@ -10,7 +10,10 @@
  * caller's own default (usually localhost).
  *
  * The admin token is intentionally NOT read from the link file — links carry
- * only public identifiers, never secrets.
+ * only public identifiers, never secrets. The URL still decides where the
+ * shell's token is sent, so {@link resolveProductionTarget} reports whether a
+ * `--prod` target came from the link, and the request path refuses a linked
+ * remote target without `--yes` (`allowLinkedTarget` in `admin-url`).
  */
 import { readLinkedProject } from "@lunora/config/cli";
 
@@ -87,4 +90,16 @@ const resolveProductionWorkerUrl = ({ cwd, prod, url }: ResolveProductionWorkerU
     return link.workerUrl;
 };
 
-export { resolveProductionWorkerUrl, resolveWorkerUrl };
+/**
+ * Resolve the `--prod` URL as {@link resolveProductionWorkerUrl} does, and say
+ * whether it came from the link rather than `--url`. Handlers spread the result
+ * into the runner's options, and the runner hands `linked` to
+ * `resolveAdminBaseUrl` where the token meets the URL.
+ */
+const resolveProductionTarget = (inputs: ResolveProductionWorkerUrlInputs): { linked: boolean; url: string | undefined } => {
+    const url = resolveProductionWorkerUrl(inputs);
+
+    return { linked: url !== undefined && (inputs.url === undefined || inputs.url === ""), url };
+};
+
+export { resolveProductionTarget, resolveProductionWorkerUrl, resolveWorkerUrl };

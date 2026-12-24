@@ -7,6 +7,7 @@ import { buildBindingManifest, findWranglerFile, readWranglerJsonc } from "@luno
 import { dirname, relative, resolve } from "@visulima/path";
 
 import { displaySafe } from "../../../../../shared/display-safe";
+import { isCleartextToRemote } from "../../util/admin-url";
 import type { DeployEvent, DeployRequestBody, DeployToCloudOptions, WranglerAssets } from "../../util/cloud-client";
 import { collectAssets, deployRequestBody, deployToCloud, fetchEjectPackage, resolveDeployConfigPath, rollbackDeployment } from "../../util/cloud-client";
 import type { CommandHandler } from "../../util/command";
@@ -137,12 +138,30 @@ const defaultDeps = (): CloudCommandDeps => {
     };
 };
 
-/** Resolve the API URL (flag → env) and the deploy key (env only — it is a secret). */
+/**
+ * Resolve the API URL (flag → env) and the deploy key (env only — it is a secret).
+ * The key travels as a bearer, so the URL gets the admin commands' transport rule:
+ * https, or cleartext only to this machine.
+ */
 const resolveAuth = (options: CloudCommandOptions, deps: CloudCommandDeps, logger: Logger): { apiUrl: string; deployKey: string } | undefined => {
     const apiUrl = options.url ?? deps.env["LUNORA_CLOUD_URL"];
 
     if (!apiUrl) {
         logger.error("cloud: no API URL — pass --url or set LUNORA_CLOUD_URL");
+
+        return undefined;
+    }
+
+    if (!URL.canParse(apiUrl)) {
+        logger.error(`cloud: invalid API URL ${JSON.stringify(apiUrl)}`);
+
+        return undefined;
+    }
+
+    const parsed = new URL(apiUrl);
+
+    if (isCleartextToRemote(parsed)) {
+        logger.error(`cloud: refusing to send the deploy key over ${parsed.protocol}// to ${parsed.host} — use https for non-localhost URLs`);
 
         return undefined;
     }

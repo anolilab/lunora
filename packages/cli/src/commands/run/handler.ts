@@ -204,7 +204,21 @@ const resolveRunTarget = ({ cwd, logger, needsBearer, url }: { cwd: string; logg
         return resolveAdminBaseUrl(url, logger, cwd);
     }
 
-    return (resolveWorkerUrl({ cwd, url }) ?? resolveDefaultAdminUrl(cwd)).replace(TRAILING_SLASH, "");
+    const target = resolveWorkerUrl({ cwd, url });
+
+    if (target !== undefined) {
+        return target.replace(TRAILING_SLASH, "");
+    }
+
+    const fallback = resolveDefaultAdminUrl(cwd);
+
+    if ("error" in fallback) {
+        logger.error(fallback.error);
+
+        return undefined;
+    }
+
+    return fallback.url.replace(TRAILING_SLASH, "");
 };
 
 /**

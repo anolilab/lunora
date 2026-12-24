@@ -6,7 +6,7 @@ import { defineHandler } from "../../util/command";
 import { EXIT_CODE, exitCodeForStatus } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
-import { resolveProductionWorkerUrl } from "../../util/resolve-target";
+import { resolveProductionTarget } from "../../util/resolve-target";
 import type { FetchLike } from "../run/handler";
 import type { ShardsOptions } from "./index";
 
@@ -34,12 +34,16 @@ interface ShardsCommandOptions {
     dryRun?: boolean;
     fetchImpl?: FetchLike;
     format?: OutputFormat;
+    /** `url` was read from `.lunora/project.json`, not given as `--url`: a remote one then needs `--yes`. */
+    linked?: boolean;
     logger: Logger;
     prod?: boolean;
     subcommand: string | undefined;
     tables?: string;
     token?: string;
     url?: string;
+    /** `--yes`: accept a linked `--prod` target off this machine. */
+    yes?: boolean;
 }
 
 interface ShardsCommandResult {
@@ -94,7 +98,7 @@ const runShardsCommand = async (options: ShardsCommandOptions): Promise<ShardsCo
         );
     }
 
-    const baseUrl = resolveAdminBaseUrl(options.url, logger, options.cwd);
+    const baseUrl = resolveAdminBaseUrl(options.url, logger, options.cwd, { linked: options.linked, prod: options.prod, yes: options.yes });
 
     if (baseUrl === undefined) {
         // `resolveAdminBaseUrl` logged the reason it refused the target.
@@ -162,7 +166,8 @@ const execute: CommandHandler<ShardsOptions> = defineHandler<ShardsOptions, Shar
         subcommand: argument[0],
         tables: options.tables,
         token: options.token,
-        url: resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url }),
+        ...resolveProductionTarget({ cwd, prod: options.prod === true, url: options.url }),
+        yes: options.yes === true,
     });
 
     return { code: result.code, data: result.result, error: result.error };

@@ -29,12 +29,13 @@ import { exportEndTables } from "../../../../../shared/export-end";
 import { isLoopbackTarget, readDevVariablesToken } from "../../util/admin-token";
 import { normalizeAdminBaseUrl, resolveAdminBaseUrl } from "../../util/admin-url";
 import { acquirePidLock } from "../../util/checkout-lock";
-import { resolveDeployedSource } from "../../util/deployed-source";
+import { confirmLinkedSource, resolveDeployedSource } from "../../util/deployed-source";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { CommandResult, OutputFormat } from "../../util/output-format";
 import { unrepairedTables, writePulledSnapshot } from "../../util/pulled-snapshot";
 import guardCleanup from "../../util/termination-guard";
+import { tuiConfirm } from "../../util/tui-prompts";
 import { runExportCommand } from "./export";
 import type { ImportCommandData } from "./import";
 import { runImportCommand } from "./import";
@@ -120,7 +121,7 @@ const nestsCredentials = (validator: FieldValidator): boolean =>
     [validator.inner, validator.keyType, validator.valueType, ...(validator.members ?? [])].some((child) => child !== undefined && nestsCredentials(child));
 
 interface PullCommandOptions {
-    /** Ask before replacing local rows. Defaults to the TUI prompt on a TTY. */
+    /** Ask before reading a linked worker and before replacing local rows. Defaults to the TUI prompt on a TTY. */
     confirm?: (prompt: string) => Promise<boolean>;
     cwd: string;
     /** Read the snapshot and print what replacing the local rows would do; write nothing locally. */
@@ -136,7 +137,7 @@ interface PullCommandOptions {
     token?: string | null;
     /** The deployed worker; overrides the `lunora link` record for `from`. `null` is the flag given without a value. */
     url?: string | null;
-    /** Skip the confirmation before local rows are replaced. */
+    /** Accept the linked worker, and skip the confirmation before local rows are replaced. */
     yes?: boolean;
 }
 
@@ -309,6 +310,7 @@ const readSnapshot = async (snapshot: string, tables: string): Promise<{ covered
 
 const resolveSource = (options: PullCommandOptions, from: string): CommandResult<PullCommandData> | Source =>
     resolveDeployedSource({
+        acceptLinked: true,
         command: "pull",
         cwd: options.cwd,
         environment: from,
@@ -485,6 +487,22 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
 
     if (unusable !== undefined) {
         return fail(logger, EXIT_CODE.USAGE, unusable);
+    }
+
+    // Before anything is read, `--dry-run` included: the export sends the admin token too.
+    const unaccepted = await confirmLinkedSource({
+        command: "pull",
+        confirm: options.confirm ?? (process.stdin.isTTY && options.format !== "json" ? tuiConfirm : undefined),
+        cwd,
+        environment: from,
+        hint: "pass --yes to accept it, or name the worker with --url",
+        logger,
+        url: options.url ?? undefined,
+        yes: options.yes === true,
+    });
+
+    if (unaccepted !== undefined) {
+        return fail(logger, EXIT_CODE.USAGE, `pull: ${unaccepted}`);
     }
 
     const source = resolveSource(options, from);

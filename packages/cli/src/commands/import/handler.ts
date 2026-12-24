@@ -1,7 +1,7 @@
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { EXIT_CODE } from "../../util/exit-code";
-import { resolveProductionWorkerUrl } from "../../util/resolve-target";
+import { resolveProductionTarget } from "../../util/resolve-target";
 import type { ImportCommandData } from "../data-transfer/import";
 import { runImportCommand } from "../data-transfer/import";
 import { IMPORT_MODES, parseImportMode } from "../data-transfer/import-plan";
@@ -59,7 +59,7 @@ const execute: CommandHandler<ImportOptions> = defineHandler<ImportOptions, Impo
         storageDir: options.storageDir,
         table: options.table,
         token: options.token,
-        url: resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url }),
+        ...resolveProductionTarget({ cwd, prod: options.prod === true, url: options.url }),
         verify: options.verify === true,
         withStorage: options.withStorage === true,
         yes: options.yes === true,

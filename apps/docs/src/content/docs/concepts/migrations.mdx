@@ -80,7 +80,10 @@ validator on the changed fields:
 The rows are read through the deployed worker's admin export, from the URL
 `--migrate-url` names (or the [project link](/docs/concepts/environments#linking-a-checkout-to-a-deployment)
 for this `--env`), with `LUNORA_ADMIN_TOKEN` as the bearer. With no URL or no
-token the check does not run and the block stands. The URL must be the worker
+token the check does not run and the block stands. A URL taken from the link is
+read only under `--migrate-yes`, which logs its host, since a checkout can carry
+`.lunora/project.json` of its own; otherwise the check is inconclusive, names the
+linked host and asks for `--migrate-yes` or `--migrate-url`. The URL must be the worker
 this deploy ships to: a local or private address (`localhost`, `127.0.0.1`, a
 LAN address) is refused, and so is a URL other than the one this checkout is
 linked to for the `--env` (path included) or a URL linked to a different `--env`.
@@ -652,7 +655,8 @@ lunora migrate status backfill-read-by         # per-shard run-state
 
 Every run is admin-gated: pass `--token` or set `LUNORA_ADMIN_TOKEN`. Against
 production, `--prod` needs `--url` or a production link, and `up`/`down` additionally
-require `--yes`.
+require `--yes`. A target taken from the link, rather than `--url`, needs `--yes`
+for every subcommand, `status` included.
 
 You can also apply pending data migrations as part of a deploy:
 

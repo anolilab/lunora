@@ -1,6 +1,6 @@
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
-import { resolveProductionWorkerUrl } from "../../util/resolve-target";
+import { resolveProductionTarget } from "../../util/resolve-target";
 import type { ExportCommandData } from "../data-transfer/export";
 import { runExportCommand } from "../data-transfer/export";
 import type { ExportOptions } from "./index";
@@ -20,7 +20,8 @@ const execute: CommandHandler<ExportOptions> = defineHandler<ExportOptions, Expo
         prod: options.prod === true,
         tables: options.tables,
         token: options.token,
-        url: resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url }),
+        ...resolveProductionTarget({ cwd, prod: options.prod === true, url: options.url }),
+        yes: options.yes === true,
     }),
 );
 

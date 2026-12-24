@@ -38,6 +38,8 @@ const runPostDeploySqlMigrations = async (options: DeployCommandOptions, cwd: st
         fetchImpl: options.fetchImpl,
         logger: options.logger,
         allowDestructive: options.migrateAllowDestructive === true,
+        // `--migrate-yes` already accepted a linked URL in the deploy preflight, which named its host.
+        linked: false,
         // Same production gate as the data migrations below: `--migrate-url` is set, and `--migrate-yes` confirms it.
         prod: true,
         token: options.migrateToken,
@@ -105,6 +107,8 @@ const runPostDeployMigrations = async (options: DeployCommandOptions, cwd: strin
             cwd,
             fetchImpl: options.fetchImpl,
             id: migration.id,
+            // As for the SQL files above: a linked URL was accepted by `--migrate-yes` in the preflight.
+            linked: false,
             logger: options.logger,
             // A `--migrate-url` is always set by this point (guarded above), so this
             // is a production migration — gate it behind the operator's explicit

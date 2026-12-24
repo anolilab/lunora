@@ -38,7 +38,7 @@ import { EXIT_CODE, exitCodeForStatus, isRefusal } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { CommandResult, OutputFormat } from "../../util/output-format";
 import readJson from "../../util/read-json";
-import { resolveProductionWorkerUrl } from "../../util/resolve-target";
+import { resolveProductionTarget } from "../../util/resolve-target";
 import { runExportCommand } from "../data-transfer/export";
 import { runImportCommand } from "../data-transfer/import";
 import type { ImportMode, ImportPlan } from "../data-transfer/import-plan";
@@ -92,6 +92,8 @@ interface BackupCommandOptions {
     fetchImpl?: StreamingFetchLike;
     /** Output format: `pretty` (default) or `json`. */
     format?: OutputFormat;
+    /** `url` was read from `.lunora/project.json`, not given as `--url`: a remote one then needs `--yes`. */
+    linked?: boolean;
     logger: Logger;
     /** `restore`: how the rows the target already holds are treated. Defaults to `require-empty`, so a restore never lands on live rows unasked. */
     mode?: ImportMode;
@@ -195,11 +197,13 @@ const runBackupCreate = async (options: BackupCommandOptions, destination: Backu
             cwd: options.cwd,
             fetchImpl: options.fetchImpl,
             logger: options.logger,
+            linked: options.linked,
             out: staged.path,
             prod: options.prod,
             tables: options.tables,
             token: options.token,
             url: options.url,
+            yes: options.yes,
         });
 
         if (result.code !== 0) {
@@ -354,6 +358,7 @@ const runBackupRestore = async (options: BackupCommandOptions, destination: Back
             file: snapshot.path,
             // Without it the import's json guard never fires, and a prompt would draw on the stdout the summary owns.
             format: options.format,
+            linked: options.linked,
             logger: options.logger,
             dryRun: options.dryRun,
             mode: options.mode ?? "require-empty",
@@ -408,7 +413,7 @@ const resolvePitrRequest = async (options: BackupCommandOptions): Promise<PitrRe
         return { refused: EXIT_CODE.USAGE };
     }
 
-    const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd);
+    const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd, { linked: options.linked, prod: options.prod, yes: options.yes });
 
     if (baseUrl === undefined) {
         // `resolveAdminBaseUrl` logged an invalid `--url`, or its refusal to put a
@@ -519,7 +524,7 @@ const resolveDestination = async (options: BackupCommandOptions, cwd: string): P
         return { refused: EXIT_CODE.USAGE };
     }
 
-    const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd);
+    const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd, { linked: options.linked, prod: options.prod, yes: options.yes });
 
     if (baseUrl === undefined) {
         // `resolveAdminBaseUrl` logged an invalid `--url`, or its refusal to put a
@@ -578,7 +583,7 @@ const resolveBackupAdminRequest = async (options: BackupCommandOptions): Promise
         return { refused: EXIT_CODE.USAGE };
     }
 
-    const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd);
+    const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd, { linked: options.linked, prod: options.prod, yes: options.yes });
 
     if (baseUrl === undefined) {
         // `resolveAdminBaseUrl` logged an invalid `--url`, or its refusal to put a
@@ -913,7 +918,7 @@ const execute: CommandHandler<BackupOptions> = defineHandler<BackupOptions, Back
         tables: options.tables,
         target: argument[1],
         token: options.token,
-        url: resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url }),
+        ...resolveProductionTarget({ cwd, prod: options.prod === true, url: options.url }),
         verify: options.verify === true,
         yes: options.yes === true,
     });

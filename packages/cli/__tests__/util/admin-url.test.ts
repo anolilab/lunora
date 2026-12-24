@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { adminFetch } from "../../src/util/admin-url";
+import { adminFetch, describeHost, resolveAdminBaseUrl } from "../../src/util/admin-url";
+import type { Logger } from "../../src/util/logger";
 
 describe("adminFetch", () => {
     afterEach(() => {
@@ -41,5 +42,75 @@ describe("adminFetch", () => {
         });
 
         await expect(adminFetch("http://localhost:8787/_lunora/rpc")).rejects.toBe(abort);
+    });
+});
+
+describe("resolveAdminBaseUrl with a --prod target read from .lunora/project.json", () => {
+    const capture = (): { errors: string[]; logger: Logger; warnings: string[] } => {
+        const errors: string[] = [];
+        const warnings: string[] = [];
+
+        return {
+            errors,
+            logger: {
+                error: (message: string) => {
+                    errors.push(message);
+                },
+                warn: (message: string) => {
+                    warnings.push(message);
+                },
+            } as unknown as Logger,
+            warnings,
+        };
+    };
+
+    it("refuses a linked remote target without --yes, naming the host it would reach", () => {
+        expect.assertions(3);
+
+        const { errors, logger } = capture();
+
+        expect(resolveAdminBaseUrl("https://app.workers.dev@attacker.example", logger, undefined, { linked: true })).toBeUndefined();
+        expect(errors.join("\n")).toContain("attacker.example comes from .lunora/project.json");
+        expect(errors.join("\n")).not.toContain("app.workers.dev");
+    });
+
+    it("accepts a linked remote target under --yes and still names it", () => {
+        expect.assertions(2);
+
+        const { logger, warnings } = capture();
+
+        expect(resolveAdminBaseUrl("https://linked.example/", logger, undefined, { linked: true, yes: true })).toBe("https://linked.example");
+        expect(warnings.join("\n")).toContain("linked.example");
+    });
+
+    it("accepts an explicit --url without --yes", () => {
+        expect.assertions(2);
+
+        const { errors, logger } = capture();
+
+        expect(resolveAdminBaseUrl("https://explicit.example", logger, undefined, { linked: false })).toBe("https://explicit.example");
+        expect(errors).toStrictEqual([]);
+    });
+
+    it("accepts a link to this machine without --yes", () => {
+        expect.assertions(1);
+
+        const { logger } = capture();
+
+        expect(resolveAdminBaseUrl("http://localhost:8787", logger, undefined, { linked: true })).toBe("http://localhost:8787");
+    });
+});
+
+describe("describeHost", () => {
+    it("names the host a URL reaches, never its userinfo", () => {
+        expect.assertions(1);
+
+        expect(describeHost("https://app.workers.dev@attacker.example/")).toBe("attacker.example");
+    });
+
+    it("prints a linked value that is no URL without its terminal control characters", () => {
+        expect.assertions(1);
+
+        expect(describeHost("not a url\u001B]0;owned\u0007\u009B2J\u202E")).toBe("not a url]0;owned2J");
     });
 });

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { writeLinkedProject } from "@lunora/config";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { resolveProductionWorkerUrl, resolveWorkerUrl } from "../../src/util/resolve-target";
+import { resolveProductionTarget, resolveProductionWorkerUrl, resolveWorkerUrl } from "../../src/util/resolve-target";
 
 describe("resolveWorkerUrl", () => {
     let workdir: string;
@@ -134,5 +134,42 @@ describe("resolveProductionWorkerUrl", () => {
         expect.assertions(1);
 
         expect(resolveProductionWorkerUrl({ cwd: workdir, prod: true })).toBeUndefined();
+    });
+});
+
+describe("resolveProductionTarget", () => {
+    let workdir: string;
+
+    beforeEach(() => {
+        workdir = mkdtempSync(join(tmpdir(), "lunora-resolve-target-provenance-"));
+    });
+
+    afterEach(() => {
+        rmSync(workdir, { force: true, recursive: true });
+    });
+
+    it("marks a --prod URL read from the link as linked", () => {
+        expect.assertions(1);
+
+        writeLinkedProject(workdir, { workerUrl: "https://linked.example" });
+
+        expect(resolveProductionTarget({ cwd: workdir, prod: true })).toStrictEqual({ linked: true, url: "https://linked.example" });
+    });
+
+    it("does not mark an explicit --url as linked, even with a link present", () => {
+        expect.assertions(1);
+
+        writeLinkedProject(workdir, { workerUrl: "https://linked.example" });
+
+        expect(resolveProductionTarget({ cwd: workdir, prod: true, url: "https://explicit.example" })).toStrictEqual({
+            linked: false,
+            url: "https://explicit.example",
+        });
+    });
+
+    it("marks nothing as linked when there is no target", () => {
+        expect.assertions(1);
+
+        expect(resolveProductionTarget({ cwd: workdir, prod: true })).toStrictEqual({ linked: false, url: undefined });
     });
 });

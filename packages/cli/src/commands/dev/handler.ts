@@ -50,6 +50,7 @@ import { startCodegenWatch } from "../../util/codegen-watch";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { resolveDevTargetOrError, servesDevInProcess } from "../../util/deploy-target-resolve";
+import { confirmLinkedSource } from "../../util/deployed-source";
 import type { ReadinessProbe } from "../../util/dev-probe";
 import effectiveEnvironment from "../../util/effective-environment";
 import { EXIT_CODE } from "../../util/exit-code";
@@ -58,7 +59,7 @@ import { forceJsonLogging } from "../../util/logger";
 import { describePulledSnapshots, readPulledSnapshots } from "../../util/pulled-snapshot";
 import type { StudioServerHandle } from "../../util/studio-server";
 import { startStudioServer } from "../../util/studio-server";
-import { createTuiConfirm } from "../../util/tui-prompts";
+import { createTuiConfirm, tuiConfirm } from "../../util/tui-prompts";
 import markWorkerReadyWhenServing from "../../util/worker-ready";
 import { answerExistingServer, readLiveReportingExited } from "./existing-server";
 import { recordSessionExternalSql } from "./external-sql";
@@ -1127,8 +1128,8 @@ const devFlagConflict = (
         return "`--allow-remote-writes` lets a `--remote-data` session write the environment it reads — add `--remote-data <env>`.";
     }
 
-    if (options.yes === true && options.allowRemoteWrites !== true) {
-        return "`--yes` confirms `--allow-remote-writes`, and nothing else in `lunora dev` asks.";
+    if (options.yes === true && options.remoteData === undefined) {
+        return "`--yes` accepts the worker `--remote-data` reads and confirms `--allow-remote-writes`, and nothing else in `lunora dev` asks.";
     }
 
     const { entries, invalid } = normalizeAllowMail(options.allowMail);
@@ -1175,6 +1176,24 @@ const remoteWritesRefusal = async (options: DevOptions, logger: Logger): Promise
               yes: options.yes === true,
           })
         : undefined;
+
+/**
+ * Why `--remote-data` may not start, or `undefined` once both answers are in: the worker it reads, which `dev` has no
+ * `--url` for and so is always the one `.lunora/project.json` links, and then any `--allow-remote-writes`. Asked before
+ * the background branch, which forwards them as --yes.
+ */
+const remoteDataConsentRefusal = async (cwd: string, options: DevOptions, logger: Logger): Promise<string | undefined> =>
+    options.remoteData === undefined
+        ? undefined
+        : ((await confirmLinkedSource({
+              command: "dev",
+              confirm: isInteractive() ? tuiConfirm : undefined,
+              cwd,
+              environment: options.remoteData,
+              hint: "pass --yes to accept it",
+              logger,
+              yes: options.yes === true,
+          })) ?? (await remoteWritesRefusal(options, logger)));
 
 /** `--remote-data` implies remote bindings: shard rows from the deployed shard beside local D1 rows would mix two worlds. */
 const resolveDevRemote = (cwd: string, options: DevOptions): boolean => {
@@ -1265,7 +1284,7 @@ const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ a
     // `resolveRemoteEnabled` in @lunora/config.
     // `--local` is the opposite request, so the two flags together are a usage
     // error; on its own it beats a remote default from the env or the config.
-    const usageError = devFlagConflict(options) ?? remoteDataUsageError(cwd, options) ?? (await remoteWritesRefusal(options, logger));
+    const usageError = devFlagConflict(options) ?? remoteDataUsageError(cwd, options) ?? (await remoteDataConsentRefusal(cwd, options, logger));
 
     if (usageError !== undefined) {
         logger.error(`dev: ${usageError}`);
@@ -1310,6 +1329,8 @@ const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ a
             port: options.port,
             remote,
             remoteData: options.remoteData,
+            // `remoteDataConsentRefusal` accepted the linked worker above.
+            remoteDataAccepted: options.remoteData !== undefined,
             remoteDataWrites: options.allowRemoteWrites === true ? true : undefined,
             // Only a default: an explicit `--remote` (or `--remote-data`) is the flag's own request.
             remoteFromDefault: remote && options.remote !== true && options.remoteData === undefined ? true : undefined,

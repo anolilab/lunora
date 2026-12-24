@@ -692,6 +692,7 @@ const planRemoteDataDev = async (options: DevCommandOptions & { cwd: string }, e
     const workerPort = flavor === "wrangler" ? await resolveWorkerPort(options, options.cwd) : options.workerPort;
     const inspectorPort = flavor === "wrangler" ? resolveInspectorPort(options, options.cwd) : options.inspectorPort;
     const session = await (options.startRemoteData ?? startRemoteDataSession)({
+        acceptLinked: options.remoteDataAccepted === true,
         cwd: options.cwd,
         environment,
         logger: options.logger,

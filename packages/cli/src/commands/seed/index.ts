@@ -42,7 +42,12 @@ const seedCommand: Command = {
             name: "token",
             type: String,
         },
-        { description: "Skip the confirmation prompt when seeding a non-local/production target", name: "yes", type: Boolean },
+        {
+            description:
+                "Skip the confirmation prompts when seeding a non-local/production target, and accept the worker .lunora/project.json links as the --prod target",
+            name: "yes",
+            type: Boolean,
+        },
     ],
 };
 

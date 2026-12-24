@@ -33,6 +33,8 @@ interface ExportCommandOptions {
      */
     format?: OutputFormat;
 
+    /** `url` was read from `.lunora/project.json`, not given as `--url`: a remote one then needs `--yes`. */
+    linked?: boolean;
     logger: Logger;
     /** Logged when `prod` is set with no `url`. The CLI names `--url` and `lunora link`; other callers get the bare refusal. */
     missingUrlHint?: string;
@@ -52,6 +54,8 @@ interface ExportCommandOptions {
     token?: string;
     /** Worker URL (default `http://localhost:8787`). */
     url?: string;
+    /** `--yes`: accept a linked `--prod` target off this machine. */
+    yes?: boolean;
 }
 
 /** The `--format json` payload: what was dumped, from which tables, and where to. */
@@ -329,7 +333,7 @@ const resolveExportRequest = async (options: ExportCommandOptions): Promise<Expo
     // Resolve the target FIRST: the `.dev.vars` fallback is gated on the request's
     // real destination, and with no `--url` that comes from the dev-server record,
     // not from the (undefined) flag.
-    const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd);
+    const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd, { linked: options.linked, prod: options.prod, yes: options.yes });
 
     if (baseUrl === undefined) {
         // `resolveAdminBaseUrl` logged an invalid `--url`, or its refusal to put a

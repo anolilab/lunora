@@ -12,7 +12,7 @@ import { defineHandler } from "../../util/command";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { CommandResult } from "../../util/output-format";
-import { resolveProductionWorkerUrl } from "../../util/resolve-target";
+import { resolveProductionTarget } from "../../util/resolve-target";
 import type { MigrateBackendDirection } from "./handler";
 import { runMigrateBackendCommand, runMigrateCreateCommand, runMigrateDataCommand, runMigrateGenerateCommand } from "./handler";
 import type { MigrateOptions } from "./index";
@@ -112,7 +112,7 @@ const dispatchSql = async (
         logger,
         prod: options.prod === true,
         token: options.token,
-        url: resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url }),
+        ...resolveProductionTarget({ cwd, prod: options.prod === true, url: options.url }),
         yes: options.yes === true,
     });
 
@@ -146,7 +146,7 @@ const dispatchData = async (context: MigrateDispatchContext, subcommand: "down" 
         prod: options.prod === true,
         subcommand,
         token: options.token,
-        url: resolveProductionWorkerUrl({ cwd, prod: options.prod === true, url: options.url }),
+        ...resolveProductionTarget({ cwd, prod: options.prod === true, url: options.url }),
         yes: options.yes === true,
     });
 

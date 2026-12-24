@@ -51,7 +51,11 @@ const importCommand: Command = {
         },
         { description: "Check the file and print what it would add, overwrite and delete; write nothing", name: "dry-run", type: Boolean },
         { description: "Target production: --url, else the production link from `lunora link` (unscoped or --env production)", name: "prod", type: Boolean },
-        { description: "Confirm bulk-writing production (required with --prod)", name: "yes", type: Boolean },
+        {
+            description: "Confirm bulk-writing production (required with --prod), and the worker .lunora/project.json links as the --prod target",
+            name: "yes",
+            type: Boolean,
+        },
         { description: "Worker URL (default http://localhost:8787)", name: "url", type: String },
         {
             description: "Admin bearer token (prefer LUNORA_ADMIN_TOKEN; --token is visible to other local processes via the process table)",

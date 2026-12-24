@@ -2,9 +2,12 @@
  * Resolve the deployed worker a command READS from by environment name — `lunora pull --from <env>` and
  * `lunora dev --remote-data <env>` — with the rules both share: production is reached only when named, the URL must
  * be https off-loopback and carry no credentials, and the admin bearer never comes from `.dev.vars`.
+ *
+ * Without `--url` the worker comes from `.lunora/project.json`, a file a checkout can carry, so the caller first asks
+ * the user to accept the host it names ({@link confirmLinkedSource}) and the resolver refuses one nobody accepted.
  */
 import { isLoopbackTarget, resolveAdminBearer } from "./admin-token";
-import { normalizeAdminBaseUrl, resolveAdminBaseUrl } from "./admin-url";
+import { describeHost, normalizeAdminBaseUrl, resolveAdminBaseUrl } from "./admin-url";
 import { EXIT_CODE } from "./exit-code";
 import type { Logger } from "./logger";
 import { resolveProductionWorkerUrl, resolveWorkerUrl } from "./resolve-target";
@@ -17,6 +20,8 @@ interface DeployedSource {
 }
 
 interface DeployedSourceRequest {
+    /** {@link confirmLinkedSource} accepted the linked worker; without it a URL read from the link is refused. */
+    acceptLinked?: boolean;
     /** The command, as its messages are prefixed (`pull`, `dev`). */
     command: string;
     cwd: string;
@@ -38,6 +43,57 @@ const canonicalUrl = (url: string): string => {
     } catch {
         return normalizeAdminBaseUrl(url);
     }
+};
+
+/** The worker the `lunora link` record names for `environment`: what a command reads when no `--url` names one. */
+const linkedSourceUrl = (cwd: string, environment: string): string | undefined =>
+    environment === PRODUCTION ? resolveProductionWorkerUrl({ cwd, prod: true }) : resolveWorkerUrl({ cwd, env: environment });
+
+const linkedSourceNote = (environment: string): string => `the worker .lunora/project.json links for "${environment}"`;
+
+interface LinkedSourceConsent {
+    /** The command, as its messages are prefixed (`pull`, `dev`). */
+    command: string;
+    /** Asks a yes/no question; `undefined` when nothing can answer one (no terminal, `--format json`). */
+    confirm?: (prompt: string) => Promise<boolean>;
+    cwd: string;
+    environment: string;
+    /** How to accept the worker on the command line, for the refusal (`pass --yes, or name the worker with --url`). */
+    hint: string;
+    logger: Logger;
+    /** An explicit `--url`: the user named the worker, so there is nothing to accept. */
+    url?: string;
+    /** `--yes`: accepted up front. */
+    yes: boolean;
+}
+
+/**
+ * Accept the linked worker before the admin token is sent to it: the refusal, or `undefined` once accepted (or when
+ * `--url` named the worker, or no link names one and the resolver reports that). The host is named in either case.
+ */
+const confirmLinkedSource = async (consent: LinkedSourceConsent): Promise<string | undefined> => {
+    const { command, environment, logger } = consent;
+    const linked = consent.url === undefined || consent.url === "" ? linkedSourceUrl(consent.cwd, environment) : undefined;
+
+    if (linked === undefined) {
+        return undefined;
+    }
+
+    const host = describeHost(linked);
+
+    if (consent.yes) {
+        logger.warn(`${command}: sending the admin token to ${host}, ${linkedSourceNote(environment)} (accepted by --yes)`);
+
+        return undefined;
+    }
+
+    if (consent.confirm === undefined) {
+        return `${host} is ${linkedSourceNote(environment)}, and the admin token is not sent to a linked worker unconfirmed; nothing can answer a prompt here, so ${consent.hint}`;
+    }
+
+    return (await consent.confirm(`Send the admin token to ${host}, ${linkedSourceNote(environment)}?`))
+        ? undefined
+        : `the admin token was not sent to ${host}; nothing was read`;
 };
 
 /** The production link's worker, when `url` is it, so a production URL cannot be read under another name. */
@@ -98,6 +154,13 @@ const resolveDeployedSource = (request: DeployedSourceRequest): DeployedSource |
         return fail(EXIT_CODE.USAGE, `${command}: ${url} is this project's production worker; name it with ${flag} production`);
     }
 
+    if ((request.url === undefined || request.url === "") && request.acceptLinked !== true) {
+        return fail(
+            EXIT_CODE.USAGE,
+            `${command}: ${describeHost(url)} is ${linkedSourceNote(environment)} and was not accepted, so the admin token is not sent to it`,
+        );
+    }
+
     // A remote target skips the `.dev.vars` fallback, so a dev secret is never sent to the deployed worker.
     const { token } = resolveAdminBearer({ cwd, token: request.token, url: baseUrl });
 
@@ -108,5 +171,5 @@ const resolveDeployedSource = (request: DeployedSourceRequest): DeployedSource |
     return { baseUrl, token };
 };
 
-export type { DeployedSource, DeployedSourceRequest };
-export { resolveDeployedSource };
+export type { DeployedSource, DeployedSourceRequest, LinkedSourceConsent };
+export { confirmLinkedSource, resolveDeployedSource };

@@ -21,6 +21,7 @@ const exportCommand: Command = {
         { description: "Comma-separated table allowlist", name: "tables", type: String },
         { ...OUTPUT_FORMAT_OPTION, description: "Output format: pretty (default) or json — json needs --out <file>, since stdout carries the NDJSON" },
         { description: "Target production: --url, else the production link from `lunora link` (unscoped or --env production)", name: "prod", type: Boolean },
+        { description: "Accept the worker .lunora/project.json links as the --prod target (needed without --url)", name: "yes", type: Boolean },
         { description: "Worker URL (default http://localhost:8787)", name: "url", type: String },
         {
             description: "Admin bearer token (prefer LUNORA_ADMIN_TOKEN; --token is visible to other local processes via the process table)",
@@ -39,4 +40,5 @@ export type ExportOptions = CreateOptions<{
     tables: string | undefined;
     token: string | undefined;
     url: string | undefined;
+    yes: boolean | undefined;
 }>;

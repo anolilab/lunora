@@ -29,6 +29,9 @@ const ADMIN_TOKEN_KEY = "LUNORA_ADMIN_TOKEN";
 /** Hosts whose traffic never leaves the machine, so a dev secret may be used. */
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
 
+/** Whether a parsed URL's `hostname` is this machine. */
+const isLoopbackHostname = (hostname: string): boolean => LOOPBACK_HOSTS.has(hostname);
+
 /** Where a resolved token came from — reported so `--verbose` output can say which file is in play. */
 type AdminTokenSource = "access" | "dev-vars" | "env" | "flag";
 
@@ -53,7 +56,7 @@ const isLoopbackTarget = (url: string | undefined): boolean => {
     }
 
     try {
-        return LOOPBACK_HOSTS.has(new URL(url).hostname);
+        return isLoopbackHostname(new URL(url).hostname);
     } catch {
         // An unparseable URL is not demonstrably local, so treat it as remote.
         return false;
@@ -159,4 +162,12 @@ const describeAdminTokenSource = (source: AdminTokenSource | undefined): string 
     return source === "env" ? ADMIN_TOKEN_KEY : DEV_VARS_FILE;
 };
 
-export { describeAdminTokenSource, isLoopbackTarget, readDevVariablesToken, resolveAdminBearer, resolveAdminCredential, targetsRemoteWorker };
+export {
+    describeAdminTokenSource,
+    isLoopbackHostname,
+    isLoopbackTarget,
+    readDevVariablesToken,
+    resolveAdminBearer,
+    resolveAdminCredential,
+    targetsRemoteWorker,
+};

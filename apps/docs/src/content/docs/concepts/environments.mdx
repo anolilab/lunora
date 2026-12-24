@@ -91,6 +91,15 @@ bulk and destructive commands (`export`, `import`, `migrate`, `backup`, `seed`,
 silently becomes the target of an unguarded write. The link stores public
 identifiers only, never secrets.
 
+The link still decides where the admin token goes, and a repository or archive
+can carry a `.lunora/project.json` of its own. So when `--prod` takes a target
+off this machine from the link rather than from `--url`, the command refuses and
+names the linked host. Pass `--yes` to accept it (the host is still logged), or
+pass `--url`. CI that runs `--prod` commands passes one of the two.
+`lunora pull --from <env>` and `lunora dev --remote-data <env>` name the linked
+host and ask before sending the token (`--yes` without a TTY), and `lunora deploy`
+reads stored rows from a linked URL only under `--migrate-yes`.
+
 ## Preview deployments
 
 `lunora deploy --preview` is refused. A Cloudflare Worker

@@ -20,10 +20,10 @@ It is deliberately not a flag and not a config file. A flag lands in your shell
 history and in CI logs; a file gets committed. An environment variable is the one
 place a secret can live that neither happens by accident.
 
-| Variable            | Purpose                                                                       |
-| ------------------- | ----------------------------------------------------------------------------- |
-| `LUNORA_DEPLOY_KEY` | The org deploy key. Required. Issue one from the dashboard's Deploy keys tab. |
-| `LUNORA_CLOUD_URL`  | Control-plane API URL. Required unless you pass `--url`.                      |
+| Variable            | Purpose                                                                                                   |
+| ------------------- | --------------------------------------------------------------------------------------------------------- |
+| `LUNORA_DEPLOY_KEY` | The org deploy key. Required. Issue one from the dashboard's Deploy keys tab.                             |
+| `LUNORA_CLOUD_URL`  | Control-plane API URL. Required unless you pass `--url`. `https:` unless it is localhost, as for `--url`. |
 
 Deploy keys carry a **capability**. A `deploy` key is the full key your CI uses;
 an `ingest` key is telemetry-only and is rejected by these commands, so a leaked

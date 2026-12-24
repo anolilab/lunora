@@ -153,6 +153,7 @@ interface DeployCommandOptions {
     migrateAllowDestructive?: boolean;
     migrateToken?: string;
     migrateUrl?: string;
+    migrateUrlLinked?: boolean;
     migrateYes?: boolean;
     openShardGatePassed?: boolean;
     outDir?: string;
@@ -237,6 +238,7 @@ interface DevCommandOptions {
     probeReady?: ReadinessProbe;
     remote?: boolean;
     remoteData?: string;
+    remoteDataAccepted?: boolean;
     remoteDataSession?: RemoteDataSession;
     remoteDataWrites?: boolean;
     remoteFromDefault?: boolean;
@@ -326,6 +328,7 @@ interface ExportCommandOptions {
     cwd?: string;
     fetchImpl?: StreamingFetchLike;
     format?: OutputFormat;
+    linked?: boolean;
     logger: Logger;
     missingUrlHint?: string;
     out?: string;
@@ -334,6 +337,7 @@ interface ExportCommandOptions {
     tables?: string;
     token?: string;
     url?: string;
+    yes?: boolean;
 }
 ```
 
@@ -373,6 +377,7 @@ interface ImportCommandOptions {
     file: string;
     format?: OutputFormat;
     from?: ImportSourceName;
+    linked?: boolean;
     logger: Logger;
     missingUrlHint?: string;
     mode?: ImportMode;
@@ -1642,6 +1647,7 @@ interface RemoteDataSession {
 
 ```ts
 interface RemoteDataSessionOptions {
+    acceptLinked?: boolean;
     cwd: string;
     environment: string;
     fetchImpl?: typeof fetch;

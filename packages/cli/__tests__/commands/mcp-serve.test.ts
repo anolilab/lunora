@@ -129,7 +129,7 @@ describe("lunora mcp serve", () => {
 
         // `.lunora/dev.json` is read without being asked for, so it is the
         // *less* trusted of the two sources, not the more trusted one.
-        it("does NOT send the project's admin token to a non-local url recorded in .lunora/dev.json", () => {
+        it("ignores a non-local url recorded in .lunora/dev.json", () => {
             expect.assertions(1);
 
             recordDevServer({ url: "https://someone-elses.workers.dev" });
@@ -137,7 +137,22 @@ describe("lunora mcp serve", () => {
             writeFileSync(join(workdir, ".dev.vars"), 'LUNORA_ADMIN_TOKEN="local"\n', "utf8");
             vi.stubEnv("LUNORA_ADMIN_TOKEN", "");
 
-            expect(resolveDeployment({ cwd: workdir, version: "1.0.0" })).toStrictEqual({ url: "https://someone-elses.workers.dev" });
+            expect(resolveDeployment({ cwd: workdir, version: "1.0.0" })).toBeUndefined();
+        });
+
+        it("does NOT pair --token with a non-local url recorded in .lunora/dev.json", () => {
+            expect.assertions(2);
+
+            recordDevServer({ url: "https://someone-elses.workers.dev" });
+
+            expect(resolveDeployment({ cwd: workdir, token: "flag-token", version: "1.0.0" })).toBeUndefined();
+
+            recordDevServer({ url: "https://app.localhost:5173" });
+
+            expect(resolveDeployment({ cwd: workdir, token: "flag-token", version: "1.0.0" })).toStrictEqual({
+                token: "flag-token",
+                url: "https://app.localhost:5173",
+            });
         });
     });
 
@@ -217,6 +232,23 @@ describe("lunora mcp serve", () => {
 
             expect(code).toBe(0);
             expect(written.join("")).toContain("no deployment yet");
+
+            recordDevServer({ url: "http://localhost:8790" });
+
+            expect((connect.mock.calls[0]?.[0].url as () => string | undefined)()).toBe("http://localhost:8790");
+        });
+
+        it("--functions does not take a non-local url recorded in .lunora/dev.json as the deployment", async () => {
+            expect.assertions(2);
+
+            mkdirSync(join(workdir, "lunora", "_generated"), { recursive: true });
+            writeFileSync(join(workdir, "lunora", "_generated", "openrpc.json"), JSON.stringify({ methods: [] }), "utf8");
+            recordDevServer({ url: "https://someone-elses.workers.dev" });
+            const connect = vi.fn<(options: FunctionMcpServerOptions) => Promise<ClosableServer>>(selfClosingServer);
+
+            await runMcpServe({ cwd: workdir, functions: true, token: "caller-token", version: "1.0.0", writeError: () => undefined }, undefined, connect);
+
+            expect((connect.mock.calls[0]?.[0].url as () => string | undefined)()).toBeUndefined();
 
             recordDevServer({ url: "http://localhost:8790" });
 

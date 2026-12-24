@@ -576,7 +576,9 @@ directly is not refused**; the banner says so.
 
 The environment is resolved the way [`lunora pull --from`](#lunora-pull) resolves
 it: the worker linked with `lunora link --env <env>`, over https, and
-`production` only when you name it. The deployed admin token comes from
+`production` only when you name it. `dev` names the linked host and asks before
+the admin token goes to it; without a TTY, `--yes` accepts it, and a background
+start asks in the foreground. The deployed admin token comes from
 `LUNORA_ADMIN_TOKEN` in the shell, never from `.dev.vars`, and stays in the
 `lunora dev` process: the local worker reaches the deployed one through a
 loopback proxy that forwards nothing but the two follow requests, and gets a key
@@ -963,7 +965,8 @@ explicit confirmation; there is no environment variable for it), an admin token
 (`--migrate-token` or `LUNORA_ADMIN_TOKEN`), and `--migrate-url` unless this
 checkout is linked for the same `--env`. All three are checked **before**
 `wrangler deploy`, so a missing one aborts the deploy rather than skipping the
-migration.
+migration. A URL taken from the link is named in that check, since a checkout can
+carry `.lunora/project.json`, and `--migrate-yes` logs the host it accepts.
 
 ```bash
 lunora deploy
@@ -1455,7 +1458,10 @@ the worker from the link automatically. The bulk / destructive commands
 under `--prod`, so a production link never silently becomes the target of an
 unguarded write. Only an unscoped link or one made with `--env production`
 counts there; a link for another environment, such as `--env staging`, needs
-`--url`. The link carries only public identifiers, never secrets.
+`--url`. The link carries only public identifiers, never secrets, but it decides
+where the admin token goes, and a checkout can carry one it did not create: a
+`--prod` target taken from the link and not on this machine is refused, naming
+its host, unless `--yes` accepts it.
 
 ### Calling a function that requires a signed-in user
 
@@ -2022,7 +2028,7 @@ lunora insights --format json        # raw report
 lunora insights --prod --url https://app.example.com --token $LUNORA_ADMIN_TOKEN
 ```
 
-Targeting production takes `--url`, or `--prod` with a production link (see
+Targeting production takes `--url`, or `--prod --yes` with a production link (see
 [`lunora link`](#lunora-link)). See
 [Sharding](/docs/concepts/sharding) for what to do about a write-conflict
 hot-spot, and [Performance](/docs/concepts/observability) for the latency side.
@@ -2239,7 +2245,7 @@ Copies a deployed environment's rows into the local dev server, so your local
 functions run against real data. This project's `lunora dev` has to be running.
 
 ```bash
-lunora pull --from staging                     # the worker linked with `lunora link --env staging`
+lunora pull --from staging                     # the worker linked with `lunora link --env staging`, after you accept its host
 lunora pull --from production --dry-run        # what pulling production would add, overwrite and delete locally
 lunora pull --from production --tables users   # only some tables
 ```
@@ -2259,6 +2265,11 @@ local worker as `lunora import --mode replace`. That decides what you get:
   refused), and refuses the worker of a production link under any other name.
   `.lunora/project.json` holds one link, so once it points at another
   environment that check has nothing to compare against.
+- **A linked worker is accepted before the token goes to it.** A repository or
+  archive can carry a `.lunora/project.json` of its own, so without `--url`
+  `pull` names the linked host and asks before it sends `LUNORA_ADMIN_TOKEN`
+  there, `--dry-run` included. Without a TTY it needs `--yes` (which also skips
+  the replace confirmation) or `--url`.
 - **Schema tables only.** KV and file storage are left out (`lunora dev --remote`
   reads them live), and so are the auth tables, which hold password hashes. With
   no `--tables`, `pull` asks the deployed worker for the tables your local
@@ -2404,7 +2415,8 @@ run with the column named; `--allow-orphans` gives it a dangling id instead.
 `--batch-size` (default 500) sets rows per HTTP request.
 A non-local worker is chosen by `--url`, with or without `--prod`, or by `--prod`
 with a production link. Inserting into one prompts in a terminal unless `--yes`
-is passed, and a run without a terminal must pass `--yes`; prefer `LUNORA_ADMIN_TOKEN` over `--token`, which is
+is passed, and a run without a terminal must pass `--yes`; a target taken from
+the link needs `--yes` in every case; prefer `LUNORA_ADMIN_TOKEN` over `--token`, which is
 visible to other local processes through the process table. See
 [@lunora/seed](/docs/packages/seed) for using the same generator inside tests.
 

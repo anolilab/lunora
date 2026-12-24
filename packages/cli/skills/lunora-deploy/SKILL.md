@@ -289,7 +289,8 @@ ship.
 When the stored rows already fit a tightening, `lunora deploy` notices on its own:
 it reads the affected tables from the deployed worker (`--migrate-url` or the
 project link, plus `LUNORA_ADMIN_TOKEN`) and lets the change through, naming any
-row that does not fit otherwise. A new unique index is checked the same way, for repeated values.
+row that does not fit otherwise. A linked URL is read only under `--migrate-yes`;
+without it, pass the worker as `--migrate-url`. A new unique index is checked the same way, for repeated values.
 `--allow-schema-drift` skips the gate for one run without checking. Otherwise
 stage the change with `lunora-migration-helper`.
 

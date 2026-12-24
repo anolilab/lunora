@@ -156,7 +156,9 @@ Its config takes no arguments and no environment:
 ```
 
 The dev server's URL comes from `.lunora/dev.json` and the admin token from
-`.dev.vars`, both re-read per tool call. That matters because an editor spawns
+`.dev.vars`, both re-read per tool call. A recorded URL that is not on this
+machine is ignored, so a checkout that carries its own `.lunora/dev.json` cannot
+pick where the token goes. That matters because an editor spawns
 this process when the project opens (usually before `lunora dev` is running) and
 keeps it alive across every restart afterward. Start the dev server later
 and the deployment tools begin working without reconnecting.

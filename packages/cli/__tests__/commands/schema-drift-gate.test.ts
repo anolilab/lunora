@@ -172,7 +172,8 @@ const deployedWorker = (rows: ReadonlyArray<{ doc: Record<string, unknown>; tabl
     return { fetchImpl, reads };
 };
 
-const TARGET = { migrateToken: "admin-token", migrateUrl: "https://lunora-app.acme.workers.dev" };
+// As the deploy handler passes a typed `--migrate-url`: named by the user, so not the link's even where it matches it.
+const TARGET = { migrateToken: "admin-token", migrateUrl: "https://lunora-app.acme.workers.dev", migrateUrlLinked: false };
 
 describe("schema-drift gate", () => {
     beforeEach(() => {
@@ -656,7 +657,7 @@ describe("schema-drift gate", () => {
         });
 
         it("reads the stored rows from the link for this --env when no --migrate-url is given, and treats an empty one as unset", async () => {
-            expect.assertions(3);
+            expect.assertions(4);
 
             rmSync(join(workdir, ".lunora"), { force: true, recursive: true });
 
@@ -678,15 +679,76 @@ describe("schema-drift gate", () => {
             mkdirSync(join(workdir, ".lunora"), { recursive: true });
             writeFileSync(join(workdir, ".lunora", "project.json"), JSON.stringify({ workerUrl: TARGET.migrateUrl }), "utf8");
 
+            const accepted = silentLogger();
             const linked = await runDeployCommand({
                 cwd: workdir,
                 fetchImpl: deployedWorker([{ doc: { _id: "u1", name: 7 }, table: "users" }]).fetchImpl,
-                logger: silentLogger().logger,
+                logger: accepted.logger,
                 migrateToken: "admin-token",
+                migrateYes: true,
                 spawner: createRecordingSpawner().spawner,
             });
 
             expect(linked.code).toBe(0);
+            expect(accepted.warns.join("\n")).toContain("reading the stored rows from lunora-app.acme.workers.dev");
+        });
+
+        it("sends no admin token to the linked worker for the stored rows until --migrate-yes accepts it", async () => {
+            expect.assertions(8);
+
+            await runDeployCommand({ cwd: workdir, logger: silentLogger().logger, spawner: createRecordingSpawner().spawner });
+            introduceBreakingDrift();
+
+            const worker = deployedWorker([{ doc: { _id: "u1", name: 7 }, table: "users" }]);
+            const { errors, logger } = silentLogger();
+            const result = await runDeployCommand({
+                cwd: workdir,
+                fetchImpl: worker.fetchImpl,
+                logger,
+                migrateToken: "admin-token",
+                spawner: createRecordingSpawner().spawner,
+            });
+
+            expect(result.schemaDrift?.blocked).toBe(true);
+            expect(worker.reads).toStrictEqual([]);
+            expect(errors.join("\n")).toContain("lunora-app.acme.workers.dev is the worker .lunora/project.json links");
+
+            // As the deploy handler passes it: the URL already resolved from the link, marked as the link's.
+            const resolved = await runDeployCommand({
+                ...TARGET,
+                cwd: workdir,
+                fetchImpl: worker.fetchImpl,
+                logger: silentLogger().logger,
+                migrateUrlLinked: true,
+                spawner: createRecordingSpawner().spawner,
+            });
+
+            expect(resolved.schemaDrift?.blocked).toBe(true);
+            expect(worker.reads).toStrictEqual([]);
+
+            // A caller that passes the link's URL and does not say where it came from is treated as linked.
+            const unmarked = await runDeployCommand({
+                cwd: workdir,
+                fetchImpl: worker.fetchImpl,
+                logger: silentLogger().logger,
+                migrateToken: TARGET.migrateToken,
+                migrateUrl: `${TARGET.migrateUrl}/`,
+                spawner: createRecordingSpawner().spawner,
+            });
+
+            expect(unmarked.schemaDrift?.blocked).toBe(true);
+            expect(worker.reads).toStrictEqual([]);
+
+            // The control: the same worker named with --migrate-url is read.
+            const named = await runDeployCommand({
+                ...TARGET,
+                cwd: workdir,
+                fetchImpl: worker.fetchImpl,
+                logger: silentLogger().logger,
+                spawner: createRecordingSpawner().spawner,
+            });
+
+            expect(named.code).toBe(0);
         });
 
         it("does not let an identity migration (the scaffold's placeholder) cover a change on its own", async () => {

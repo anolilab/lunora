@@ -615,6 +615,8 @@ interface MigrateDataCommandOptions {
     fetchImpl?: FetchLike;
     /** Migration id to run; resolved to its table via local discovery. */
     id: string;
+    /** `url` was read from `.lunora/project.json`, not given as `--url`: a remote one then needs `--yes`. */
+    linked?: boolean;
     logger: Logger;
     /** Cap on batches processed this invocation (the `--steps` flag → runner `maxBatches`). */
     maxBatches?: number;
@@ -715,7 +717,7 @@ const resolveMigrateDataRequest = async (options: MigrateDataCommandOptions): Pr
         return { refused: EXIT_CODE.USAGE };
     }
 
-    const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd);
+    const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd, { linked: options.linked, prod: options.prod, yes: options.yes });
 
     if (baseUrl === undefined) {
         // `resolveAdminBaseUrl` logged an invalid `--url`, or its refusal to put a

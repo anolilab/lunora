@@ -48,6 +48,8 @@ interface MigrateSqlCommandOptions {
     /** Report each file's state and statements without running anything (`migrate status --sql`). */
     dryRun?: boolean;
     fetchImpl?: FetchLike;
+    /** `url` was read from `.lunora/project.json`, not given as `--url`: a remote one then needs `--yes`. */
+    linked?: boolean;
     logger: Logger;
     /** Guard: refuse to target the implicit localhost worker. */
     prod?: boolean;
@@ -150,7 +152,7 @@ const resolveSqlTarget = async (
     cwd: string,
     dryRun: boolean,
 ): Promise<{ baseUrl: string; token: string } | MigrateSqlCommandResult> => {
-    const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd);
+    const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd, { linked: options.linked, prod: options.prod, yes: options.yes });
 
     if (baseUrl === undefined) {
         return { code: EXIT_CODE.USAGE, files: [] };
