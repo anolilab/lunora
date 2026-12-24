@@ -4,6 +4,7 @@
  * so the firing decision + notification rendering are unit-testable, mirroring
  * how `usage.ingest` delegates to the pure `evaluateSpendCap`.
  */
+import { isPublicIpv4, isPublicIpv6 } from "../boxes/addresses";
 
 /**
  * Count-crossing targets — a monotonically-growing counter that fires once when
@@ -897,45 +898,16 @@ export const fireMetricRules = async <TId extends string>(
     return { cleared, deliveries, fired };
 };
 
-/** An IPv4 octet's digit shape (numeric range is checked separately). */
-const IPV4_OCTET = /^\d{1,3}$/;
-
-/** IPv6 link-local prefix `fe80::/10` (fe8–feb). */
-const IPV6_LINK_LOCAL = /^fe[89ab]/;
-
-/** Leading/trailing brackets around an IPv6 host literal (`[::1]`). */
-const HOST_BRACKETS = /^\[|\]$/g;
-
-/** A loopback / private / link-local / CGNAT IPv4 literal — never a webhook target. */
-const isPrivateIpv4 = (host: string): boolean => {
-    const octets = host.split(".");
-
-    if (octets.length !== 4 || !octets.every((octet) => IPV4_OCTET.test(octet))) {
-        return false;
-    }
-
-    const a = Number(octets[0]);
-    const b = Number(octets[1]);
-
-    return (
-        a === 0 || // "this" network
-        a === 10 || // private
-        a === 127 || // loopback
-        (a === 169 && b === 254) || // link-local, incl. 169.254.169.254 cloud metadata
-        (a === 172 && b >= 16 && b <= 31) || // private
-        (a === 192 && b === 168) || // private
-        (a === 100 && b >= 64 && b <= 127) // CGNAT
-    );
-};
+/** A host the URL parser left as digits and dots: it has already canonicalised it to a dotted quad. */
+const IPV4_HOST = /^[\d.]+$/;
 
 /**
  * Guard a user-configured webhook `destination` against SSRF: the control plane
  * `fetch`es this URL when an alert fires, so a rule author must not be able to
  * aim it at internal infrastructure. Requires `https://` to a public host —
  * rejects other schemes, embedded credentials, `localhost`/`*.local`/`*.internal`,
- * loopback/private/link-local IPv4 (incl. the `169.254.169.254` metadata IP), and
- * IPv6 loopback/unspecified/ULA/link-local/IPv4-mapped. This is string-level
- * validation — it cannot defeat
+ * and any IP literal that is not publicly routable (the box enrolment rules in
+ * `src/boxes/addresses`). This is string-level validation — it cannot defeat
  * DNS rebinding (a proxy would be needed), but it blocks the direct-address cases.
  */
 export const isSafeWebhookUrl = (destination: string): boolean => {
@@ -951,28 +923,29 @@ export const isSafeWebhookUrl = (destination: string): boolean => {
         return false;
     }
 
+    let host = url.hostname.toLowerCase();
+
+    // The parser compresses an IPv6 literal and rewrites an embedded dotted quad
+    // to hex (`::ffff:127.0.0.1` → `::ffff:7f00:1`), so the bracketed text is the
+    // address in a form the classifier reads.
+    if (host.startsWith("[")) {
+        return isPublicIpv6(host.slice(1, -1));
+    }
+
+    // Every numeric host form (decimal, hex, octal, shortened) comes out of the
+    // parser as a canonical dotted quad, and a name ending in a numeric label is
+    // refused outright, so digits-and-dots here is always an IPv4 address.
+    if (IPV4_HOST.test(host)) {
+        return isPublicIpv4(host);
+    }
+
     // A trailing dot names the same host fully qualified (`localhost.`), so it is
     // dropped before the name checks rather than letting it slip past their suffixes.
-    let host = url.hostname.toLowerCase().replaceAll(HOST_BRACKETS, "");
-
     while (host.endsWith(".")) {
         host = host.slice(0, -1);
     }
 
-    if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
-        return false;
-    }
-
-    // Reject non-global IPv6. `::`-prefixed covers the unspecified address (`::`),
-    // loopback (`::1`), and IPv4-mapped/-compatible forms — the URL parser compresses
-    // the embedded IPv4 to hex (`::ffff:169.254.169.254` → `::ffff:7f00:1`), so there is
-    // no dotted quad left to re-check, and no legitimate public host sits in `::/…`.
-    // Plus ULA (fc00::/7 → fc/fd) and link-local (fe80::/10 → fe8–feb).
-    if (host.startsWith("::") || host.startsWith("fc") || host.startsWith("fd") || IPV6_LINK_LOCAL.test(host)) {
-        return false;
-    }
-
-    return !isPrivateIpv4(host);
+    return !(host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal"));
 };
 
 // ── Delivery-channel payloads (webhook / slack / pagerduty) ──────────────────
