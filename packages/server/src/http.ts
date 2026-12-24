@@ -14,6 +14,7 @@ import applyOutput from "./apply-output";
 import type { EmptyArgs } from "./builder/index";
 import routeCacheControl from "./cache-control";
 import { parseValidatorMap } from "./functions";
+import { checkedMaxBytes, readRouteBody } from "./route-body";
 import type { ActionCtx as ActionContext, ArgsValidator, InferArgs } from "./types";
 
 /** HTTP verbs the typed {@link httpRoute} builder can bind to. */
@@ -283,6 +284,9 @@ const errorResponse = (error: unknown): Response => {
  *
  * A thrown `LunoraError` answers with its own status and code, as it does from
  * an {@link httpRoute}; anything else still escapes to the host's 500.
+ *
+ * The handler reads the request body itself, so no size limit applies to it: a
+ * route that accepts a body from an untrusted caller has to bound that read.
  */
 const httpAction =
     (handler: HttpActionHandler): LunoraRouteHandler =>
@@ -513,7 +517,15 @@ interface HttpStreamHandlerOptions<SearchParams extends ArgsValidator, Params ex
  * directly with `app.get(path, route)`.
  */
 interface HttpRouteBuilder<SearchParams extends ArgsValidator, Body extends ArgsValidator, Params extends ArgsValidator, Output = undefined> {
-    body: <B extends ArgsValidator>(validators: B) => HttpRouteBuilder<SearchParams, B & Body, Params, Output>;
+    /**
+     * Declare the JSON body. A `.handler()` route reads at most 1 MiB of it,
+     * counted as the bytes arrive, and answers 413 `PAYLOAD_TOO_LARGE` past that.
+     * `options.maxBytes` raises or lowers the limit for this route. A `.stream()`
+     * route does not read the body, so neither applies to it: a handler that reads
+     * `request` bounds that read itself.
+     * @throws LunoraError `INTERNAL` when `options.maxBytes` is not a positive integer.
+     */
+    body: <B extends ArgsValidator>(validators: B, options?: HttpRouteBodyOptions) => HttpRouteBuilder<SearchParams, B & Body, Params, Output>;
 
     /**
      * Attach a `Cache-Control` header to the response. Only meaningful when
@@ -578,6 +590,12 @@ interface HttpRouteBuilder<SearchParams extends ArgsValidator, Body extends Args
     vary: (value: string) => HttpRouteBuilder<SearchParams, Body, Params, Output>;
 }
 
+/** Options for {@link HttpRouteBuilder.body}. */
+interface HttpRouteBodyOptions {
+    /** The largest request body the route reads, in bytes. Defaults to 1 MiB. */
+    readonly maxBytes?: number;
+}
+
 /** Options for {@link HttpRouteBuilder.cacheControl}. */
 interface HttpRouteCacheOptions {
     /**
@@ -609,6 +627,7 @@ interface RouteState {
     cacheControl?: string;
     cacheTag?: string;
     credentialHeaders?: ReadonlyArray<string>;
+    maxBodyBytes?: number;
     method: HttpMethod;
     output?: Validator;
     params: ArgsValidator;
@@ -734,13 +753,18 @@ type LooseHandler = (options: {
     searchParams: Record<string, unknown>;
 }) => unknown;
 
-/** Read + validate the JSON body. A non-JSON or non-object payload is a 400. */
-const parseBody = async (validators: ArgsValidator, c: Context<LunoraHttpEnv>): Promise<Record<string, unknown>> => {
+/** Read + validate the JSON body. Over `maxBytes` is a 413; a non-JSON or non-object payload is a 400. */
+const parseBody = async (validators: ArgsValidator, c: Context<LunoraHttpEnv>, maxBytes: number | undefined): Promise<Record<string, unknown>> => {
     let json: unknown;
 
     try {
-        json = await c.req.json();
-    } catch {
+        json = JSON.parse(await readRouteBody(c.req, maxBytes));
+    } catch (error: unknown) {
+        // Structural, as in `errorResponse`: a body stream may error with another copy's `LunoraError`.
+        if (isLunoraError(error)) {
+            throw error;
+        }
+
         throw new LunoraError("BAD_REQUEST", "Invalid JSON body");
     }
 
@@ -810,8 +834,9 @@ const queryMediaTypeError = (state: RouteState, c: Context<LunoraHttpEnv>): Resp
 /**
  * Compile the accumulated route state into a {@link LunoraRouteHandler}. Reads
  * `ctx` from `c.var.lunora` (set by {@link httpRouter}'s middleware). Input
- * decode failures (bad query / body / params) surface as 400; a result that
- * violates `.output()` surfaces as 500 (see {@link applyOutput}).
+ * decode failures (bad query / body / params) surface as 400, a body over the
+ * route's limit as 413; a result that violates `.output()` surfaces as 500 (see
+ * {@link applyOutput}).
  */
 const buildRouteHandler =
     (state: RouteState, userHandler: LooseHandler): LunoraRouteHandler =>
@@ -826,7 +851,7 @@ const buildRouteHandler =
             const context = c.get("lunora");
             const searchParams = Object.keys(state.searchParams).length > 0 ? parseSearchParams(state.searchParams, c) : {};
             const params = Object.keys(state.params).length > 0 ? parseParams(state.params, c) : {};
-            const body = Object.keys(state.body).length > 0 ? await parseBody(state.body, c) : {};
+            const body = Object.keys(state.body).length > 0 ? await parseBody(state.body, c, state.maxBodyBytes) : {};
             const result = await userHandler({ body, ctx: context, params, searchParams });
             const payload = state.output ? applyOutput(state.output, result) : result;
 
@@ -1147,7 +1172,12 @@ const checkedCredentialHeaders = (names: ReadonlyArray<string> | undefined): Rea
 
 const makeRouteBuilder = (state: RouteState): Record<string, unknown> => {
     return {
-        body: (validators: ArgsValidator) => makeRouteBuilder({ ...state, body: { ...state.body, ...validators } }),
+        body: (validators: ArgsValidator, options?: HttpRouteBodyOptions) =>
+            makeRouteBuilder({
+                ...state,
+                body: { ...state.body, ...validators },
+                maxBodyBytes: checkedMaxBytes(options?.maxBytes) ?? state.maxBodyBytes,
+            }),
         cacheControl: (value: string, options?: HttpRouteCacheOptions) =>
             makeRouteBuilder({ ...state, cacheControl: value, credentialHeaders: checkedCredentialHeaders(options?.credentialHeaders) }),
         cacheTag: (value: string) => makeRouteBuilder({ ...state, cacheTag: value }),
@@ -1222,6 +1252,7 @@ export type {
     HttpActionHandler,
     HttpMethod,
     HttpRoute,
+    HttpRouteBodyOptions,
     HttpRouteBuilder,
     HttpRouteCacheOptions,
     HttpRouteFactory,

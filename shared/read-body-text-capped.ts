@@ -39,9 +39,9 @@ const readBodyTextCapped = async (request: Request, limit: number): Promise<stri
             total += value.byteLength;
 
             if (total > limit) {
-                // Stop pulling more bytes; release the underlying stream.
-                // eslint-disable-next-line no-await-in-loop -- one-shot cleanup on the over-budget abort path before returning
-                await reader.cancel().catch(() => {});
+                // Stop pulling more bytes; release the underlying stream. Not awaited: a
+                // cloned stream's cancel settles only once every copy is cancelled.
+                reader.cancel().catch(() => {});
 
                 return null;
             }

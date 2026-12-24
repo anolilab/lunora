@@ -51,6 +51,7 @@ export type {
     HttpActionHandler,
     HttpMethod,
     HttpRoute,
+    HttpRouteBodyOptions,
     HttpRouteBuilder,
     HttpRouteCacheOptions,
     HttpRouteFactory,

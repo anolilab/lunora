@@ -819,7 +819,8 @@ app the default export of `lunora/http.ts`. See
 **Type:** `(handler: HttpActionHandler) => LunoraRouteHandler`
 
 Wraps a `(ctx, request) => Response` function as a route handler. It is the raw escape
-hatch, mounted with `app.all(path, httpAction(fn))`.
+hatch, mounted with `app.all(path, httpAction(fn))`. The handler reads the request body
+itself, so no size limit applies to it.
 
 #### `httpRoute`
 
@@ -828,6 +829,9 @@ hatch, mounted with `app.all(path, httpAction(fn))`.
 The entry point for a typed route, with one factory per HTTP verb. Start with
 `httpRoute.get(path)`, chain `.params(...)`, `.searchParams(...)`, `.body(...)`, and
 `.output(...)`, and finish with `.handler(...)`. The result is a route handler to register on a router.
+A `.body(...)` route reads at most 1 MiB and answers `413 PAYLOAD_TOO_LARGE` past that;
+`.body(validators, { maxBytes })` sets the route's own
+[limit](/docs/concepts/http-endpoints#request-body-limit).
 
 ### Live, presence and storage
 

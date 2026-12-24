@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import type { HttpActionCtx as HttpActionContext, LunoraRouteHandler } from "../src/index";
-import { httpRoute, httpRouter, LunoraError, v } from "../src/index";
+import { httpAction, httpRoute, httpRouter, LunoraError, v } from "../src/index";
 
 const context = {} as HttpActionContext;
 
@@ -255,6 +255,197 @@ describe("httpRoute body", () => {
 
         expect(response.status).toBe(400);
         await expect(response.json()).resolves.toMatchObject({ error: expect.stringContaining("body.text") });
+    });
+});
+
+describe("httpRoute body limit", () => {
+    const LIMIT = 1_048_576;
+
+    /** A `{"text":"a…"}` payload of exactly `bytes` bytes. */
+    const payloadOf = (bytes: number): string => `{"text":"${"a".repeat(bytes - 11)}"}`;
+
+    const echoLength = httpRoute
+        .post("/api/notes")
+        .body({ text: v.string() })
+        .handler(({ body }) => {
+            return { length: body.text.length };
+        });
+
+    const post = async (route: LunoraRouteHandler, body: BodyInit, headers?: Record<string, string>): Promise<Response> =>
+        dispatch(route, "POST", "/api/notes", new Request("https://x/api/notes", { body, duplex: "half", headers, method: "POST" } as RequestInit));
+
+    it("accepts a body of exactly 1 MiB and refuses one byte more with a 413", async () => {
+        expect.assertions(3);
+
+        await expect(post(echoLength, payloadOf(LIMIT))).resolves.toMatchObject({ status: 200 });
+
+        const refused = await post(echoLength, payloadOf(LIMIT + 1));
+
+        expect(refused.status).toBe(413);
+        await expect(refused.json()).resolves.toStrictEqual({
+            code: "PAYLOAD_TOO_LARGE",
+            docsUrl: "https://lunora.sh/docs/errors#payload_too_large",
+            error: "Request body is larger than the 1048576 bytes this route accepts",
+        });
+    });
+
+    it("stops reading a streamed body at the limit instead of buffering all of it", async () => {
+        expect.assertions(3);
+
+        const chunk = new Uint8Array(64 * 1024).fill(97);
+        const cancel = vi.fn<() => void>();
+        let pulled = 0;
+        const body = new ReadableStream<Uint8Array>({
+            cancel,
+            pull: (controller) => {
+                pulled += 1;
+
+                if (pulled > 64) {
+                    controller.close();
+
+                    return;
+                }
+
+                controller.enqueue(chunk);
+            },
+        });
+
+        const response = await post(echoLength, body);
+
+        expect(response.status).toBe(413);
+        expect(cancel).toHaveBeenCalledTimes(1);
+        // 16 chunks fill the limit; the 17th crosses it. Allow the stream's own read-ahead.
+        expect(pulled).toBeLessThan(20);
+    });
+
+    it("does not trust a Content-Length that understates the body", async () => {
+        expect.assertions(1);
+
+        const response = await post(echoLength, payloadOf(LIMIT + 1), { "content-length": "10" });
+
+        expect(response.status).toBe(413);
+    });
+
+    it("lets a route raise or lower its own limit, and keeps it across a later .body()", async () => {
+        expect.assertions(4);
+
+        const upload = httpRoute
+            .post("/api/notes")
+            .body({ text: v.string() }, { maxBytes: 2 * LIMIT })
+            .handler(({ body }) => {
+                return { length: body.text.length };
+            });
+        const tiny = httpRoute
+            .post("/api/notes")
+            .body({ text: v.string() }, { maxBytes: 32 })
+            .body({ tag: v.optional(v.string()) })
+            .handler(({ body }) => body);
+
+        await expect(post(upload, payloadOf(2 * LIMIT))).resolves.toMatchObject({ status: 200 });
+        await expect(post(upload, payloadOf(2 * LIMIT + 1))).resolves.toMatchObject({ status: 413 });
+        await expect(post(tiny, payloadOf(32))).resolves.toMatchObject({ status: 200 });
+        await expect(post(tiny, payloadOf(33))).resolves.toMatchObject({ status: 413 });
+    });
+
+    it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])("refuses maxBytes: %s when the route is defined", (maxBytes) => {
+        expect.assertions(1);
+
+        expect(() => httpRoute.post("/api/notes").body({ text: v.string() }, { maxBytes })).toThrow("maxBytes must be a positive integer");
+    });
+
+    it.each(["json", "arrayBuffer"] as const)("still reads and bounds a body a middleware already consumed with c.req.%s()", async (reader) => {
+        expect.assertions(3);
+
+        const app = httpRouter();
+
+        app.use("*", async (c, next) => {
+            await c.req[reader]();
+            await next();
+        });
+        app.post("/api/notes", echoLength);
+
+        const send = async (body: string): Promise<Response> =>
+            app.fetch(new Request("https://x/api/notes", { body, method: "POST" }), { __lunoraCtx: context });
+
+        const accepted = await send('{"text":"hi"}');
+
+        expect(accepted.status).toBe(200);
+        await expect(accepted.json()).resolves.toStrictEqual({ length: 2 });
+        await expect(send(payloadOf(LIMIT + 1))).resolves.toMatchObject({ status: 413 });
+    });
+
+    it("leaves the body readable for a middleware that runs after the route", async () => {
+        expect.assertions(2);
+
+        const seen: unknown[] = [];
+        const app = httpRouter();
+
+        app.use("*", async (c, next) => {
+            await next();
+            const json: unknown = await c.req.json();
+            const bytes = await c.req.arrayBuffer();
+
+            seen.push(json, bytes.byteLength);
+        });
+        app.post("/api/notes", echoLength);
+
+        const response = await app.fetch(new Request("https://x/api/notes", { body: '{"text":"hi"}', method: "POST" }), { __lunoraCtx: context });
+
+        expect(response.status).toBe(200);
+        expect(seen).toStrictEqual([{ text: "hi" }, 13]);
+    });
+
+    it("answers the 413 when a middleware holds an unread clone of the request", async () => {
+        expect.assertions(1);
+
+        const app = httpRouter();
+        let discardCopy: (() => Promise<void> | undefined) | undefined;
+
+        // A tee'd stream's cancel settles only once both branches are cancelled, so nothing may wait on it.
+        app.use("*", async (c, next) => {
+            const copy = c.req.raw.clone();
+
+            discardCopy = async () => copy.body?.cancel();
+            await next();
+        });
+        app.post("/api/notes", echoLength);
+
+        const response = await app.fetch(new Request("https://x/api/notes", { body: payloadOf(LIMIT + 1), method: "POST" }), { __lunoraCtx: context });
+
+        expect(response.status).toBe(413);
+
+        await discardCopy?.();
+    });
+
+    it("leaves httpAction and plain router handlers to bound their own bodies", async () => {
+        expect.assertions(2);
+
+        const app = httpRouter();
+
+        app.post(
+            "/raw",
+            httpAction(async (_context, request) => {
+                const text = await request.text();
+
+                return Response.json({ bytes: text.length });
+            }),
+        );
+        app.post("/plain", async (c) => {
+            const text = await c.req.text();
+
+            return c.json({ bytes: text.length });
+        });
+
+        const send = async (path: string): Promise<unknown> => {
+            const response = await app.fetch(new Request(`https://x${path}`, { body: "a".repeat(2 * LIMIT), method: "POST" }), {
+                __lunoraCtx: context,
+            });
+
+            return response.json();
+        };
+
+        await expect(send("/raw")).resolves.toStrictEqual({ bytes: 2 * LIMIT });
+        await expect(send("/plain")).resolves.toStrictEqual({ bytes: 2 * LIMIT });
     });
 });
 

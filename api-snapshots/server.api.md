@@ -943,11 +943,19 @@ interface HttpRoute {
 }
 ```
 
+### `HttpRouteBodyOptions` (interface)
+
+```ts
+interface HttpRouteBodyOptions {
+    readonly maxBytes?: number;
+}
+```
+
 ### `HttpRouteBuilder` (interface)
 
 ```ts
 interface HttpRouteBuilder<SearchParams extends ArgsValidator, Body extends ArgsValidator, Params extends ArgsValidator, Output = undefined> {
-    body: <B extends ArgsValidator>(validators: B) => HttpRouteBuilder<SearchParams, B & Body, Params, Output>;
+    body: <B extends ArgsValidator>(validators: B, options?: HttpRouteBodyOptions) => HttpRouteBuilder<SearchParams, B & Body, Params, Output>;
     cacheControl: (value: string, options?: HttpRouteCacheOptions) => HttpRouteBuilder<SearchParams, Body, Params, Output>;
     cacheTag: (value: string) => HttpRouteBuilder<SearchParams, Body, Params, Output>;
     handler: [
