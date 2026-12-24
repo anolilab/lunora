@@ -1489,6 +1489,8 @@ export interface ScheduleRecord {
     pool?: string;
     /** Per-job retry policy; absent means the scheduler's built-in defaults. */
     retry?: ScheduleRetryPolicy;
+    /** The id of the user who scheduled a workflow/agent job; absent for a function target and for a job no user scheduled. */
+    runOwner?: string;
     scheduledFor: number;
 
     /** Set when the job's args hold `v.sensitive` values: the scheduler answers them as `"[redacted]"`. */

@@ -1291,6 +1291,7 @@ interface ScheduleRecord {
     instanceName?: string;
     pool?: string;
     retry?: ScheduleRetryPolicy;
+    runOwner?: string;
     scheduledFor: number;
     sensitive?: true;
     shardKey?: string;
