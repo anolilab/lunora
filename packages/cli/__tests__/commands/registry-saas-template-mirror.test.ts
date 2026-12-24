@@ -4,7 +4,8 @@
  * A template ships the COMPOSED result of `lunora registry add saas-ui-react`
  * rather than running it at clone time, so `templates/saas/lunora/` holds the
  * files the items would have written, plus the lock (`.lunora-registry.json`)
- * recording what each one was written as. Both halves drift on their own:
+ * recording what each item declares and what each file was written as. Both
+ * halves drift on their own:
  * the copies forked from their items (a `useForm` that mutated a ref during
  * render, a presence heartbeat without its payload caps), and the lock kept
  * hashes of files that had since changed. A stale lock hash is not cosmetic —
@@ -22,7 +23,8 @@ import { dirname, join, relative } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { readItemFile } from "../../src/commands/registry/reconcile";
+import { parseManifest } from "../../src/commands/registry/manifest";
+import { readItemFile, toLockManifest } from "../../src/commands/registry/reconcile";
 import type { RegistryFile } from "../../src/commands/registry/types";
 import { hashContent } from "../../src/util/registry-lock";
 
@@ -55,7 +57,7 @@ const TEMPLATE = join(repoRoot(), "templates", "saas");
 const CUSTOMISED = new Set(["lunora/auth/index.ts", "lunora/payment/index.ts"]);
 
 const lock = JSON.parse(readFileSync(join(TEMPLATE, "lunora", ".lunora-registry.json"), "utf8")) as {
-    items: Record<string, { files: Record<string, string> }>;
+    items: Record<string, { files: Record<string, string>; manifest?: unknown }>;
 };
 
 const items = Object.keys(lock.items).toSorted((a, b) => a.localeCompare(b));
@@ -83,14 +85,20 @@ describe("saas template mirrors the registry items it was composed from", () => 
         expect(cases.length).toBeGreaterThan(30);
     });
 
-    it.each(cases.filter(({ file }) => file.merge === "create-or-skip"))(
-        "the lock records $file.to as the $item item writes it",
-        ({ file, incoming, item }) => {
-            expect.assertions(1);
+    // `registry remove` refuses without this record, and judges shared files and dependents by it.
+    it.each(items)("the lock records what the %s item declares", (item) => {
+        expect.assertions(1);
 
-            expect(lock.items[item]?.files[file.to]).toBe(hashContent(incoming));
-        },
-    );
+        const raw: unknown = JSON.parse(readFileSync(join(repoRoot(), "registry", item, "registry.json"), "utf8"));
+
+        expect(lock.items[item]?.manifest).toStrictEqual(toLockManifest(parseManifest(raw, item)));
+    });
+
+    it.each(cases)("the lock records $file.to as the $item item writes it", ({ file, incoming, item }) => {
+        expect.assertions(1);
+
+        expect(lock.items[item]?.files[file.to]).toBe(hashContent(incoming));
+    });
 
     it.each(cases.filter(({ file }) => !CUSTOMISED.has(file.to)))("$file.to is what the $item item writes", ({ file, incoming }) => {
         expect.assertions(1);

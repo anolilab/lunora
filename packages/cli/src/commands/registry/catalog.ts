@@ -8,7 +8,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "@visulima/path";
 
 import { displaySafe } from "../../../../../shared/display-safe";
-import parseManifest from "./manifest";
+import { parseManifest } from "./manifest";
 
 /** One catalog entry as `lunora registry list` reports it. */
 interface CatalogItem {

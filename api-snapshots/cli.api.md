@@ -535,6 +535,12 @@ interface RegistryFile {
 }
 ```
 
+### `RegistryFileState` (type)
+
+```ts
+type RegistryFileState = "edited" | "missing" | "unchanged" | "unsafe" | "untracked";
+```
+
 ### `RegistryManifest` (interface)
 
 ```ts
@@ -551,6 +557,54 @@ interface RegistryManifest {
     pnpmDeniedBuilds?: ReadonlyArray<string>;
     requires?: ReadonlyArray<string>;
     title?: string;
+}
+```
+
+### `RegistryRemovalData` (interface)
+
+```ts
+interface RegistryRemovalData {
+    deleted: string[];
+    items: string[];
+    kept: {
+        path: string;
+        reason: string;
+    }[];
+    leftovers: string[];
+}
+```
+
+### `RegistryStatusData` (interface)
+
+```ts
+interface RegistryStatusData {
+    items: RegistryStatusItem[];
+}
+```
+
+### `RegistryStatusItem` (interface)
+
+```ts
+interface RegistryStatusItem {
+    files: {
+        path: string;
+        state: RegistryFileState;
+    }[];
+    name: string;
+    outdatedRecord: boolean;
+    requires: string[];
+}
+```
+
+### `RemoveCommandOptions` (interface)
+
+```ts
+interface RemoveCommandOptions {
+    cwd?: string;
+    dryRun?: boolean;
+    force?: boolean;
+    logger: Logger;
+    names: ReadonlyArray<string>;
 }
 ```
 
@@ -666,6 +720,15 @@ interface SpawnResult {
 
 ```ts
 type Spawner = (descriptor: SpawnDescriptor) => Promise<SpawnResult>;
+```
+
+### `StatusCommandOptions` (interface)
+
+```ts
+interface StatusCommandOptions {
+    cwd?: string;
+    logger: Logger;
+}
 ```
 
 ### `StreamingFetchLike` (type)
@@ -903,6 +966,18 @@ const runInitCommand: (options: InitCommandOptions) => Promise<InitCommandResult
 
 ```ts
 const runMigrateGenerateCommand: (options: MigrateGenerateCommandOptions) => MigrateGenerateCommandResult;
+```
+
+### `runRegistryRemoveCommand` (const)
+
+```ts
+const runRegistryRemoveCommand: (options: RemoveCommandOptions) => Promise<CommandResult<RegistryRemovalData>>;
+```
+
+### `runRegistryStatusCommand` (const)
+
+```ts
+const runRegistryStatusCommand: (options: StatusCommandOptions) => Promise<CommandResult<RegistryStatusData>>;
 ```
 
 ### `runRegistryViewCommand` (const)

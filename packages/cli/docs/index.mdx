@@ -24,7 +24,7 @@ lunora view                             # open the Lunora studio in your browser
 lunora docs [section]                   # open the docs site in your browser
 lunora info [--format json] [--bindings] # versions + wrangler summary; --bindings for the manifest
 lunora doctor [--strict] [--format <pretty|json>]  # preflight the project (bindings, placeholders, secrets)
-lunora registry <add|list|view|build>   # component registry (add/list: --format json)
+lunora registry <add|list|view|status|remove|build>   # component registry
 lunora rules <install|check>            # install the AI agent skills into .agents/skills/
 
 # Develop
@@ -2655,8 +2655,18 @@ Fetch and manage reusable Lunora components (queries, mutations, UI widgets):
 lunora registry list
 lunora registry view auth/session-token
 lunora registry add auth/session-token
+lunora registry status                    # installed items; which files are edited or missing
+lunora registry remove presence           # delete an item's files
 lunora registry build --from ./registry   # regenerate the local catalog index.json
 ```
+
+`remove` deletes all the named items' files or none of them. It refuses when a
+file has local edits (`--force` overrides this) or another installed item
+requires one you named, and keeps files another item still uses. It does not edit
+`package.json`, `wrangler.jsonc`, `.dev.vars` or `lunora/schema.ts`; it lists what
+the items left in them. `--dry-run` previews, and `add`, `list`, `status` and
+`remove` accept `--format json`. See
+[Removing items](/docs/concepts/registry-items#removing-items).
 
 ### `lunora rules`
 

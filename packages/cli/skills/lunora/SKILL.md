@@ -107,7 +107,9 @@ Most add-ons install as a registry item: `lunora add <feature>` (or
 `lunora registry add <item>`) scaffolds the `lunora/` glue, wrangler bindings
 and `.dev.vars` entries, then prints post-install steps. Browse with
 `lunora registry list`, preview with `lunora registry view <item>`. Read the
-installed item's README and the package's `docs/` for the API.
+installed item's README and the package's `docs/` for the API. `lunora registry
+status` shows what is installed and edited; `lunora registry remove <item>`
+deletes an item's files and lists what it left in shared files.
 
 | Goal                                          | Install / package                                          |
 | --------------------------------------------- | ---------------------------------------------------------- |

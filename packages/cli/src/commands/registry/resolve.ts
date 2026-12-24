@@ -12,7 +12,7 @@ import { downloadTemplate } from "giget";
 import type { Logger } from "../../util/logger";
 import { resolvePinnedSourceRef, resolveSourceRef } from "../../util/source-ref";
 import { isCustomRegistrySource } from "./apply";
-import parseManifest from "./manifest";
+import { parseManifest } from "./manifest";
 import type { AddCommandOptions, RegistryManifest, ResolvedItem } from "./types";
 
 const DEFAULT_SOURCE_BASE = "gh:anolilab/lunora/registry";
@@ -238,7 +238,7 @@ const resolvePlan = async (names: ReadonlyArray<string>, options: AddCommandOpti
 
         inProgress.delete(name);
         seen.add(name);
-        items.push({ directory, manifest });
+        items.push({ directory, manifest, name });
     };
 
     try {
