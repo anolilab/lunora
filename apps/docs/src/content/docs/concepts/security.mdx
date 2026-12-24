@@ -337,9 +337,11 @@ can't exhaust the worker's memory. This is always on, and a few routes that move
 real bytes declare a larger budget of their own (the Studio's KV value `PUT`, the
 storage object upload).
 
-Your own `httpRouter` routes are **not** capped: the request body is yours to
-read, so the budget is yours to choose. Read it with a limit if the route accepts
-uploads.
+A typed `httpRoute` body is capped at 1 MiB too, counted as the bytes arrive, and
+each route can [raise or lower it](/docs/concepts/http-endpoints#request-body-limit).
+`httpAction`, plain router handlers and `.stream()` handlers are **not** capped:
+they read their own bodies, so bound the read yourself on any route an untrusted
+caller can reach.
 
 ## Auth, cookies, and secrets
 

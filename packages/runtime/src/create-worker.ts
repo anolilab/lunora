@@ -7684,8 +7684,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
      * routes: an upload route 413'd a 2 MiB POST before the router ever ran,
      * while the identical 2 MiB sent chunked sailed straight through, so on that
      * plane it was neither a cap the app could rely on nor one it could raise.
-     * Whether app routes deserve a body cap is a separate, deliberate decision;
-     * this is not one.
+     * A typed `httpRoute` body is capped where it is read, in `@lunora/server`,
+     * with a per-route budget; a handler that reads its own body bounds it itself.
      * @throws LunoraError `PAYLOAD_TOO_LARGE` when the declared length exceeds the route's cap
      */
     const enforceDeclaredBodyLimit = (request: Request, url: URL): void => {

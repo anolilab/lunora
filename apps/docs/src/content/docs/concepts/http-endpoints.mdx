@@ -180,6 +180,33 @@ stream and replays the last id; the client method and the hook do not, so a fail
 stays in `error` until its arguments change or it remounts. Pass `idleTimeoutMs: 0` to
 turn the bound off for a route behind a proxy that does not forward comment frames.
 
+### Request body limit
+
+A route reads at most **1 MiB** of the body it declares with `.body()`. The bytes
+are counted as they arrive, so a missing or understated `Content-Length` does not
+get past the limit. A larger body gets a `413 PAYLOAD_TOO_LARGE` and the handler
+does not run. Set `maxBytes` to raise or lower the limit for one route:
+
+```ts
+export const importTodos = httpRoute
+    .post("/api/todos/import")
+    .body({ todos: v.array(v.object({ text: v.string() })) }, { maxBytes: 5 * 1_048_576 })
+    .handler(async ({ ctx, body }) => ctx.runMutation(api.todos.import, body));
+```
+
+The whole body is held in memory while it is parsed, so raise the limit only as
+far as the route needs. For file uploads, use
+[file storage](/docs/concepts/file-storage) instead of a JSON body.
+
+A middleware that reads the body before the route does so without this limit: the
+route still answers `413`, but only after the middleware has buffered it. A
+middleware that reads it after the route gets it only when it was within the
+limit: after a `413` there is nothing left to read, and reading throws.
+
+`httpAction` and plain router handlers read their own bodies and have no limit.
+The same holds for a `.stream()` handler that reads `request`: the route itself
+never reads the body.
+
 ## How routes mount in the worker
 
 `httpRouter()` pre-wires a middleware that lifts the runtime-injected request

@@ -15,9 +15,10 @@ import { LunoraError } from "./errors";
 
 /**
  * The maximum request-body size (1 MiB) the planes the framework dispatches
- * accept — the reserved `/_lunora/*` surface and the `/api/auth/*` plane. An
- * app's own `httpRouter` routes read their own bodies and so choose their own
- * budget; the entry-point fast-path deliberately does not pre-reject them.
+ * accept — the reserved `/_lunora/*` surface and the `/api/auth/*` plane. The
+ * app's `httpRouter` routes are outside this cap and the entry-point fast-path
+ * does not pre-reject them: a typed `httpRoute` body has its own per-route limit
+ * in `@lunora/server`, and `httpAction` or plain handlers read their own bodies.
  * Enforced in two layers: a cheap (forgeable) `Content-Length` fast-path at the
  * entry point, and an authoritative byte budget applied while reading the body —
  * `parseEnvelope`, `parseMigrateRequest`, `parseExportBody`, and `streamingImport`
