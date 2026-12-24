@@ -179,10 +179,11 @@ actually found here):
   `SECRET_ENCRYPTION_KEY` was rotated after the dump was taken. The sealed
   tokens are only as recoverable as the key that opens them: **back the key up
   separately, and never rotate it without taking a fresh dump afterwards.**
-- The admin surface 401s on a dump taken before the token re-seal (README,
-  "Sealed platform tokens") once the unbound fallback has been removed: its rows
-  carry no cipher version. Restore such a dump only into a build that still has
-  the fallback and the `token-reseal` sweep, and let the sweep run.
+- The admin surface 401s on a dump or Time Travel point from before the token
+  re-seal (README, "Sealed platform tokens") once the unbound fallback has been
+  removed: its rows carry no cipher version. Restore such a point only into a
+  build that still has the fallback and the `token-reseal` sweep, and let the
+  sweep run.
 
 ## Tenant data
 

@@ -1194,8 +1194,9 @@ per table per tick and logs `[token-reseal]` with `resealed`, `remaining`,
 `failed` (no key opens the row, so it is left alone) and `truncated` (the read
 stopped at the page cap). Once `remaining` and `failed` are 0 and nothing is
 `truncated` for both tables on every cell, delete the sweep and the unbound branch of
-`resolveAdminToken` and `unsealAccount` — but not before the oldest control-plane
-dump anyone would restore postdates the re-seal (`docs/RESTORE.md`). A re-sealed
+`resolveAdminToken` and `unsealAccount` — but not before the oldest restore point
+anyone would use postdates the re-seal: every retained dump, and D1 Time Travel's
+30-day window (`docs/RESTORE.md`). A re-sealed
 row does not open in a build from before this binding, so rolling the Worker
 back past it breaks every deployment's admin proxy, fan-out and rollback. A
 pre-binding build also still writes: a Cloudflare-account rotation it handles
