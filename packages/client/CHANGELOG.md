@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.350](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.349...@lunora/client@1.0.0-alpha.350) (2026-12-24)
+
+- fix(client): refuse a `.` or `..` httpStream path param (#2230)
+
 ## @lunora/client [1.0.0-alpha.349](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.348...@lunora/client@1.0.0-alpha.349) (2026-12-24)
 
 - fix(client): mirror the scheduler's runOwner on ScheduleRecord (#2216)

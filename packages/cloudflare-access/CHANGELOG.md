@@ -1,3 +1,7 @@
+## @lunora/cloudflare-access [1.0.0-alpha.264](https://github.com/anolilab/lunora/compare/@lunora/cloudflare-access@1.0.0-alpha.263...@lunora/cloudflare-access@1.0.0-alpha.264) (2026-12-24)
+
+- feat(cli): sign in to Cloudflare Access with the OAuth device flow (#2227)
+
 ## @lunora/cloudflare-access [1.0.0-alpha.263](https://github.com/anolilab/lunora/compare/@lunora/cloudflare-access@1.0.0-alpha.262...@lunora/cloudflare-access@1.0.0-alpha.263) (2026-12-24)
 
 - fix(jwt-auth): refuse a non-numeric clockTolerance at startup (#2207)

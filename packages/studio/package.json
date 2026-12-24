@@ -1,6 +1,6 @@
 {
     "name": "@lunora/studio",
-    "version": "1.0.0-alpha.415",
+    "version": "1.0.0-alpha.416",
     "description": "The Lunora Studio: a local admin UI for your schema, data, logs, and advisors",
     "keywords": [
         "admin-ui",
@@ -77,9 +77,9 @@
         "@lingui/message-utils": "catalog:i18n",
         "@lunora/advisor": "^1.0.0-alpha.310",
         "@lunora/bindings": "^1.0.0-alpha.159",
-        "@lunora/client": "^1.0.0-alpha.347",
+        "@lunora/client": "^1.0.0-alpha.350",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
-        "@lunora/react": "^1.0.0-alpha.326",
+        "@lunora/react": "^1.0.0-alpha.328",
         "@lunora/wire": "^1.0.0-alpha.10",
         "@tanstack/react-query": "catalog:frontend",
         "@tanstack/react-router": "catalog:frontend",

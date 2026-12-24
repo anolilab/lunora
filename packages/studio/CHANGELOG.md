@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.416](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.415...@lunora/studio@1.0.0-alpha.416) (2026-12-24)
+
+- fix(client): refuse a `.` or `..` httpStream path param (#2230)
+
 ## @lunora/studio [1.0.0-alpha.415](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.414...@lunora/studio@1.0.0-alpha.415) (2026-12-23)
 
 - fix(do)!: retry vector syncs that fail after their write committed (#2163)

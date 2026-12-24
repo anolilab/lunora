@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.328](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.327...@lunora/react@1.0.0-alpha.328) (2026-12-24)
+
+- fix(client): refuse a `.` or `..` httpStream path param (#2230)
+
 ## @lunora/react [1.0.0-alpha.327](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.326...@lunora/react@1.0.0-alpha.327) (2026-12-23)
 
 - feat(client): report every query answer and seed auth from ssr (#2158)

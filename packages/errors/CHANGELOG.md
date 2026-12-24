@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.121](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.120...@lunora/errors@1.0.0-alpha.121) (2026-12-24)
+
+- fix(client): refuse a `.` or `..` httpStream path param (#2230)
+
 ## @lunora/errors [1.0.0-alpha.120](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.119...@lunora/errors@1.0.0-alpha.120) (2026-12-23)
 
 - feat(server): let upsert restore a soft-deleted row (#2187)

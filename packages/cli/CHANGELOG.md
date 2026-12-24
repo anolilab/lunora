@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.570](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.569...@lunora/cli@1.0.0-alpha.570) (2026-12-24)
+
+- feat(cli): sign in to Cloudflare Access with the OAuth device flow (#2227)
+
 ## @lunora/cli [1.0.0-alpha.569](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.568...@lunora/cli@1.0.0-alpha.569) (2026-12-24)
 
 - feat(cli)!: add registry status and remove (#2211)
