@@ -152,6 +152,8 @@ interface AddCommandResult extends CommandResult<RegistryCommandData> {
 interface ResolvedItem {
     directory: string;
     manifest: RegistryManifest;
+    /** The name it was asked for by (on the command line or in `requires`), which its manifest may not repeat. */
+    name: string;
 }
 
 /** Outcome of reconciling a single file. */

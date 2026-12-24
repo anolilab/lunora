@@ -3,65 +3,198 @@
         "auth": {
             "files": {
                 "lunora/auth/index.ts": "b122f277d4bdd81102ee497ad51a8a76067aa7bca7254cb4da300e5c7f02255f"
+            },
+            "manifest": {
+                "bindings": [
+                    {
+                        "names": ["binding:DB"],
+                        "path": ["d1_databases"]
+                    }
+                ],
+                "deps": ["@lunora/auth", "@lunora/mail", "@lunora/server"],
+                "entrypointReexports": [],
+                "envVars": ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "MAIL_FROM"],
+                "files": ["lunora/auth/index.ts"],
+                "pnpmDeniedBuilds": [],
+                "requires": []
             }
         },
         "ratelimit": {
             "files": {
                 "lunora/ratelimit/index.ts": "5df851bac91101c526f7ef22422c08fc00e6b19fb806f44bd08b2dfde38b7191"
+            },
+            "manifest": {
+                "bindings": [],
+                "deps": ["@lunora/ratelimit", "@lunora/server"],
+                "entrypointReexports": [],
+                "envVars": [],
+                "files": ["lunora/ratelimit/schema.ts", "lunora/ratelimit/policies.ts", "lunora/ratelimit/index.ts"],
+                "pnpmDeniedBuilds": [],
+                "requires": []
             }
         },
         "saas": {
             "files": {
                 "lunora/identity.ts": "edc458c3bbbbfb369a3ec5f0aa422bf8aed1bb9089221617b5ef767541f5d8e8",
                 "lunora/saas/index.ts": "a0d52328d9d360a286edcf0359b92ef6f058d84ff3847bb84dffb70a2c8aaf89"
+            },
+            "manifest": {
+                "bindings": [],
+                "deps": ["@lunora/d1", "@lunora/errors", "@lunora/ratelimit", "@lunora/server"],
+                "entrypointReexports": [],
+                "envVars": [],
+                "files": ["lunora/identity.ts", "lunora/saas/schema.ts", "lunora/saas/index.ts"],
+                "pnpmDeniedBuilds": [],
+                "requires": ["auth", "ratelimit"]
             }
         },
         "payment": {
             "files": {
                 "lunora/payment/index.ts": "5b1ac07ad363ecf3d299bb545d0ea35daa8ed4733ca6e4a899f219d1474c97d0"
+            },
+            "manifest": {
+                "bindings": [
+                    {
+                        "names": ["APP_BASE_URL"],
+                        "path": ["vars"]
+                    }
+                ],
+                "deps": ["@lunora/payment", "@lunora/errors", "@lunora/server", "stripe"],
+                "entrypointReexports": [],
+                "envVars": ["APP_BASE_URL", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"],
+                "files": ["lunora/payment/index.ts"],
+                "pnpmDeniedBuilds": [],
+                "requires": []
             }
         },
         "presence": {
             "files": {
                 "lunora/presence/index.ts": "d6a3863d5dbaa439750c04b4a1b2061f98d0a88a8c119e619ec60042beab7692"
+            },
+            "manifest": {
+                "bindings": [],
+                "deps": ["@lunora/errors", "@lunora/server", "@lunora/ratelimit"],
+                "entrypointReexports": [],
+                "envVars": [],
+                "files": ["lunora/presence/schema.ts", "lunora/presence/index.ts"],
+                "pnpmDeniedBuilds": [],
+                "requires": []
             }
         },
         "ai": {
             "files": {
                 "lunora/ai/index.ts": "5db9e10528619a6b82f86515988d7a5bc41ff756328156622d88f6eef3aa2284"
+            },
+            "manifest": {
+                "bindings": [
+                    {
+                        "names": ["binding"],
+                        "path": ["ai"]
+                    }
+                ],
+                "deps": ["@ai-sdk/provider-utils", "@lunora/ai", "@lunora/errors", "@lunora/ratelimit", "@lunora/server", "agents", "ai"],
+                "entrypointReexports": [],
+                "envVars": [],
+                "files": ["lunora/ai/index.ts"],
+                "pnpmDeniedBuilds": ["core-js-pure"],
+                "requires": []
             }
         },
         "flags": {
             "files": {
                 "lunora/flags.ts": "19ff22015b2127147c7e332f84a8b8d1bea51aa10da6d7889bd31d7ebbfbc13f"
+            },
+            "manifest": {
+                "bindings": [],
+                "deps": ["@lunora/flags", "@lunora/server"],
+                "entrypointReexports": [],
+                "envVars": [],
+                "files": ["lunora/flags.ts"],
+                "pnpmDeniedBuilds": [],
+                "requires": []
             }
         },
         "mail": {
             "files": {
                 "lunora/mail/index.ts": "9bcf7316ca1b4a43598273b5bf61514a50b60afd0ab40ba8e0eb9b19ef5b76b0"
+            },
+            "manifest": {
+                "bindings": [
+                    {
+                        "names": ["name:SEND_EMAIL"],
+                        "path": ["send_email"]
+                    }
+                ],
+                "deps": ["@lunora/mail", "@lunora/server"],
+                "entrypointReexports": [],
+                "envVars": ["MAIL_FROM"],
+                "files": ["lunora/mail/index.ts"],
+                "pnpmDeniedBuilds": [],
+                "requires": []
             }
         },
         "storage": {
             "files": {
                 "lunora/storage/index.ts": "41563e32a3d8c3f3158eb36424233a4307421094d4262a8f5577e9d652ca1c39"
+            },
+            "manifest": {
+                "bindings": [
+                    {
+                        "names": ["binding:UPLOADS"],
+                        "path": ["r2_buckets"]
+                    }
+                ],
+                "deps": ["@lunora/storage", "@lunora/errors", "@lunora/server", "@lunora/ratelimit"],
+                "entrypointReexports": [],
+                "envVars": ["STORAGE_SIGNING_SECRET", "STORAGE_PUBLIC_BASE_URL"],
+                "files": ["lunora/storage/index.ts"],
+                "pnpmDeniedBuilds": [],
+                "requires": []
             }
         },
         "queue": {
             "files": {
                 "lunora/queues.ts": "e8464909c9c956ace1f6fac1b4715dd246f49f795822c0fa3777b39ab6c6c58b"
+            },
+            "manifest": {
+                "bindings": [],
+                "deps": ["@lunora/queue", "@lunora/server"],
+                "entrypointReexports": [],
+                "envVars": [],
+                "files": ["lunora/queues.ts"],
+                "pnpmDeniedBuilds": [],
+                "requires": []
             }
         },
         "workflow": {
             "files": {
                 "lunora/workflows.ts": "9c184c30c2e81dbeec88743acc107158fc2896e80cea34d41e06505c2e27a18b"
+            },
+            "manifest": {
+                "bindings": [],
+                "deps": ["@lunora/workflow", "@lunora/server"],
+                "entrypointReexports": [],
+                "envVars": [],
+                "files": ["lunora/workflows.ts"],
+                "pnpmDeniedBuilds": [],
+                "requires": []
             }
         },
         "crons": {
             "files": {
                 "lunora/crons.ts": "ab9c41bfbc60fee759f9eb209c018f4631d64e262a8d94b4c07de565932189e1",
                 "lunora/crons/jobs.ts": "e61199c5acc7ec779f800dba91ec9f5b7778a3d8cbf4764765ef7f0ae9461c92"
+            },
+            "manifest": {
+                "bindings": [],
+                "deps": ["@lunora/scheduler", "@lunora/server"],
+                "entrypointReexports": [],
+                "envVars": [],
+                "files": ["lunora/crons.ts", "lunora/crons/jobs.ts"],
+                "pnpmDeniedBuilds": [],
+                "requires": []
             }
         }
     },
-    "version": 1
+    "version": 2
 }

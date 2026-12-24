@@ -200,4 +200,4 @@ const insertSchemaExtension = (source: string, key: string): InsertSchemaExtensi
 };
 
 export type { InsertSchemaExtensionResult };
-export { insertSchemaExtension };
+export { insertSchemaExtension, startMarker };

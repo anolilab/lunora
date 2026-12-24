@@ -344,7 +344,8 @@ export default defineConfig({
                 "api-snapshots/**",
                 // `lunora/.lunora-registry.json` is the registry lockfile
                 // `lunora registry add` writes (`packages/cli/src/util/registry-lock.ts`):
-                // a map of copied-file paths to their SHA-256 content hashes. A
+                // copied-file paths with their SHA-256 content hashes, and the names of
+                // the resources each item declares (env var names among them). A
                 // path like `.../core/reset-password.ts` puts a credential-shaped
                 // word next to 64 hex characters, which is exactly the shape
                 // `kingfisher.generic.5` looks for — but the hash is a digest of a

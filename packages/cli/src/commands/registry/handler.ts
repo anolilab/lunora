@@ -3,14 +3,18 @@ import { defineHandler } from "../../util/command";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { RegistryOptions } from "./command";
 import { runAddCommand, runBuildIndexCommand, runRegistryViewCommand } from "./commands";
+import type { RegistryRemovalData, RegistryStatusData } from "./installed";
+import { runRegistryRemoveCommand, runRegistryStatusCommand } from "./installed";
 import type { RegistryCommandData } from "./types";
 
+type RegistryData = RegistryCommandData | RegistryRemovalData | RegistryStatusData;
+
 /**
- * `lunora registry` handler — dispatches `add | list | view | build` to the
- * orchestrators in `./index`. The remaining positionals after the subcommand are
- * item names.
+ * `lunora registry` handler — dispatches `add | list | view | status | remove |
+ * build` to the orchestrators behind `./index`. The remaining positionals after
+ * the subcommand are item names.
  */
-const execute: CommandHandler<RegistryOptions> = defineHandler<RegistryOptions, RegistryCommandData>(({ argument, cwd, format, logger, options }) => {
+const execute: CommandHandler<RegistryOptions> = defineHandler<RegistryOptions, RegistryData>(({ argument, cwd, format, logger, options }) => {
     const subcommand = argument[0];
     const names = argument.slice(1);
 
@@ -60,11 +64,34 @@ const execute: CommandHandler<RegistryOptions> = defineHandler<RegistryOptions, 
         });
     }
 
+    if (subcommand === "status") {
+        if (names.length === 0) {
+            return runRegistryStatusCommand({ cwd, logger });
+        }
+
+        const error = "registry status takes no item names";
+
+        logger.error(error);
+
+        return { code: EXIT_CODE.USAGE, error };
+    }
+
+    if (subcommand === "remove") {
+        return runRegistryRemoveCommand({
+            cwd,
+            // `--diff` is a preview on `add`; it must not delete here.
+            dryRun: options.dryRun === true || options.diff === true,
+            force: options.force === true,
+            logger,
+            names,
+        });
+    }
+
     if (subcommand === "build") {
         return runBuildIndexCommand({ check: options.check === true, cwd, from: options.from, logger, names: [], out: options.out });
     }
 
-    const message = "registry: unknown subcommand. Usage: lunora registry <add|list|view|build> [names…]";
+    const message = "registry: unknown subcommand. Usage: lunora registry <add|list|view|status|remove|build> [names…]";
 
     logger.error(message);
 

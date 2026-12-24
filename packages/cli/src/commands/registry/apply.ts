@@ -923,6 +923,18 @@ const freshArrayEntries = (existing: ReadonlyArray<unknown>, incoming: ReadonlyA
     return fresh;
 };
 
+/**
+ * The names a binding adds under its key path: each entry's claimed name for an
+ * array, the keys for an object, none for a scalar.
+ */
+const bindingNames = (value: unknown): string[] => {
+    if (Array.isArray(value)) {
+        return value.map((entry) => bindingNameOf(entry)).filter((name): name is string => name !== undefined);
+    }
+
+    return typeof value === "object" && value !== null ? Object.keys(value) : [];
+};
+
 /** Narrowing guard that yields `unknown[]` (not `any[]`) from `Array.isArray`. */
 const isUnknownArray = (value: unknown): value is unknown[] => Array.isArray(value);
 
@@ -1335,12 +1347,16 @@ const confirmDepMutation = async (items: ReadonlyArray<{ manifest: RegistryManif
 };
 
 export {
+    ALLOWED_BINDING_ROOTS,
     applyDeps,
     applyItemResources,
+    bindingNames,
     confirmDepMutation,
     declaredDependency,
     isCustomRegistrySource,
     planFamilySpecifiers,
+    PNPM_WORKSPACE_FILE,
+    readAt,
     resolveDepRange,
     resolvePinnedDepVersions,
     rewriteUmbrellaImports,

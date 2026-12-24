@@ -12,8 +12,28 @@ export type { InitCommandOptions, InitCommandResult, Template } from "./commands
 export { runInitCommand } from "./commands/init/handler";
 export type { MigrateGenerateCommandOptions, MigrateGenerateCommandResult } from "./commands/migrate/handler";
 export { runMigrateGenerateCommand } from "./commands/migrate/handler";
-export type { AddCommandOptions, AddCommandResult, RegistryBinding, RegistryFile, RegistryManifest } from "./commands/registry/index";
-export { buildRegistryIndex, parseManifest, runAddCommand, runBuildIndexCommand, runRegistryViewCommand } from "./commands/registry/index";
+export type {
+    AddCommandOptions,
+    AddCommandResult,
+    RegistryBinding,
+    RegistryFile,
+    RegistryFileState,
+    RegistryManifest,
+    RegistryRemovalData,
+    RegistryStatusData,
+    RegistryStatusItem,
+    RemoveCommandOptions,
+    StatusCommandOptions,
+} from "./commands/registry/index";
+export {
+    buildRegistryIndex,
+    parseManifest,
+    runAddCommand,
+    runBuildIndexCommand,
+    runRegistryRemoveCommand,
+    runRegistryStatusCommand,
+    runRegistryViewCommand,
+} from "./commands/registry/index";
 export type { ResetCommandOptions, ResetCommandResult } from "./commands/reset/handler";
 export { runResetCommand } from "./commands/reset/handler";
 export type { FetchLike, RunCommandOptions, RunCommandResult } from "./commands/run/handler";

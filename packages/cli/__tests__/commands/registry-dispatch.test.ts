@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { runAddCommand as RunAdd, runBuildIndexCommand as RunBuildIndex, runRegistryViewCommand as RunView } from "../../src/commands/registry/commands";
+import type { runRegistryRemoveCommand as RunRemove } from "../../src/commands/registry/installed";
 
 const runAddCommand = vi.fn<typeof RunAdd>(async () => {
     return { bindings: [], code: 0, deps: [], skipped: [], written: [] };
@@ -26,6 +27,14 @@ const runRegistryViewCommand = vi.fn<typeof RunView>(async () => {
 // mock aimed at the barrel no longer intercepts anything.
 vi.mock(import("../../src/commands/registry/commands"), async (importOriginal) => {
     return { ...(await importOriginal()), runAddCommand, runBuildIndexCommand, runRegistryViewCommand };
+});
+
+const runRegistryRemoveCommand = vi.fn<typeof RunRemove>(async () => {
+    return { code: 0 };
+});
+
+vi.mock(import("../../src/commands/registry/installed"), async (importOriginal) => {
+    return { ...(await importOriginal()), runRegistryRemoveCommand };
 });
 
 const { execute } = await import("../../src/commands/registry/handler");
@@ -62,6 +71,34 @@ describe("lunora registry dispatch", () => {
         expect(runAddCommand.mock.calls[0]?.[0]).toMatchObject({ allowUnsafeSource: true });
         expect(runAddCommand.mock.calls[1]?.[0]).toMatchObject({ allowUnsafeSource: true, list: true });
         expect(runRegistryViewCommand.mock.calls[0]?.[0]).toMatchObject({ allowUnsafeSource: true });
+    });
+
+    it("never deletes from `remove` under either preview flag", async () => {
+        expect.assertions(3);
+
+        await run(["remove", "auth"], { dryRun: true });
+        await run(["remove", "auth"], { diff: true });
+        await run(["remove", "auth"], { force: true });
+
+        expect(runRegistryRemoveCommand.mock.calls[0]?.[0]).toMatchObject({ dryRun: true, force: false });
+        expect(runRegistryRemoveCommand.mock.calls[1]?.[0]).toMatchObject({ dryRun: true });
+        expect(runRegistryRemoveCommand.mock.calls[2]?.[0]).toMatchObject({ dryRun: false, force: true, names: ["auth"] });
+    });
+
+    it("says why `status` with item names is refused", async () => {
+        expect.assertions(1);
+
+        const errors: string[] = [];
+        const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
+            errors.push(String(chunk));
+
+            return true;
+        });
+
+        await run(["status", "auth"], {});
+        spy.mockRestore();
+
+        expect(errors.join("")).toContain("takes no item names");
     });
 
     it("leaves the override off when the flag is absent", async () => {

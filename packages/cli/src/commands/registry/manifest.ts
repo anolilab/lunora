@@ -26,7 +26,7 @@ const VALID_ENV_NAME = /^[A-Za-z_]\w*$/u;
  * Restricting it to a single safe identifier segment stops a hostile manifest
  * from injecting a path separator or breaking out of the import to smuggle code.
  */
-const VALID_ITEM_NAME = /^[A-Za-z0-9][\w-]*$/u;
+const VALID_ITEM_NAME: RegExp = /^[A-Za-z0-9][\w-]*$/u;
 
 /**
  * A valid registry item `entrypointReexports[].module` path. Restricting it to
@@ -247,4 +247,4 @@ const parseManifest = (raw: unknown, itemName: string): RegistryManifest => {
     };
 };
 
-export default parseManifest;
+export { isInstallDestination, parseManifest, VALID_ITEM_NAME };

@@ -31,6 +31,51 @@ lunora registry add auth --diff      # preview file-level changes
 `lunora add auth` and `lunora add email` are friendlier front doors over the
 same machinery.
 
+## Removing items
+
+```bash
+lunora registry status                 # installed items and the state of each file
+lunora registry remove presence --dry-run
+lunora registry remove presence        # delete its files
+lunora registry remove saas ratelimit  # several at once
+```
+
+`add` records each item in `lunora/.lunora-registry.json`. Commit that file:
+`status` and `remove` work from it.
+
+`status` marks each file `unchanged`, `edited`, `missing`, `untracked` (it
+already existed, so `add` did not write it) or `unsafe` (not a regular file, or
+reached through a symlink).
+
+`remove` checks every file of every named item first, and deletes nothing if any
+of these is true:
+
+- a file has local edits (`--force` deletes it);
+- a file it would delete is `unsafe`;
+- another installed item requires one you named. Name both in the same command.
+
+It never deletes a file that another installed item also declares, a file `add`
+did not write, `lunora/schema.ts`, or a file that something staying behind still
+imports: `lunora/schema.ts`, the worker entry, or another item's file. It does not
+search the rest of your code for imports. It also leaves the `.new` copies a
+conflicting `add` wrote, and lists them. A file it keeps is yours from then on:
+once the import is gone, delete it by hand.
+
+`add` also edits files your project shares: `package.json`, `wrangler.jsonc`,
+`.dev.vars`, `pnpm-workspace.yaml`, the worker entry and `lunora/schema.ts`.
+`remove` does not edit them. It lists the entries of the removed items that are
+still there, so you can decide what to take out.
+
+A table from a schema extension stays wired until you delete its
+`lunora:add:<item>` blocks from `lunora/schema.ts`. Do that **before** `remove`
+and the item's schema source is deleted with the rest; do it afterwards and you
+delete that file yourself. Removing a table from the schema does not delete its
+data.
+
+A lock written by an older CLI does not record what items use or require, so
+`remove` refuses until you run `lunora registry add` again for the items it
+names.
+
 ## The manifest
 
 An item is a directory containing a `registry.json` plus the files it scaffolds:

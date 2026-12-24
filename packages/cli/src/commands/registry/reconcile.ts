@@ -15,11 +15,11 @@ import { dirname, join, relative } from "@visulima/path";
 
 import { insertSchemaExtension } from "../../util/insert-schema-extension";
 import type { Logger } from "../../util/logger";
-import type { RegistryLock } from "../../util/registry-lock";
-import { hashContent, readLock, recordedHash, recordFile, writeLock } from "../../util/registry-lock";
+import type { LockManifest, RegistryLock } from "../../util/registry-lock";
+import { hashContent, readLock, recordedHash, recordFile, recordManifest, writeLock } from "../../util/registry-lock";
 import renderDiff from "../../util/text-diff";
-import { applyItemResources, planFamilySpecifiers, rewriteUmbrellaImports } from "./apply";
-import type { EntrypointReexport, ReconcileOptions, ReconcileOutcome, RegistryFile, ResolvedItem } from "./types";
+import { ALLOWED_BINDING_ROOTS, applyItemResources, bindingNames, planFamilySpecifiers, rewriteUmbrellaImports } from "./apply";
+import type { EntrypointReexport, ReconcileOptions, ReconcileOutcome, RegistryFile, RegistryManifest, ResolvedItem } from "./types";
 
 /** Code files whose `@lunora/*` base imports are rewritten to `lunorash/*` for umbrella projects. */
 const CODE_FILE_RE = /\.[cm]?[jt]sx?$/u;
@@ -98,6 +98,7 @@ const reconcileSchemaExtension = (
     itemDirectory: string,
     projectRoot: string,
     logger: Logger,
+    lock: RegistryLock,
     diff: boolean,
     useUmbrella: boolean,
 ): ReconcileOutcome => {
@@ -112,10 +113,16 @@ const reconcileSchemaExtension = (
     // The item's `to` points at where its extension *source* lives; copy that
     // (create-if-absent) AND wire it into the shared lunora/schema.ts.
     const destinationPath = join(projectRoot, file.to);
+    const incoming = readItemFile(itemDirectory, file, useUmbrella, itemKey);
 
     if (!existsSync(destinationPath)) {
         mkdirSync(dirname(destinationPath), { recursive: true });
-        writeFileSync(destinationPath, readItemFile(itemDirectory, file, useUmbrella, itemKey), "utf8");
+        writeFileSync(destinationPath, incoming, "utf8");
+    }
+
+    // Provenance for `remove`, only for bytes that are the item's own.
+    if (readFileSync(destinationPath, "utf8") === incoming) {
+        recordFile(lock, itemKey, file.to, incoming);
     }
 
     const existingSchema = existsSync(schemaPath) ? readFileSync(schemaPath, "utf8") : schemaStub(useUmbrella);
@@ -260,7 +267,7 @@ const reconcileFile = (
     useUmbrella = false,
 ): ReconcileOutcome => {
     if (file.merge === "schema-extension") {
-        return reconcileSchemaExtension(file, itemKey, itemDirectory, projectRoot, logger, reconcileOptions.diff === true, useUmbrella);
+        return reconcileSchemaExtension(file, itemKey, itemDirectory, projectRoot, logger, lock, reconcileOptions.diff === true, useUmbrella);
     }
 
     return reconcileWholeFile(file, itemKey, itemDirectory, projectRoot, logger, lock, reconcileOptions, useUmbrella);
@@ -335,6 +342,20 @@ const findWorkerEntry = (projectRoot: string): { entryPath: string; main: string
 };
 
 /**
+ * Every existing file that may be the worker entry, project-relative: wrangler
+ * `main` and the conventional locations. Unlike {@link findWorkerEntry} it does
+ * not ask for `createShardDO(`, since a `defineApp` entry imports project files
+ * without naming it.
+ */
+const workerEntryFiles = (projectRoot: string): string[] => {
+    const main = readWranglerMain(projectRoot);
+    const candidates = main === undefined ? WORKER_ENTRY_FALLBACKS : [main, ...WORKER_ENTRY_FALLBACKS];
+    const normalized = candidates.map((candidate) => relative(projectRoot, join(projectRoot, candidate)));
+
+    return [...new Set(normalized)].filter((candidate) => existsSync(join(projectRoot, candidate)));
+};
+
+/**
  * Compute the relative import specifier from a worker entry file to
  * `lunora/<module>`. E.g. for `src/server/index.ts` the result is
  * `../../lunora/<module>`.
@@ -363,20 +384,25 @@ const logClassAFallback = (entrypointReexports: ReadonlyArray<EntrypointReexport
     return 0;
 };
 
+/** Whether the worker entry at `entryPath` already re-exports `lunora/<module>`. */
+const hasReexport = (source: string, entryPath: string, projectRoot: string, moduleName: string): boolean => {
+    const escapedSpecifier = computeRelativeSpecifier(entryPath, projectRoot, moduleName).replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+
+    // Quote-bounded exact match so a longer path (e.g. `../../lunora/foo-bar`)
+    // is not mistaken for an existing `../../lunora/foo` re-export.
+    return new RegExp(String.raw`export\s+\*\s+from\s+["']${escapedSpecifier}\.js["']`, "u").test(source);
+};
+
 /** Build the re-export lines to append, skipping modules already present. */
 const buildReexportLines = (entrypointReexports: ReadonlyArray<EntrypointReexport>, entryPath: string, projectRoot: string, source: string): string[] => {
     const lines: string[] = [];
 
     for (const reexport of entrypointReexports) {
-        const specifier = computeRelativeSpecifier(entryPath, projectRoot, reexport.module);
-        const escapedSpecifier = specifier.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-        // Quote-bounded exact match so a longer path (e.g. `../../lunora/foo-bar`)
-        // is not mistaken for an existing `../../lunora/foo` re-export.
-        const existingRe = new RegExp(String.raw`export\s+\*\s+from\s+["']${escapedSpecifier}\.js["']`, "u");
-
-        if (existingRe.test(source)) {
+        if (hasReexport(source, entryPath, projectRoot, reexport.module)) {
             continue;
         }
+
+        const specifier = computeRelativeSpecifier(entryPath, projectRoot, reexport.module);
 
         if (reexport.comment) {
             lines.push(`\n// ${reexport.comment}`);
@@ -433,6 +459,24 @@ const applyEntrypointReexports = (entrypointReexports: ReadonlyArray<EntrypointR
     return linesToAppend.length;
 };
 
+/** What the lock records an item as declaring: names only, never values. */
+const toLockManifest = (manifest: RegistryManifest, requires: ReadonlyArray<string> = manifest.requires ?? []): LockManifest => {
+    return {
+        // A binding outside the writable roots is never written, so it is never left behind either.
+        bindings: (manifest.bindings ?? [])
+            .filter((binding) => ALLOWED_BINDING_ROOTS.has(binding.path[0] ?? ""))
+            .map((binding) => {
+                return { names: bindingNames(binding.value), path: [...binding.path] };
+            }),
+        deps: Object.keys({ ...manifest.deps, ...manifest.devDependencies }),
+        entrypointReexports: (manifest.entrypointReexports ?? []).map((reexport) => reexport.module),
+        envVars: (manifest.envVars ?? []).map((variable) => variable.name),
+        files: manifest.files.map((file) => file.to),
+        pnpmDeniedBuilds: [...(manifest.pnpmDeniedBuilds ?? [])],
+        requires: [...requires],
+    };
+};
+
 /** Run the reconcile phase across every resolved item; returns the aggregate outcome. */
 const reconcileItems = (
     items: ReadonlyArray<ResolvedItem>,
@@ -465,6 +509,9 @@ const reconcileItems = (
     // `@lunora/server` next to the umbrella's copy. Detected once per run.
     const useUmbrella = projectUsesUmbrella(cwd);
 
+    // `requires` names items the way they are fetched; the lock is keyed by manifest name.
+    const lockNames = new Map(items.map((item) => [item.name, item.manifest.name]));
+
     // Sequential by design: reconciling lunora/schema.ts is read-modify-write,
     // so two items extending the schema must not interleave their edits.
     //
@@ -476,6 +523,18 @@ const reconcileItems = (
     // local edits) or hand-editing the lock.
     try {
         for (const { directory, manifest } of items) {
+            // Before the files, so an item that fails part-way can still be removed.
+            if (reconcileOptions.diff !== true) {
+                recordManifest(
+                    lock,
+                    manifest.name,
+                    toLockManifest(
+                        manifest,
+                        manifest.requires?.map((requirement) => lockNames.get(requirement) ?? requirement),
+                    ),
+                );
+            }
+
             for (const file of manifest.files) {
                 const outcome = reconcileFile(file, manifest.name, directory, cwd, logger, lock, reconcileOptions, useUmbrella);
 
@@ -499,8 +558,7 @@ const reconcileItems = (
             bindingsApplied.push(...applied.bindings);
         }
     } finally {
-        // Persist the lock only once it has something to track — items that ship
-        // nothing but a schema extension leave no whole-file provenance.
+        // Nothing recorded means nothing resolved far enough to install.
         if (!reconcileOptions.diff && Object.keys(lock.items).length > 0) {
             writeLock(cwd, lock);
         }
@@ -509,4 +567,4 @@ const reconcileItems = (
     return { bindings: bindingsApplied, deps: depsAdded, familySpecifiers, skipped, written };
 };
 
-export { readItemFile, reconcileItems };
+export { CODE_FILE_RE, hasReexport, readItemFile, reconcileItems, toLockManifest, workerEntryFiles };
