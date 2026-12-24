@@ -16,12 +16,21 @@
  * `package.json` off disk at load time.
  */
 import type { McpFetchHandler } from "./serve-stateless";
-import { serveStateless } from "./serve-stateless";
+import { rpcError, serveStateless } from "./serve-stateless";
 import type { LunoraMcpServerOptions } from "./server-options";
 import { lazyClient } from "./server-options";
 
-/** {@link createMcpFetchHandler} options: the server's, plus this transport's body limit. No `elicitWrites`: a stateless request has no session to ask. */
+/** {@link createMcpFetchHandler} options: the server's, plus this transport's origin allowlist and body limit. No `elicitWrites`: a stateless request has no session to ask. */
 export interface McpFetchHandlerOptions extends Omit<LunoraMcpServerOptions, "elicitWrites"> {
+    /**
+     * Browser origins that may call this handler, each as the browser sends it
+     * (`"https://inspector.example.com"`). A request carrying any other `Origin`
+     * is answered 403; one carrying none, which is every non-browser MCP client,
+     * is not affected. Empty by default. The handler sends no CORS headers, so a
+     * cross-origin browser client needs those from wherever it is mounted.
+     */
+    allowedOrigins?: ReadonlyArray<string>;
+
     /**
      * Largest accepted request body, in bytes — enforced while the body streams
      * in, not after it is buffered. Defaults to `DEFAULT_MAX_REQUEST_BYTES`
@@ -46,11 +55,22 @@ export interface McpFetchHandlerOptions extends Omit<LunoraMcpServerOptions, "el
  * The server module, and with it `@modelcontextprotocol/sdk` and the client, is `import()`ed on
  * the first request rather than when the handler is built, so a Worker that
  * mounts this handler keeps both out of its startup graph.
+ *
+ * The handler authenticates nobody, so it refuses browser origins it was not
+ * told about: DNS rebinding lets any web page reach a server on the visitor's
+ * own machine or network. The request's own host is no exception, since a
+ * rebound page is same-origin with the address it was rebound to.
  */
 export const createMcpFetchHandler = (options: McpFetchHandlerOptions): McpFetchHandler => {
     const clientOf = lazyClient(options);
 
     return async (request: Request): Promise<Response> => {
+        const origin = request.headers.get("origin");
+
+        if (origin !== null && !options.allowedOrigins?.includes(origin)) {
+            return rpcError(403, -32_600, "origin not allowed: list it in `allowedOrigins`");
+        }
+
         const { createLunoraMcpServer } = await import("./server");
 
         return await serveStateless(await createLunoraMcpServer({ ...options, client: await clientOf() }), request, {

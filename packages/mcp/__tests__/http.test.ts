@@ -57,6 +57,25 @@ describe("createMcpFetchHandler", () => {
         expect(payload.result.protocolVersion.length).toBeGreaterThan(0);
     });
 
+    it.each([
+        // A page on another site, including one whose hostname was rebound to this server, always sends its Origin.
+        { allowedOrigins: undefined, origin: "https://evil.example", status: 403 },
+        { allowedOrigins: undefined, origin: "https://worker.example", status: 403 },
+        { allowedOrigins: ["https://inspector.example"], origin: "https://evil.example", status: 403 },
+        { allowedOrigins: ["https://inspector.example"], origin: "https://inspector.example", status: 200 },
+    ])("answers a browser request from $origin with $status under allowedOrigins $allowedOrigins", async ({ allowedOrigins, origin, status }) => {
+        expect.assertions(1);
+
+        const handle = createMcpFetchHandler({ allowedOrigins, client: mockClient() });
+        const request = mcpRequest(initializeBody);
+
+        request.headers.set("origin", origin);
+
+        const response = await handle(request);
+
+        expect(response.status).toBe(status);
+    });
+
     it("lists the deployment tools over HTTP the same way the stdio transport does", async () => {
         expect.assertions(2);
 
