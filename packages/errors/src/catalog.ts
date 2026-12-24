@@ -845,6 +845,7 @@ const ERROR_CATALOG = {
     HTTP_STREAM_BAD_CHUNK: { status: 502, title: "Malformed HTTP stream chunk" },
     HTTP_STREAM_CALLBACK: { status: 500, title: "HTTP stream callback threw" },
     HTTP_STREAM_INTERRUPTED: { status: 502, title: "HTTP stream interrupted" },
+    HTTP_STREAM_INVALID_PARAM: { status: 400, title: "HTTP stream path parameter is a dot segment" },
     HTTP_STREAM_MISSING_PARAM: { status: 400, title: "HTTP stream missing path parameter" },
 
     /**

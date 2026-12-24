@@ -197,6 +197,10 @@ const parseSseFrame = (raw: string): SseFrame => {
  * Resolve the request URL for a stream route: fill the path's `:name` segments
  * from `args.params` (percent-encoded), then append the non-undefined
  * `args.searchParams` entries as a query string.
+ *
+ * A param that is exactly `.` or `..` is refused: `encodeURIComponent` leaves
+ * dots alone, and the URL parser collapses that segment (even as `%2E%2E`), so
+ * the request would reach a different route on the same origin.
  */
 const buildHttpStreamUrl = (route: HttpStreamRef, args: HttpStreamCallArgsShape, baseUrl: string): string => {
     const parameters = args.params ?? {};
@@ -215,7 +219,13 @@ const buildHttpStreamUrl = (route: HttpStreamRef, args: HttpStreamCallArgsShape,
                 throw new LunoraError("HTTP_STREAM_MISSING_PARAM", `httpStream: missing path param ":${name}" for route ${route.path}`);
             }
 
-            return encodeURIComponent(parameterToString(value));
+            const text = parameterToString(value);
+
+            if (text === "." || text === "..") {
+                throw new LunoraError("HTTP_STREAM_INVALID_PARAM", `httpStream: path param ":${name}" cannot be \`${text}\` for route ${route.path}`);
+            }
+
+            return encodeURIComponent(text);
         })
         .join("/");
 
@@ -666,7 +676,7 @@ const httpStream = <Ref extends HttpStreamRef>(
         throw new LunoraError("INTERNAL", "httpStream: no `fetch` implementation available");
     }
 
-    // Throws synchronously on a missing path param — a caller bug, not a
+    // Throws synchronously on a missing or `.`/`..` path param — a caller bug, not a
     // stream-lifecycle event, so it should fail loudly at the call site.
     const url = buildHttpStreamUrl(route, (args ?? {}) as HttpStreamCallArgsShape, options.baseUrl ?? "");
 

@@ -4,6 +4,13 @@ import type { ApiOperation } from "./openapi-model";
 interface RestRequest {
     /** What is left for the JSON body. */
     readonly body: unknown;
+
+    /**
+     * Path parameters whose value is exactly `.` or `..`. The URL parser collapses such a segment,
+     * even percent-encoded, so the request would reach another route; their `{name}` stays in
+     * {@link RestRequest.path}.
+     */
+    readonly invalid: ReadonlyArray<string>;
     /** Path parameters with no value yet; their `{name}` stays in {@link RestRequest.path}. */
     readonly missing: ReadonlyArray<string>;
     /** The path with its parameters filled in and the query string appended. */
@@ -43,12 +50,13 @@ const queryValues = (value: unknown, exposed: boolean): string[] => {
 /** Build the request a REST operation makes for `args`, one flat object of parameters and body fields. */
 const buildRestRequest = (operation: ApiOperation, args: unknown): RestRequest => {
     if (operation.parameters.length === 0) {
-        return { body: args, missing: [], path: operation.httpPath };
+        return { body: args, invalid: [], missing: [], path: operation.httpPath };
     }
 
     const values = (typeof args === "object" && args !== null ? args : {}) as Record<string, unknown>;
     const bodyFields = operation.requestSchema?.properties ?? {};
     const parameterNames = new Set(operation.parameters.map((parameter) => parameter.name));
+    const invalid: string[] = [];
     const missing: string[] = [];
     const search = new URLSearchParams();
     let path = operation.httpPath;
@@ -60,15 +68,28 @@ const buildRestRequest = (operation: ApiOperation, args: unknown): RestRequest =
             for (const text of queryValues(value, operation.kind !== undefined)) {
                 search.append(name, text);
             }
-        } else if (value === undefined || value === null || value === "") {
+
+            continue;
+        }
+
+        if (value === undefined || value === null || value === "") {
             missing.push(name);
+
+            continue;
+        }
+
+        const text = asText(value);
+
+        if (text === "." || text === "..") {
+            invalid.push(name);
         } else {
-            path = path.replace(`{${name}}`, () => encodeURIComponent(asText(value)));
+            path = path.replace(`{${name}}`, () => encodeURIComponent(text));
         }
     }
 
     return {
         body: Object.fromEntries(Object.entries(values).filter(([name]) => !parameterNames.has(name) || Object.hasOwn(bodyFields, name))),
+        invalid,
         missing,
         path: search.size === 0 ? path : `${path}?${search.toString()}`,
     };

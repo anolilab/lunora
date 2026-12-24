@@ -180,6 +180,29 @@ describe("httpStream", () => {
         expect(() => httpStream(roomRef, {}, { fetch: fetchImpl })).toThrow('missing path param ":roomId"');
     });
 
+    it.each([".", ".."])("throws synchronously on a %j path param instead of resolving to another route", (roomId) => {
+        expect.assertions(2);
+
+        const roomRef: HttpStreamRef<unknown, Record<string, never>, { roomId: string }> = { method: "GET", path: "/api/rooms/:roomId/events" };
+        const { calls, fetchImpl } = fetchReturning([]);
+
+        expect(() => httpStream(roomRef, { params: { roomId } }, { fetch: fetchImpl })).toThrow(
+            expect.objectContaining({ code: "HTTP_STREAM_INVALID_PARAM", message: expect.stringContaining(`path param ":roomId" cannot be \`${roomId}\``) }),
+        );
+        expect(calls).toHaveLength(0);
+    });
+
+    it.each(["a..b", "...", "%2E%2E"])("keeps a %j path param inside the route", async (roomId) => {
+        expect.assertions(1);
+
+        const roomRef: HttpStreamRef<unknown, Record<string, never>, { roomId: string }> = { method: "GET", path: "/api/rooms/:roomId/events" };
+        const { calls, fetchImpl } = fetchReturning(["event: complete\ndata: {}\n\n"]);
+
+        await collect(httpStream(roomRef, { params: { roomId } }, { baseUrl: "https://api.example.com", fetch: fetchImpl }));
+
+        expect(new URL(calls[0]?.url ?? "").pathname).toBe(`/api/rooms/${encodeURIComponent(roomId)}/events`);
+    });
+
     it("parses frames split across reads (including mid-frame byte boundaries)", async () => {
         expect.assertions(1);
 
