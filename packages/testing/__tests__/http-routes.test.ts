@@ -122,12 +122,12 @@ describe("calling an HTTP route", () => {
         const t = harnesses.track(lunoraTest(schema, { functions }));
         const asUser = t.withIdentity({ role: "admin", userId: "u1" });
 
-        await expect(asUser.http(app, "/me").then(async (response) => response.json())).resolves.toStrictEqual({
+        await expect(jsonOf(asUser.http(app, "/me"))).resolves.toStrictEqual({
             claims: { role: "admin" },
             inQuery: { claims: { role: "admin" }, userId: "u1" },
             userId: "u1",
         });
-        await expect(t.http(app, "/me").then(async (response) => response.json())).resolves.toStrictEqual({
+        await expect(jsonOf(t.http(app, "/me"))).resolves.toStrictEqual({
             claims: null,
             inQuery: { claims: null, userId: null },
             userId: null,
@@ -148,7 +148,7 @@ describe("calling an HTTP route", () => {
         const caller = { app: "dashboard", depth: 1 };
         const t = harnesses.track(lunoraTest(schema, { functions: { seen } })).withCaller(caller);
 
-        await expect(t.http(app, "/caller").then(async (response) => response.json())).resolves.toStrictEqual([caller, caller]);
+        await expect(jsonOf(t.http(app, "/caller"))).resolves.toStrictEqual([caller, caller]);
     });
 
     it("runs internal mutations, queries and actions, and re-evaluates subscriptions", async () => {
@@ -326,7 +326,7 @@ describe("calling an HTTP route", () => {
 
         const t = harnesses.track(lunoraTest(schema, { env: { KEY: "k" }, fetch: async () => new Response("ok") }));
 
-        await expect(t.http(app, "/upstream").then(async (response) => response.json())).resolves.toStrictEqual({ env: "k", upstream: "ok" });
+        await expect(jsonOf(t.http(app, "/upstream"))).resolves.toStrictEqual({ env: "k", upstream: "ok" });
     });
 
     it("throws a named error for each surface it cannot provide", async () => {
