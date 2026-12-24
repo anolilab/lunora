@@ -36,7 +36,12 @@ const safeRedirect = (candidate: unknown): string | undefined => {
             return undefined;
         }
 
-        return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+        const path = `${resolved.pathname}${resolved.search}${resolved.hash}`;
+
+        // Resolution collapses dot segments, so `/.//host` passes the origin check
+        // above and comes out as `//host`, which `location.assign` reads as another
+        // origin. It has already turned `\` into `/`, so this covers `/./\host` too.
+        return path.startsWith("//") ? undefined : path;
     } catch {
         return undefined;
     }
