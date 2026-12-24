@@ -52,6 +52,12 @@ yarn add @lunora/mail
 pnpm add @lunora/mail
 ```
 
+To send React templates, install React 19 with its server renderer as well:
+
+```sh
+npm install react react-dom
+```
+
 ## Usage
 
 Build a `Mailer` and send. `createMailer` needs `from` plus one transport: the

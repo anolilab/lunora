@@ -7,14 +7,14 @@ const loaded = vi.hoisted(() => {
 });
 
 // The factory runs only when the module is actually imported, so it records
-// whether anything pulled the ~400 KiB renderer in.
-vi.mock(import("@react-email/render"), async (importOriginal) => {
+// whether anything pulled React's server renderer in.
+vi.mock(import("react-dom/server"), async (importOriginal) => {
     loaded.value = true;
 
     return importOriginal();
 });
 
-describe("@react-email/render loading", () => {
+describe("react-dom/server loading", () => {
     it("is not imported by a mailer that only sends pre-rendered HTML", async () => {
         expect.assertions(1);
 
