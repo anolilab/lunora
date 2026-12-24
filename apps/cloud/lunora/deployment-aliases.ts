@@ -1,3 +1,4 @@
+import { isReservedReleaseAlias } from "@lunora/config/celld-names";
 import { LunoraError } from "@lunora/server";
 
 import { ALIAS_RECLAIM_COOLDOWN_MS } from "../src/plans/plan-resolver";
@@ -6,6 +7,8 @@ import type { MutationCtx as MutationContext } from "./_generated/server";
 import { collectAll } from "./paginate";
 
 type AliasOwnershipRow = Document_<"aliasOwnership">;
+
+const reservedMessage = (alias: string): string => `deployment alias "${alias}" is reserved for the platform's own hostnames`;
 
 /**
  * When `organizationId` claimed each of `aliases` that it holds now, from the
@@ -35,6 +38,10 @@ export const heldClaims = async (
  * the check-then-insert TOCTOU in `deployments.create`: a concurrent first claim of
  * the same new alias by a *different* project loses on the unique constraint and
  * is rejected. Idempotent for the owning project (re-deploys reuse their alias).
+ * A reserved label (`isReservedReleaseAlias`) is refused to every project
+ * without a ledger row for it, so a claim made before the label was reserved
+ * keeps deploying while no one can take it anew.
+ * @throws {LunoraError} `BAD_REQUEST` for a reserved label.
  */
 export const claimAlias = async (context: MutationContext, alias: string, organizationId: Id<"organizations">, projectId: Id<"projects">): Promise<void> => {
     const currentOwner = async (): Promise<AliasOwnershipRow | undefined> => {
@@ -51,6 +58,10 @@ export const claimAlias = async (context: MutationContext, alias: string, organi
         }
 
         return;
+    }
+
+    if (isReservedReleaseAlias(alias)) {
+        throw new LunoraError("BAD_REQUEST", `${reservedMessage(alias)}; deploy under another name`);
     }
 
     // A dispatcher may still hold the previous owner's plan answer, protection included, for the
@@ -113,12 +124,18 @@ export const refuseWhileTearingDown = async (context: MutationContext, alias: st
 /** Whether `error` is {@link claimAlias}'s refusal of an alias another project owns. */
 const isAliasTaken = (error: unknown): boolean => error instanceof LunoraError && error.code === "FORBIDDEN";
 
+/** Whether `error` is {@link claimAlias}'s refusal of `alias` as a reserved label. */
+const isAliasReserved = (error: unknown, alias: string): boolean =>
+    isReservedReleaseAlias(alias) && error instanceof LunoraError && error.code === "BAD_REQUEST";
+
 /** Whether `error` is {@link claimAlias}'s refusal of an alias another project released too recently. */
 const isAliasCoolingDown = (error: unknown): boolean => error instanceof LunoraError && error.code === "CONFLICT";
 
 /**
- * Claim the first of `candidates` no other project owns, for `projectId`, and
- * answer it — a new project's production alias (`src/deploy/production-alias.ts`).
+ * Claim the first of `candidates` no other project owns and the platform does
+ * not reserve, for `projectId`, and answer it — a new project's production
+ * alias (`src/deploy/production-alias.ts`). A reserved slug falls through to
+ * its organization-scoped candidate rather than failing the create.
  * @throws {LunoraError} `CONFLICT` when every candidate is taken.
  */
 export const claimFirstFreeAlias = async (
@@ -127,7 +144,7 @@ export const claimFirstFreeAlias = async (
     organizationId: Id<"organizations">,
     projectId: Id<"projects">,
 ): Promise<string> => {
-    for (const alias of candidates) {
+    for (const alias of candidates.filter((candidate) => !isReservedReleaseAlias(candidate))) {
         try {
             // eslint-disable-next-line no-await-in-loop -- candidates are tried in order; the first free one wins
             await claimAlias(context, alias, organizationId, projectId);
@@ -146,7 +163,7 @@ export const claimFirstFreeAlias = async (
 /**
  * Claim a deployment's alias for `project` ({@link claimAlias}). A refusal names the alias the
  * project reserved when it was created, so a CLI deploy whose wrangler `name`
- * someone else owns says what to deploy as instead.
+ * someone else owns, or the platform reserves, says what to deploy as instead.
  */
 export const claimDeploymentAlias = async (
     context: MutationContext,
@@ -159,11 +176,16 @@ export const claimDeploymentAlias = async (
     } catch (error) {
         const reserved = project.productionAlias;
 
-        if (isAliasTaken(error) && reserved != null && reserved !== alias) {
-            throw new LunoraError(
-                "FORBIDDEN",
-                `deployment alias "${alias}" is already in use by another project; this project's production alias is "${reserved}" — deploy as it: lunora cloud deploy --name ${reserved}`,
-            );
+        if (reserved != null && reserved !== alias) {
+            const hint = `this project's production alias is "${reserved}" — deploy as it: lunora cloud deploy --name ${reserved}`;
+
+            if (isAliasTaken(error)) {
+                throw new LunoraError("FORBIDDEN", `deployment alias "${alias}" is already in use by another project; ${hint}`);
+            }
+
+            if (isAliasReserved(error, alias)) {
+                throw new LunoraError("BAD_REQUEST", `${reservedMessage(alias)}; ${hint}`);
+            }
         }
 
         throw error;

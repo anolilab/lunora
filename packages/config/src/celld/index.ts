@@ -12,8 +12,10 @@ export {
     celldConfigFromRelease,
     CelldReleaseConfigError,
     isReleaseAlias,
+    isReservedReleaseAlias,
     MAX_RELEASE_ALIAS_LENGTH,
     MAX_RESOURCE_NAME,
     RELEASE_ALIAS_PATTERN,
     releaseResourceName,
+    RESERVED_RELEASE_ALIASES,
 } from "./release-config";

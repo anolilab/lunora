@@ -2437,6 +2437,10 @@ Re-exported from `@lunora/config/celld-names` — signature tracked in that sect
 
 Re-exported from `@lunora/config/celld-names` — signature tracked in that section.
 
+### `RESERVED_RELEASE_ALIASES` (const)
+
+Re-exported from `@lunora/config/celld-names` — signature tracked in that section.
+
 ### `celldConfigFromRelease` (const)
 
 ```ts
@@ -2444,6 +2448,10 @@ const celldConfigFromRelease: (manifest: CelldReleaseManifest, options: CelldRel
 ```
 
 ### `isReleaseAlias` (const)
+
+Re-exported from `@lunora/config/celld-names` — signature tracked in that section.
+
+### `isReservedReleaseAlias` (const)
 
 Re-exported from `@lunora/config/celld-names` — signature tracked in that section.
 
@@ -2517,10 +2525,22 @@ const MAX_RESOURCE_NAME = 63;
 const RELEASE_ALIAS_PATTERN: RegExp;
 ```
 
+### `RESERVED_RELEASE_ALIASES` (const)
+
+```ts
+const RESERVED_RELEASE_ALIASES: ReadonlySet<string>;
+```
+
 ### `isReleaseAlias` (const)
 
 ```ts
 const isReleaseAlias: (alias: string) => boolean;
+```
+
+### `isReservedReleaseAlias` (const)
+
+```ts
+const isReservedReleaseAlias: (alias: string) => boolean;
 ```
 
 ### `releaseResourceName` (const)
