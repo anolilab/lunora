@@ -1,3 +1,5 @@
+import type { RateLimitConfigMap } from "@lunora/ratelimit";
+import { createDbStore, RateLimiter } from "@lunora/ratelimit";
 import { LunoraError } from "@lunora/server";
 
 import { normalizeRootDirectory, normalizeWatchPaths } from "../src/builds/paths";
@@ -12,7 +14,8 @@ import { DEFAULT_TARGET, storedTarget } from "../src/provision-contract";
 import { constantTimeEqual } from "../src/security/constant-time-equal";
 import { assertPlacementRef, hostsOf, isCellPlaced, rowReaderOf } from "../src/targets/placement";
 import type { Doc as Document_, Id } from "./_generated/dataModel";
-import { internalQuery, mutation, query, v } from "./_generated/server";
+import type { MutationCtx as MutationContext } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query, v } from "./_generated/server";
 import { assertMember, assertRowInOrg } from "./authz";
 import { claimFirstFreeAlias, pendingTeardown, releaseIdleAliases } from "./deployment-aliases";
 import { servingDeployment } from "./deployments";
@@ -466,6 +469,23 @@ export const remove = mutation
     });
 
 /**
+ * Wrong preview passwords a project may receive before further attempts are refused: a burst of
+ * 30, refilled at 30 an hour.
+ *
+ * Keyed on the project, not on the caller: callers are end-user addresses, and anyone holding a
+ * range of them gets a fresh per-address budget for each one. Keyed on the project rather than the
+ * script because every preview of a project shares the one password, so a per-script budget would
+ * grow with the number of open previews. Only wrong passwords spend it, so colleagues opening a
+ * shared link are never counted against each other.
+ */
+const PREVIEW_PASSWORD_LIMITS = {
+    previewPasswordFailures: { capacity: 30, kind: "token bucket", period: 3_600_000, rate: 30 },
+} as const satisfies RateLimitConfigMap;
+
+const previewPasswordLimiter = (context: MutationContext): RateLimiter<keyof typeof PREVIEW_PASSWORD_LIMITS> =>
+    new RateLimiter({ config: PREVIEW_PASSWORD_LIMITS, store: createDbStore({ db: context.db }) });
+
+/**
  * Turn deployment protection on or off for a project's PREVIEW deployments.
  *
  * A preview URL is publicly addressable the moment it exists — that is what
@@ -514,6 +534,9 @@ export const setPreviewProtection = mutation
         const salt = randomSecret();
 
         await context.db.patch("projects", id, { previewPasswordHash: await sha256Hex(`${salt}:${password}`), previewPasswordSalt: salt });
+        // A new password is the owner's way out of a spent wrong-password budget: the guesses
+        // that spent it were against the old one.
+        await previewPasswordLimiter(context).reset("previewPasswordFailures", { key: id });
         await context.db.insert("auditLog", {
             action: "project.preview_protection.enable",
             actorUserId: member.userId,
@@ -533,19 +556,20 @@ export const setPreviewProtection = mutation
  * a compromised dispatcher isolate cannot walk away with anything it could
  * attack offline.
  *
- * Attempts are throttled at the edge route instead of here (the `previewAuth`
- * bucket, keyed on the END USER's forwarded IP). A `rateLimit` middleware on this
- * query would key on its caller — the dispatcher — putting every user of every
- * protected preview into one shared bucket, which both fails to isolate an
- * attacker and lets one throttle everybody.
+ * Two throttles apply. The edge route keeps a per-address bucket (`previewAuth`),
+ * and this mutation keeps {@link PREVIEW_PASSWORD_LIMITS} in the `rateLimits` table,
+ * which bounds the total across every address and isolate. It is a mutation for
+ * that write; the read-then-write is atomic under the control-plane DO's input gate.
+ * Once the budget is spent the password is not checked at all, so a correct guess
+ * made over the budget is indistinguishable from a wrong one.
  *
  * Returns `false` for an unknown script or an unprotected project rather than
  * distinguishing them — a caller learning "this preview exists but is not
  * protected" from a failed password attempt is a small leak with no upside.
  */
-export const verifyPreviewPassword = internalQuery
+export const verifyPreviewPassword = internalMutation
     .input({ password: boundedString(LIMITS.token), scriptName: boundedString(LIMITS.name) })
-    .query(async ({ ctx: context, args: { password, scriptName } }): Promise<{ ok: boolean }> => {
+    .mutation(async ({ ctx: context, args: { password, scriptName } }): Promise<{ ok: boolean; retryAfter?: number }> => {
         // The same resolution `planForScript` protects with: an alias's history holds every
         // organization that ever held it, and only the current owner's password may open it.
         const deployment = await servingDeployment(context, scriptName);
@@ -560,7 +584,21 @@ export const verifyPreviewPassword = internalQuery
             return { ok: false };
         }
 
+        const limiter = previewPasswordLimiter(context);
+        const budget = { key: project._id };
+        const remaining = await limiter.check("previewPasswordFailures", budget);
+
+        if (!remaining.ok) {
+            return { ok: false, retryAfter: remaining.retryAfter };
+        }
+
         const presented = await sha256Hex(`${project.previewPasswordSalt}:${password}`);
 
-        return { ok: constantTimeEqual(presented, project.previewPasswordHash) };
+        if (constantTimeEqual(presented, project.previewPasswordHash)) {
+            return { ok: true };
+        }
+
+        await limiter.limit("previewPasswordFailures", budget);
+
+        return { ok: false };
     });

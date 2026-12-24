@@ -23,8 +23,8 @@ type ActionPort = (reference: unknown, args?: Record<string, unknown>) => Promis
 const makeCtx = () => {
     return {
         runAction: vi.fn<ActionPort>().mockResolvedValue({}),
-        runMutation: vi.fn<ActionPort>().mockResolvedValue("id_1"),
-        runQuery: vi.fn<ActionPort>().mockResolvedValue({ ok: true }),
+        runMutation: vi.fn<ActionPort>().mockResolvedValue({ ok: true }),
+        runQuery: vi.fn<ActionPort>(),
     };
 };
 
@@ -45,7 +45,7 @@ describe("preview-auth route", () => {
         expect(response.status).toBe(401);
         // The point: the oracle is never reached, so a rejected caller learns
         // nothing about the password or whether the script exists.
-        expect(ctx.runQuery).not.toHaveBeenCalled();
+        expect(ctx.runMutation).not.toHaveBeenCalled();
     });
 
     it("refuses a wrong bearer", async () => {
@@ -56,7 +56,7 @@ describe("preview-auth route", () => {
         });
 
         expect(response.status).toBe(401);
-        expect(ctx.runQuery).not.toHaveBeenCalled();
+        expect(ctx.runMutation).not.toHaveBeenCalled();
     });
 
     it("fails closed when the platform has no admin token configured", async () => {
@@ -64,7 +64,7 @@ describe("preview-auth route", () => {
         const response = await createDeployRouter().fetch(attempt({ authorization: "Bearer anything" }), { __lunoraCtx: ctx });
 
         expect(response.status).toBe(401);
-        expect(ctx.runQuery).not.toHaveBeenCalled();
+        expect(ctx.runMutation).not.toHaveBeenCalled();
     });
 
     it("verifies the password for the platform dispatcher", async () => {
@@ -76,6 +76,66 @@ describe("preview-auth route", () => {
 
         expect(response.status).toBe(200);
         await expect(response.json()).resolves.toStrictEqual({ ok: true });
-        expect(ctx.runQuery).toHaveBeenCalledTimes(1);
+        expect(ctx.runMutation).toHaveBeenCalledTimes(1);
+    });
+
+    it("answers a wrong password with ok false", async () => {
+        const ctx = makeCtx();
+
+        ctx.runMutation.mockResolvedValue({ ok: false });
+
+        const response = await createDeployRouter().fetch(attempt({ authorization: `Bearer ${ADMIN_TOKEN}` }), {
+            LUNORA_ADMIN_TOKEN: ADMIN_TOKEN,
+            __lunoraCtx: ctx,
+        });
+
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toStrictEqual({ ok: false });
+    });
+
+    it("answers 429 with retry-after once the project's wrong-password budget is spent", async () => {
+        const ctx = makeCtx();
+
+        ctx.runMutation.mockResolvedValue({ ok: false, retryAfter: 90_500 });
+
+        const response = await createDeployRouter().fetch(attempt({ authorization: `Bearer ${ADMIN_TOKEN}` }), {
+            LUNORA_ADMIN_TOKEN: ADMIN_TOKEN,
+            __lunoraCtx: ctx,
+        });
+
+        expect(response.status).toBe(429);
+        expect(response.headers.get("retry-after")).toBe("91");
+    });
+});
+
+describe("preview-auth per-address throttle", () => {
+    const fromClient = (clientIp: string): Request =>
+        attempt({ authorization: `Bearer ${ADMIN_TOKEN}`, "cf-connecting-ip": "dispatcher", "x-lunora-client-ip": clientIp });
+
+    const statuses = async (clientIps: string[]): Promise<number[]> => {
+        const router = createDeployRouter();
+        const result: number[] = [];
+
+        for (const clientIp of clientIps) {
+            // eslint-disable-next-line no-await-in-loop -- one attempt after another, so each sees the last one's spend
+            const response = await router.fetch(fromClient(clientIp), { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN, __lunoraCtx: makeCtx() });
+
+            result.push(response.status);
+        }
+
+        return result;
+    };
+
+    /** One subscriber is routinely handed a whole /64, so each address in it is not a separate client. */
+    it("shares one bucket across every address in an IPv6 /64", async () => {
+        const sameSlash64 = Array.from({ length: 11 }, (_, index) => `2001:db8:1:2::${(index + 1).toString(16)}`);
+
+        await expect(statuses(sameSlash64)).resolves.toStrictEqual([...Array.from({ length: 10 }).fill(200), 429]);
+    });
+
+    it("gives addresses in different /64s their own buckets", async () => {
+        const distinctSlash64s = Array.from({ length: 11 }, (_, index) => `2001:db8:1:${(index + 1).toString(16)}::1`);
+
+        await expect(statuses(distinctSlash64s)).resolves.toStrictEqual(Array.from({ length: 11 }).fill(200));
     });
 });

@@ -103,6 +103,9 @@ export const handleTenantRecursionRoute = async (request: Request, environment: 
  * Admin-token gated like the rest of `/v1/tenants/*` — the caller is the
  * platform's own dispatcher, never an end user. An end user's password reaches
  * this only as the body of a request the dispatcher makes on their behalf.
+ *
+ * A 429 with `retry-after` means the project's wrong-password budget is spent
+ * (`verifyPreviewPassword`); the password was not checked.
  */
 export const handlePreviewAuthRoute = async (request: Request, environment: RouterEnv): Promise<Response> => {
     const context = requireContext(environment);
@@ -115,9 +118,16 @@ export const handlePreviewAuthRoute = async (request: Request, environment: Rout
         return jsonError(400, "scriptName and password are required strings");
     }
 
-    const result = await context.runQuery<{ ok: boolean }>(internal.projects.verifyPreviewPassword, { password, scriptName });
+    const result = await context.runMutation<{ ok: boolean; retryAfter?: number }>(internal.projects.verifyPreviewPassword, { password, scriptName });
 
-    return Response.json(result);
+    if (result.retryAfter !== undefined) {
+        return Response.json(
+            { error: "too many wrong passwords for this preview" },
+            { headers: { "retry-after": String(Math.max(1, Math.ceil(result.retryAfter / 1000))) }, status: 429 },
+        );
+    }
+
+    return Response.json({ ok: result.ok });
 };
 
 /**
