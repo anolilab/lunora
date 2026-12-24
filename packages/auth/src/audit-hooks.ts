@@ -40,9 +40,12 @@ interface AuthAuditHookConfig extends AppendAuthAuditOptions {
     /**
      * When true, `x-forwarded-for` is trusted as a client-IP fallback when
      * `cf-connecting-ip` is absent — only enable this behind a proxy you control,
-     * or the recorded IP is attacker-chosen. Defaults to `false`: off Cloudflare,
-     * with no trusted proxy configured, the audit record's `ip` is omitted rather
-     * than populated from a spoofable header.
+     * or the recorded IP is attacker-chosen. Behind a proxy that appends to the
+     * header, also declare `advanced.ipAddress.trustedProxies`: without it a chain
+     * records no IP, which a caller can bring about by sending the header itself.
+     * An entry that is not a bare address (one with a port) records none either.
+     * Defaults to `false`: off Cloudflare, with no trusted proxy configured, the
+     * audit record's `ip` is omitted rather than populated from a spoofable header.
      */
     trustProxyHeaders?: boolean;
 }

@@ -879,7 +879,7 @@ describe("auth audit trail", () => {
             { chain: "203.0.113.9", expected: "203.0.113.9", trustedProxies: undefined },
             // eslint-disable-next-line sonarjs/no-hardcoded-ip -- the RFC 3849 documentation address, written out in full
             { chain: "2001:db8::1", expected: "2001:0db8:0000:0000:0000:0000:0000:0001", trustedProxies: undefined },
-        ])("reads x-forwarded-for $chain as $expected behind the declared proxies, as the rate limiter does", ({ chain, expected, trustedProxies }) => {
+        ])("reads x-forwarded-for $chain as $expected with trustedProxies $trustedProxies", ({ chain, expected, trustedProxies }) => {
             expect.assertions(1);
 
             const entry = buildAuditEntry(
