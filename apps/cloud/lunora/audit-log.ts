@@ -1,3 +1,4 @@
+import { adminRequestRoles } from "../src/admin/proxy";
 import type { Doc as Document_, Id } from "./_generated/dataModel";
 import { internalMutation, query, v } from "./_generated/server";
 import { assertMember } from "./authz";
@@ -7,36 +8,34 @@ import { boundedString, LIMITS } from "./validators";
 type AuditRow = Document_<"auditLog">;
 
 /**
- * Append an audit-log entry. Members only; used by the
- * hosted-studio admin proxy and other flows that need a durable record of who
- * did what.
+ * Append the audit entry for a hosted-studio admin request, before the proxy
+ * forwards it. The action is built here from the path, never taken from the
+ * caller, so no one can write a free-form entry into the log used for
+ * forensics; and the caller must hold the role `deployments.adminTarget`
+ * requires for this verb and path, which lets an org `member`'s allowlisted
+ * reads be recorded too.
  */
-export const record = internalMutation
+export const recordAdminRequest = internalMutation
     .use(rateLimit("api"))
     .input({
-        action: boundedString(LIMITS.name),
+        method: v.string(),
         organizationId: v.id("organizations"),
-        target: v.optional(boundedString(LIMITS.token)),
+        path: boundedString(LIMITS.token),
     })
-    .mutation(async ({ ctx: context, args: arguments_ }): Promise<Id<"auditLog">> => {
-        // Restricted to owner/admin: the `action`/`target` are free-form, so a plain
-        // member (esp. a viewer) could otherwise forge security-relevant entries
-        // (e.g. "organization.suspend") into the very log used for forensics. All
-        // system-originated audit writes insert directly, not via this mutation.
-        const { userId } = await assertMember(context, arguments_.organizationId, ["owner", "admin"]);
+    .mutation(async ({ ctx: context, args: { method, organizationId, path } }): Promise<Id<"auditLog">> => {
+        const { userId } = await assertMember(context, organizationId, adminRequestRoles(method, path));
 
         return context.db.insert("auditLog", {
-            action: arguments_.action,
+            action: `admin.${path}`,
             actorUserId: userId,
             createdAt: context.now,
-            organizationId: arguments_.organizationId,
-            target: arguments_.target,
+            organizationId,
         });
     });
 
 /**
  * Append the audit entry for a deploy-key eject. The caller holds a bearer key, not a
- * session, so {@link record}'s membership check cannot apply; the key was already
+ * session, so a membership check cannot apply; the key was already
  * authorized against the deployment's own organization by `deployments.ejectTarget`.
  */
 export const recordEject = internalMutation

@@ -46,7 +46,7 @@ export const handleAdminRoute = async (request: Request, environment: RouterEnv)
             {
                 authorize: () => Promise.resolve(), // membership is asserted by `adminTarget`
                 recordAudit: async (entry) => {
-                    await context.runMutation(internal.audit_log.record, { action: entry.action, organizationId: entry.organizationId });
+                    await context.runMutation(internal.audit_log.recordAdminRequest, entry);
                 },
                 resolveTarget: async (targetOrganizationId, targetDeploymentId) => {
                     const target = await context.runQuery<(StoredAdminToken & { url: string }) | null>(internal.deployments.adminTarget, {

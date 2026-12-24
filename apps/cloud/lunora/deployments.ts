@@ -1,6 +1,6 @@
 import { LunoraError } from "@lunora/server";
 
-import { isMemberAdminRead } from "../src/admin/proxy";
+import { adminRequestRoles } from "../src/admin/proxy";
 import { highestPlan } from "../src/billing/plans";
 import type { AdmissionRow } from "../src/billing/spend";
 import { organizationServing } from "../src/billing/spend";
@@ -205,7 +205,7 @@ export const adminTarget = internalQuery
             // removing an end user, a CDC apply, an export — is owner/admin. The
             // caller's identity still applies: the HTTP route's internal call runs
             // under the session it was made with.
-            await assertMember(context, organizationId, isMemberAdminRead(adminMethod, adminPath) ? ["owner", "admin", "member"] : ["owner", "admin"]);
+            await assertMember(context, organizationId, adminRequestRoles(adminMethod, adminPath));
 
             const deployment = await context.db.get("deployments", deploymentId);
             const hasToken = deployment?.adminToken ?? (deployment?.adminTokenCiphertext && deployment.adminTokenIv);
