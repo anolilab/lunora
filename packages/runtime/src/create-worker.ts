@@ -7069,7 +7069,9 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
      * event, bookmark propagation, and `Response` shape.
      *
      * Result: byte-identical to what `POST /_lunora/rpc` returns for the same
-     * function reference, args, `shardKey`, and inbound request. It returns the
+     * function reference, args, `shardKey`, and inbound request, except that the
+     * request's replay headers are not forwarded, so it never answers from a stored
+     * result. It returns the
      * raw shard {@link Response} (the same object `handleRpc` returns) so callers
      * and tests can compare it byte-for-byte against the HTTP path.
      *
