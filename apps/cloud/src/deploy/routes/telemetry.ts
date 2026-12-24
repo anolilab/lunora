@@ -1,7 +1,7 @@
 import { api } from "../../../lunora/_generated/api";
 import { internal } from "../../../lunora/_generated/internal";
-import type { AlertDelivery } from "../../../lunora/telemetry";
 import { deliverAlert } from "../../mail/notify";
+import type { AlertDelivery } from "../../telemetry/alerts";
 import type { OtlpTracePayload } from "../../telemetry/otlp";
 import { decodeObservations, decodeTelemetryEvents } from "../../telemetry/otlp";
 import { ORG_ADMINS_DESTINATION } from "../../telemetry/recipients";
@@ -70,7 +70,7 @@ export const handleTelemetryRoute = async (request: Request, environment: Router
     const observations = decodeObservations(body).slice(0, 1000);
 
     try {
-        const result = await context.runMutation<{ alerts: AlertDelivery[]; incidents: number; issues: number }>(api.telemetry.ingest, {
+        const result = await context.runMutation<{ alerts: string[]; incidents: number; issues: number }>(api.telemetry.ingest, {
             deployKey,
             deploymentId: body.deploymentId,
             events,
@@ -86,10 +86,26 @@ export const handleTelemetryRoute = async (request: Request, environment: Router
         await store.archiveSpans(observations, organizationId).catch(() => undefined);
 
         // Deliver any alerts the ingest fired (best-effort), then stamp the sent ones
-        // delivered. An "owners & admins" alert is left `firing` for the drain, which
-        // can read the members and the auth plane its addresses come from — and so is
-        // one whose send failed, so the drain retries it rather than it reading as sent.
-        const inline = result.alerts.filter((alert) => !(alert.channel === "email" && alert.destination === ORG_ADMINS_DESTINATION));
+        // delivered. The ingest returns only their ids, so the destinations are read
+        // here, internally. An "owners & admins" alert is left `firing` for the drain,
+        // which can read the members and the auth plane its addresses come from — and
+        // so is one whose send failed, or whose read failed, so the drain retries it
+        // rather than it reading as sent. The ingest has already committed, so a
+        // failed read must not fail the request: a retried batch would count twice.
+        const fired =
+            result.alerts.length === 0
+                ? []
+                : await context.runQuery<AlertDelivery[]>(internal.alerts.firingDeliveries, { ids: result.alerts, organizationId }).catch((error: unknown) => {
+                      // eslint-disable-next-line no-console -- the drain sends these later; surface why they were not sent now
+                      console.error("[alerts] firingDeliveries failed; the drain will deliver", {
+                          count: result.alerts.length,
+                          error: error instanceof Error ? error.message : String(error),
+                          organizationId,
+                      });
+
+                      return [];
+                  });
+        const inline = fired.filter((alert) => !(alert.channel === "email" && alert.destination === ORG_ADMINS_DESTINATION));
         const sent = await Promise.all(
             inline.map(async (alert) =>
                 deliverAlert(environment, alert).then(
