@@ -1489,6 +1489,8 @@ export interface ScheduleRecord {
     pool?: string;
     /** Per-job retry policy; absent means the scheduler's built-in defaults. */
     retry?: ScheduleRetryPolicy;
+    /** Never present here: the SchedulerDO strips it from every record it answers, since only its dispatch reads it. Kept so this full mirror matches the scheduler's type. */
+    runOwner?: string;
     scheduledFor: number;
 
     /** Set when the job's args hold `v.sensitive` values: the scheduler answers them as `"[redacted]"`. */
