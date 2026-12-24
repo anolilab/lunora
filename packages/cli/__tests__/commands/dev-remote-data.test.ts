@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { REMOTE_DATA_SESSION_ENV, writeDevServerState } from "@lunora/config";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR, REMOTE_DATA_WRITES_VAR } from "../../../../shared/remote-data-env";
 import daemonArguments from "../../src/commands/dev/daemon-arguments";
@@ -16,6 +16,8 @@ import { confirmRemoteWrites, remoteDataPersistDirectory, startRemoteDataSession
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
 import { runExecute } from "../helpers/execute";
+import type { OtherProcess } from "../helpers/live-process";
+import { startOtherProcess } from "../helpers/live-process";
 import { HOSTILE_BODY, HOSTILE_BODY_INERT, TERMINAL_CONTROL } from "../helpers/terminal-control";
 
 /**
@@ -70,6 +72,13 @@ const post = async (session: RemoteDataSession, body: unknown, key = session.var
 let cwd: string;
 
 describe("lunora dev --remote-data", () => {
+    /** Stands in for another dev server already holding the project. */
+    let other: OtherProcess;
+
+    beforeAll(async () => {
+        other = await startOtherProcess();
+    });
+
     beforeEach(() => {
         cwd = mkdtempSync(join(tmpdir(), "lunora-remote-data-"));
         // eslint-disable-next-line no-secrets/no-secrets -- a placeholder local token, the one the deployed worker must never receive
@@ -80,6 +89,10 @@ describe("lunora dev --remote-data", () => {
     afterEach(() => {
         vi.unstubAllEnvs();
         rmSync(cwd, { force: true, recursive: true });
+    });
+
+    afterAll(() => {
+        other.stop();
     });
 
     describe("the deployed source", () => {
@@ -1141,10 +1154,17 @@ describe("lunora dev --remote-data", () => {
                 readyTimeoutMs: 2000,
                 spawnDetached: () => {
                     // The daemon's placeholder, which only the dev-state plugin of a wired Vite server replaces.
-                    writeDevServerState(cwd, { launcherPid: process.pid, mode: "cli", pid: process.ppid, provisional: true, url: "http://localhost:5173" });
+                    writeDevServerState(cwd, {
+                        launcherPid: process.pid,
+                        mode: "cli",
+                        pid: other.pid,
+                        provisional: true,
+                        startedAt: other.startedAt,
+                        url: "http://localhost:5173",
+                    });
 
                     // It stops the server once the confirmation deadline passes.
-                    return { exited: Promise.resolve(1), pid: process.ppid };
+                    return { exited: Promise.resolve(1), pid: other.pid };
                 },
             });
 

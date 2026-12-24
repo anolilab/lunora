@@ -14,6 +14,7 @@ export {
     devServerPhase,
     isDevServerReady,
     isRecordedProcessCurrent,
+    processStartedAt,
     readDevServerState,
     readLiveDevServerState,
     updateDevServerState,

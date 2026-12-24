@@ -161,7 +161,14 @@ interface DevServerState {
      * yet", never as "will never be ready".
      */
     readyAt?: string;
-    /** ISO-8601 stamp written at startup, purely informational (drives `status` uptime). */
+
+    /**
+     * ISO-8601 start time of the process at `pid` — see {@link processStartedAt}. `status` shows uptime from
+     * it, and {@link isRecordedProcessCurrent} compares it with the start time the OS reports for `pid`, so it
+     * must be when that process started, not when the record was written: a Vite server re-records itself on
+     * every in-process restart, hours after its process started. Every writer sets it (a claim requires it);
+     * absent only in a record this module did not write, which is never current.
+     */
     startedAt?: string;
     /** The embedded studio server's URL, when it runs. */
     studioUrl?: string;
@@ -176,6 +183,9 @@ interface DevServerState {
     /** The primary URL serving the worker/app. */
     url: string;
 }
+
+/** What a starting server claims: a record it writes for itself always carries its start time. */
+type StampedDevServerState = DevServerState & { startedAt: string };
 
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object";
 
@@ -231,7 +241,7 @@ const isProcessAlive = (pid: number): boolean => {
     }
 };
 
-/** Tolerated skew between a process's start time and the record it wrote (spawn → listen → write can take seconds). */
+/** Tolerated skew between {@link DevServerState.startedAt} and the start time the OS reports for the pid. */
 const START_TIME_SKEW_MS = 10_000;
 
 /**
@@ -275,12 +285,21 @@ const processStartTimeMs = (pid: number): number | undefined => {
 };
 
 /**
+ * The {@link DevServerState.startedAt} stamp for a record naming this process's own pid. Read from the same source
+ * {@link isRecordedProcessCurrent} compares against where there is one: Node's own start time trails it by however
+ * long the process ran before it exec'd into node (`sh -c "slow-step && exec vite"`).
+ */
+const processStartedAt = (): string => new Date(processStartTimeMs(process.pid) ?? performance.timeOrigin).toISOString();
+
+/**
  * True when the record's PID verifiably still refers to the dev server that
- * wrote the record — not merely "some process exists with that number".
- * Guards against PID reuse: a server process necessarily starts BEFORE its
- * record is written, so a process that started after `startedAt` (+ skew) is
- * a recycled PID wearing the corpse's number. The start-time check runs only
- * where the platform exposes it (Linux); elsewhere liveness alone decides.
+ * wrote the record — not merely "some process exists with that number". `dev
+ * stop` signals this pid, so a record that cannot prove it is rejected: one
+ * without a parseable `startedAt` (every writer sets it) or with one in the
+ * future. Where the platform exposes a process's start time (Linux), it must
+ * also match `startedAt` within the skew: a process that started later is a
+ * recycled PID wearing the corpse's number, and one that started earlier is
+ * some other process the record was pointed at.
  * A record stamped {@link DevServerState.exitedAt} is never current.
  */
 const isRecordedProcessCurrent = (state: DevServerState): boolean => {
@@ -290,13 +309,13 @@ const isRecordedProcessCurrent = (state: DevServerState): boolean => {
 
     const recordedAtMs = state.startedAt === undefined ? Number.NaN : Date.parse(state.startedAt);
 
-    if (Number.isNaN(recordedAtMs)) {
-        return true;
+    if (Number.isNaN(recordedAtMs) || recordedAtMs > Date.now() + START_TIME_SKEW_MS) {
+        return false;
     }
 
     const actualStartMs = processStartTimeMs(state.pid);
 
-    return actualStartMs === undefined || actualStartMs <= recordedAtMs + START_TIME_SKEW_MS;
+    return actualStartMs === undefined || Math.abs(actualStartMs - recordedAtMs) <= START_TIME_SKEW_MS;
 };
 
 /**
@@ -507,7 +526,7 @@ interface ClaimDevServerStateResult {
  * the incumbent was gone or dead (and is now removed), so the exclusive create
  * should be retried.
  */
-const resolveClaimConflict = (projectRoot: string, state: DevServerState, supersedePid: number | undefined): ClaimDevServerStateResult | undefined => {
+const resolveClaimConflict = (projectRoot: string, state: StampedDevServerState, supersedePid: number | undefined): ClaimDevServerStateResult | undefined => {
     const existing = readDevServerState(projectRoot);
 
     if (existing === undefined) {
@@ -540,7 +559,7 @@ const resolveClaimConflict = (projectRoot: string, state: DevServerState, supers
     return { ok: writeDevServerState(projectRoot, { ...state, tunnelUrl: state.tunnelUrl ?? existing.tunnelUrl }) !== undefined };
 };
 
-const claimDevServerState = (projectRoot: string, state: DevServerState, options?: { supersedePid?: number }): ClaimDevServerStateResult => {
+const claimDevServerState = (projectRoot: string, state: StampedDevServerState, options?: { supersedePid?: number }): ClaimDevServerStateResult => {
     const path = join(projectRoot, DEV_STATE_FILE);
     const payload = `${JSON.stringify(state, undefined, 2)}\n`;
 
@@ -570,7 +589,7 @@ const claimDevServerState = (projectRoot: string, state: DevServerState, options
     return { contended: true, ok: false };
 };
 
-export type { ClaimDevServerStateResult, DevServerDevVariables, DevServerMode, DevServerPhase, DevServerState };
+export type { ClaimDevServerStateResult, DevServerDevVariables, DevServerMode, DevServerPhase, DevServerState, StampedDevServerState };
 export {
     claimDevServerState,
     clearDevServerState,
@@ -586,6 +605,7 @@ export {
     isDevServerReady,
     isProcessAlive,
     isRecordedProcessCurrent,
+    processStartedAt,
     readDevServerState,
     readLiveDevServerState,
     updateDevServerState,

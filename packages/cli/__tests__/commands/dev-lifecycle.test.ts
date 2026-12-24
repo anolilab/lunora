@@ -2,16 +2,27 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { claimDevServerState, clearDevServerState, DEV_LOG_FILE, readDevServerState, readLiveDevServerState, writeDevServerState } from "@lunora/config";
+import {
+    claimDevServerState,
+    clearDevServerState,
+    DEV_LOG_FILE,
+    processStartedAt,
+    readDevServerState,
+    readLiveDevServerState,
+    writeDevServerState,
+} from "@lunora/config";
 import { CLOUDFLARE_CLI_CONFIG_WARNING_ENV } from "@lunora/config/cloudflare";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { answerExistingServer } from "../../src/commands/dev/existing-server";
 import type { DevOptions } from "../../src/commands/dev/index";
-import { runDevBackground, runDevLogs, runDevStatus, runDevStop, startBackground } from "../../src/commands/dev/lifecycle";
+import { runDevBackground, runDevLogs, runDevStatus, startBackground } from "../../src/commands/dev/lifecycle";
+import runDevStop from "../../src/commands/dev/stop";
 import { devHeapNodeOptions } from "../../src/util/dev-heap";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import type { OtherProcess } from "../helpers/live-process";
+import { startOtherProcess } from "../helpers/live-process";
 
 interface RecordingLogger {
     lines: { level: string; message: string }[];
@@ -31,6 +42,13 @@ const recordingLogger = (): RecordingLogger => {
 let workdir: string;
 
 describe("lunora dev lifecycle", () => {
+    /** Stands in for another dev server already holding the project. */
+    let other: OtherProcess;
+
+    beforeAll(async () => {
+        other = await startOtherProcess();
+    });
+
     beforeEach(() => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-cli-dev-lifecycle-"));
     });
@@ -39,6 +57,10 @@ describe("lunora dev lifecycle", () => {
         vi.unstubAllEnvs();
         vi.restoreAllMocks();
         rmSync(workdir, { force: true, recursive: true });
+    });
+
+    afterAll(() => {
+        other.stop();
     });
 
     describe("runDevStop", () => {
@@ -58,7 +80,7 @@ describe("lunora dev lifecycle", () => {
 
             mkdirSync(join(workdir, ".lunora"), { recursive: true });
             writeFileSync(join(workdir, DEV_LOG_FILE), "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n", "utf8");
-            writeDevServerState(workdir, { background: true, mode: "cli", pid: 2_147_483_646, url: "http://localhost:8788" });
+            writeDevServerState(workdir, { background: true, mode: "cli", pid: 2_147_483_646, startedAt: processStartedAt(), url: "http://localhost:8788" });
 
             const { lines, logger } = recordingLogger();
 
@@ -72,14 +94,20 @@ describe("lunora dev lifecycle", () => {
         it("names a server that claimed the record while it cleared a dead one", async () => {
             expect.assertions(2);
 
-            writeDevServerState(workdir, { background: true, mode: "cli", pid: 2_147_483_646, url: "http://localhost:8788" });
+            writeDevServerState(workdir, { background: true, mode: "cli", pid: 2_147_483_646, startedAt: processStartedAt(), url: "http://localhost:8788" });
 
             const { lines, logger } = recordingLogger();
 
             await runDevStop({
                 // The liveness check is the moment another start claims the record.
                 alive: () => {
-                    writeDevServerState(workdir, { background: true, mode: "cli", pid: process.pid, url: "http://localhost:8789" });
+                    writeDevServerState(workdir, {
+                        background: true,
+                        mode: "cli",
+                        pid: process.pid,
+                        startedAt: processStartedAt(),
+                        url: "http://localhost:8789",
+                    });
 
                     return false;
                 },
@@ -97,7 +125,7 @@ describe("lunora dev lifecycle", () => {
 
             mkdirSync(join(workdir, ".lunora"), { recursive: true });
             writeFileSync(join(workdir, DEV_LOG_FILE), "FATAL ERROR: heap out of memory\n", "utf8");
-            writeDevServerState(workdir, { background: true, mode: "cli", pid: 2_147_483_646, url: "http://localhost:8788" });
+            writeDevServerState(workdir, { background: true, mode: "cli", pid: 2_147_483_646, startedAt: processStartedAt(), url: "http://localhost:8788" });
 
             const chunks: string[] = [];
 
@@ -119,7 +147,7 @@ describe("lunora dev lifecycle", () => {
         it("sIGTERMs the recorded pid and clears the state record", async () => {
             expect.assertions(4);
 
-            writeDevServerState(workdir, { mode: "cli", pid: 4242, url: "http://localhost:8787" });
+            writeDevServerState(workdir, { mode: "cli", pid: 4242, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
             const signals: { pid: number; signal: string }[] = [];
             let dead = false;
@@ -140,7 +168,65 @@ describe("lunora dev lifecycle", () => {
             expect(result.code).toBe(0);
             expect(signals).toStrictEqual([{ pid: 4242, signal: "SIGTERM" }]);
             expect(readDevServerState(workdir)).toBeUndefined();
-            expect(lines.some((line) => line.message.includes("Stopped dev server (pid 4242)"))).toBe(true);
+            expect(lines.map((line) => line.message)).toStrictEqual([
+                "Stopping dev server at http://localhost:8787 (pid 4242)…",
+                "Stopped dev server (pid 4242).",
+            ]);
+        });
+
+        it("signals nothing for a record without startedAt, even when its pid is alive", async () => {
+            expect.assertions(3);
+
+            // A live pid that this record cannot prove it started: the real liveness check decides, not a stub.
+            mkdirSync(join(workdir, ".lunora"), { recursive: true });
+            writeFileSync(
+                join(workdir, ".lunora", "dev.json"),
+                JSON.stringify({ background: true, mode: "cli", pid: process.pid, url: "http://localhost:8787" }),
+            );
+
+            const signals: { pid: number; signal: string }[] = [];
+
+            const result = await runDevStop({
+                cwd: workdir,
+                json: false,
+                logger: recordingLogger().logger,
+                pollIntervalMs: 1,
+                signal: (pid, signal) => {
+                    signals.push({ pid, signal });
+                },
+                stopGraceMs: 5,
+            });
+
+            expect(result.code).toBe(0);
+            expect(signals).toHaveLength(0);
+            expect(readDevServerState(workdir)).toBeUndefined();
+        });
+
+        it("signals nothing for a record whose startedAt lies in the future", async () => {
+            expect.assertions(2);
+
+            writeDevServerState(workdir, {
+                mode: "cli",
+                pid: process.pid,
+                startedAt: new Date(Date.now() + 3_600_000).toISOString(),
+                url: "http://localhost:8787",
+            });
+
+            const signals: { pid: number; signal: string }[] = [];
+
+            const result = await runDevStop({
+                cwd: workdir,
+                json: false,
+                logger: recordingLogger().logger,
+                pollIntervalMs: 1,
+                signal: (pid, signal) => {
+                    signals.push({ pid, signal });
+                },
+                stopGraceMs: 5,
+            });
+
+            expect(result.code).toBe(0);
+            expect(signals).toHaveLength(0);
         });
 
         it("escalates a BACKGROUND record to a process-group SIGKILL when SIGTERM stalls", async () => {
@@ -148,7 +234,7 @@ describe("lunora dev lifecycle", () => {
 
             // Only a background (detached) record may be group-killed — its
             // group holds nothing but our own children.
-            writeDevServerState(workdir, { background: true, mode: "cli", pid: 4242, url: "http://localhost:8787" });
+            writeDevServerState(workdir, { background: true, mode: "cli", pid: 4242, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
             const signals: { pid: number; signal: string }[] = [];
 
@@ -180,7 +266,7 @@ describe("lunora dev lifecycle", () => {
 
             // A foreground CLI may share its process group with the user's
             // shell job — group-killing it could fell innocent processes.
-            writeDevServerState(workdir, { mode: "cli", pid: 4242, url: "http://localhost:8787" });
+            writeDevServerState(workdir, { mode: "cli", pid: 4242, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
             const signals: { pid: number; signal: string }[] = [];
 
@@ -205,7 +291,7 @@ describe("lunora dev lifecycle", () => {
         it("clears a stale record (dead pid) without signalling anything", async () => {
             expect.assertions(2);
 
-            writeDevServerState(workdir, { mode: "cli", pid: 4242, url: "http://localhost:8787" });
+            writeDevServerState(workdir, { mode: "cli", pid: 4242, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
             const signals: number[] = [];
 
@@ -226,14 +312,14 @@ describe("lunora dev lifecycle", () => {
         it("leaves a record another server claimed after the stale read", async () => {
             expect.assertions(1);
 
-            writeDevServerState(workdir, { mode: "cli", pid: 4242, url: "http://localhost:8787" });
+            writeDevServerState(workdir, { mode: "cli", pid: 4242, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
             await runDevStop({
                 // The observed record is dead — but by clear time a NEW server
                 // has re-claimed the file. The pid-guarded clear must not
                 // delete that fresh record.
                 alive: () => {
-                    writeDevServerState(workdir, { mode: "cli", pid: 5353, url: "http://localhost:8788" });
+                    writeDevServerState(workdir, { mode: "cli", pid: 5353, startedAt: processStartedAt(), url: "http://localhost:8788" });
 
                     return false;
                 },
@@ -269,7 +355,7 @@ describe("lunora dev lifecycle", () => {
                 "utf8",
             );
             // pid 2147483646 is above the platform's pid ceiling, so it can't be running.
-            writeDevServerState(workdir, { background: true, mode: "cli", pid: 2_147_483_646, url: "http://localhost:8788" });
+            writeDevServerState(workdir, { background: true, mode: "cli", pid: 2_147_483_646, startedAt: processStartedAt(), url: "http://localhost:8788" });
 
             const { lines, logger } = recordingLogger();
 
@@ -288,7 +374,14 @@ describe("lunora dev lifecycle", () => {
             writeFileSync(join(workdir, DEV_LOG_FILE), "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n", "utf8");
             // The shape the ready timeout leaves: the placeholder re-pointed at a detached child that died
             // before its server recorded itself.
-            writeDevServerState(workdir, { background: true, mode: "cli", pid: 2_147_483_646, provisional: true, url: "http://localhost:8788" });
+            writeDevServerState(workdir, {
+                background: true,
+                mode: "cli",
+                pid: 2_147_483_646,
+                provisional: true,
+                startedAt: processStartedAt(),
+                url: "http://localhost:8788",
+            });
 
             const { lines, logger } = recordingLogger();
 
@@ -303,7 +396,7 @@ describe("lunora dev lifecycle", () => {
         it("still reports a dead background server after a command that cannot report it read the record", () => {
             expect.assertions(2);
 
-            writeDevServerState(workdir, { background: true, mode: "cli", pid: 2_147_483_646, url: "http://localhost:8788" });
+            writeDevServerState(workdir, { background: true, mode: "cli", pid: 2_147_483_646, startedAt: processStartedAt(), url: "http://localhost:8788" });
 
             // `lunora view`, the logs command and the MCP server's URL lookup read the record this way first.
             expect(readLiveDevServerState(workdir)).toBeUndefined();
@@ -323,7 +416,7 @@ describe("lunora dev lifecycle", () => {
                 mode: "cli",
                 pid: process.pid,
                 provisional: true,
-                startedAt: new Date().toISOString(),
+                startedAt: processStartedAt(),
                 url: "http://localhost:8787",
             });
 
@@ -338,11 +431,7 @@ describe("lunora dev lifecycle", () => {
         it("reports URL, pid, uptime, and background for a live record", () => {
             expect.assertions(3);
 
-            // `startedAt` must postdate this process's start — a record older
-            // than its own process reads as a recycled PID and is cleared.
-            const startedAt = new Date().toISOString();
-
-            writeDevServerState(workdir, { background: true, mode: "cli", pid: process.pid, startedAt, url: "http://localhost:8787" });
+            writeDevServerState(workdir, { background: true, mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
             const { lines, logger } = recordingLogger();
 
@@ -358,7 +447,7 @@ describe("lunora dev lifecycle", () => {
         it("prints a machine-readable document with --json", () => {
             expect.assertions(2);
 
-            writeDevServerState(workdir, { mode: "vite", pid: process.pid, url: "http://localhost:5173" });
+            writeDevServerState(workdir, { mode: "vite", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:5173" });
 
             const chunks: string[] = [];
             const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
@@ -739,8 +828,8 @@ describe("lunora dev lifecycle", () => {
         it("loses the claim to a live incumbent and reports it without spawning", async () => {
             expect.assertions(4);
 
-            // A live record owned by a different process (the runner's parent).
-            writeDevServerState(workdir, { mode: "cli", pid: process.ppid, url: "http://localhost:8787" });
+            // A live record owned by a different process.
+            writeDevServerState(workdir, { mode: "cli", pid: other.pid, startedAt: other.startedAt, url: "http://localhost:8787" });
 
             let spawned = false;
             const { lines, logger } = recordingLogger();
@@ -763,13 +852,13 @@ describe("lunora dev lifecycle", () => {
             expect(spawned).toBe(false);
             expect(lines.some((line) => line.message.includes("already running"))).toBe(true);
             // The incumbent's record is untouched.
-            expect(readDevServerState(workdir)?.pid).toBe(process.ppid);
+            expect(readDevServerState(workdir)?.pid).toBe(other.pid);
         });
 
         it("does not call a live incumbent that never answers 'already running'", async () => {
             expect.assertions(3);
 
-            writeDevServerState(workdir, { mode: "cli", pid: process.ppid, url: "http://localhost:8788" });
+            writeDevServerState(workdir, { mode: "cli", pid: other.pid, startedAt: other.startedAt, url: "http://localhost:8788" });
 
             let spawned = false;
             const { lines, logger } = recordingLogger();
@@ -796,7 +885,13 @@ describe("lunora dev lifecycle", () => {
         it("retries a server that has answered before, so one missed probe is not a failed start", async () => {
             expect.assertions(2);
 
-            writeDevServerState(workdir, { mode: "cli", pid: process.ppid, readyAt: new Date().toISOString(), url: "http://localhost:8787" });
+            writeDevServerState(workdir, {
+                mode: "cli",
+                pid: other.pid,
+                readyAt: new Date().toISOString(),
+                startedAt: other.startedAt,
+                url: "http://localhost:8787",
+            });
 
             let attempts = 0;
 
@@ -824,7 +919,7 @@ describe("lunora dev lifecycle", () => {
             const events: string[] = [];
             const code = await answerExistingServer(
                 recordingLogger().logger,
-                { mode: "cli", pid: process.ppid, readyAt: new Date().toISOString(), url: "http://localhost:8787" },
+                { mode: "cli", pid: other.pid, readyAt: new Date().toISOString(), startedAt: other.startedAt, url: "http://localhost:8787" },
                 async () => {
                     events.push("probe");
 
@@ -842,7 +937,14 @@ describe("lunora dev lifecycle", () => {
         it("reports a launcher's provisional record as a start in progress, whatever answers on its guessed URL", async () => {
             expect.assertions(2);
 
-            writeDevServerState(workdir, { background: true, mode: "cli", pid: process.ppid, provisional: true, url: "http://localhost:8787" });
+            writeDevServerState(workdir, {
+                background: true,
+                mode: "cli",
+                pid: other.pid,
+                provisional: true,
+                startedAt: other.startedAt,
+                url: "http://localhost:8787",
+            });
 
             const { lines, logger } = recordingLogger();
 
@@ -1009,13 +1111,14 @@ describe("lunora dev lifecycle", () => {
                         writeDevServerState(workdir, {
                             background: true,
                             mode: "cli",
-                            pid: process.ppid,
+                            pid: other.pid,
+                            startedAt: other.startedAt,
                             studioUrl: "http://127.0.0.1:6173",
                             url: "http://localhost:8787",
                         });
                     }, 5);
 
-                    return { exited: new Promise<number>(() => {}), pid: process.ppid };
+                    return { exited: new Promise<number>(() => {}), pid: other.pid };
                 },
             });
 
@@ -1023,7 +1126,7 @@ describe("lunora dev lifecycle", () => {
 
             const banner = lines.find((line) => line.message.includes("Dev server running at http://localhost:8787"));
 
-            expect(banner?.message).toContain(`pid ${String(process.ppid)}`);
+            expect(banner?.message).toContain(`pid ${String(other.pid)}`);
             expect(lines.some((line) => line.message.includes("lunora dev stop"))).toBe(true);
             expect(lines.some((line) => line.message.includes("lunora dev logs"))).toBe(true);
         });
@@ -1101,6 +1204,7 @@ describe("lunora dev lifecycle", () => {
                         launcherPid: process.pid,
                         mode: "vite",
                         pid: 2_147_483_646,
+                        startedAt: processStartedAt(),
                         url: "http://localhost:5173",
                     });
 
@@ -1127,7 +1231,14 @@ describe("lunora dev lifecycle", () => {
                 probe: async () => false,
                 readyTimeoutMs: 2000,
                 spawnDetached: () => {
-                    writeDevServerState(workdir, { background: true, launcherPid: 12_345, mode: "vite", pid: 2_147_483_646, url: "http://localhost:5173" });
+                    writeDevServerState(workdir, {
+                        background: true,
+                        launcherPid: 12_345,
+                        mode: "vite",
+                        pid: 2_147_483_646,
+                        startedAt: processStartedAt(),
+                        url: "http://localhost:5173",
+                    });
 
                     return { exited: Promise.resolve(1), pid: 999_999 };
                 },
@@ -1162,7 +1273,7 @@ describe("lunora dev lifecycle", () => {
         });
 
         it("hands the provisional record to the detached child when the ready wait times out", async () => {
-            expect.assertions(3);
+            expect.assertions(4);
 
             // Simulate the parent's own provisional claim, as `startBackground`
             // does before spawning the detached child.
@@ -1170,11 +1281,12 @@ describe("lunora dev lifecycle", () => {
                 background: true,
                 mode: "cli",
                 pid: process.pid,
-                startedAt: new Date().toISOString(),
+                startedAt: processStartedAt(),
                 url: "http://localhost:8787",
             });
 
             const { lines, logger } = recordingLogger();
+            const beforeSpawn = Date.now();
 
             const result = await runDevBackground({
                 command: { args: ["dev"], command: "lunora" },
@@ -1194,6 +1306,8 @@ describe("lunora dev lifecycle", () => {
             // is about to return — `dev status`/`stop`/`logs` can still find
             // and signal it instead of reporting "No dev server running".
             expect(readDevServerState(workdir)?.pid).toBe(4242);
+            // Stamped with the child's start, which the parent's start time would not match.
+            expect(Date.parse(readDevServerState(workdir)?.startedAt ?? "")).toBeGreaterThanOrEqual(beforeSpawn);
             expect(lines.some((line) => line.level === "warn" && line.message.includes("(pid 4242)"))).toBe(true);
         });
 
@@ -1204,7 +1318,7 @@ describe("lunora dev lifecycle", () => {
                 background: true,
                 mode: "cli",
                 pid: process.pid,
-                startedAt: new Date().toISOString(),
+                startedAt: processStartedAt(),
                 url: "http://localhost:8787",
             });
 
@@ -1220,8 +1334,8 @@ describe("lunora dev lifecycle", () => {
                 probe: async () => false,
                 readyTimeoutMs: 25,
                 spawnDetached: () => {
-                    // `pid: process.ppid` — a genuinely alive pid (the runner's
-                    // parent), like the other "child writes its own record"
+                    // `pid: other.pid` — a genuinely alive pid, like the other
+                    // "child writes its own record"
                     // tests in this file use. A fake pid would itself read as
                     // stale/dead and be ignored by `readLiveDevServerState`'s
                     // own staleness check inside the poll loop, unrelated to
@@ -1229,12 +1343,13 @@ describe("lunora dev lifecycle", () => {
                     writeDevServerState(workdir, {
                         background: true,
                         mode: "cli",
-                        pid: process.ppid,
+                        pid: other.pid,
+                        startedAt: other.startedAt,
                         studioUrl: "http://127.0.0.1:6173",
                         url: "http://localhost:9001",
                     });
 
-                    return { exited: new Promise<number>(() => {}), pid: process.ppid };
+                    return { exited: new Promise<number>(() => {}), pid: other.pid };
                 },
             });
 
@@ -1244,7 +1359,7 @@ describe("lunora dev lifecycle", () => {
 
             // The child's own authoritative record survives untouched — the
             // parent's timeout handoff must not overwrite its real URL.
-            expect(state?.pid).toBe(process.ppid);
+            expect(state?.pid).toBe(other.pid);
             expect(state?.url).toBe("http://localhost:9001");
         });
 
@@ -1254,7 +1369,7 @@ describe("lunora dev lifecycle", () => {
             // A pre-existing record owned by a totally different (but genuinely
             // alive — see the note above) process — an unguarded
             // `clearDevServerState(cwd, undefined)` would delete it.
-            writeDevServerState(workdir, { mode: "cli", pid: process.ppid, url: "http://localhost:9999" });
+            writeDevServerState(workdir, { mode: "cli", pid: other.pid, startedAt: other.startedAt, url: "http://localhost:9999" });
 
             const result = await runDevBackground({
                 command: { args: ["dev"], command: "lunora" },
@@ -1270,13 +1385,13 @@ describe("lunora dev lifecycle", () => {
             });
 
             expect(result.code).toBe(1);
-            expect(readDevServerState(workdir)?.pid).toBe(process.ppid);
+            expect(readDevServerState(workdir)?.pid).toBe(other.pid);
         });
 
         it("escalates a Windows record via `taskkill` instead of a POSIX process-group signal", async () => {
             expect.assertions(2);
 
-            writeDevServerState(workdir, { background: true, mode: "cli", pid: 4242, url: "http://localhost:8787" });
+            writeDevServerState(workdir, { background: true, mode: "cli", pid: 4242, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
             const spawnCalls: unknown[][] = [];
             const signals: { pid: number; signal: string }[] = [];
@@ -1308,7 +1423,7 @@ describe("lunora dev lifecycle", () => {
         it("escalates a background record with a POSIX process-group SIGKILL regardless of host platform", async () => {
             expect.assertions(1);
 
-            writeDevServerState(workdir, { background: true, mode: "cli", pid: 4242, url: "http://localhost:8787" });
+            writeDevServerState(workdir, { background: true, mode: "cli", pid: 4242, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
             const signals: { pid: number; signal: string }[] = [];
 
@@ -1339,7 +1454,7 @@ describe("lunora dev lifecycle", () => {
         it("keeps the record and reports failure when the force-kill does not land", async () => {
             expect.assertions(4);
 
-            writeDevServerState(workdir, { background: true, mode: "cli", pid: 4242, url: "http://localhost:8787" });
+            writeDevServerState(workdir, { background: true, mode: "cli", pid: 4242, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
             const spawnCalls: unknown[][] = [];
             const { lines, logger } = recordingLogger();

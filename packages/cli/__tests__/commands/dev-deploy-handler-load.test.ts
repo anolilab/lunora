@@ -3,11 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { readDevServerState, writeDevServerState } from "@lunora/config";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DevOptions } from "../../src/commands/dev/index";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import { runExecute } from "../helpers/execute";
+import type { OtherProcess } from "../helpers/live-process";
+import { startOtherProcess } from "../helpers/live-process";
 
 const deployHandler = vi.hoisted(() => {
     return { evaluated: false, provisionBindings: vi.fn<() => Promise<void>>(async () => {}) };
@@ -45,6 +47,13 @@ const { execute, runDevCommand } = await import("../../src/commands/dev/handler"
 let workdir: string;
 
 describe("lunora dev and the deploy handler", () => {
+    /** Stands in for another dev server already holding the project. */
+    let other: OtherProcess;
+
+    beforeAll(async () => {
+        other = await startOtherProcess();
+    });
+
     beforeEach(() => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-cli-dev-deploy-load-"));
         // Under a detected AI agent the start takes the background path, which has its own live-record
@@ -56,6 +65,10 @@ describe("lunora dev and the deploy handler", () => {
     afterEach(() => {
         vi.unstubAllEnvs();
         rmSync(workdir, { force: true, recursive: true });
+    });
+
+    afterAll(() => {
+        other.stop();
     });
 
     // The deploy handler's graph is about as large as the rest of `lunora dev`'s; `dev status` only reads
@@ -73,9 +86,9 @@ describe("lunora dev and the deploy handler", () => {
         expect.assertions(4);
 
         writeFileSync(join(workdir, "wrangler.jsonc"), `{ "name": "app", "main": "lunora/server.ts" }\n`);
-        // Another live process (the runner's parent) holds the project; port 1 refuses, so the
+        // Another live process holds the project; port 1 refuses, so the
         // incumbent is reported as recorded but not answering.
-        writeDevServerState(workdir, { mode: "cli", pid: process.ppid, url: "http://127.0.0.1:1" });
+        writeDevServerState(workdir, { mode: "cli", pid: other.pid, startedAt: other.startedAt, url: "http://127.0.0.1:1" });
 
         const outcome = await runExecute<DevOptions>(execute, { commandName: "dev", cwd: workdir, options: {} });
 
@@ -83,7 +96,7 @@ describe("lunora dev and the deploy handler", () => {
         expect(deployHandler.provisionBindings).not.toHaveBeenCalled();
         expect(deployHandler.evaluated).toBe(false);
         // The early check only reads: the incumbent's record is untouched.
-        expect(readDevServerState(workdir)?.pid).toBe(process.ppid);
+        expect(readDevServerState(workdir)?.pid).toBe(other.pid);
     });
 
     it("provisions the bindings before the --remote-data sidecar copies wrangler.dev.jsonc", async () => {
@@ -129,8 +142,8 @@ describe("lunora dev and the deploy handler", () => {
     describe("beside a running server", () => {
         const holdProject = (): void => {
             writeFileSync(join(workdir, "wrangler.jsonc"), `{ "name": "app", "main": "lunora/server.ts" }\n`);
-            // Another live process (the runner's parent) holds the project; port 1 refuses.
-            writeDevServerState(workdir, { mode: "cli", pid: process.ppid, url: "http://127.0.0.1:1" });
+            // Another live process holds the project; port 1 refuses.
+            writeDevServerState(workdir, { mode: "cli", pid: other.pid, startedAt: other.startedAt, url: "http://127.0.0.1:1" });
         };
 
         // `--format json` puts the thrown message in the envelope, where the two runs can be compared.

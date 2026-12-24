@@ -2,9 +2,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { readDevServerState, writeDevServerState } from "@lunora/config";
+import { processStartedAt, readDevServerState, writeDevServerState } from "@lunora/config";
 import { CLOUDFLARE_CLI_CONFIG_WARNING_ENV } from "@lunora/config/cloudflare";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { negatableDevFlags, runDevCommand } from "../../src/commands/dev/handler";
 import { detectDevFlavor } from "../../src/commands/dev/lifecycle";
@@ -16,6 +16,8 @@ import type { CodegenGeneration } from "../../src/util/codegen-watch";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
 import { writePulledSnapshot } from "../../src/util/pulled-snapshot";
+import type { OtherProcess } from "../helpers/live-process";
+import { startOtherProcess } from "../helpers/live-process";
 
 /** When set, the next record claim reports that other starts kept claiming the file. */
 let contendNextClaim: true | undefined;
@@ -71,6 +73,13 @@ const silentLogger = (): Logger => {
 let workdir: string;
 
 describe("lunora dev", () => {
+    /** Stands in for another dev server already holding the project. */
+    let other: OtherProcess;
+
+    beforeAll(async () => {
+        other = await startOtherProcess();
+    });
+
     beforeEach(() => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-cli-dev-"));
     });
@@ -80,6 +89,10 @@ describe("lunora dev", () => {
         // body, leaking LUNORA_CODEGEN into every test that follows.
         vi.unstubAllEnvs();
         rmSync(workdir, { force: true, recursive: true });
+    });
+
+    afterAll(() => {
+        other.stop();
     });
 
     describe("planDevCommand", () => {
@@ -1830,8 +1843,8 @@ describe("lunora dev", () => {
         it("reports an already-running dev server instead of double-starting (lockfile)", async () => {
             expect.assertions(3);
 
-            // A live record owned by another process (the test runner's parent).
-            writeDevServerState(workdir, { mode: "cli", pid: process.ppid, url: "http://localhost:8787" });
+            // A live record owned by another process.
+            writeDevServerState(workdir, { mode: "cli", pid: other.pid, startedAt: other.startedAt, url: "http://localhost:8787" });
 
             let spawned = false;
             const warns: string[] = [];
@@ -1864,7 +1877,7 @@ describe("lunora dev", () => {
             mkdirSync(join(workdir, ".lunora"), { recursive: true });
             writeFileSync(join(workdir, ".lunora", "dev.log"), "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n", "utf8");
             // pid 2147483646 is above the platform's pid ceiling, so it can't be running.
-            writeDevServerState(workdir, { background: true, mode: "cli", pid: 2_147_483_646, url: "http://localhost:8787" });
+            writeDevServerState(workdir, { background: true, mode: "cli", pid: 2_147_483_646, startedAt: processStartedAt(), url: "http://localhost:8787" });
 
             const warns: string[] = [];
             const logger: Logger = { error: () => {}, info: () => {}, success: () => {}, warn: (message) => warns.push(message) };
@@ -1914,11 +1927,11 @@ describe("lunora dev", () => {
             // PID, and that parent wrote a provisional record (its own, live PID)
             // before spawning the daemon. The daemon must claim OVER it and start,
             // not report "already running" and bail — which is how `lunora dev`
-            // launches under AI-agent auto-background. Use `process.ppid` as the
-            // live "parent" PID (the same trick as the lockfile test above).
-            writeDevServerState(workdir, { mode: "cli", pid: process.ppid, url: "http://localhost:5173" });
+            // launches under AI-agent auto-background. `other.pid` stands in for the
+            // live parent.
+            writeDevServerState(workdir, { mode: "cli", pid: other.pid, startedAt: other.startedAt, url: "http://localhost:5173" });
             const previous = process.env.LUNORA_DEV_HANDOFF_PID;
-            process.env.LUNORA_DEV_HANDOFF_PID = String(process.ppid);
+            process.env.LUNORA_DEV_HANDOFF_PID = String(other.pid);
             vi.stubEnv("LUNORA_DEV_LAUNCHER_PID", "4242");
 
             let spawned = false;
