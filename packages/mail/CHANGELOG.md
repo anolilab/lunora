@@ -1,3 +1,7 @@
+## @lunora/mail [1.0.0-alpha.149](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.148...@lunora/mail@1.0.0-alpha.149) (2026-12-24)
+
+- fix(mail)!: render templates with React directly (#2208)
+
 ## @lunora/mail [1.0.0-alpha.148](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.147...@lunora/mail@1.0.0-alpha.148) (2026-12-23)
 
 - Merge commit from fork

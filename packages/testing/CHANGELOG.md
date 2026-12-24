@@ -1,3 +1,7 @@
+## @lunora/testing [1.0.0-alpha.357](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.356...@lunora/testing@1.0.0-alpha.357) (2026-12-24)
+
+- install @visulima/notification 2.0.7, whose mail library no longer brings in an HTML parser with open advisories
+
 ## @lunora/testing [1.0.0-alpha.356](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.355...@lunora/testing@1.0.0-alpha.356) (2026-12-23)
 
 - Merge commit from fork

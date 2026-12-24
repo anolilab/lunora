@@ -1,3 +1,7 @@
+## @lunora/notify [1.0.0-alpha.129](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.128...@lunora/notify@1.0.0-alpha.129) (2026-12-24)
+
+- install @visulima/notification 2.0.7, whose mail library no longer brings in an HTML parser with open advisories
+
 ## @lunora/notify [1.0.0-alpha.128](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.127...@lunora/notify@1.0.0-alpha.128) (2026-12-23)
 
 - Merge commit from fork
