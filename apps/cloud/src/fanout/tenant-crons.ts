@@ -5,7 +5,7 @@
  * `dispatch`, gated by the release's admin token.
  */
 import type { ControlPlaneStore } from "../d1-store";
-import { resolveAdminToken } from "../deploy/admin-token";
+import { resolveAdminToken, storedAdminTokenOf } from "../deploy/admin-token";
 import type { TargetId } from "../provision-contract";
 import { storedTarget } from "../provision-contract";
 import type { TargetFleet } from "../targets/driver";
@@ -30,18 +30,30 @@ export interface TenantCronPorts {
  * The stored admin token is sealed at rest (§7), so it is decrypted in-process
  * here with the master key before it becomes the tenant Bearer.
  */
-const cronTargets = async (live: ReadonlyArray<LiveDeploymentRow>, secretEncryptionKey: string | undefined): Promise<CronTarget[]> => {
+const cronTargets = async (
+    live: ReadonlyArray<LiveDeploymentRow & { organizationId: string }>,
+    secretEncryptionKey: string | undefined,
+): Promise<CronTarget[]> => {
     const resolved = await Promise.all(
         live.map(async (row) => {
-            return { adminToken: await resolveAdminToken(row, secretEncryptionKey), cronSpecs: row.cronSpecs, scriptName: resourceRefOf(row) };
+            return {
+                adminToken: await resolveAdminToken(storedAdminTokenOf(row), secretEncryptionKey),
+                cronSpecs: row.cronSpecs,
+                scriptName: resourceRefOf(row),
+                sealed: Boolean(row.adminTokenCiphertext && secretEncryptionKey),
+            };
         }),
     );
 
-    return resolved.flatMap((row) =>
-        row.adminToken && Array.isArray(row.cronSpecs) && row.cronSpecs.length > 0
-            ? [{ adminToken: row.adminToken, cronSpecs: row.cronSpecs, scriptName: row.scriptName }]
-            : [],
-    );
+    const scheduled = resolved.filter((row): row is typeof row & { cronSpecs: string[] } => Array.isArray(row.cronSpecs) && row.cronSpecs.length > 0);
+    const unopened = scheduled.filter((row) => !row.adminToken && row.sealed);
+
+    if (unopened.length > 0) {
+        // eslint-disable-next-line no-console -- a tenant whose crons stop is only visible here, in Workers Logs
+        console.warn(`[cron] crons skipped: the admin token of ${unopened.map((row) => row.scriptName).join(", ")} does not open with this cell's key`);
+    }
+
+    return scheduled.flatMap((row) => (row.adminToken ? [{ adminToken: row.adminToken, cronSpecs: row.cronSpecs, scriptName: row.scriptName }] : []));
 };
 
 /** Tick one tenant's cron over its driver's in-network path, gated by its admin token. */

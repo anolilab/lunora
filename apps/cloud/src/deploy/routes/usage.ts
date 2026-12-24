@@ -12,7 +12,7 @@
 import { api } from "../../../lunora/_generated/api";
 import { internal } from "../../../lunora/_generated/internal";
 import { readAccountCosts } from "../../cloudflare-accounts/costs";
-import type { CloudflareAccountRow } from "../../cloudflare-accounts/store";
+import type { CloudflareAccountRow, SealedAccount } from "../../cloudflare-accounts/store";
 import type { RouterEnv } from "./shared";
 import { isOptionalString, jsonError, nonEmptyString, readJsonObject, rejected, requireContext, strictBearer } from "./shared";
 
@@ -71,7 +71,7 @@ export const handleCloudflareCostsRoute = async (request: Request, environment: 
         return jsonError(400, "organizationId and id are required");
     }
 
-    let row: Pick<CloudflareAccountRow, "accountId" | "ciphertext" | "iv" | "permissions">;
+    let row: Pick<CloudflareAccountRow, "permissions"> & SealedAccount;
 
     try {
         row = await requireContext(environment).runQuery(internal.cloudflare_accounts.costTarget, {

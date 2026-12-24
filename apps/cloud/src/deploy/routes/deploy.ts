@@ -28,7 +28,7 @@ import { resolveTargetDriver } from "../../targets/registry";
 import { resolveTelemetryConfig } from "../../telemetry/ingest-key";
 import type { ProvisionStep } from "../../telemetry/platform-metrics";
 import { recordProvisionFailure } from "../../telemetry/platform-metrics";
-import type { StoredAdminToken } from "../admin-token";
+import type { SealedAdminToken } from "../admin-token";
 import { resolveAdminToken, sealAdminToken } from "../admin-token";
 import { HALTED_REFUSAL } from "../halt";
 import { handleDeployRequest } from "../handler";
@@ -123,7 +123,7 @@ const releaseDeps = (context: LunoraActionContext, environment: RouterEnv, pacer
             placement: ({ organizationId, projectId }) => placementFor(context, environment, organizationId, projectId),
             releaseTarget: async ({ deploymentId, key, organizationId }) => {
                 const row = await context.runQuery<
-                    StoredAdminToken & {
+                    SealedAdminToken & {
                         alias: string;
                         cronSpecs?: string[];
                         kind: DeployKind;
@@ -233,12 +233,7 @@ export const deployDeps = (context: LunoraActionContext, environment: RouterEnv,
             runtime,
             scriptName,
         }) => {
-            // Seal the admin token at the edge — the control-plane D1 stores
-            // ciphertext + IV (plaintext only in dev without a master key).
-            const sealed = await sealAdminToken(adminToken, environment.SECRET_ENCRYPTION_KEY);
-
-            return context.runMutation<{ deploymentId: string; previousDeploymentId?: string; version: number }>(api.deployments.create, {
-                ...sealed,
+            const created = await context.runMutation<{ deploymentId: string; previousDeploymentId?: string; version: number }>(api.deployments.create, {
                 ...(allowDeleteClasses === undefined ? {} : { allowDeleteClasses }),
                 branch,
                 statefulClasses,
@@ -252,6 +247,20 @@ export const deployDeps = (context: LunoraActionContext, environment: RouterEnv,
                 ...runtimeColumn(runtime),
                 scriptName,
             });
+            try {
+                // Sealed at the edge for the row just created — the control-plane D1 stores
+                // ciphertext + IV (plaintext only in dev without a master key).
+                const sealed = await sealAdminToken(adminToken, { deploymentId: created.deploymentId, organizationId }, environment.SECRET_ENCRYPTION_KEY);
+
+                await context.runMutation(internal.deployments.attachAdminToken, { ...sealed, deployKey: key, id: created.deploymentId, organizationId });
+            } catch (error) {
+                // A row without the token its Worker gets would deploy into a tenant nothing can administer.
+                await context.runMutation(api.deployments.updateStatus, { deployKey: key, id: created.deploymentId, status: "failed" }).catch(() => undefined);
+
+                throw error;
+            }
+
+            return created;
         },
         updateStatus: async ({ bundleHash, deploymentId, key, status, url }) => {
             await context.runMutation(api.deployments.updateStatus, { bundleHash, deployKey: key, id: deploymentId, status, url });

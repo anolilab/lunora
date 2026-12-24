@@ -76,6 +76,9 @@ export const encryptSecret = async (keyHex: string, plaintext: string, additiona
     return { ciphertext: bytesToBase64(new Uint8Array(ciphertext)), iv: bytesToBase64(iv) };
 };
 
+/** WebCrypto's error for a ciphertext that does not authenticate: wrong key, wrong additional data, or tampered. */
+export const isAuthenticationFailure = (error: unknown): boolean => error instanceof Error && error.name === "OperationError";
+
 /** AES-256-GCM decrypt a stored secret back to plaintext; `additionalData` must be what it was encrypted with. */
 export const decryptSecret = async (keyHex: string, secret: EncryptedSecret, additionalData?: string): Promise<string> => {
     const key = await importKey(keyHex);

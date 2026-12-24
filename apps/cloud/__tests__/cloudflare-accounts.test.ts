@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { connect, costs, disconnect, list } from "../lunora/cloudflare-accounts";
 import { CloudflareTokenError } from "../src/cloudflare/fetch";
+import { accountTokenAad } from "../src/cloudflare-accounts/store";
 import { handleCloudflareAccountConnectRoute } from "../src/deploy/routes/cloudflare-accounts";
 import { UsageUnavailableError } from "../src/metering/unavailable";
 import { decryptSecret, encryptSecret } from "../src/secrets/crypto";
@@ -199,6 +200,7 @@ const connectArgs = (overrides: Record<string, unknown> = {}) => {
     return {
         accountId: ACCOUNT,
         ciphertext: "sealed-2",
+        cipherVersion: 2,
         iv: "iv-2",
         label: "production",
         organizationId: "org_1",
@@ -312,6 +314,7 @@ describe("cloudflareAccounts", () => {
             patch: {
                 accountId: ACCOUNT,
                 ciphertext: "sealed-2",
+                cipherVersion: 2,
                 iv: "iv-2",
                 permissions: ["workersScripts", "d1"],
                 updatedAt: NOW + 5,
@@ -433,7 +436,14 @@ describe("pOST /v1/cloudflare-accounts", () => {
         expect(JSON.stringify(args)).not.toContain(TOKEN);
         expect(args.permissions).toStrictEqual(["d1", "workersScripts"]);
         expect(args.workersSubdomain).toBe("acme");
-        await expect(decryptSecret(KEY, { ciphertext: args.ciphertext, iv: args.iv })).resolves.toBe(TOKEN);
+        await expect(
+            decryptSecret(KEY, { ciphertext: args.ciphertext, iv: args.iv }, accountTokenAad({ accountId: ACCOUNT, organizationId: "org_1" })),
+        ).resolves.toBe(TOKEN);
+        // Bound to the organization and account: it opens for no other connection.
+        await expect(decryptSecret(KEY, { ciphertext: args.ciphertext, iv: args.iv })).rejects.toThrow(Error);
+        await expect(
+            decryptSecret(KEY, { ciphertext: args.ciphertext, iv: args.iv }, accountTokenAad({ accountId: ACCOUNT, organizationId: "org_2" })),
+        ).rejects.toThrow(Error);
     });
 
     it("refuses a token Cloudflare does not accept, storing nothing", async () => {

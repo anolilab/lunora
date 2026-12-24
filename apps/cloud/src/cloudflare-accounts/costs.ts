@@ -12,7 +12,7 @@
 import type { CloudflareCostView } from "../cloudflare/billable-usage";
 import { fetchBillableUsage, normalizeBillableUsage } from "../cloudflare/billable-usage";
 import { CloudflareTokenError } from "../cloudflare/fetch";
-import type { CloudflareAccountRow } from "./store";
+import type { CloudflareAccountRow, SealedAccount } from "./store";
 import { holds, unsealAccount } from "./store";
 
 /** How a cost read resolved — the studio renders a distinct state per status. */
@@ -26,7 +26,7 @@ export interface AccountCosts {
 
 /** Read `row`'s billable usage for its most recent charge period. Never throws. */
 export const readAccountCosts = async (
-    row: Pick<CloudflareAccountRow, "accountId" | "ciphertext" | "iv" | "permissions">,
+    row: Pick<CloudflareAccountRow, "permissions"> & SealedAccount,
     options: { encryptionKey?: string; fetch?: typeof globalThis.fetch },
 ): Promise<AccountCosts> => {
     if (!holds(row, "billing")) {

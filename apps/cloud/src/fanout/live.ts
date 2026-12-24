@@ -10,12 +10,11 @@ import type { AdmissionRow } from "../billing/spend";
 import { organizationServing } from "../billing/spend";
 import type { ControlPlaneStore } from "../d1-store";
 import { controlPlaneDatabase } from "../d1-store";
+import type { StoredAdminToken } from "../deploy/admin-token";
 import { drainTable } from "../store";
 
-export interface LiveDeploymentRow {
-    adminToken?: string;
-    adminTokenCiphertext?: string;
-    adminTokenIv?: string;
+export interface LiveDeploymentRow extends StoredAdminToken {
+    _id: string;
     alias?: string;
     cronSpecs?: string[];
     liveAt?: number;
@@ -42,7 +41,11 @@ export const readLiveDeployments = async (environment: { DB?: unknown }): Promis
  * without this a suspended — or over-cap — tenant kept running both. A row with
  * no organization, or one whose organization cannot be read, fails closed.
  */
-export const servingDeployments = async (store: ControlPlaneStore, rows: ReadonlyArray<LiveDeploymentRow>, now: number): Promise<LiveDeploymentRow[]> => {
+export const servingDeployments = async <Row extends LiveDeploymentRow>(
+    store: ControlPlaneStore,
+    rows: ReadonlyArray<Row>,
+    now: number,
+): Promise<(Row & { organizationId: string })[]> => {
     const organizationIds = [...new Set(rows.flatMap((row) => (row.organizationId === undefined ? [] : [row.organizationId])))];
     const organizations = await Promise.all(
         organizationIds.map(async (id) => {
@@ -55,7 +58,7 @@ export const servingDeployments = async (store: ControlPlaneStore, rows: Readonl
     );
     const serving = new Set(organizations.filter(([, row, plan]) => organizationServing(row, now, plan)).map(([id]) => id));
 
-    return rows.filter((row) => row.organizationId !== undefined && serving.has(row.organizationId));
+    return rows.filter((row): row is Row & { organizationId: string } => row.organizationId !== undefined && serving.has(row.organizationId));
 };
 
 /** The key an emergency stop holds a release by: its alias AND its project, so a row another project left on the alias holds nothing. */

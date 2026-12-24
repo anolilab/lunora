@@ -1,7 +1,7 @@
 import { LunoraError } from "@lunora/server";
 
 import { readAccountCosts } from "../src/cloudflare-accounts/costs";
-import type { CloudflareAccountRow } from "../src/cloudflare-accounts/store";
+import type { CloudflareAccountRow, SealedAccount } from "../src/cloudflare-accounts/store";
 import { cloudflareAccountStore } from "../src/cloudflare-accounts/store";
 import type { Id } from "./_generated/dataModel";
 import type { QueryCtx as QueryContext } from "./_generated/server";
@@ -92,6 +92,9 @@ const connection = {
     accountId: boundedString(LIMITS.id),
     displayName: v.optional(boundedString(LIMITS.name)),
     ciphertext: boundedString(LIMITS.secret),
+    // What `sealAccountToken` stamped (`ACCOUNT_TOKEN_CIPHER_VERSION`; codegen reads the literal, not a constant),
+    // carried with the ciphertext: this mutation cannot tell a bound one from an unbound one.
+    cipherVersion: v.literal(2),
     iv: boundedString(LIMITS.id),
     permissions: v.array(boundedString(LIMITS.tag)),
     tokenExpiresAt: v.optional(v.number()),
@@ -126,6 +129,7 @@ export const connect = internalMutation
             accountId: verified.accountId,
             ...(verified.displayName === undefined ? {} : { displayName: verified.displayName }),
             ciphertext: verified.ciphertext,
+            cipherVersion: verified.cipherVersion,
             iv: verified.iv,
             permissions: verified.permissions,
             ...(verified.tokenExpiresAt === undefined ? {} : { tokenExpiresAt: verified.tokenExpiresAt }),
@@ -294,18 +298,20 @@ export const costs = action
  */
 export const costTarget = internalQuery
     .input({ deployKey: boundedString(LIMITS.token), id: v.id("cloudflareAccounts"), organizationId: v.id("organizations") })
-    .query(
-        async ({
-            ctx: context,
-            args: { deployKey, id, organizationId },
-        }): Promise<{ accountId: string; ciphertext: string; iv: string; permissions: string[] }> => {
-            const verified = await authorizeBillingKey(context, organizationId, deployKey);
-            const row = await cloudflareAccountStore(context.db.cloudflareAccounts).lookup(id);
+    .query(async ({ ctx: context, args: { deployKey, id, organizationId } }): Promise<Pick<CloudflareAccountRow, "permissions"> & SealedAccount> => {
+        const verified = await authorizeBillingKey(context, organizationId, deployKey);
+        const row = await cloudflareAccountStore(context.db.cloudflareAccounts).lookup(id);
 
-            if (row?.organizationId !== verified) {
-                throw new LunoraError("NOT_FOUND", "Cloudflare account not found in this organization");
-            }
+        if (row?.organizationId !== verified) {
+            throw new LunoraError("NOT_FOUND", "Cloudflare account not found in this organization");
+        }
 
-            return { accountId: row.accountId, ciphertext: row.ciphertext, iv: row.iv, permissions: row.permissions };
-        },
-    );
+        return {
+            accountId: row.accountId,
+            ciphertext: row.ciphertext,
+            ...(row.cipherVersion == null ? {} : { cipherVersion: row.cipherVersion }),
+            iv: row.iv,
+            organizationId: row.organizationId,
+            permissions: row.permissions,
+        };
+    });

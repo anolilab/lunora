@@ -25,7 +25,7 @@ import { manifestUrlOf } from "../boxes/urls";
 import type { ControlPlaneEnv } from "../control-plane-env";
 import type { ControlPlaneStore } from "../d1-store";
 import { controlPlaneDatabase } from "../d1-store";
-import { resolveAdminToken } from "../deploy/admin-token";
+import { resolveAdminToken, storedAdminTokenOf } from "../deploy/admin-token";
 import { deployRuleAlert, HALT_CONVERGE_WINDOW_MS, runHaltConverges, syncSuspensionHalts } from "../deploy/halt";
 import type { HaltConvergeDeps } from "../deploy/halt-converge";
 import { haltAlias, organizationsOnCell, resumeAlias } from "../deploy/halt-converge";
@@ -59,6 +59,7 @@ import { runUsageAlertSweep } from "../telemetry/usage-alert-sweep";
 import { runUptimeSweep } from "../uptime/sweep";
 import { runAccountErasureSweep } from "./account-erasure";
 import { sweepPlanRecords } from "./plan-records";
+import { resealLegacyTokens } from "./token-reseal";
 
 /** The Worker's own entry, as far as a scheduled run reaches it. */
 type ScheduledWorker = Pick<LunoraWorker, "fetch" | "scheduled">;
@@ -348,7 +349,7 @@ const sweepTenantBackups = async (database: ControlPlaneStore, env: ControlPlane
         now: Date.now(),
         ...(offsite ? { offsite } : {}),
         senderFor: async (deployment) => {
-            const adminToken = await resolveAdminToken(deployment, env.SECRET_ENCRYPTION_KEY);
+            const adminToken = await resolveAdminToken(storedAdminTokenOf(deployment), env.SECRET_ENCRYPTION_KEY);
             const target = storedTarget(deployment.target);
 
             // A row of a target with no driver here is skipped, not failed: nothing could reach it.
@@ -776,6 +777,16 @@ const sweepAccountErasure = async (tick: TickContext): Promise<void> => {
     }
 };
 
+/** Tokens sealed before their row binding, rewritten bound (`./token-reseal`, transitional). */
+const sweepTokenReseal = async (database: ControlPlaneStore, env: ControlPlaneEnv): Promise<void> => {
+    const result = await resealLegacyTokens(database, env.SECRET_ENCRYPTION_KEY);
+
+    if (result !== undefined) {
+        // eslint-disable-next-line no-console -- counts only; `remaining` reaching 0 on every cell is when the unbound fallback can go
+        console.log("[token-reseal]", JSON.stringify(result));
+    }
+};
+
 const SCHEDULED_SWEEPS: { cron: string; run: (tick: TickContext) => Promise<void>; stage?: Stage }[] = [
     { cron: EVERY_HOUR, run: withStore(sweepTeardown) },
     { cron: EVERY_HOUR, run: withStore(sweepUsageRollback) },
@@ -805,6 +816,7 @@ const SCHEDULED_SWEEPS: { cron: string; run: (tick: TickContext) => Promise<void
     // Expires custom domains that never verified (sweep stage, so a failure is isolated).
     { cron: EVERY_HOUR, run: withStore(sweepUnverifiedDomains) },
     { cron: EVERY_HOUR, run: withStore(sweepHostdRollouts) },
+    { cron: EVERY_HOUR, run: withStore(sweepTokenReseal) },
     // Boxes a week behind the newest stable celld (plan 458 W7's security floor).
     { cron: EVERY_HOUR, run: withStore(sweepOutdatedBoxes) },
     // Custom-domain certificates still validating or deploying (GAPS.md B1).

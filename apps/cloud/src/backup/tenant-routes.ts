@@ -14,7 +14,7 @@
  * studio admin proxy and rollback handle it.
  */
 import { internal } from "../../lunora/_generated/internal";
-import type { StoredAdminToken } from "../deploy/admin-token";
+import type { AdminTokenOwner, StoredAdminToken } from "../deploy/admin-token";
 import { resolveAdminToken } from "../deploy/admin-token";
 import type { RouterEnv } from "../deploy/routes/shared";
 import { jsonError, nonEmptyString, readJsonObject, rejected, requireContext } from "../deploy/routes/shared";
@@ -27,7 +27,7 @@ import type { RestoreSummary, TenantBackupBucket, TenantSend } from "./tenant-tr
 import { captureTenantSnapshot, restoreTenantSnapshot, withHeartbeat } from "./tenant-transport";
 
 /** The deployment a begin* mutation resolved, admin token still sealed. */
-type TenantTarget = StoredAdminToken & { alias: string; resourceRef: string; scriptName: string; target?: string; url: string };
+type TenantTarget = AdminTokenOwner & StoredAdminToken & { alias: string; resourceRef: string; scriptName: string; target?: string; url: string };
 
 type Context = ReturnType<typeof requireContext>;
 

@@ -82,7 +82,17 @@ describe(deliverQueueBatch, () => {
             { messages, queue: tenantResourceName("shop", { binding: "JOBS", type: "queue_producer" }) },
             {
                 dispatches: new Map([["cloudflare-wfp" as const, dispatch]]),
-                live: [{ adminToken: "admin", alias: "shop", organizationId: "org_ok", projectId: "p_shop", scriptName: "shop", target: "cloudflare-wfp" }],
+                live: [
+                    {
+                        _id: "dep_shop",
+                        adminToken: "admin",
+                        alias: "shop",
+                        organizationId: "org_ok",
+                        projectId: "p_shop",
+                        scriptName: "shop",
+                        target: "cloudflare-wfp",
+                    },
+                ],
                 now: Date.UTC(2026, 9, 9, 12),
                 store: memoryStore({ organizations: [{ _id: "org_ok", plan: "pro" }] }),
             },
@@ -111,7 +121,17 @@ describe(deliverQueueBatch, () => {
             },
             {
                 dispatches: new Map([["cloudflare-wfp" as const, dispatch]]),
-                live: [{ adminToken: "admin", alias: "shop", organizationId: "org_ok", projectId: "p_shop", scriptName: "shop", target: "cloudflare-wfp" }],
+                live: [
+                    {
+                        _id: "dep_shop",
+                        adminToken: "admin",
+                        alias: "shop",
+                        organizationId: "org_ok",
+                        projectId: "p_shop",
+                        scriptName: "shop",
+                        target: "cloudflare-wfp",
+                    },
+                ],
                 now: Date.UTC(2026, 9, 9, 12),
                 store: memoryStore({ organizations: [{ _id: "org_ok", plan: "pro" }] }),
             },
@@ -141,7 +161,17 @@ describe(deliverQueueBatch, () => {
             { messages: [message("m1"), message("m2"), message("m3")], queue: tenantResourceName("shop", { binding: "JOBS", type: "queue_producer" }) },
             {
                 dispatches: new Map([["cloudflare-wfp" as const, dispatch]]),
-                live: [{ adminToken: "admin", alias: "shop", organizationId: "org_ok", projectId: "p_shop", scriptName: "shop", target: "cloudflare-wfp" }],
+                live: [
+                    {
+                        _id: "dep_shop",
+                        adminToken: "admin",
+                        alias: "shop",
+                        organizationId: "org_ok",
+                        projectId: "p_shop",
+                        scriptName: "shop",
+                        target: "cloudflare-wfp",
+                    },
+                ],
                 now: Date.UTC(2026, 9, 9, 12),
                 store: memoryStore({ organizations: [{ _id: "org_ok", plan: "pro" }] }),
             },
@@ -180,7 +210,17 @@ describe(deliverQueueBatch, () => {
                 { messages: [message("m1"), message("m2")], queue: tenantResourceName("shop", { binding: "JOBS", type: "queue_producer" }) },
                 {
                     dispatches: new Map([["cloudflare-wfp" as const, dispatch]]),
-                    live: [{ adminToken: "admin", alias: "shop", organizationId: "org_ok", projectId: "p_shop", scriptName: "shop", target: "cloudflare-wfp" }],
+                    live: [
+                        {
+                            _id: "dep_shop",
+                            adminToken: "admin",
+                            alias: "shop",
+                            organizationId: "org_ok",
+                            projectId: "p_shop",
+                            scriptName: "shop",
+                            target: "cloudflare-wfp",
+                        },
+                    ],
                     now: Date.UTC(2026, 9, 9, 12),
                     store: memoryStore({ organizations: [{ _id: "org_ok", plan: "pro" }] }),
                 },
@@ -216,6 +256,7 @@ describe(deliverQueueBatch, () => {
                 dispatches: new Map([["cloudflare-wfp" as const, () => () => Promise.resolve(Response.json({ retry: [] }))]]),
                 live: [
                     {
+                        _id: "dep_shop",
                         adminTokenCiphertext: "c2VhbGVk",
                         adminTokenIv: "aXY=",
                         alias: "shop",

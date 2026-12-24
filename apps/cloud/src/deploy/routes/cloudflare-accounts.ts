@@ -16,8 +16,8 @@ import { internal } from "../../../lunora/_generated/internal";
 import type { AuthEnv } from "../../auth";
 import { authUserEmails } from "../../auth";
 import { CloudflareTokenError } from "../../cloudflare/fetch";
+import { sealAccountToken } from "../../cloudflare-accounts/store";
 import { controlPlaneDatabase } from "../../d1-store";
-import { encryptSecret } from "../../secrets/crypto";
 import { inspectAccount, isCloudflareAccountId } from "../../targets/cloudflare-workers/api";
 import { orgAdminEmails } from "../../telemetry/recipients";
 import type { RouterEnv } from "./shared";
@@ -81,10 +81,10 @@ export const handleCloudflareAccountConnectRoute = async (request: Request, envi
             : jsonError(502, "could not reach Cloudflare to check the token; try again");
     }
 
-    let sealed: { ciphertext: string; iv: string };
+    let sealed: Awaited<ReturnType<typeof sealAccountToken>>;
 
     try {
-        sealed = await encryptSecret(environment.SECRET_ENCRYPTION_KEY, body.token);
+        sealed = await sealAccountToken(environment.SECRET_ENCRYPTION_KEY, { accountId, organizationId: body.organizationId }, body.token);
     } catch (error) {
         return jsonError(500, error instanceof Error ? error.message : "token encryption failed");
     }
@@ -94,6 +94,7 @@ export const handleCloudflareAccountConnectRoute = async (request: Request, envi
             accountId,
             ...(inspection.displayName === null ? {} : { displayName: inspection.displayName }),
             ciphertext: sealed.ciphertext,
+            cipherVersion: sealed.cipherVersion,
             ...(body.id === undefined ? {} : { id: body.id }),
             iv: sealed.iv,
             label: body.label,

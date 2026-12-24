@@ -26,7 +26,7 @@ import type { TargetDriver } from "../targets/driver";
 import type { Placement, RowReader, StoredPlacement } from "../targets/placement";
 import { hostsOf, isCellPlaced, placementOfDeployment, resolvePlacement, targetOf } from "../targets/placement";
 import type { StoredAdminToken } from "./admin-token";
-import { resolveAdminToken } from "./admin-token";
+import { resolveAdminToken, storedAdminTokenOf } from "./admin-token";
 import type { HaltConvergeOutcome, HaltDeploymentRow, HaltRow, OwnsOrganization } from "./halt";
 import { liveByAlias } from "./halt";
 import type { BoundClass } from "./halt-stub";
@@ -216,15 +216,7 @@ const storeReleaseDeps = (deps: HaltConvergeDeps, deployment: DeploymentRow, liv
         backend: {
             placement: async ({ organizationId, projectId }) => projectPlacement(deps, organizationId, projectId),
             releaseTarget: async () => {
-                const adminToken = await resolveAdminToken(
-                    {
-                        ...(deployment.adminToken == null ? {} : { adminToken: deployment.adminToken }),
-                        ...(deployment.adminTokenCiphertext == null || deployment.adminTokenIv == null
-                            ? {}
-                            : { adminTokenCiphertext: deployment.adminTokenCiphertext, adminTokenIv: deployment.adminTokenIv }),
-                    },
-                    deps.masterKey,
-                );
+                const adminToken = await resolveAdminToken(storedAdminTokenOf(deployment), deps.masterKey);
 
                 if (!adminToken) {
                     throw new LunoraError("CONFLICT", "the release to resume onto has no usable admin token");
