@@ -94,6 +94,31 @@ describe(buildTrafficDimensionQuery, () => {
     });
 });
 
+describe("windowed scripts", () => {
+    it("gives a script held for part of the window its own bounded group beside the IN list", () => {
+        const { params, query } = buildTrafficDimensionQuery(
+            { ...FILTER, scriptWindows: [{ name: "old-app", sinceSec: 1_700_000_000, toSec: 1_700_040_000 }] },
+            "country",
+        );
+
+        expect(query).toContain("AND (index1 IN ($script0, $script1) OR (index1 = $script2 AND timestamp > $windowSince2 AND timestamp <= $windowTo2))");
+        expect(params).toMatchObject({ script2: "old-app", windowSince2: "2023-11-14T22:13:20Z", windowTo2: "2023-11-15T09:20:00Z" });
+    });
+
+    it("caps names and windows together, never reusing a placeholder", () => {
+        const names = Array.from({ length: MAX_TRAFFIC_SCRIPTS - 1 }, (_, index) => `app-${String(index)}`);
+        const windows = ["late-a", "late-b"].map((name) => {
+            return { name, sinceSec: 1_700_000_000, toSec: 1_700_040_000 };
+        });
+        const { params, query } = buildTrafficDimensionQuery({ ...FILTER, scriptNames: names, scriptWindows: windows }, "country");
+        const placeholders = query.match(/\$script\d+\b/gu) ?? [];
+
+        expect(new Set(placeholders).size).toBe(MAX_TRAFFIC_SCRIPTS);
+        expect(params[`windowSince${String(MAX_TRAFFIC_SCRIPTS - 1)}`]).toBeDefined();
+        expect(Object.values(params)).not.toContain("late-b");
+    });
+});
+
 describe(buildTrafficStatusQuery, () => {
     it("groups on class AND exact code so one read fills the nested view", () => {
         const { query } = buildTrafficStatusQuery(FILTER);
@@ -225,7 +250,7 @@ describe(createTrafficReader, () => {
         });
 
         const reader = createTrafficReader({ accountId: "acc", apiToken: "tok", dataset: "usage", fetch: fetchMock });
-        const snapshot = await reader.readSnapshot({ from: 1_700_000_000_000, scriptNames: ["acme-app"], to: 1_700_086_400_000 });
+        const snapshot = await reader.readSnapshot({ scripts: [{ name: "acme-app", sinceMs: 1_700_000_000_000, untilMs: 1_700_086_400_000 }] });
 
         expect(fetchMock).toHaveBeenCalledTimes(5);
         expect(snapshot.countries.map((row) => row.key)).toStrictEqual(["US", "BR"]);
@@ -252,7 +277,7 @@ describe(createTrafficReader, () => {
 
         const reader = createTrafficReader({ accountId: "acc", apiToken: "tok", dataset: "usage", fetch: fetchMock });
 
-        await reader.readSnapshot({ from: 0, hostname: "app.acme.com", scriptNames: ["acme-app"], to: 1_000_000 });
+        await reader.readSnapshot({ hostname: "app.acme.com", scripts: [{ name: "acme-app", sinceMs: 0, untilMs: 1_000_000 }] });
 
         const hostnameQuery = queries.find((request) => request.query.includes("blob6 AS key"));
         const countryQuery = queries.find((request) => request.query.includes("blob5 AS key"));
@@ -276,7 +301,7 @@ describe(createTrafficReader, () => {
         const fetchMock = vi.fn<typeof globalThis.fetch>();
         const reader = createTrafficReader({ accountId: "acc", apiToken: "tok", dataset: "usage", fetch: fetchMock });
 
-        const snapshot = await reader.readSnapshot({ from: 0, scriptNames: [], to: 1 });
+        const snapshot = await reader.readSnapshot({ scripts: [] });
 
         expect(fetchMock).not.toHaveBeenCalled();
         expect(snapshot.totalRequests).toBe(0);

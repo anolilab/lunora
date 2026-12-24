@@ -587,6 +587,13 @@ not offer leaves the row meters beside it reading.
   plane is billed. Unattributed volume is logged
   (`[usage] <target> <scope>#<family>: N read for resources no deployment
 matches`) and kept in `usageSourceStatus.unattributedQuantity`.
+- **An alias that changed hands.** A resource is keyed by its alias, which a
+  teardown releases for another organization to claim, while the previous
+  holder's `destroyed` rows stay for 30 days. When rows of more than one
+  organization share a resource, a window goes to the one whose tenure
+  (`src/deploy/tenure.ts`: creation to `destroyedAt`, open while standing)
+  overlaps it. A window that overlaps two holders is kept as unattributed
+  rather than billed to either.
 - **Listings are read to the end.** The D1 and namespace listings page until a
   short page or `total_count`, not `total_pages` (which D1 does not always
   send); a listing longer than 10,000 entries is refused as unavailable rather

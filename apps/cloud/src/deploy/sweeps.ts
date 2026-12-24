@@ -21,11 +21,13 @@ import type { TargetId } from "../provision-contract";
 import { storedTarget } from "../provision-contract";
 import type { ControlPlaneDatabase } from "../store";
 import { drainTable } from "../store";
-import type { ProgressLine, TargetDriver, UsageFamily, UsageReadback, UsageSource } from "../targets/driver";
+import type { ProgressLine, TargetDriver, UsageFamily, UsageReadback, UsageSource, UsageWindow } from "../targets/driver";
 import { USAGE_FAMILIES } from "../targets/driver";
 import type { Placement, RowReader } from "../targets/placement";
 import { placementOfDeployment } from "../targets/placement";
 import type { TeardownPorts, TeardownTarget } from "./teardown";
+import type { TenureRow } from "./tenure";
+import { rowTenure, spansOverlap } from "./tenure";
 
 interface TeardownRow {
     _id: string;
@@ -216,13 +218,12 @@ export const teardownPorts = (
     };
 };
 
-interface AttributionRow {
+interface AttributionRow extends TenureRow {
     _id: string;
     organizationId: string;
     placementRef?: null | string;
     resourceRef?: string;
     scriptName: string;
-    status: string;
     target?: string;
 }
 
@@ -331,14 +332,26 @@ export const recordSourceStatus = async (
     await upsertRow(database, "usageSourceStatus", row?._id, fields, options);
 };
 
+/** Which org and deployment held a resource over a window, or `undefined` when that cannot be stated. */
+export type UsageAttributionIndex = (resourceRef: string, window: UsageWindow) => UsageAttribution | undefined;
+
 /**
- * Which deployment each `resourceRef` of `target` attributes its usage to,
- * from every deployment row. Every release of an alias shares its one tenant,
- * so a resource's usage is attributed to the live release when there is one.
- * Built once per target per sweep and shared by all of its scopes.
+ * Which deployment each `resourceRef` of `target` attributes a window's usage
+ * to, from every deployment row. Built once per target per sweep and shared by
+ * all of its scopes.
+ *
+ * Every release of an alias shares its one tenant, so a resource's usage goes
+ * to the live release when there is one, else the newest. But an alias changes
+ * hands (`src/deploy/tenure.ts`), and the previous holder's `destroyed` rows stay
+ * on the same `resourceRef`. When rows of more than one organization share it,
+ * only the rows whose tenure overlaps the window count. A window that overlaps
+ * two holders' tenures is not split by guesswork: it is left unattributed —
+ * reported, never billed — which is the under-count direction the rollback
+ * keeps everywhere. With one organization the window is not consulted, so a
+ * tenure the remaining rows cannot show (a purged release) never unbills it.
  */
-export const usageAttributionOf = (deploymentRows: ReadonlyArray<AttributionRow>, target: TargetId): ReadonlyMap<string, UsageAttribution> => {
-    const byResource = new Map<string, UsageAttribution>();
+export const usageAttributionOf = (deploymentRows: ReadonlyArray<AttributionRow>, target: TargetId): UsageAttributionIndex => {
+    const byResource = new Map<string, AttributionRow[]>();
 
     for (const row of deploymentRows) {
         if (storedTarget(row.target) !== target) {
@@ -348,16 +361,32 @@ export const usageAttributionOf = (deploymentRows: ReadonlyArray<AttributionRow>
         // Rows that predate `resourceRef` are addressed by their script name.
         const resourceRef = row.resourceRef ?? row.scriptName;
 
-        if (!byResource.has(resourceRef) || row.status === "live") {
-            byResource.set(resourceRef, {
-                deploymentId: row._id,
-                organizationId: row.organizationId,
-                ...(row.placementRef == null ? {} : { placementRef: row.placementRef }),
-            });
+        const rows = byResource.get(resourceRef);
+
+        if (rows === undefined) {
+            byResource.set(resourceRef, [row]);
+        } else {
+            rows.push(row);
         }
     }
 
-    return byResource;
+    return (resourceRef, window) => {
+        const rows = byResource.get(resourceRef) ?? [];
+        const held = new Set(rows.map((row) => row.organizationId)).size > 1 ? rows.filter((row) => spansOverlap(rowTenure(row), window)) : rows;
+
+        if (new Set(held.map((row) => row.organizationId)).size !== 1) {
+            return undefined;
+        }
+
+        // `held` is not empty: it holds exactly one organization's rows.
+        const row = held.find((candidate) => candidate.status === "live") ?? held.toSorted((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
+
+        return {
+            deploymentId: row._id,
+            organizationId: row.organizationId,
+            ...(row.placementRef == null ? {} : { placementRef: row.placementRef }),
+        };
+    };
 };
 
 /** Fold one billable ledger row into its org's running spend, read-modify-write through the store. */
@@ -386,7 +415,7 @@ const accrueOrganizationSpend = async (
 export const usageRollbackPorts = async (
     database: ControlPlaneStore,
     source: UsageSource & { scope: string },
-    options: { attribution: ReadonlyMap<string, UsageAttribution>; family: UsageFamily; now: number; target: TargetId },
+    options: { attribution: UsageAttributionIndex; family: UsageFamily; now: number; target: TargetId },
 ): Promise<UsageRollbackPorts> => {
     return {
         ...(await checkpointPorts(database, { now: options.now, scopeKey: usageScopeKey(source.scope, options.family), target: options.target })),
@@ -422,7 +451,7 @@ export const usageRollbackPorts = async (
                 await accrueOrganizationSpend(database, attribution.organizationId, { kind: meter, periodStart, quantity }, options.now).catch(() => undefined);
             }
         },
-        resolveResource: (resourceRef) => options.attribution.get(resourceRef),
+        resolveResource: options.attribution,
     };
 };
 
@@ -478,7 +507,7 @@ interface ReadbackSweepOptions {
 /** Read one (scope, family) into the ledger, and say how it went — the status the sweep records. */
 const readFamily = async (
     database: ControlPlaneStore,
-    input: { attribution: ReadonlyMap<string, UsageAttribution>; family: UsageFamily; scope: string; source: UsageSource; target: TargetId },
+    input: { attribution: UsageAttributionIndex; family: UsageFamily; scope: string; source: UsageSource; target: TargetId },
     options: ReadbackSweepOptions,
 ): Promise<UsageSourceStatus> => {
     const { attribution, family, scope, source, target } = input;

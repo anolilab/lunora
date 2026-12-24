@@ -210,7 +210,10 @@ describe("recursion audit and policy", () => {
     const now = 1_700_000_000_000;
 
     it("audits a terminated chain under the org that owns the script's deployment", async () => {
-        const { ctx, ops } = makeCtx({ auditLog: [], deployments: [{ _id: "dep1", organizationId: "org1", scriptName: "loopy" }] }, { now });
+        const { ctx, ops } = makeCtx(
+            { aliasOwnership: [], auditLog: [], deployments: [{ _id: "dep1", organizationId: "org1", scriptName: "loopy" }] },
+            { now },
+        );
 
         await expect(recordRecursionStop.handler(ctx, { depth: 16, scriptName: "loopy" })).resolves.toStrictEqual({ recorded: true });
         expect(ops.find((op) => op.kind === "insert" && op.table === "auditLog")).toMatchObject({
@@ -218,13 +221,54 @@ describe("recursion audit and policy", () => {
         });
     });
 
+    it("records the stop under the alias's current holder, not a former holder whose destroyed rows remain", async () => {
+        const { ctx, ops } = makeCtx(
+            {
+                aliasOwnership: [{ _id: "own", alias: "shared", organizationId: "org_b", projectId: "proj_b" }],
+                auditLog: [],
+                deployments: [
+                    { _id: "dep_a", createdAt: 1, organizationId: "org_a", projectId: "proj_a", scriptName: "shared", status: "destroyed", updatedAt: 2 },
+                    {
+                        _id: "dep_b",
+                        createdAt: now - 1000,
+                        organizationId: "org_b",
+                        projectId: "proj_b",
+                        scriptName: "shared",
+                        status: "live",
+                        updatedAt: now - 1000,
+                    },
+                ],
+            },
+            { now },
+        );
+
+        await expect(recordRecursionStop.handler(ctx, { depth: 16, scriptName: "shared" })).resolves.toStrictEqual({ recorded: true });
+        expect(ops.flatMap((op) => (op.kind === "insert" && op.table === "auditLog" ? [op.document["organizationId"]] : []))).toStrictEqual(["org_b"]);
+    });
+
+    it("records nothing for a released alias that no organization holds now", async () => {
+        const { ctx } = makeCtx(
+            {
+                aliasOwnership: [],
+                auditLog: [],
+                deployments: [
+                    { _id: "dep_a", createdAt: 1, organizationId: "org_a", projectId: "proj_a", scriptName: "shared", status: "destroyed", updatedAt: 2 },
+                ],
+            },
+            { now },
+        );
+
+        await expect(recordRecursionStop.handler(ctx, { depth: 16, scriptName: "shared" })).resolves.toStrictEqual({ recorded: false });
+    });
+
     it("records nothing for a script that is no deployment, and dedupes within a minute", async () => {
-        const unknown = makeCtx({ auditLog: [], deployments: [] }, { now });
+        const unknown = makeCtx({ aliasOwnership: [], auditLog: [], deployments: [] }, { now });
 
         await expect(recordRecursionStop.handler(unknown.ctx, { depth: 16, scriptName: "ghost" })).resolves.toStrictEqual({ recorded: false });
 
         const recent = makeCtx(
             {
+                aliasOwnership: [],
                 auditLog: [{ _id: "a1", action: "recursion.terminate", createdAt: now - 1000, organizationId: "org1", target: "loopy at depth 16" }],
                 deployments: [{ _id: "dep1", organizationId: "org1", scriptName: "loopy" }],
             },

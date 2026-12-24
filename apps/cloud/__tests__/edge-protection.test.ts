@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { releaseEdgeRules, setAnomalyRateLimit, setDdosSensitivity } from "../lunora/edge";
+import { firewall, releaseEdgeRules, setAnomalyRateLimit, setDdosSensitivity } from "../lunora/edge";
 import { edgeBudget, edgeHostnames, organizationHostnames } from "../src/edge/protection";
 import type { EdgeRuleRow } from "../src/edge/rules";
 import { engageAnomalyRateLimits, runEdgeRuleSweep } from "../src/edge/rules";
@@ -289,6 +289,118 @@ describe(readFirewallEvents, () => {
             status: "ok",
         });
         expect(fetch).not.toHaveBeenCalled();
+    });
+});
+
+describe("firewall events over a hostname another organization held before", () => {
+    const now = 1_700_000_000_000;
+    const hour = 60 * 60 * 1000;
+    const claimedAt = now - 2 * hour;
+    const event = (host: string, at: number) => {
+        return { action: "block", clientRequestHTTPHost: host, clientRequestPath: "/", datetime: new Date(at).toISOString(), source: "waf" };
+    };
+
+    /** Org B's view after it claimed `shop`, released by org A three hours ago; the zone answers `rows`. */
+    const readAsB = async (
+        rows: Record<string, unknown>[],
+        {
+            aliasOwnership = [{ _id: "own_shop", alias: "shop", createdAt: claimedAt, organizationId: "org_b", projectId: "p_b" }],
+            domains = [],
+        }: { aliasOwnership?: Record<string, unknown>[]; domains?: Record<string, unknown>[] } = {},
+    ) => {
+        const fetch = vi
+            .spyOn(globalThis, "fetch")
+            .mockResolvedValue(Response.json({ data: { viewer: { zones: [{ firewallEventsAdaptive: rows }] } }, errors: null }));
+        const { ctx } = makeCtx(
+            {
+                aliasOwnership,
+                deployments: [
+                    {
+                        _id: "d_a",
+                        alias: "shop",
+                        createdAt: now - 30 * hour,
+                        destroyedAt: now - 3 * hour,
+                        organizationId: "org_a",
+                        projectId: "p_a",
+                        scriptName: "shop",
+                        status: "destroyed",
+                        updatedAt: now - 3 * hour,
+                    },
+                    {
+                        _id: "d_b",
+                        alias: "shop",
+                        createdAt: claimedAt + hour,
+                        organizationId: "org_b",
+                        projectId: "p_b",
+                        scriptName: "shop",
+                        status: "live",
+                        updatedAt: claimedAt + hour,
+                    },
+                ],
+                domains,
+                members: [owner("org_b")],
+                projects: [{ _id: "p_b", name: "Shop", organizationId: "org_b" }],
+            },
+            { now },
+        );
+
+        Object.assign(ctx, { env: { CLOUDFLARE_API_TOKEN: "tok", LUNORA_SAAS_ZONE_ID: ZONE } });
+
+        try {
+            const view = await firewall.handler(ctx, { organizationId: "org_b", to: now } as never);
+            const body = fetch.mock.calls[0]?.[1]?.body;
+
+            return { since: (JSON.parse(typeof body === "string" ? body : "{}") as { variables?: { since?: string } }).variables?.since, view };
+        } finally {
+            fetch.mockRestore();
+        }
+    };
+
+    it("shows the new holder its own events on the alias's hostname", async () => {
+        const { view } = await readAsB([event("shop.lunora.app", now - hour)]);
+
+        expect(view.events.map((row) => row.datetime)).toStrictEqual([new Date(now - hour).toISOString()]);
+    });
+
+    it("drops the events from before the org claimed the alias, and starts the read at the claim", async () => {
+        const { since, view } = await readAsB([event("shop.lunora.app", now - hour), event("shop.lunora.app", now - 4 * hour)]);
+
+        expect(view.events.map((row) => row.datetime)).toStrictEqual([new Date(now - hour).toISOString()]);
+        expect(Date.parse(String(since))).toBeGreaterThanOrEqual(claimedAt - 1000);
+    });
+
+    it("starts an alias without a claim of the org at its live release", async () => {
+        const { view } = await readAsB([event("shop.lunora.app", now - hour / 2), event("shop.lunora.app", now - (3 * hour) / 2)], { aliasOwnership: [] });
+
+        expect(view.events.map((row) => row.datetime)).toStrictEqual([new Date(now - hour / 2).toISOString()]);
+    });
+
+    it("drops a custom domain's events from before the org added it", async () => {
+        const domain = {
+            _id: "m_b",
+            createdAt: now - hour / 2,
+            hostname: "shop.example.com",
+            organizationId: "org_b",
+            projectId: "p_b",
+            verifiedAt: now - hour / 2,
+        };
+        const { view } = await readAsB([event("shop.example.com", now - hour / 4), event("shop.example.com", now - hour)], { domains: [domain] });
+
+        expect(view.events.map((row) => row.datetime)).toStrictEqual([new Date(now - hour / 4).toISOString()]);
+    });
+
+    it("keeps a custom domain's own events across a later re-verify", async () => {
+        const domain = {
+            _id: "m_b",
+            createdAt: now - 20 * hour,
+            hostname: "shop.example.com",
+            organizationId: "org_b",
+            projectId: "p_b",
+            verifiedAt: now - hour / 4,
+        };
+        const { view } = await readAsB([event("shop.example.com", now - hour)], { domains: [domain] });
+
+        expect(view.events.map((row) => row.datetime)).toStrictEqual([new Date(now - hour).toISOString()]);
     });
 });
 

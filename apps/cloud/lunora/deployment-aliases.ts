@@ -8,6 +8,28 @@ import { collectAll } from "./paginate";
 type AliasOwnershipRow = Document_<"aliasOwnership">;
 
 /**
+ * When `organizationId` claimed each of `aliases` that it holds now, from the
+ * ledger; an alias it does not hold is absent. The claim opens the org's
+ * current tenure of the alias (`src/deploy/tenure.ts`), and stays put while
+ * the release rows that would show it are pruned and purged.
+ */
+export const heldClaims = async (
+    context: { db: Pick<MutationContext["db"], "aliasOwnership"> },
+    aliases: ReadonlyArray<string>,
+    organizationId: Id<"organizations">,
+): Promise<Map<string, number>> => {
+    const owners = await Promise.all(
+        aliases.map(async (alias) => {
+            const { page } = await context.db.aliasOwnership.findMany({ limit: 1, where: { alias } });
+
+            return page[0];
+        }),
+    );
+
+    return new Map(owners.flatMap((owner) => (owner?.organizationId === organizationId ? [[owner.alias, owner.createdAt] as const] : [])));
+};
+
+/**
  * Claim a deployment alias for a project through the `aliasOwnership` ledger.
  * The ledger's `by_alias` unique index makes the claim atomic, so this closes
  * the check-then-insert TOCTOU in `deployments.create`: a concurrent first claim of
