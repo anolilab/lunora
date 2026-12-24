@@ -723,7 +723,7 @@ export const DOC_TOPICS: ReadonlyArray<{
         title: "Real-time",
     },
     {
-        headings: ["Using items", "The manifest", "Validation", "Building the catalog", "Distributing"],
+        headings: ["Using items", "Removing items", "The manifest", "Validation", "Building the catalog", "Distributing"],
         id: "concepts/registry-items",
         summary: "Package a reusable capability — schema, functions, bindings and env vars — as a registry item others install with one command.",
         title: "Authoring registry items",
@@ -800,7 +800,7 @@ export const DOC_TOPICS: ReadonlyArray<{
         title: "Scheduling",
     },
     {
-        headings: ["Table names", "Validators", "Tier modifiers", "Several databases", "Indexes"],
+        headings: ["Table names", "Validators", "Tier modifiers", "Soft delete", "Several databases", "Indexes"],
         id: "concepts/schema",
         summary: "Declarative tables, validators, indexes and sharding.",
         title: "Schema",
