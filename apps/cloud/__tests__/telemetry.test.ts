@@ -651,9 +651,9 @@ describe(handleTelemetryRoute, () => {
         });
     };
 
-    const environment = (runMutation: unknown = vi.fn<() => Promise<unknown>>()): RouterEnv =>
+    const environment = (runMutation: unknown = vi.fn<() => Promise<unknown>>(), runQuery: unknown = vi.fn<() => Promise<unknown>>()): RouterEnv =>
         ({
-            __lunoraCtx: { runAction: vi.fn<() => Promise<unknown>>(), runMutation, runQuery: vi.fn<() => Promise<unknown>>() },
+            __lunoraCtx: { runAction: vi.fn<() => Promise<unknown>>(), runMutation, runQuery },
         }) as unknown as RouterEnv;
 
     it("answers 413 to a body past the OTLP cap, before any mutation runs", async () => {
@@ -745,33 +745,68 @@ describe(handleTelemetryRoute, () => {
         vi.stubGlobal("fetch", fetchMock);
 
         try {
+            // The ingest answers ids only; the destinations come from the internal read.
             const runMutation = vi.fn<(reference: unknown, args: { ids?: string[] }) => Promise<unknown>>((_reference, args) =>
-                Promise.resolve(
-                    args.ids === undefined
-                        ? {
-                              alerts: [
-                                  { body: "b", channel: "webhook", destination: "https://hooks.example.com/ok", id: "al_sent", subject: "s" },
-                                  // Refused by the SSRF guard: the send throws.
-                                  { body: "b", channel: "webhook", destination: "http://localhost/hook", id: "al_failed", subject: "s" },
-                              ],
-                              incidents: 0,
-                              issues: 1,
-                          }
-                        : { delivered: args.ids.length },
-                ),
+                Promise.resolve(args.ids === undefined ? { alerts: ["al_sent", "al_failed"], incidents: 0, issues: 1 } : { delivered: args.ids.length }),
+            );
+            const runQuery = vi.fn<(reference: unknown, args: { ids: string[]; organizationId: string }) => Promise<unknown>>(() =>
+                Promise.resolve([
+                    { body: "b", channel: "webhook", destination: "https://hooks.example.com/ok", id: "al_sent", subject: "s" },
+                    // Refused by the SSRF guard: the send throws.
+                    { body: "b", channel: "webhook", destination: "http://localhost/hook", id: "al_failed", subject: "s" },
+                ]),
             );
             const request = new Request("https://control.lunora.app/v1/telemetry", {
                 body: JSON.stringify({ deployKey: "k", organizationId: "org_1", resourceSpans: [] }),
                 method: "POST",
             });
 
-            const response = await handleTelemetryRoute(request, environment(runMutation));
+            const response = await handleTelemetryRoute(request, environment(runMutation, runQuery));
 
             expect(response.status).toBe(200);
+            await expect(response.json()).resolves.toStrictEqual({ alerts: 2, incidents: 0, issues: 1 });
+            expect(runQuery.mock.calls[0]?.[1]).toStrictEqual({ ids: ["al_sent", "al_failed"], organizationId: "org_1" });
+            expect(fetchMock.mock.calls[0]?.[0]).toBe("https://hooks.example.com/ok");
             expect(runMutation).toHaveBeenCalledTimes(2);
             expect(runMutation.mock.calls[1]?.[1].ids).toStrictEqual(["al_sent"]);
         } finally {
             vi.unstubAllGlobals();
         }
+    });
+
+    it("answers the ingest as accepted when reading the fired alerts fails, leaving them for the drain", async () => {
+        const runMutation = vi.fn<() => Promise<unknown>>(() => Promise.resolve({ alerts: ["al_1"], incidents: 0, issues: 1 }));
+        const runQuery = vi.fn<() => Promise<unknown>>(() => Promise.reject(new Error("store unavailable")));
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const request = new Request("https://control.lunora.app/v1/telemetry", {
+            body: JSON.stringify({ deployKey: "k", organizationId: "org_1", resourceSpans: [] }),
+            method: "POST",
+        });
+
+        try {
+            const response = await handleTelemetryRoute(request, environment(runMutation, runQuery));
+
+            expect(response.status).toBe(200);
+            await expect(response.json()).resolves.toStrictEqual({ alerts: 1, incidents: 0, issues: 1 });
+            // Only the ingest ran: nothing was sent, so nothing is stamped delivered.
+            expect(runMutation).toHaveBeenCalledTimes(1);
+            expect(consoleError).toHaveBeenCalledTimes(1);
+        } finally {
+            consoleError.mockRestore();
+        }
+    });
+
+    it("skips the read when the ingest fired no alert", async () => {
+        const runMutation = vi.fn<() => Promise<unknown>>(() => Promise.resolve({ alerts: [], incidents: 0, issues: 1 }));
+        const runQuery = vi.fn<() => Promise<unknown>>();
+        const request = new Request("https://control.lunora.app/v1/telemetry", {
+            body: JSON.stringify({ deployKey: "k", organizationId: "org_1", resourceSpans: [] }),
+            method: "POST",
+        });
+
+        const response = await handleTelemetryRoute(request, environment(runMutation, runQuery));
+
+        expect(response.status).toBe(200);
+        expect(runQuery).not.toHaveBeenCalled();
     });
 });

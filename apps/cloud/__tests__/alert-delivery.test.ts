@@ -2,7 +2,7 @@ import type { Mock } from "vitest";
 import { describe, expect, it, vi } from "vitest";
 
 import type { TestAlert } from "../lunora/alerts";
-import { createRule, markDelivered, prepareTestAlert, TEST_ALERT_COOLDOWN_MS } from "../lunora/alerts";
+import { createRule, firingDeliveries, markDelivered, prepareTestAlert, TEST_ALERT_COOLDOWN_MS } from "../lunora/alerts";
 import { hashDeployKey } from "../src/deploy/keys";
 import { createDeployRouter } from "../src/deploy/router";
 import type { AlertTestDeps } from "../src/deploy/routes/alerts";
@@ -267,6 +267,37 @@ describe("pOST /v1/alerts/test", () => {
     });
 });
 
+describe("alerts.firingDeliveries", () => {
+    const HOOK = "https://hooks.example.com/x";
+    const alertRow = (id: string, organizationId: string, status: string) => {
+        return { _id: id, body: "b", channel: "webhook", createdAt: 1, destination: HOOK, organizationId, status, subject: "s" };
+    };
+    const store = () =>
+        makeCtx({ alerts: [alertRow("a_firing", "org_1", "firing"), alertRow("a_sent", "org_1", "delivered"), alertRow("a_other", "org_2", "firing")] });
+
+    it("returns a firing alert with its destination and leaves out one already sent", async () => {
+        const { ctx } = store();
+
+        await expect(firingDeliveries.handler(ctx, { ids: ["a_firing", "a_sent"], organizationId: "org_1" } as never)).resolves.toStrictEqual([
+            { body: "b", channel: "webhook", destination: HOOK, id: "a_firing", subject: "s" },
+        ]);
+    });
+
+    it("leaves out an id it cannot read, so the rest of the batch is still sent", async () => {
+        const { ctx } = store();
+
+        await expect(firingDeliveries.handler(ctx, { ids: ["a_unread", "a_firing"], organizationId: "org_1" } as never)).resolves.toStrictEqual([
+            { body: "b", channel: "webhook", destination: HOOK, id: "a_firing", subject: "s" },
+        ]);
+    });
+
+    it("refuses an alert of another organization", async () => {
+        const { ctx } = store();
+
+        await expect(firingDeliveries.handler(ctx, { ids: ["a_other"], organizationId: "org_1" } as never)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    });
+});
+
 describe("pOST /v1/telemetry inline delivery", () => {
     it("leaves an owners & admins alert firing for the drain, and marks only what it sent as delivered", async () => {
         expect.assertions(3);
@@ -280,16 +311,14 @@ describe("pOST /v1/telemetry inline delivery", () => {
                 return undefined;
             }
 
-            return {
-                alerts: [
-                    { body: "b", channel: "email", destination: ORG_ADMINS_DESTINATION, id: "a_admins", subject: "s" },
-                    { body: "b", channel: "webhook", destination: "https://hooks.example.com/x", id: "a_hook", subject: "s" },
-                ],
-                incidents: 0,
-                issues: 0,
-            };
+            return { alerts: ["a_admins", "a_hook"], incidents: 0, issues: 0 };
         });
-        const environment = { __lunoraCtx: { runAction: vi.fn<() => Promise<unknown>>(), runMutation, runQuery: vi.fn<() => Promise<unknown>>() } } as unknown;
+        // The ingest answers ids only; the route reads what to send internally.
+        const runQuery = vi.fn<() => Promise<unknown>>(async () => [
+            { body: "b", channel: "email", destination: ORG_ADMINS_DESTINATION, id: "a_admins", subject: "s" },
+            { body: "b", channel: "webhook", destination: "https://hooks.example.com/x", id: "a_hook", subject: "s" },
+        ]);
+        const environment = { __lunoraCtx: { runAction: vi.fn<() => Promise<unknown>>(), runMutation, runQuery } } as unknown;
 
         const response = await createDeployRouter().fetch(
             new Request("https://cloud.test/v1/telemetry", {
@@ -321,7 +350,17 @@ describe("pOST /v1/telemetry inline delivery", () => {
         const ingestKey = "production:org_1|ingest"; // gitleaks:allow -- fabricated fixture token, not a credential
         const { ctx, ops } = makeCtx(
             {
-                alerts: [{ _id: "a_hook", organizationId: "org_1", status: "firing" }],
+                alerts: [
+                    {
+                        _id: "a_hook",
+                        body: "b",
+                        channel: "webhook",
+                        destination: "https://hooks.example.com/x",
+                        organizationId: "org_1",
+                        status: "firing",
+                        subject: "s",
+                    },
+                ],
                 deployKeys: [{ _id: "dk_ingest", capability: "ingest", hashedKey: await hashDeployKey(ingestKey), organizationId: "org_1" }],
             },
             { now: NOW },
@@ -333,13 +372,12 @@ describe("pOST /v1/telemetry inline delivery", () => {
                 return markDelivered.handler(ctx, args as never);
             }
 
-            return {
-                alerts: [{ body: "b", channel: "webhook", destination: "https://hooks.example.com/x", id: "a_hook", subject: "s" }],
-                incidents: 0,
-                issues: 0,
-            };
+            return { alerts: ["a_hook"], incidents: 0, issues: 0 };
         });
-        const environment = { __lunoraCtx: { runAction: vi.fn<() => Promise<unknown>>(), runMutation, runQuery: vi.fn<() => Promise<unknown>>() } } as unknown;
+        const runQuery = vi.fn<(reference: unknown, args?: Record<string, unknown>) => Promise<unknown>>(async (_reference, args) =>
+            firingDeliveries.handler(ctx, args as never),
+        );
+        const environment = { __lunoraCtx: { runAction: vi.fn<() => Promise<unknown>>(), runMutation, runQuery } } as unknown;
 
         const response = await createDeployRouter().fetch(
             new Request("https://cloud.test/v1/telemetry", {

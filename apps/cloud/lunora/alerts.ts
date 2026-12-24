@@ -1,7 +1,7 @@
 import { LunoraError } from "@lunora/server";
 
 import { periodStartOf } from "../src/billing/spend";
-import type { AlertChannel, AlertFamily, DeployAlertSource, EventRule, SpendAlertSource } from "../src/telemetry/alerts";
+import type { AlertChannel, AlertDelivery, AlertFamily, DeployAlertSource, EventRule, SpendAlertSource } from "../src/telemetry/alerts";
 import { alertFamily, fireDeployRules, fireSpendRules, isSafeWebhookUrl, renderTestAlert } from "../src/telemetry/alerts";
 import { MIN_ANOMALY_SAMPLES } from "../src/telemetry/anomaly";
 import { ORG_ADMINS_DESTINATION } from "../src/telemetry/recipients";
@@ -9,7 +9,7 @@ import type { UsageAlertMeter, UsageThresholdSuggestion } from "../src/telemetry
 import { isUsageAlertMeter, previousPeriodStart, usageThresholdSuggestion, usageTotal } from "../src/telemetry/usage-alerts";
 import type { Doc as Document_, Id } from "./_generated/dataModel";
 import type { MutationCtx as MutationContext } from "./_generated/server";
-import { internalMutation, mutation, query, v } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query, v } from "./_generated/server";
 import type { MemberRole } from "./authz";
 import { assertMember } from "./authz";
 import { rateLimit } from "./guards";
@@ -21,9 +21,10 @@ import { boundedString, LIMITS } from "./validators";
  * Alert rules + fired alerts — the Cloud Observability "watches while you sleep"
  * tier. Rules are configured from the dashboard (owners/admins) and evaluated
  * inside the telemetry ingest (`lunora/telemetry.ts`), which inserts a `firing`
- * alert row when a rule's threshold is first crossed. The router edge delivers
- * it (email/webhook) and calls {@link markDelivered}. These functions back the
- * hosted `AlertsSection`; reads are members-only.
+ * alert row when a rule's threshold is first crossed. The router edge reads it
+ * back through {@link firingDeliveries}, delivers it (email/webhook) and calls
+ * {@link markDelivered}. These functions back the hosted `AlertsSection`; reads
+ * are members-only.
  */
 
 type AlertRuleRow = Document_<"alertRules">;
@@ -359,6 +360,41 @@ export const list = query.input({ organizationId: v.id("organizations") }).query
         member.role,
     );
 });
+
+/**
+ * What the telemetry route needs to send the alerts `telemetry.ingest` just fired:
+ * each row still `firing`, with its destination. Internal because the ingest is
+ * callable with any ingest key, and a destination is for owners and admins only.
+ *
+ * Read at the primary: the rows were written a moment ago by another dispatch, and
+ * a replica that has not caught up would answer none. A row read as missing anyway
+ * is left out rather than refused, so the drain sends it instead of the whole batch
+ * failing; a row already sent or failed is left out too. A row of another
+ * organization is refused.
+ */
+export const firingDeliveries = internalQuery
+    .input({ ids: v.array(v.id("alerts")), organizationId: v.id("organizations") })
+    .query(async ({ ctx: context, args: { ids, organizationId } }): Promise<AlertDelivery<Id<"alerts">>[]> => {
+        const deliveries: AlertDelivery<Id<"alerts">>[] = [];
+
+        for (const id of ids) {
+            // eslint-disable-next-line no-await-in-loop -- small bounded set: the alerts one ingest call fired
+            const { page } = await context.db.alerts.findMany({ consistency: "primary", where: { _id: id } });
+            const row = page.at(0);
+
+            if (row === undefined) {
+                continue;
+            }
+
+            assertInOrg(row, organizationId, "alert");
+
+            if (row.status === "firing") {
+                deliveries.push({ body: row.body, channel: row.channel, destination: row.destination, id: row._id, subject: row.subject });
+            }
+        }
+
+        return deliveries;
+    });
 
 /**
  * Stamp fired alerts delivered after the edge sent them. Internal: its only

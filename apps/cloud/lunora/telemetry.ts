@@ -1,7 +1,7 @@
 import { fingerprintError } from "@lunora/fingerprint";
 import { LunoraError } from "@lunora/server";
 
-import type { AlertDelivery as AlertDeliveryBase, FiringRule, MetricRule, MetricTarget } from "../src/telemetry/alerts";
+import type { FiringRule, MetricRule, MetricTarget } from "../src/telemetry/alerts";
 import { fireCrossedRules, fireMetricRules, partitionByCoverage, readMetricWindow } from "../src/telemetry/alerts";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx as MutationContext } from "./_generated/server";
@@ -94,9 +94,6 @@ const METRIC_TARGETS = new Set<MetricTarget>(["error_rate", "latency_p95", "llm_
  * bound because it runs on every ingest: a rule past it is left to the sweep.
  */
 const METRIC_SCAN_LIMIT = 5000;
-
-/** A fired alert the router should deliver (email/webhook) then mark delivered — the shared shape at this store's branded id. */
-export type AlertDelivery = AlertDeliveryBase<Id<"alerts">>;
 
 /** A batch group: all events sharing one fingerprint hash, pre-aggregated. */
 interface EventGroup {
@@ -252,6 +249,15 @@ export const upsertIncident = async (
  * sink holds an org deploy key). Events are folded into per-hash groups first so
  * a repeated error in one batch is a single upsert (and never a duplicate insert
  * under the unique `(org, hash)` index).
+ *
+ * Returns only the ids of the alerts it fired. Any ingest key may call this, and
+ * that key sits in every tenant Worker, while a rule's destination (a webhook URL,
+ * a routing key, an address) is readable by owners and admins alone. The router
+ * reads what it sends through `alerts.firingDeliveries`, which no key can call.
+ *
+ * Rules are evaluated organization-wide even for a project-scoped key: an issue or
+ * incident folds per (org, hash) and an issue, incident or metric rule cannot be
+ * pinned to a project, so there is no project to narrow them to.
  */
 export const ingest = mutation
     .use(rateLimit("ingest"))
@@ -262,205 +268,193 @@ export const ingest = mutation
         observations: v.optional(v.array(observationInput)),
         organizationId: v.id("organizations"),
     })
-    .mutation(
-        async ({
-            ctx: context,
-            args,
-        }): Promise<{
-            // Inlined (not `AlertDelivery[]`, and the channel union spelled out not
-            // via the `AlertChannel` alias) so codegen serializes the return type
-            // without an unresolved type reference — see `members.ts`.
-            alerts: { body: string; channel: "email" | "pagerduty" | "slack" | "webhook"; destination: string; id: Id<"alerts">; subject: string }[];
-            incidents: number;
-            issues: number;
-        }> => {
-            if (args.events.length > MAX_EVENTS) {
-                throw new LunoraError("BAD_REQUEST", `batch too large (max ${String(MAX_EVENTS)} events)`);
+    .mutation(async ({ ctx: context, args }): Promise<{ alerts: Id<"alerts">[]; incidents: number; issues: number }> => {
+        if (args.events.length > MAX_EVENTS) {
+            throw new LunoraError("BAD_REQUEST", `batch too large (max ${String(MAX_EVENTS)} events)`);
+        }
+
+        if ((args.observations?.length ?? 0) > MAX_OBSERVATIONS) {
+            throw new LunoraError("BAD_REQUEST", `batch too large (max ${String(MAX_OBSERVATIONS)} observations)`);
+        }
+
+        const key = await authorizeTelemetryKey(context, args.organizationId, args.deployKey);
+
+        const { now } = context;
+
+        // Caller-supplied, and only its ORG is authorized above — without this a
+        // tenant can attribute its spans to another org's deployment. Reads stay
+        // org-scoped either way; what breaks is per-deployment attribution.
+        if (args.deploymentId !== undefined) {
+            await assertRowInOrg(context, "deployments", args.deploymentId, args.organizationId, "deployment");
+        }
+
+        await assertTelemetryInKeyProject(context, key, { deploymentId: args.deploymentId });
+        await assertServicesInKeyProject(context, key, [
+            ...(args.observations ?? []).map((observation) => observation.serviceName),
+            ...args.events.map((event) => event.container),
+        ]);
+
+        // Persist every span as an observation (Traces). Additive to the error
+        // fold below — the same OTLP payload feeds both. Best-effort per row so
+        // one bad span never fails the batch or the Issue path.
+        for (const observation of args.observations ?? []) {
+            // eslint-disable-next-line no-await-in-loop -- bounded batch; sequential keeps the writer simple
+            await context.db.insert("observations", {
+                ...observation,
+                createdAt: now,
+                deploymentId: args.deploymentId,
+                organizationId: key.organizationId,
+            });
+        }
+        const { page: rulePage } = await context.db.alertRules.findMany({ where: { organizationId: args.organizationId } });
+        const enabledRules = rulePage.filter((rule) => rule.enabled);
+        // Count-crossing rules (issue/incident) evaluated per upserted group below.
+        const rules: FiringRule[] = enabledRules
+            .filter((rule) => COUNT_TARGETS.has(rule.target))
+            .map((rule) => {
+                return {
+                    channel: rule.channel,
+                    destination: rule.destination,
+                    name: rule.name,
+                    ruleId: rule._id,
+                    target: rule.target as "incident" | "issue",
+                    threshold: rule.threshold,
+                };
+            });
+        // Metric-window rules (error_rate/latency_p95/llm_cost) evaluated once
+        // over the freshly-ingested observation window, after the loop.
+        const metricRules: MetricRule[] = enabledRules
+            .filter((rule): rule is (typeof enabledRules)[number] & { target: MetricTarget } => METRIC_TARGETS.has(rule.target as MetricTarget))
+            .map((rule) => {
+                return {
+                    baselineWindows: rule.baselineWindows,
+                    channel: rule.channel,
+                    comparator: rule.comparator ?? "gt",
+                    destination: rule.destination,
+                    functionPath: rule.functionPath,
+                    mode: rule.mode,
+                    name: rule.name,
+                    ruleId: rule._id,
+                    target: rule.target,
+                    threshold: rule.threshold,
+                    windowMinutes: rule.windowMinutes ?? 60,
+                };
+            });
+        const firedAlerts: Id<"alerts">[] = [];
+
+        // The typed ctx.db insert, adapted to the shared firing loop's structural
+        // row (cast is the same idiom the rulePage read above uses).
+        const insertAlert = (row: Record<string, unknown>): Promise<Id<"alerts">> => context.db.insert("alerts", row);
+
+        // Fire every enabled rule this source's count just crossed, via the shared
+        // `fireCrossedRules` — the same firing loop + `alerts` row shape the uptime
+        // sweep uses, so the two paths can't drift.
+        const evaluateRules = async (
+            target: "incident" | "issue",
+            source: { after: number; before: number; culprit: string; hash: string; sampleMessage: string; title: string },
+        ): Promise<void> => {
+            const fired = await fireCrossedRules(rules, { ...source, organizationId: args.organizationId, target }, insertAlert, now);
+
+            firedAlerts.push(...fired.map((delivery) => delivery.id));
+        };
+
+        const groups = groupEvents(args.events);
+        let issues = 0;
+        let incidents = 0;
+
+        for (const group of groups.values()) {
+            // eslint-disable-next-line no-await-in-loop -- bounded, pre-grouped batch; the global mutation is serialized
+            const issueCounts = await upsertIssue(context, group, args.organizationId, args.deploymentId, now);
+
+            issues += 1;
+            // eslint-disable-next-line no-await-in-loop -- see above
+            await evaluateRules("issue", {
+                after: issueCounts.after,
+                before: issueCounts.before,
+                culprit: group.culprit,
+                hash: group.hash,
+                sampleMessage: group.sampleMessage,
+                title: group.title,
+            });
+
+            if (group.kind !== "container") {
+                continue;
             }
 
-            if ((args.observations?.length ?? 0) > MAX_OBSERVATIONS) {
-                throw new LunoraError("BAD_REQUEST", `batch too large (max ${String(MAX_OBSERVATIONS)} observations)`);
-            }
+            // eslint-disable-next-line no-await-in-loop -- see above
+            const incidentCounts = await upsertIncident(context, group, args.organizationId, args.deploymentId, now);
 
-            const key = await authorizeTelemetryKey(context, args.organizationId, args.deployKey);
+            incidents += 1;
+            // eslint-disable-next-line no-await-in-loop -- see above
+            await evaluateRules("incident", {
+                after: incidentCounts.after,
+                before: incidentCounts.before,
+                culprit: group.culprit,
+                hash: group.hash,
+                sampleMessage: group.sampleMessage,
+                title: group.title,
+            });
+        }
 
-            const { now } = context;
+        // Metric-window rules — evaluated over the org's recent observations
+        // (this batch's spans are already persisted above), only when such a
+        // rule exists so the common no-metric-rules path pays nothing. This is
+        // the fast-feedback path; the level-triggered latch in `alertRuleState`
+        // (shared with the periodic sweep in `src/telemetry/sweep.ts`) makes a
+        // sustained breach alert once and lets a quiet window still clear + re-arm.
+        if (metricRules.length > 0) {
+            const { observations: windowObservations, truncated } = await readMetricWindow(
+                metricRules,
+                now,
+                METRIC_SCAN_LIMIT,
+                async ({ cursor, limit, since }) => {
+                    const result = await context.db.observations.findMany({
+                        cursor,
+                        limit,
+                        orderBy: [{ startedAt: "desc" }],
+                        where: { organizationId: args.organizationId, startedAt: { gt: since } },
+                    });
 
-            // Caller-supplied, and only its ORG is authorized above — without this a
-            // tenant can attribute its spans to another org's deployment. Reads stay
-            // org-scoped either way; what breaks is per-deployment attribution.
-            if (args.deploymentId !== undefined) {
-                await assertRowInOrg(context, "deployments", args.deploymentId, args.organizationId, "deployment");
-            }
+                    return result;
+                },
+            );
+            // A rule whose windows reach past the bound is left to the periodic
+            // sweep, which reports it, rather than fired or cleared on a partial count.
+            const { covered } = partitionByCoverage(metricRules, windowObservations, truncated, now);
+            const { page: statePage } = await context.db.alertRuleState.findMany({ where: { organizationId: args.organizationId } });
+            const stateByRule = new Map(statePage.map((row) => [row.ruleId as string, row]));
 
-            await assertTelemetryInKeyProject(context, key, { deploymentId: args.deploymentId });
-            await assertServicesInKeyProject(context, key, [
-                ...(args.observations ?? []).map((observation) => observation.serviceName),
-                ...args.events.map((event) => event.container),
-            ]);
+            const outcome = await fireMetricRules(
+                covered,
+                windowObservations,
+                args.organizationId,
+                {
+                    insertAlert,
+                    wasFiring: (ruleId) => stateByRule.get(ruleId)?.firing ?? false,
+                    writeState: async (ruleId, firing, value) => {
+                        const existing = stateByRule.get(ruleId);
 
-            // Persist every span as an observation (Traces). Additive to the error
-            // fold below — the same OTLP payload feeds both. Best-effort per row so
-            // one bad span never fails the batch or the Issue path.
-            for (const observation of args.observations ?? []) {
-                // eslint-disable-next-line no-await-in-loop -- bounded batch; sequential keeps the writer simple
-                await context.db.insert("observations", {
-                    ...observation,
-                    createdAt: now,
-                    deploymentId: args.deploymentId,
-                    organizationId: key.organizationId,
-                });
-            }
-            const { page: rulePage } = await context.db.alertRules.findMany({ where: { organizationId: args.organizationId } });
-            const enabledRules = rulePage.filter((rule) => rule.enabled);
-            // Count-crossing rules (issue/incident) evaluated per upserted group below.
-            const rules: FiringRule[] = enabledRules
-                .filter((rule) => COUNT_TARGETS.has(rule.target))
-                .map((rule) => {
-                    return {
-                        channel: rule.channel,
-                        destination: rule.destination,
-                        name: rule.name,
-                        ruleId: rule._id,
-                        target: rule.target as "incident" | "issue",
-                        threshold: rule.threshold,
-                    };
-                });
-            // Metric-window rules (error_rate/latency_p95/llm_cost) evaluated once
-            // over the freshly-ingested observation window, after the loop.
-            const metricRules: MetricRule[] = enabledRules
-                .filter((rule): rule is (typeof enabledRules)[number] & { target: MetricTarget } => METRIC_TARGETS.has(rule.target as MetricTarget))
-                .map((rule) => {
-                    return {
-                        baselineWindows: rule.baselineWindows,
-                        channel: rule.channel,
-                        comparator: rule.comparator ?? "gt",
-                        destination: rule.destination,
-                        functionPath: rule.functionPath,
-                        mode: rule.mode,
-                        name: rule.name,
-                        ruleId: rule._id,
-                        target: rule.target,
-                        threshold: rule.threshold,
-                        windowMinutes: rule.windowMinutes ?? 60,
-                    };
-                });
-            const firedAlerts: AlertDelivery[] = [];
-
-            // The typed ctx.db insert, adapted to the shared firing loop's structural
-            // row (cast is the same idiom the rulePage read above uses).
-            const insertAlert = (row: Record<string, unknown>): Promise<Id<"alerts">> => context.db.insert("alerts", row);
-
-            // Fire every enabled rule this source's count just crossed, via the shared
-            // `fireCrossedRules` — the same firing loop + `alerts` row shape the uptime
-            // sweep uses, so the two paths can't drift.
-            const evaluateRules = async (
-                target: "incident" | "issue",
-                source: { after: number; before: number; culprit: string; hash: string; sampleMessage: string; title: string },
-            ): Promise<void> => {
-                const fired = await fireCrossedRules(rules, { ...source, organizationId: args.organizationId, target }, insertAlert, now);
-
-                firedAlerts.push(...fired);
-            };
-
-            const groups = groupEvents(args.events);
-            let issues = 0;
-            let incidents = 0;
-
-            for (const group of groups.values()) {
-                // eslint-disable-next-line no-await-in-loop -- bounded, pre-grouped batch; the global mutation is serialized
-                const issueCounts = await upsertIssue(context, group, args.organizationId, args.deploymentId, now);
-
-                issues += 1;
-                // eslint-disable-next-line no-await-in-loop -- see above
-                await evaluateRules("issue", {
-                    after: issueCounts.after,
-                    before: issueCounts.before,
-                    culprit: group.culprit,
-                    hash: group.hash,
-                    sampleMessage: group.sampleMessage,
-                    title: group.title,
-                });
-
-                if (group.kind !== "container") {
-                    continue;
-                }
-
-                // eslint-disable-next-line no-await-in-loop -- see above
-                const incidentCounts = await upsertIncident(context, group, args.organizationId, args.deploymentId, now);
-
-                incidents += 1;
-                // eslint-disable-next-line no-await-in-loop -- see above
-                await evaluateRules("incident", {
-                    after: incidentCounts.after,
-                    before: incidentCounts.before,
-                    culprit: group.culprit,
-                    hash: group.hash,
-                    sampleMessage: group.sampleMessage,
-                    title: group.title,
-                });
-            }
-
-            // Metric-window rules — evaluated over the org's recent observations
-            // (this batch's spans are already persisted above), only when such a
-            // rule exists so the common no-metric-rules path pays nothing. This is
-            // the fast-feedback path; the level-triggered latch in `alertRuleState`
-            // (shared with the periodic sweep in `src/telemetry/sweep.ts`) makes a
-            // sustained breach alert once and lets a quiet window still clear + re-arm.
-            if (metricRules.length > 0) {
-                const { observations: windowObservations, truncated } = await readMetricWindow(
-                    metricRules,
-                    now,
-                    METRIC_SCAN_LIMIT,
-                    async ({ cursor, limit, since }) => {
-                        const result = await context.db.observations.findMany({
-                            cursor,
-                            limit,
-                            orderBy: [{ startedAt: "desc" }],
-                            where: { organizationId: args.organizationId, startedAt: { gt: since } },
-                        });
-
-                        return result;
+                        await (existing
+                            ? context.db.patch("alertRuleState", existing._id, { firing, lastEvaluatedAt: now, lastValue: value, updatedAt: now })
+                            : context.db.insert("alertRuleState", {
+                                  createdAt: now,
+                                  firing,
+                                  lastEvaluatedAt: now,
+                                  lastValue: value,
+                                  organizationId: key.organizationId,
+                                  ruleId,
+                                  updatedAt: now,
+                              }));
                     },
-                );
-                // A rule whose windows reach past the bound is left to the periodic
-                // sweep, which reports it, rather than fired or cleared on a partial count.
-                const { covered } = partitionByCoverage(metricRules, windowObservations, truncated, now);
-                const { page: statePage } = await context.db.alertRuleState.findMany({ where: { organizationId: args.organizationId } });
-                const stateByRule = new Map(statePage.map((row) => [row.ruleId as string, row]));
+                },
+                now,
+            );
 
-                const outcome = await fireMetricRules(
-                    covered,
-                    windowObservations,
-                    args.organizationId,
-                    {
-                        insertAlert,
-                        wasFiring: (ruleId) => stateByRule.get(ruleId)?.firing ?? false,
-                        writeState: async (ruleId, firing, value) => {
-                            const existing = stateByRule.get(ruleId);
+            firedAlerts.push(...outcome.deliveries.map((delivery) => delivery.id));
+        }
 
-                            await (existing
-                                ? context.db.patch("alertRuleState", existing._id, { firing, lastEvaluatedAt: now, lastValue: value, updatedAt: now })
-                                : context.db.insert("alertRuleState", {
-                                      createdAt: now,
-                                      firing,
-                                      lastEvaluatedAt: now,
-                                      lastValue: value,
-                                      organizationId: key.organizationId,
-                                      ruleId,
-                                      updatedAt: now,
-                                  }));
-                        },
-                    },
-                    now,
-                );
-
-                firedAlerts.push(...outcome.deliveries);
-            }
-
-            return { alerts: firedAlerts, incidents, issues };
-        },
-    );
+        return { alerts: firedAlerts, incidents, issues };
+    });
 
 /**
  * Span observations older than this are pruned from D1's hot window. Set to 7
