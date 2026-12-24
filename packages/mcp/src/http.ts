@@ -20,13 +20,14 @@ import { rpcError, serveStateless } from "./serve-stateless";
 import type { LunoraMcpServerOptions } from "./server-options";
 import { lazyClient } from "./server-options";
 
-/** {@link createMcpFetchHandler} options: the server's, plus this transport's body limit. No `elicitWrites`: a stateless request has no session to ask. */
+/** {@link createMcpFetchHandler} options: the server's, plus this transport's origin allowlist and body limit. No `elicitWrites`: a stateless request has no session to ask. */
 export interface McpFetchHandlerOptions extends Omit<LunoraMcpServerOptions, "elicitWrites"> {
     /**
      * Browser origins that may call this handler, each as the browser sends it
      * (`"https://inspector.example.com"`). A request carrying any other `Origin`
      * is answered 403; one carrying none, which is every non-browser MCP client,
-     * is not affected. Empty by default.
+     * is not affected. Empty by default. The handler sends no CORS headers, so a
+     * cross-origin browser client needs those from wherever it is mounted.
      */
     allowedOrigins?: ReadonlyArray<string>;
 

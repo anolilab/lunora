@@ -453,6 +453,11 @@ server on the visitor's machine or network. The handler therefore answers `403`
 to any request that carries an `Origin` header, unless `allowedOrigins` lists it.
 MCP clients that are not browsers send none.
 
+Listing an origin only passes that check. A browser client on another origin also
+needs CORS headers, which the handler does not send: add them where you mount it.
+In a Lunora worker that is `security.cors`, with `mcp-protocol-version` in its
+`allowedHeaders`.
+
 `createAuthedMcpFetchHandler` mounts the same server behind an OAuth 2.1 gate —
 the flow MCP clients already know how to walk, discovered through the RFC 9728
 protected-resource metadata that better-auth's `mcp()` plugin serves. The
@@ -752,6 +757,10 @@ for `lunora:write` before they set `allowWrites`.
 **Type:** `(config: PaidMcpServerConfig) => PaidMcpServer`
 
 Creates an MCP server whose tools can charge a price per call through x402.
+
+Its `fetchHandler` authenticates nobody and does not check `Origin`, so anyone who
+can reach the URL, a DNS-rebound web page included, can call the free tools. Gate
+it yourself when a free tool does more than a stranger should.
 
 ### `parseAgentsEnv(raw)`
 
