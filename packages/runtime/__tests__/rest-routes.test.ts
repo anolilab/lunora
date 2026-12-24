@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createWorker } from "../src/create-worker";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
 import { defaultHttpCache, KEY_SCOPE_PARAM } from "../src/rest-edge-cache";
-import { argsFromQuery, createRestRateLimit } from "../src/rest-routes";
+import { argsFromQuery, createRestRateLimit, readShardKey } from "../src/rest-routes";
 import { fakeCache } from "./helpers/edge-cache";
 
 /**
@@ -402,6 +402,14 @@ describe("argsFromQuery", () => {
         expect.assertions(1);
 
         expect(() => argsFromQuery(new URL("https://app.example/x?limit=1&limit=2"))).toThrow(expect.objectContaining({ code: "BAD_REQUEST", status: 400 }));
+    });
+
+    it("refuses a repeated shardKey rather than picking which shard to read", () => {
+        expect.assertions(1);
+
+        expect(() => readShardKey(new URL("https://app.example/x?shardKey=a&shardKey=b"), new Request("https://app.example/x"))).toThrow(
+            expect.objectContaining({ code: "BAD_REQUEST", status: 400 }),
+        );
     });
 
     it("excludes the reserved shardKey key", () => {

@@ -277,7 +277,7 @@ describe("the cache key", () => {
         ).resolves.toBeDefined();
     });
 
-    it("keeps a repeated parameter's value order in the key, since the last value is the arg", async () => {
+    it("keeps a repeated parameter's value order in the key", async () => {
         expect.assertions(1);
 
         const { cache } = fakeCache();
