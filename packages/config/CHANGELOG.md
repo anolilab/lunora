@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.514](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.513...@lunora/config@1.0.0-alpha.514) (2026-12-24)
+
+- fix(cloud): refuse platform hostname labels as deployment aliases (#2238)
+
 ## @lunora/config [1.0.0-alpha.513](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.512...@lunora/config@1.0.0-alpha.513) (2026-12-24)
 
 - Merge commit from fork
