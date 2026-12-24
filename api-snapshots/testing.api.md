@@ -403,6 +403,7 @@ interface TestHarness {
     };
     close: () => void;
     forShard: (shardKey: string) => TestHarness;
+    http: (router: TestHttpRouter, path: string, init?: RequestInit) => Promise<Response>;
     mutation: {
         <A extends ArgsValidator, R>(reference: RegisteredMutation<A, R>, args: InferArgsInput<A>): Promise<R>;
         <R>(inline: InlineMutationFunction<R>): Promise<R>;
@@ -424,6 +425,12 @@ interface TestHarness {
     withCaller: (caller: null | ServiceCaller) => TestHarness;
     withIdentity: (identity: TestIdentity) => TestHarness;
 }
+```
+
+### `TestHttpRouter` (type)
+
+```ts
+type TestHttpRouter = Pick<LunoraHttpApp, "fetch">;
 ```
 
 ### `TestIdentity` (interface)

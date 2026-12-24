@@ -31,6 +31,8 @@ import { createFakeQueues } from "./fake-queues";
 import { createFakeScheduler, DEFAULT_SHARD_KEY } from "./fake-scheduler";
 import type { FakeTopicControls, TopicSurface } from "./fake-topics";
 import { createFakeTopics } from "./fake-topics";
+import type { TestHttpRouter } from "./http-routes";
+import { serveHttpRoute } from "./http-routes";
 import { createShards } from "./shards";
 
 /** The schema value produced by `@lunora/server`'s `defineSchema`. */
@@ -154,9 +156,9 @@ interface LunoraTestOptions {
     events?: Readonly<Record<string, EventDefinition>>;
 
     /**
-     * Injectable `fetch` implementation for action contexts. When provided,
-     * `ctx.fetch` in every `action` (and `withIdentity` views) resolves to this
-     * function rather than throwing the "not available in v1" stub.
+     * Injectable `fetch` implementation for action and HTTP route contexts. When
+     * provided, `ctx.fetch` in every `action` and `t.http` route (and `withIdentity`
+     * views) resolves to this function rather than throwing the "not available in v1" stub.
      *
      * Pass `vi.fn()` or any `typeof globalThis.fetch` compatible implementation.
      * @example
@@ -168,12 +170,14 @@ interface LunoraTestOptions {
     fetch?: typeof globalThis.fetch;
 
     /**
-     * Function registry for the fake in-memory scheduler. Maps a
-     * `functionPath` string (the value passed as the second argument to
-     * `ctx.scheduler.runAfter` / `ctx.scheduler.runAt`) to the corresponding
+     * Function registry. Maps a `functionPath` string (the value passed as the
+     * second argument to `ctx.scheduler.runAfter` / `ctx.scheduler.runAt`, or the
+     * one a generated `api` / `internal` reference carries) to the corresponding
      * registered function object.
      *
-     * Only required if your handlers schedule work. A scheduled job whose path
+     * Only required if your handlers schedule work, or an HTTP route under
+     * `t.http` calls `ctx.run*`: a route's reference to a path not listed here
+     * rejects with `FUNCTION_NOT_FOUND`. A scheduled job whose path
      * is NOT listed here fails with `FUNCTION_NOT_FOUND` when it comes due, as
      * in production. It is retried with backoff on the virtual clock, and once
      * the retry budget is spent the error is recorded on `t.scheduler.failures()`
@@ -317,6 +321,28 @@ interface TestHarness {
      * ```
      */
     forShard: (shardKey: string) => TestHarness;
+
+    /**
+     * Send a request to a route on an `httpRouter()` and get its `Response`. `path` is resolved against
+     * `http://localhost`. The route's `ctx` answers as this view's identity and caller. Headers on the request are not
+     * read for identity: use `withIdentity`.
+     *
+     * As in the Worker, the route runs outside every shard: `ctx.run*` takes a generated `api` / `internal` reference,
+     * found in `options.functions` (`internal*` functions included), and runs on the default shard `"__root__"` whatever
+     * shard this view is on; `ctx.forShard(key)` names another. Each call is a dispatch of its own, so a mutation commits
+     * or rolls back alone. `ctx.fetch` is `options.fetch`; `ctx.storage`, `ctx.live` and `ctx.fetchShard` throw. The
+     * Worker's `authorizeShard` and request-level gates are not run.
+     *
+     * Resolves once work handed to `ctx.waitUntil` has settled, and rejects if any of it failed. Such work must therefore
+     * not wait for the response body to be read.
+     * @example
+     * ```ts
+     * const response = await t.withIdentity({ userId: "u1" }).http(app, "/notes", { body: "hi", method: "POST" });
+     *
+     * expect(response.status).toBe(200);
+     * ```
+     */
+    http: (router: TestHttpRouter, path: string, init?: RequestInit) => Promise<Response>;
     /** Run a registered `mutation` (or an inline `async (context) => …`) against the harness. */
     mutation: {
         <A extends ArgsValidator, R>(reference: RegisteredMutation<A, R>, args: InferArgsInput<A>): Promise<R>;
@@ -443,6 +469,8 @@ interface CallerSurface {
 
 /** One view of the harness: an identity and a caller on one shard. */
 interface HarnessView {
+    /** Run a registered function as a request of its own: transaction, budget and wire round trip. */
+    dispatch: (kind: "action" | "mutation" | "query", reference: unknown, args: unknown) => Promise<unknown>;
     harness: TestHarness;
     runScheduledJob: (kind: "action" | "mutation", reference: unknown, args: unknown) => Promise<unknown>;
 }
@@ -720,6 +748,7 @@ const buildSubscribe = (
  * - `ctx.env` (all contexts): inject the validated env via `options.env`; unset it
  * stays `undefined`, matching the optional `ctx.env?` field.
  * - `ctx.fetch` (actions): inject a custom `fetch` via `options.fetch`.
+ * - `harness.http(router, path, init)`: send a request to an `httpRouter()` route.
  * - `ctx.scheduler` (mutations + actions): fully functional fake with virtual clock;
  * control via `harness.scheduler.advance(ms)` / `runPending()` / `list()`. As in
  * production it is transactional inside a mutation: a job scheduled by a mutation
@@ -975,6 +1004,19 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
         const runInternal = (expected: "action" | "mutation" | "query", reference: unknown, context: unknown, args: unknown): Promise<unknown> =>
             runRegisteredFunction(expected, reference as never, context, args, true);
 
+        // Internal functions are reachable: the Worker and the scheduler are server-to-server surfaces.
+        const dispatch: HarnessView["dispatch"] = (kind, reference, args) => {
+            const contexts = { action: actionContext, mutation: mutationContext, query: queryContext };
+            // Encoded inside a mutation's transaction, as production does, so an unencodable return rolls it back.
+            const body = (): Promise<unknown> => runInternal(kind, reference, contexts[kind], args).then(wireRoundTrip);
+
+            if (kind === "mutation") {
+                return runMutationEntry(body);
+            }
+
+            return kind === "action" ? runActionEntry(body) : runWithBudget(body);
+        };
+
         // Top-level dispatch for the fake scheduler. A scheduled job is a fresh
         // top-level entry (production dispatches it back to the Worker as its own
         // RPC), so a scheduled mutation runs inside its own BEGIN/COMMIT span and
@@ -984,8 +1026,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
         // scheduler is the trusted server-dispatch surface (allowInternal = true).
         const runScheduledJob: HarnessView["runScheduledJob"] = (kind, reference, args) => {
             if (kind === "mutation") {
-                // Encoded inside the transaction, as production does, so an unencodable return rolls the job back.
-                return runMutationEntry(() => runRegisteredFunction("mutation", reference as never, mutationContext, args, true).then(wireRoundTrip));
+                return dispatch(kind, reference, args);
             }
 
             return runActionEntry(() => runInternal("action", reference, actionContext, args));
@@ -1024,6 +1065,34 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             () => options?.now ?? Date.now(),
         );
 
+        /** One `ctx.run*` of an HTTP route: the path names the function, and the call is a request of its own. */
+        const dispatchFromRoute = (targetShard: string, path: string, args: unknown): Promise<unknown> => {
+            const registered = functionRegistryMap.get(path);
+            const kind = registeredFunctionKind(registered);
+
+            if (registered === undefined || kind === undefined) {
+                throw new LunoraError("FUNCTION_NOT_FOUND", `unknown functionPath "${path}" — pass lunoraTest(schema, { functions: { "${path}": … } })`);
+            }
+
+            return runClock.run(currentNow(), () => createView(identity, caller, targetShard).dispatch(kind, registered, wireRoundTrip(args ?? {})));
+        };
+
+        const http: TestHarness["http"] = (router, path, init) =>
+            serveHttpRoute(
+                {
+                    auth,
+                    caller,
+                    dispatch: dispatchFromRoute,
+                    env: options?.env,
+                    fetch: actionContext.fetch,
+                    // Not a shard's deferring facade: the Worker's scheduler is never part of a transaction.
+                    scheduler: fakeScheduler,
+                },
+                router,
+                path,
+                init,
+            );
+
         // The inline `t.run` body, hoisted so the harness object stays shallow.
         const runTopLevelInline = (function_: InlineMutationFunction<unknown>): Promise<unknown> => runMutationEntry(() => function_(rawMutationContext));
 
@@ -1031,6 +1100,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             action: inRun(action),
             close: shards.close,
             forShard: (next) => createView(identity, caller, next).harness,
+            http,
             mutation: inRun(mutation),
             notify: notifyControls,
             query: inRun(query),
@@ -1046,7 +1116,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             withIdentity: (next) => createView(next, caller, shardKey).harness,
         };
 
-        return { harness, runScheduledJob };
+        return { dispatch, harness, runScheduledJob };
     };
 
     // eslint-disable-next-line unicorn/no-null -- a fresh harness has no identity or caller; `null` is the anonymous sentinel of both
@@ -1059,4 +1129,5 @@ export type { FakeNotifyControls, NotifyChannel, SentNotification } from "./fake
 export type { FakeQueueControls, SentQueueMessage } from "./fake-queues";
 export type { FakeScheduledJob, FakeSchedulerControls, ScheduledJobFailure, SweepOptions } from "./fake-scheduler";
 export type { FakeTopicControls, PublishedTopicMessage } from "./fake-topics";
+export type { TestHttpRouter } from "./http-routes";
 export type { FunctionRegistry, LunoraTestOptions, TestHarness, TestIdentity, TestSubscription };

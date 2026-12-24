@@ -62,7 +62,7 @@ pnpm add @lunora/testing ai @ai-sdk/provider-utils
 an in-memory `node:sqlite` backend — no Durable Object, no `wrangler`, no
 network. It exposes `query` / `mutation` / `action` /
 `run` / `withIdentity`, all sharing one database so a write is visible to a
-later read. In a `.shardBy()` app, `t.forShard(key)` runs on another shard, with its
+later read. `t.http(router, path, init)` calls a route on an `httpRouter()` app. In a `.shardBy()` app, `t.forShard(key)` runs on another shard, with its
 own rows.
 
 In your app, `query` / `mutation` / `action` are imported from
@@ -120,14 +120,27 @@ expect(await t.forShard("org_1").query(listOrders, {})).toHaveLength(1);
 expect(await t.forShard("org_2").query(listOrders, {})).toHaveLength(0);
 ```
 
+#### HTTP routes
+
+`t.http` returns the route's real `Response`, as the view's identity:
+
+```ts
+const t = lunoraTest(schema, { functions: { "messages:send": send } });
+const response = await t.withIdentity({ userId: "u1" }).http(app, "/webhook", { body: "hi", method: "POST" });
+```
+
+The route's `ctx.run*` takes a generated `api` / `internal` reference, found in
+`functions`. See the [testing guide](https://lunora.sh/docs/concepts/testing#http-routes)
+for how the route context behaves.
+
 #### Injectable `ctx.fetch`
 
-Pass a `fetch` option to replace the throwing stub in action contexts:
+Pass a `fetch` option to replace the throwing stub in action and HTTP route contexts:
 
 ```ts
 const fakeFetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ ok: true }));
 const t = lunoraTest(schema, { fetch: fakeFetch });
-// ctx.fetch inside any action now calls fakeFetch
+// ctx.fetch inside any action or HTTP route now calls fakeFetch
 ```
 
 Without the option, `ctx.fetch` still throws the v1 error on first access.
