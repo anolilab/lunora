@@ -1,8 +1,8 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { runDeploymentsCommand } from "../../src/commands/cloudflare/deployments/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
@@ -30,6 +30,9 @@ const argsOf = (calls: ReturnType<typeof createRecordingSpawner>["calls"]): stri
 /** A cwd whose nearest package.json declares npm, so `detectPackageManager` resolves npm. */
 const npmProjectCwd = (): string => {
     const dir = mkdtempSync(join(tmpdir(), "lunora-cli-deployments-npm-"));
+    onTestFinished(() => {
+        rmSync(dir, { force: true, recursive: true });
+    });
     writeFileSync(join(dir, "package.json"), `{ "packageManager": "npm@10.9.0" }\n`, "utf8");
 
     return dir;

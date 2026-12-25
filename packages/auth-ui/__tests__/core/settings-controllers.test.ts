@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { onSessionChanged } from "../../../../shared/session-change";
 import type { AuthClient, AuthResponse, AuthSession, ControllerContext } from "../../src/core";
@@ -328,6 +328,9 @@ describe("signOut", () => {
         expect.assertions(1);
 
         vi.useFakeTimers();
+        onTestFinished(() => {
+            vi.useRealTimers();
+        });
 
         const release = onSessionChanged(async () => new Promise<never>(() => {}));
         const onSessionChange = vi.fn();
@@ -338,7 +341,6 @@ describe("signOut", () => {
         expect(onSessionChange).toHaveBeenCalledTimes(1);
 
         release();
-        vi.useRealTimers();
     });
 
     describe("with a signOutUrl, for an app whose session Better Auth does not own", () => {

@@ -4,11 +4,11 @@
  * because the only branch that exercises the source gate is the remote fetch,
  * and a unit test must not reach the network.
  */
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { runAddCommand as RunAdd, runBuildIndexCommand as RunBuildIndex, runRegistryViewCommand as RunView } from "../../src/commands/registry/commands";
 import type { runRegistryRemoveCommand as RunRemove } from "../../src/commands/registry/installed";
@@ -55,6 +55,10 @@ describe("lunora registry dispatch", () => {
     beforeEach(() => {
         runAddCommand.mockClear();
         runRegistryViewCommand.mockClear();
+    });
+
+    afterAll(() => {
+        rmSync(workdir, { force: true, recursive: true });
     });
 
     it("forwards --allow-unsafe-source on every subcommand that gates on --source", async () => {
