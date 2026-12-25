@@ -1,7 +1,7 @@
 import type { ScheduledJobView } from "@lunora/client";
 import { LunoraProvider } from "@lunora/react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { JobHistory } from "../../../src/features/logs/job-history";
 import { createMockClient } from "../../mock-client";
@@ -86,6 +86,9 @@ describe("jobHistory", () => {
         expect.assertions(1);
 
         vi.useFakeTimers({ shouldAdvanceTime: true });
+        onTestFinished(() => {
+            vi.useRealTimers();
+        });
 
         const loadJobs = vi.fn<(cursor?: string) => Promise<{ cursor?: string; records: ScheduledJobView[] }>>(async (cursor) =>
             cursor === undefined ? { cursor: "page-2", records: JOBS.slice(0, 1) } : { records: JOBS.slice(1) },
@@ -105,7 +108,5 @@ describe("jobHistory", () => {
         await vi.advanceTimersByTimeAsync(30_000);
 
         expect(loadJobs).toHaveBeenCalledTimes(calls);
-
-        vi.useRealTimers();
     });
 });

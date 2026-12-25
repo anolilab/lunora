@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { TabCoordinator } from "../src/cross-tab";
 import { notifySubscription } from "../src/optimistic-layers";
@@ -257,6 +257,9 @@ describe("cross-tab fan-out coalescing", () => {
         expect.assertions(1);
 
         vi.useFakeTimers();
+        onTestFinished(() => {
+            vi.useRealTimers();
+        });
 
         const { deliver } = stubBroadcastChannel();
         const applied: string[] = [];
@@ -277,7 +280,6 @@ describe("cross-tab fan-out coalescing", () => {
         expect(applied).toStrictEqual(["fresh"]);
 
         follower.stop();
-        vi.useRealTimers();
     });
 
     it("keeps two leaders' flushes apart during a split brain", () => {

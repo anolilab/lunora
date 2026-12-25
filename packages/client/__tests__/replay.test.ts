@@ -8,7 +8,7 @@
  * classifier could see either. These assertions pin the replacements — an error
  * KIND, and one retry-hint channel.
  */
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { getRetryAfterMs, TransportError } from "../src/errors";
 import { LunoraClient } from "../src/lunora-client";
@@ -102,6 +102,9 @@ describe("retry hint channel", () => {
         expect.assertions(4);
 
         vi.useFakeTimers();
+        onTestFinished(() => {
+            vi.useRealTimers();
+        });
         vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
 
         // delta-seconds (what the runtime's REST limiter sends)...
@@ -113,8 +116,6 @@ describe("retry hint channel", () => {
         // comparison silently answers `false` to.
         expect(retryAfterHeaderMs("Thu, 01 Jan 2026 00:00:00 GMT")).toBeUndefined();
         expect(retryAfterHeaderMs("soon-ish")).toBeUndefined();
-
-        vi.useRealTimers();
     });
 });
 
