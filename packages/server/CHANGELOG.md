@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.335](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.334...@lunora/server@1.0.0-alpha.335) (2026-12-25)
+
+- fix(shard-engine): compare large whole-number doubles as REAL (#2248)
+
 ## @lunora/server [1.0.0-alpha.334](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.333...@lunora/server@1.0.0-alpha.334) (2026-12-25)
 
 - fix(server): route policy-governed live shapes per socket on relays (#2246)

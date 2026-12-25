@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.278](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.277...@lunora/sql-store@1.0.0-alpha.278) (2026-12-25)
+
+- fix(shard-engine): compare large whole-number doubles as REAL (#2248)
+
 ## @lunora/sql-store [1.0.0-alpha.277](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.276...@lunora/sql-store@1.0.0-alpha.277) (2026-12-25)
 
 - fix(sql-store): refuse undeclared fields in global table reads (#2247)
