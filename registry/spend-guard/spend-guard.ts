@@ -96,7 +96,8 @@ const readAlertBody = async (request: Request): Promise<string | undefined> => {
 
     const text = await request.text();
 
-    return text.length > MAX_ALERT_BYTES ? undefined : text;
+    // The cap is in bytes: a string's `length` counts UTF-16 units, so multibyte text would pass at up to three times the cap.
+    return new TextEncoder().encode(text).byteLength > MAX_ALERT_BYTES ? undefined : text;
 };
 
 const alertTypeOf = (text: string): unknown => {
