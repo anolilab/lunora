@@ -104,7 +104,16 @@ export {
 } from "./ctx-db-cdc";
 export type { CdcArchiveScope } from "./ctx-db-cdc-archive";
 export { archiveCdcSegment, cdcArchiveRewound, readArchivedCdcChanges, readCdcArchivedThrough, writeCdcArchivedThrough } from "./ctx-db-cdc-archive";
-export { advanceClientWatermark, CLIENT_WATERMARK_TABLE, migrateClientWatermark, readClientWatermark } from "./ctx-db-client-watermark";
+export type { ClientWatermarkRow } from "./ctx-db-client-watermark";
+export {
+    advanceClientWatermark,
+    CLIENT_WATERMARK_TABLE,
+    migrateClientWatermark,
+    readClientWatermark,
+    readClientWatermarkRow,
+    touchClientWatermark,
+    trimClientWatermark,
+} from "./ctx-db-client-watermark";
 export { allocateCommitSeq, COMMIT_SEQ_FIELD, COMMIT_SEQ_TABLE, migrateCommitSeq, readCommitSeq } from "./ctx-db-commit-seq";
 export { clearCompanionSignatures, CompanionMemo } from "./ctx-db-companion-state";
 export type { CompanionSync, CompanionSyncDeps } from "./ctx-db-companions";

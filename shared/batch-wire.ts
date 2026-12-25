@@ -27,6 +27,9 @@ interface BatchEntry {
 
     clientId?: string;
     clientSeq?: number;
+
+    /** The watermark the client last saw confirmed, forwarded as `x-lunora-client-watermark`; per entry like `clientSeq`. */
+    clientWatermark?: number;
     functionPath: string;
     id: number;
     mutationId?: string;

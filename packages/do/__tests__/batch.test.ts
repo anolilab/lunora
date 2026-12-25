@@ -67,11 +67,12 @@ describe(buildBatchEntryRequest, () => {
     });
 
     it("keeps each entry's mutation/client headers off the entry, not the batch", () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const request = buildBatchEntryRequest(batchRequest(), {
             clientId: "c1",
             clientSeq: 4,
+            clientWatermark: 3,
             functionPath: "docs:rename",
             id: 0,
             mutationId: "c1:7",
@@ -80,6 +81,7 @@ describe(buildBatchEntryRequest, () => {
         expect(request.headers.get("x-lunora-mutation-id")).toBe("c1:7");
         expect(request.headers.get("x-lunora-client-id")).toBe("c1");
         expect(request.headers.get("x-lunora-client-seq")).toBe("4");
+        expect(request.headers.get("x-lunora-client-watermark")).toBe("3");
     });
 
     it("does not list the per-entry baseline among the shared batch headers", () => {

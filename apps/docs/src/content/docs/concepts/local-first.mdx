@@ -216,6 +216,13 @@ every push:
 - `seq > watermark + 1` → **out-of-order**: reject with `409 OUT_OF_ORDER` and
   the expected sequence; the client resends from `watermark + 1`.
 
+A client's row is dropped once no push has read or advanced it for 30 days, so
+the table holds the clients of the last month, not every device that ever
+pushed. Each push also carries the watermark the client last saw confirmed. When
+the DO holds a lower one for the client, or none, and the push is exactly one
+past the client's, it adopts the sequence, so a client that comes back after the
+sweep carries on where it left off.
+
 ### Owner-scoped writes
 
 A mutator that writes per-user rows should not check ownership by hand. Name the

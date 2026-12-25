@@ -239,3 +239,54 @@ describe("lunoraClient — mutation watermark scoped by identity (plan 316)", ()
         expect(client.confirmedMutationWatermark()).toBe(0);
     });
 });
+
+describe("lunoraClient — custom-mutator watermark claim", () => {
+    it("sends the watermark the shard last confirmed with every sequenced push", async () => {
+        expect.assertions(2);
+
+        const sent: (null | string)[][] = [];
+        const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+            const headers = new Headers(init?.headers);
+            const seq = Number(headers.get("x-lunora-client-seq"));
+
+            sent.push([headers.get("x-lunora-client-seq"), headers.get("x-lunora-client-watermark")]);
+
+            return jsonResponse({ lastMutationId: seq, result: "ok" });
+        });
+        const client = new LunoraClient({
+            fetch: fetchMock,
+            url: "https://app.example",
+            WebSocket: NoopWebSocket as unknown as typeof WebSocket,
+        });
+
+        for (let seq = 1; seq <= 4; seq += 1) {
+            // eslint-disable-next-line no-await-in-loop -- sequential by design: each ack sets the watermark the next call sends
+            await client.callMutator("messages:send", { text: "hi" }, { clientSeq: seq });
+        }
+
+        // The shard reads the claim only once it has lost the row: then `4` is
+        // exactly one past `3` and is adopted rather than halted as a gap.
+        expect(sent).toStrictEqual([
+            ["1", "0"],
+            ["2", "1"],
+            ["3", "2"],
+            ["4", "3"],
+        ]);
+        expect(client.confirmedMutationWatermark()).toBe(4);
+    });
+
+    it("sends no watermark on a call without a client sequence", async () => {
+        expect.assertions(1);
+
+        const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ result: "ok" }));
+        const client = new LunoraClient({
+            fetch: fetchMock,
+            url: "https://app.example",
+            WebSocket: NoopWebSocket as unknown as typeof WebSocket,
+        });
+
+        await client.callMutator("messages:send", { text: "hi" });
+
+        expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).has("x-lunora-client-watermark")).toBe(false);
+    });
+});

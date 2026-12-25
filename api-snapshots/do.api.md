@@ -1278,6 +1278,7 @@ interface RequestScope {
     caller: ServiceCaller | undefined;
     clientId: string | undefined;
     clientSeq: number | undefined;
+    clientWatermark: number | undefined;
     deliveryPermit: DeliveryPermit | undefined;
     identity: Record<string, unknown> | undefined;
     ip: string | undefined;

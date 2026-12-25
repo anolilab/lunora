@@ -345,7 +345,9 @@ The theme is **fail closed and re-derive**, never silently diverge.
 - **Duplicate / out-of-order client push.** The watermark is the guard:
   `seq <= watermark` is acked without re-running (safe replay after a flaky ack);
   `seq > watermark + 1` is rejected `409 OUT_OF_ORDER` and the client resends from
-  `watermark + 1`. Exactly-once effect, at-least-once delivery.
+  `watermark + 1`. Exactly-once effect, at-least-once delivery. A client unseen
+  for 30 days loses its row; its next push names the watermark it was last
+  confirmed, and the DO resumes from there.
 - **D1 replica lag.** A `.global()` read without the caller's bookmark may hit a
   stale replica. Threading the `x-d1-bookmark` from the last write restores
   read-your-writes; a replica read without it may lag the primary.

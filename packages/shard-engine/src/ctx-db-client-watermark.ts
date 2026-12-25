@@ -32,6 +32,13 @@
  * - `id > watermark + 1` → an out-of-order gap; the batch halts so the client
  * resends from `watermark + 1`.
  *
+ * Each row carries `last_seen_at`, stamped whenever the push path reads or
+ * advances it, so the shard can drop clients it has not heard from in a long
+ * time ({@link trimClientWatermark}). A client that comes back after its row was
+ * dropped would otherwise be wedged on a gap, so the push path adopts its
+ * sequence when it is exactly one past the watermark the client says it last saw
+ * confirmed (see `classifyClientMutation` in the DO).
+ *
  * Extracted as a cohesive unit (it touches the store only through `SqlExec`);
  * `ctx-db.ts` re-exports these so existing import sites resolve unchanged.
  */
@@ -43,11 +50,20 @@ import { runDrizzle } from "./do-exec";
 
 const CLIENT_WATERMARK_TABLE = "__client_watermark";
 
+/** Index backing {@link trimClientWatermark}'s `WHERE last_seen_at < ?` sweep without scanning the table. */
+const CLIENT_WATERMARK_SEEN_INDEX = `${CLIENT_WATERMARK_TABLE}_last_seen_at`;
+
+/** A stored watermark row: the highest applied sequence and when the push path last read or advanced it (millis). */
+interface ClientWatermarkRow {
+    lastMutationId: number;
+    lastSeenAt: number;
+}
+
 /**
  * Create the `__client_watermark` table. Keyed by `(identity, client_id)`;
  * `last_mutation_id` is the monotonic high-watermark of applied custom mutations
- * for that pair. Created alongside `__cdc_log` (custom mutators imply CDC), so
- * non-sync apps pay nothing.
+ * for that pair, `last_seen_at` drives the retention sweep. Created alongside
+ * `__cdc_log` (custom mutators imply CDC), so non-sync apps pay nothing.
  */
 const migrateClientWatermark = (sql: SqlExec): void => {
     runDrizzle(
@@ -56,9 +72,49 @@ const migrateClientWatermark = (sql: SqlExec): void => {
             identity TEXT NOT NULL,
             client_id TEXT NOT NULL,
             last_mutation_id INTEGER NOT NULL,
+            last_seen_at REAL NOT NULL,
             PRIMARY KEY (identity, client_id)
         )`,
     );
+
+    const columns = runDrizzle<{ name: string }>(sql, dsql`PRAGMA table_info(${dsql.identifier(CLIENT_WATERMARK_TABLE)})`).toArray();
+
+    if (!columns.some((column) => column.name === "last_seen_at")) {
+        // A shard created before the column existed. Its rows are stamped with the
+        // upgrade time, not 0: a 0 would make the first sweep drop every live
+        // client at once. One statement, so no crash can leave the column added
+        // and the stamp missing. DDL takes no bound parameters, hence the inlined
+        // integer.
+        runDrizzle(
+            sql,
+            dsql`ALTER TABLE ${dsql.identifier(CLIENT_WATERMARK_TABLE)} ADD COLUMN last_seen_at REAL NOT NULL DEFAULT ${dsql.raw(String(Date.now()))}`,
+        );
+    }
+
+    // Isolated like `__idempotency`'s index: a failed first build must not brick
+    // cold starts; the sweep falls back to a table scan until the next wake retries.
+    try {
+        runDrizzle(
+            sql,
+            dsql`CREATE INDEX IF NOT EXISTS ${dsql.identifier(CLIENT_WATERMARK_SEEN_INDEX)} ON ${dsql.identifier(CLIENT_WATERMARK_TABLE)} (last_seen_at)`,
+        );
+    } catch {
+        /* degraded sweep; the next cold start retries */
+    }
+};
+
+/**
+ * Read a client's stored watermark row, or `undefined` when the pair has no row
+ * (never seen, or swept). The push path reads `last_seen_at` with the watermark
+ * to decide whether the row is due a fresh stamp.
+ */
+const readClientWatermarkRow = (sql: SqlExec, identity: string, clientId: string): ClientWatermarkRow | undefined => {
+    const row = runDrizzle<{ last_mutation_id: number; last_seen_at: number }>(
+        sql,
+        dsql`SELECT last_mutation_id, last_seen_at FROM ${dsql.identifier(CLIENT_WATERMARK_TABLE)} WHERE identity = ${identity} AND client_id = ${clientId} LIMIT 1`,
+    ).toArray()[0];
+
+    return row === undefined ? undefined : { lastMutationId: row.last_mutation_id, lastSeenAt: row.last_seen_at };
 };
 
 /**
@@ -68,19 +124,17 @@ const migrateClientWatermark = (sql: SqlExec): void => {
  * (`""` for anonymous), so a reused/spoofed `clientId` under a different identity
  * reads its own zeroed counter and can't suppress the real owner's sequence.
  */
-const readClientWatermark = (sql: SqlExec, identity: string, clientId: string): number => {
-    const rows = runDrizzle<{ last_mutation_id: number }>(
-        sql,
-        dsql`SELECT last_mutation_id FROM ${dsql.identifier(CLIENT_WATERMARK_TABLE)} WHERE identity = ${identity} AND client_id = ${clientId} LIMIT 1`,
-    ).toArray();
+const readClientWatermark = (sql: SqlExec, identity: string, clientId: string): number => readClientWatermarkRow(sql, identity, clientId)?.lastMutationId ?? 0;
 
-    return rows[0]?.last_mutation_id ?? 0;
+/** Stamp a pair's `last_seen_at` without moving its watermark. A no-op when the pair has no row. */
+const touchClientWatermark = (sql: SqlExec, identity: string, clientId: string, now: number): void => {
+    runDrizzle(sql, dsql`UPDATE ${dsql.identifier(CLIENT_WATERMARK_TABLE)} SET last_seen_at = ${now} WHERE identity = ${identity} AND client_id = ${clientId}`);
 };
 
 /**
- * Advance an `(identity, clientId)` pair's watermark to `mutationId`. On the
- * best-effort path this runs as its own write AFTER the mutator's writes
- * auto-commit — NOT atomically with them (the transactional path,
+ * Advance an `(identity, clientId)` pair's watermark to `mutationId` and stamp
+ * its `last_seen_at`. On the best-effort path this runs as its own write AFTER
+ * the mutator's writes auto-commit — NOT atomically with them (the transactional path,
  * `commitMutationBookkeeping` in `shard-do.ts`, calls this with
  * `{ strict: true }` inside the handler's commit instead). The non-atomic case is safe because the gap
  * self-heals: a crash between the handler commit and this advance leaves the
@@ -90,12 +144,40 @@ const readClientWatermark = (sql: SqlExec, identity: string, clientId: string): 
  * `MAX(...)` upsert keeps the column monotonic even if an out-of-order advance is
  * ever attempted.
  */
-const advanceClientWatermark = (sql: SqlExec, identity: string, clientId: string, mutationId: number): void => {
+const advanceClientWatermark = (sql: SqlExec, identity: string, clientId: string, mutationId: number, now: number): void => {
     runDrizzle(
         sql,
-        dsql`INSERT INTO ${dsql.identifier(CLIENT_WATERMARK_TABLE)} (identity, client_id, last_mutation_id) VALUES (${identity}, ${clientId}, ${mutationId})
-             ON CONFLICT(identity, client_id) DO UPDATE SET last_mutation_id = MAX(last_mutation_id, excluded.last_mutation_id)`,
+        dsql`INSERT INTO ${dsql.identifier(CLIENT_WATERMARK_TABLE)} (identity, client_id, last_mutation_id, last_seen_at) VALUES (${identity}, ${clientId}, ${mutationId}, ${now})
+             ON CONFLICT(identity, client_id) DO UPDATE SET last_mutation_id = MAX(last_mutation_id, excluded.last_mutation_id), last_seen_at = excluded.last_seen_at`,
     );
 };
 
-export { advanceClientWatermark, CLIENT_WATERMARK_TABLE, migrateClientWatermark, readClientWatermark };
+/**
+ * Drop at most `maxRows` watermark rows of clients the push path has not read or
+ * advanced since `olderThanTs` (millis), oldest first, and report whether stale
+ * rows remain. Bounded like `trimCdcChanges`, and for the same reason: the first
+ * sweep after an upgrade faces every row the table gathered before it had a
+ * sweep, and an unbounded `DELETE` that exceeds the DO's limits aborts having
+ * removed nothing, then runs again unchanged.
+ */
+const trimClientWatermark = (sql: SqlExec, olderThanTs: number, maxRows: number): boolean => {
+    runDrizzle(
+        sql,
+        dsql`DELETE FROM ${dsql.identifier(CLIENT_WATERMARK_TABLE)} WHERE rowid IN (
+            SELECT rowid FROM ${dsql.identifier(CLIENT_WATERMARK_TABLE)} WHERE last_seen_at < ${olderThanTs} ORDER BY last_seen_at ASC LIMIT ${maxRows}
+        )`,
+    );
+
+    return runDrizzle(sql, dsql`SELECT 1 FROM ${dsql.identifier(CLIENT_WATERMARK_TABLE)} WHERE last_seen_at < ${olderThanTs} LIMIT 1`).toArray().length > 0;
+};
+
+export {
+    advanceClientWatermark,
+    CLIENT_WATERMARK_TABLE,
+    migrateClientWatermark,
+    readClientWatermark,
+    readClientWatermarkRow,
+    touchClientWatermark,
+    trimClientWatermark,
+};
+export type { ClientWatermarkRow };

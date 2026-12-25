@@ -58,6 +58,10 @@ const buildBatchEntryRequest = (batchRequest: Request, entry: BatchEntry): Reque
         headers.set("x-lunora-client-seq", String(entry.clientSeq));
     }
 
+    if (entry.clientWatermark !== undefined) {
+        headers.set("x-lunora-client-watermark", String(entry.clientWatermark));
+    }
+
     // Per entry, for the same reason `clientSeq` is: the batch's writes were
     // composed at different cursors, so a `.dropStalePatches()` table has to judge
     // each against its own. `!== undefined`, not truthiness — `0` is a valid

@@ -2747,7 +2747,14 @@ const withoutCallToken = (request: Request, body: "consume" | "copy" = "consume"
 };
 
 /** Every header that names one dispatch: the replay key, and a write's place in its client's stream. */
-const REPLAY_HEADERS = new Set<string>(["x-lunora-base-seq", "x-lunora-client-id", "x-lunora-client-seq", "x-lunora-mutation-id", ...CLIENT_ORDER_HEADERS]);
+const REPLAY_HEADERS = new Set<string>([
+    "x-lunora-base-seq",
+    "x-lunora-client-id",
+    "x-lunora-client-seq",
+    "x-lunora-client-watermark",
+    "x-lunora-mutation-id",
+    ...CLIENT_ORDER_HEADERS,
+]);
 
 /**
  * `headers` without the caller's replay state, for a request that composes its own dispatches (an `httpRouter` route, an
@@ -2776,6 +2783,10 @@ const clientHeadersOf = (request: Request): Record<string, string> => {
     // so a forged value can only reorder a caller's own mutator stream.
     const clientId = request.headers.get("x-lunora-client-id");
     const clientSeq = request.headers.get("x-lunora-client-seq");
+    // The watermark the client last saw confirmed. Forwarded verbatim: the DO
+    // only acts on it above its own stored watermark, and then only for the
+    // caller's own stream, so a forged value can only move that stream forward.
+    const clientWatermark = request.headers.get("x-lunora-client-watermark");
     // The position of a mutation in its client's stream to this shard, and the lowest position that client still has in
     // flight. Forwarded verbatim: the shard only ever orders the caller's own stream, and drops a stream it cannot read.
     // The caller's CDC baseline — the changelog cursor its view of the data was at
@@ -2807,6 +2818,10 @@ const clientHeadersOf = (request: Request): Record<string, string> => {
 
     if (clientSeq) {
         headers["x-lunora-client-seq"] = clientSeq;
+    }
+
+    if (clientWatermark) {
+        headers["x-lunora-client-watermark"] = clientWatermark;
     }
 
     Object.assign(headers, clientOrderHeadersOf(request));

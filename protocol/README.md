@@ -286,6 +286,13 @@ Headers:
 - `authorization: Bearer <token>` — when an auth token is set.
 - `x-lunora-mutation-id: <id>` — idempotency key for a mutation replay (optional).
 - `x-lunora-client-id` / `x-lunora-client-seq` — custom-mutator push path (optional).
+- `x-lunora-client-watermark: <n>` — with `x-lunora-client-seq`, the highest
+  `lastMutationId` this client has seen the shard confirm (`0` for none). It
+  matters only when `n` is above the watermark the shard holds (a row unseen for
+  30 days is swept, and another tab sharing the client id may recreate it): a
+  `clientSeq` of exactly `n + 1` is then applied as the next push instead of
+  halted as `OUT_OF_ORDER` (optional; a batch entry carries it as
+  `clientWatermark`).
 - `x-d1-bookmark: <bookmark>` — D1 read-your-writes (optional).
 - `x-lunora-expect-subject: <base64url(JSON {"subject": "<userId>" | null})>` —
   the user a replayed offline write was queued by (optional; also accepted on

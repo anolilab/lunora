@@ -2120,6 +2120,10 @@ class LunoraClient {
         // OUT_OF_ORDER — the exact wedge plan 316 exists to fix, reintroduced
         // through this door instead.
         const identity = this.identityFingerprint();
+        // Sent so a shard that no longer has this client's row (swept after a long
+        // silence) can tell a returning client from one that skipped a sequence,
+        // and carry on from here instead of halting every push as OUT_OF_ORDER.
+        const clientWatermark = clientSeq === undefined ? undefined : (this.clientWatermarks.get(identity ?? "")?.get(bucket) ?? 0);
         let ackWatermark: number | undefined;
         let result: unknown;
         // The shard applied the push even when its result does not decode, so the
@@ -2133,6 +2137,7 @@ class LunoraClient {
                 captureBookmark: true,
                 clientId: this.clientId,
                 clientSeq,
+                clientWatermark,
                 onMutationAck: (lastMutationId) => {
                     ackWatermark = lastMutationId;
                 },
@@ -7440,6 +7445,7 @@ class LunoraClient {
             clientId?: string;
             clientOrder?: { base: number; incarnation: string; seq: number };
             clientSeq?: number;
+            clientWatermark?: number;
             expectSubject?: null | string;
             mutationId?: string;
         },
@@ -7499,6 +7505,10 @@ class LunoraClient {
             headers["x-lunora-client-seq"] = flags.clientSeq.toString();
         }
 
+        if (flags.clientWatermark !== undefined) {
+            headers["x-lunora-client-watermark"] = flags.clientWatermark.toString();
+        }
+
         // The caller's CDC baseline for a `.dropStalePatches()` table — the cursor
         // this write was composed against. Stamped at CALL time and replayed
         // verbatim off the offline queue, which is the whole point: a write that
@@ -7535,6 +7545,8 @@ class LunoraClient {
             /** This write's position in its shard stream; see `ShardOrderStreams`. */
             clientOrder?: { base: number; incarnation: string; seq: number };
             clientSeq?: number;
+            /** The watermark this client last saw the shard confirm; see `callMutator`. */
+            clientWatermark?: number;
             /** The user a replayed write was queued by; see `replayExpectation`. */
             expectSubject?: null | string;
             mutationId?: string;

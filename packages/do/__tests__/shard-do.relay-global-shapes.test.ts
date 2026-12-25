@@ -280,7 +280,7 @@ describe("shardDO global shapes on a relay", () => {
         const rig = makeRig();
         const attachment: Partial<SocketAttachment> = { clientId: "client-1", userId: "user-a" };
 
-        advanceClientWatermark(rig.peers.owner.rawSql, "user-a", "client-1", 5);
+        advanceClientWatermark(rig.peers.owner.rawSql, "user-a", "client-1", 5, Date.now());
 
         const held = rig.open(attachment, "owner");
         const relayed = rig.open(attachment);
