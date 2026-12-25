@@ -391,7 +391,8 @@ describe("shape resume from a client-chosen checkpoint", () => {
 
             expect(resetOf(alice.sent)).toBe(true);
             expect(keysReceived(alice.sent)).toStrictEqual([]);
-            expect(alice.sent.join("")).not.toContain("a1");
+            // Quoted: the frames also carry a random epoch UUID and checkpoint signature, which can hold `a1` unquoted.
+            expect(alice.sent.join("")).not.toContain('"a1"');
         } finally {
             harness.close();
         }

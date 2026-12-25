@@ -535,6 +535,7 @@ export const DOC_TOPICS: ReadonlyArray<{
             "What's masked, what isn't",
             "Sensitive arguments",
             "Renaming a masked table or column",
+            "Field names are exact",
             "Tooling",
             "See also",
         ],

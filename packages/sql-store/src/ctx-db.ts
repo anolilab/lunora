@@ -128,7 +128,7 @@ import {
     WORKERD_SQLITE_LIMITS,
 } from "@lunora/shard-engine";
 import type { WhereSqlStrategy } from "@lunora/shard-engine/sql";
-import { assertNoForgedRelationMarker, compileWhereSql, rankPivotConditionSql, serverInList, unionAll } from "@lunora/shard-engine/sql";
+import { assertNoForgedRelationMarker, compileWhereSql, rankPivotConditionSql, realReferenceSql, serverInList, unionAll } from "@lunora/shard-engine/sql";
 import { decodeWire, encodeWire, needsWireEncoding, parseWire } from "@lunora/wire";
 import { SQL, sql } from "drizzle-orm";
 
@@ -2040,6 +2040,11 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         // thousands and have no `json_each`, so they take a literal list up to
         // a bound and one array/JSON parameter past it.
         ...(dialect.name === "sqlite" ? {} : { inList: pathAwareInList(dialect.name) }),
+        // Only a path (`json_extract`) can read back as an INTEGER; a typed number column is REAL affinity, where the wrap
+        // changes nothing and only keeps the column's index from serving the comparison.
+        ...(dialect.name === "sqlite"
+            ? { realReference: (reference: SQL, field: string) => (isFieldPath(field) ? realReferenceSql(reference) : reference) }
+            : {}),
     };
 
     /** One `WhereSqlStrategy` per table definition — see {@link whereSqlStrategyFor}. Definitions come from `defineSchema` and never mutate, so the entry is valid for the ctx-db's life. */
