@@ -76,7 +76,7 @@ export const UserSessionsPanel = ({ busy, runAction, userId, version }: RelatedP
         fireAndForget(
             (async (): Promise<void> => {
                 // A retry starts without the last error; loaded rows stay until the new ones are here.
-                setResult((previous) => (previous?.error ? null : previous));
+                setResult((previous) => (previous !== null && previous.error !== null ? null : previous));
 
                 try {
                     const page = await client.listAuthSessions({ limit: 50, userId });
@@ -180,7 +180,7 @@ export const UserAccountsPanel = ({ busy, runAction, userId, version }: RelatedP
         fireAndForget(
             (async (): Promise<void> => {
                 // A retry starts without the last error; loaded rows stay until the new ones are here.
-                setResult((previous) => (previous?.error ? null : previous));
+                setResult((previous) => (previous !== null && previous.error !== null ? null : previous));
 
                 try {
                     const rows = await client.listAuthAccounts({ userId });

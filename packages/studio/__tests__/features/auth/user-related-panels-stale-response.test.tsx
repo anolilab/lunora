@@ -127,7 +127,8 @@ describe("user related panels, answers for a previous user", () => {
 
         const mock = createMockClient();
 
-        mock[method].mockRejectedValueOnce(new Error("load failed")).mockReturnValueOnce(new Promise<never>(() => {}));
+        // eslint-disable-next-line unicorn/error-message -- an error without a message has to be dropped too
+        mock[method].mockRejectedValueOnce(new Error("")).mockReturnValueOnce(new Promise<never>(() => {}));
 
         const ui = (version: number) => withClient(mock, <Panel busy={false} runAction={noop} userId="a" version={version} />);
         const { rerender } = render(ui(0));
