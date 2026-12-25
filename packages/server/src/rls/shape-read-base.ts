@@ -73,6 +73,14 @@ interface ShapeReadWhereRequest {
     readonly ctx: unknown;
     /** Resolved identity claims (the socket's verified identity), or `null` when anonymous. */
     readonly identity: Record<string, unknown> | null;
+
+    /**
+     * Fired when the table has a read policy: a policy `when` receives the caller's
+     * auth, so the resolved where is caller-dependent by construction. The relay
+     * gate reads it to refuse multicasting one anonymous resolve to many sockets.
+     */
+    // eslint-disable-next-line sonarjs/no-redundant-optional -- the generated caller forwards `identity?.onCallerRead`, which `exactOptionalPropertyTypes` rejects without it
+    readonly onCallerRead?: (() => void) | undefined;
     /** `true` when the schema is `.rls("required")` — gates the fail-closed branch. */
     readonly rlsRequired: boolean;
     /** The shape's own predicate (`where(ctx, args)`). */
@@ -227,6 +235,8 @@ const resolveReadBaseWhere = (registry: RlsReadRegistry, request: ShapeReadWhere
         // it is unrestricted.
         return request.rlsRequired && !request.tablePublic ? FALSE_PREDICATE : undefined;
     }
+
+    request.onCallerRead?.();
 
     const predicates: WhereInput[] = [];
 

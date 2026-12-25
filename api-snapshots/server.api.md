@@ -2878,6 +2878,7 @@ interface ShapeGuardDeclaration {
 interface ShapeReadWhereRequest {
     readonly ctx: unknown;
     readonly identity: Record<string, unknown> | null;
+    readonly onCallerRead?: (() => void) | undefined;
     readonly rlsRequired: boolean;
     readonly shapeWhere: WhereInput;
     readonly softDeleteField?: string | undefined;

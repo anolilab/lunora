@@ -30,6 +30,7 @@ import type { RelayMemoRow, RelayShapeMemo } from "./ctx-db-relay-memos";
 import { deleteAllRelayMemos, deleteRelayMemo, deleteRelayMemosForConnection, migrateRelayMemos, readRelayMemos, writeRelayMemos } from "./ctx-db-relay-memos";
 import {
     deleteAllRelayShapes,
+    deleteRelayShape,
     deleteRelayShapesForConnection,
     deleteRelayShapesForRelay,
     migrateRelayShapes,
@@ -1699,6 +1700,15 @@ class OwnerRelay extends RelayLink {
 
         for (const row of readRelayShapes(this.host.sql())) {
             if (row.relayIndex === undefined || row.connectionId === undefined) {
+                // A cohort row is multicast without a per-socket check, so it must still pass the gate: one written by a
+                // build whose gate admitted a shape this build routes per socket would keep sending every relayed
+                // socket the anonymous resolve's rows. Dropping it is safe; a socket that subscribes again registers
+                // the way this build decides.
+                if (!this.isShapeRelayUniform(row.name, row.args)) {
+                    deleteRelayShape(this.host.sql(), row.key);
+                    continue;
+                }
+
                 hydrated.cohort.set(row.key, { args: row.args, cursor: row.cursor, key: row.key, name: row.name });
             } else {
                 hydrated.proxies.set(row.key, {

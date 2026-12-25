@@ -225,6 +225,11 @@ const deleteRelayShapesForRelay = (sql: SqlExec, relayIndex: number): void => {
     runDrizzle(sql, dsql`DELETE FROM ${dsql.identifier(RELAY_SHAPES_TABLE)} WHERE relay_idx = ${relayIndex}`);
 };
 
+/** Drop one registration by its key. */
+const deleteRelayShape = (sql: SqlExec, key: string): void => {
+    runDrizzle(sql, dsql`DELETE FROM ${dsql.identifier(RELAY_SHAPES_TABLE)} WHERE key = ${key}`);
+};
+
 /** Drop every registration (on full drain — the relay set is empty, so no relayed subscriber exists to strand). */
 const deleteAllRelayShapes = (sql: SqlExec): void => {
     runDrizzle(sql, dsql`DELETE FROM ${dsql.identifier(RELAY_SHAPES_TABLE)}`);
@@ -233,6 +238,7 @@ const deleteAllRelayShapes = (sql: SqlExec): void => {
 export type { RelayShapeRow };
 export {
     deleteAllRelayShapes,
+    deleteRelayShape,
     deleteRelayShapesForConnection,
     deleteRelayShapesForRelay,
     migrateRelayShapes,
