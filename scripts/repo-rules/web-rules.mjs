@@ -11,8 +11,28 @@ const stringOf = (entry) => {
     return value?.type === "Literal" ? value.value : undefined;
 };
 
-/** `role="alert"` is announced when it is inserted; `status` and `aria-live` regions are only announced when their text changes. */
-const isQuietRegion = (opening) => stringOf(attribute(opening, "role")) === "status" || attribute(opening, "aria-live") !== undefined;
+/**
+ * `status` and `aria-live` regions are only announced when their text changes. `role="alert"` is announced when it is inserted, and
+ * `aria-live="off"` turns announcements off, so neither gains anything from staying mounted.
+ */
+const isQuietRegion = (opening) => {
+    const role = stringOf(attribute(opening, "role"));
+    const live = attribute(opening, "aria-live");
+
+    if (role === "alert" || stringOf(live) === "off") {
+        return false;
+    }
+
+    return role === "status" || live !== undefined;
+};
+
+/** Whether the element renders anything at all: a region with no text and no expression has no message to announce. */
+const hasContent = (element) =>
+    element.children.some(
+        (child) =>
+            !(child.type === "JSXText" && child.value.trim() === "") &&
+            !(child.type === "JSXExpressionContainer" && child.expression.type === "JSXEmptyExpression"),
+    );
 
 /** `{cond && <p role="status">…</p>}` and `{cond ? <p role="status">…</p> : null}`: the element is new together with its message. */
 const appearsWithMessage = (node, parents) => {
@@ -37,7 +57,7 @@ const appearsWithMessage = (node, parents) => {
 
 export const liveRegionMountedWithMessage = {
     enter: (node, parents, file) => {
-        if (node.type === "JSXElement" && isQuietRegion(node.openingElement) && appearsWithMessage(node, parents)) {
+        if (node.type === "JSXElement" && isQuietRegion(node.openingElement) && hasContent(node) && appearsWithMessage(node, parents)) {
             file.report(node.openingElement);
         }
     },
