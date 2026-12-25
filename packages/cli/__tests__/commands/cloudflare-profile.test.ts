@@ -203,14 +203,13 @@ describe("lunora cloudflare profile", () => {
         expect(readdirSync(cwd).filter((name) => name.endsWith(".tmp"))).toStrictEqual([]);
     });
 
-    it("never writes through a link planted at the old predictable temp name", async () => {
+    it("never writes through a link planted at a guessable temp name", async () => {
         expect.assertions(3);
 
         const victim = join(cwd, "victim.txt");
         const file = join(cwd, "p.pprof.gz");
 
         writeFileSync(victim, "precious", "utf8");
-        // The name the writer used to stage into: the target plus this process id.
         symlinkSync(victim, `${file}.${String(process.pid)}.tmp`);
 
         const { fetch } = fakeFetch(() => new Response(GZIP_BYTES));

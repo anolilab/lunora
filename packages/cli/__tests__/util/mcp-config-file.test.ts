@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -34,7 +34,7 @@ describe("writeAtomic", () => {
     });
 
     it("refuses a temp path that already exists instead of writing into it, and leaves it alone", () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         directory = mkdtempSync(join(tmpdir(), "lunora-mcp-config-"));
 
@@ -53,7 +53,6 @@ describe("writeAtomic", () => {
             writeAtomic(path, "new");
         }).toThrow(/EEXIST/u);
         expect(readFileSync(planted, "utf8")).toBe("planted");
-        expect(existsSync(planted)).toBe(true);
         expect(readFileSync(path, "utf8")).toBe("original");
     });
 });
