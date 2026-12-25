@@ -5,6 +5,15 @@ import { test } from "node:test";
 import { compareWithBaseline, countFindings, memoryTree, runRules } from "./engine.mjs";
 import rules from "./rules.mjs";
 
+/** A repository with one gated job that runs `pnpm run check`, whose filter lists `globs`. */
+const ciFiles = (globs, { comment = "", gate = "needs.files-changed.outputs.docs == 'true'" } = {}) => {
+    return {
+        ".github/file-filters.yml": `docs:\n${globs.map((glob) => `    - "${glob}"\n`).join("")}`,
+        ".github/workflows/lint.yml": `jobs:\n    "check":\n        "if": "${gate}"\n        "steps":\n            ${comment}- "run": "pnpm run check"\n`,
+        "package.json": `{ "scripts": { "check": "node scripts/check-a.js" } }`,
+    };
+};
+
 /** An example is the text of the file at `path`, or `[files, links]` for a rule that compares files. */
 const cases = {
     "agents-md-without-claude-link": {
@@ -26,6 +35,29 @@ const cases = {
             `let p; const get = async () => { p ??= import("x"); try { return await p; } catch (error) { p = undefined; throw error; } };`,
         ],
         path: "packages/a/src/b.ts",
+    },
+    "ci-filter-omits-checker-input": {
+        bad: [
+            // The checker is run by the job but the filter does not list it.
+            [{ ...ciFiles(["scripts/other.js"]) }],
+            // The job runs a root script, so a change to the manifest has to reach it.
+            [{ ...ciFiles(["scripts/check-a.js", ".github/workflows/lint.yml", ".github/file-filters.yml"]) }],
+            // The filter lists the checker but not the workflow that runs it.
+            [{ ...ciFiles(["scripts/check-a.js", "package.json", ".github/file-filters.yml"]) }],
+        ],
+        good: [
+            [{ ...ciFiles(["scripts/check-a.js", "package.json", ".github/workflows/lint.yml", ".github/file-filters.yml"]) }],
+            [{ ...ciFiles(["scripts/*.js", "package.json", ".github/**"]) }],
+            // A job no filter gates has no inputs to miss, and a comment names no input.
+            [{ ...ciFiles([], { gate: "always()" }) }],
+            [
+                {
+                    ...ciFiles(["scripts/check-a.js", "package.json", ".github/workflows/lint.yml", ".github/file-filters.yml"], {
+                        comment: "# scripts/other.js\n",
+                    }),
+                },
+            ],
+        ],
     },
     "detached-jsdoc": {
         bad: [
