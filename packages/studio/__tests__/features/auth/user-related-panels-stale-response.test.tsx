@@ -89,6 +89,36 @@ describe("user related panels, answers for a previous user", () => {
         expect(screen.getByTestId("ud-account-ab")).toBeDefined();
     });
 
+    it.each([
+        ["sessions", UserSessionsPanel, "listAuthSessions", { rows: [], total: 0 }, "No active sessions."],
+        ["accounts", UserAccountsPanel, "listAuthAccounts", [], "No linked accounts."],
+    ] as const)("%s: shows a failed load, but not one of the previous user", async (_name, Panel, method, empty, emptyText) => {
+        expect.assertions(2);
+
+        const { promise: slowA, reject: failA } = Promise.withResolvers<never>();
+        const mock = createMockClient();
+
+        mock[method].mockReturnValueOnce(slowA).mockResolvedValueOnce(empty).mockRejectedValueOnce(new Error("load failed for c"));
+
+        const ui = (userId: string) => withClient(mock, <Panel busy={false} runAction={noop} userId={userId} version={0} />);
+        const { rerender } = render(ui("a"));
+
+        rerender(ui("b"));
+        await screen.findByText(emptyText);
+        await act(async () => {
+            failA(new Error("load failed for a"));
+            await slowA.catch(() => {});
+        });
+
+        expect(screen.queryByRole("alert")).toBeNull();
+
+        rerender(ui("c"));
+
+        const alert = await screen.findByRole("alert");
+
+        expect(alert.textContent).toContain("load failed for c");
+    });
+
     it("passkeys: ignores the previous user's slow answer", async () => {
         expect.assertions(2);
 
