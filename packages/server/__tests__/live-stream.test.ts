@@ -284,6 +284,36 @@ describe("defineLiveStream", () => {
         expect(response.status).toBe(403);
     });
 
+    it("refuses a chunked control body over the size cap without reading the rest of it", async () => {
+        expect.assertions(3);
+
+        const calls: ShardCall[] = [];
+        const stream = defineLiveStream({ id: "posts", topics });
+        const chunk = new Uint8Array(16 * 1024);
+        let pulled = 0;
+        const body = new ReadableStream<Uint8Array>({
+            pull: (controller) => {
+                pulled += 1;
+                controller.enqueue(chunk);
+
+                if (pulled === 1000) {
+                    controller.close();
+                }
+            },
+        });
+        const app = httpRouter();
+
+        app.on("POST", "/live/posts/control", stream.control);
+
+        const response = await app.fetch(new Request("https://x/live/posts/control", { body, duplex: "half", method: "POST" } as RequestInit), {
+            __lunoraCtx: makeContext(calls),
+        });
+
+        expect(response.status).toBe(400);
+        expect(pulled).toBeLessThan(20);
+        expect(calls).toStrictEqual([]);
+    });
+
     it("refuses publish on the public control route; publish has its own endpoint", async () => {
         expect.assertions(2);
 

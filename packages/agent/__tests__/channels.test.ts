@@ -224,6 +224,43 @@ describe(dispatchAgentChannel, () => {
         expect(created).toStrictEqual([{ input: "hi from slack", owner: "team-42", threadKey: "t-1" }]);
     });
 
+    it("refuses a chunked body over the size cap with 413 before reading the rest of it", async () => {
+        const { binding, created } = fakeBinding();
+        const agent = {
+            onInbound: {
+                channel: "slack" as const,
+                map: () => {
+                    return { input: "x", threadKey: "t" };
+                },
+                secret: "SLACK_SECRET",
+            },
+        };
+        const handler = dispatchAgentChannel([{ agent, className: "SupportAgentWorkflow" }]);
+        const chunk = new Uint8Array(64 * 1024);
+        let pulled = 0;
+        const body = new ReadableStream<Uint8Array>({
+            pull: (controller) => {
+                pulled += 1;
+                controller.enqueue(chunk);
+
+                if (pulled === 400) {
+                    controller.close();
+                }
+            },
+        });
+
+        // Unsigned and with no `content-length`: the caller is anonymous, so nothing but the reader bounds the read.
+        const response = await handler(
+            new Request("https://app.example/hooks/slack", { body, duplex: "half", method: "POST" } as RequestInit),
+            { SupportAgentWorkflow: binding, SLACK_SECRET: secret },
+            NO_CONTEXT,
+        );
+
+        expect(response.status).toBe(413);
+        expect(pulled).toBeLessThan(40);
+        expect(created).toStrictEqual([]);
+    });
+
     it("rejects an invalid signature with 401 and never calls the mapper", async () => {
         const { binding, created } = fakeBinding();
         let mapped = false;

@@ -142,6 +142,7 @@ import {
     MAX_LIVE_RETAIN_MESSAGES,
     parseLiveTopic,
 } from "../../../shared/live-stream";
+import { readBodyTextCapped } from "../../../shared/read-body-text-capped";
 import type { HttpActionCtx as HttpActionContext, LunoraRouteHandler } from "./http";
 import { httpAction, httpRouter, isHttpRouter } from "./http";
 
@@ -249,10 +250,19 @@ interface LiveStream<Topics extends LiveTopics = LiveTopics> {
     validatePublish: (topic: string, payload: unknown) => unknown;
 }
 
-/** Read and JSON-parse a request body, returning `undefined` on a malformed payload. */
+/** A subscribe or unsubscribe control message is a topic name and a few options. */
+const MAX_CONTROL_BODY_BYTES = 65_536;
+
+/** Read and JSON-parse a request body, returning `undefined` on a malformed or oversized payload. */
 const readJsonBody = async (request: Request): Promise<Record<string, unknown> | undefined> => {
     try {
-        const parsed: unknown = await request.json();
+        const text = await readBodyTextCapped(request, MAX_CONTROL_BODY_BYTES);
+
+        if (text === null) {
+            return undefined;
+        }
+
+        const parsed: unknown = JSON.parse(text);
 
         return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined;
     } catch {
