@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.354](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.353...@lunora/do@1.0.0-alpha.354) (2026-12-25)
+
+- fix(server): route policy-governed live shapes per socket on relays (#2246)
+
 ## @lunora/do [1.0.0-alpha.353](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.352...@lunora/do@1.0.0-alpha.353) (2026-12-24)
 
 - Merge commit from fork

@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.277](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.276...@lunora/sql-store@1.0.0-alpha.277) (2026-12-25)
+
+- fix(sql-store): refuse undeclared fields in global table reads (#2247)
+
 ## @lunora/sql-store [1.0.0-alpha.276](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.275...@lunora/sql-store@1.0.0-alpha.276) (2026-12-23)
 
 - Merge commit from fork

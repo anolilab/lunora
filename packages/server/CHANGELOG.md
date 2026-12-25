@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.334](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.333...@lunora/server@1.0.0-alpha.334) (2026-12-25)
+
+- fix(server): route policy-governed live shapes per socket on relays (#2246)
+
 ## @lunora/server [1.0.0-alpha.333](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.332...@lunora/server@1.0.0-alpha.333) (2026-12-24)
 
 - fix(server)!: refuse a repeated single-value query param (#2214)

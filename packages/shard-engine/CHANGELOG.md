@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.263](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.262...@lunora/shard-engine@1.0.0-alpha.263) (2026-12-25)
+
+- fix(server): route policy-governed live shapes per socket on relays (#2246)
+
 ## @lunora/shard-engine [1.0.0-alpha.262](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.261...@lunora/shard-engine@1.0.0-alpha.262) (2026-12-24)
 
 - Merge commit from fork

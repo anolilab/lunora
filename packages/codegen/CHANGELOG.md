@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.512](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.511...@lunora/codegen@1.0.0-alpha.512) (2026-12-25)
+
+- fix(server): route policy-governed live shapes per socket on relays (#2246)
+
 ## @lunora/codegen [1.0.0-alpha.511](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.510...@lunora/codegen@1.0.0-alpha.511) (2026-12-24)
 
 - Merge commit from fork
