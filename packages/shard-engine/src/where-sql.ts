@@ -713,9 +713,12 @@ const countParams = (node: unknown): { lists: number; scalars: number } => {
         else if (key === "AND" || key === "NOT" || key === "OR" || isOperatorObject(value)) {
             absorb(value);
 
-            // A path binds its own key path, and a range over it binds it a second time in the type test.
+            // Where a dialect binds the path (sql-store on SQLite), every operator reads it once and a range reads
+            // it again in its type test. Strategies that inline the path only overcount, which is safe.
             if (isFieldPath(key)) {
-                scalars += 1 + Object.keys(value as object).filter((operator) => RANGE_OPERATOR_KEYS.has(operator)).length;
+                const operators = Object.keys(value as object);
+
+                scalars += operators.length + operators.filter((operator) => RANGE_OPERATOR_KEYS.has(operator)).length;
                 scalars += Object.values(value as object).reduce((total: number, operand) => total + realReferenceParams(operand), 0);
             }
         } else {
