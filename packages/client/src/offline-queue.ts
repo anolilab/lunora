@@ -299,15 +299,7 @@ class OfflineQueue {
 
         item.id ??= nextId();
 
-        // Behind everything issued before it, ahead of anything issued after it; a record without an
-        // issue number (one an older build persisted) is older than any numbered write.
-        let index = this.items.length;
-
-        while (item.issueSeq !== undefined && index > 0 && (this.items[index - 1]?.issueSeq ?? -1) > item.issueSeq) {
-            index -= 1;
-        }
-
-        this.items.splice(index, 0, item);
+        this.items.splice(this.slotOf(item), 0, item);
         this.unsettled.set(item.id, item);
 
         this.persist(this.recordOf(item, item.id));
@@ -611,7 +603,7 @@ class OfflineQueue {
     }
 
     /**
-     * Return previously-drained mutations to the front of the queue, preserving
+     * Return previously-drained mutations to the queue in issue order, preserving
      * their FIFO order, without re-persisting them — they were never unpersisted,
      * so durable storage still holds them. Used when a flush aborts on a transient
      * transport failure: the unreplayed writes stay queued for the next reconnect.
@@ -627,7 +619,18 @@ class OfflineQueue {
             }
         }
 
-        this.items.unshift(...items);
+        // Merged by issue number, as `enqueue` slots: a write queued while these were out for replay may be
+        // older than some of them, and the next flush would otherwise send the later write first.
+        // An unnumbered record (one an older build persisted) is older than any numbered write, so these keep the
+        // front, as they always did; the numbered ones slot by issue number like a fresh enqueue.
+        this.items.unshift(...items.filter((item) => item.issueSeq === undefined));
+
+        for (const item of items) {
+            if (item.issueSeq !== undefined) {
+                this.items.splice(this.slotOf(item), 0, item);
+            }
+        }
+
         this.notifySize();
     }
 
@@ -719,6 +722,20 @@ class OfflineQueue {
         this.unsettled.clear();
         this.unpersisted.clear();
         this.notifySize();
+    }
+
+    /**
+     * Behind everything issued before it, ahead of anything issued after it; a record without an
+     * issue number (one an older build persisted) is older than any numbered write.
+     */
+    private slotOf(item: QueuedMutation): number {
+        let index = this.items.length;
+
+        while (item.issueSeq !== undefined && index > 0 && (this.items[index - 1]?.issueSeq ?? -1) > item.issueSeq) {
+            index -= 1;
+        }
+
+        return index;
     }
 
     /** The durable form of a queued write. */
