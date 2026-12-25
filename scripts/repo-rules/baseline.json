@@ -1,7 +1,4 @@
 {
-    "cached-rejection": {
-        "packages/cli/src/commands/eval/handler.ts": 1
-    },
     "detached-jsdoc": {
         "apps/cloud/lunora/alerts.ts": 2,
         "apps/cloud/lunora/auth-ui/react/index.ts": 1,
@@ -161,25 +158,11 @@
     },
     "fetch-without-deadline": {
         "apps/cloud/src/backup/tenant-transport.ts": 1,
-        "apps/cloud/src/dispatcher/worker.ts": 1,
         "apps/cloud/src/outbound/worker.ts": 1,
-        "apps/cloud/src/ssr/loader.ts": 1,
-        "apps/cloud/src/tail/worker.ts": 1,
-        "apps/docs/src/lib/stats.ts": 1,
-        "packages/agent/src/telemetry/otlp.ts": 1,
-        "packages/ai/src/create-ai.ts": 1,
-        "packages/auth/src/turnstile.ts": 1,
-        "packages/cli/src/commands/init/verify.ts": 1,
-        "packages/runtime/src/observability-sinks.ts": 1,
-        "packages/runtime/src/otlp-export.ts": 2,
         "packages/scheduler/src/scheduler-do.ts": 1,
         "packages/studio/src/lib/policy-scaffold.ts": 1,
         "packages/studio/src/lib/rest-dispatch.ts": 1,
-        "packages/studio/src/lib/schema-edit.ts": 1,
-        "packages/studio/src/lib/seed-data.ts": 1
-    },
-    "guessable-temp-file": {
-        "packages/cli/src/commands/cloudflare/profile/handler.ts": 1
+        "packages/studio/src/lib/schema-edit.ts": 1
     },
     "locale-sort-in-generated-output": {
         "packages/codegen/src/architecture.ts": 3,
