@@ -11,6 +11,7 @@ import {
     privatePlanPath,
 } from "./general-rules.mjs";
 import { guessableTempFile, localeSortInOutput, paymentWithoutIdempotencyKey, unwiredCheckScript } from "./lunora-rules.mjs";
+import { lockfileSplitsContextPackage, unpinnedBuildInput } from "./supply-rules.mjs";
 
 /** Every rule of this repository. A new one needs a case in `rules.test.mjs`; `check.mjs --update` records what it finds today. */
 export default [
@@ -24,9 +25,11 @@ export default [
     ),
     guessableTempFile,
     localeSortInOutput,
+    lockfileSplitsContextPackage,
     longAgentsItem,
     paymentWithoutIdempotencyKey,
     pipeToQuietGrep,
     privatePlanPath("lunora"),
+    unpinnedBuildInput,
     unwiredCheckScript,
 ];

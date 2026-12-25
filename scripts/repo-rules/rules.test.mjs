@@ -69,6 +69,20 @@ const cases = {
         ],
         path: "packages/a/src/b.ts",
     },
+    "lockfile-splits-context-package": {
+        bad: [
+            `snapshots:\n\n  '@lunora/react@1.0.0-alpha.327(@tanstack/react-query@5.101.4(react@19.3.1))(react@19.3.1)':\n    dependencies:\n      a: 1\n\n  '@lunora/react@1.0.0-alpha.327(@tanstack/react-query@5.108.9(@types/react@19.3.4)(react@19.3.1))(react@19.3.1)':\n    dependencies:\n      a: 1\n`,
+            `snapshots:\n\n  react-dom@19.3.1(react@19.3.1):\n    dependencies:\n      a: 1\n\n  react-dom@19.3.1(react@19.3.1)(foo@1.0.0):\n    dependencies:\n      a: 1\n`,
+        ],
+        good: [
+            `snapshots:\n\n  '@lunora/react@1.0.0-alpha.327(react@19.3.1)':\n    dependencies:\n      a: 1\n\n  '@lunora/react@1.0.0-alpha.330(react@19.3.1)':\n    dependencies:\n      a: 1\n`,
+            `snapshots:\n\n  lodash@4.0.0(a@1):\n    dependencies:\n      a: 1\n\n  lodash@4.0.0(a@2):\n    dependencies:\n      a: 1\n`,
+            // The entries of the `packages:` section carry no peers and are not copies.
+            `packages:\n\n  react-dom@19.3.1:\n    resolution: {}\n\nsnapshots:\n\n  react-dom@19.3.1(react@19.3.1):\n    dependencies:\n      a: 1\n`,
+            `snapshots:\n\n  react-dom@19.3.1(react@19.3.1):\n    dependencies:\n      a: 1\n\n---\nsnapshots:\n\n  react-dom@19.3.1(react@19.3.1):\n    dependencies:\n      a: 1\n`,
+        ],
+        path: "pnpm-lock.yaml",
+    },
     "locale-sort-in-generated-output": {
         bad: [`names.sort((a, b) => a.localeCompare(b));`],
         good: [`names.sort((a, b) => (a < b ? -1 : 1));`],
@@ -111,6 +125,21 @@ const cases = {
             `await run().then(() => "ok", (error) => error.code);`,
         ],
         path: "packages/a/__tests__/b.test.ts",
+    },
+    "unpinned-build-input": {
+        bad: [
+            [{ ".github/workflows/a.yml": "jobs:\n  x:\n    steps:\n      - run: pip install ruff\n" }],
+            [{ "docker/Dockerfile": "FROM node:22-slim\nRUN true\n" }],
+        ],
+        good: [
+            [
+                {
+                    ".github/workflows/a.yml":
+                        "jobs:\n  x:\n    steps:\n      - run: pip install ruff==0.8.4\n      - run: python -m pip install --require-hashes -r reqs.txt\n",
+                },
+            ],
+            [{ "docker/Dockerfile": "FROM node:22-slim@sha256:abc AS base\nFROM base AS app\nFROM scratch\n" }],
+        ],
     },
     "unwired-check-script": {
         bad: [
