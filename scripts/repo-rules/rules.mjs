@@ -1,3 +1,4 @@
+import { quotedKeyBlindLookup } from "./codegen-rules.mjs";
 import {
     agentsWithoutClaudeLink,
     anyRejection,
@@ -28,5 +29,6 @@ export default [
     paymentWithoutIdempotencyKey,
     pipeToQuietGrep,
     privatePlanPath("lunora"),
+    quotedKeyBlindLookup,
     unwiredCheckScript,
 ];
