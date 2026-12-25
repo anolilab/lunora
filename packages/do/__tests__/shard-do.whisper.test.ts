@@ -290,6 +290,22 @@ describe("shardDO whispering", () => {
 
         expect(withoutAck(b)).toHaveLength(0);
     });
+
+    it("measures the whisper cap in bytes, so multibyte text over it is dropped", async () => {
+        expect.assertions(1);
+
+        const a = new FakeSocket({ subs: {} });
+        const b = new FakeSocket({ subs: {} });
+        const shard = makeShard([a, b]);
+
+        await send(shard, a, { topic: "t", type: "whisper_subscribe" });
+        await send(shard, b, { topic: "t", type: "whisper_subscribe" });
+
+        // 3 000 characters, but 6 000 bytes: under the 4 096-byte cap as a string length, over it as bytes.
+        await send(shard, a, { data: { blob: "é".repeat(3000) }, topic: "t", type: "whisper" });
+
+        expect(withoutAck(b)).toHaveLength(0);
+    });
 });
 
 describe("shardDO token-expiry", () => {
