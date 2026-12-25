@@ -1,7 +1,6 @@
 /** Rules for the CI configuration. */
 
 const FILTERS = ".github/file-filters.yml";
-const WORKFLOWS = [".github/workflows/lint.yml", ".github/workflows/test.yml"];
 
 /** The globs of each filter in `file-filters.yml`, which only ever uses `- "glob"` lists under a top-level name. */
 const readFilters = (text) => {
@@ -86,7 +85,8 @@ export const ciFilterOmitsCheckerInput = {
             // A manifest that does not parse fails every other check long before this one.
         }
 
-        for (const workflow of WORKFLOWS) {
+        // Every workflow that reads the filter file: a new one is held to the rule without being listed here.
+        for (const workflow of tree.files.filter((path) => /^\.github\/workflows\/[^/]+\.ya?ml$/u.test(path) && tree.read(path).includes("file-filters.yml"))) {
             for (const [job, line, body] of jobsOf(tree.read(workflow))) {
                 const [header, ...steps] = body.split(/^ {8}"?steps"?:/mu);
                 const gates = [...header.matchAll(/outputs\.(\w+) == 'true'/gu)].map(([, name]) => name).filter((name) => filters.has(name));
