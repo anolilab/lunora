@@ -13,11 +13,14 @@ const cases = {
     },
     "cached-rejection": {
         bad: [
+            `let p; const get = (reset) => { if (reset) p = undefined; p ??= import("x"); return p.catch((error) => { throw error; }); };`,
+            `let p; const get = () => { p ??= import("x").catch((error) => { throw error; }); return p; };`,
             `let p; const get = () => { p ??= import("x"); return p.catch((error) => { console.error(error); throw error; }); };`,
             `let p; const get = () => { p ??= import("x").then((m) => m.make()); return p; };`,
             `let opened; const get = async () => { opened ??= openHost(ctx); return await opened; };`,
         ],
         good: [
+            `let p; const get = () => { p ??= import("x").catch(() => undefined); return p; };`,
             `let p; const get = async () => { p ??= await import("x"); return p; };`,
             `let p; const get = () => { p ??= import("x").catch((error) => { p = undefined; throw error; }); return p; };`,
             `let p; const get = async () => { p ??= import("x"); try { return await p; } catch (error) { p = undefined; throw error; } };`,

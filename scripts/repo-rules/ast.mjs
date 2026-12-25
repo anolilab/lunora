@@ -65,3 +65,13 @@ export const initializerOf = (program, name) => {
 
     return found;
 };
+
+export const contains = (root, predicate) => {
+    let found = false;
+
+    walk(root, (node) => {
+        found ||= predicate(node);
+    });
+
+    return found;
+};

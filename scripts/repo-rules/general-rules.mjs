@@ -1,5 +1,5 @@
 /** Rules that do not depend on one part of the product: source, tests, workflows and agent docs. */
-import { calleeName, chain, enclosingFunction, hasSpread, isCall, isFunction, memberName, property, unwrap } from "./ast.mjs";
+import { calleeName, contains, chain, enclosingFunction, hasSpread, isCall, isFunction, memberName, property, unwrap } from "./ast.mjs";
 
 const CODE = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
 const NOT_OURS = /(?:^|\/)(?:_generated|__fixtures__|dist|fixtures|node_modules|public|vendor)\/|^(?:\.agents|\.claude|plans)\/|\.gen\.|\.d\.ts$/u;
@@ -106,18 +106,25 @@ export const fetchWithoutDeadline = (files) => {
     };
 };
 
-/** `import("x")`, also behind `.then(…)`; `handled` when a rejection is caught in the chain. */
-const importChain = (node) => {
+/** What a chain such as `import("x").then(…).catch(…)` starts with, and the functions in it that run on a rejection. */
+const chainOf = (node) => {
+    const handlers = [];
     let current = unwrap(node);
-    let handled = false;
 
     while (isCall(current) && ["catch", "finally", "then"].includes(memberName(current.callee))) {
-        handled ||= memberName(current.callee) === "catch" || (memberName(current.callee) === "then" && current.arguments.length > 1);
+        const handler = current.arguments[memberName(current.callee) === "then" ? 1 : 0];
+
+        if (handler && memberName(current.callee) !== "finally") {
+            handlers.push(handler);
+        }
+
         current = unwrap(current.callee.object);
     }
 
-    return { handled, isImport: current?.type === "ImportExpression", source: current };
+    return { handlers, source: current };
 };
+
+const throws = (node) => contains(node, (child) => child.type === "ThrowStatement");
 
 export const cachedRejection = {
     enter: (node, parents, file) => {
@@ -130,22 +137,38 @@ export const cachedRejection = {
             return;
         }
 
-        const { handled, isImport, source } = importChain(node.right);
+        const { handlers, source } = chainOf(node.right);
         const opensOnce =
             node.operator === "??=" &&
             isCall(source) &&
             /^(?:connect|init|load|open)/u.test(calleeName(source) ?? "") &&
             /cached|loading|memo|open|pending|promise/iu.test(file.textOf(node.left));
 
-        if (handled || !(isImport || opensOnce)) {
+        if (source?.type !== "ImportExpression" && !opensOnce) {
+            return;
+        }
+
+        const variable = file.textOf(node.left);
+        const clears = (scope) =>
+            contains(
+                scope,
+                (child) =>
+                    child.type === "AssignmentExpression" &&
+                    file.textOf(child.left) === variable &&
+                    (child.right.name === "undefined" || (child.right.type === "Literal" && child.right.value === null)),
+            );
+
+        // A handler that answers with a fallback keeps no rejection; one that throws again has to clear the variable.
+        if (handlers.some((handler) => clears(handler) || !throws(handler))) {
             return;
         }
 
         const owner = enclosingFunction(parents);
+        const clearsOnFailure = (child) =>
+            (child.type === "CatchClause" && clears(child)) ||
+            (isCall(child) && memberName(child.callee) === "catch" && child.arguments.some((argument) => clears(argument)));
 
-        const clears = `${file.textOf(node.left)} = `;
-
-        if (owner && /\bcatch\b/u.test(file.textOf(owner)) && [`${clears}undefined`, `${clears}null`].some((text) => file.textOf(owner).includes(text))) {
+        if (owner && contains(owner, clearsOnFailure)) {
             return;
         }
 
