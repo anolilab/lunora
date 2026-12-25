@@ -49,7 +49,7 @@ const SSE_IDLE_TIMEOUT_MS: number = SSE_KEEPALIVE_MS * 3;
  * character above U+00FF cannot be written in a header at all (`new Headers()` throws), so an
  * `id:` holding one would make every reconnect, which sends it back as `Last-Event-ID`, fail.
  */
-const isSafeHeaderValue = (value: string): boolean => !/[\0\n\r\u0100-\uffff]/u.test(value);
+const isSafeHeaderValue = (value: string): boolean => !/[\0\n\r\u{100}-\u{10FFFF}]/u.test(value);
 
 /**
  * Format one SSE frame. Each ends with `\n\n`, the spec-required separator.

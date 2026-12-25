@@ -271,6 +271,18 @@ describe("serveStorageObject", () => {
         expect(response.headers.get("set-cookie")).toBeNull();
     });
 
+    it.each(["text/plain; name=\u0100", "text/plain; name=\u{1F600}"])(
+        "falls back for the Content-Type %j, which a header cannot carry",
+        async (contentType) => {
+            expect.assertions(1);
+
+            const { ctx } = ctxWith(BODY, { contentType });
+            const response = await serveStorageObject(ctx, "k", new Request("https://x/k"), ALLOW);
+
+            expect(response.headers.get("content-type")).toBe("application/octet-stream");
+        },
+    );
+
     it("returns 404 when the object is absent", async () => {
         expect.assertions(1);
 
