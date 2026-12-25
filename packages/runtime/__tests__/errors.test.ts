@@ -112,3 +112,21 @@ describe("lunoraError", () => {
         });
     });
 });
+
+describe("toErrorResponse — statuses a Response cannot carry", () => {
+    it("keeps a custom error status inside 400-599", () => {
+        expect.assertions(1);
+        expect(toErrorResponse(new LunoraError("teapot", { code: "TEAPOT", status: 418 })).status).toBe(418);
+    });
+
+    it.each([700, 204, 304, 200])("answers a coded 500 for status %s instead of throwing", async (status) => {
+        expect.assertions(3);
+
+        const response = toErrorResponse(new LunoraError("nope", { code: "CUSTOM", status }));
+        const body = await response.json();
+
+        expect(response.status).toBe(500);
+        expect(body.error.code).toBe("CUSTOM");
+        expect(response.headers.get("content-type")).toContain("application/json");
+    });
+});

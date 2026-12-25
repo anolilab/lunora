@@ -12,6 +12,16 @@ import { isLunoraError } from "./guards";
 import type { ErrorHint } from "./hints";
 import { resolveHint } from "./hints";
 
+/**
+ * The status an error response may carry. `new Response(body, { status })` throws a
+ * `RangeError` outside 200-599 and a `TypeError` for a null-body status, so an error
+ * built with a custom status of `700` or `204` would lose its coded body to the
+ * platform's error page. Anything that is not an integer in 400-599 answers 500.
+ * Normalised here rather than in the `LunoraError` constructor, because throwing
+ * while an error is being constructed would hide the error being reported.
+ */
+const toErrorStatus = (status: number): number => (Number.isInteger(status) && status >= 400 && status <= 599 ? status : 500);
+
 /** The client-facing error envelope body. */
 export interface ErrorBody {
     code: string;
@@ -60,7 +70,7 @@ export const toErrorBody = (error: unknown, options: ToErrorBodyOptions = {}): T
 
     if (isLunoraError(error)) {
         if (isInternalCode(error.code)) {
-            return { body: { code: error.code, message: redactedMessage, ...committed }, redacted: true, status: error.status };
+            return { body: { code: error.code, message: redactedMessage, ...committed }, redacted: true, status: toErrorStatus(error.status) };
         }
 
         const body: ErrorBody = { code: error.code, message: error.message, ...committed };
@@ -87,7 +97,7 @@ export const toErrorBody = (error: unknown, options: ToErrorBodyOptions = {}): T
 
         // `internal` is deliberately never copied: it is operator-only context for
         // observability sinks, and this function is the single client-facing seam.
-        return { body, redacted: false, status: error.status };
+        return { body, redacted: false, status: toErrorStatus(error.status) };
     }
 
     return { body: { code: options.fallbackCode ?? "INTERNAL", message: redactedMessage, ...committed }, redacted: true, status: 500 };

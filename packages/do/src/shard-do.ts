@@ -22857,7 +22857,7 @@ abstract class ShardDO {
             return jsonResponse({ delivered: await this.publishLiveWhenLoaded(stream, topic, body.data) });
         } catch (error) {
             if (isLunoraError(error)) {
-                return jsonResponse({ error: { code: error.code, message: error.message } }, error.status);
+                return this.errorToResponse(error);
             }
 
             throw error;
@@ -22888,7 +22888,7 @@ abstract class ShardDO {
             });
         } catch (error) {
             if (isLunoraError(error)) {
-                return jsonResponse({ error: { code: error.code, message: error.message } }, error.status);
+                return this.errorToResponse(error);
             }
 
             throw error;

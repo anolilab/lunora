@@ -582,3 +582,27 @@ describe("lunoraError internal and why", () => {
         expect(JSON.stringify(redacted.body)).not.toContain(SENTINEL);
     });
 });
+
+describe("toErrorBody — status normalisation", () => {
+    it.each([
+        [418, 418],
+        [400, 400],
+        [599, 599],
+        [700, 500],
+        [204, 500],
+        [304, 500],
+        [200, 500],
+        [399, 500],
+        [600, 500],
+        [404.5, 500],
+        [Number.NaN, 500],
+    ])("answers status %s as %s for a non-internal error", (given, expected) => {
+        expect.assertions(1);
+        expect(toErrorBody(new LunoraError("CUSTOM", "x", { status: given })).status).toBe(expected);
+    });
+
+    it("normalises the status of an internal-coded error too", () => {
+        expect.assertions(1);
+        expect(toErrorBody(new LunoraError("INTERNAL", "x", { status: 204 })).status).toBe(500);
+    });
+});
