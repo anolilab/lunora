@@ -78,7 +78,7 @@ describe("relay delivery of a shape governed by a read policy", () => {
         database.close();
     });
 
-    const ownerFor = (sql: ReturnType<typeof createSqliteExec>["sql"], rows: Row[], posts: Record<string, unknown>[], policyTables: string[] = []) => {
+    const ownerFor = (sql: ReturnType<typeof createSqliteExec>["sql"], rows: Row[], posts: Record<string, unknown>[]) => {
         const stub = {
             fetch: (_url: string, init?: { body?: string }) => {
                 posts.push(JSON.parse(init?.body ?? "{}") as Record<string, unknown>);
@@ -158,12 +158,7 @@ describe("relay delivery of a shape governed by a read policy", () => {
                 return { effectiveWhere, global: false, table: "docs" };
             },
             rlsMetadata: () => {
-                return {
-                    policies: policyTables.map((table) => {
-                        return { file: "x.ts", on: "read", procedure: "p", table };
-                    }),
-                    roles: [],
-                };
+                return { policies: [], roles: [] };
             },
             shapeCheckpointKey: () => undefined,
             shardBinding: () => "SHARD",
@@ -247,13 +242,13 @@ describe("relay delivery of a shape governed by a read policy", () => {
         return frames.filter((frame) => frame !== "seed");
     };
 
-    const run = async (name: string, policyTables: string[] = []) => {
+    const run = async (name: string) => {
         const rows: Row[] = [
             { id: "pub0", published: true, room: "r1", seq: 1 },
             { id: "draft0", published: false, room: "r1", seq: 2 },
         ];
         const posts: Record<string, unknown>[] = [];
-        const owner = ownerFor(database.sql, rows, posts, policyTables);
+        const owner = ownerFor(database.sql, rows, posts);
         const seed = await subscribe(owner, name);
 
         rows.push({ id: "draft1", published: false, room: "r1", seq: 10 });
@@ -272,9 +267,10 @@ describe("relay delivery of a shape governed by a read policy", () => {
 
         expect(JSON.stringify(seed.frames)).toContain("pub0");
         expect(JSON.stringify(seed.frames)).not.toContain("draft0");
-        // Per-socket proxy: the diff is computed under the restricted identity, so a draft yields no cohort poke.
-        expect(poke === undefined || poke["targetConnectionId"] === "c-restricted").toBe(true);
-        expect(delivered.join("\n")).not.toContain("draft1");
+        // Per-socket proxy: the diff is computed under the restricted identity, where the draft is not a member, so
+        // nothing is poked at all; a multicast would have carried it.
+        expect(poke).toBeUndefined();
+        expect(delivered).toStrictEqual([]);
     });
 
     it("keeps the cohort multicast for a shape with no read policy and a caller-independent where", async () => {
@@ -292,17 +288,7 @@ describe("relay delivery of a shape governed by a read policy", () => {
         const { delivered, poke, seed } = await run("docsByWhere");
 
         expect(JSON.stringify(seed.frames)).not.toContain("draft0");
-        // Per-socket proxy: diff computed under the restricted identity, so no draft row -> no poke at all.
-        expect(poke === undefined || poke["targetConnectionId"] === "c-restricted").toBe(true);
-        expect(delivered.join("\n")).not.toContain("draft1");
-    });
-
-    it("routes per socket when codegen's rlsMetadata lists a read policy on the table, the policy shape is routed per socket", async () => {
-        expect.assertions(2);
-
-        const { delivered, poke } = await run("docsByPolicy", ["docs"]);
-
-        expect(poke === undefined || poke["targetConnectionId"] === "c-restricted").toBe(true);
-        expect(delivered.join("\n")).not.toContain("draft1");
+        expect(poke).toBeUndefined();
+        expect(delivered).toStrictEqual([]);
     });
 });

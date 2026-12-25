@@ -98,6 +98,8 @@ const ownerFor = (
     signingKey?: Uint8Array,
     /** The host's shape diff; `undefined` models a range whose changed keys the log cannot attribute to a subscriber. */
     diff: () => unknown[] | undefined = () => [{ key: "r1", op: "upsert", table: "messages", value: {} }],
+    /** Tables this build's codegen lists a read policy for, so the relay-uniform gate refuses their shapes. */
+    policyTables: string[] = [],
 ): {
     owner: NonNullable<ReturnType<typeof createRelayLink>>;
     resolvedUnder: (undefined | SubscriptionIdentity)[];
@@ -185,7 +187,11 @@ const ownerFor = (
                 : { columns: ["id"], effectiveWhere: { room: "lobby" }, global: false, table: tables[shapeName] ?? "messages" };
         },
         rlsMetadata: () => {
-            return { policies: [] };
+            return {
+                policies: policyTables.map((table) => {
+                    return { on: "read", table };
+                }),
+            };
         },
         shapeCheckpointKey: () => signingKey,
         shardBinding: () => "SHARD",
@@ -1401,6 +1407,41 @@ describe("relay hub", () => {
             await deployed.onFlush(new Set(["presence"]), 20);
 
             expect(new Set(pokesIn(relayAt(relays, 0)).map((poke) => poke["name"]))).toStrictEqual(new Set(["lobby-presence"]));
+        });
+    });
+
+    describe("cohort registry written by an earlier build", () => {
+        it("drops a stored cohort row this build's gate refuses, so no multicast reaches its sockets", async () => {
+            expect.assertions(2);
+
+            const relays = new Map<number, RelayDouble>([[0, { down: false, posts: [] }]]);
+            const { owner } = ownerFor(database.sql, relays);
+
+            await subscribe(owner, OPEN_SHAPE, 0);
+
+            // The deploy puts a read policy on the shape's table: the stored cohort row would otherwise keep multicasting the
+            // anonymous resolve to sockets this build routes per socket.
+            const { owner: deployed } = ownerFor(database.sql, relays, undefined, {}, {}, undefined, undefined, ["messages"]);
+
+            await deployed.onFlush(new Set(["messages"]), 20);
+
+            expect(pokesIn(relayAt(relays, 0)).filter((poke) => poke["targetConnectionId"] === undefined)).toHaveLength(0);
+            expect(database.sql.exec("SELECT key FROM __lunora_relay_shapes WHERE relay_idx IS NULL").toArray()).toHaveLength(0);
+        });
+
+        it("keeps a stored cohort row the gate still admits", async () => {
+            expect.assertions(1);
+
+            const relays = new Map<number, RelayDouble>([[0, { down: false, posts: [] }]]);
+            const { owner } = ownerFor(database.sql, relays);
+
+            await subscribe(owner, OPEN_SHAPE, 0);
+
+            const { owner: deployed } = ownerFor(database.sql, relays);
+
+            await deployed.onFlush(new Set(["messages"]), 20);
+
+            expect(pokesIn(relayAt(relays, 0)).filter((poke) => poke["targetConnectionId"] === undefined).length).toBeGreaterThan(0);
         });
     });
 

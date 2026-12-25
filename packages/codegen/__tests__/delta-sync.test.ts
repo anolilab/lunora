@@ -90,11 +90,13 @@ describe("delta-sync fixture", () => {
     });
 
     it("emits the shape overrides only a shapes-plus-global project reaches", () => {
-        expect.assertions(4);
+        expect.assertions(5);
 
         const { shard } = generated;
 
         expect(shard).toContain("protected override resolveShape(");
+        // The relay-uniform gate learns that a shape's read policy read the caller only through this forward.
+        expect(shard).toContain("onCallerRead: identity?.onCallerRead,");
         expect(shard).toContain("protected override async readGlobalShapeRows(");
         expect(shard).toContain("protected override async readGlobalChangedTables(");
         // The changed-tables tick is the whole point of the global changelog: it

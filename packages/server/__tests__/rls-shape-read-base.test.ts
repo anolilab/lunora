@@ -127,6 +127,37 @@ describe("buildRlsReadRegistry", () => {
 describe("composeShapeReadWhere", () => {
     const shapeWhere = { channelId: "c1" };
 
+    it("reports a caller read only when the table has a read policy, whose verdict depends on the caller", () => {
+        expect.assertions(3);
+
+        const readDocs = definePolicy({ on: "read", table: "docs", when: () => true });
+        const registry = buildRlsReadRegistry([guardedQuery(definePolicies([readDocs]))]);
+        const reads: string[] = [];
+        const compose = (table: string, rlsRequired: boolean): void => {
+            composeShapeReadWhere(registry, {
+                ctx: {},
+                identity: null,
+                onCallerRead: () => reads.push(table),
+                rlsRequired,
+                shapeWhere,
+                table,
+                tablePublic: false,
+                userId: null,
+            });
+        };
+
+        compose("docs", false);
+
+        expect(reads).toStrictEqual(["docs"]);
+
+        // No policy on the table: the where is the shape's own, the same for every caller, under either schema mode.
+        compose("notes", false);
+        compose("notes", true);
+
+        expect(reads).toStrictEqual(["docs"]);
+        expect(registry.byTable.has("notes")).toBe(false);
+    });
+
     it("aND-merges the read base-where with the shape predicate", () => {
         expect.assertions(1);
 

@@ -1,6 +1,8 @@
+import { v } from "@lunora/values";
 import { describe, expect, it } from "vitest";
 
-import { composeShapeReadWhere, definePolicies, definePolicy, defineShape, rls, v } from "../../server/src/index";
+import { composeShapeReadWhere, definePolicies, definePolicy, rls } from "../../server/src/rls/index";
+import { defineShape } from "../../server/src/shapes";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 
