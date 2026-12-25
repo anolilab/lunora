@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.573](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.572...@lunora/cli@1.0.0-alpha.573) (2026-12-25)
+
+- fix(registry): measure the spend alert cap in bytes (#2269)
+
 ## @lunora/cli [1.0.0-alpha.572](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.571...@lunora/cli@1.0.0-alpha.572) (2026-12-25)
 
 - fix(cli): retry a failed eval loader and stage profile writes safely (#2253)

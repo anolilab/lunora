@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.357](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.356...@lunora/do@1.0.0-alpha.357) (2026-12-25)
+
+- fix(do): count the whisper size cap in bytes (#2270)
+
 ## @lunora/do [1.0.0-alpha.356](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.355...@lunora/do@1.0.0-alpha.356) (2026-12-25)
 
 - fix(shard-engine): sweep client watermark rows past a 30-day window (#2261)

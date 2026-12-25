@@ -1,3 +1,7 @@
+## @lunora/privacy [0.1.0-alpha.4](https://github.com/anolilab/lunora/compare/@lunora/privacy@0.1.0-alpha.3...@lunora/privacy@0.1.0-alpha.4) (2026-12-25)
+
+- fix(agent,privacy,server): stop reading a public request body at its byte cap (#2276)
+
 ## @lunora/privacy [0.1.0-alpha.3](https://github.com/anolilab/lunora/compare/@lunora/privacy@0.1.0-alpha.2...@lunora/privacy@0.1.0-alpha.3) (2026-12-24)
 
 - fix(privacy)!: let a subject who returns after erasure export again (#2205)

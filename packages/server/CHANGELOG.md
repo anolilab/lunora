@@ -1,3 +1,8 @@
+## @lunora/server [1.0.0-alpha.336](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.335...@lunora/server@1.0.0-alpha.336) (2026-12-25)
+
+- fix(agent,privacy,server): stop reading a public request body at its byte cap (#2276)
+- fix(server): refuse an SSE event id a reconnect cannot send back as a header (#2274)
+
 ## @lunora/server [1.0.0-alpha.335](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.334...@lunora/server@1.0.0-alpha.335) (2026-12-25)
 
 - fix(shard-engine): compare large whole-number doubles as REAL (#2248)
