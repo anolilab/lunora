@@ -1,5 +1,5 @@
 /** Rules that do not depend on one part of the product: source, tests, workflows and agent docs. */
-import { calleeName, contains, chain, enclosingFunction, hasSpread, isCall, isFunction, memberName, property, unwrap } from "./ast.mjs";
+import { calleeName, chain, contains, enclosingFunction, hasSpread, isCall, isFunction, memberName, property, unwrap } from "./ast.mjs";
 
 const CODE = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
 const NOT_OURS = /(?:^|\/)(?:_generated|__fixtures__|dist|fixtures|node_modules|public|vendor)\/|^(?:\.agents|\.claude|plans)\/|\.gen\.|\.d\.ts$/u;
@@ -53,7 +53,7 @@ export const detachedJsdoc = {
             }
         }
     },
-    files: (path) => isSource(path),
+    files: isSource,
     id: "detached-jsdoc",
     message: "This JSDoc block is not directly above the declaration it describes. Move it there, or delete it.",
 };

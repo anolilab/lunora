@@ -17,6 +17,7 @@ export const unwrap = (node) => {
 
 export const isCall = (node) => node?.type === "CallExpression";
 export const isFunction = (node) => FUNCTIONS.has(node?.type);
+
 /** The name after the last dot of `a.b.c`, or `undefined` for a computed key. */
 export const memberName = (node) => (node?.type === "MemberExpression" && !node.computed ? node.property.name : undefined);
 
