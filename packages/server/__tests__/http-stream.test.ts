@@ -507,6 +507,34 @@ describe("httpRoute.stream — sseEvent adds an SSE id", () => {
         expect(raw).not.toContain("id: 1\nevent: complete");
     });
 
+    it.each(["\0", "\u0100", "id-\u4E2D", "id-\u{1F600}"])("refuses the id %j, which a reconnect could not send back as a Last-Event-ID header", async (id) => {
+        expect.assertions(2);
+
+        const route = httpRoute.get("/api/wide-id").stream(async function* wideIdGen() {
+            yield sseEvent({ data: { line: "a" }, id });
+        });
+
+        const response = await dispatch(route, "GET", "/api/wide-id", new Request("https://x/api/wide-id"));
+        const { events, raw } = await readSse(response);
+
+        // A header value is bytes: a character above U+00FF makes `new Headers()` throw, so every resume would fail.
+        expect(events.map((entry) => entry.event)).toEqual(["error"]);
+        expect(raw).not.toContain(`id: ${id}`);
+    });
+
+    it("keeps an id with a Latin-1 character, which survives the round trip through a header", async () => {
+        expect.assertions(1);
+
+        const route = httpRoute.get("/api/latin-id").stream(async function* latinIdGen() {
+            yield sseEvent({ data: { line: "a" }, id: "caf\u00E9-1" });
+        });
+
+        const response = await dispatch(route, "GET", "/api/latin-id", new Request("https://x/api/latin-id"));
+        const { raw } = await readSse(response);
+
+        expect(raw).toContain("id: caf\u00E9-1\n");
+    });
+
     it("reports a bad id with the INTERNAL code the same mistake always had", async () => {
         expect.assertions(1);
 
