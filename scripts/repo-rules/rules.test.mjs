@@ -16,6 +16,20 @@ const ciFiles = (globs, { comment = "", gate = "needs.files-changed.outputs.docs
 
 /** An example is the text of the file at `path`, or `[files, links]` for a rule that compares files. */
 const cases = {
+    "admin-fetch-without-assert-open": {
+        bad: [
+            `export const listKeys = async (host) => { const body = await host.adminFetch("/keys", "GET"); return body; };`,
+            `export const listKeys = async (host) => { await host.adminFetch("/keys", "GET"); host.assertOpen(); };`,
+            `class C { async list() { return this.adminHost.adminFetch("/keys", "GET"); } }`,
+        ],
+        good: [
+            `export const listKeys = async (host) => { host.assertOpen(); return host.adminFetch("/keys", "GET"); };`,
+            `export const listDead = async (host) => { host.assertOpen(); return collect(async (cursor) => host.adminFetch("/dead", "GET")); };`,
+            `class C { async list() { this.adminHost.assertOpen(); return this.adminHost.adminFetch("/keys", "GET"); } }`,
+            `const host = { adminFetch: (...args) => this.adminFetch(...args) };`,
+        ],
+        path: "packages/client/src/admin/kv.ts",
+    },
     "agents-md-without-claude-link": {
         bad: [[{ "apps/web/AGENTS.md": "# Web" }], [{ "apps/web/AGENTS.md": "# Web", "apps/web/CLAUDE.md": "a copy" }]],
         good: [[{ "apps/web/AGENTS.md": "# Web" }, { "apps/web/CLAUDE.md": "AGENTS.md" }], [{ ".agents/skills/x/AGENTS.md": "# Skill" }]],
@@ -185,6 +199,22 @@ const cases = {
         good: ["// See the plan for the agent.", "// See docs/plans/lunora-agent.md"],
         path: "packages/a/src/b.ts",
     },
+    "sdk-without-fixture": {
+        bad: [
+            [{ "protocol/fixtures/rpc.json": "{}", "sdks/go/test.go": "rpc.json", "sdks/python/test.py": "ws-frames.json" }],
+            [{ "protocol/fixtures/rpc.json": "{}", "sdks/go/README.md": "rpc.json", "sdks/go/test.go": "" }],
+        ],
+        good: [
+            [
+                {
+                    "protocol/fixtures/rpc.json": "{}",
+                    "sdks/go/test.go": "../protocol/fixtures/rpc.json",
+                    "sdks/python/test.py": "load('rpc.json')",
+                    "sdks/smoke/go/a.go": "",
+                },
+            ],
+        ],
+    },
     "test-accepts-any-rejection": {
         bad: [`await expect(run()).rejects.toThrow();`, `const result = await run().then(() => "ok", () => "refused");`],
         good: [
@@ -224,6 +254,17 @@ const cases = {
             `export const makeFixture = () => mkdtempSync(join(tmpdir(), "x-"));`,
         ],
         path: "packages/a/__tests__/b.test.ts",
+    },
+    "unclosed-code-fence": {
+        bad: ["# Page\n\n```ts\nconst a = 1;\n", "# Page\n\n````ts\nconst a = 1;\n```\n\nMore text\n", "```ts\nconst a = 1;\n~~~\n"],
+        good: [
+            "# Page\n\n```ts\nconst a = 1;\n```\n",
+            "````md\n```ts\nconst a = 1;\n```\n````\n",
+            "Use ```code``` inline.\n",
+            "- item\n\n    ```ts\n    const a = 1;\n    ```\n",
+            "~~~\nraw\n~~~\n",
+        ],
+        path: "apps/docs/src/content/docs/a.mdx",
     },
     "unwired-check-script": {
         bad: [
