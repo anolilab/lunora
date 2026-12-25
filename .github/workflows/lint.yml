@@ -300,9 +300,16 @@
                   "run-npm-audit": "false"
                   "run-signatures-audit": "false"
 
-            # The checkout is a merge commit, so its first parent is the target branch: a pull request answers only for what it adds.
+            # On a pull request and in the merge queue the checkout is a merge commit, so its first parent is the target branch: the
+            # change answers only for what it adds.
             - "name": "Check the repository rules"
+              "if": "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
               "run": "pnpm run lint:repo-rules --base HEAD^1"
+
+            # A manual run has no target branch: `HEAD^1` would be the branch's own previous commit, which would let its findings pass.
+            - "name": "Check the repository rules (baseline only)"
+              "if": "github.event_name != 'pull_request' && github.event_name != 'merge_group'"
+              "run": "pnpm run lint:repo-rules"
 
     "oxfmt":
         "name": "Lint (oxfmt)"
