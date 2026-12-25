@@ -1,12 +1,12 @@
 /** Rules that compare the pages of the repository with the command line they describe. */
-import { property, stringValue, unwrap } from "./ast.mjs";
+import { keyName, property, stringValue, unwrap } from "./ast.mjs";
 import { parseProgram, walk } from "./engine.mjs";
 
 const COMMAND_FILE = /^packages\/cli\/src\/.+\.ts$/u;
 // Flags every command takes without defining them.
 const BUILT_IN = new Set(["help", "quiet", "silent", "verbose", "version"]);
 
-/** The flag name an option object sets: its own `name`, else the one of the shared option it spreads. */
+/** The flag name an option object sets. Properties and spreads apply in source order, so the last `name` wins; a spread this cannot resolve could set any name. */
 const optionName = (node, shared) => {
     const object = unwrap(node);
 
@@ -14,15 +14,23 @@ const optionName = (node, shared) => {
         return undefined;
     }
 
-    const own = stringValue(property(object, "name")?.value);
+    let name;
 
-    if (own !== undefined) {
-        return own;
+    for (const entry of object.properties) {
+        if (entry.type === "SpreadElement") {
+            const spread = unwrap(entry.argument);
+
+            name = spread?.type === "Identifier" ? shared.get(spread.name) : undefined;
+
+            if (name === undefined) {
+                return undefined;
+            }
+        } else if (keyName(entry) === "name") {
+            name = stringValue(entry.value);
+        }
     }
 
-    const spread = object.properties.find((entry) => entry.type === "SpreadElement" && unwrap(entry.argument)?.type === "Identifier");
-
-    return spread === undefined ? undefined : shared.get(unwrap(spread.argument).name);
+    return name;
 };
 
 /** The options of every command object (`{ name, loader, options }`) in the CLI sources; `undefined` for one this reader cannot read in full. */
@@ -77,23 +85,33 @@ export const docFlagNotInCommand = {
         const commands = readCommands(tree);
 
         for (const path of tree.files.filter((file) => /\.mdx?$/u.test(file) && !/(?:^|\/)CHANGELOG\.md$|^plans\//u.test(file))) {
-            tree.read(path)
-                .split("\n")
-                .forEach((line, index) => {
-                    // A flag belongs to the command up to the next pipe, `&&`, `;`, comment or closing backtick.
-                    const [, command, rest = ""] = /\blunora\s+([a-z][\w-]*)((?:\s[^`|&;#]*)?)/u.exec(line) ?? [];
-                    const defined = command === undefined ? undefined : commands.get(command);
+            // A backslash at the end of a line continues the command on the next one; the report points at the line it starts on.
+            const lines = tree.read(path).split("\n");
+
+            for (let index = 0; index < lines.length; index += 1) {
+                const first = index;
+                let text = lines[index];
+
+                while (text.endsWith("\\") && index + 1 < lines.length) {
+                    index += 1;
+                    text = `${text.slice(0, -1)} ${lines[index].trim()}`;
+                }
+
+                // A flag belongs to the command up to the next pipe, `&&`, `;`, comment or closing backtick.
+                for (const [, command, rest] of text.matchAll(/\blunora\s+([a-z][\w-]*)((?:\s[^`|&;#]*)?)/gu)) {
+                    const defined = commands.get(command);
 
                     for (const [, flag] of defined === undefined ? [] : rest.matchAll(/(?<![\w-])--([a-z][\w-]*)/gu)) {
                         if (!BUILT_IN.has(flag) && !defined.has(flag) && !defined.has(flag.replace(/^no-/u, ""))) {
                             report(
                                 path,
-                                index + 1,
+                                first + 1,
                                 `\`lunora ${command}\` has no --${flag} flag, so a reader who copies this gets an unknown-option error. Use a flag the command defines.`,
                             );
                         }
                     }
-                });
+                }
+            }
         }
     },
 };

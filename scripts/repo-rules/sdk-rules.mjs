@@ -3,6 +3,11 @@
 // Not a port: `smoke` holds one throwaway project per language.
 const NOT_A_PORT = new Set(["smoke"]);
 
+// A line that is only a comment in one of the eight languages names a file without reading it.
+const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*|#|--)/u;
+
+const mentionsInCode = (text, name) => text.split("\n").some((line) => !COMMENT_LINE.test(line) && line.includes(name));
+
 export const sdkWithoutFixture = {
     id: "sdk-without-fixture",
     message: "",
@@ -13,7 +18,9 @@ export const sdkWithoutFixture = {
             const name = fixture.slice(fixture.lastIndexOf("/") + 1);
 
             for (const port of ports) {
-                const reads = tree.files.some((path) => path.startsWith(`sdks/${port}/`) && !path.endsWith("README.md") && tree.read(path).includes(name));
+                const reads = tree.files.some(
+                    (path) => path.startsWith(`sdks/${port}/`) && !path.endsWith("README.md") && mentionsInCode(tree.read(path), name),
+                );
 
                 if (!reads) {
                     report(

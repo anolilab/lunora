@@ -21,6 +21,7 @@ const cases = {
             `export const listKeys = async (host) => { const body = await host.adminFetch("/keys", "GET"); return body; };`,
             `export const listKeys = async (host) => { await host.adminFetch("/keys", "GET"); host.assertOpen(); };`,
             `class C { async list() { return this.adminHost.adminFetch("/keys", "GET"); } }`,
+            `export const list = async (host) => { const unused = () => host.assertOpen(); return host.adminFetch("/keys", "GET"); };`,
         ],
         good: [
             `export const listKeys = async (host) => { host.assertOpen(); return host.adminFetch("/keys", "GET"); };`,
@@ -246,6 +247,7 @@ const cases = {
         bad: [
             [{ "protocol/fixtures/rpc.json": "{}", "sdks/go/test.go": "rpc.json", "sdks/python/test.py": "ws-frames.json" }],
             [{ "protocol/fixtures/rpc.json": "{}", "sdks/go/README.md": "rpc.json", "sdks/go/test.go": "" }],
+            [{ "protocol/fixtures/rpc.json": "{}", "sdks/go/test.go": "// TODO: replay rpc.json\n/* rpc.json */\n" }],
         ],
         good: [
             [
@@ -299,13 +301,21 @@ const cases = {
         path: "packages/a/__tests__/b.test.ts",
     },
     "unclosed-code-fence": {
-        bad: ["# Page\n\n```ts\nconst a = 1;\n", "# Page\n\n````ts\nconst a = 1;\n```\n\nMore text\n", "```ts\nconst a = 1;\n~~~\n"],
+        bad: [
+            "# Page\n\n```ts\nconst a = 1;\n",
+            "```ts\nconst a = 1;\n    ```\n",
+            "# Page\n\n````ts\nconst a = 1;\n```\n\nMore text\n",
+            "```ts\nconst a = 1;\n~~~\n",
+        ],
         good: [
             "# Page\n\n```ts\nconst a = 1;\n```\n",
             "````md\n```ts\nconst a = 1;\n```\n````\n",
             "Use ```code``` inline.\n",
             "- item\n\n    ```ts\n    const a = 1;\n    ```\n",
             "~~~\nraw\n~~~\n",
+            "- ```ts\n  const a = 1;\n  ```\n",
+            "1. Run it:\n\n    ```ts\n    const a = 1;\n    ```\n",
+            "Text\n\n    ```ts\n    indented code, not a fence\n",
         ],
         path: "apps/docs/src/content/docs/a.mdx",
     },
