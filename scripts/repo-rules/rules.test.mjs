@@ -87,6 +87,49 @@ const cases = {
         ],
         path: "packages/a/src/b.ts",
     },
+    "doc-flag-not-in-command": {
+        bad: [
+            [
+                {
+                    "packages/cli/src/commands/import/index.ts": `export const importCommand = { name: "import", loader: () => 1, options: [{ name: "mode", type: String }] };`,
+                    "docs/a.md": "lunora import ./a.ndjson --replace",
+                },
+            ],
+            [
+                {
+                    "packages/cli/src/util/output-format.ts": `export const FORMAT: OptionDefinition = { name: "format", type: String };`,
+                    "packages/cli/src/commands/doctor/index.ts": `export const doctorCommand = { name: "doctor", loader: () => 1, options: [FORMAT, { ...FORMAT, name: "fix" }] };`,
+                    "docs/a.mdx": "Run \`lunora doctor --format json --env staging\` first.",
+                },
+            ],
+        ],
+        good: [
+            [
+                {
+                    "packages/cli/src/commands/import/index.ts": `export const importCommand = { name: "import", loader: () => 1, options: [{ name: "mode", type: String }] };`,
+                    "docs/a.md": "lunora import ./a.ndjson --mode replace --help",
+                },
+            ],
+            [
+                {
+                    "packages/cli/src/commands/pause/index.ts": `export const pauseCommand = { name: "pause", loader: () => 1, options: [{ name: "a" }, ...TARGET_OPTIONS] };`,
+                    "docs/a.md": "lunora pause --prod",
+                },
+            ],
+            [
+                {
+                    "packages/cli/src/commands/pause/index.ts": `export const resumeCommand = { name: "resume", loader: () => 1, options: TARGET_OPTIONS };`,
+                    "docs/a.md": "lunora resume --prod",
+                },
+            ],
+            [
+                {
+                    "packages/cli/src/commands/import/index.ts": `export const importCommand = { name: "import", loader: () => 1 };`,
+                    "docs/a.md": "Then lunora other --flag, or lunora import | grep --count",
+                },
+            ],
+        ],
+    },
     "eslint-disable-without-reason": {
         bad: [`// eslint-disable-next-line no-await-in-loop\nawait run();`, `run(); // eslint-disable-line no-console`],
         good: [`// eslint-disable-next-line no-await-in-loop -- one paid call at a time\nawait run();`, `const text = "// eslint-disable-next-line x";`],

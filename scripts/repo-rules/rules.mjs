@@ -1,5 +1,6 @@
 import { adminFetchWithoutAssertOpen } from "./admin-client-rules.mjs";
 import { ciFilterOmitsCheckerInput } from "./ci-rules.mjs";
+import { docFlagNotInCommand } from "./cli-docs-rules.mjs";
 import { unclosedCodeFence } from "./docs-fence-rules.mjs";
 import {
     agentsWithoutClaudeLink,
@@ -28,6 +29,7 @@ export default [
     ciFilterOmitsCheckerInput,
     detachedJsdoc,
     disableWithoutReason,
+    docFlagNotInCommand,
     fakeTimersNotRestored,
     fetchWithoutDeadline(
         (path) => isSource(path) && !/\.[jt]sx$|(?:^|\/)(?:client|components|e2e|examples|features|pages|routes|scripts|templates|tools)\//u.test(path),
