@@ -22,7 +22,7 @@ import {
 import runSql from "./run-sql";
 import type { NullPlacement, OrderKey, PaginationOptions, QueryPage, TableDefinitionLike } from "./schema-types";
 import type { TextFragment } from "./where-fragments";
-import { joinText, rawText, textFragments } from "./where-fragments";
+import { joinText, rawText, realReferenceText, textFragments } from "./where-fragments";
 import type { WhereSqlStrategy } from "./where-sql";
 import { compileWhereSql } from "./where-sql";
 import type { WhereInput } from "./where-types";
@@ -88,6 +88,7 @@ const selectPageSql = (tableName: string, where: TextFragment | undefined, order
  */
 const doWhereTextStrategy: WhereSqlStrategy<TextFragment> = {
     fieldRef: (field) => rawText(jsonPath(field)),
+    realReference: realReferenceText,
     rangeTypeGuard: (field, type) => rawText(jsonTypeGuard(field, type)),
     serialize: serializeSqlValue,
 };
