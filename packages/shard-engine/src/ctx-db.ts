@@ -81,7 +81,7 @@ import {
     WRAPPED_SQL,
 } from "./do-sql";
 import { AGG_COUNT, AGG_KEY, AGG_VALUE, doWhereSqlStrategy, jsonPathSql, qualifiedJsonPathSql } from "./do-sql-drizzle";
-import { renderSql, unionAll } from "./drizzle";
+import { isLargeDouble, renderSql, unionAll } from "./drizzle";
 import { estimateUtf8Bytes, utf8ByteLength } from "./estimate-bytes";
 import { boundingBoxGeohashes, coveringGeohashes, geoIndexPrecision, haversineMeters, pointInBoundingBox, readGeoPoint } from "./geo";
 import type { GlobalDatabaseRouter } from "./global-database";
@@ -167,7 +167,7 @@ import type { SchedulerLike, TriggerContextLike, TriggerEventLike, TriggerOpLike
 import { hasTrigger, runTriggers } from "./triggers";
 import { removeUnsetColumns, unsetOnNullColumns } from "./unset-columns";
 import type { TextFragment } from "./where-fragments";
-import { identifierText, joinText, rawText, textFragments } from "./where-fragments";
+import { identifierText, joinText, rawText, realReferenceSql, textFragments } from "./where-fragments";
 import type { WhereSqlStrategy } from "./where-sql";
 import { compileWhereSql } from "./where-sql";
 import type { WhereInput } from "./where-types";
@@ -677,7 +677,12 @@ const scanCandidateWindow = (limit: number): number => Math.max(limit, MAX_SEARC
 
 /** WHERE clauses shared by both search layouts: the staged `.eq()` filters plus the soft-delete scope. */
 const searchWhereClauses = (search: SearchStage, scopeCondition?: SQL): SQL[] => {
-    const clauses = search.filters.map((filter) => dsql`${jsonPathSql(filter.field)} = ${serializeSqlValue(filter.value)}`);
+    // A large double is read as a REAL for the reason `compileWhereSql` does it: the stored text is an INTEGER, the bound operand a REAL.
+    const clauses = search.filters.map((filter) => {
+        const reference = jsonPathSql(filter.field);
+
+        return dsql`${isLargeDouble(filter.value) ? realReferenceSql(reference) : reference} = ${serializeSqlValue(filter.value)}`;
+    });
 
     if (scopeCondition) {
         clauses.push(dsql`(${scopeCondition})`);
