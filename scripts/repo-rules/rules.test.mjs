@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-import { compareWithBaseline, countFindings, memoryTree, runRules } from "./engine.mjs";
+import { alreadyThere, compareWithBaseline, countFindings, memoryTree, mergeBaselines, runRules } from "./engine.mjs";
 import rules from "./rules.mjs";
 
 /** An example is the text of the file at `path`, or `[files, links]` for a rule that compares files. */
@@ -56,6 +56,20 @@ const cases = {
         ],
         path: "packages/a/src/b.ts",
     },
+    "fake-timers-not-restored": {
+        bad: [
+            `it("a", () => { vi.useFakeTimers(); run(); expect(a).toBe(1); vi.useRealTimers(); });`,
+            `it("a", () => { vi.useFakeTimers({ toFake: ["Date"] }); run(); });`,
+        ],
+        good: [
+            `afterEach(() => { vi.useRealTimers(); }); it("a", () => { vi.useFakeTimers(); run(); });`,
+            `it("a", () => { vi.useFakeTimers(); onTestFinished(() => { vi.useRealTimers(); }); run(); });`,
+            `it("a", () => { vi.useFakeTimers(); try { run(); } finally { vi.useRealTimers(); } });`,
+            `const stop = () => { vi.useRealTimers(); }; afterEach(stop); it("a", () => { vi.useFakeTimers(); });`,
+            `export const freeze = () => { vi.useFakeTimers(); };`,
+        ],
+        path: "packages/a/__tests__/b.test.ts",
+    },
     "guessable-temp-file": {
         bad: [
             'writeFileSync(`${file}.tmp`, bytes, { flag: "w" });',
@@ -82,6 +96,28 @@ const cases = {
             `snapshots:\n\n  react-dom@19.3.1(react@19.3.1):\n    dependencies:\n      a: 1\n\n---\nsnapshots:\n\n  react-dom@19.3.1(react@19.3.1):\n    dependencies:\n      a: 1\n`,
         ],
         path: "pnpm-lock.yaml",
+    },
+    "live-region-mounted-with-message": {
+        bad: [
+            `export const A = () => <div>{error && <p role="status">{error}</p>}</div>;`,
+            `export const A = () => <div>{error ? <p aria-live="polite">{error}</p> : null}</div>;`,
+            `export const A = () => <div>{done === undefined ? null : <span role="status">Saved</span>}</div>;`,
+            `export const A = () => <div>{show && <p aria-live="polite">Saved</p>}</div>;`,
+            `export const A = () => <div>{show && <p aria-live="assertive" role="status">Saved</p>}</div>;`,
+        ],
+        good: [
+            `export const A = () => <p role="status">{error ?? null}</p>;`,
+            `export const A = () => <div>{error && <p role="alert">{error}</p>}</div>;`,
+            `export const A = () => <div>{error && <p>{error}</p>}</div>;`,
+            `export const A = () => <div>{error ? <p role="status">{error}</p> : <p>Nothing</p>}</div>;`,
+            `export const A = () => <div>{error && <p role="alert" aria-live="assertive">{error}</p>}</div>;`,
+            `export const A = () => <div>{show && <p aria-live="off">Saved</p>}</div>;`,
+            `export const A = () => <div>{show && <p role="status" aria-live="off">Saved</p>}</div>;`,
+            `export const A = () => <div>{ready && <p role="status" />}</div>;`,
+            `export const A = () => <div>{ready && <p aria-live="polite"></p>}</div>;`,
+            `export const A = () => <div>{ready && <p role="status">{/* filled in later */}</p>}</div>;`,
+        ],
+        path: "packages/studio/src/a.tsx",
     },
     "locale-sort-in-generated-output": {
         bad: [`names.sort((a, b) => a.localeCompare(b));`],
@@ -140,6 +176,22 @@ const cases = {
             ],
             [{ "docker/Dockerfile": "FROM node:22-slim@sha256:abc AS base\nFROM base AS app\nFROM scratch\n" }],
         ],
+    },
+    "temp-directory-not-removed": {
+        bad: [
+            `it("a", () => { const dir = mkdtempSync(join(tmpdir(), "x-")); run(dir); rmSync(dir, { recursive: true }); });`,
+            `const dir = mkdtempSync(join(tmpdir(), "x-")); it("a", () => { run(dir); });`,
+            `it("a", async () => { const dir = await mkdtemp(join(tmpdir(), "x-")); run(dir); });`,
+        ],
+        good: [
+            `it("a", () => { const dir = mkdtempSync(join(tmpdir(), "x-")); onTestFinished(() => { rmSync(dir, { recursive: true }); }); run(dir); });`,
+            `const dir = mkdtempSync(join(tmpdir(), "x-")); afterAll(() => { rmSync(dir, { recursive: true }); }); it("a", () => { run(dir); });`,
+            `it("a", () => { const dir = mkdtempSync(join(tmpdir(), "x-")); try { run(dir); } finally { rmSync(dir, { recursive: true }); } });`,
+            `beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "x-")); return () => { rmSync(dir, { recursive: true }); }; }); it("a", () => {});`,
+            `afterAll(removeTemporaryDirectories); it("a", async () => { dirs.push(await mkdtemp(join(tmpdir(), "x-"))); });`,
+            `export const makeFixture = () => mkdtempSync(join(tmpdir(), "x-"));`,
+        ],
+        path: "packages/a/__tests__/b.test.ts",
     },
     "unwired-check-script": {
         bad: [
@@ -202,6 +254,23 @@ test("the baseline allows what a file had, and no more", () => {
     assert.equal(compareWithBaseline(findings, { r: { "a.ts": 1 } }).excess.length, 2);
     assert.equal(compareWithBaseline(findings, {}).excess.length, 2);
     assert.deepEqual(compareWithBaseline([], { r: { "a.ts": 2 } }).lower, ["r a.ts"]);
+});
+
+test("a branch answers only for the findings it adds itself", () => {
+    const caught = "await expect(run()).rejects.toThrow();\n";
+    const path = "packages/a/src/b.test.ts";
+    const other = "packages/a/src/c.test.ts";
+    const target = memoryTree({ [path]: caught });
+    const excessOf = (files) => {
+        const findings = runRules(rules, memoryTree(files));
+        const { excess } = compareWithBaseline(findings, {});
+
+        return compareWithBaseline(findings, mergeBaselines({}, alreadyThere(rules, target, excess))).excess.map((finding) => finding.path);
+    };
+
+    assert.deepEqual(excessOf({ [path]: caught }), []);
+    assert.deepEqual(excessOf({ [path]: caught + caught }), [path, path]);
+    assert.deepEqual(excessOf({ [other]: caught, [path]: caught }), [other]);
 });
 
 test("a file the parser cannot read stops the check", () => {

@@ -40,6 +40,31 @@ export const gitTree = (root) => {
     };
 };
 
+/** The tree of a commit. Each file is read on first use, so only what a rule asks for is loaded. */
+export const commitTree = (root, commit) => {
+    const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", maxBuffer: 1 << 28 });
+    const modes = new Map(
+        git("ls-tree", "-r", "-z", commit)
+            .split("\0")
+            .filter(Boolean)
+            .map((entry) => [entry.slice(entry.indexOf("\t") + 1), entry.slice(0, 6)]),
+    );
+    const cache = new Map();
+    const content = (path) => {
+        if (!cache.has(path)) {
+            cache.set(path, git("show", `${commit}:${path}`));
+        }
+
+        return cache.get(path);
+    };
+
+    return {
+        files: [...modes.keys()],
+        linkTarget: (path) => (modes.get(path) === "120000" ? content(path) : undefined),
+        read: (path) => (modes.get(path)?.startsWith("100") ? content(path) : ""),
+    };
+};
+
 /** A tree held in memory, for the tests: `files` maps a path to its text, `links` a path to its target. */
 export const memoryTree = (files, links = {}) => {
     return {
@@ -190,6 +215,30 @@ export const countFindings = (findings) => {
 
     return sorted(counts, sorted);
 };
+
+/**
+ * How many findings the files of `excess` already have in `tree`, as a baseline. A branch does not answer for what its target
+ * branch brought in: a pull request merged after the baseline was written can hold findings the baseline does not know.
+ */
+export const alreadyThere = (rules, tree, excess) => {
+    const ids = new Set(excess.map(({ rule }) => rule));
+    const paths = new Set(excess.map(({ path }) => path));
+    const active = rules
+        .filter((rule) => ids.has(rule.id))
+        .map((rule) => (rule.files ? { ...rule, files: (path) => paths.has(path) && rule.files(path) } : rule));
+
+    return countFindings(runRules(active, tree));
+};
+
+/** The higher number of the two for every entry. */
+export const mergeBaselines = (first, second) =>
+    Object.fromEntries(
+        [...new Set([...Object.keys(first), ...Object.keys(second)])].map((rule) => {
+            const paths = new Set([...Object.keys(first[rule] ?? {}), ...Object.keys(second[rule] ?? {})]);
+
+            return [rule, Object.fromEntries([...paths].map((path) => [path, Math.max(first[rule]?.[path] ?? 0, second[rule]?.[path] ?? 0)]))];
+        }),
+    );
 
 /** The findings of every file that has more of them than the baseline allows, and the entries that could now be lowered. */
 export const compareWithBaseline = (findings, baseline) => {

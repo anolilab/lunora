@@ -1,14 +1,16 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import type { HealthFetch } from "../../src/util/health-probe";
 import { HEALTH_PATH, HEALTH_READY_PATH, joinHealthUrl, probeHealth } from "../../src/util/health-probe";
 
 // The probe reads the sign-in `lunora access login` stored; point it at an empty config home so no test depends on the developer's own.
-vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "lunora-probe-config-")));
+const configHome = mkdtempSync(join(tmpdir(), "lunora-probe-config-"));
+
+vi.stubEnv("XDG_CONFIG_HOME", configHome);
 
 /** No real waiting between retries — the delay is injected in every test here. */
 const noSleep = async (): Promise<void> => {};
@@ -23,6 +25,10 @@ describe("joinHealthUrl", () => {
 });
 
 describe("probeHealth", () => {
+    afterAll(() => {
+        rmSync(configHome, { force: true, recursive: true });
+    });
+
     it("is green on a 2xx and asks only once by default", async () => {
         expect.assertions(3);
 

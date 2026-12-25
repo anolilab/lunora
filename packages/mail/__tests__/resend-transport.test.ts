@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import createMailer from "../src/create-mailer";
 import { consumeQueuedSend } from "../src/queue";
@@ -287,6 +287,9 @@ describe("resend transport error mapping", () => {
             expect.assertions(2);
 
             vi.useFakeTimers();
+            onTestFinished(() => {
+                vi.useRealTimers();
+            });
 
             sendEmail.mockReturnValue(
                 new Promise(() => {

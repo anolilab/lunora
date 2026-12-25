@@ -286,6 +286,8 @@
 
             - "name": "Git checkout"
               "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
+              "with":
+                  "fetch-depth": "2" # the merge commit and its first parent, the target branch
 
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
@@ -298,7 +300,15 @@
                   "run-npm-audit": "false"
                   "run-signatures-audit": "false"
 
+            # On a pull request and in the merge queue the checkout is a merge commit, so its first parent is the target branch: the
+            # change answers only for what it adds.
             - "name": "Check the repository rules"
+              "if": "github.event_name == 'pull_request' || github.event_name == 'merge_group'"
+              "run": "pnpm run lint:repo-rules --base HEAD^1"
+
+            # A manual run has no target branch: `HEAD^1` would be the branch's own previous commit, which would let its findings pass.
+            - "name": "Check the repository rules (baseline only)"
+              "if": "github.event_name != 'pull_request' && github.event_name != 'merge_group'"
               "run": "pnpm run lint:repo-rules"
 
     "oxfmt":

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { MailboxSink } from "../src/capture-transport";
 import { createCaptureTransport } from "../src/capture-transport";
@@ -58,6 +58,9 @@ describe("createCaptureTransport", () => {
         expect.assertions(1);
 
         vi.useFakeTimers();
+        onTestFinished(() => {
+            vi.useRealTimers();
+        });
 
         const sink: MailboxSink = {
             record: async () =>
