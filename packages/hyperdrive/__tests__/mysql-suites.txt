@@ -5,11 +5,11 @@
 __tests__/create-hyperdrive.test.ts
 __tests__/global-atomic-writes.integration.test.ts
 __tests__/global-collation-parity.test.ts
+__tests__/global-field-roots.mysql.integration.test.ts
 __tests__/global-json-paths.test.ts
 __tests__/global-legacy-collation.mysql.integration.test.ts
 __tests__/global-mysql.integration.test.ts
 __tests__/global-null-placement.test.ts
-__tests__/global-field-roots.integration.test.ts
 __tests__/global-rename-case.mysql.integration.test.ts
 __tests__/global-rename-race.integration.test.ts
 __tests__/global-rename.integration.test.ts

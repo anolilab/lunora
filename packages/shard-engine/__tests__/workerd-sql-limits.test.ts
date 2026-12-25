@@ -11,7 +11,7 @@ import { renderSql, sqliteInList, unionAll } from "../src/drizzle";
 import { buildSeekBeforeWhere, buildSeekWhere } from "../src/query-args";
 import runSql from "../src/run-sql";
 import { WORKERD_SQLITE_LIMITS } from "../src/sql-engine";
-import { rawText, textFragments } from "../src/where-fragments";
+import { rawText, realReferenceSql, textFragments } from "../src/where-fragments";
 import { compileWhereSql } from "../src/where-sql";
 import createSqliteExec from "./_helpers/node-sqlite";
 
@@ -258,6 +258,24 @@ describe("bound-parameter cap", () => {
 
         expect(params).toHaveLength(3);
         expect(text.match(/json_each/gu)).toHaveLength(3);
+    });
+
+    it("budgets the extra path placeholders of a path leaf read as a REAL", () => {
+        expect.assertions(1);
+
+        // A path reference binds its `$.path`, and the REAL wrap repeats the reference three times: four placeholders per leaf, not two.
+        const pathStrategy = {
+            ...strategy,
+            fieldRef: (field: string): SQL => dsql`json_extract("doc", ${`$.${field}`})`,
+            realReference: realReferenceSql,
+        };
+        const leaves = Array.from({ length: 22 }, (_unused, index) => {
+            return { [`obj.n${String(index)}`]: 1_700_000_000_123_456_800 };
+        });
+        const items = Array.from({ length: 20 }, (_unused, index) => `id-${String(index)}`);
+        const compiled = compileWhereSql({ AND: [...leaves, { id: { in: items } }] }, pathStrategy);
+
+        expect(renderSql("sqlite", compiled!).params.length).toBeLessThanOrEqual(WORKERD_SQLITE_LIMITS.boundParams);
     });
 
     it("chunks a bulk insert so no one statement passes the cap", async () => {
