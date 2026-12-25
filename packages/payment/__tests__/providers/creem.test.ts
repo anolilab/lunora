@@ -119,6 +119,24 @@ describe("creem adapter", () => {
         expect((body.metadata as { referenceId?: string }).referenceId).toBe("user_1");
     });
 
+    it("credits the sale to the partner whose affiliate code it is given, and sends nothing when it has none", async () => {
+        expect.assertions(3);
+
+        const calls: RecordedCall[] = [];
+        const adapter = createCreemAdapter({ client: () => makeClient(calls), webhookSecret: SECRET });
+        const input = { checkoutToken: "tok_1", mode: "subscription", priceId: "prod_pro", referenceId: "org_1", successUrl: "https://x/ok" } as const;
+
+        expect(adapter.capabilities.affiliateCode).toBe(true);
+
+        await adapter.createCheckout({ ...input, affiliateCode: "AFF80NI3XK0L" });
+        await adapter.createCheckout(input);
+
+        const bodies = calls.filter((call) => call.name === "checkout").map((call) => call.args[0] as Record<string, unknown>);
+
+        expect(bodies[0]).toMatchObject({ affiliateCode: "AFF80NI3XK0L" });
+        expect("affiliateCode" in (bodies[1] as object)).toBe(false);
+    });
+
     it("starts an unbound checkout without prefilling a foreign customer's email (security regression)", async () => {
         expect.assertions(1);
 

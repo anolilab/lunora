@@ -377,7 +377,7 @@ export const createPolarAdapter = (options: PolarAdapterOptions): PaymentAdapter
             return subscriptionFromPolar(subscription);
         },
 
-        capabilities: { checkoutExpiry: false, merchantOfRecord: true, portal: true, referenceSource: "metadata", usageMetering: true },
+        capabilities: { affiliateCode: false, checkoutExpiry: false, merchantOfRecord: true, portal: true, referenceSource: "metadata", usageMetering: true },
 
         capturePayment: (_input: CaptureInput) => notSupported("manual capture"),
 

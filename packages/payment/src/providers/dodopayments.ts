@@ -379,7 +379,7 @@ export const createDodoPaymentsAdapter = (options: DodoPaymentsAdapterOptions): 
             return subscriptionFromDodo(await client.subscriptions.update(subscriptionId, body));
         },
 
-        capabilities: { checkoutExpiry: false, merchantOfRecord: true, portal: true, referenceSource: "metadata", usageMetering: true },
+        capabilities: { affiliateCode: false, checkoutExpiry: false, merchantOfRecord: true, portal: true, referenceSource: "metadata", usageMetering: true },
 
         capturePayment: (_input: CaptureInput) => notSupported("manual capture"),
 

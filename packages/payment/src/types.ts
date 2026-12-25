@@ -34,6 +34,12 @@ export type ProviderId = "autumn" | "creem" | "dev" | "dodopayments" | "polar" |
  */
 export interface ProviderCapabilities {
     /**
+     * Honours `CheckoutRequest.affiliateCode`, crediting the sale to a partner of the provider's own affiliate programme. Optional so an
+     * adapter written before it still compiles; absent reads as `false`.
+     */
+    readonly affiliateCode?: boolean;
+
+    /**
      * Honours `CheckoutRequest.expiresAt`, so a hosted checkout stops being payable at a time the
      * caller sets. Optional so an adapter written before it still compiles; absent reads as `false`.
      */
@@ -180,6 +186,17 @@ export interface CustomerRef {
  * for the authorized `referenceId`, never supplied by the caller.
  */
 export interface CheckoutRequest {
+    /**
+     * A partner's referral code from the provider's own affiliate programme, to credit this checkout's sale to them. Refused with
+     * `PROVIDER_ERROR` on an adapter whose `capabilities.affiliateCode` is false: dropping it would hand the buyer a purchase the partner
+     * is never paid for.
+     *
+     * The code is checked by the provider, which refuses one that is invalid, inactive or another store's before it creates a checkout.
+     * That refusal reaches the caller as the provider's error, so whether to start the checkout again without the code is the caller's call.
+     *
+     * Part of the derived idempotency key, like `expiresAt`: a checkout with another code is a new request, not a replay.
+     */
+    readonly affiliateCode?: string;
     /** Where an abandoned checkout returns to. Creem has no cancel URL, so its adapter ignores it. */
     readonly cancelUrl?: string;
 

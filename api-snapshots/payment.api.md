@@ -577,6 +577,7 @@ interface PortalInput {
 
 ```ts
 interface ProviderCapabilities {
+    readonly affiliateCode?: boolean;
     readonly checkoutExpiry?: boolean;
     readonly merchantOfRecord: boolean;
     readonly portal: boolean;
@@ -1473,6 +1474,7 @@ public API and is gated as one. Listed once per package, sorted by name.
 
 ```ts
 interface CheckoutRequest {
+    readonly affiliateCode?: string;
     readonly cancelUrl?: string;
     readonly email?: string;
     readonly expiresAt?: number;
