@@ -114,6 +114,10 @@ const DEFINED = `${PREAMBLE}
             ]),
         )
         .query(async () => []);
+
+    export const quoted = c.query
+        .use(rls([{ "effect": "forbid", on: "read", table: "quotedSecrets", when: () => true }]))
+        .query(async () => []);
 `;
 
 let workdir: string;
@@ -179,6 +183,14 @@ describe("discoverRlsMetadata", () => {
 
         expect(policies).toContainEqual({ effect: "forbid", file: "defined", on: "read", procedure: "literal", table: "secrets" });
         expect(policies).toContainEqual({ file: "defined", on: "read", procedure: "literal", table: "notes" });
+    });
+
+    it("reads the effect of a policy literal whose `effect` key is quoted", () => {
+        expect.assertions(1);
+
+        const { policies } = discoverRlsMetadata(project, join(workdir, "lunora"));
+
+        expect(policies).toContainEqual({ effect: "forbid", file: "defined", on: "read", procedure: "quoted", table: "quotedSecrets" });
     });
 
     it("reads an effect held in a const, shorthand or template literal, and skips one it cannot read", () => {

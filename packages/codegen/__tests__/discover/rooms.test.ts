@@ -49,6 +49,20 @@ export const chat = defineRoom({ name: "chat", message: v.object({ text: v.strin
         expect(room?.lifecycle).toBeUndefined();
     });
 
+    it("reads the name of a room whose keys are quoted", () => {
+        expect.assertions(1);
+
+        writeLunoraSource(
+            "rooms.ts",
+            `import { defineRoom, v } from "@lunora/server";
+export const chat = defineRoom({ "name": "chat", message: v.object({ text: v.string() }), onMessage: () => undefined });`,
+        );
+
+        const [room] = discover();
+
+        expect(room?.channel).toStrictEqual({ kind: "room", name: "chat" });
+    });
+
     it("reads a room registered through a namespace import, not only a named one", () => {
         expect.assertions(1);
 

@@ -1,7 +1,7 @@
 import type { CallExpression, Node as TsNode, ObjectLiteralExpression } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
-import { symbolConstInitializer, unwrapExpression } from "../../ast";
+import { findObjectProperty, symbolConstInitializer, unwrapExpression } from "../../ast";
 import { resolvesToImportedName } from "../../callee";
 
 /**
@@ -48,7 +48,7 @@ const effectOf = (property: TsNode): string | undefined => {
 const policyObjectOf = (node: TsNode | undefined): PolicyLiteral | undefined => {
     if (node && Node.isObjectLiteralExpression(node)) {
         // A literal passed to rls() as it is refuses at runtime when it says `effect: "forbid"`, as forbid() does.
-        const property = node.getProperty("effect");
+        const property = findObjectProperty(node, "effect");
 
         if (property === undefined) {
             return { forbid: false, object: node };

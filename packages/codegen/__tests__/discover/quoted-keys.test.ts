@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { discoverContainers } from "../../src/discover/containers";
 import discoverCrons from "../../src/discover/crons";
+import discoverFunctions from "../../src/discover/functions";
 import discoverSchema from "../../src/discover/schema";
 import type { DefaultScheduledContainerIR } from "../../src/ir";
 import { parseObjectShape } from "../../src/parse-validator";
@@ -107,6 +108,21 @@ describe("quoted object keys read as their runtime key", () => {
         const literal = source.getVariableDeclarationOrThrow("shape").getInitializerOrThrow();
 
         expect(parseObjectShape(literal as Parameters<typeof parseObjectShape>[0])).toStrictEqual({ count: { kind: "number" }, email: { kind: "string" } });
+    });
+
+    it("reads the `.expose()` and `.x402()` options of a lazy registry when their keys are quoted", () => {
+        expect.assertions(2);
+
+        write(
+            "lunora/base.ts",
+            `import { query } from "@lunora/server"; export const base = query.expose({ "rest": true, "cache": { "maxAge": 60, "scope": "public" } }).x402({ "price": "$0.10" });`,
+        );
+        write("lunora/posts.ts", `import { base } from "./base"; export const list = base.query(() => "unused");`);
+
+        const [list] = discoverFunctions(newProject(), join(workdir, "lunora"), { lazyFunctions: true });
+
+        expect(list?.expose).toStrictEqual({ cache: { maxAge: 60, scope: "public" }, rest: true });
+        expect(list?.x402).toStrictEqual({ price: "$0.10" });
     });
 
     it("reads quoted container build args and wrangler settings", () => {

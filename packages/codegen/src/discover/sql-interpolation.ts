@@ -3,7 +3,7 @@ import { Node, SyntaxKind } from "ts-morph";
 
 import { isArgumentDerived } from "../argument-taint";
 import type { SqlInterpolationIR } from "../ir";
-import { bindingKeyName, collectCallRows, isConstDeclaration, unwrapExpression } from "./ast";
+import { bindingKeyName, collectCallRows, findObjectProperty, isConstDeclaration, unwrapExpression } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { isContextSurface } from "./context-root";
 
@@ -72,7 +72,7 @@ const boundSourceOf = (node: TsNode): TsNode | undefined => {
         Node.isSpreadAssignment(member) || (Node.isPropertyAssignment(member) && Node.isComputedPropertyName(member.getNameNode()));
     const property =
         Node.isObjectLiteralExpression(literal) && !literal.getProperties().some((member) => overridable(member))
-            ? literal.getProperty(bindingKeyName(declaration))
+            ? findObjectProperty(literal, bindingKeyName(declaration))
             : undefined;
 
     if (Node.isShorthandPropertyAssignment(property)) {

@@ -18,7 +18,7 @@ import { Node, SyntaxKind } from "ts-morph";
 import type { CoverageProblem, TableClassification } from "../../../../shared/privacy-coverage";
 import { AUTH_DEFAULT_TABLES, checkCoverage, classifyTables } from "../../../../shared/privacy-coverage";
 import type { TableIR, ValidatorIR } from "../ir";
-import { descendantsOfKind, listLunoraSourceFiles } from "./ast";
+import { descendantsOfKind, findObjectProperty, listLunoraSourceFiles } from "./ast";
 
 /** The package whose declaration turns the lint on. Read from the same manifest signal `studio-features` uses. */
 const PRIVACY_PACKAGE = "@lunora/privacy";
@@ -81,7 +81,7 @@ const assignmentsOf = (object: ObjectLiteralExpression): Node[] => object.getPro
 
 /** The object literal under `name` in `object`, or `undefined` when it is not a literal. */
 const literalProperty = (object: ObjectLiteralExpression, name: string): ObjectLiteralExpression | undefined => {
-    const property = object.getProperty(name);
+    const property = findObjectProperty(object, name);
     const value = Node.isPropertyAssignment(property) ? property.getInitializer() : undefined;
 
     return value !== undefined && Node.isObjectLiteralExpression(value) ? value : undefined;
