@@ -3,6 +3,30 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-25T13:11:55.065Z",
+      "key": "@lunora/ai@0.1.0-alpha.4"
+    },
+    {
+      "at": "2026-12-25T13:11:55.065Z",
+      "key": "@lunora/agent@0.1.0-alpha.4"
+    },
+    {
+      "at": "2026-12-25T13:11:55.065Z",
+      "key": "@lunora/auth@1.0.0-alpha.304"
+    },
+    {
+      "at": "2026-12-25T13:11:55.065Z",
+      "key": "@lunora/runtime@1.0.0-alpha.341"
+    },
+    {
+      "at": "2026-12-25T13:11:55.065Z",
+      "key": "@lunora/cli@1.0.0-alpha.572"
+    },
+    {
+      "at": "2026-12-25T13:11:55.065Z",
+      "key": "@lunora/studio@1.0.0-alpha.419"
+    },
+    {
       "at": "2026-12-25T12:55:41.269Z",
       "key": "@lunora/errors@1.0.0-alpha.122"
     },
@@ -377,32 +401,8 @@
     {
       "at": "2026-12-23T10:48:07.743Z",
       "key": "@lunora/bindings@1.0.0-alpha.159"
-    },
-    {
-      "at": "2026-12-23T10:48:07.743Z",
-      "key": "@lunora/browser@0.1.0-alpha.1"
-    },
-    {
-      "at": "2026-12-23T10:48:07.743Z",
-      "key": "@lunora/container@0.1.0-alpha.1"
-    },
-    {
-      "at": "2026-12-23T10:48:07.743Z",
-      "key": "@lunora/codegen@1.0.0-alpha.505"
-    },
-    {
-      "at": "2026-12-23T10:48:07.743Z",
-      "key": "@lunora/testing@1.0.0-alpha.353"
-    },
-    {
-      "at": "2026-12-23T10:48:07.743Z",
-      "key": "@lunora/seed@1.0.0-alpha.289"
-    },
-    {
-      "at": "2026-12-23T10:48:07.743Z",
-      "key": "@lunora/studio@1.0.0-alpha.415"
     }
   ],
-  "updatedAt": "2026-12-25T12:55:41.270Z",
+  "updatedAt": "2026-12-25T13:11:55.066Z",
   "version": 1
 }
