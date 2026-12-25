@@ -16,6 +16,9 @@ const isOnline = async (): Promise<boolean> =>
         () => false,
     );
 
+/** Deadline for the codeload preflight; a timeout reads as "cannot tell" and never blocks the scaffold. */
+const PREFLIGHT_TIMEOUT_MS = 10_000;
+
 /** `gh:owner/repo[/subdir][#ref]` (and the `github:` alias). Captures owner, repo, optional ref. */
 const GITHUB_SOURCE = /^(?:gh|github):([^/]+)\/([^#/]+)(?:\/[^#]*)?(?:#(.+))?$/;
 
@@ -52,7 +55,7 @@ const templateRefExists = async (source: string): Promise<boolean | undefined> =
     const url = `https://codeload.github.com/${parsed.owner}/${parsed.repo}/tar.gz/${parsed.ref}`;
 
     try {
-        const response = await fetch(url, { method: "HEAD" });
+        const response = await fetch(url, { method: "HEAD", signal: AbortSignal.timeout(PREFLIGHT_TIMEOUT_MS) });
 
         if (response.status === 404) {
             return false;

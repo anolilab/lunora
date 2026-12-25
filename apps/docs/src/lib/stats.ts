@@ -3,6 +3,9 @@
 // visit (each such call would hit a Worker cold start).
 import statsUrl from "@/data/stats.json?url";
 
+/** Deadline for reading the prebuilt stats asset, body included. */
+const STATS_TIMEOUT_MS = 10_000;
+
 export interface MonthlyDataPoint {
     downloads: number;
     month: string;
@@ -17,7 +20,7 @@ export interface DownloadStats {
 }
 
 export const getStats = async (): Promise<DownloadStats> => {
-    const response = await fetch(statsUrl);
+    const response = await fetch(statsUrl, { signal: AbortSignal.timeout(STATS_TIMEOUT_MS) });
 
     if (!response.ok) {
         throw new Error(`Failed to load download stats: HTTP ${String(response.status)}`);

@@ -482,6 +482,9 @@ const IMAGE_SIZE = /^[1-9]\d*x[1-9]\d*$/u;
 /** Byte cap for a `URL`/raw document handed to `ai.toMarkdown`, so an accidental huge download cannot reach the binding. */
 const AI_MARKDOWN_MAX_BYTES = 20 * 1024 * 1024;
 
+/** Deadline for downloading a `toMarkdown` URL input, body included. */
+const AI_MARKDOWN_FETCH_TIMEOUT_MS = 30_000;
+
 /**
  * The provider SDKs refuse to build without an API key, so the gateway path passes
  * this placeholder. {@link withoutProviderAuth} strips it before the request leaves,
@@ -589,7 +592,7 @@ const resolveMarkdownDocument = async (input: AiToMarkdownInput, options: AiToMa
 
         // Redirects are not followed: a 3xx would otherwise reach a host that was
         // never checked. The caller passes the final URL instead.
-        const response = await fetch(input, { redirect: "manual" });
+        const response = await fetch(input, { redirect: "manual", signal: AbortSignal.timeout(AI_MARKDOWN_FETCH_TIMEOUT_MS) });
 
         if (!response.ok) {
             const redirect = response.status >= 300 && response.status < 400 ? "; redirects are not followed, so pass the final URL" : "";

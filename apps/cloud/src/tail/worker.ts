@@ -50,6 +50,9 @@ const trimTrailingSlash = (base: string): string => {
  */
 const MAX_TAIL_POST_BYTES = 8 * 1024 * 1024;
 
+/** Deadline for one log-flush POST; a timeout counts as a transport error and takes the one retry. */
+const TAIL_POST_TIMEOUT_MS = 15_000;
+
 /**
  * Group serialized batches into POST bodies of at most {@link MAX_TAIL_POST_BYTES}
  * UTF-8 bytes, so one oversized flush no longer loses every batch in it. A batch
@@ -118,7 +121,7 @@ const forwardTailBatches = (events: TailTraceItem[], environment: TailEnv): Prom
     // throw (a malformed URL) lands in the same catch.
     const send = async (body: string): Promise<Error | Response> => {
         try {
-            return await fetch(url, { body, headers, method: "POST" });
+            return await fetch(url, { body, headers, method: "POST", signal: AbortSignal.timeout(TAIL_POST_TIMEOUT_MS) });
         } catch (error) {
             return error instanceof Error ? error : new Error(String(error));
         }

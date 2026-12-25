@@ -14,8 +14,14 @@ import { LunoraError } from "@lunora/errors";
 /** Cloudflare's public Turnstile `siteverify` endpoint. */
 const TURNSTILE_VERIFY_ENDPOINT = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
+/**
+ * Deadline for the whole siteverify exchange, body read included. Sign-in awaits it, so a stalled
+ * endpoint would otherwise hang the request; a timeout surfaces as `SERVICE_UNAVAILABLE`.
+ */
+const SITEVERIFY_TIMEOUT_MS = 10_000;
+
 /** Minimal `fetch` shape we depend on, so callers can inject a stub in tests. */
-type FetchLike = (input: string, init?: { body?: BodyInit; headers?: Record<string, string>; method?: string }) => Promise<Response>;
+type FetchLike = (input: string, init?: { body?: BodyInit; headers?: Record<string, string>; method?: string; signal?: AbortSignal }) => Promise<Response>;
 
 interface VerifyTurnstileOptions {
     /**
@@ -122,6 +128,9 @@ const verifyTurnstile = async ({
         body.set("remoteip", remoteip);
     }
 
+    // One signal covers the request and the later `response.json()`: the deadline keeps running
+    // while the body streams, and an abort there rejects into the non-JSON branch below.
+    const signal = AbortSignal.timeout(SITEVERIFY_TIMEOUT_MS);
     let response: Response;
 
     try {
@@ -129,6 +138,7 @@ const verifyTurnstile = async ({
             body: body.toString(),
             headers: { "content-type": "application/x-www-form-urlencoded" },
             method: "POST",
+            signal,
         });
     } catch (error) {
         throw new LunoraError("SERVICE_UNAVAILABLE", "turnstile siteverify request failed", { cause: error, status: 503 });

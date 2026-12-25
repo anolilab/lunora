@@ -15,6 +15,9 @@
 /** Endpoint both dev hosts mount the policy-scaffold handler at. */
 const POLICY_SCAFFOLD_ENDPOINT = "/__lunora/policy-scaffold";
 
+/** Deadline for one scaffold request to the dev host, response body included. */
+const POLICY_SCAFFOLD_TIMEOUT_MS = 30_000;
+
 /** Write a new deny-by-default `name.policies.ts` stub. */
 interface ScaffoldPolicyRequest {
     readonly kind: "scaffoldPolicy";
@@ -65,6 +68,7 @@ const applyPolicyScaffold = async (request: PolicyScaffoldRequest): Promise<Poli
         body: JSON.stringify(request),
         headers: { "Content-Type": "application/json" },
         method: "POST",
+        signal: AbortSignal.timeout(POLICY_SCAFFOLD_TIMEOUT_MS),
     });
     const body = (await response.json()) as {
         diagnostics?: ReadonlyArray<string>;

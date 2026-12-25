@@ -43,6 +43,9 @@ export interface StudioSession {
     user: { email: string; id: string; name?: string };
 }
 
+/** Deadline for the session lookup; past it the visitor is treated as anonymous rather than the page hanging. */
+const SESSION_LOOKUP_TIMEOUT_MS = 5000;
+
 /**
  * Resolve the signed-in user, or `null` for an anonymous visitor. Never throws — a
  * failed session lookup is treated as "not signed in", so a transient auth outage
@@ -62,6 +65,7 @@ export const loadSession = createServerFn({ method: "GET" }).handler(async (): P
     try {
         const response = await fetch(new URL("/api/auth/get-session", getRequestUrl().origin), {
             headers: { accept: "application/json", cookie },
+            signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS),
         });
 
         if (!response.ok) {

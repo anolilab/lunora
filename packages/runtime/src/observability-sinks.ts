@@ -82,6 +82,9 @@ const groupByTrace = (signals: BufferedSignal[]): { byTrace: Map<string, Buffere
  */
 const MAX_TAIL_SAMPLER_FAILURE_REPORTS = 5;
 
+/** Deadline for one webhook POST, so an unresponsive endpoint cannot hold a `waitUntil`-kept request open. */
+const WEBHOOK_TIMEOUT_MS = 10_000;
+
 /**
  * Group a flush window by trace and apply the tail sampler, returning only the
  * signals that survive.
@@ -386,7 +389,12 @@ export const webhookSink = (options: WebhookSinkOptions): ObservabilitySink => {
     /** POST one already-redacted payload, keeping the send alive past the response. */
     const post = (payload: unknown, context?: ObservabilitySinkContext): void => {
         try {
-            const sent = fetch(url, { body: JSON.stringify(payload), headers: mergedHeaders, method: "POST" }).catch(() => {
+            const sent = fetch(url, {
+                body: JSON.stringify(payload),
+                headers: mergedHeaders,
+                method: "POST",
+                signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
+            }).catch(() => {
                 // Network error / non-OK response — intentionally ignored.
             });
 

@@ -125,3 +125,27 @@ describe("reserved fields win over caller attributes", () => {
         );
     });
 });
+
+describe("otlpSend deadline", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it.each([
+        ["a plain body", 10],
+        ["a gzipped body", OTLP_GZIP_THRESHOLD + 10],
+    ])("bounds the post of %s", async (_name, size) => {
+        expect.assertions(2);
+
+        const fetchMock = vi.fn<typeof fetch>(async () => new Response(null, { status: 200 }));
+
+        vi.stubGlobal("fetch", fetchMock);
+
+        await otlpSend("https://collector.example/v1/traces", { text: "x".repeat(size) }, {});
+
+        const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
+
+        expect(init.signal).toBeInstanceOf(AbortSignal);
+        expect(init.signal?.aborted).toBe(false);
+    });
+});

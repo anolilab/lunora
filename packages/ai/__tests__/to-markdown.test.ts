@@ -72,7 +72,7 @@ describe("ai.toMarkdown", () => {
         const binding = markdownBinding();
         const result = await createAi({ binding }).toMarkdown(new URL("https://example.com/docs/report.pdf"));
 
-        expect(fetchMock).toHaveBeenCalledWith(expect.any(URL), { redirect: "manual" });
+        expect(fetchMock).toHaveBeenCalledWith(expect.any(URL), { redirect: "manual", signal: expect.any(AbortSignal) });
         expect(result.markdown).toBe("# Hi");
         expect(binding.markdownCalls[0]?.document.name).toBe("report.pdf");
     });

@@ -732,3 +732,34 @@ describe("a rejected OTLP export", () => {
         expect(errorSpy).toHaveBeenCalledTimes(2);
     });
 });
+
+describe("an OTLP export deadline", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it("bounds each export so an unresponsive collector cannot hold the request open", async () => {
+        expect.assertions(2);
+
+        const fetchMock = vi.fn<typeof fetch>(async () => new Response(null, { status: 200 }));
+
+        vi.stubGlobal("fetch", fetchMock);
+
+        const collected: Promise<unknown>[] = [];
+        const telemetry = otlpTelemetry({
+            endpoint: "https://collector.test",
+            waitUntil: (promise) => {
+                collected.push(promise);
+            },
+        });
+
+        await runTools(telemetry, 1);
+        telemetry.flush();
+        await Promise.all(collected);
+
+        const init = fetchMock.mock.calls[0]![1]!;
+
+        expect(init.signal).toBeInstanceOf(AbortSignal);
+        expect(init.signal?.aborted).toBe(false);
+    });
+});
