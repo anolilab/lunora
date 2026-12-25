@@ -119,6 +119,26 @@ describe("user related panels, answers for a previous user", () => {
         expect(alert.textContent).toContain("load failed for c");
     });
 
+    it.each([
+        ["sessions", UserSessionsPanel, "listAuthSessions"],
+        ["accounts", UserAccountsPanel, "listAuthAccounts"],
+    ] as const)("%s: drops the last error while the same user's list loads again", async (_name, Panel, method) => {
+        expect.assertions(2);
+
+        const mock = createMockClient();
+
+        mock[method].mockRejectedValueOnce(new Error("load failed")).mockReturnValueOnce(new Promise<never>(() => {}));
+
+        const ui = (version: number) => withClient(mock, <Panel busy={false} runAction={noop} userId="a" version={version} />);
+        const { rerender } = render(ui(0));
+
+        await expect(screen.findByRole("alert")).resolves.toBeDefined();
+
+        rerender(ui(1));
+
+        expect(screen.queryByRole("alert")).toBeNull();
+    });
+
     it("passkeys: ignores the previous user's slow answer", async () => {
         expect.assertions(2);
 
