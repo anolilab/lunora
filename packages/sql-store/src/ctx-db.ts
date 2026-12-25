@@ -133,7 +133,7 @@ import { decodeWire, encodeWire, needsWireEncoding, parseWire } from "@lunora/wi
 import { SQL, sql } from "drizzle-orm";
 
 import { assertWithinBatchCap, resolveBatchCap } from "../../../shared/batch-cap";
-import { isFieldPath, readFieldPath } from "../../../shared/json-field-path";
+import { isFieldPath, readFieldPath, rootOfFieldPath } from "../../../shared/json-field-path";
 import { memoizePromise } from "../../../shared/promise-memo";
 import asSql from "./as-sql";
 import type { LegacyTextColumns } from "./column-provisioning";
@@ -903,6 +903,24 @@ const assertReducibleBySql = (definition: SchemaLike["tables"][string], field: s
     }
 };
 
+/** The columns every table has beside its declared fields: the id (under both spellings) and the creation time. */
+const SYSTEM_FIELD_ROOTS: ReadonlySet<string> = new Set([...ID_ORDER_FIELDS, "_creationTime"]);
+
+/**
+ * Refuses a field whose root is not a column the table declares or one of {@link SYSTEM_FIELD_ROOTS}. A field name is
+ * quoted as a SQL identifier, and SQLite and MySQL resolve an identifier case-insensitively: `SSN` would read the
+ * declared `ssn` through a check that compares names exactly (a mask), and a physical column the schema no longer
+ * declares would still answer a filter or a sort. The comparison is exact on every engine.
+ * @throws LunoraError `BAD_REQUEST` naming the field
+ */
+const assertDeclaredField = (definition: SchemaLike["tables"][string], tableName: string, field: string, label: string): void => {
+    const root = rootOfFieldPath(field);
+
+    if (!SYSTEM_FIELD_ROOTS.has(root) && !Object.hasOwn(definition.shape, root)) {
+        throw new LunoraError("BAD_REQUEST", `${label}: "${field}" is not a field of table "${tableName}"`);
+    }
+};
+
 /** Applies {@link assertReducibleBySql} to every field a `groupBy` scan hands to SQL: the `by` keys and the reducer's own field. */
 const assertGroupByReducibleBySql = (
     definition: SchemaLike["tables"][string],
@@ -911,10 +929,12 @@ const assertGroupByReducibleBySql = (
     agg: { field?: string; op: string },
 ): void => {
     for (const field of by) {
+        assertDeclaredField(definition, tableName, field, `groupBy(${tableName}, { by: [..."${field}"] })`);
         assertReducibleBySql(definition, field, `groupBy(${tableName}, { by: [..."${field}"] })`);
     }
 
     if (agg.field !== undefined) {
+        assertDeclaredField(definition, tableName, agg.field, `groupBy(${tableName}, { agg: { op: "${agg.op}", field: "${agg.field}" } })`);
         assertReducibleBySql(definition, agg.field, `groupBy(${tableName}, { agg: { op: "${agg.op}", field: "${agg.field}" } })`);
     }
 };
@@ -2057,15 +2077,22 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         }
 
         const tableName = Object.keys(schema.tables).find((name) => schema.tables[name] === definition);
+
+        if (tableName === undefined) {
+            throw new LunoraError("INTERNAL", "where strategy requested for a table definition outside the schema");
+        }
+
         const strategy: WhereSqlStrategy = {
             ...whereSqlStrategyBase,
             // A column left on a case-folding or PAD SPACE collation compares exactly under an explicit one. It is applied to
             // every use of the reference, so a policy and a caller's filter on that column both mean what they say; the
             // price is that the column's own index cannot serve the comparison until the table is converted.
             fieldRef: (field) => {
+                assertDeclaredField(definition, tableName, field, `where(${tableName})`);
+
                 const reference = fieldRefSql(dialect, field);
 
-                return tableName !== undefined && !isFieldPath(field) && legacyText.get(tableName)?.has(physicalColumn(field)) === true
+                return !isFieldPath(field) && legacyText.get(tableName)?.has(physicalColumn(field)) === true
                     ? sql`${reference} COLLATE ${sql.raw(MYSQL_EXACT_COLLATION)}`
                     : reference;
             },
@@ -3956,6 +3983,10 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             tableName,
         });
 
+        for (const key of orderKeys) {
+            assertDeclaredField(definition, tableName, key.field, `orderBy(${tableName})`);
+        }
+
         const whereCondition = compileWhereSql(predicate, whereSqlStrategyFor(definition));
         const orderBy = compileOrderBySql(orderKeys, dialect);
 
@@ -4514,6 +4545,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 }
             }
 
+            assertDeclaredField(definition, tableName, aggOptions.field, `aggregate(${tableName}, { op: "${aggOptions.op}", field: "${aggOptions.field}" })`);
             assertReducibleBySql(definition, aggOptions.field, `aggregate(${tableName}, { op: "${aggOptions.op}", field: "${aggOptions.field}" })`);
 
             const whereCondition = compileWhereSql(resolved, whereSqlStrategyFor(definition));
@@ -5369,7 +5401,12 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             // companion, so every column it names is qualified.
             const mainTableStrategy: WhereSqlStrategy = {
                 ...whereSqlStrategyFor(definition),
-                fieldRef: (field) => sql`m.${columnRefSql(field)}`,
+                // Replaces the base reference, so it repeats the base's declared-field check.
+                fieldRef: (field) => {
+                    assertDeclaredField(definition, tableName, field, `where(${tableName})`);
+
+                    return sql`m.${columnRefSql(field)}`;
+                },
                 // `isPushableWhere` keeps every path out of this `where`, and the inherited guard would not carry the `m.` qualifier.
                 rangeTypeGuard: () => {
                     throw new LunoraError("INTERNAL", "a path range is never pushed into a search");
