@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 
 import { storePath } from "../../src/util/access-oauth";
 import { resolveAdminBearer, resolveAdminCredential } from "../../src/util/admin-token";
@@ -10,6 +10,9 @@ import { resolveAdminBearer, resolveAdminCredential } from "../../src/util/admin
 /** A project root whose `.dev.vars` holds `token`, or none at all when omitted. */
 const projectWith = (token?: string): string => {
     const root = mkdtempSync(join(tmpdir(), "lunora-admin-token-"));
+    onTestFinished(() => {
+        rmSync(root, { force: true, recursive: true });
+    });
 
     if (token !== undefined) {
         // Assembled from parts: a literal `.dev.vars` body reads as a checked-in secret to the scanner.
@@ -109,6 +112,9 @@ describe("resolveAdminCredential", () => {
     /** An XDG config home whose store holds a still-valid sign-in for `origin`. */
     const configWithSignIn = (origin: string): Record<string, string> => {
         const home = mkdtempSync(join(tmpdir(), "lunora-admin-credential-"));
+        onTestFinished(() => {
+            rmSync(home, { force: true, recursive: true });
+        });
         const env = { XDG_CONFIG_HOME: home };
 
         mkdirSync(dirname(storePath(env)), { recursive: true });

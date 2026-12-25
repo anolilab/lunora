@@ -56,6 +56,20 @@ const cases = {
         ],
         path: "packages/a/src/b.ts",
     },
+    "fake-timers-not-restored": {
+        bad: [
+            `it("a", () => { vi.useFakeTimers(); run(); expect(a).toBe(1); vi.useRealTimers(); });`,
+            `it("a", () => { vi.useFakeTimers({ toFake: ["Date"] }); run(); });`,
+        ],
+        good: [
+            `afterEach(() => { vi.useRealTimers(); }); it("a", () => { vi.useFakeTimers(); run(); });`,
+            `it("a", () => { vi.useFakeTimers(); onTestFinished(() => { vi.useRealTimers(); }); run(); });`,
+            `it("a", () => { vi.useFakeTimers(); try { run(); } finally { vi.useRealTimers(); } });`,
+            `const stop = () => { vi.useRealTimers(); }; afterEach(stop); it("a", () => { vi.useFakeTimers(); });`,
+            `export const freeze = () => { vi.useFakeTimers(); };`,
+        ],
+        path: "packages/a/__tests__/b.test.ts",
+    },
     "guessable-temp-file": {
         bad: [
             'writeFileSync(`${file}.tmp`, bytes, { flag: "w" });',
@@ -109,6 +123,22 @@ const cases = {
             `await expect(run()).rejects.toThrow(/not allowed/);`,
             `await expect(run()).rejects.toMatchObject({ code: "FORBIDDEN" });`,
             `await run().then(() => "ok", (error) => error.code);`,
+        ],
+        path: "packages/a/__tests__/b.test.ts",
+    },
+    "temp-directory-not-removed": {
+        bad: [
+            `it("a", () => { const dir = mkdtempSync(join(tmpdir(), "x-")); run(dir); rmSync(dir, { recursive: true }); });`,
+            `const dir = mkdtempSync(join(tmpdir(), "x-")); it("a", () => { run(dir); });`,
+            `it("a", async () => { const dir = await mkdtemp(join(tmpdir(), "x-")); run(dir); });`,
+        ],
+        good: [
+            `it("a", () => { const dir = mkdtempSync(join(tmpdir(), "x-")); onTestFinished(() => { rmSync(dir, { recursive: true }); }); run(dir); });`,
+            `const dir = mkdtempSync(join(tmpdir(), "x-")); afterAll(() => { rmSync(dir, { recursive: true }); }); it("a", () => { run(dir); });`,
+            `it("a", () => { const dir = mkdtempSync(join(tmpdir(), "x-")); try { run(dir); } finally { rmSync(dir, { recursive: true }); } });`,
+            `beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "x-")); return () => { rmSync(dir, { recursive: true }); }; }); it("a", () => {});`,
+            `afterAll(removeTemporaryDirectories); it("a", async () => { dirs.push(await mkdtemp(join(tmpdir(), "x-"))); });`,
+            `export const makeFixture = () => mkdtempSync(join(tmpdir(), "x-"));`,
         ],
         path: "packages/a/__tests__/b.test.ts",
     },

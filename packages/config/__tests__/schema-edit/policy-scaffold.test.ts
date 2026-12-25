@@ -1,8 +1,8 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import type { ScaffoldFileResult, WireResult } from "../../src/schema-edit/policy-scaffold";
 import { classifyPolicyEdit, resolveServerModule, scaffoldPolicyFile, wireRlsIntoProcedure } from "../../src/schema-edit/policy-scaffold";
@@ -71,8 +71,17 @@ describe("resolveServerModule", () => {
         expect.assertions(3);
 
         const umbrella = mkdtempSync(join(tmpdir(), "lunora-policy-umbrella-"));
+        onTestFinished(() => {
+            rmSync(umbrella, { force: true, recursive: true });
+        });
         const granular = mkdtempSync(join(tmpdir(), "lunora-policy-granular-"));
+        onTestFinished(() => {
+            rmSync(granular, { force: true, recursive: true });
+        });
         const empty = mkdtempSync(join(tmpdir(), "lunora-policy-empty-"));
+        onTestFinished(() => {
+            rmSync(empty, { force: true, recursive: true });
+        });
 
         writeFileSync(join(umbrella, "package.json"), JSON.stringify({ dependencies: { lunorash: "^1.0.0" } }));
         writeFileSync(join(granular, "package.json"), JSON.stringify({ dependencies: { "@lunora/server": "^1.0.0" } }));

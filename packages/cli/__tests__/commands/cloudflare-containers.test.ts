@@ -1,8 +1,8 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { runContainersCommand } from "../../src/commands/cloudflare/containers/handler";
 import { execute } from "../../src/commands/cloudflare/handler";
@@ -35,6 +35,9 @@ const silentLogger = (): { errors: string[]; logger: Logger } => {
 /** A cwd whose nearest package.json declares npm, so `detectPackageManager` resolves npm. */
 const npmProjectCwd = (): string => {
     const dir = mkdtempSync(join(tmpdir(), "lunora-cli-containers-npm-"));
+    onTestFinished(() => {
+        rmSync(dir, { force: true, recursive: true });
+    });
     writeFileSync(join(dir, "package.json"), `{ "packageManager": "npm@10.9.0" }\n`, "utf8");
 
     return dir;
