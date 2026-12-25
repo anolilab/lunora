@@ -1,3 +1,7 @@
+## @lunora/agent [0.1.0-alpha.4](https://github.com/anolilab/lunora/compare/@lunora/agent@0.1.0-alpha.3...@lunora/agent@0.1.0-alpha.4) (2026-12-25)
+
+- fix: bound outgoing fetch calls with a timeout (#2252)
+
 ## @lunora/agent [0.1.0-alpha.3](https://github.com/anolilab/lunora/compare/@lunora/agent@0.1.0-alpha.2...@lunora/agent@0.1.0-alpha.3) (2026-12-24)
 
 - fix(agent): resolve tool calls by own property only (#2191)

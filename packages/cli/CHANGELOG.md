@@ -1,3 +1,8 @@
+## @lunora/cli [1.0.0-alpha.572](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.571...@lunora/cli@1.0.0-alpha.572) (2026-12-25)
+
+- fix(cli): retry a failed eval loader and stage profile writes safely (#2253)
+- fix: bound outgoing fetch calls with a timeout (#2252)
+
 ## @lunora/cli [1.0.0-alpha.571](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.570...@lunora/cli@1.0.0-alpha.571) (2026-12-24)
 
 - Merge commit from fork

@@ -1,3 +1,7 @@
+## @lunora/auth [1.0.0-alpha.304](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.303...@lunora/auth@1.0.0-alpha.304) (2026-12-25)
+
+- fix: bound outgoing fetch calls with a timeout (#2252)
+
 ## @lunora/auth [1.0.0-alpha.303](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.302...@lunora/auth@1.0.0-alpha.303) (2026-12-24)
 
 - Merge commit from fork
