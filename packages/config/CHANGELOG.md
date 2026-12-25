@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.515](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.514...@lunora/config@1.0.0-alpha.515) (2026-12-25)
+
+- fix(codegen,cli,config): read object-literal members whose key is quoted (#2266)
+
 ## @lunora/config [1.0.0-alpha.514](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.513...@lunora/config@1.0.0-alpha.514) (2026-12-24)
 
 - fix(cloud): refuse platform hostname labels as deployment aliases (#2238)

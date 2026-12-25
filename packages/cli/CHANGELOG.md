@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.574](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.573...@lunora/cli@1.0.0-alpha.574) (2026-12-25)
+
+- fix(codegen,cli,config): read object-literal members whose key is quoted (#2266)
+
 ## @lunora/cli [1.0.0-alpha.573](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.572...@lunora/cli@1.0.0-alpha.573) (2026-12-25)
 
 - fix(registry): measure the spend alert cap in bytes (#2269)

@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.514](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.513...@lunora/codegen@1.0.0-alpha.514) (2026-12-25)
+
+- fix(codegen,cli,config): read object-literal members whose key is quoted (#2266)
+
 ## @lunora/codegen [1.0.0-alpha.513](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.512...@lunora/codegen@1.0.0-alpha.513) (2026-12-25)
 
 - fix(codegen): canonicalise numeric v.literal forms (#2255)
