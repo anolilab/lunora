@@ -2,6 +2,7 @@ import { LunoraError } from "@lunora/errors";
 
 import { AGENT_RUNTIME_FUNCTIONS } from "../../../../shared/agent-naming";
 import type { AgentIR, FunctionIR, HttpRouteIR, MutatorIR, ShapeIR, WorkflowIR } from "../ir";
+import pascalCase from "../pascal-case";
 import { sanitizeNamespace } from "../paths";
 import { rebaseRelativeQualifiers, referencedDataModelImports, referenceReturnType, relocateBaseQualifiers } from "./qualifiers";
 import {
@@ -9,7 +10,6 @@ import {
     baseSpecifiers,
     GENERATED_HEADER,
     isSensitiveFunction,
-    pascalCase,
     renderArgsType,
     renderNamespaceTree,
     renderObjectKey,

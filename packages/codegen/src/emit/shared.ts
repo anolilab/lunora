@@ -131,9 +131,6 @@ const assertPropertyIdentifier = (value: string, context: string): void => {
     }
 };
 
-/** Upper-case the first character — turns an emitted value name into its PascalCase type name. */
-const pascalCase = (value: string): string => value.charAt(0).toUpperCase() + value.slice(1);
-
 /**
  * Emit a TS interface property: bare `name: T` when `name` is a JS identifier,
  * otherwise a quoted property name (`"weird name": T`). Quoted property names
@@ -476,7 +473,6 @@ export {
     isSensitiveFunction,
     jurisdictionLiteral,
     optionalValueToType,
-    pascalCase,
     renderArgsType,
     renderInsertInterface,
     renderNamespaceTree,

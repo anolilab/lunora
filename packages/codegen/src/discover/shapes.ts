@@ -7,6 +7,7 @@ import { Node, SyntaxKind } from "ts-morph";
 import { diagnosticAt } from "../diagnostics";
 import type { ShapeIR } from "../ir";
 import { isServerPackageModule } from "../module-specifiers";
+import pascalCase from "../pascal-case";
 import { declarationLineOf, findObjectProperty, unwrapToCallExpression } from "./ast";
 import { addressableExportNameOf } from "./attribution";
 import { argsFromCall } from "./functions/internal/expose";
@@ -136,9 +137,36 @@ const shapeMayReadIp = (call: CallExpression): boolean => {
     return renamedAndUsed || mayReadIp(call);
 };
 
+/** Refuse a shape whose generated `<Name>CollectionOptions` type is already taken by an earlier shape. */
+const claimInterfaceName = (taken: Map<string, string>, exportName: string, nameNode: TsNode): void => {
+    const interfaceName = pascalCase(exportName);
+
+    // collections.ts imports `LunoraCollectionOptions` (type) and `lunoraCollectionOptions` (value) from @lunora/db.
+    if (interfaceName === "Lunora") {
+        throw diagnosticAt(
+            nameNode,
+            `shape "${exportName}" would generate \`${interfaceName}CollectionOptions\`, which collections.ts already imports from @lunora/db; rename it`,
+        );
+    }
+
+    const clashing = taken.get(interfaceName);
+
+    if (clashing !== undefined) {
+        throw diagnosticAt(
+            nameNode,
+            `shapes "${clashing}" and "${exportName}" differ only in the case of their first letter and would generate the same \`${interfaceName}CollectionOptions\` type; rename one`,
+        );
+    }
+
+    taken.set(interfaceName, exportName);
+};
+
 /** Collect exported `defineShape` declarations from one source file. */
 const shapesFromSource = (source: SourceFile): ShapeIR[] => {
     const shapes: ShapeIR[] = [];
+    // Keyed by the emitter's own casing rule: two shapes mapping to one key would emit the same
+    // `<Name>CollectionOptions` interface twice into collections.ts.
+    const byInterfaceName = new Map<string, string>();
 
     for (const declaration of source.getVariableDeclarations()) {
         const callExpression = unwrapToCallExpression(declaration.getInitializer());
@@ -169,6 +197,8 @@ const shapesFromSource = (source: SourceFile): ShapeIR[] => {
         if (exportName === undefined) {
             continue;
         }
+
+        claimInterfaceName(byInterfaceName, exportName, nameNode);
 
         shapes.push({
             args: argsFromCall(callExpression),
