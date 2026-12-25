@@ -983,7 +983,7 @@ const frameChunk = (output: Validator | undefined, chunk: unknown): string => {
         // Checked here so a bad id is a LunoraError: the shared helper's plain Error
         // would reach the client as INTERNAL_SERVER_ERROR instead of INTERNAL.
         if (!isSafeHeaderValue(chunk.id)) {
-            throw new LunoraError("INTERNAL", "sseEvent id must not contain CR, LF or NUL");
+            throw new LunoraError("INTERNAL", "sseEvent id must not contain CR, LF, NUL or a character above U+00FF");
         }
 
         const data = output ? applyOutput(output, chunk.data) : chunk.data;

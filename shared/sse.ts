@@ -44,10 +44,12 @@ const SSE_KEEPALIVE_FRAME: string = ":ka\n\n";
 const SSE_IDLE_TIMEOUT_MS: number = SSE_KEEPALIVE_MS * 3;
 
 /**
- * Whether a value can sit on one SSE field line. A CR, LF or NUL would end the
- * line early and let the value inject `event:` / `data:` lines of its own.
+ * Whether a value can sit on one SSE field line, and come back as a header. A CR, LF or NUL
+ * would end the line early and let the value inject `event:` / `data:` lines of its own. A
+ * character above U+00FF cannot be written in a header at all (`new Headers()` throws), so an
+ * `id:` holding one would make every reconnect, which sends it back as `Last-Event-ID`, fail.
  */
-const isSafeHeaderValue = (value: string): boolean => !(value.includes("\r") || value.includes("\n") || value.includes("\0"));
+const isSafeHeaderValue = (value: string): boolean => !/[\0\n\r\u0100-\uffff]/u.test(value);
 
 /**
  * Format one SSE frame. Each ends with `\n\n`, the spec-required separator.
@@ -59,7 +61,7 @@ const isSafeHeaderValue = (value: string): boolean => !(value.includes("\r") || 
  */
 const sseFrame = (chunk: unknown, event?: "complete" | "error", id?: string): string => {
     if (id !== undefined && !isSafeHeaderValue(id)) {
-        throw new Error("SSE event id must not contain CR, LF or NUL");
+        throw new Error("SSE event id must not contain CR, LF, NUL or a character above U+00FF");
     }
 
     const data = JSON.stringify(chunk);
