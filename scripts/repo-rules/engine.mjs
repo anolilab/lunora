@@ -14,7 +14,8 @@ import { join } from "node:path";
 import { parseSync } from "oxc-parser";
 
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
-const DISABLE = /repo-rule-disable-next-line\s+([\w-]+)\s+--\s+\S/u;
+// Only a line that is itself a comment counts, not a string that holds the same words.
+const DISABLE = /^\s*(?:\/\/|\/\*|\{\s*\/\*|#|<!--)\s*repo-rule-disable-next-line\s+([\w-]+)\s+--\s+\S/u;
 const NOT_CHILDREN = new Set(["end", "parent", "range", "start", "type"]);
 
 /** The tracked files of a checkout. Files deleted from disk but still in the index read as empty. */

@@ -125,6 +125,11 @@ export const cachedRejection = {
             return;
         }
 
+        // `p ??= await import(…)` stores the module, so nothing is kept when the import fails.
+        if (node.right.type === "AwaitExpression") {
+            return;
+        }
+
         const { handled, isImport, source } = importChain(node.right);
         const opensOnce =
             node.operator === "??=" &&
@@ -138,7 +143,9 @@ export const cachedRejection = {
 
         const owner = enclosingFunction(parents);
 
-        if (owner && /\.catch\(|\bcatch\b/u.test(file.textOf(owner))) {
+        const clears = `${file.textOf(node.left)} = `;
+
+        if (owner && /\bcatch\b/u.test(file.textOf(owner)) && [`${clears}undefined`, `${clears}null`].some((text) => file.textOf(owner).includes(text))) {
             return;
         }
 
@@ -163,7 +170,7 @@ export const disableWithoutReason = {
     message: "Say why this line may break the rule: `eslint-disable-next-line <rule> -- <reason>`. Or fix the code and drop the comment.",
 };
 
-// These can print more than a pipe buffer holds. A command limited to one named file (`-- file.json`) cannot.
+// These can print more than a pipe buffer holds.
 const LONG_OUTPUT =
     /(?:^|[|;&(!]\s*|\b(?:if|then)\s+)(?:git\s+(?:diff|grep|log|ls-files|ls-tree|rev-list|show)|cargo\s+(?:metadata|tree)|find|gh|curl|pnpm\s+(?:list|ls|why)|npm\s+(?:list|ls)|tar\s+-?t|unzip\s+-l|jq)\b[^|]*\|\s*grep\s+(?:-[A-Za-z]*[qm]|--quiet|--max-count)/u;
 
@@ -172,11 +179,7 @@ export const pipeToQuietGrep = {
         let offset = 0;
 
         for (const line of file.text.replaceAll("\\\n", "  ").split("\n")) {
-            if (
-                LONG_OUTPUT.test(line.trim().replace(/^(?:- )?"?run"?:\s*["']?/u, "")) &&
-                !line.trim().startsWith("#") &&
-                !/\s--\s+\S+\.\w+[^|]*\|/u.test(line)
-            ) {
+            if (LONG_OUTPUT.test(line.trim().replace(/^(?:- )?"?run"?:\s*["']?/u, "")) && !line.trim().startsWith("#")) {
                 file.report(offset);
             }
 
@@ -191,13 +194,11 @@ export const pipeToQuietGrep = {
 
 /** `project` is this repository's folder in the private plans repository. */
 export const privatePlanPath = (project) => {
-    const pattern = new RegExp(String.raw`(?<![\w./-])[\w-]+/plans/${project}/|\bplans-repo\b`, "u");
+    const pattern = new RegExp(String.raw`(?<![\w./-])[\w-]+/plans/${project}/|\bplans-repo\b`, "gu");
 
     return {
         check: (file) => {
-            const match = pattern.exec(file.text);
-
-            if (match) {
+            for (const match of file.text.matchAll(pattern)) {
                 file.report(match.index);
             }
         },

@@ -1,14 +1,15 @@
 /** Rules for the published packages and the repository scripts. */
-import { chain, contains, initializerOf, isCall, keyName, memberName, property, unwrap } from "./ast.mjs";
+import { chain, initializerOf, isCall, memberName, property, stringValue, unwrap } from "./ast.mjs";
 import { isSource } from "./general-rules.mjs";
 
 export const paymentWithoutIdempotencyKey = {
     enter: (node, _parents, file) => {
-        if (!isCall(node) || !/^client\.\w+\.(?:cancel|capture|confirm|create|refund|resume|update)\w*$/u.test(chain(node.callee) ?? "")) {
+        if (!isCall(node) || !/^client(?:\.\w+)+\.(?:cancel|capture|confirm|create|refund|resume|update)\w*$/u.test(chain(node.callee) ?? "")) {
             return;
         }
 
-        if (!node.arguments.some((argument) => contains(argument, (child) => child.name === "idempotencyKey" || keyName(child) === "idempotencyKey"))) {
+        // The request options come after the parameters; a key inside the parameters is only data to Stripe.
+        if (node.arguments.length < 2 || !property(node.arguments.at(-1), "idempotencyKey")) {
             file.report(node);
         }
     },
@@ -49,7 +50,8 @@ export const guessableTempFile = {
             return;
         }
 
-        if (!property(node.arguments[2], "flag")) {
+        // Only the exclusive flags ("wx", "ax", "wx+") refuse a name that is already taken.
+        if (!stringValue(property(node.arguments[2], "flag")?.value)?.includes("x")) {
             file.report(node);
         }
     },

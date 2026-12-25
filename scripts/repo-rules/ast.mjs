@@ -50,15 +50,8 @@ export const property = (object, name) => (object?.type === "ObjectExpression" ?
 export const hasSpread = (object) => object.properties.some((entry) => entry.type === "SpreadElement");
 export const enclosingFunction = (parents) => parents.findLast((node) => isFunction(node));
 
-export const contains = (root, predicate) => {
-    let found = false;
-
-    walk(root, (node) => {
-        found ||= predicate(node);
-    });
-
-    return found;
-};
+/** The text of a string literal. */
+export const stringValue = (node) => (node?.type === "Literal" && typeof node.value === "string" ? node.value : undefined);
 
 /** What a `const` of this file is set to. Two constants of one name in different scopes are not told apart. */
 export const initializerOf = (program, name) => {
