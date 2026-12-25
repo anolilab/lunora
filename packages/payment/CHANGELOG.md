@@ -1,3 +1,7 @@
+## @lunora/payment [1.0.0-alpha.293](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.292...@lunora/payment@1.0.0-alpha.293) (2026-12-25)
+
+- feat(payment): credit a checkout to a partner with an affiliate code (#2257)
+
 ## @lunora/payment [1.0.0-alpha.292](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.291...@lunora/payment@1.0.0-alpha.292) (2026-12-23)
 
 - Merge commit from fork
