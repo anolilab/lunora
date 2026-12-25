@@ -483,7 +483,7 @@ export const createStripeAdapter = (options: StripeAdapterOptions): PaymentAdapt
             return subscriptionFromStripe(subscription);
         },
 
-        capabilities: { checkoutExpiry: true, merchantOfRecord: false, portal: true, referenceSource: "metadata", usageMetering: true },
+        capabilities: { affiliateCode: false, checkoutExpiry: true, merchantOfRecord: false, portal: true, referenceSource: "metadata", usageMetering: true },
 
         capturePayment: async (input: CaptureInput) => {
             const client = await loadClient();

@@ -16,6 +16,7 @@ subpath, so it is in a bundle only when you import it.
 
 <TypeTable
     type={{
+        affiliateCode: { type: "false", description: "createCheckout refuses an affiliateCode with PROVIDER_ERROR." },
         checkoutExpiry: { type: "false", description: "createCheckout refuses an expiresAt with PROVIDER_ERROR." },
         merchantOfRecord: { type: "false", description: "Nothing is sold, so there is no tax or invoice owner." },
         portal: { type: "true", description: "A hosted portal page lists the customer's subscriptions and changes them." },

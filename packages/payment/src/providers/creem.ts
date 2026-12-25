@@ -312,7 +312,7 @@ export const createCreemAdapter = (options: CreemAdapterOptions): PaymentAdapter
             );
         },
 
-        capabilities: { checkoutExpiry: false, merchantOfRecord: true, portal: true, referenceSource: "metadata", usageMetering: false },
+        capabilities: { affiliateCode: true, checkoutExpiry: false, merchantOfRecord: true, portal: true, referenceSource: "metadata", usageMetering: false },
 
         capturePayment: (_input: CaptureInput) => notSupported("manual capture"),
 
@@ -320,6 +320,8 @@ export const createCreemAdapter = (options: CreemAdapterOptions): PaymentAdapter
             const client = await loadClient();
 
             const checkout = await client.checkouts.create({
+                // Credits the sale to the partner who owns the code; Creem refuses a code that is invalid, inactive or another store's.
+                ...(input.affiliateCode === undefined ? {} : { affiliateCode: input.affiliateCode }),
                 // Creem has no cancel URL, so `input.cancelUrl` has nowhere to go.
                 // No customer id means this reference's email already belongs to another reference's
                 // Creem customer (see `getOrCreateCustomer`). Do NOT prefill that email: Creem would

@@ -147,7 +147,7 @@ describe("createPayment", () => {
     });
 
     it("varies the checkout idempotency key with every request-shaping field", async () => {
-        expect.assertions(9);
+        expect.assertions(11);
 
         const base = {
             cancelUrl: "https://x/cancel",
@@ -159,6 +159,14 @@ describe("createPayment", () => {
         const keyFor = async (overrides: Partial<Parameters<ReturnType<typeof createPayment>["createCheckout"]>[0]> = {}): Promise<string> => {
             let forwarded = "";
             const adapter = fakeAdapter({
+                capabilities: {
+                    affiliateCode: true,
+                    checkoutExpiry: true,
+                    merchantOfRecord: false,
+                    portal: true,
+                    referenceSource: "metadata",
+                    usageMetering: true,
+                },
                 createCheckout: async (input) => {
                     forwarded = input.idempotencyKey ?? "";
 
@@ -185,6 +193,8 @@ describe("createPayment", () => {
         await expect(keyFor({ cancelUrl: "https://x/cancel2" })).resolves.not.toBe(baseline);
         await expect(keyFor({ metadata: { plan: "pro" } })).resolves.not.toBe(baseline);
         await expect(keyFor({ expiresAt: 1_800_000_000_000 })).resolves.not.toBe(baseline);
+        await expect(keyFor({ affiliateCode: "AFF1" })).resolves.not.toBe(baseline);
+        await expect(keyFor({ affiliateCode: "AFF1" })).resolves.not.toBe(await keyFor({ affiliateCode: "AFF2" }));
 
         // An identical repeat still dedupes onto the same key.
         await expect(keyFor()).resolves.toBe(baseline);
@@ -210,6 +220,66 @@ describe("createPayment", () => {
             }),
         ).rejects.toMatchObject({ code: "PROVIDER_ERROR" });
         expect(createCheckout).not.toHaveBeenCalled();
+    });
+
+    it("refuses an affiliate code the provider cannot honour, before reaching it", async () => {
+        expect.assertions(2);
+
+        const createCheckout = vi.fn<PaymentAdapter["createCheckout"]>();
+        const adapter = fakeAdapter({
+            capabilities: {
+                affiliateCode: false,
+                checkoutExpiry: false,
+                merchantOfRecord: true,
+                portal: true,
+                referenceSource: "metadata",
+                usageMetering: false,
+            },
+            createCheckout,
+        });
+        const payment = createPayment({ adapter, authorize: () => true, store: new MemoryPaymentStore() });
+
+        await expect(
+            payment.createCheckout({
+                affiliateCode: "AFF80NI3XK0L",
+                mode: "subscription",
+                priceId: "price_1",
+                referenceId: "user_1",
+                successUrl: "https://x/ok",
+            }),
+        ).rejects.toMatchObject({ code: "PROVIDER_ERROR" });
+        expect(createCheckout).not.toHaveBeenCalled();
+    });
+
+    it("hands an affiliate code to a provider that honours it, through `attach` too", async () => {
+        expect.assertions(1);
+
+        const createCheckout = vi.fn<PaymentAdapter["createCheckout"]>(async () => {
+            return { id: "cs_1", provider: "stripe", url: "https://pay.test/ok" };
+        });
+        const adapter = fakeAdapter({
+            capabilities: {
+                affiliateCode: true,
+                checkoutExpiry: false,
+                merchantOfRecord: true,
+                portal: true,
+                referenceSource: "metadata",
+                usageMetering: false,
+            },
+            createCheckout,
+        });
+        const payment = createPayment({ adapter, authorize: () => true, store: new MemoryPaymentStore() });
+
+        await payment.createCheckout({
+            affiliateCode: "AFF80NI3XK0L",
+            mode: "subscription",
+            priceId: "price_1",
+            referenceId: "user_1",
+            successUrl: "https://x/ok",
+        });
+        await payment.attach({ affiliateCode: "AFF80NI3XK0L", priceId: "price_1", referenceId: "user_2", successUrl: "https://x/ok" });
+
+        expect(createCheckout.mock.calls.map(([input]) => input.affiliateCode)).toStrictEqual(["AFF80NI3XK0L", "AFF80NI3XK0L"]);
     });
 
     it("denies when the authorizer returns a truthy non-boolean", async () => {
@@ -4653,6 +4723,7 @@ describe("createPayment — provider info", () => {
         expect.assertions(2);
 
         const capabilities = {
+            affiliateCode: true,
             checkoutExpiry: true,
             merchantOfRecord: false,
             portal: true,
@@ -4668,7 +4739,7 @@ describe("createPayment — provider info", () => {
 
         expect("refundAll" in payment.provider.capabilities).toBe(false);
         expect(new Set(Object.keys(payment.provider.capabilities))).toStrictEqual(
-            new Set(["checkoutExpiry", "merchantOfRecord", "portal", "referenceSource", "usageMetering"]),
+            new Set(["affiliateCode", "checkoutExpiry", "merchantOfRecord", "portal", "referenceSource", "usageMetering"]),
         );
     });
 

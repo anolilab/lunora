@@ -622,7 +622,7 @@ const createDevPaymentProvider = (options: DevPaymentProviderOptions): DevPaymen
                 return subscriptionEvent(cancelOptions?.atPeriodEnd ? "cancel-at-period-end" : "cancel-now", record);
             }),
 
-        capabilities: { checkoutExpiry: false, merchantOfRecord: false, portal: true, referenceSource: "server", usageMetering: false },
+        capabilities: { affiliateCode: false, checkoutExpiry: false, merchantOfRecord: false, portal: true, referenceSource: "server", usageMetering: false },
 
         capturePayment: async (input) => {
             // The states the payment machine captures from: a failed attempt may still be captured, as at a real provider.

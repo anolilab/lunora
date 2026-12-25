@@ -23,6 +23,10 @@ to manage their own payment methods and subscriptions.
 
 <TypeTable
     type={{
+        affiliateCode: {
+            type: "true",
+            description: "createCheckout's affiliateCode credits the sale to the partner who owns that code in your Creem affiliate programme.",
+        },
         checkoutExpiry: { type: "false", description: "createCheckout refuses an expiresAt with PROVIDER_ERROR." },
         merchantOfRecord: {
             type: "true",
@@ -215,6 +219,26 @@ export const subscribe = action.input({ productId: v.string() }).action(async ({
     buyer's URL, so a purchase through one carries no recorded token and is stored without an owner (see [Who owns a
     purchase](/docs/packages/payment#who-owns-a-purchase)).
 </Callout>
+
+### Crediting a sale to an affiliate
+
+If you run Creem's own affiliate programme and already hold a partner's referral code on your server, pass it as `affiliateCode` and the sale is credited to
+that partner, rather than relying on the buyer's earlier click on a referral link:
+
+```ts
+await ctx.payments.createCheckout({
+    referenceId: ctx.auth.userId,
+    priceId: productId,
+    mode: "subscription",
+    successUrl: "https://app.test/done",
+    affiliateCode: "AFF80NI3XK0L", // the partner's `referral_code`
+});
+```
+
+Creem checks the code before it creates the checkout and refuses one that is invalid, inactive or belongs to another store. That error reaches your code as
+thrown, and whether to start the checkout again without the code is your decision. The code is part of the derived idempotency key, so a checkout with
+another code is a new request. Per Creem's documentation an explicit `affiliateCode` takes precedence over a referral-link click. Commissions, holds and
+affiliate payouts are Creem's: Lunora forwards the code and records nothing about it.
 
 ## Subscriptions
 

@@ -466,6 +466,10 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
             throw new LunoraPaymentError("PROVIDER_ERROR", `${adapter.identifier} does not support checkout expiry`);
         }
 
+        if (input.affiliateCode !== undefined && !adapter.capabilities.affiliateCode) {
+            throw new LunoraPaymentError("PROVIDER_ERROR", `${adapter.identifier} does not support affiliate codes`);
+        }
+
         // `referenceId` is the tenant-isolation key and is framework-controlled: never let caller-supplied
         // checkout metadata smuggle a `referenceId` override that decouples the attributed owner from the
         // authorized one. Strip it here so the invariant holds regardless of adapter spread order.
@@ -494,6 +498,7 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
             metadata ? JSON.stringify(metadata) : "",
             // Only when set, so a checkout without one keeps the key it always had.
             ...(input.expiresAt === undefined ? [] : [String(input.expiresAt)]),
+            ...(input.affiliateCode === undefined ? [] : [input.affiliateCode]),
         ]);
 
         const checkoutToken = await recordCheckoutToken(store, adapter.identifier, key, input.referenceId);
@@ -1090,6 +1095,7 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
     // what the facade reads from the adapter.
     const provider = Object.freeze({
         capabilities: Object.freeze({
+            ...(adapter.capabilities.affiliateCode === undefined ? {} : { affiliateCode: adapter.capabilities.affiliateCode }),
             ...(adapter.capabilities.checkoutExpiry === undefined ? {} : { checkoutExpiry: adapter.capabilities.checkoutExpiry }),
             merchantOfRecord: adapter.capabilities.merchantOfRecord,
             portal: adapter.capabilities.portal,

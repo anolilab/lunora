@@ -329,6 +329,12 @@ parameters differ), so one computed from the clock makes every call a new
 request: pass your own `idempotencyKey` if a retry should get the first session
 back.
 
+Pass `affiliateCode` to credit the checkout's sale to a partner of the provider's own affiliate programme. Creem honours it (see
+[Crediting a sale to an affiliate](/docs/packages/payment/creem#crediting-a-sale-to-an-affiliate)); a provider whose `capabilities.affiliateCode` is `false`
+refuses the call with `PROVIDER_ERROR` rather than drop the code and leave the partner unpaid. Like `expiresAt`, it is part of the derived idempotency key.
+Stripe, Polar, Dodo Payments and Autumn have no such parameter in their checkout APIs; an affiliate tool that attaches through checkout `metadata` needs
+nothing here, because `metadata` is passed through.
+
 ### Entitlements: `check` and `track`
 
 Entitlements are derived from already-synced subscription state, which is cheap
