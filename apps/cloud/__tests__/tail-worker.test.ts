@@ -51,6 +51,29 @@ describe("the tail worker's flush", () => {
         expect(error).toHaveBeenCalledWith("[tail]", expect.stringContaining("connection reset"));
     });
 
+    it.each([
+        ["before the answer", () => Promise.reject(new DOMException("timed out", "TimeoutError"))],
+        [
+            "while the answer is read",
+            () => {
+                const response = Response.json({});
+
+                vi.spyOn(response, "json").mockRejectedValue(new DOMException("timed out", "TimeoutError"));
+
+                return Promise.resolve(response);
+            },
+        ],
+    ])("does not resend after a timeout %s, since the lines may be stored, and says so", async (_name, answer) => {
+        const fetchMock = vi.fn<typeof fetch>(answer);
+        const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+        vi.stubGlobal("fetch", fetchMock);
+        await flush();
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(error).toHaveBeenCalledWith("[tail]", expect.stringContaining("may or may not be stored"));
+    });
+
     it("does not retry a 403, and logs it", async () => {
         const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response("invalid tail secret", { status: 403 }));
         const error = vi.spyOn(console, "error").mockImplementation(() => undefined);

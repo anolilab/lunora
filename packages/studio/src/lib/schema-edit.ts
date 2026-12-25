@@ -14,9 +14,6 @@
 /** Endpoint both dev hosts mount the schema-edit handler at. */
 const SCHEMA_EDIT_ENDPOINT = "/__lunora/schema-edit";
 
-/** Deadline for one edit request to the dev host, response body included. */
-const SCHEMA_EDIT_TIMEOUT_MS = 30_000;
-
 /** An additive edit the overlay can apply directly. */
 type AdditiveEdit =
     | { fields: ReadonlyArray<string>; kind: "addIndex"; name: string; table: string; unique?: boolean }
@@ -52,7 +49,6 @@ const applyEdit = async (edit: AdditiveEdit): Promise<SchemaEditResult> => {
         // sibling seed client sends none.
         headers: { "Content-Type": "application/json" },
         method: "POST",
-        signal: AbortSignal.timeout(SCHEMA_EDIT_TIMEOUT_MS),
     });
     const body = (await response.json()) as {
         diagnostics?: ReadonlyArray<string>;

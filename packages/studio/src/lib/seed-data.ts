@@ -130,8 +130,8 @@ const requestSeedRows = async (request: SeedRowsRequest): Promise<SeedRowsResult
 
     try {
         body = ((await response.json()) as SeedResponseBody | null) ?? {};
-    } catch {
-        return { kind: "error", message: `seed request failed (${String(response.status)})` };
+    } catch (error) {
+        return { kind: "error", message: `seed request failed (${String(response.status)}): ${errorMessage(error)}` };
     }
 
     if (response.ok && body.rows !== undefined) {

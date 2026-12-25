@@ -80,7 +80,7 @@ describe("requestSeedRows", () => {
             }),
         );
 
-        await expect(requestSeedRows(request)).resolves.toStrictEqual({ kind: "error", message: expect.any(String) });
+        await expect(requestSeedRows(request)).resolves.toStrictEqual({ kind: "error", message: expect.stringContaining("Unexpected token") });
     });
 
     it("returns an error result when the body is literal null", async () => {

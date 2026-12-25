@@ -50,7 +50,7 @@ const trimTrailingSlash = (base: string): string => {
  */
 const MAX_TAIL_POST_BYTES = 8 * 1024 * 1024;
 
-/** Deadline for one log-flush POST; a timeout counts as a transport error and takes the one retry. */
+/** Deadline for one log-flush POST, body read included. */
 const TAIL_POST_TIMEOUT_MS = 15_000;
 
 /**
@@ -126,7 +126,10 @@ const forwardTailBatches = (events: TailTraceItem[], environment: TailEnv): Prom
             return error instanceof Error ? error : new Error(String(error));
         }
     };
-    const retryable = (outcome: Error | Response): boolean => outcome instanceof Error || outcome.status === 429 || outcome.status >= 500;
+    // A timeout is different: the route may have stored the lines and answered too late. A second send could store them
+    // twice, or under the next owner of a released script name, so the result is reported as unknown instead.
+    const timedOut = (error: unknown): boolean => error instanceof Error && error.name === "TimeoutError";
+    const retryable = (outcome: Error | Response): boolean => (outcome instanceof Error ? !timedOut(outcome) : outcome.status === 429 || outcome.status >= 500);
 
     const post = async (chunk: string[]): Promise<void> => {
         const body = `{"batches":[${chunk.join(",")}]}`;
@@ -141,6 +144,17 @@ const forwardTailBatches = (events: TailTraceItem[], environment: TailEnv): Prom
             console.error("[tail]", `log lines of ${String(chunk.length)} batches not stored: ${reason}`);
         };
 
+        const unknown = (): void => {
+            // eslint-disable-next-line no-console -- as above
+            console.error("[tail]", `no answer for ${String(chunk.length)} log batches in ${String(TAIL_POST_TIMEOUT_MS)} ms: they may or may not be stored`);
+        };
+
+        if (timedOut(outcome)) {
+            unknown();
+
+            return;
+        }
+
         if (outcome instanceof Error) {
             lost(outcome.message);
 
@@ -153,7 +167,13 @@ const forwardTailBatches = (events: TailTraceItem[], environment: TailEnv): Prom
             return;
         }
 
-        const summary = (await outcome.json().catch(() => undefined)) as undefined | { failed?: unknown };
+        const summary = (await outcome.json().catch((error: unknown) => {
+            if (timedOut(error)) {
+                unknown();
+            }
+
+            return undefined;
+        })) as undefined | { failed?: unknown };
 
         if (typeof summary?.failed === "number" && summary.failed > 0) {
             // eslint-disable-next-line no-console -- as above
