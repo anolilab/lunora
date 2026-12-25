@@ -854,6 +854,8 @@ const openQueryCache = (
 /** Whether the tab is hidden. `false` where there is no page (SSR, workers, React Native). */
 const isPageHidden = (): boolean => (globalThis as { document?: { visibilityState?: string } }).document?.visibilityState === "hidden";
 
+type QueueableSend = Pick<MutationCallOptions, "onlineOnly" | "replayBaseline" | "shardKey"> & { shouldQueueOffline: boolean };
+
 class LunoraClient {
     /** Hard cap on concurrently-buffered pokes — a backstop that reclaims buffers abandoned by a mid-poke disconnect (no `pokeEnd`). Far above any real concurrent-in-flight count. */
     private static readonly MAX_POKE_BUFFERS = 256;
@@ -1502,6 +1504,8 @@ class LunoraClient {
      *    racing write was never in the queue.
      */
     private readonly offlineFlushes = new Map<string, Promise<void>>();
+    /** Direct sends in flight per connection key, from just before the rpc to the settle of its ambiguous-failure queueing. */
+    private readonly directSends = new Map<string, Set<Promise<void>>>();
     /* eslint-enable jsdoc/check-indentation */
 
     /**
@@ -5500,6 +5504,14 @@ class LunoraClient {
             return enqueue();
         }
 
+        // A shard's reconnect flush waits for this send (see `flushOfflineQueue`): when it fails ambiguously it
+        // is queued from the catch below, and the flush must not drain a later write ahead of it. Registered only
+        // here, after the barrier wait above, so the flush never waits on a send that is itself waiting for it.
+        // Only a send the catch below can queue is tracked: waiting on any other would stall the flush behind a
+        // hung request for nothing. A durable replay runs inside the flush and is not tracked.
+        const queueable: QueueableSend = { ...options, shouldQueueOffline };
+        const releaseDirectSend = this.trackQueueableSend(queueable);
+
         let commitCursor: number | undefined;
         try {
             const result = (await this.sendAfterDefaultShardProbe(
@@ -5563,13 +5575,10 @@ class LunoraClient {
             // Not for an outbox app: its sink would accept the write and resolve `undefined`
             // where this used to reject, and it owns its own retry policy.
             if (
-                shouldQueueOffline &&
-                // An online-only write is refused, never queued or retried from the queue.
-                !options.onlineOnly &&
-                // Without a `fetch` nothing was sent and nothing ever will be: tell the caller now rather than retry to the cap.
-                this.fetchImpl !== undefined &&
-                !this.outbox &&
-                options.replayBaseline === undefined &&
+                // Not queued: an online-only write (refused, never retried from the queue), a send without a `fetch`
+                // (nothing was sent and nothing ever will be: tell the caller now rather than retry to the cap), an
+                // outbox app, or a durable replay.
+                this.sendMayBeQueuedOnFailure(queueable) &&
                 (error instanceof TypeError || error instanceof TransportError) &&
                 isEncodable(argsRecord)
             ) {
@@ -5581,6 +5590,8 @@ class LunoraClient {
                 this.noteHeldRetryDelay(options.shardKey);
                 this.scheduleRateLimitedRetry(options.shardKey);
 
+                // Not awaited: `queued` settles only once a flush replays it, and that flush waits for the
+                // `releaseDirectSend` in the `finally` below.
                 return queued;
             }
 
@@ -5595,6 +5606,8 @@ class LunoraClient {
             }
 
             throw error;
+        } finally {
+            releaseDirectSend();
         }
     }
 
@@ -11328,6 +11341,48 @@ class LunoraClient {
     }
 
     /**
+     * Whether a direct write that fails ambiguously is queued for a retry, rather than rejected: not an
+     * online-only write, an outbox app (it owns its retry policy), a durable replay (its queue owns it), or a
+     * client without a `fetch` (nothing was sent and nothing ever will be).
+     */
+    private sendMayBeQueuedOnFailure(send: QueueableSend): boolean {
+        return send.shouldQueueOffline && !send.onlineOnly && !this.outbox && this.fetchImpl !== undefined && send.replayBaseline === undefined;
+    }
+
+    /**
+     * Without an RPC deadline (`rpcTimeoutMs: 0`) a hung send never settles, so a flush waiting on it would
+     * stall the shard's queue for good: such a send is not waited for.
+     */
+    private trackQueueableSend(send: QueueableSend): () => void {
+        return this.rpcTimeoutMs > 0 && this.sendMayBeQueuedOnFailure(send) ? this.trackDirectSend(send.shardKey) : () => undefined;
+    }
+
+    /**
+     * Register a direct send in flight on a shard's connection; the returned function marks it settled.
+     */
+    private trackDirectSend(shardKey: string | undefined): () => void {
+        const key = connectionKey(shardKey);
+        let release!: () => void;
+        const sent = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const sends = this.directSends.get(key) ?? new Set<Promise<void>>();
+
+        sends.add(sent);
+        this.directSends.set(key, sends);
+
+        return () => {
+            sends.delete(sent);
+
+            if (sends.size === 0 && this.directSends.get(key) === sends) {
+                this.directSends.delete(key);
+            }
+
+            release();
+        };
+    }
+
+    /**
      * Replay a shard's queued writes, serialized per shard and published as
      * {@link offlineFlushes} so a concurrent `mutation()` can wait behind it.
      * Never rejects: every entry's outcome is settled individually inside
@@ -11351,6 +11406,14 @@ class LunoraClient {
         // overlapping flushes for the same shard.
         const flush = (async () => {
             await (previous ?? Promise.resolve());
+
+            // An earlier-issued direct send still in flight may fail ambiguously and be queued; drain only after
+            // it has settled or is back in the queue, or a later write would replay ahead of it.
+            const inFlight = this.directSends.get(key);
+
+            if (inFlight !== undefined) {
+                await Promise.all(inFlight);
+            }
 
             // The credential this pass gates on and sends with, pinned for the
             // whole pass: every replay awaits the network, so a `setAuthToken`

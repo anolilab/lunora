@@ -135,4 +135,169 @@ describe("queued writes keep their issue order", () => {
 
         expect(idsOf(queue)).toStrictEqual(["e", "unnumbered", "f"]);
     });
+
+    it("requeues a write that was out for replay behind an earlier-issued one queued meanwhile", () => {
+        expect.assertions(1);
+
+        const queue = new OfflineQueue();
+
+        queue.enqueue(entry("B", 2));
+
+        const inFlight = queue.drain();
+
+        queue.enqueue(entry("A", 1));
+        queue.requeue(inFlight);
+
+        expect(idsOf(queue)).toStrictEqual(["A", "B"]);
+    });
+
+    it("requeues drained writes in front of later ones and keeps their own order", () => {
+        expect.assertions(1);
+
+        const queue = new OfflineQueue();
+
+        queue.enqueue(entry("old"));
+        queue.enqueue(entry("b", 2));
+        queue.enqueue(entry("c", 3));
+
+        const inFlight = queue.drain();
+
+        queue.enqueue(entry("d", 4));
+        queue.requeue(inFlight);
+
+        expect(idsOf(queue)).toStrictEqual(["old", "b", "c", "d"]);
+    });
+
+    describe("a write whose direct send is still in flight when the shard reconnects", () => {
+        const setup = (failReplay: boolean) => {
+            const sent: string[] = [];
+            let failA: (() => void) | undefined;
+            let calls = 0;
+            let replayFailed = false;
+            const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+                const body = JSON.parse(init?.body as string) as { args?: { text: string }; calls?: { args: { text: string } }[] };
+
+                calls += 1;
+
+                if (body.calls) {
+                    for (const call of body.calls) {
+                        sent.push(call.args.text);
+                    }
+
+                    if (failReplay && !replayFailed) {
+                        replayFailed = true;
+
+                        throw new TypeError("lost replay");
+                    }
+
+                    return jsonResponse({
+                        results: body.calls.map((_c, index) => {
+                            return { body: { result: { ok: true } }, id: index };
+                        }),
+                    });
+                }
+
+                sent.push(body.args?.text ?? "");
+
+                if (calls === 1) {
+                    return new Promise<Response>((_resolve, reject) => {
+                        failA = () => {
+                            reject(new TypeError("lost A"));
+                        };
+                    });
+                }
+
+                return jsonResponse({ result: { ok: true } });
+            });
+            const { sockets, WebSocket } = createSocketHarness();
+            const client = new LunoraClient({
+                fetch: fetchImpl,
+                heartbeatIntervalMs: 0,
+                persistence: createInMemoryPersistence(),
+                reconnect: { initialDelayMs: 10, jitter: false, maxDelayMs: 10 },
+                url: "http://app.test",
+                WebSocket,
+            });
+
+            return { client, failA: () => failA?.(), sent, sockets };
+        };
+
+        const reconnectWithBQueued = async (harness: ReturnType<typeof setup>, options: { onlineOnly?: true } = {}) => {
+            const { client, sockets } = harness;
+
+            client.subscribe(fnRef("todos.list"), {}, () => undefined);
+            await settle();
+            sockets[0]?.open();
+            await settle();
+
+            const writeA = client.mutation(fnRef("todos.set"), { text: "A" }, options);
+
+            await settle();
+            sockets[0]?.triggerClose();
+
+            const writeB = client.mutation(fnRef("todos.set"), { text: "B" });
+
+            await settle();
+            await vi.advanceTimersByTimeAsync(10);
+            sockets.at(-1)?.open();
+            await settle();
+
+            return [writeA, writeB];
+        };
+
+        it("sends the earlier write first when the direct send then fails and the later replay fails transiently", async () => {
+            expect.assertions(1);
+
+            vi.useFakeTimers();
+
+            const harness = setup(true);
+            const writes = await reconnectWithBQueued(harness);
+
+            harness.failA();
+            await settle();
+            await vi.runAllTimersAsync();
+            await Promise.allSettled(writes);
+
+            expect(harness.sent).toStrictEqual(["A", "A", "B", "A", "B"]);
+
+            harness.client.close();
+        });
+
+        it("sends the earlier write first when the direct send then fails and the later write would have replayed", async () => {
+            expect.assertions(1);
+
+            vi.useFakeTimers();
+
+            const harness = setup(false);
+            const writes = await reconnectWithBQueued(harness);
+
+            harness.failA();
+            await settle();
+            await vi.runAllTimersAsync();
+            await Promise.allSettled(writes);
+
+            expect(harness.sent).toStrictEqual(["A", "A", "B"]);
+
+            harness.client.close();
+        });
+
+        it("does not hold the flush for an online-only write, which is never queued", async () => {
+            expect.assertions(1);
+
+            vi.useFakeTimers();
+
+            const harness = setup(false);
+            // Settled up front: the online-only write's deadline fires once the timers run out below.
+            const writes = Promise.allSettled(await reconnectWithBQueued(harness, { onlineOnly: true }));
+
+            // Well inside A's RPC deadline, so A is still in flight when B replays.
+            await vi.advanceTimersByTimeAsync(100);
+
+            expect(harness.sent).toStrictEqual(["A", "B"]);
+
+            await vi.runAllTimersAsync();
+            await writes;
+            harness.client.close();
+        });
+    });
 });
