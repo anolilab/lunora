@@ -109,7 +109,7 @@ interface ExtensionAccessPath {
 const renderLiteralValue = (value: unknown): string | undefined => {
     switch (typeof value) {
         case "bigint": {
-            return value.toString();
+            return `${value.toString()}n`;
         }
         case "boolean":
         case "number": {

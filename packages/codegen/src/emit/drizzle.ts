@@ -72,6 +72,11 @@ const validatorToDrizzleColumn = (validator: ValidatorIR): DrizzleColumn => {
                 return { builder: "text", notNull: true };
             }
 
+            // Same column as `v.bigint()`.
+            if (value.endsWith("n")) {
+                return { builder: "blob", mode: "bigint", notNull: true };
+            }
+
             return { builder: "real", notNull: true };
         }
         case "null": {
