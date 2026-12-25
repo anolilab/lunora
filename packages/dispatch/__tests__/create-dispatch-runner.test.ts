@@ -148,6 +148,23 @@ describe("createDispatchRunner", () => {
         expect(error.message).toMatch(/@lunora\/workflow: function dispatch returned a non-JSON body \(200\):/);
     });
 
+    it.each([
+        ["a non-JSON body", () => new Response("<html>oops</html>", { status: 200 })],
+        ["a JSON body that is not a { result } envelope", () => Response.json({ unexpected: true }, { status: 200 })],
+    ])("mints INTERNAL with status 502 for a 2xx reply carrying %s", async (_label, reply) => {
+        expect.assertions(2);
+
+        const run = createDispatchRunner({ env: ENV, fetchImpl: async () => reply(), label: "@lunora/workflow" });
+
+        const error = (await run(REF).then(
+            () => undefined,
+            (error_: unknown) => error_,
+        )) as { code?: unknown; status?: unknown };
+
+        expect(error.code).toBe("INTERNAL");
+        expect(error.status).toBe(502);
+    });
+
     it("requires LUNORA_ORIGIN_URL and LUNORA_ADMIN_TOKEN", async () => {
         expect.assertions(2);
 

@@ -190,6 +190,12 @@ const DETERMINISTIC_DISPATCH_STATUSES: ReadonlySet<number> = new Set([400, 403, 
  */
 const INFRASTRUCTURE_DISPATCH_CODES: ReadonlySet<string> = new Set([DISPATCH_IN_PROGRESS, "DISPATCH_UNAUTHENTICATED"]);
 
+/**
+ * Status for an error minted from a reply that is not a dispatch envelope. A 2xx reply that
+ * is malformed is a bad gateway, not a success: an error body must never leave with an OK status.
+ */
+const malformedReplyStatus = (replyStatus: number): number => (replyStatus >= 400 ? replyStatus : 502);
+
 /** True when `error` was rebuilt by {@link toDispatchError} from a real dispatch envelope (it carries {@link DISPATCH_FAILURE_BRAND}). */
 const isDispatchFailure = (error: unknown): error is LunoraError =>
     isLunoraError(error) && (error as { [DISPATCH_FAILURE_BRAND]?: unknown })[DISPATCH_FAILURE_BRAND] === true;
@@ -560,7 +566,7 @@ const createDispatchRunner = (options: DispatchRunnerOptions): DispatchRunFuncti
                 // intermediary's HTML error page, a misconfigured proxy). Surface it
                 // instead of handing the raw text back as the "return value".
                 throw new LunoraError("INTERNAL", `${label}: function dispatch returned a non-JSON body (${String(response.status)}): ${text}`, {
-                    status: response.status,
+                    status: malformedReplyStatus(response.status),
                 });
             }
 
@@ -581,7 +587,7 @@ const createDispatchRunner = (options: DispatchRunnerOptions): DispatchRunFuncti
                     "INTERNAL",
                     `${label}: function dispatch returned a JSON body that is not a { result } envelope (${String(response.status)}): ${text}`,
                     {
-                        status: response.status,
+                        status: malformedReplyStatus(response.status),
                     },
                 );
             }
