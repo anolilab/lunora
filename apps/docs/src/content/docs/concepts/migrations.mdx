@@ -138,6 +138,11 @@ Every change is classified by what it can do to the stored data:
 | Table turned `.memory()`                                                        | every row is deleted on the next cold start               | Blocks until a new migration declares `covers: { table, memory: true }`; export the rows first if they must be kept                                                     |
 | [Jurisdiction change](/docs/concepts/data-residency)                            | every Durable Object is re-homed                          | Blocks until a new migration declares `covers: { jurisdiction }` naming the jurisdiction it moves to (`none` when removed), after the data is moved                     |
 
+A field dropped from a `.global()` table keeps its column and values in the database, because
+provisioning only adds columns. The column stops being addressable: a `where`, `orderBy`,
+`groupBy` or `aggregate` naming it is refused with `BAD_REQUEST`, so a dropped field can no
+longer be filtered or sorted on.
+
 For the changes that move data, a migration clears the gate only when it **names the
 change** in `covers`, so an unrelated migration never does. `covers` is read
 statically, so its values must be literals: `table`, `shardMode` (`root`, `global`,
