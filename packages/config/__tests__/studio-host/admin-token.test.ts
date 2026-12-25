@@ -1,8 +1,8 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { parseDevVariable, resolveAdminToken } from "../../src/studio-host/admin-token";
 
@@ -51,6 +51,9 @@ describe("resolveAdminToken", () => {
         vi.stubEnv("LUNORA_ADMIN_TOKEN", "");
 
         const root = mkdtempSync(join(tmpdir(), "lunora-admin-token-"));
+        onTestFinished(() => {
+            rmSync(root, { force: true, recursive: true });
+        });
 
         writeFileSync(join(root, ".dev.vars"), "export LUNORA_ADMIN_TOKEN=abc # local\n");
 
@@ -68,6 +71,9 @@ describe("resolveAdminToken", () => {
         vi.stubEnv("LUNORA_ADMIN_TOKEN", "production-bearer");
 
         const root = mkdtempSync(join(tmpdir(), "lunora-admin-token-env-"));
+        onTestFinished(() => {
+            rmSync(root, { force: true, recursive: true });
+        });
 
         writeFileSync(join(root, ".dev.vars"), `LUNORA_ADMIN_TOKEN=${JSON.stringify(LOCAL_TOKEN)}\n`);
 
@@ -86,6 +92,9 @@ describe("resolveAdminToken", () => {
         vi.stubEnv("LUNORA_ADMIN_TOKEN", "production-bearer");
 
         const root = mkdtempSync(join(tmpdir(), "lunora-admin-token-none-"));
+        onTestFinished(() => {
+            rmSync(root, { force: true, recursive: true });
+        });
 
         writeFileSync(join(root, ".dev.vars"), 'AUTH_SECRET="x"\n');
 
@@ -101,6 +110,9 @@ describe("resolveAdminToken", () => {
         vi.stubEnv("CLOUDFLARE_ENV", "staging");
 
         const root = mkdtempSync(join(tmpdir(), "lunora-admin-token-named-"));
+        onTestFinished(() => {
+            rmSync(root, { force: true, recursive: true });
+        });
 
         writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=base\n");
         // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential

@@ -1,6 +1,6 @@
 import type { ImportShardResult, SchemaLike, SqlExec } from "@lunora/shard-engine";
 import { ADMIN_FUNCTIONS, applyCdcChanges, createShardCtxDb, importShardRows, runShardMigrations } from "@lunora/shard-engine";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { ADMIN_SIGNAL_HEADER, mintAdminSignal } from "../../../shared/admin-token";
 import { mintWsAdminToken } from "../../../shared/ws-admin-token";
@@ -397,6 +397,9 @@ describe("shardDO named admin tokens", () => {
 
         // Two issuances of one name need distinct createdAt values, which two creates in one millisecond do not have.
         vi.useFakeTimers({ toFake: ["Date"] });
+        onTestFinished(() => {
+            vi.useRealTimers();
+        });
         vi.setSystemTime(1000);
 
         const first = await shard.fetch(asRoot(ADMIN_FUNCTIONS.createAdminToken, { digest: DIGEST, name: "ci" }));

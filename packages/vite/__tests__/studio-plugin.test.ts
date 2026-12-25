@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ViteDevServer } from "vite";
-import { describe, expect, expectTypeOf, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
 
 import { buildStudioUrl, STUDIO_PATH, studioPlugin } from "../src/studio-plugin";
 import type { ResolvedLunoraPluginOptions } from "../src/types";
@@ -172,6 +172,9 @@ describe("studioPlugin", () => {
         expect.assertions(3);
 
         const projectRoot = mkdtempSync(join(tmpdir(), "lunora-studio-triggers-"));
+        onTestFinished(() => {
+            rmSync(projectRoot, { force: true, recursive: true });
+        });
 
         writeFileSync(
             join(projectRoot, "wrangler.jsonc"),
@@ -196,6 +199,9 @@ describe("studioPlugin", () => {
         expect.assertions(2);
 
         const projectRoot = mkdtempSync(join(tmpdir(), "lunora-studio-triggers-"));
+        onTestFinished(() => {
+            rmSync(projectRoot, { force: true, recursive: true });
+        });
 
         writeFileSync(join(projectRoot, "wrangler.jsonc"), JSON.stringify({ name: "app", triggers: { crons: ["0 * * * *"] } }));
 
@@ -210,6 +216,9 @@ describe("studioPlugin", () => {
         expect.assertions(1);
 
         const projectRoot = mkdtempSync(join(tmpdir(), "lunora-studio-triggers-"));
+        onTestFinished(() => {
+            rmSync(projectRoot, { force: true, recursive: true });
+        });
 
         writeFileSync(join(projectRoot, "wrangler.jsonc"), JSON.stringify({ name: "app" }));
 
@@ -303,6 +312,9 @@ describe("studioPlugin", () => {
         // editor answered 404 and the seed/policy endpoints wrote into `lunora/`
         // whatever the option said, because the middleware forwarded neither.
         const root = mkdtempSync(join(tmpdir(), "lunora-studio-root-"));
+        onTestFinished(() => {
+            rmSync(root, { force: true, recursive: true });
+        });
 
         mkdirSync(join(root, "backend"), { recursive: true });
         writeFileSync(join(root, "backend", "schema.ts"), "export default {};\n", "utf8");
@@ -344,6 +356,9 @@ describe("studioPlugin", () => {
         expect.assertions(2);
 
         const root = mkdtempSync(join(tmpdir(), "lunora-studio-worker-"));
+        onTestFinished(() => {
+            rmSync(root, { force: true, recursive: true });
+        });
 
         mkdirSync(join(root, "worker"), { recursive: true });
         writeFileSync(join(root, ".dev.vars"), `LUNORA_ADMIN_TOKEN=${JSON.stringify(PROJECT_ROOT_TOKEN)}\n`, "utf8");
@@ -364,6 +379,9 @@ describe("studioPlugin", () => {
         expect.assertions(2);
 
         const root = mkdtempSync(join(tmpdir(), "lunora-studio-celld-"));
+        onTestFinished(() => {
+            rmSync(root, { force: true, recursive: true });
+        });
 
         mkdirSync(join(root, "worker"), { recursive: true });
         writeFileSync(join(root, ".dev.vars"), `LUNORA_ADMIN_TOKEN=${JSON.stringify(PROJECT_ROOT_TOKEN)}\n`, "utf8");

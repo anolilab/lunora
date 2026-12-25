@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 
 /**
  * The build box's HTTP contract (GAPS.md A3).
@@ -153,13 +153,14 @@ describe("build box", () => {
 
         // A real archive with GitHub's wrapper directory and a lockfile, but no apps/web.
         const fixture = await mkdtemp(join(tmpdir(), "build-box-fixture-"));
+        onTestFinished(async () => {
+            await rm(fixture, { force: true, recursive: true });
+        });
 
         await mkdir(join(fixture, "acme-mono-abc"));
         await writeFile(join(fixture, "acme-mono-abc", "pnpm-lock.yaml"), "");
 
         const tarball = execFileSync("/usr/bin/tar", ["-czf", "-", "-C", fixture, "acme-mono-abc"]);
-
-        await rm(fixture, { force: true, recursive: true });
 
         const response = await fetch(`${origin}/__lunora/build?${new URLSearchParams({ rootDirectory: "apps/web" }).toString()}`, {
             body: tarball,
