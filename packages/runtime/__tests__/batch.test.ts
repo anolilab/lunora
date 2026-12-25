@@ -11,7 +11,7 @@ describe("groupBatchCallsByShard", () => {
             [
                 { args: { a: 1 }, functionPath: "docs:x", id: 0, shardKey: "t1" },
                 { functionPath: "docs:y", id: 1 },
-                { clientId: "c", clientSeq: 3, functionPath: "docs:z", id: 2, mutationId: "m", shardKey: "t1" },
+                { clientId: "c", clientSeq: 3, clientWatermark: 2, functionPath: "docs:z", id: 2, mutationId: "m", shardKey: "t1" },
             ],
             "__root__",
         );
@@ -26,6 +26,7 @@ describe("groupBatchCallsByShard", () => {
             baselineSeq: undefined,
             clientId: "c",
             clientSeq: 3,
+            clientWatermark: 2,
             functionPath: "docs:z",
             id: 2,
             mutationId: "m",

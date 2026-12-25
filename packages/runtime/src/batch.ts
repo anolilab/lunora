@@ -29,6 +29,7 @@ const normalizeBatchCall = (raw: unknown, index: number, defaultShard: string): 
         baselineSeq?: unknown;
         clientId?: unknown;
         clientSeq?: unknown;
+        clientWatermark?: unknown;
         functionPath?: unknown;
         id?: unknown;
         mutationId?: unknown;
@@ -63,6 +64,7 @@ const normalizeBatchCall = (raw: unknown, index: number, defaultShard: string): 
             baselineSeq: typeof call.baselineSeq === "number" ? call.baselineSeq : undefined,
             clientId: typeof call.clientId === "string" ? call.clientId : undefined,
             clientSeq: typeof call.clientSeq === "number" ? call.clientSeq : undefined,
+            clientWatermark: typeof call.clientWatermark === "number" ? call.clientWatermark : undefined,
             functionPath: call.functionPath,
             id: typeof call.id === "number" ? call.id : index,
             mutationId: typeof call.mutationId === "string" ? call.mutationId : undefined,

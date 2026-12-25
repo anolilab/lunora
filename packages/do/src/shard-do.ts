@@ -79,6 +79,7 @@ import type {
     CdcChange,
     CdcChangeKey,
     CheckpointSubject,
+    ClientWatermarkRow,
     ColumnMeta,
     CreateWorkflowInstanceResult,
     CtxDbOptions,
@@ -240,6 +241,7 @@ import {
     readCdcChanges,
     readCdcCursor,
     readClientWatermark,
+    readClientWatermarkRow,
     readDeployInfo,
     readGlobalShapeSnapshot,
     readIdempotent,
@@ -289,8 +291,10 @@ import {
     subscriptionFrames,
     summarizeFanoutTopics,
     summarizeSubscriptions,
+    touchClientWatermark,
     TransactionHeadroomTracker,
     triggerInsertedIdIn,
+    trimClientWatermark,
     trimIdempotent,
     trySendFrame,
     UNVOUCHABLE_DEP,
@@ -1265,6 +1269,28 @@ interface ShapeMemo {
 type ClientMutationClass = { expected: number; kind: "already" | "gap" | "next" };
 
 /**
+ * Classify `seq` against the `stored` watermark, or against `claimed` (the one
+ * the client says it was confirmed) when that is higher: the row was swept after
+ * a long silence, or another tab sharing the client id recreated it from 1, and
+ * halting on the gap would refuse every push until a reload. The claim is only
+ * honoured for the very next sequence, so a client that pipelined past an
+ * unconfirmed push still halts and resends in order.
+ */
+const classifyAgainstWatermark = (seq: number, stored: number, claimed: number | undefined): ClientMutationClass => {
+    if (claimed !== undefined && claimed > stored && seq === claimed + 1) {
+        return { expected: seq, kind: "next" };
+    }
+
+    const expected = stored + 1;
+
+    if (seq <= stored) {
+        return { expected, kind: "already" };
+    }
+
+    return seq === expected ? { expected, kind: "next" } : { expected, kind: "gap" };
+};
+
+/**
  * The per-request identity/replay fields a dispatch must run under. Captured
  * before the mutation-replay gate and re-pinned inside it, because the gate only
  * delays ENTRY: a sibling `fetch()`'s prologue can overwrite the shared
@@ -1306,6 +1332,7 @@ interface RequestScope {
     caller: ServiceCaller | undefined;
     clientId: string | undefined;
     clientSeq: number | undefined;
+    clientWatermark: number | undefined;
     deliveryPermit: DeliveryPermit | undefined;
 
     /**
@@ -1807,6 +1834,37 @@ const IDEMPOTENCY_RETENTION_MS = 86_400_000;
  * dispatch rather than a timer.
  */
 const IDEMPOTENCY_GC_INTERVAL_MS = 3_600_000;
+
+/**
+ * How long a `__client_watermark` row outlives the last push that read or
+ * advanced it. A custom-mutator push carries no mutation id, so the watermark is
+ * its only replay guard: a row may only go once its client can no longer hold a
+ * sequence it sent but never saw acknowledged. Thirty days is far past any retry
+ * of a push still in flight and past the 24h idempotency window, and still
+ * bounds the table to the clients seen in the last month instead of every device
+ * that ever pushed. A client that returns after its row went is adopted on its
+ * next push (see `classifyClientMutation`), so sweeping an idle client costs it
+ * nothing.
+ */
+const CLIENT_WATERMARK_RETENTION_MS = 30 * 86_400_000;
+
+/** Minimum spacing between throttled, in-line sweeps of `__client_watermark`, per warm instance. */
+const CLIENT_WATERMARK_GC_INTERVAL_MS = 3_600_000;
+
+/**
+ * Rows one sweep deletes at most, so the sweep never weighs much on the mutation
+ * it rides. A push advances its watermark twice (in its transaction and after
+ * it), so while a backlog remains it can run two sweeps.
+ */
+const CLIENT_WATERMARK_TRIM_BATCH = 500;
+
+/**
+ * How stale a row's `last_seen_at` may get before a push that only reads it (a
+ * replay ack, a gap) stamps it again. Coarse on purpose: the stamp only has to
+ * beat {@link CLIENT_WATERMARK_RETENTION_MS}, and a replayed batch must not pay a
+ * write per entry.
+ */
+const CLIENT_WATERMARK_TOUCH_INTERVAL_MS = 3_600_000;
 
 /**
  * The encoded caller context of a plain anonymous request: no userId, no identity
@@ -3018,6 +3076,20 @@ abstract class ShardDO {
      * `undefined` when absent or non-numeric.
      */
     private currentRequestClientSeq: number | undefined;
+
+    /**
+     * The watermark the client last saw this shard confirm for it, forwarded via
+     * `x-lunora-client-watermark`. Only matters when it is above the stored one
+     * (a swept or recreated row): a push whose `clientSeq` is exactly one above
+     * it is then adopted as the next one instead of halted as a gap.
+     */
+    private currentRequestClientWatermark: number | undefined;
+
+    /**
+     * Wall-clock millis of the last `__client_watermark` sweep on this warm
+     * instance; see {@link CLIENT_WATERMARK_GC_INTERVAL_MS}.
+     */
+    private lastClientWatermarkTrimAt = 0;
 
     /**
      * Admits each client's mutations in the order the client sent them. The
@@ -6309,6 +6381,11 @@ abstract class ShardDO {
      * - `"gap"` — `seq > watermark + 1`: an out-of-order arrival (an earlier push
      * was lost). Halt: the client must resend from `watermark + 1`.
      *
+     * One exception comes first: when the watermark the client says it was
+     * confirmed (`x-lunora-client-watermark`) is above the stored one, a push at
+     * exactly that watermark + 1 is `"next"`. The stored row was swept or
+     * recreated, and the client's sequence still counts from where it was.
+     *
      * Returns `undefined` when the push is not a watermarked custom mutator
      * (missing client id/seq, or a stub `sql` handle without the table) so the
      * caller falls through to the legacy idempotency path.
@@ -6326,10 +6403,10 @@ abstract class ShardDO {
         // suppress the real owner's sequence.
         const identity = this.currentRequestUserId ?? "";
 
-        let watermark: number;
+        let row: ClientWatermarkRow | undefined;
 
         try {
-            watermark = readClientWatermark(this.sql as SqlExec, identity, clientId);
+            row = readClientWatermarkRow(this.sql as SqlExec, identity, clientId);
         } catch {
             // The `__client_watermark` table is missing. Rather than silently
             // downgrade a mutator-enabled push to the legacy path (which never
@@ -6338,19 +6415,26 @@ abstract class ShardDO {
             // the DDL too — only then do we fall back to the legacy path.
             try {
                 migrateClientWatermark(this.sql as SqlExec);
-                watermark = readClientWatermark(this.sql as SqlExec, identity, clientId);
+                row = readClientWatermarkRow(this.sql as SqlExec, identity, clientId);
             } catch {
                 return undefined;
             }
         }
 
-        const expected = watermark + 1;
+        const mutatorClass = classifyAgainstWatermark(seq, row?.lastMutationId ?? 0, this.currentRequestClientWatermark);
+        const now = Date.now();
 
-        if (seq <= watermark) {
-            return { expected, kind: "already" };
+        // A `"next"` push stamps the row when it advances; a replay ack or a gap
+        // only reads it, and a client that keeps replaying is still alive.
+        if (row !== undefined && mutatorClass.kind !== "next" && now - row.lastSeenAt > CLIENT_WATERMARK_TOUCH_INTERVAL_MS) {
+            try {
+                touchClientWatermark(this.sql as SqlExec, identity, clientId, now);
+            } catch {
+                // Best-effort: a missed stamp only brings the row's sweep closer.
+            }
         }
 
-        return seq === expected ? { expected, kind: "next" } : { expected, kind: "gap" };
+        return mutatorClass;
     }
 
     /**
@@ -6573,8 +6657,10 @@ abstract class ShardDO {
             return;
         }
 
+        const now = Date.now();
+
         try {
-            advanceClientWatermark(this.sql as SqlExec, this.currentRequestUserId ?? "", clientId, seq);
+            advanceClientWatermark(this.sql as SqlExec, this.currentRequestUserId ?? "", clientId, seq, now);
         } catch (error) {
             // On the strict (in-transaction) path, fail loudly so the mutation
             // rolls back instead of committing without its watermark.
@@ -6584,7 +6670,12 @@ abstract class ShardDO {
 
             // Best-effort cache-hit recovery: a missing table / stub handle is
             // tolerated — the replay re-runs and re-advances.
+            return;
         }
+
+        // Swept from here because no other path runs on a custom-mutator push:
+        // it carries no mutation id, so the `__idempotency` sweep never fires.
+        this.trimClientWatermarkThrottled(now);
     }
 
     /**
@@ -9974,6 +10065,7 @@ abstract class ShardDO {
             caller: this.currentRequestCaller,
             clientId: this.currentRequestClientId,
             clientSeq: this.currentRequestClientSeq,
+            clientWatermark: this.currentRequestClientWatermark,
             deliveryPermit: this.currentDeliveryPermit,
             identity: this.currentRequestIdentity,
             ip: this.currentRequestIp,
@@ -10003,6 +10095,7 @@ abstract class ShardDO {
         this.currentRequestCaller = scope.caller;
         this.currentRequestClientId = scope.clientId;
         this.currentRequestClientSeq = scope.clientSeq;
+        this.currentRequestClientWatermark = scope.clientWatermark;
         this.currentDeliveryPermit = scope.deliveryPermit;
         this.currentRequestIdentity = scope.identity;
         this.currentRequestIp = scope.ip;
@@ -12279,6 +12372,30 @@ abstract class ShardDO {
     }
 
     /**
+     * Drop the watermark rows of clients not seen within {@link CLIENT_WATERMARK_RETENTION_MS},
+     * at most once per {@link CLIENT_WATERMARK_GC_INTERVAL_MS} per warm instance.
+     */
+    private trimClientWatermarkThrottled(now: number): void {
+        if (now - this.lastClientWatermarkTrimAt <= CLIENT_WATERMARK_GC_INTERVAL_MS) {
+            return;
+        }
+
+        // Stamped before the sweep, like the idempotency sweep: a sweep that keeps
+        // throwing must not re-run inside every later mutation's transaction.
+        this.lastClientWatermarkTrimAt = now;
+
+        try {
+            // A backlog left over is swept on the next advance rather than an hour
+            // later, a bounded batch at a time.
+            if (trimClientWatermark(this.sql as SqlExec, now - CLIENT_WATERMARK_RETENTION_MS, CLIENT_WATERMARK_TRIM_BATCH)) {
+                this.lastClientWatermarkTrimAt = 0;
+            }
+        } catch {
+            // Retention is best-effort; it must never fail the mutation it rides.
+        }
+    }
+
+    /**
      * Drop dedup rows past the retention window, at most once per interval per warm instance. Run inside the write
      * transaction that stored a row, by every path that stores one.
      */
@@ -14086,6 +14203,7 @@ abstract class ShardDO {
         this.currentRequestCaller = undefined;
         this.currentRequestClientId = undefined;
         this.currentRequestClientSeq = undefined;
+        this.currentRequestClientWatermark = undefined;
         this.currentRequestBaselineSeq = undefined;
         this.currentRequestIp = caller.ip;
         this.currentRequestOrigin = undefined;
@@ -19032,6 +19150,9 @@ abstract class ShardDO {
         // watermark path (the call falls back to the legacy idempotency dedup).
         this.currentRequestClientId = request.headers.get("x-lunora-client-id") ?? undefined;
         this.currentRequestClientSeq = parseClientSeqHeader(request.headers.get("x-lunora-client-seq"));
+        // A non-negative integer like the CDC baseline (`0` means the client has
+        // seen no confirmation yet), so it shares that parser.
+        this.currentRequestClientWatermark = parseBaselineSeqHeader(request.headers.get("x-lunora-client-watermark"));
         // Its OWN parser, not the client-sequence one: a baseline of `0` is valid
         // ("had seen nothing") where a mutation sequence starts at 1. An absent or
         // malformed baseline degrades to "absent", which applies the write unchanged.
@@ -19160,6 +19281,7 @@ abstract class ShardDO {
         this.currentRequestMutationId = undefined;
         this.currentRequestClientId = undefined;
         this.currentRequestClientSeq = undefined;
+        this.currentRequestClientWatermark = undefined;
         this.currentRequestBaselineSeq = undefined;
         this.currentMutatorClass = undefined;
         this.mutationBookkeeping = undefined;

@@ -15,6 +15,7 @@ const REPLAY_HEADERS = {
     "x-lunora-client-order-base": "1",
     "x-lunora-client-order-incarnation": "i-1",
     "x-lunora-client-seq": "7",
+    "x-lunora-client-watermark": "6",
     "x-lunora-mutation-id": "chosen-by-caller",
 };
 

@@ -459,6 +459,15 @@ interface CheckpointSubject {
 }
 ```
 
+### `ClientWatermarkRow` (interface)
+
+```ts
+interface ClientWatermarkRow {
+    lastMutationId: number;
+    lastSeenAt: number;
+}
+```
+
 ### `Clock` (type)
 
 ```ts
@@ -4450,7 +4459,7 @@ const adminTokenExists: (sql: SqlExec, name: string) => boolean;
 ### `advanceClientWatermark` (const)
 
 ```ts
-const advanceClientWatermark: (sql: SqlExec, identity: string, clientId: string, mutationId: number) => void;
+const advanceClientWatermark: (sql: SqlExec, identity: string, clientId: string, mutationId: number, now: number) => void;
 ```
 
 ### `advanceImportManifest` (const)
@@ -5892,6 +5901,12 @@ const readCdcEpoch: (sql: SqlExec) => string;
 const readClientWatermark: (sql: SqlExec, identity: string, clientId: string) => number;
 ```
 
+### `readClientWatermarkRow` (const)
+
+```ts
+const readClientWatermarkRow: (sql: SqlExec, identity: string, clientId: string) => ClientWatermarkRow | undefined;
+```
+
 ### `readCommitSeq` (const)
 
 ```ts
@@ -6636,6 +6651,12 @@ const tiebreakDirectionFor: (keys: ReadonlyArray<{
 const topLevelConjuncts: (where: WhereInput) => WhereInput[];
 ```
 
+### `touchClientWatermark` (const)
+
+```ts
+const touchClientWatermark: (sql: SqlExec, identity: string, clientId: string, now: number) => void;
+```
+
 ### `touchImportManifest` (const)
 
 ```ts
@@ -6664,6 +6685,12 @@ const triggerInsertedIdIn: (capture: RemoteWriteCaptureLike, result: unknown) =>
 
 ```ts
 const trimCdcChanges: (sql: SqlExec, throughSeq: number, maxRows: number) => void;
+```
+
+### `trimClientWatermark` (const)
+
+```ts
+const trimClientWatermark: (sql: SqlExec, olderThanTs: number, maxRows: number) => boolean;
 ```
 
 ### `trimIdempotent` (const)

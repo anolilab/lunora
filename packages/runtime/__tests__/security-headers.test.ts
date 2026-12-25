@@ -480,6 +480,24 @@ describe("handleCorsPreflight", () => {
         expect(allowHeaders).toContain("x-lunora-client-order,");
     });
 
+    it("admits the watermark claim a cross-origin custom-mutator push sends", () => {
+        expect.hasAssertions();
+
+        const response = handleCorsPreflight(
+            httpsRequest({
+                method: "OPTIONS",
+                headers: {
+                    origin: "https://app.example.com",
+                    "access-control-request-method": "POST",
+                    "access-control-request-headers": "x-lunora-client-id, x-lunora-client-seq, x-lunora-client-watermark, content-type",
+                },
+            }),
+            cors,
+        );
+
+        expect((response?.headers.get("access-control-allow-headers") ?? "").toLowerCase()).toContain("x-lunora-client-watermark");
+    });
+
     it("admits the change-feed baseline a cross-origin mutation sends once a live query has a cursor", () => {
         expect.hasAssertions();
 

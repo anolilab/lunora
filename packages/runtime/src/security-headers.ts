@@ -137,6 +137,8 @@ const DEFAULT_CORS_HEADERS = [
     "X-Lunora-Client-Order-Base",
     "X-Lunora-Client-Order-Incarnation",
     "X-Lunora-Client-Seq",
+    // Sent with every custom-mutator push, so a shard that swept the client's row can resume it.
+    "X-Lunora-Client-Watermark",
     // Sent on replayed offline writes under a cookie session; see
     // `assertExpectedSubject` in `create-worker.ts`.
     "X-Lunora-Expect-Subject",

@@ -414,7 +414,7 @@ describe("shardDO live queries on a relay", () => {
 
         const rig = makeRig();
 
-        advanceClientWatermark(rig.peers.owner.rawSql, "user-a", "client-1", 7);
+        advanceClientWatermark(rig.peers.owner.rawSql, "user-a", "client-1", 7, Date.now());
 
         const { send, socket } = rig.open({ clientId: "client-1", userId: "user-a" });
 
