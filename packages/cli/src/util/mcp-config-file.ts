@@ -59,21 +59,35 @@ const writeAtomic = (path: string, contents: string | Uint8Array): void => {
     // eslint-disable-next-line sonarjs/pseudo-random -- a temp-file suffix, not a security token: it only needs to differ between concurrent runs
     const temporaryPath = `${target}.lunora-${Math.random().toString(36).slice(2, 10)}.tmp`;
 
+    // Set when "wx" finds the temp path already taken: that file is not ours, so cleanup must leave it alone.
+    const temporary = { foreign: false };
+
     try {
         // Inside the try, so a failure to create the directory is thrown to the caller like any other write error.
         mkdirSync(dirname(target), { recursive: true });
-        // Created with its final mode, so the secrets in `env` blocks are never
-        // readable through a umask-default `0644` window. `rename` keeps it.
-        writeFileSync(temporaryPath, contents, { encoding: "utf8", mode: mode ?? 0o600 });
+
+        try {
+            // "wx" fails on an existing path, a planted symlink included, instead of writing through it.
+            // Created with its final mode, so the secrets in `env` blocks are never
+            // readable through a umask-default `0644` window. `rename` keeps it.
+            writeFileSync(temporaryPath, contents, { encoding: "utf8", flag: "wx", mode: mode ?? 0o600 });
+        } catch (error: unknown) {
+            temporary.foreign = (error as NodeJS.ErrnoException).code === "EEXIST";
+
+            throw error;
+        }
+
         // `mode` on create is masked by the umask, and `rename` would carry that mode onto the target.
         chmodSync(temporaryPath, mode ?? 0o600);
 
         renameSync(temporaryPath, target);
     } catch (error: unknown) {
-        try {
-            unlinkSync(temporaryPath);
-        } catch {
-            // Nothing to clean up, or we can't — the original is intact either way.
+        if (!temporary.foreign) {
+            try {
+                unlinkSync(temporaryPath);
+            } catch {
+                // Nothing to clean up, or we can't — the original is intact either way.
+            }
         }
 
         throw error;

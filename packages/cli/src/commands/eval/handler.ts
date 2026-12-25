@@ -48,7 +48,14 @@ const evalLoader = async (): Promise<Jiti> => {
     // unwrap a default-only module and make that lookup `undefined`.
     loader ??= import("jiti").then(({ createJiti }) => createJiti(import.meta.url, { interopDefault: false }));
 
-    return loader;
+    try {
+        return await loader;
+    } catch (error) {
+        // A memoised rejection would fail every later call in this process; drop it so the next one retries.
+        loader = undefined;
+
+        throw error;
+    }
 };
 
 /** Strip the directory and `.eval.ts` suffix off a discovered file's path for its default display name. */
