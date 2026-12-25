@@ -6892,8 +6892,8 @@ interface WhereSqlStrategy<T = SQL> {
     containsExpr?: (reference: T, term: T) => T;
     fieldRef: FieldRefSql<T>;
     inList?: (reference: T, items: ReadonlyArray<unknown>, negated: boolean, budget?: number) => T;
-    largeDoublesAsReal?: boolean;
     rangeTypeGuard: (field: string, type: RangeOperandType) => T;
+    realReference?: (reference: T, field: string) => T;
     relationExists?: (request: unknown) => T;
     serialize: SerializeValue;
 }
@@ -6969,6 +6969,12 @@ const qualifiedJsonPathSql: (table: string, field: string) => SQL;
 
 ```ts
 const rankPivotConditionSql: (column: string, value: unknown, direction: "asc" | "desc", wantLater: boolean) => SQL | undefined;
+```
+
+### `realReferenceSql` (const)
+
+```ts
+const realReferenceSql: (reference: SQL) => SQL;
 ```
 
 ### `renderSql` (const)
@@ -7730,7 +7736,6 @@ interface WhereFragments<T> {
     inList: (reference: T, items: ReadonlyArray<unknown>, negated: boolean, budget: number) => T;
     negate: (inner: T) => T;
     nullCheck: (reference: T, negated: boolean) => T;
-    realReference: (reference: T) => T;
     value: (value: unknown) => T;
 }
 ```

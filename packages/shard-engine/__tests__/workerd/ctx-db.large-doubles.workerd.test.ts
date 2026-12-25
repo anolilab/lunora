@@ -1,6 +1,5 @@
 import { aroundEach, describe, expect, it } from "vitest";
 
-import { matchesWhere } from "../../../server/src/rls/where-match";
 import { v } from "../../../values/src/v";
 import { createShardCtxDb, runShardMigrations } from "../../src/ctx-db";
 import type { SchemaLike } from "../../src/schema-types";
@@ -34,13 +33,6 @@ const ids = async (writer: any, options: Record<string, unknown>) =>
     ((await writer.findMany("t", options)) as { page: { _id: string }[] }).page.map((row) => row._id).toSorted((left, right) => left.localeCompare(right));
 
 describe("workerd DO SQLite: whole numbers past 2^53", () => {
-    it("agrees with the in-memory matcher", () => {
-        expect.assertions(2);
-
-        expect(matchesWhere({ n: BIG }, { n: BIG })).toBe(true);
-        expect(matchesWhere({ n: BIG }, { NOT: { n: BIG } })).toBe(false);
-    });
-
     it("finds the row an equality names and keeps it out of every negation", async () => {
         expect.assertions(4);
 

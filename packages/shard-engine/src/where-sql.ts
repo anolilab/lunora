@@ -86,14 +86,6 @@ interface WhereSqlStrategy<T = SQL> {
     inList?: (reference: T, items: ReadonlyArray<unknown>, negated: boolean, budget?: number) => T;
 
     /**
-     * SQLite only: a number operand that is a whole number past 2^53 is compared against the field read as a REAL.
-     * The document text and a bound parameter otherwise reach SQLite as an INTEGER and a REAL, which it compares
-     * exactly, so the same double would miss `eq` / `in` and slip through every negation. Operands outside that
-     * range keep their plain SQL, so ordinary queries still use their indexes.
-     */
-    largeDoublesAsReal?: boolean;
-
-    /**
      * The test that the leaf at path `field` is a JSON value of `type`. A range (`gt`/`gte`/`lt`/`lte`) over a path
      * is ANDed with it, so `gt: 5` matches the number leaves above 5 and nothing else on every engine; each engine
      * orders values of different types differently (SQLite puts every text above every number, Postgres and MySQL
@@ -101,6 +93,15 @@ interface WhereSqlStrategy<T = SQL> {
      * strategy cannot quietly leave ranges unbracketed. A cursor seek opts out (see {@link SEEK_RANGE}).
      */
     rangeTypeGuard: (field: string, type: RangeOperandType) => T;
+
+    /**
+     * SQLite only: how to read the leaf at `field` as a REAL, used when an operand is a whole number past 2^53. The
+     * document text and a bound parameter otherwise reach SQLite as an INTEGER and a REAL, which it compares
+     * exactly, so the same double would miss `eq` / `in` and slip through every negation. Leave it unset where the
+     * field can never read back as an INTEGER (a REAL-affinity column): the wrap would only defeat its index.
+     * Operands outside that range keep their plain SQL, so ordinary queries still use their indexes.
+     */
+    realReference?: (reference: T, field: string) => T;
 
     /**
      * Optional correlated-EXISTS push-down hook: compiles a {@link RELATION_EXISTS_KEY}
@@ -168,9 +169,9 @@ const bracketRange = <T>(field: string, comparison: T, operand: unknown, strateg
     return type === undefined ? fragments.constant(false) : fragments.connect(comparison, strategy.rangeTypeGuard(field, type), "AND");
 };
 
-/** The field read as a REAL when `strategy` compares large doubles that way and one of the bound `operands` is one. */
-const comparableReference = <T>(reference: T, operands: ReadonlyArray<unknown>, strategy: WhereSqlStrategy<T>, fragments: WhereFragments<T>): T =>
-    strategy.largeDoublesAsReal === true && operands.some((operand) => isLargeDouble(operand)) ? fragments.realReference(reference) : reference;
+/** The field read as a REAL when `strategy` asks for it and one of the bound `operands` is a large double. */
+const comparableReference = <T>(field: string, reference: T, operands: ReadonlyArray<unknown>, strategy: WhereSqlStrategy<T>): T =>
+    strategy.realReference !== undefined && operands.some((operand) => isLargeDouble(operand)) ? strategy.realReference(reference, field) : reference;
 
 /**
  * SQL NULL is `null` here and ONLY `null`.
@@ -214,7 +215,7 @@ const compileComparator = <T>(
     }
 
     const bound = strategy.serialize(value, field);
-    const comparison = fragments.binary(comparableReference(reference, [bound], strategy, fragments), comparator, bound);
+    const comparison = fragments.binary(comparableReference(field, reference, [bound], strategy), comparator, bound);
 
     return !seek && RANGE_OPERATOR_KEYS.has(operator) && isFieldPath(field) ? bracketRange(field, comparison, value, strategy, fragments) : comparison;
 };
@@ -265,7 +266,7 @@ const compileInList = <T>(
     const serialized = items.map((item) => strategy.serialize(item, field));
     const negated = keyword === "NOT IN";
 
-    const comparable = comparableReference(reference, serialized, strategy, fragments);
+    const comparable = comparableReference(field, reference, serialized, strategy);
 
     return strategy.inList ? strategy.inList(comparable, serialized, negated) : fragments.inList(comparable, serialized, negated, IN_LIST_DEFAULT_BUDGET);
 };
@@ -481,13 +482,7 @@ const compileField = <T>(field: string, value: unknown, strategy: WhereSqlStrate
         return compileFieldOperators(field, reference, value, strategy, fragments);
     }
 
-    if (value === null) {
-        return [fragments.nullCheck(reference, false)];
-    }
-
-    const bound = strategy.serialize(value, field);
-
-    return [fragments.binary(comparableReference(reference, [bound], strategy, fragments), "=", bound)];
+    return [compileComparator(field, reference, "eq", "=", value, strategy, fragments, false)];
 };
 
 /**
@@ -656,6 +651,14 @@ const compileNode = <T>(where: WhereInput, strategy: WhereSqlStrategy<T>, fragme
     return joinClauses(clauses, "AND", fragments);
 };
 
+/**
+ * Extra placeholders a path leaf spends once it is read as a REAL: the wrapped reference repeats, and each copy
+ * binds the path again. Counted whenever the operand is a large double, whether or not this engine wraps — an
+ * over-count only narrows a list.
+ */
+const realReferenceParams = (operand: unknown): number =>
+    isLargeDouble(operand) || (Array.isArray(operand) && operand.some((item) => isLargeDouble(item))) ? 2 : 0;
+
 /** The relation marker is a symbol key, so `Object.entries` never reaches it; it counts as one bound parameter. */
 const markerParams = (node: WhereInput): number => (node[RELATION_EXISTS_KEY] === undefined ? 0 : 1);
 
@@ -713,9 +716,10 @@ const countParams = (node: unknown): { lists: number; scalars: number } => {
             // A path binds its own key path, and a range over it binds it a second time in the type test.
             if (isFieldPath(key)) {
                 scalars += 1 + Object.keys(value as object).filter((operator) => RANGE_OPERATOR_KEYS.has(operator)).length;
+                scalars += Object.values(value as object).reduce((total: number, operand) => total + realReferenceParams(operand), 0);
             }
         } else {
-            scalars += isFieldPath(key) ? 2 : 1;
+            scalars += isFieldPath(key) ? 2 + realReferenceParams(value) : 1;
         }
     }
 

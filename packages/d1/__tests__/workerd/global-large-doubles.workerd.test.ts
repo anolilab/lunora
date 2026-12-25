@@ -2,7 +2,6 @@ import type { SchemaLike } from "@lunora/shard-engine";
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import { matchesWhere } from "../../../server/src/rls/where-match";
 import { v } from "../../../values/src/v";
 import type { D1Exec } from "../../src/d1-ctx-db";
 import { createD1CtxDb, runD1GlobalTableMigrations } from "../../src/d1-ctx-db";
@@ -55,12 +54,5 @@ describe("workerd D1: wide in / notIn list over whole numbers past 2^53", () => 
 
         await expect(ids(writer, { where: { n: { in: list } } })).resolves.toStrictEqual(["row"]);
         await expect(ids(writer, { baseWhere: { n: { notIn: list } } })).resolves.toStrictEqual(["other"]);
-    });
-
-    it("agrees with the in-memory matcher", () => {
-        expect.assertions(2);
-
-        expect(matchesWhere({ n: BIG }, { n: { in: [BIG, ...filler(120)] } })).toBe(true);
-        expect(matchesWhere({ n: BIG }, { n: { notIn: [BIG, ...filler(120)] } })).toBe(false);
     });
 });

@@ -79,12 +79,12 @@ interface WhereFragments<T> {
     /** `<reference> IS NULL` / `IS NOT NULL`. */
     nullCheck: (reference: T, negated: boolean) => T;
 
-    /** `<reference>` with an INTEGER value read as a REAL and any other type left alone (SQLite only). */
-    realReference: (reference: T) => T;
-
     /** Wrap an already-serialized value as a bound fragment. */
     value: (value: unknown) => T;
 }
+
+/** `reference` with an INTEGER value read as a REAL and any other type left alone (SQLite only). */
+const realReferenceSql = (reference: SQL): SQL => sql`CASE WHEN typeof(${reference}) = 'integer' THEN ${reference} * 1.0 ELSE ${reference} END`;
 
 /** The composable-drizzle builder: what the compiler emitted before it was parameterised. */
 const drizzleFragments: WhereFragments<SQL> = {
@@ -95,7 +95,6 @@ const drizzleFragments: WhereFragments<SQL> = {
     group: (inner) => sql`(${inner})`,
     inList: (reference, items, negated, budget) => sqliteInList(reference, items, negated, budget),
     negate: (inner) => sql`NOT (${inner})`,
-    realReference: (reference) => sql`CASE WHEN typeof(${reference}) = 'integer' THEN ${reference} * 1.0 ELSE ${reference} END`,
     nullCheck: (reference, negated) => (negated ? sql`${reference} IS NOT NULL` : sql`${reference} IS NULL`),
     // eslint-disable-next-line no-restricted-syntax -- drizzle tagged-template SQL binding a value, not a string conversion
     value: (value) => sql`${value}`,
@@ -117,6 +116,10 @@ const joinText = (...parts: (string | TextFragment)[]): TextFragment => {
 
     return { params, text };
 };
+
+/** The text form of {@link realReferenceSql}, for the statements built without drizzle. */
+const realReferenceText = (reference: TextFragment): TextFragment =>
+    joinText("CASE WHEN typeof(", reference, ") = 'integer' THEN ", reference, " * 1.0 ELSE ", reference, " END");
 
 /** A single bound value: one placeholder, one parameter. */
 const bound = (value: unknown): TextFragment => {
@@ -188,10 +191,9 @@ const textFragments: WhereFragments<TextFragment> = {
     },
 
     negate: (inner) => joinText("NOT (", inner, ")"),
-    realReference: (reference) => joinText("CASE WHEN typeof(", reference, ") = 'integer' THEN ", reference, " * 1.0 ELSE ", reference, " END"),
     nullCheck: (reference, negated) => joinText(reference, negated ? " IS NOT NULL" : " IS NULL"),
     value: bound,
 };
 
 export type { TextFragment, WhereFragments };
-export { drizzleFragments, identifierText, joinText, rawText, textFragments };
+export { drizzleFragments, identifierText, joinText, rawText, realReferenceSql, realReferenceText, textFragments };

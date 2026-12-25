@@ -12,5 +12,6 @@ export { param, renderSql, sqliteInList, unionAll } from "./drizzle";
 export type { FtsWriteOptions } from "./fts-companion";
 export { ftsCompanionDdl, ftsPurgeDocument, ftsUnmappedPage, ftsWriteDocument } from "./fts-companion";
 export { default as rankPivotConditionSql } from "./rank-sql";
+export { realReferenceSql } from "./where-fragments";
 export type { WhereSqlStrategy } from "./where-sql";
 export { assertNoForgedRelationMarker, compileWhereSql, serverInList } from "./where-sql";

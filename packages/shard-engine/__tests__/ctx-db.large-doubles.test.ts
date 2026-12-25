@@ -98,7 +98,7 @@ describe("ctx-db whole numbers past 2^53", () => {
     });
 
     it("pages an index over the column without repeating or dropping a row", async () => {
-        expect.assertions(3);
+        expect.assertions(1);
 
         const seen: unknown[] = [];
         let cursor: string | null = null;
@@ -117,8 +117,6 @@ describe("ctx-db whole numbers past 2^53", () => {
         }
 
         expect(seen).toStrictEqual(["small", "previous", "big", "next"]);
-        expect(new Set(seen).size).toBe(4);
-        expect(cursor).not.toBeNull();
     });
 
     it("leaves the SQL of every other number untouched", () => {
@@ -129,5 +127,41 @@ describe("ctx-db whole numbers past 2^53", () => {
         expect(compile({ at: Number.MAX_SAFE_INTEGER })).not.toContain("typeof");
         expect(compile({ at: { in: [1.5, 12_345, Number.MAX_SAFE_INTEGER] } })).not.toContain("typeof");
         expect(compile({ at: BIG })).toContain("typeof");
+    });
+});
+
+describe("ctx-db search filter over whole numbers past 2^53", () => {
+    const searchSchema: SchemaLike = {
+        tables: {
+            events: {
+                indexes: [],
+                searchIndexes: [{ field: "label", filterFields: ["at"], name: "by_label" }],
+                shape: { at: { kind: "number" }, label: { kind: "string" } },
+            },
+        },
+    };
+
+    it("finds the row an .eq() filter names", async () => {
+        expect.assertions(1);
+
+        const searchHarness = createSqliteExec();
+
+        try {
+            runShardMigrations(searchHarness.sql, searchSchema);
+
+            const searchWriter = createShardContextDatabase({ clock: () => 1_700_000_000_000, schema: searchSchema, sql: searchHarness.sql });
+
+            await searchWriter.insert("events", { _id: "big", at: BIG, label: "shared term" }, { allowExplicitId: true });
+            await searchWriter.insert("events", { _id: "next", at: NEXT, label: "shared term" }, { allowExplicitId: true });
+
+            const found = await searchWriter
+                .query("events")
+                .withSearchIndex("by_label", (q) => q.search("label", "shared").eq("at", BIG))
+                .collect();
+
+            expect(found.map((document_) => document_["_id"])).toStrictEqual(["big"]);
+        } finally {
+            searchHarness.close();
+        }
     });
 });

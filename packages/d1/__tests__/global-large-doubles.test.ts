@@ -1,6 +1,7 @@
 import type { DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { v } from "../../values/src/v";
 import { createD1CtxDb as createD1ContextDatabase } from "../src/d1-ctx-db";
 import { createD1Exec } from "./_helpers/node-sqlite-d1";
 
@@ -12,7 +13,11 @@ const schema: SchemaLike = {
     tables: {
         events: {
             indexes: [{ fields: ["at"], name: "by_at" }],
-            shape: { at: { _meta: { column: { notNull: true } }, kind: "number" }, label: { _meta: { column: { notNull: true } }, kind: "string" } },
+            shape: {
+                at: { _meta: { column: { notNull: true } }, kind: "number" },
+                label: { _meta: { column: { notNull: true } }, kind: "string" },
+                obj: v.optional(v.object({ n: v.number() })),
+            },
             shardMode: { kind: "global" },
         },
     },
@@ -25,6 +30,7 @@ const PREVIOUS = BIG - 256;
 const filler = (count: number): number[] => Array.from({ length: count }, (_unused, index) => -(index + 1) * 7);
 
 let writer: DatabaseWriterLike;
+let statements: string[];
 
 const ids = async (options: Record<string, unknown>): Promise<unknown[]> => {
     const { page } = await writer.findMany("events", options);
@@ -36,12 +42,24 @@ describe("global table whole numbers past 2^53", () => {
     beforeEach(async () => {
         const harness = createD1Exec();
 
-        writer = createD1ContextDatabase({ clock: () => 1_700_000_000_000, exec: harness.exec, schema });
+        statements = [];
+        writer = createD1ContextDatabase({
+            clock: () => 1_700_000_000_000,
+            exec: {
+                ...harness.exec,
+                all: (query, parameters) => {
+                    statements.push(query);
 
-        await writer.insert("events", { _id: "big", at: BIG, label: "big" }, { allowExplicitId: true });
-        await writer.insert("events", { _id: "next", at: NEXT, label: "next" }, { allowExplicitId: true });
-        await writer.insert("events", { _id: "previous", at: PREVIOUS, label: "previous" }, { allowExplicitId: true });
-        await writer.insert("events", { _id: "small", at: 7, label: "small" }, { allowExplicitId: true });
+                    return harness.exec.all(query, parameters);
+                },
+            },
+            schema,
+        });
+
+        await writer.insert("events", { _id: "big", at: BIG, label: "big", obj: { n: BIG } }, { allowExplicitId: true });
+        await writer.insert("events", { _id: "next", at: NEXT, label: "next", obj: { n: NEXT } }, { allowExplicitId: true });
+        await writer.insert("events", { _id: "previous", at: PREVIOUS, label: "previous", obj: { n: PREVIOUS } }, { allowExplicitId: true });
+        await writer.insert("events", { _id: "small", at: 7, label: "small", obj: { n: 7 } }, { allowExplicitId: true });
     });
 
     it("matches a narrow in list and excludes it under notIn", async () => {
@@ -71,5 +89,26 @@ describe("global table whole numbers past 2^53", () => {
         await expect(ids({ baseWhere: { NOT: { at: BIG } } })).resolves.toStrictEqual(["next", "previous", "small"]);
         await expect(ids({ where: { at: { gt: BIG } } })).resolves.toStrictEqual(["next"]);
         await expect(ids({ where: { at: { lte: BIG } } })).resolves.toStrictEqual(["big", "previous", "small"]);
+    });
+
+    it("leaves a plain column comparison unwrapped so its index still serves it", async () => {
+        expect.assertions(2);
+
+        statements.length = 0;
+        await ids({ where: { at: BIG } });
+        await ids({ where: { at: { gt: BIG } } });
+
+        const reads = statements.filter((query) => query.startsWith("SELECT"));
+
+        expect(reads.length).toBeGreaterThan(0);
+        expect(reads.filter((query) => query.includes("typeof"))).toStrictEqual([]);
+    });
+
+    it("compares a path leaf of an object column exactly", async () => {
+        expect.assertions(3);
+
+        await expect(ids({ where: { "obj.n": BIG } })).resolves.toStrictEqual(["big"]);
+        await expect(ids({ baseWhere: { "obj.n": { notIn: [BIG] } } })).resolves.toStrictEqual(["next", "previous", "small"]);
+        await expect(ids({ where: { "obj.n": { in: [BIG, ...filler(120)] } } })).resolves.toStrictEqual(["big"]);
     });
 });

@@ -9,6 +9,7 @@ import { sql as dsql } from "drizzle-orm";
 import type { RangeOperandType } from "../../../shared/json-field-path";
 import { jsonPath, jsonTypeGuard, qualifiedJsonPath } from "./do-sql";
 import { serializeSqlValue } from "./serialize-sql";
+import { realReferenceSql } from "./where-fragments";
 import type { WhereSqlStrategy } from "./where-sql";
 
 /**
@@ -54,7 +55,7 @@ const aggUpsertSql = (aggTable: string, key: unknown, value: unknown, count: unk
 /** DO drizzle `where` strategy (flat): fields via `json_extract`, ranges bracketed by `json_type`, values via {@link serializeSqlValue}. The one root every DO `where` strategy extends. */
 const doWhereSqlStrategy: WhereSqlStrategy = {
     fieldRef: jsonPathSql,
-    largeDoublesAsReal: true,
+    realReference: realReferenceSql,
     rangeTypeGuard: jsonTypeGuardSql,
     serialize: serializeSqlValue,
 };
