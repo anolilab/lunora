@@ -65,25 +65,41 @@ export const UserSessionsPanel = ({ busy, runAction, userId, version }: RelatedP
     const client = useStudioClient();
     const t = useT();
 
-    const [sessions, setSessions] = useState<AuthSession[] | null>(null);
-    const [error, setError] = useState<null | string>(null);
+    // Results are tagged with the user they were loaded for, so a response from a
+    // previously selected user can never render under the current one.
+    const [result, setResult] = useState<null | { error: null | string; rows: AuthSession[] | null; userId: string }>(null);
 
     useEffect(() => {
+        // A superseded request (another user, a newer version) must not write its result over the current one.
+        const request = { live: true };
+
         fireAndForget(
             (async (): Promise<void> => {
-                setError(null);
+                // A retry starts without the last error; loaded rows stay until the new ones are here.
+                setResult((previous) => (previous !== null && previous.error !== null ? null : previous));
 
                 try {
                     const page = await client.listAuthSessions({ limit: 50, userId });
 
-                    setSessions(page.rows);
+                    if (request.live) {
+                        setResult({ error: null, rows: page.rows, userId });
+                    }
                 } catch (error_) {
-                    setSessions(null);
-                    setError(errorMessage(error_));
+                    if (request.live) {
+                        setResult({ error: errorMessage(error_), rows: null, userId });
+                    }
                 }
             })(),
         );
+
+        return () => {
+            request.live = false;
+        };
     }, [client, userId, version]);
+
+    const current = result?.userId === userId ? result : null;
+    const sessions = current?.rows ?? null;
+    const error = current?.error ?? null;
 
     const onRevoke = (sessionId: string): void => {
         runAction(() => client.revokeAuthSession({ sessionId }));
@@ -153,23 +169,41 @@ export const UserAccountsPanel = ({ busy, runAction, userId, version }: RelatedP
     const client = useStudioClient();
     const t = useT();
 
-    const [accounts, setAccounts] = useState<Record<string, unknown>[] | null>(null);
-    const [error, setError] = useState<null | string>(null);
+    // Results are tagged with the user they were loaded for, so a response from a
+    // previously selected user can never render under the current one.
+    const [result, setResult] = useState<null | { error: null | string; rows: Record<string, unknown>[] | null; userId: string }>(null);
 
     useEffect(() => {
+        // A superseded request (another user, a newer version) must not write its result over the current one.
+        const request = { live: true };
+
         fireAndForget(
             (async (): Promise<void> => {
-                setError(null);
+                // A retry starts without the last error; loaded rows stay until the new ones are here.
+                setResult((previous) => (previous !== null && previous.error !== null ? null : previous));
 
                 try {
-                    setAccounts(await client.listAuthAccounts({ userId }));
+                    const rows = await client.listAuthAccounts({ userId });
+
+                    if (request.live) {
+                        setResult({ error: null, rows, userId });
+                    }
                 } catch (error_) {
-                    setAccounts(null);
-                    setError(errorMessage(error_));
+                    if (request.live) {
+                        setResult({ error: errorMessage(error_), rows: null, userId });
+                    }
                 }
             })(),
         );
+
+        return () => {
+            request.live = false;
+        };
     }, [client, userId, version]);
+
+    const current = result?.userId === userId ? result : null;
+    const accounts = current?.rows ?? null;
+    const error = current?.error ?? null;
 
     const onUnlink = (accountId: string): void => {
         runAction(() => client.unlinkAuthAccount({ accountId, userId }));
@@ -245,7 +279,7 @@ export const UserSecurityPanel = ({
     const client = useStudioClient();
     const t = useT();
 
-    const [passkeys, setPasskeys] = useState<Record<string, unknown>[] | null>(null);
+    const [passkeys, setPasskeys] = useState<null | { rows: Record<string, unknown>[]; userId: string }>(null);
     // Rows and failures are tagged with the user they were loaded for, so a response
     // from a previously selected user can never render under the current one.
     const [apiKeys, setApiKeys] = useState<null | { rows: Record<string, unknown>[]; userId: string }>(null);
@@ -287,21 +321,34 @@ export const UserSecurityPanel = ({
     const apiKeysLoadFailed = apiKeysFailedFor === userId;
 
     useEffect(() => {
-        // eslint-disable-next-line react-you-might-not-need-an-effect/no-event-handler -- capability-gated data load: fetch the user's passkeys when the `capabilities.passkey` prop is enabled, re-running on userId/version (refetch trigger); async fetch, not derivable during render and not a user event. secret-scanner:allow — "passkey" is a WebAuthn feature name, not a credential
         if (!capabilities.passkey) {
-            return;
+            return undefined;
         }
+
+        const request = { live: true };
 
         fireAndForget(
             (async (): Promise<void> => {
                 try {
-                    setPasskeys(await client.listAuthPasskeys({ userId }));
+                    const rows = await client.listAuthPasskeys({ userId });
+
+                    if (request.live) {
+                        setPasskeys({ rows, userId });
+                    }
                 } catch {
-                    setPasskeys(null);
+                    if (request.live) {
+                        setPasskeys(null);
+                    }
                 }
             })(),
         );
+
+        return () => {
+            request.live = false;
+        };
     }, [capabilities.passkey, client, userId, version]);
+
+    const passkeyRows = passkeys?.userId === userId ? passkeys.rows : null;
 
     const onDisable2fa = (): void => {
         runAction(() => client.disableAuthTwoFactor({ userId }));
@@ -325,11 +372,11 @@ export const UserSecurityPanel = ({
                 </Button>
             )}
 
-            {capabilities.passkey && passkeys !== null && passkeys.length === 0 && <p className="text-sm text-muted-foreground">{t("No passkeys.")}</p>}
+            {capabilities.passkey && passkeyRows !== null && passkeyRows.length === 0 && <p className="text-sm text-muted-foreground">{t("No passkeys.")}</p>}
 
-            {capabilities.passkey && passkeys !== null && passkeys.length > 0 && (
+            {capabilities.passkey && passkeyRows !== null && passkeyRows.length > 0 && (
                 <SecurityTable columns={[t("name"), t("created")]} testId="ud-passkeys-table">
-                    {passkeys.map((passkey) => {
+                    {passkeyRows.map((passkey) => {
                         const id = formatCell(passkey["id"]);
 
                         return (
