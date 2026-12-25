@@ -36,7 +36,7 @@ import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
 import { quoteIdentifier } from "../../../shared/quote-identifier";
-import { bytesAsHexJson, isJsonSafe, sqliteInList } from "./drizzle";
+import { bytesAsHexJson, isJsonSafe, jsonListText, sqliteInList } from "./drizzle";
 
 /** A rendered SQL fragment: text, plus the values its `?` placeholders bind, in order. */
 interface TextFragment {
@@ -83,6 +83,9 @@ interface WhereFragments<T> {
     value: (value: unknown) => T;
 }
 
+/** `reference` with an INTEGER value read as a REAL and any other type left alone (SQLite only). */
+const realReferenceSql = (reference: SQL): SQL => sql`CASE WHEN typeof(${reference}) = 'integer' THEN ${reference} * 1.0 ELSE ${reference} END`;
+
 /** The composable-drizzle builder: what the compiler emitted before it was parameterised. */
 const drizzleFragments: WhereFragments<SQL> = {
     binary: (reference, comparator, value) => sql`${reference} ${sql.raw(comparator)} ${value}`,
@@ -113,6 +116,10 @@ const joinText = (...parts: (string | TextFragment)[]): TextFragment => {
 
     return { params, text };
 };
+
+/** The text form of {@link realReferenceSql}, for the statements built without drizzle. */
+const realReferenceText = (reference: TextFragment): TextFragment =>
+    joinText("CASE WHEN typeof(", reference, ") = 'integer' THEN ", reference, " * 1.0 ELSE ", reference, " END");
 
 /** A single bound value: one placeholder, one parameter. */
 const bound = (value: unknown): TextFragment => {
@@ -180,7 +187,7 @@ const textFragments: WhereFragments<TextFragment> = {
 
         // The wide form binds the whole list as ONE json parameter, so the
         // statement stays under the placeholder cap however long the list is.
-        return joinText(reference, keyword, '(SELECT "value" FROM json_each(', bound(JSON.stringify(items)), "))");
+        return joinText(reference, keyword, '(SELECT "value" FROM json_each(', bound(jsonListText(items)), "))");
     },
 
     negate: (inner) => joinText("NOT (", inner, ")"),
@@ -189,4 +196,4 @@ const textFragments: WhereFragments<TextFragment> = {
 };
 
 export type { TextFragment, WhereFragments };
-export { drizzleFragments, identifierText, joinText, rawText, textFragments };
+export { drizzleFragments, identifierText, joinText, rawText, realReferenceSql, realReferenceText, textFragments };

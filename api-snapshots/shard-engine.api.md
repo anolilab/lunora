@@ -6893,6 +6893,7 @@ interface WhereSqlStrategy<T = SQL> {
     fieldRef: FieldRefSql<T>;
     inList?: (reference: T, items: ReadonlyArray<unknown>, negated: boolean, budget?: number) => T;
     rangeTypeGuard: (field: string, type: RangeOperandType) => T;
+    realReference?: (reference: T, field: string) => T;
     relationExists?: (request: unknown) => T;
     serialize: SerializeValue;
 }
@@ -6968,6 +6969,12 @@ const qualifiedJsonPathSql: (table: string, field: string) => SQL;
 
 ```ts
 const rankPivotConditionSql: (column: string, value: unknown, direction: "asc" | "desc", wantLater: boolean) => SQL | undefined;
+```
+
+### `realReferenceSql` (const)
+
+```ts
+const realReferenceSql: (reference: SQL) => SQL;
 ```
 
 ### `renderSql` (const)

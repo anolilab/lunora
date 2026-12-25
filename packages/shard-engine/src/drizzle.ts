@@ -59,6 +59,24 @@ const isJsonSafe = (value: unknown): boolean => {
 };
 
 /**
+ * A whole number between 2^53 and 2^63: a double whose shortest decimal text (`1700000000123456800`) is not the
+ * exact integer it holds (`1700000000123456768`). SQLite parses that text as an INTEGER, while the same value
+ * bound as a parameter is a REAL, and it compares the two exactly — so a stored `v.number()` and an operand that
+ * are the same double compare unequal.
+ */
+const isLargeDouble = (value: unknown): value is number =>
+    typeof value === "number" && Number.isInteger(value) && Math.abs(value) > Number.MAX_SAFE_INTEGER && Math.abs(value) < 2 ** 63;
+
+/**
+ * The JSON text `json_each` reads a wide list from. A {@link isLargeDouble} member is written in exponent form,
+ * which SQLite parses as a REAL, so it compares like the REAL a bound parameter would be.
+ */
+const jsonListText = (items: ReadonlyArray<unknown>): string =>
+    items.some((item) => isLargeDouble(item))
+        ? `[${items.map((item) => (isLargeDouble(item) ? item.toExponential() : JSON.stringify(item))).join(",")}]`
+        : JSON.stringify(items);
+
+/**
  * A list made only of bytes, as the JSON array of hex strings SQLite's `unhex()`
  * turns back into the same BLOBs — or `undefined` when any item is not bytes.
  *
@@ -190,7 +208,7 @@ export const sqliteInList = (reference: SQL, items: ReadonlyArray<unknown>, nega
         )})`;
     }
 
-    return sql`${reference}${keyword}(SELECT ${sql.identifier("value")} FROM json_each(${JSON.stringify(items)}))`;
+    return sql`${reference}${keyword}(SELECT ${sql.identifier("value")} FROM json_each(${jsonListText(items)}))`;
 };
 
-export { bytesAsHexJson, isJsonSafe };
+export { bytesAsHexJson, isJsonSafe, isLargeDouble, jsonListText };
