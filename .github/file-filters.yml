@@ -31,6 +31,8 @@ packages: &packages
     - ".github/workflows/test.yml"
     - ".github/workflows/test-mysql.yml"
     - "scripts/check-mysql-suites.js"
+    # `build-prod` runs it on this filter's changes, not only on `api_surface`'s.
+    - "scripts/check-dist-production.js"
     - ".github/file-filters.yml"
     - "**/tsconfig*.json"
     - "pnpm-lock.yaml"
@@ -68,6 +70,8 @@ api_surface:
     - ".github/file-filters.yml"
     - "pnpm-lock.yaml"
     - "pnpm-workspace.yaml"
+    # `api:check`, `dts:check` and `dist:check` are root scripts.
+    - "package.json"
 
 frontend_lintable:
     - "**/*.[tj]{s,sx}"
@@ -193,6 +197,8 @@ e2e:
     - "templates/saas/**"
     - "scripts/materialize-template.mjs"
     - "pnpm-lock.yaml"
+    # `e2e:examples` and `e2e:saas` are root scripts.
+    - "package.json"
     - ".github/workflows/test.yml"
     - ".github/file-filters.yml"
 
@@ -233,6 +239,8 @@ registry_items:
     - "packages/cli/**"
     - "packages/advisor/**"
     - "packages/codegen/**"
+    # `lint:registry:items` is a root script.
+    - "package.json"
     - ".github/workflows/lint.yml"
     - ".github/file-filters.yml"
 
@@ -242,6 +250,10 @@ registry_sync:
     - "registry/**"
     - "scripts/sync-auth-ui-registry.mjs"
     - "scripts/sync-ratelimit-copies.mjs"
+    # The saas-ui check, and the sync helper all of the ui checks import.
+    - "scripts/sync-saas-ui-registry.mjs"
+    - "scripts/sync-ui-registry.mjs"
+    - "packages/saas-ui/**"
     - "templates/*/lunora/ratelimit/**"
     - "examples/*/lunora/ratelimit/**"
     - "packages/cli/src/commands/init/overlay/apply.ts"
@@ -342,6 +354,8 @@ templates:
     - "scripts/template-build-smoke.sh"
     - "pnpm-lock.yaml"
     - "pnpm-workspace.yaml"
+    # `test:templates` is a root script.
+    - "package.json"
     - ".github/workflows/test.yml"
     - ".github/file-filters.yml"
 
@@ -362,6 +376,8 @@ templates_expo:
     - "scripts/template-build-smoke.sh"
     - "pnpm-lock.yaml"
     - "pnpm-workspace.yaml"
+    # `test:templates` is a root script.
+    - "package.json"
     - ".github/workflows/test.yml"
     - ".github/file-filters.yml"
 
@@ -379,6 +395,7 @@ batch_cap:
     - "protocol/fixtures/offline-optimistic.json"
     - "sdks/**"
     - "scripts/check-batch-cap-drift.js"
+    - "package.json"
     - ".github/workflows/lint.yml"
     - ".github/file-filters.yml"
 
@@ -389,6 +406,7 @@ node_capabilities_docs:
     - "packages/platform/src/capabilities/node.ts"
     - "packages/platform-node/docs/index.mdx"
     - "scripts/check-node-capabilities-docs.js"
+    - "package.json"
     - ".github/workflows/lint.yml"
     - ".github/file-filters.yml"
 

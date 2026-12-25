@@ -1,3 +1,4 @@
+import { ciFilterOmitsCheckerInput } from "./ci-rules.mjs";
 import {
     agentsWithoutClaudeLink,
     anyRejection,
@@ -17,6 +18,7 @@ export default [
     agentsWithoutClaudeLink,
     anyRejection,
     cachedRejection,
+    ciFilterOmitsCheckerInput,
     detachedJsdoc,
     disableWithoutReason,
     fetchWithoutDeadline(
