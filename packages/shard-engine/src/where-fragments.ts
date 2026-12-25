@@ -36,7 +36,7 @@ import type { SQL } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
 import { quoteIdentifier } from "../../../shared/quote-identifier";
-import { bytesAsHexJson, isJsonSafe, sqliteInList } from "./drizzle";
+import { bytesAsHexJson, isJsonSafe, jsonListText, sqliteInList } from "./drizzle";
 
 /** A rendered SQL fragment: text, plus the values its `?` placeholders bind, in order. */
 interface TextFragment {
@@ -79,6 +79,9 @@ interface WhereFragments<T> {
     /** `<reference> IS NULL` / `IS NOT NULL`. */
     nullCheck: (reference: T, negated: boolean) => T;
 
+    /** `<reference>` with an INTEGER value read as a REAL and any other type left alone (SQLite only). */
+    realReference: (reference: T) => T;
+
     /** Wrap an already-serialized value as a bound fragment. */
     value: (value: unknown) => T;
 }
@@ -92,6 +95,7 @@ const drizzleFragments: WhereFragments<SQL> = {
     group: (inner) => sql`(${inner})`,
     inList: (reference, items, negated, budget) => sqliteInList(reference, items, negated, budget),
     negate: (inner) => sql`NOT (${inner})`,
+    realReference: (reference) => sql`CASE WHEN typeof(${reference}) = 'integer' THEN ${reference} * 1.0 ELSE ${reference} END`,
     nullCheck: (reference, negated) => (negated ? sql`${reference} IS NOT NULL` : sql`${reference} IS NULL`),
     // eslint-disable-next-line no-restricted-syntax -- drizzle tagged-template SQL binding a value, not a string conversion
     value: (value) => sql`${value}`,
@@ -180,10 +184,11 @@ const textFragments: WhereFragments<TextFragment> = {
 
         // The wide form binds the whole list as ONE json parameter, so the
         // statement stays under the placeholder cap however long the list is.
-        return joinText(reference, keyword, '(SELECT "value" FROM json_each(', bound(JSON.stringify(items)), "))");
+        return joinText(reference, keyword, '(SELECT "value" FROM json_each(', bound(jsonListText(items)), "))");
     },
 
     negate: (inner) => joinText("NOT (", inner, ")"),
+    realReference: (reference) => joinText("CASE WHEN typeof(", reference, ") = 'integer' THEN ", reference, " * 1.0 ELSE ", reference, " END"),
     nullCheck: (reference, negated) => joinText(reference, negated ? " IS NOT NULL" : " IS NULL"),
     value: bound,
 };

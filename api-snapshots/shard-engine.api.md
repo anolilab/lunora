@@ -6892,6 +6892,7 @@ interface WhereSqlStrategy<T = SQL> {
     containsExpr?: (reference: T, term: T) => T;
     fieldRef: FieldRefSql<T>;
     inList?: (reference: T, items: ReadonlyArray<unknown>, negated: boolean, budget?: number) => T;
+    largeDoublesAsReal?: boolean;
     rangeTypeGuard: (field: string, type: RangeOperandType) => T;
     relationExists?: (request: unknown) => T;
     serialize: SerializeValue;
@@ -7729,6 +7730,7 @@ interface WhereFragments<T> {
     inList: (reference: T, items: ReadonlyArray<unknown>, negated: boolean, budget: number) => T;
     negate: (inner: T) => T;
     nullCheck: (reference: T, negated: boolean) => T;
+    realReference: (reference: T) => T;
     value: (value: unknown) => T;
 }
 ```

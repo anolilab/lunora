@@ -1983,6 +1983,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     // and (on D1) the bound-parameter budget. `serialize` is per-TABLE — see
     // {@link whereSqlStrategyFor}.
     const whereSqlStrategyBase: Omit<WhereSqlStrategy, "fieldRef" | "serialize"> = {
+        largeDoublesAsReal: dialect.name === "sqlite",
         rangeTypeGuard: (field, type) => pathTypeGuardSql(dialect, field, type),
         // `contains` keeps whatever case behaviour each engine's substring test
         // already gives callers, which is NOT the same across the three: SQLite is

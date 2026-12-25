@@ -88,6 +88,7 @@ const selectPageSql = (tableName: string, where: TextFragment | undefined, order
  */
 const doWhereTextStrategy: WhereSqlStrategy<TextFragment> = {
     fieldRef: (field) => rawText(jsonPath(field)),
+    largeDoublesAsReal: true,
     rangeTypeGuard: (field, type) => rawText(jsonTypeGuard(field, type)),
     serialize: serializeSqlValue,
 };

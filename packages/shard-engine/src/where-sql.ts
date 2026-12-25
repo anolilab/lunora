@@ -20,7 +20,7 @@ import { sql } from "drizzle-orm";
 
 import type { RangeOperandType } from "../../../shared/json-field-path";
 import { isFieldPath, rangeOperandType } from "../../../shared/json-field-path";
-import { isJsonSafe } from "./drizzle";
+import { isJsonSafe, isLargeDouble } from "./drizzle";
 import { WORKERD_SQLITE_LIMITS } from "./sql-engine";
 import type { WhereFragments } from "./where-fragments";
 import { drizzleFragments } from "./where-fragments";
@@ -84,6 +84,14 @@ interface WhereSqlStrategy<T = SQL> {
      * the way a fixed per-list threshold lets them.
      */
     inList?: (reference: T, items: ReadonlyArray<unknown>, negated: boolean, budget?: number) => T;
+
+    /**
+     * SQLite only: a number operand that is a whole number past 2^53 is compared against the field read as a REAL.
+     * The document text and a bound parameter otherwise reach SQLite as an INTEGER and a REAL, which it compares
+     * exactly, so the same double would miss `eq` / `in` and slip through every negation. Operands outside that
+     * range keep their plain SQL, so ordinary queries still use their indexes.
+     */
+    largeDoublesAsReal?: boolean;
 
     /**
      * The test that the leaf at path `field` is a JSON value of `type`. A range (`gt`/`gte`/`lt`/`lte`) over a path
@@ -160,6 +168,10 @@ const bracketRange = <T>(field: string, comparison: T, operand: unknown, strateg
     return type === undefined ? fragments.constant(false) : fragments.connect(comparison, strategy.rangeTypeGuard(field, type), "AND");
 };
 
+/** The field read as a REAL when `strategy` compares large doubles that way and one of the bound `operands` is one. */
+const comparableReference = <T>(reference: T, operands: ReadonlyArray<unknown>, strategy: WhereSqlStrategy<T>, fragments: WhereFragments<T>): T =>
+    strategy.largeDoublesAsReal === true && operands.some((operand) => isLargeDouble(operand)) ? fragments.realReference(reference) : reference;
+
 /**
  * SQL NULL is `null` here and ONLY `null`.
  *
@@ -201,7 +213,8 @@ const compileComparator = <T>(
         return fragments.constant(false);
     }
 
-    const comparison = fragments.binary(reference, comparator, strategy.serialize(value, field));
+    const bound = strategy.serialize(value, field);
+    const comparison = fragments.binary(comparableReference(reference, [bound], strategy, fragments), comparator, bound);
 
     return !seek && RANGE_OPERATOR_KEYS.has(operator) && isFieldPath(field) ? bracketRange(field, comparison, value, strategy, fragments) : comparison;
 };
@@ -252,7 +265,9 @@ const compileInList = <T>(
     const serialized = items.map((item) => strategy.serialize(item, field));
     const negated = keyword === "NOT IN";
 
-    return strategy.inList ? strategy.inList(reference, serialized, negated) : fragments.inList(reference, serialized, negated, IN_LIST_DEFAULT_BUDGET);
+    const comparable = comparableReference(reference, serialized, strategy, fragments);
+
+    return strategy.inList ? strategy.inList(comparable, serialized, negated) : fragments.inList(comparable, serialized, negated, IN_LIST_DEFAULT_BUDGET);
 };
 
 /**
@@ -470,7 +485,9 @@ const compileField = <T>(field: string, value: unknown, strategy: WhereSqlStrate
         return [fragments.nullCheck(reference, false)];
     }
 
-    return [fragments.binary(reference, "=", strategy.serialize(value, field))];
+    const bound = strategy.serialize(value, field);
+
+    return [fragments.binary(comparableReference(reference, [bound], strategy, fragments), "=", bound)];
 };
 
 /**

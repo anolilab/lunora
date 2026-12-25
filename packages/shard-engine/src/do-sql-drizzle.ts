@@ -52,6 +52,11 @@ const aggUpsertSql = (aggTable: string, key: unknown, value: unknown, count: unk
     dsql`INSERT INTO ${dsql.identifier(aggTable)} (${AGG_KEY}, ${AGG_VALUE}, ${AGG_COUNT}) VALUES (${key}, ${value}, ${count}) ON CONFLICT(${AGG_KEY}) DO UPDATE SET ${set}`;
 
 /** DO drizzle `where` strategy (flat): fields via `json_extract`, ranges bracketed by `json_type`, values via {@link serializeSqlValue}. The one root every DO `where` strategy extends. */
-const doWhereSqlStrategy: WhereSqlStrategy = { fieldRef: jsonPathSql, rangeTypeGuard: jsonTypeGuardSql, serialize: serializeSqlValue };
+const doWhereSqlStrategy: WhereSqlStrategy = {
+    fieldRef: jsonPathSql,
+    largeDoublesAsReal: true,
+    rangeTypeGuard: jsonTypeGuardSql,
+    serialize: serializeSqlValue,
+};
 
 export { AGG_COUNT, AGG_KEY, AGG_VALUE, aggUpsertSql, createIndexSql, doWhereSqlStrategy, jsonPathSql, jsonTypeGuardSql, qualifiedJsonPathSql };
