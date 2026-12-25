@@ -3,6 +3,22 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-25T17:41:51.568Z",
+      "key": "@lunora/shard-engine@1.0.0-alpha.265"
+    },
+    {
+      "at": "2026-12-25T17:41:51.568Z",
+      "key": "@lunora/runtime@1.0.0-alpha.342"
+    },
+    {
+      "at": "2026-12-25T17:41:51.568Z",
+      "key": "@lunora/client@1.0.0-alpha.353"
+    },
+    {
+      "at": "2026-12-25T17:41:51.568Z",
+      "key": "@lunora/do@1.0.0-alpha.356"
+    },
+    {
       "at": "2026-12-25T13:11:55.065Z",
       "key": "@lunora/ai@0.1.0-alpha.4"
     },
@@ -385,24 +401,8 @@
     {
       "at": "2026-12-23T10:48:07.743Z",
       "key": "@lunora/agent@0.1.0-alpha.1"
-    },
-    {
-      "at": "2026-12-23T10:48:07.743Z",
-      "key": "@lunora/replica@0.1.0-alpha.1"
-    },
-    {
-      "at": "2026-12-23T10:48:07.743Z",
-      "key": "@lunora/client@1.0.0-alpha.347"
-    },
-    {
-      "at": "2026-12-23T10:48:07.743Z",
-      "key": "@lunora/angular@0.1.0-alpha.1"
-    },
-    {
-      "at": "2026-12-23T10:48:07.743Z",
-      "key": "@lunora/bindings@1.0.0-alpha.159"
     }
   ],
-  "updatedAt": "2026-12-25T13:11:55.066Z",
+  "updatedAt": "2026-12-25T17:41:51.569Z",
   "version": 1
 }
