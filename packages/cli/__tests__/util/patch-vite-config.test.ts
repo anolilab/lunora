@@ -96,6 +96,15 @@ export default defineConfig({
             expect(result.code).toContain("plugins: [lunora(), react()]");
         });
 
+        it("prepends into a `plugins` array whose key is quoted, without adding a second key", () => {
+            expect.assertions(2);
+
+            const result = patchViteConfig(WITH_PLUGINS_REACT.replace("plugins:", '"plugins":'));
+
+            expect(result.changed).toBe(true);
+            expect(result.code).toContain('"plugins": [lunora(), react()]');
+        });
+
         it("is idempotent when called twice on the same source", () => {
             expect.assertions(2);
 

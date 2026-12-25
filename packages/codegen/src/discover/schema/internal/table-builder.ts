@@ -189,7 +189,7 @@ const throughRelation = (throughProperty: Node, name: string, table: string): Re
 /** Build the {@link RelationIR} for `r.one`/`r.many` from its (possibly absent) options object: a `through` join table, or a foreign-key `field`. */
 const relationFromOptions = (method: "many" | "one", name: string, table: string, options: Node | undefined): RelationIR => {
     const literal = options && Node.isObjectLiteralExpression(options) ? options : undefined;
-    const throughProperty = method === "many" ? literal?.getProperty("through") : undefined;
+    const throughProperty = method === "many" ? findObjectProperty(literal, "through") : undefined;
 
     if (throughProperty) {
         return throughRelation(throughProperty, name, table);

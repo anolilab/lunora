@@ -59,6 +59,18 @@ describe("many-to-many relation codegen", () => {
         expect(dataModel).toContain('post: OneRelation<"posts", "postId">;');
     });
 
+    it("holds a join table to the unique-index rule when the `through` key is quoted", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(workdir, "lunora", "schema.ts"), schemaSource("").replace("through:", '"through":'), "utf8");
+
+        const findings = runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] }).advisories.filter(
+            (finding) => finding.name === "through_relation_missing_unique_index",
+        );
+
+        expect(findings).toHaveLength(1);
+    });
+
     it("flags a join table with no unique index over the two keys", () => {
         expect.assertions(2);
 

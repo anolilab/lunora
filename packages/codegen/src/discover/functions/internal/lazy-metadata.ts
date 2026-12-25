@@ -4,6 +4,7 @@ import { Node } from "ts-morph";
 
 import type { ExposeCacheIR, FunctionIR } from "../../../ir";
 import { literalOf, NOT_LITERAL } from "../../../static-literal";
+import { findObjectProperty } from "../../ast";
 import staticBuilderChain from "./static-builder-chain";
 
 const unreadable = (node: AstNode, detail: string): never => {
@@ -39,7 +40,7 @@ const literalObject = (node: AstNode | undefined, owner: AstNode, fields: Readon
 };
 
 const valueOf = (object: ObjectLiteralExpression, name: string): AstNode | undefined => {
-    const property = object.getProperty(name);
+    const property = findObjectProperty(object, name);
 
     return property && Node.isPropertyAssignment(property) ? property.getInitializer() : undefined;
 };

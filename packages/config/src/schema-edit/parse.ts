@@ -94,9 +94,17 @@ const readUnique = (node: Node | undefined): boolean => {
         return false;
     }
 
-    const property = node.asKindOrThrow(SyntaxKind.ObjectLiteralExpression).getProperty("unique");
+    // `getProperty("unique")` compares source text and would miss `"unique": true`.
+    const property = node
+        .asKindOrThrow(SyntaxKind.ObjectLiteralExpression)
+        .getProperties()
+        .find(
+            (member) =>
+                member.getKind() === SyntaxKind.PropertyAssignment &&
+                (member as PropertyAssignment).getNameNode().getText().replaceAll(QUOTE_PATTERN, "") === "unique",
+        );
 
-    return property?.getKind() === SyntaxKind.PropertyAssignment && (property as PropertyAssignment).getInitializer()?.getText() === "true";
+    return (property as PropertyAssignment | undefined)?.getInitializer()?.getText() === "true";
 };
 
 /** Parse one `.index(...)` call into a {@link SchemaIndex}, or `undefined`. */

@@ -1,6 +1,7 @@
 import { adminFetchWithoutAssertOpen } from "./admin-client-rules.mjs";
 import { ciFilterOmitsCheckerInput } from "./ci-rules.mjs";
 import { docFlagNotInCommand } from "./cli-docs-rules.mjs";
+import { quotedKeyBlindLookup } from "./codegen-rules.mjs";
 import { unclosedCodeFence } from "./docs-fence-rules.mjs";
 import {
     agentsWithoutClaudeLink,
@@ -42,6 +43,7 @@ export default [
     paymentWithoutIdempotencyKey,
     pipeToQuietGrep,
     privatePlanPath("lunora"),
+    quotedKeyBlindLookup,
     sdkWithoutFixture,
     tempDirectoryNotRemoved,
     unclosedCodeFence,

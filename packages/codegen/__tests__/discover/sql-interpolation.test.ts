@@ -302,6 +302,14 @@ describe("discoverSqlInterpolation", () => {
         expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(0);
     });
 
+    it("does NOT flag fixed text whose key is quoted, destructured beside argument-derived params", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(workdir, "lunora", "options.ts"), DESTRUCTURED_FIXED_TEXT.replace("text:", '"text":'), "utf8");
+
+        expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(0);
+    });
+
     it("does NOT flag a plain parameter passed through as the text", () => {
         expect.assertions(1);
 

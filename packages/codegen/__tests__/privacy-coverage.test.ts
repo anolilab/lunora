@@ -318,6 +318,16 @@ export default defineSchema({
         }).not.toThrow();
     });
 
+    it("passes when the dataset lists the table under a quoted `tables` key", () => {
+        expect.assertions(1);
+
+        writeApp({ files: { "privacy.ts": COVERED_PRIVACY.replace("tables:", '"tables":') } });
+
+        expect(() => {
+            generate();
+        }).not.toThrow();
+    });
+
     it("passes when definePrivacy excludes the table with a reason", () => {
         expect.assertions(1);
 

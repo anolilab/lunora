@@ -5,7 +5,15 @@ import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
 import { isObservabilityModule } from "../module-specifiers";
-import { declaredCallOf, declaresRootModule, defaultExportDeclaration, lunoraRelativePath, propertyInitializer, unwrapExpression } from "./ast";
+import {
+    declaredCallOf,
+    declaresRootModule,
+    defaultExportDeclaration,
+    findObjectProperty,
+    lunoraRelativePath,
+    propertyInitializer,
+    unwrapExpression,
+} from "./ast";
 import { callsPackageFactory } from "./callee";
 import { staticPropertyName } from "./property-name";
 
@@ -61,7 +69,7 @@ const channelNames = (config: TsNode | undefined): string[] | undefined => {
         return undefined;
     }
 
-    const property = config.getProperty("channels");
+    const property = findObjectProperty(config, "channels");
     const decided = property?.getStart() ?? -1;
 
     // A spread (or a computed key) written after `channels`, or anywhere when there is none, can supply or replace them.

@@ -1,7 +1,7 @@
 import type { CallExpression, ObjectLiteralExpression, VariableDeclaration } from "ts-morph";
 import { Node, SyntaxKind, VariableDeclarationKind } from "ts-morph";
 
-import { bindingKeyName } from "../../ast";
+import { bindingKeyName, findObjectProperty } from "../../ast";
 
 /**
  * Depth bound for {@link resolveExpressionToCall} so an aliased/cyclic reference
@@ -200,7 +200,7 @@ const objectLiteralOf = (node: Node): ObjectLiteralExpression | undefined => {
  */
 const valueSourceOf = (node: Node): Node | undefined => {
     if (Node.isPropertyAccessExpression(node)) {
-        const member = objectLiteralOf(node.getExpression())?.getProperty(node.getName());
+        const member = findObjectProperty(objectLiteralOf(node.getExpression()), node.getName());
 
         if (Node.isPropertyAssignment(member)) {
             return member.getInitializer();

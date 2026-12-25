@@ -86,7 +86,7 @@ interface DiscoveredFunction {
  */
 const roomNameOf = (call: CallExpression): string => {
     const options = call.getArguments()[0];
-    const name = Node.isObjectLiteralExpression(options) ? options.getProperty("name") : undefined;
+    const name = Node.isObjectLiteralExpression(options) ? findObjectProperty(options, "name") : undefined;
     const initializer = Node.isPropertyAssignment(name) ? name.getInitializer() : undefined;
 
     if (!initializer || !Node.isStringLiteral(initializer)) {

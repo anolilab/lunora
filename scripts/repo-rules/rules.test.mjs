@@ -269,6 +269,20 @@ const cases = {
         ],
         path: "packages/a/__tests__/b.test.ts",
     },
+    "quoted-key-blind-lookup": {
+        bad: [
+            `const property = config.getProperty("channels");`,
+            `const name = Node.isObjectLiteralExpression(options) ? options.getProperty("name") : undefined;`,
+            `const member = objectLiteralOf(node.getExpression())?.getProperty(node.getName());`,
+        ],
+        good: [
+            `const property = findObjectProperty(config, "channels");`,
+            `const member = type.getProperty("handler")?.getTypeAtLocation(at);`,
+            `const returned = call.getReturnType().getProperty(name);`,
+            `const side = standardType.getProperty("types");`,
+        ],
+        path: "packages/codegen/src/discover/a.ts",
+    },
     "unpinned-build-input": {
         bad: [
             [{ ".github/workflows/a.yml": "jobs:\n  x:\n    steps:\n      - run: pip install ruff\n" }],
