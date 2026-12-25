@@ -55,6 +55,15 @@ describe("parseSchema", () => {
         expect(presence?.global).toBe(false);
     });
 
+    it("reads `unique` from an index whose options key is quoted", () => {
+        expect.assertions(1);
+
+        const quoted = SCHEMA.replace("{ unique: true }", '{ "unique": true }');
+        const users = tablesOf(parseSchema(quoted)).find((table) => table.name === "users");
+
+        expect(users?.indexes).toStrictEqual([{ fields: ["email"], name: "by_email", unique: true }]);
+    });
+
     it("reads the columns of a table declared without a trailing chain", () => {
         expect.assertions(1);
 

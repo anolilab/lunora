@@ -15,7 +15,7 @@
 // eslint-disable-next-line import/no-named-as-default -- magic-string's default export IS the MagicString class; this is the documented, idiomatic import
 import MagicString from "magic-string";
 import type { ObjectLiteralExpression, SourceFile } from "ts-morph";
-import { Project, SyntaxKind } from "ts-morph";
+import { Node, Project, SyntaxKind } from "ts-morph";
 
 interface PatchViteConfigResult {
     changed: boolean;
@@ -124,7 +124,12 @@ const addImport = (ms: MagicString, sf: SourceFile): void => {
  * element.
  */
 const patchPluginsArray = (ms: MagicString, configObject: ObjectLiteralExpression): string | undefined => {
-    const pluginsProp = configObject.getProperty("plugins");
+    // `getProperty("plugins")` compares source text and would miss `"plugins": [...]`, adding a second key that overrides the first.
+    const pluginsProp = configObject.getProperties().find((property) => {
+        const key = Node.isPropertyAssignment(property) || Node.isShorthandPropertyAssignment(property) ? property.getNameNode() : undefined;
+
+        return key !== undefined && (Node.isStringLiteral(key) ? key.getLiteralText() : key.getText()) === "plugins";
+    });
 
     if (pluginsProp === undefined) {
         // No plugins key — add one as the first property.
