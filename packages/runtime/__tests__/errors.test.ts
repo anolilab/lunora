@@ -123,10 +123,9 @@ describe("toErrorResponse — statuses a Response cannot carry", () => {
         expect.assertions(3);
 
         const response = toErrorResponse(new LunoraError("nope", { code: "CUSTOM", status }));
-        const body = await response.json();
 
         expect(response.status).toBe(500);
-        expect(body.error.code).toBe("CUSTOM");
+        await expect(response.json()).resolves.toMatchObject({ error: { code: "CUSTOM" } });
         expect(response.headers.get("content-type")).toContain("application/json");
     });
 });
