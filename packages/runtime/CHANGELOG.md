@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.342](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.341...@lunora/runtime@1.0.0-alpha.342) (2026-12-25)
+
+- fix(shard-engine): sweep client watermark rows past a 30-day window (#2261)
+
 ## @lunora/runtime [1.0.0-alpha.341](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.340...@lunora/runtime@1.0.0-alpha.341) (2026-12-25)
 
 - fix: bound outgoing fetch calls with a timeout (#2252)

@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.356](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.355...@lunora/do@1.0.0-alpha.356) (2026-12-25)
+
+- fix(shard-engine): sweep client watermark rows past a 30-day window (#2261)
+
 ## @lunora/do [1.0.0-alpha.355](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.354...@lunora/do@1.0.0-alpha.355) (2026-12-25)
 
 - fix(errors): answer 500 for a status a Response rejects (#2259)

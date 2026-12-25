@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.265](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.264...@lunora/shard-engine@1.0.0-alpha.265) (2026-12-25)
+
+- fix(shard-engine): sweep client watermark rows past a 30-day window (#2261)
+
 ## @lunora/shard-engine [1.0.0-alpha.264](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.263...@lunora/shard-engine@1.0.0-alpha.264) (2026-12-25)
 
 - fix(shard-engine): compare large whole-number doubles as REAL (#2248)

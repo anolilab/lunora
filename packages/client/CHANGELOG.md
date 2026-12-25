@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.353](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.352...@lunora/client@1.0.0-alpha.353) (2026-12-25)
+
+- fix(shard-engine): sweep client watermark rows past a 30-day window (#2261)
+
 ## @lunora/client [1.0.0-alpha.352](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.351...@lunora/client@1.0.0-alpha.352) (2026-12-25)
 
 - fix(client): replay queued writes in issue order (#2258)
