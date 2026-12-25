@@ -200,8 +200,8 @@ off; the codegen check reads literal policy keys only.
 A policy matches a field by its exact name. A `.global()` table kept in D1, MySQL or Postgres
 refuses a `where`, `orderBy`, `groupBy` or `aggregate` that names a field the table does not
 declare, so `SSN` cannot reach a masked `ssn` through a database that folds the case of column
-names. The read fails with `BAD_REQUEST` naming the field. The engine's own `_id` and
-`_creationTime` are always accepted.
+names. The same applies to the `where` of a conditional write (`patchIf`). The call fails with
+`BAD_REQUEST` naming the field; `_id` (or `id`) and `_creationTime` are always accepted.
 
 ## Tooling
 

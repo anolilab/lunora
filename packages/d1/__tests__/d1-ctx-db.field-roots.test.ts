@@ -1,11 +1,9 @@
-import { DatabaseSync } from "node:sqlite";
-
 import type { SchemaLike } from "@lunora/shard-engine";
 import { describe, expect, it } from "vitest";
 
 import { v } from "../../values/src/v";
-import type { D1Exec } from "../src/d1-ctx-db";
 import { createD1CtxDb, runD1GlobalTableMigrations } from "../src/d1-ctx-db";
+import { createD1Exec } from "./_helpers/node-sqlite-d1";
 
 const schemaOf = (withSecret: boolean): SchemaLike =>
     ({
@@ -20,13 +18,7 @@ const schemaOf = (withSecret: boolean): SchemaLike =>
 
 /** A table provisioned with `secret`, filled, then re-provisioned from a schema that no longer declares it: the column and its values stay. */
 const afterFieldRemoval = async (): Promise<any> => {
-    const database = new DatabaseSync(":memory:");
-    const exec: D1Exec = {
-        all: async (query, parameters) => database.prepare(query).all(...(parameters as never[])),
-        run: async (query, parameters) => {
-            database.prepare(query).run(...(parameters as never[]));
-        },
-    };
+    const { exec } = createD1Exec();
 
     await runD1GlobalTableMigrations(exec, schemaOf(true));
 

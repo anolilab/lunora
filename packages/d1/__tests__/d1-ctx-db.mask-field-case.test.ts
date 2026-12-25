@@ -1,5 +1,3 @@
-import { DatabaseSync } from "node:sqlite";
-
 import type { SchemaLike } from "@lunora/shard-engine";
 import { describe, expect, it } from "vitest";
 
@@ -7,8 +5,8 @@ import { initLunora, mask } from "../../server/src/index";
 import createSqliteExec from "../../shard-engine/__tests__/_helpers/node-sqlite";
 import { createShardCtxDb, runShardMigrations } from "../../shard-engine/src/ctx-db";
 import { v } from "../../values/src/v";
-import type { D1Exec } from "../src/d1-ctx-db";
 import { createD1CtxDb, runD1GlobalTableMigrations } from "../src/d1-ctx-db";
+import { createD1Exec } from "./_helpers/node-sqlite-d1";
 
 const schema = {
     tables: { users: { indexes: [], shape: { name: v.string(), ssn: v.string() }, shardMode: { kind: "global" } } },
@@ -20,13 +18,7 @@ const RAW_SSN = "123-45-6789";
 
 /** The shard facade over a D1 writer, the composition the runtime uses; `mask()` goes on top of it. */
 const setup = async (): Promise<any> => {
-    const database = new DatabaseSync(":memory:");
-    const exec: D1Exec = {
-        all: async (query, parameters) => database.prepare(query).all(...(parameters as never[])),
-        run: async (query, parameters) => {
-            database.prepare(query).run(...(parameters as never[]));
-        },
-    };
+    const { exec } = createD1Exec();
 
     await runD1GlobalTableMigrations(exec, schema);
 
@@ -77,26 +69,44 @@ describe("mask() over a global table read with a differently cased field name", 
     it("refuses a where on a case variant of the masked field", async () => {
         expect.assertions(1);
 
-        await expect(masked((db) => db.count("users", { where: { SSN: { gte: "123-45-0000" } } }))).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await expect(masked((db) => db.count("users", { where: { SSN: { gte: "123-45-0000" } } }))).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            message: expect.stringContaining('"SSN"'),
+        });
     });
 
     it("refuses a groupBy key and a reducer field spelled in another case", async () => {
         expect.assertions(2);
 
-        await expect(masked((db) => db.groupBy("users", { by: ["SSN"] }))).rejects.toMatchObject({ code: "BAD_REQUEST" });
-        await expect(masked((db) => db.groupBy("users", { agg: { field: "sSN", op: "max" }, by: ["name"] }))).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await expect(masked((db) => db.groupBy("users", { by: ["SSN"] }))).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            message: expect.stringContaining('"SSN"'),
+        });
+        await expect(masked((db) => db.groupBy("users", { agg: { field: "sSN", op: "max" }, by: ["name"] }))).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            message: expect.stringContaining('"sSN"'),
+        });
     });
 
     it("refuses an aggregate over a case variant of the masked field", async () => {
         expect.assertions(1);
 
-        await expect(masked((db) => db.aggregate("users", { field: "SSN", op: "max" }))).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await expect(masked((db) => db.aggregate("users", { field: "SSN", op: "max" }))).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            message: expect.stringContaining('"SSN"'),
+        });
     });
 
     it("refuses an orderBy and a findFirst on a case variant of the masked field", async () => {
         expect.assertions(2);
 
-        await expect(masked((db) => db.findMany("users", { orderBy: [{ SSN: "desc" }] }))).rejects.toMatchObject({ code: "BAD_REQUEST" });
-        await expect(masked((db) => db.findFirst("users", { where: { SSN: RAW_SSN } }))).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await expect(masked((db) => db.findMany("users", { orderBy: [{ SSN: "desc" }] }))).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            message: expect.stringContaining('"SSN"'),
+        });
+        await expect(masked((db) => db.findFirst("users", { where: { SSN: RAW_SSN } }))).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            message: expect.stringContaining('"SSN"'),
+        });
     });
 });

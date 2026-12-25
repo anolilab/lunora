@@ -140,8 +140,8 @@ Every change is classified by what it can do to the stored data:
 
 A field dropped from a `.global()` table keeps its column and values in the database, because
 provisioning only adds columns. The column stops being addressable: a `where`, `orderBy`,
-`groupBy` or `aggregate` naming it is refused with `BAD_REQUEST`, so a dropped field can no
-longer be filtered or sorted on.
+`groupBy` or `aggregate` naming it is refused with `BAD_REQUEST`. To erase the values, drop or
+clear the column with hand-written SQL.
 
 For the changes that move data, a migration clears the gate only when it **names the
 change** in `covers`, so an unrelated migration never does. `covers` is read
