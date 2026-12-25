@@ -221,6 +221,7 @@
         "scripts/release-baseline.mjs": 1
     },
     "quoted-key-blind-lookup": {
+        "packages/cli/src/util/patch-vite-config.ts": 1,
         "packages/codegen/src/discover/alerts.ts": 1,
         "packages/codegen/src/discover/functions/index.ts": 1,
         "packages/codegen/src/discover/functions/internal/lazy-metadata.ts": 1,
@@ -228,7 +229,8 @@
         "packages/codegen/src/discover/privacy-coverage.ts": 1,
         "packages/codegen/src/discover/rls-procedures/internal/policies.ts": 1,
         "packages/codegen/src/discover/schema/internal/table-builder.ts": 1,
-        "packages/codegen/src/discover/sql-interpolation.ts": 1
+        "packages/codegen/src/discover/sql-interpolation.ts": 1,
+        "packages/config/src/schema-edit/parse.ts": 1
     },
     "test-accepts-any-rejection": {
         "packages/ai/__tests__/rag-primitives.test.ts": 1,
