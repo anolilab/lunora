@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-import { compareWithBaseline, countFindings, memoryTree, runRules } from "./engine.mjs";
+import { alreadyThere, compareWithBaseline, countFindings, memoryTree, mergeBaselines, runRules } from "./engine.mjs";
 import rules from "./rules.mjs";
 
 /** An example is the text of the file at `path`, or `[files, links]` for a rule that compares files. */
@@ -173,6 +173,23 @@ test("the baseline allows what a file had, and no more", () => {
     assert.equal(compareWithBaseline(findings, { r: { "a.ts": 1 } }).excess.length, 2);
     assert.equal(compareWithBaseline(findings, {}).excess.length, 2);
     assert.deepEqual(compareWithBaseline([], { r: { "a.ts": 2 } }).lower, ["r a.ts"]);
+});
+
+test("a branch answers only for the findings it adds itself", () => {
+    const caught = "await expect(run()).rejects.toThrow();\n";
+    const path = "packages/a/src/b.test.ts";
+    const other = "packages/a/src/c.test.ts";
+    const target = memoryTree({ [path]: caught });
+    const excessOf = (files) => {
+        const findings = runRules(rules, memoryTree(files));
+        const { excess } = compareWithBaseline(findings, {});
+
+        return compareWithBaseline(findings, mergeBaselines({}, alreadyThere(rules, target, excess))).excess.map((finding) => finding.path);
+    };
+
+    assert.deepEqual(excessOf({ [path]: caught }), []);
+    assert.deepEqual(excessOf({ [path]: caught + caught }), [path, path]);
+    assert.deepEqual(excessOf({ [other]: caught, [path]: caught }), [other]);
 });
 
 test("a file the parser cannot read stops the check", () => {
