@@ -1,10 +1,11 @@
 import { LunoraError } from "@lunora/errors";
 import type { CallExpression, Expression, Identifier, ObjectLiteralExpression, Type } from "ts-morph";
-import { Node, VariableDeclarationKind } from "ts-morph";
+import { Node, SyntaxKind, VariableDeclarationKind } from "ts-morph";
 
 import { diagnosticAt } from "./diagnostics";
 import { staticPropertyName } from "./discover/property-name";
 import type { ColumnMetaIR, ValidatorIR } from "./ir";
+import LITERAL_VALUE_RE from "./literal-value";
 
 /** One side of a wrapped Standard Schema's declared `~standard.types`. */
 interface StandardSchemaSide {
@@ -540,6 +541,8 @@ const validatorContainsSensitive = (validator: ValidatorIR): boolean => {
     return children.some((child) => child !== undefined && validatorContainsSensitive(child));
 };
 
+const LEADING_DIGIT = /^\d/u;
+
 /**
  * Render a `v.literal(...)` argument as the IR's `literalValue` source text.
  *
@@ -548,9 +551,14 @@ const validatorContainsSensitive = (validator: ValidatorIR): boolean => {
  * quotes survive as a valid, safely-emittable double-quoted literal — splicing
  * the raw source text instead would carry an unescaped backtick/quote or a stray
  * backslash that fails `LITERAL_VALUE_RE` and aborts the whole codegen run with a
- * spurious INTERNAL error. Numbers, `true`/`false`/`null`, and any non-literal
- * expression keep their verbatim source text; the latter is intentionally
- * rejected downstream by `LITERAL_VALUE_RE`.
+ * spurious INTERNAL error.
+ *
+ * A numeric spelling `LITERAL_VALUE_RE` already accepts (`1.50`, `5n`) keeps its text,
+ * so the schema-drift baseline does not see a change. The rest (`1_000`, `1e3`,
+ * `0xff`, `-0x1fn`) is rendered from its VALUE to plain decimal text (`1000`,
+ * `255`, `-31n`). `true`/`false`/`null` and any non-literal expression keep their
+ * text; the latter is rejected downstream by `LITERAL_VALUE_RE` where a TS type
+ * is emitted, and stays as-is where the IR never becomes one (REST bodies).
  */
 const renderLiteralSource = (node: Node | undefined): string => {
     if (node === undefined) {
@@ -559,6 +567,26 @@ const renderLiteralSource = (node: Node | undefined): string => {
 
     if (Node.isStringLiteral(node) || Node.isNoSubstitutionTemplateLiteral(node)) {
         return JSON.stringify(node.getLiteralValue());
+    }
+
+    if (Node.isNumericLiteral(node) || Node.isBigIntLiteral(node)) {
+        const text = node.getText();
+
+        // A spelling the allowlist already accepts stays as written, so `1.50` is not rewritten
+        // in the committed schema snapshot.
+        if (LITERAL_VALUE_RE.test(text)) {
+            return text;
+        }
+
+        // Separators, exponents and hex/octal/binary are rendered from the value; `BigInt` parses every base prefix.
+        return Node.isNumericLiteral(node) ? String(node.getLiteralValue()) : `${BigInt(text.slice(0, -1).replaceAll("_", "")).toString()}n`;
+    }
+
+    if (Node.isPrefixUnaryExpression(node) && node.getOperatorToken() === SyntaxKind.MinusToken) {
+        const operand = renderLiteralSource(node.getOperand());
+
+        // `-true` / `-FOO` are not literals: keep the source text so the allowlist rejects them.
+        return LEADING_DIGIT.test(operand) ? `-${operand}` : node.getText();
     }
 
     return node.getText();
@@ -658,8 +686,8 @@ const parseBuilderMember = (member: string, args: ReadonlyArray<Node>, call: Cal
             return {
                 kind: "literal",
                 // Canonical source text — strings/templates are re-encoded via
-                // JSON.stringify (see renderLiteralSource) so escapes/backticks
-                // survive; numbers/booleans/null keep their verbatim text.
+                // JSON.stringify and numbers/bigints are rendered from their value
+                // (see renderLiteralSource).
                 literalValue: renderLiteralSource(first),
             };
         }
