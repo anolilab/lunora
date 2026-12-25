@@ -92,6 +92,9 @@ ${shapeResolveEntry}
             const effectiveWhere = composeShapeReadWhere(shape.rlsRegistry, {
                 ctx,
                 identity: identity?.identity ?? null,
+                // A read policy receives the caller's auth, so a governed shape is caller-dependent:
+                // the relay gate must not multicast one anonymous resolve of it.
+                onCallerRead: identity?.onCallerRead,
                 rlsRequired: (schema as unknown as { rlsMode?: string }).rlsMode === "required",
                 shapeWhere,
                 // A soft-deleted row is not a member: without the marker a tombstone seeds
