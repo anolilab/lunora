@@ -665,6 +665,9 @@ catalogs:
     fallow:
       specifier: 3.59.1
       version: 3.59.1
+    oxc-parser:
+      specifier: 0.157.0
+      version: 0.157.0
     oxfmt:
       specifier: 0.83.0
       version: 0.83.0
@@ -1468,6 +1471,9 @@ importers:
       fallow:
         specifier: catalog:lint
         version: 3.59.1
+      oxc-parser:
+        specifier: catalog:lint
+        version: 0.157.0
       oxfmt:
         specifier: catalog:lint
         version: 0.83.0(@astrojs/compiler-rs@0.6.0(@typescript-eslint/types@8.76.0))(svelte@5.63.0(@typescript-eslint/types@8.76.0))

@@ -545,6 +545,7 @@ export const createStripeAdapter = (options: StripeAdapterOptions): PaymentAdapt
         createPortalSession: async (input: PortalInput) => {
             const client = await loadClient();
 
+            // repo-rule-disable-next-line payment-without-idempotency-key -- a portal link moves no money, so a second one is harmless
             const session = await client.billingPortal.sessions.create({ customer: input.customerId, return_url: input.returnUrl });
 
             return { url: session.url };
@@ -674,6 +675,7 @@ export const createStripeAdapter = (options: StripeAdapterOptions): PaymentAdapt
 
             // Stripe v2 Meter Events: `event_name` is the meter, `value` a string, `identifier`
             // dedupes within the meter's aggregation window. Keyed on the Stripe customer id.
+            // repo-rule-disable-next-line payment-without-idempotency-key -- Stripe drops a repeated event by its `identifier`, which is the idempotency key
             await client.billing.meterEvents.create(
                 {
                     event_name: input.featureId,

@@ -1,0 +1,32 @@
+import {
+    agentsWithoutClaudeLink,
+    anyRejection,
+    cachedRejection,
+    detachedJsdoc,
+    disableWithoutReason,
+    fetchWithoutDeadline,
+    isSource,
+    longAgentsItem,
+    pipeToQuietGrep,
+    privatePlanPath,
+} from "./general-rules.mjs";
+import { guessableTempFile, localeSortInOutput, paymentWithoutIdempotencyKey, unwiredCheckScript } from "./lunora-rules.mjs";
+
+/** Every rule of this repository. A new one needs a case in `rules.test.mjs`; `check.mjs --update` records what it finds today. */
+export default [
+    agentsWithoutClaudeLink,
+    anyRejection,
+    cachedRejection,
+    detachedJsdoc,
+    disableWithoutReason,
+    fetchWithoutDeadline(
+        (path) => isSource(path) && !/\.[jt]sx$|(?:^|\/)(?:client|components|e2e|examples|features|pages|routes|scripts|templates|tools)\//u.test(path),
+    ),
+    guessableTempFile,
+    localeSortInOutput,
+    longAgentsItem,
+    paymentWithoutIdempotencyKey,
+    pipeToQuietGrep,
+    privatePlanPath("lunora"),
+    unwiredCheckScript,
+];
