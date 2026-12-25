@@ -137,7 +137,11 @@ const shapeMayReadIp = (call: CallExpression): boolean => {
     return renamedAndUsed || mayReadIp(call);
 };
 
-/** Refuse a shape whose generated `<Name>CollectionOptions` type is already taken by an earlier shape. */
+/**
+ * Refuse a shape whose generated `<Name>CollectionOptions` type is already taken by an earlier shape. Checked whether or
+ * not the project depends on `@lunora/db`, so that adding the dependency later cannot turn a working schema into a
+ * type error in generated code.
+ */
 const claimInterfaceName = (taken: Map<string, string>, exportName: string, nameNode: TsNode): void => {
     const interfaceName = pascalCase(exportName);
 
