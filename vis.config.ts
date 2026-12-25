@@ -222,7 +222,8 @@ export default defineConfig({
             { command: "pnpm exec eslint --fix", perPackage: true, dependsOn: ["^build"] },
             "pnpm exec oxfmt --no-error-on-unmatched-pattern",
         ],
-        "**/*.{md,mdx}": ["pnpm exec prettier --write"],
+        // Prettier fails on a symlink named on its command line (`CLAUDE.md` -> `AGENTS.md`); the flag makes it skip the link.
+        "**/*.{md,mdx}": ["pnpm exec prettier --write --no-error-on-unmatched-pattern"],
     },
     secrets: {
         config: {

@@ -53,6 +53,7 @@ pnpm run api:check                # public API vs api-snapshots/*.api.md (api:up
 pnpm run dist:check               # built dist/ is production-clean
 pnpm run dts:check                # no root entry's .d.ts reaches drizzle-orm (needs a build)
 pnpm run lint:package-json        # package.json key order (:fix)
+pnpm run lint:repo-rules          # scripts/repo-rules: no new finding above its baseline (check.mjs --update after a cleanup)
 pnpm run lint:registry:sync       # registry/auth-ui-* and the vendored ratelimit copies in sync
 pnpm run test:templates           # templates/* scaffold, install, build, typecheck
 pnpm run test:workerd             # the `workerd` vitest projects (23 packages, two examples, apps/cloud) — see below

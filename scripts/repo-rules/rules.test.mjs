@@ -1,0 +1,169 @@
+/** Every rule has to report its bad examples and stay quiet on its good ones. */
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+
+import { compareWithBaseline, countFindings, memoryTree, runRules } from "./engine.mjs";
+import rules from "./rules.mjs";
+
+/** An example is the text of the file at `path`, or `[files, links]` for a rule that compares files. */
+const cases = {
+    "agents-md-without-claude-link": {
+        bad: [[{ "apps/web/AGENTS.md": "# Web" }], [{ "apps/web/AGENTS.md": "# Web", "apps/web/CLAUDE.md": "a copy" }]],
+        good: [[{ "apps/web/AGENTS.md": "# Web" }, { "apps/web/CLAUDE.md": "AGENTS.md" }], [{ ".agents/skills/x/AGENTS.md": "# Skill" }]],
+    },
+    "cached-rejection": {
+        bad: [
+            `let p; const get = () => { p ??= import("x").then((m) => m.make()); return p; };`,
+            `let opened; const get = async () => { opened ??= openHost(ctx); return await opened; };`,
+        ],
+        good: [
+            `let p; const get = () => { p ??= import("x").catch((error) => { p = undefined; throw error; }); return p; };`,
+            `let p; const get = async () => { p ??= import("x"); try { return await p; } catch (error) { p = undefined; throw error; } };`,
+        ],
+        path: "packages/a/src/b.ts",
+    },
+    "detached-jsdoc": {
+        bad: [
+            `import a from "a";\n/** What f does. */\n/** What g does. */\nconst g = 1;`,
+            `import a from "a";\n/** What f does. */\nexport { a };`,
+            `import a from "a";\n/**\n * What f does.\n * @returns the count\n */\nconst LIMIT = 5;`,
+        ],
+        good: [
+            `import a from "a";\n/** What g does. */\nconst g = 1;`,
+            `import a from "a";\n/** @typedef {import("b").B} B */\n/** @typedef {import("b").C} C */\n`,
+            `import a from "a";\n/** A section. */\n\n/** What g does. */\nconst g = 1;`,
+            `import a from "a";\n/**\n * What f does.\n * @returns the count\n */\nconst f = memoize(() => 5);`,
+        ],
+        path: "packages/a/src/b.ts",
+    },
+    "eslint-disable-without-reason": {
+        bad: [`// eslint-disable-next-line no-await-in-loop\nawait run();`, `run(); // eslint-disable-line no-console`],
+        good: [`// eslint-disable-next-line no-await-in-loop -- one paid call at a time\nawait run();`, `const text = "// eslint-disable-next-line x";`],
+        path: "packages/a/src/b.ts",
+    },
+    "fetch-without-deadline": {
+        bad: [`await fetch(url);`, `await globalThis.fetch(url, { method: "POST" });`],
+        good: [
+            `await fetch(url, { signal: AbortSignal.timeout(5000) });`,
+            `await fetch(url, init);`,
+            `await fetch(url, { ...init });`,
+            `await fetch(request);`,
+        ],
+        path: "packages/a/src/b.ts",
+    },
+    "guessable-temp-file": {
+        bad: ["const temporary = `${file}.${String(process.pid)}.tmp`; writeFileSync(temporary, bytes);", `await writeFile(file + ".tmp", text, "utf8");`],
+        good: [
+            'writeFileSync(`${file}.${randomUUID()}.tmp`, bytes, { flag: "wx" });',
+            'writeFileSync(`${file}.tmp`, bytes, { flag: "wx" });',
+            `writeFileSync(file, bytes);`,
+        ],
+        path: "packages/a/src/b.ts",
+    },
+    "locale-sort-in-generated-output": {
+        bad: [`names.sort((a, b) => a.localeCompare(b));`],
+        good: [`names.sort((a, b) => (a < b ? -1 : 1));`],
+        path: "packages/codegen/src/a.ts",
+    },
+    "long-agents-md-item": {
+        bad: [`# Chat\n\n- ${"a long story, ".repeat(120)}\n- short`],
+        good: [`# Chat\n\n- short\n\n\`\`\`\n${"x".repeat(3000)}\n\`\`\`\n\n| a |\n| ${"y".repeat(2000)} |`],
+        path: "backend/lunora/chat/AGENTS.md",
+    },
+    "payment-without-idempotency-key": {
+        bad: [`await client.subscriptions.update(id, { cancel: true });`],
+        good: [`await client.subscriptions.update(id, { cancel: true }, { idempotencyKey });`, `await client.subscriptions.retrieve(id);`],
+        path: "packages/payment/src/providers/stripe.ts",
+    },
+    "pipe-to-quiet-grep": {
+        bad: [
+            `run: |\n    if git diff --name-only "$BASE" | grep -qE '\\.rs$'; then echo rust; fi`,
+            `run: |\n    cargo tree -p core \\\n        | grep -q keyring`,
+            `"run": "find . | grep -q x"`,
+        ],
+        good: [
+            `run: |\n    changed=$(git diff --name-only "$BASE")\n    grep -q x <<<"$changed"`,
+            `run: printf '%s' "$changed" | grep -q x`,
+            `run: git diff "$BASE" -- pnpm-lock.yaml | grep -q x`,
+        ],
+        path: ".github/workflows/a.yml",
+    },
+    "private-plan-path": {
+        bad: ["// See team/plans/lunora/agent.md", "// It is in the plans-repo checkout"],
+        good: ["// See the plan for the agent.", "// See docs/plans/lunora-agent.md"],
+        path: "packages/a/src/b.ts",
+    },
+    "test-accepts-any-rejection": {
+        bad: [`await expect(run()).rejects.toThrow();`, `const result = await run().then(() => "ok", () => "refused");`],
+        good: [
+            `await expect(run()).rejects.toThrow(/not allowed/);`,
+            `await expect(run()).rejects.toMatchObject({ code: "FORBIDDEN" });`,
+            `await run().then(() => "ok", (error) => error.code);`,
+        ],
+        path: "packages/a/__tests__/b.test.ts",
+    },
+    "unwired-check-script": {
+        bad: [
+            [
+                {
+                    "package.json": "{}",
+                    "scripts/check-a.js": "",
+                    "scripts/check-b.js": "// like check-a.js",
+                    ".github/workflows/lint.yml": "run: node scripts/check-b.js",
+                },
+            ],
+        ],
+        good: [[{ "package.json": `{ "scripts": { "a": "node scripts/check-a.js" } }`, "scripts/check-a.js": "" }]],
+    },
+};
+
+const find = (id, path, example) => {
+    const tree = typeof example === "string" ? memoryTree({ [path]: example }) : memoryTree(...example);
+
+    return runRules(
+        rules.filter((rule) => rule.id === id),
+        tree,
+    );
+};
+
+for (const { id } of rules) {
+    test(id, () => {
+        assert.ok(cases[id], "a rule needs examples");
+
+        const { bad, good, path } = cases[id];
+
+        for (const example of bad) {
+            assert.notEqual(find(id, path, example).length, 0, `not reported: ${JSON.stringify(example)}`);
+        }
+
+        for (const example of good) {
+            assert.deepEqual(find(id, path, example), [], `reported: ${JSON.stringify(example)}`);
+        }
+    });
+}
+
+test("a disable comment needs the rule and a reason", () => {
+    const id = "detached-jsdoc";
+    const { path } = cases[id];
+    const source = (comment) => `import a from "a";\n${comment}\n/** One. */\n/** Two. */\nconst b = 1;`;
+
+    assert.equal(find(id, path, source("// repo-rule-disable-next-line detached-jsdoc -- kept for the example")).length, 0);
+    assert.equal(find(id, path, source("// repo-rule-disable-next-line detached-jsdoc")).length, 1);
+    assert.equal(find(id, path, source("// repo-rule-disable-next-line cached-rejection -- kept for the example")).length, 1);
+});
+
+test("the baseline allows what a file had, and no more", () => {
+    const findings = [1, 2].map((line) => {
+        return { line, message: "", path: "a.ts", rule: "r" };
+    });
+
+    assert.deepEqual(countFindings(findings), { r: { "a.ts": 2 } });
+    assert.equal(compareWithBaseline(findings, { r: { "a.ts": 2 } }).excess.length, 0);
+    assert.equal(compareWithBaseline(findings, { r: { "a.ts": 1 } }).excess.length, 2);
+    assert.equal(compareWithBaseline(findings, {}).excess.length, 2);
+    assert.deepEqual(compareWithBaseline([], { r: { "a.ts": 2 } }).lower, ["r a.ts"]);
+});
+
+test("a file the parser cannot read stops the check", () => {
+    assert.throws(() => find("detached-jsdoc", cases["detached-jsdoc"].path, "const = ;"));
+});

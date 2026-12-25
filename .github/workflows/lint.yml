@@ -273,6 +273,34 @@
             - "name": "Verify no development-build artifacts"
               "run": "pnpm run dist:check"
 
+    # Not gated on changed paths: the rules also read workflows, docs and scripts, and need no build.
+    "repo-rules":
+        "name": "Repository rules"
+        "runs-on": "ubuntu-latest"
+        "timeout-minutes": 15
+        "steps":
+            - "name": "Harden Runner"
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
+              "with":
+                  "egress-policy": "audit"
+
+            - "name": "Git checkout"
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
+
+            - "name": "Setup resources and environment"
+              "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
+              "with":
+                  "node-version": "22.24.0"
+                  "cache-prefix": "lint"
+                  "skip-playwright": "true"
+                  "enable-nx-cache": "false"
+                  "npm-version": "11"
+                  "run-npm-audit": "false"
+                  "run-signatures-audit": "false"
+
+            - "name": "Check the repository rules"
+              "run": "pnpm run lint:repo-rules"
+
     "oxfmt":
         "name": "Lint (oxfmt)"
         "if": "needs.files-changed.outputs.frontend_lintable == 'true'"
@@ -738,6 +766,7 @@
                 "fallow",
                 "api-surface",
                 "dist-production",
+                "repo-rules",
                 "oxfmt",
                 "oxlint",
                 "package-json-sort",
