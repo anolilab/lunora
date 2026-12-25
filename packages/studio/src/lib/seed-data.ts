@@ -23,6 +23,9 @@ import { errorMessage } from "./internal";
 /** Endpoint both dev hosts mount the seed-data handler at. */
 const SEED_ENDPOINT = "/__lunora/seed";
 
+/** Deadline for one seed request to the dev host, response body included. */
+const SEED_TIMEOUT_MS = 30_000;
+
 /**
  * The maximum number of rows the studio will request in a single call. Bounded
  * to keep inserts fast and the UI responsive; the operator can call again for
@@ -117,6 +120,7 @@ const requestSeedRows = async (request: SeedRowsRequest): Promise<SeedRowsResult
             body: JSON.stringify(request),
             headers: { "Content-Type": "application/json" },
             method: "POST",
+            signal: AbortSignal.timeout(SEED_TIMEOUT_MS),
         });
     } catch (error) {
         return { kind: "error", message: `seed request failed: ${errorMessage(error)}` };
@@ -126,8 +130,8 @@ const requestSeedRows = async (request: SeedRowsRequest): Promise<SeedRowsResult
 
     try {
         body = ((await response.json()) as SeedResponseBody | null) ?? {};
-    } catch {
-        return { kind: "error", message: `seed request failed (${String(response.status)})` };
+    } catch (error) {
+        return { kind: "error", message: `seed request failed (${String(response.status)}): ${errorMessage(error)}` };
     }
 
     if (response.ok && body.rows !== undefined) {

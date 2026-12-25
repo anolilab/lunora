@@ -440,6 +440,9 @@ const OTLP_GZIP_THRESHOLD = 1024;
 /** How many rejected OTLP posts one isolate reports before it goes quiet. */
 const MAX_OTLP_REJECTION_REPORTS = 5;
 
+/** Deadline for one collector POST, so a hung collector cannot hold a `waitUntil`-kept request open. */
+const OTLP_EXPORT_TIMEOUT_MS = 10_000;
+
 /** Rejections already reported by {@link reportOtlpRejection} in this isolate. */
 let otlpRejectionReports = 0;
 
@@ -517,8 +520,15 @@ const otlpSend = async (url: string, body: unknown, headers: Record<string, stri
         const { byteLength } = new TextEncoder().encode(json);
         const sent = (
             byteLength < OTLP_GZIP_THRESHOLD
-                ? fetch(url, { body: json, headers, method: "POST" })
-                : gzipEncode(json).then((gz) => fetch(url, { body: gz, headers: { ...headers, "content-encoding": "gzip" }, method: "POST" }))
+                ? fetch(url, { body: json, headers, method: "POST", signal: AbortSignal.timeout(OTLP_EXPORT_TIMEOUT_MS) })
+                : gzipEncode(json).then((gz) =>
+                      fetch(url, {
+                          body: gz,
+                          headers: { ...headers, "content-encoding": "gzip" },
+                          method: "POST",
+                          signal: AbortSignal.timeout(OTLP_EXPORT_TIMEOUT_MS),
+                      }),
+                  )
         ).then(
             (response) => {
                 if (!response.ok) {

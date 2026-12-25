@@ -12,6 +12,9 @@ const MAX_BATCH_SPANS = 50;
 /** Encoded span bytes per OTLP export before an early flush. */
 const MAX_BATCH_BYTES = 256 * 1024;
 
+/** Deadline for one export POST, so an unresponsive collector cannot keep the turn's `waitUntil` open. */
+const EXPORT_TIMEOUT_MS = 10_000;
+
 /** UTF-8 encoder for the encoded-size counter; `Buffer` does not exist on Workers. */
 const UTF8_ENCODER = new TextEncoder();
 
@@ -232,6 +235,7 @@ export const otlpTelemetry = (options: OtlpTelemetryOptions): FlushableTelemetry
                 body: JSON.stringify(wrapResourceSpans(spans, "@lunora/agent", serviceName)),
                 headers: mergedHeaders,
                 method: "POST",
+                signal: AbortSignal.timeout(EXPORT_TIMEOUT_MS),
             })
                 .then(observeResponse)
                 .catch(() => {

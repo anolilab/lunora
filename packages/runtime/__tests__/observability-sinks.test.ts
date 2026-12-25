@@ -286,6 +286,22 @@ describe("observability-sinks", () => {
             vi.unstubAllGlobals();
         });
 
+        it("bounds the post with a deadline", () => {
+            expect.assertions(2);
+
+            const fetchMock = vi.fn<typeof fetch>(async () => new Response("ok", { status: 200 }));
+            vi.stubGlobal("fetch", fetchMock);
+
+            webhookSink({ url: "https://ingest.example/events" }).onRpc!(okEvent);
+
+            const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
+
+            expect(init.signal).toBeInstanceOf(AbortSignal);
+            expect(init.signal?.aborted).toBe(false);
+
+            vi.unstubAllGlobals();
+        });
+
         it("swallows a rejected fetch", async () => {
             expect.assertions(1);
 

@@ -347,6 +347,9 @@ interface WaitUntil {
 
 /** One audit report per script per window, per isolate — a loop storm must not become an audit-log storm. */
 const RECURSION_REPORT_WINDOW_MS = 60_000;
+
+/** Deadline for the best-effort recursion report, so a stalled control plane cannot pin the request's `waitUntil`. */
+const RECURSION_REPORT_TIMEOUT_MS = 10_000;
 const recursionReports = new Map<string, number>();
 
 /**
@@ -371,6 +374,7 @@ const reportRecursionStop = (plane: ConfiguredControlPlane, scriptName: string, 
         body: JSON.stringify({ depth, scriptName }),
         headers: { authorization: `Bearer ${plane.token}`, "content-type": "application/json" },
         method: "POST",
+        signal: AbortSignal.timeout(RECURSION_REPORT_TIMEOUT_MS),
     }).catch(() => undefined);
 
     context?.waitUntil(sent);

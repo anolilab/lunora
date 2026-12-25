@@ -905,6 +905,7 @@ type FetchLike = (input: string, init?: {
     body?: BodyInit;
     headers?: Record<string, string>;
     method?: string;
+    signal?: AbortSignal;
 }) => Promise<Response>;
 ```
 

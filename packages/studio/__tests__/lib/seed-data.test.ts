@@ -36,6 +36,21 @@ describe("requestSeedRows", () => {
         await expect(requestSeedRows(request)).resolves.toStrictEqual({ kind: "ok", rows: [{ amount: 42n }] });
     });
 
+    it("bounds the request with a deadline", async () => {
+        expect.assertions(2);
+
+        const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<ResponseStub>>(async () => jsonResponse(true, { ok: true, rows: encodeWire([]) }));
+
+        vi.stubGlobal("fetch", fetchMock);
+
+        await requestSeedRows(request);
+
+        const init = fetchMock.mock.calls[0]![1];
+
+        expect(init.signal).toBeInstanceOf(AbortSignal);
+        expect(init.signal?.aborted).toBe(false);
+    });
+
     it("returns an error result when the transport rejects", async () => {
         expect.assertions(1);
 
@@ -65,7 +80,7 @@ describe("requestSeedRows", () => {
             }),
         );
 
-        await expect(requestSeedRows(request)).resolves.toStrictEqual({ kind: "error", message: expect.any(String) });
+        await expect(requestSeedRows(request)).resolves.toStrictEqual({ kind: "error", message: expect.stringContaining("Unexpected token") });
     });
 
     it("returns an error result when the body is literal null", async () => {

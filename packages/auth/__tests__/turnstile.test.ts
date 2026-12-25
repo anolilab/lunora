@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { FetchLike } from "../src/turnstile";
 import { TURNSTILE_VERIFY_ENDPOINT, verifyTurnstile } from "../src/turnstile";
@@ -20,6 +20,10 @@ const jsonResponse = (body: unknown, init: { ok?: boolean; status?: number } = {
 const TEST_REMOTE_IP = "1.2.3.4";
 
 describe("verifyTurnstile", () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
     it("posts form-encoded secret + response token to the siteverify endpoint", async () => {
         expect.assertions(5);
 
@@ -180,6 +184,60 @@ describe("verifyTurnstile", () => {
         };
 
         expect(error.name).toBe("LunoraError");
+        expect(error.code).toBe("SERVICE_UNAVAILABLE");
+        expect(error.status).toBe(503);
+    });
+
+    it("bounds the siteverify call with a deadline", async () => {
+        expect.assertions(2);
+
+        const fetch = vi.fn<FetchLike>(async () => jsonResponse({ success: true }));
+
+        await verifyTurnstile({ fetch, secret: "sek", token: "tok" });
+
+        const signal = fetch.mock.calls[0]![1]?.signal;
+
+        expect(signal).toBeInstanceOf(AbortSignal);
+        expect(signal?.aborted).toBe(false);
+    });
+
+    it("maps a deadline that passes while waiting for siteverify to SERVICE_UNAVAILABLE", async () => {
+        expect.assertions(2);
+
+        const fetch = vi.fn<FetchLike>(async (_url, init) => {
+            init?.signal?.throwIfAborted();
+
+            return new Promise<Response>(() => {});
+        });
+
+        vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort(new DOMException("timed out", "TimeoutError")));
+
+        const error = (await verifyTurnstile({ fetch, secret: "sek", token: "tok" }).catch((error_: unknown) => error_)) as { code?: string; status?: number };
+
+        expect(error.code).toBe("SERVICE_UNAVAILABLE");
+        expect(error.status).toBe(503);
+    });
+
+    it("maps a deadline that passes while reading the siteverify body to SERVICE_UNAVAILABLE", async () => {
+        expect.assertions(2);
+
+        const fetch = vi.fn<FetchLike>(
+            async (_url, init) =>
+                ({
+                    json: async () => {
+                        init?.signal?.throwIfAborted();
+
+                        return new Promise<never>(() => {});
+                    },
+                    ok: true,
+                    status: 200,
+                }) as unknown as Response,
+        );
+
+        vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort(new DOMException("timed out", "TimeoutError")));
+
+        const error = (await verifyTurnstile({ fetch, secret: "sek", token: "tok" }).catch((error_: unknown) => error_)) as { code?: string; status?: number };
+
         expect(error.code).toBe("SERVICE_UNAVAILABLE");
         expect(error.status).toBe(503);
     });
