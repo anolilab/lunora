@@ -33,7 +33,7 @@ Every 🔨 item still open below was built in one pass (branch `feat/cloud-gaps`
   batches stage invisibly (`?mode=replace&stage=<id>`), then one commit swaps each
   shard in a single transaction after a dry run of all of them; D1, KV and
   storage are ordered and retry-safe. Every unknown session state refuses the
-  commit. The tenant restore and `lunora import --replace` both use it, a
+  commit. The tenant restore and `lunora import --mode replace` both use it, a
   failure leaves the tenant untouched, and the pre-restore snapshot undoes a
   restore.
 - **Export coverage.** Export format 2 carries the auth tables (never live
@@ -53,7 +53,7 @@ Every 🔨 item still open below was built in one pass (branch `feat/cloud-gaps`
 - **Platform self-metrics (E1).** Dispatcher latency/outcome, queue depth and
   provisioning failures go to the `PLATFORM_METRICS` dataset;
   `GET /v1/platform/metrics` reads them back (admin token).
-- **CLI.** `lunora import --replace [--tables …]`.
+- **CLI.** `lunora import --mode replace`.
 - **Spend guardrails (plan 365 W2–W8).** A soft cap with `spend` alerts, over-cap
   refusal at admission, suspension enforced at the edge (dispatcher by default;
   the WAF list or hostname deletion only when configured) and on customer
