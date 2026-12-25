@@ -147,7 +147,7 @@ describe("createPayment", () => {
     });
 
     it("varies the checkout idempotency key with every request-shaping field", async () => {
-        expect.assertions(11);
+        expect.assertions(12);
 
         const base = {
             cancelUrl: "https://x/cancel",
@@ -159,14 +159,7 @@ describe("createPayment", () => {
         const keyFor = async (overrides: Partial<Parameters<ReturnType<typeof createPayment>["createCheckout"]>[0]> = {}): Promise<string> => {
             let forwarded = "";
             const adapter = fakeAdapter({
-                capabilities: {
-                    affiliateCode: true,
-                    checkoutExpiry: true,
-                    merchantOfRecord: false,
-                    portal: true,
-                    referenceSource: "metadata",
-                    usageMetering: true,
-                },
+                capabilities: { ...fakeAdapter().capabilities, affiliateCode: true },
                 createCheckout: async (input) => {
                     forwarded = input.idempotencyKey ?? "";
 
@@ -195,6 +188,8 @@ describe("createPayment", () => {
         await expect(keyFor({ expiresAt: 1_800_000_000_000 })).resolves.not.toBe(baseline);
         await expect(keyFor({ affiliateCode: "AFF1" })).resolves.not.toBe(baseline);
         await expect(keyFor({ affiliateCode: "AFF1" })).resolves.not.toBe(await keyFor({ affiliateCode: "AFF2" }));
+        // The parts are hashed by position: a code that reads like another optional part's value is still a different request.
+        await expect(keyFor({ affiliateCode: "1800000000000" })).resolves.not.toBe(await keyFor({ expiresAt: 1_800_000_000_000 }));
 
         // An identical repeat still dedupes onto the same key.
         await expect(keyFor()).resolves.toBe(baseline);

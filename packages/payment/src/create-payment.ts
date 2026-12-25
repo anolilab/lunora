@@ -498,7 +498,8 @@ export const createPayment = (options: CreatePaymentOptions): LunoraPayment => {
             metadata ? JSON.stringify(metadata) : "",
             // Only when set, so a checkout without one keeps the key it always had.
             ...(input.expiresAt === undefined ? [] : [String(input.expiresAt)]),
-            ...(input.affiliateCode === undefined ? [] : [input.affiliateCode]),
+            // Labelled: the parts are hashed by position, so a bare code could equal another optional part's value.
+            ...(input.affiliateCode === undefined ? [] : [`affiliateCode:${input.affiliateCode}`]),
         ]);
 
         const checkoutToken = await recordCheckoutToken(store, adapter.identifier, key, input.referenceId);
