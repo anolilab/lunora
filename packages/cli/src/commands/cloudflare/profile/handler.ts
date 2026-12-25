@@ -14,8 +14,7 @@
  * wrangler config's `account_id`.
  * @see https://developers.cloudflare.com/workers/observability/profiling-in-production/
  */
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 
 import { findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 
@@ -25,6 +24,7 @@ import type { CloudflareEnvironment } from "../../../util/cloudflare-credentials
 import { resolveCloudflareCredentials } from "../../../util/cloudflare-credentials";
 import { EXIT_CODE, exitCodeForStatus } from "../../../util/exit-code";
 import type { Logger } from "../../../util/logger";
+import { writeAtomic } from "../../../util/mcp-config-file";
 
 /** The subset of the wrangler config this command reads. */
 interface WranglerProfileShape {
@@ -214,27 +214,13 @@ const resolveTarget = (options: ProfileCommandOptions): ProfileResult | Target =
     return { accountId, sourceMapsMissing: wrangler !== undefined && wrangler.upload_source_maps !== true, token, worker };
 };
 
-/**
- * Write beside the target and rename into place, so a failed write never
- * truncates a capture already at `file`. Returns the failure reason, or
- * `undefined` on success.
- */
-const writeAtomically = (file: string, bytes: Uint8Array): string | undefined => {
-    const temporary = `${file}.${String(process.pid)}.tmp`;
-
+/** Write `bytes` atomically, so a failed write never truncates a capture already at `file`. Returns the failure reason, or `undefined` on success. */
+const writeCapture = (file: string, bytes: Uint8Array): string | undefined => {
     try {
-        mkdirSync(dirname(file), { recursive: true });
-        writeFileSync(temporary, bytes);
-        renameSync(temporary, file);
+        writeAtomic(file, bytes);
 
         return undefined;
     } catch (error) {
-        try {
-            rmSync(temporary, { force: true });
-        } catch {
-            // The temp path may be unreachable (e.g. a parent that is not a directory); the original error is the one to report.
-        }
-
         return error instanceof Error ? error.message : String(error);
     }
 };
@@ -324,7 +310,7 @@ const runProfileCommand = async (options: ProfileCommandOptions): Promise<Profil
     const stamp = (options.now ?? new Date()).toISOString().replaceAll(/[:.]/gu, "-");
     const file = resolve(options.cwd, options.out ?? `${worker}-${profileType}-${stamp}.pprof.gz`);
 
-    const writeError = writeAtomically(file, bytes);
+    const writeError = writeCapture(file, bytes);
 
     if (writeError !== undefined) {
         return fail(logger, EXIT_CODE.FAILURE, `profile failed: could not write ${file}: ${writeError}.`);

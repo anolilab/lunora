@@ -62,18 +62,22 @@ const writeAtomic = (path: string, contents: string | Uint8Array): void => {
     try {
         // Inside the try, so a failure to create the directory is thrown to the caller like any other write error.
         mkdirSync(dirname(target), { recursive: true });
+        // "wx" fails on an existing path, a planted symlink included, instead of writing through it.
         // Created with its final mode, so the secrets in `env` blocks are never
         // readable through a umask-default `0644` window. `rename` keeps it.
-        writeFileSync(temporaryPath, contents, { encoding: "utf8", mode: mode ?? 0o600 });
+        writeFileSync(temporaryPath, contents, { encoding: "utf8", flag: "wx", mode: mode ?? 0o600 });
         // `mode` on create is masked by the umask, and `rename` would carry that mode onto the target.
         chmodSync(temporaryPath, mode ?? 0o600);
 
         renameSync(temporaryPath, target);
     } catch (error: unknown) {
-        try {
-            unlinkSync(temporaryPath);
-        } catch {
-            // Nothing to clean up, or we can't — the original is intact either way.
+        // EEXIST means the temp path was already taken: that file is not ours to remove.
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+            try {
+                unlinkSync(temporaryPath);
+            } catch {
+                // Nothing to clean up, or we can't — the original is intact either way.
+            }
         }
 
         throw error;

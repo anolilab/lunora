@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -201,6 +201,23 @@ describe("lunora cloudflare profile", () => {
         expect(result.error).toContain("could not write");
         expect(readFileSync(join(cwd, "taken", "keep"), "utf8")).toBe("x");
         expect(readdirSync(cwd).filter((name) => name.endsWith(".tmp"))).toStrictEqual([]);
+    });
+
+    it("never writes through a link planted at a guessable temp name", async () => {
+        expect.assertions(3);
+
+        const victim = join(cwd, "victim.txt");
+        const file = join(cwd, "p.pprof.gz");
+
+        writeFileSync(victim, "precious", "utf8");
+        symlinkSync(victim, `${file}.${String(process.pid)}.tmp`);
+
+        const { fetch } = fakeFetch(() => new Response(GZIP_BYTES));
+        const result = await runProfileCommand({ cwd, environment: ENVIRONMENT, fetch, logger: recordingLogger().logger, out: "p.pprof.gz" });
+
+        expect(result.code).toBe(EXIT_CODE.SUCCESS);
+        expect(readFileSync(victim, "utf8")).toBe("precious");
+        expect([...readFileSync(file)]).toStrictEqual([...GZIP_BYTES]);
     });
 
     it("uses env.<name>.name for a wrangler environment that sets its own Worker name", async () => {
