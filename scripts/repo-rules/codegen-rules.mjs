@@ -1,4 +1,4 @@
-/** Rules for the code that reads a project's source with ts-morph. */
+/** Rules for the code that reads a project's source with ts-morph: codegen, the config editor and the CLI patchers. */
 import { isCall, memberName, unwrap } from "./ast.mjs";
 import { isSource } from "./general-rules.mjs";
 
@@ -15,9 +15,9 @@ export const quotedKeyBlindLookup = {
 
         file.report(node);
     },
-    files: (path) => isSource(path) && /^packages\/codegen\/src\//u.test(path) && !/\/discover\/(?:ast|property-name)\.ts$/u.test(path),
+    files: (path) => isSource(path) && /^packages\/(?:cli|codegen|config)\/src\//u.test(path) && !/\/discover\/(?:ast|property-name)\.ts$/u.test(path),
     id: "quoted-key-blind-lookup",
     message:
-        'ts-morph\'s `getProperty(name)` compares source text, so it misses a member written `"name": …`. Look the member up with `findObjectProperty` (discover/ast.ts), which compares the key the program sees.',
+        'ts-morph\'s `getProperty(name)` compares source text, so it misses a member written `"name": …`. Look the member up by the key the program sees: codegen has `findObjectProperty` (discover/ast.ts), elsewhere compare `getProperties()` by their unquoted key.',
     needs: "getProperty",
 };
