@@ -69,6 +69,20 @@ const cases = {
         ],
         path: "packages/a/src/b.ts",
     },
+    "live-region-mounted-with-message": {
+        bad: [
+            `export const A = () => <div>{error && <p role="status">{error}</p>}</div>;`,
+            `export const A = () => <div>{error ? <p aria-live="polite">{error}</p> : null}</div>;`,
+            `export const A = () => <div>{done === undefined ? null : <span role="status">Saved</span>}</div>;`,
+        ],
+        good: [
+            `export const A = () => <p role="status">{error ?? null}</p>;`,
+            `export const A = () => <div>{error && <p role="alert">{error}</p>}</div>;`,
+            `export const A = () => <div>{error && <p>{error}</p>}</div>;`,
+            `export const A = () => <div>{error ? <p role="status">{error}</p> : <p>Nothing</p>}</div>;`,
+        ],
+        path: "packages/studio/src/a.tsx",
+    },
     "locale-sort-in-generated-output": {
         bad: [`names.sort((a, b) => a.localeCompare(b));`],
         good: [`names.sort((a, b) => (a < b ? -1 : 1));`],

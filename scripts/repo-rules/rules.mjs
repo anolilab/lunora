@@ -11,6 +11,7 @@ import {
     privatePlanPath,
 } from "./general-rules.mjs";
 import { guessableTempFile, localeSortInOutput, paymentWithoutIdempotencyKey, unwiredCheckScript } from "./lunora-rules.mjs";
+import { liveRegionMountedWithMessage } from "./web-rules.mjs";
 
 /** Every rule of this repository. A new one needs a case in `rules.test.mjs`; `check.mjs --update` records what it finds today. */
 export default [
@@ -23,6 +24,7 @@ export default [
         (path) => isSource(path) && !/\.[jt]sx$|(?:^|\/)(?:client|components|e2e|examples|features|pages|routes|scripts|templates|tools)\//u.test(path),
     ),
     guessableTempFile,
+    liveRegionMountedWithMessage,
     localeSortInOutput,
     longAgentsItem,
     paymentWithoutIdempotencyKey,
