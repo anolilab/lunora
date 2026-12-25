@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.352](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.351...@lunora/client@1.0.0-alpha.352) (2026-12-25)
+
+- fix(client): replay queued writes in issue order (#2258)
+
 ## @lunora/client [1.0.0-alpha.351](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.350...@lunora/client@1.0.0-alpha.351) (2026-12-24)
 
 - Merge commit from fork

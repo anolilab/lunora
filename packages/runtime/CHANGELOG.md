@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.340](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.339...@lunora/runtime@1.0.0-alpha.340) (2026-12-25)
+
+- fix(errors): answer 500 for a status a Response rejects (#2259)
+
 ## @lunora/runtime [1.0.0-alpha.339](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.338...@lunora/runtime@1.0.0-alpha.339) (2026-12-24)
 
 - fix(server)!: refuse a repeated single-value query param (#2214)

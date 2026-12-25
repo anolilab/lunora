@@ -1,3 +1,8 @@
+## @lunora/codegen [1.0.0-alpha.513](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.512...@lunora/codegen@1.0.0-alpha.513) (2026-12-25)
+
+- fix(codegen): canonicalise numeric v.literal forms (#2255)
+- fix(codegen): refuse shapes that share a generated type (#2254)
+
 ## @lunora/codegen [1.0.0-alpha.512](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.511...@lunora/codegen@1.0.0-alpha.512) (2026-12-25)
 
 - fix(server): route policy-governed live shapes per socket on relays (#2246)

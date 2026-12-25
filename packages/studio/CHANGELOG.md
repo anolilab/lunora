@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.418](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.417...@lunora/studio@1.0.0-alpha.418) (2026-12-25)
+
+- fix(studio): drop stale user panel responses after switching users (#2251)
+
 ## @lunora/studio [1.0.0-alpha.417](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.416...@lunora/studio@1.0.0-alpha.417) (2026-12-24)
 
 - Merge commit from fork

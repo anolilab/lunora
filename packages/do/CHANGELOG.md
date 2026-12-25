@@ -1,3 +1,8 @@
+## @lunora/do [1.0.0-alpha.355](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.354...@lunora/do@1.0.0-alpha.355) (2026-12-25)
+
+- fix(errors): answer 500 for a status a Response rejects (#2259)
+- fix(do): refuse malformed frames with a coded error (#2256)
+
 ## @lunora/do [1.0.0-alpha.354](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.353...@lunora/do@1.0.0-alpha.354) (2026-12-25)
 
 - fix(server): route policy-governed live shapes per socket on relays (#2246)

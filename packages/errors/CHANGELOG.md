@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.122](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.121...@lunora/errors@1.0.0-alpha.122) (2026-12-25)
+
+- fix(errors): answer 500 for a status a Response rejects (#2259)
+
 ## @lunora/errors [1.0.0-alpha.121](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.120...@lunora/errors@1.0.0-alpha.121) (2026-12-24)
 
 - fix(client): refuse a `.` or `..` httpStream path param (#2230)
