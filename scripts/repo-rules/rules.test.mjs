@@ -9,7 +9,7 @@ import rules from "./rules.mjs";
 const ciFiles = (globs, { comment = "", gate = "needs.files-changed.outputs.docs == 'true'" } = {}) => {
     return {
         ".github/file-filters.yml": `docs:\n${globs.map((glob) => `    - "${glob}"\n`).join("")}`,
-        ".github/workflows/lint.yml": `jobs:\n    "check":\n        "if": "${gate}"\n        "steps":\n            ${comment}- "run": "pnpm run check"\n`,
+        ".github/workflows/lint.yml": `# paths: .github/file-filters.yml\njobs:\n    "check":\n        "if": "${gate}"\n        "steps":\n            ${comment}- "run": "pnpm run check"\n`,
         "package.json": `{ "scripts": { "check": "node scripts/check-a.js" } }`,
     };
 };

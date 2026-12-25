@@ -216,6 +216,7 @@ benchmarks:
     - "package.json"
     - "vis.config.ts"
     - ".github/workflows/codspeed.yml"
+    - ".github/file-filters.yml"
     # The config every bench runs under, and the helpers several benches import.
     - "tools/get-bench-config.ts"
     - "tools/bench-latency.ts"
