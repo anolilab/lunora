@@ -517,6 +517,19 @@ const ROOT_ONLY_ADMIN_OPS: ReadonlySet<string> = new Set([
     ADMIN_FUNCTIONS.verifyAdminToken,
 ]);
 
+/** The caller's wire-encoded `/rpc` args, or `undefined` when they do not decode to a plain object. */
+const decodeRpcArgs = (rawArgs: unknown): Record<string, unknown> | undefined => {
+    try {
+        const decoded = decodeWire(rawArgs === undefined ? {} : rawArgs);
+
+        return isPlainObject(decoded) ? decoded : undefined;
+    } catch {
+        return undefined;
+    }
+};
+
+const invalidWireArgumentsResponse = (): Response => jsonResponse({ error: { code: "BAD_REQUEST", message: "invalid wire arguments" } }, 400);
+
 /**
  * The frames a named token's admin socket may send: its handshake and unsubscribes, and subscriptions to admin reads that
  * are not root-only. Anything else (a user query, a table `shape_subscribe`, a `stream`, a whisper) would run beside the
@@ -8908,11 +8921,21 @@ abstract class ShardDO {
             return;
         }
 
-        let envelope: SubscriptionEnvelope;
+        let parsed: unknown;
 
         try {
-            envelope = JSON.parse(text) as SubscriptionEnvelope;
+            parsed = JSON.parse(text);
         } catch {
+            parsed = undefined;
+        }
+
+        // `null`, arrays and scalars parse cleanly but have no `type` to read, and a `query.functionPath` that is
+        // not a string would throw on `.startsWith` in a handler whose rejection nobody awaits: refuse all of them
+        // like unparseable text, before any frame handler runs.
+        if (
+            !isPlainObject(parsed) ||
+            (isPlainObject(parsed.query) && parsed.query.functionPath !== undefined && typeof parsed.query.functionPath !== "string")
+        ) {
             if (inboundAttachment.authenticated === false) {
                 this.refusePendingSocket(ws);
 
@@ -8923,6 +8946,8 @@ abstract class ShardDO {
 
             return;
         }
+
+        const envelope = parsed as unknown as SubscriptionEnvelope;
 
         // An unauthenticated socket (see `isUpgradeAuthenticated`) may send only
         // `connect`, which is checked in its branch. Refusing every other frame here
@@ -9228,6 +9253,17 @@ abstract class ShardDO {
             return await answered;
         }
 
+        // Decoded once for the whole dispatch: the scrub scope and the handler both read these, so a value the
+        // handler sees is the value the scope masks. Done before `beginDispatch` and outside the dispatch `try`:
+        // `decodeWire` raises on a malformed tagged frame and the shape can change under decoding, and both are
+        // the caller's fault (a 400), not a handler failure to log and redact as a 500.
+        // A `null` args field has always meant "no args" on this path (the delivery path refuses it).
+        const handlerArgs = decodeRpcArgs(payload.args ?? {});
+
+        if (handlerArgs === undefined) {
+            return invalidWireArgumentsResponse();
+        }
+
         // Stash the inbound D1 bookmark and identity headers for the
         // duration of the handler call so getters return the right
         // values. Cleared on exit so the next request starts fresh.
@@ -9277,10 +9313,6 @@ abstract class ShardDO {
         let sensitive: SensitiveScope | undefined;
 
         try {
-            // Decoded once for the whole dispatch: the scrub scope and the handler both
-            // read these, so a value the handler sees is the value the scope masks.
-            const handlerArgs = decodeWire(payload.args ?? {}) as Record<string, unknown>;
-
             sensitive = this.openSensitiveScope(payload.functionPath, handlerArgs);
 
             // Reserved cross-shard relation read/count (reverse cross-backend
@@ -11031,16 +11063,10 @@ abstract class ShardDO {
             userId: decodeUserIdHeader(request.headers.get("x-lunora-userid")),
             ip: request.headers.get("x-lunora-client-ip") ?? undefined,
         };
-        let decodedArgs: unknown;
-        try {
-            decodedArgs = decodeWire(payload.args === undefined ? {} : payload.args);
-        } catch {
-            return jsonResponse({ error: { code: "BAD_REQUEST", message: "invalid wire arguments" } }, 400);
+        const args = decodeRpcArgs(payload.args);
+        if (args === undefined) {
+            return invalidWireArgumentsResponse();
         }
-        if (!isPlainObject(decodedArgs)) {
-            return jsonResponse({ error: { code: "BAD_REQUEST", message: "invalid wire arguments" } }, 400);
-        }
-        const args = decodedArgs;
         let permit: DeliveryPermit | undefined;
         try {
             permit = await this.authorizeDelivery(identity, functionPath, args, "rpc", {
