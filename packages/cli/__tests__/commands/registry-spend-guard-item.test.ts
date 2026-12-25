@@ -168,6 +168,18 @@ describe("registry/spend-guard", () => {
         expect(bucket.objects.size).toBe(0);
     });
 
+    it("counts the cap in bytes: a body of multibyte text over it is refused, and pauses nothing", async () => {
+        expect.assertions(2);
+
+        const bucket = makeBucket();
+        // 10 240 characters, but 20 480 bytes: under the 16 KiB cap as a string length, over it as bytes.
+        const oversized = JSON.stringify({ alert_type: "billing_usage_alert", padding: "é".repeat(10 * 1024) });
+        const response = await app.fetch(authed(oversized), envWith(bucket, SECRET), {});
+
+        expect(response.status).toBe(413);
+        expect(bucket.objects.size).toBe(0);
+    });
+
     it("pauses on a verified usage alert: user traffic gets 503 and the flag is written", async () => {
         expect.assertions(4);
 

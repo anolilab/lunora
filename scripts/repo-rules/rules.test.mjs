@@ -5,8 +5,32 @@ import { test } from "node:test";
 import { alreadyThere, compareWithBaseline, countFindings, memoryTree, mergeBaselines, runRules } from "./engine.mjs";
 import rules from "./rules.mjs";
 
+/** A repository with one gated job that runs `pnpm run check`, whose filter lists `globs`. */
+const ciFiles = (globs, { comment = "", gate = "needs.files-changed.outputs.docs == 'true'" } = {}) => {
+    return {
+        ".github/file-filters.yml": `docs:\n${globs.map((glob) => `    - "${glob}"\n`).join("")}`,
+        ".github/workflows/lint.yml": `# paths: .github/file-filters.yml\njobs:\n    "check":\n        "if": "${gate}"\n        "steps":\n            ${comment}- "run": "pnpm run check"\n`,
+        "package.json": `{ "scripts": { "check": "node scripts/check-a.js" } }`,
+    };
+};
+
 /** An example is the text of the file at `path`, or `[files, links]` for a rule that compares files. */
 const cases = {
+    "admin-fetch-without-assert-open": {
+        bad: [
+            `export const listKeys = async (host) => { const body = await host.adminFetch("/keys", "GET"); return body; };`,
+            `export const listKeys = async (host) => { await host.adminFetch("/keys", "GET"); host.assertOpen(); };`,
+            `class C { async list() { return this.adminHost.adminFetch("/keys", "GET"); } }`,
+            `export const list = async (host) => { const unused = () => host.assertOpen(); return host.adminFetch("/keys", "GET"); };`,
+        ],
+        good: [
+            `export const listKeys = async (host) => { host.assertOpen(); return host.adminFetch("/keys", "GET"); };`,
+            `export const listDead = async (host) => { host.assertOpen(); return collect(async (cursor) => host.adminFetch("/dead", "GET")); };`,
+            `class C { async list() { this.adminHost.assertOpen(); return this.adminHost.adminFetch("/keys", "GET"); } }`,
+            `const host = { adminFetch: (...args) => this.adminFetch(...args) };`,
+        ],
+        path: "packages/client/src/admin/kv.ts",
+    },
     "agents-md-without-claude-link": {
         bad: [[{ "apps/web/AGENTS.md": "# Web" }], [{ "apps/web/AGENTS.md": "# Web", "apps/web/CLAUDE.md": "a copy" }]],
         good: [[{ "apps/web/AGENTS.md": "# Web" }, { "apps/web/CLAUDE.md": "AGENTS.md" }], [{ ".agents/skills/x/AGENTS.md": "# Skill" }]],
@@ -27,6 +51,29 @@ const cases = {
         ],
         path: "packages/a/src/b.ts",
     },
+    "ci-filter-omits-checker-input": {
+        bad: [
+            // The checker is run by the job but the filter does not list it.
+            [{ ...ciFiles(["scripts/other.js"]) }],
+            // The job runs a root script, so a change to the manifest has to reach it.
+            [{ ...ciFiles(["scripts/check-a.js", ".github/workflows/lint.yml", ".github/file-filters.yml"]) }],
+            // The filter lists the checker but not the workflow that runs it.
+            [{ ...ciFiles(["scripts/check-a.js", "package.json", ".github/file-filters.yml"]) }],
+        ],
+        good: [
+            [{ ...ciFiles(["scripts/check-a.js", "package.json", ".github/workflows/lint.yml", ".github/file-filters.yml"]) }],
+            [{ ...ciFiles(["scripts/*.js", "package.json", ".github/**"]) }],
+            // A job no filter gates has no inputs to miss, and a comment names no input.
+            [{ ...ciFiles([], { gate: "always()" }) }],
+            [
+                {
+                    ...ciFiles(["scripts/check-a.js", "package.json", ".github/workflows/lint.yml", ".github/file-filters.yml"], {
+                        comment: "# scripts/other.js\n",
+                    }),
+                },
+            ],
+        ],
+    },
     "detached-jsdoc": {
         bad: [
             `import a from "a";\n/** What f does. */\n/** What g does. */\nconst g = 1;`,
@@ -40,6 +87,49 @@ const cases = {
             `import a from "a";\n/**\n * What f does.\n * @returns the count\n */\nconst f = memoize(() => 5);`,
         ],
         path: "packages/a/src/b.ts",
+    },
+    "doc-flag-not-in-command": {
+        bad: [
+            [
+                {
+                    "packages/cli/src/commands/import/index.ts": `export const importCommand = { name: "import", loader: () => 1, options: [{ name: "mode", type: String }] };`,
+                    "docs/a.md": "lunora import ./a.ndjson --replace",
+                },
+            ],
+            [
+                {
+                    "packages/cli/src/util/output-format.ts": `export const FORMAT: OptionDefinition = { name: "format", type: String };`,
+                    "packages/cli/src/commands/doctor/index.ts": `export const doctorCommand = { name: "doctor", loader: () => 1, options: [FORMAT, { ...FORMAT, name: "fix" }] };`,
+                    "docs/a.mdx": "Run \`lunora doctor --format json --env staging\` first.",
+                },
+            ],
+        ],
+        good: [
+            [
+                {
+                    "packages/cli/src/commands/import/index.ts": `export const importCommand = { name: "import", loader: () => 1, options: [{ name: "mode", type: String }] };`,
+                    "docs/a.md": "lunora import ./a.ndjson --mode replace --help",
+                },
+            ],
+            [
+                {
+                    "packages/cli/src/commands/pause/index.ts": `export const pauseCommand = { name: "pause", loader: () => 1, options: [{ name: "a" }, ...TARGET_OPTIONS] };`,
+                    "docs/a.md": "lunora pause --prod",
+                },
+            ],
+            [
+                {
+                    "packages/cli/src/commands/pause/index.ts": `export const resumeCommand = { name: "resume", loader: () => 1, options: TARGET_OPTIONS };`,
+                    "docs/a.md": "lunora resume --prod",
+                },
+            ],
+            [
+                {
+                    "packages/cli/src/commands/import/index.ts": `export const importCommand = { name: "import", loader: () => 1 };`,
+                    "docs/a.md": "Then lunora other --flag, or lunora import | grep --count",
+                },
+            ],
+        ],
     },
     "eslint-disable-without-reason": {
         bad: [`// eslint-disable-next-line no-await-in-loop\nawait run();`, `run(); // eslint-disable-line no-console`],
@@ -153,6 +243,23 @@ const cases = {
         good: ["// See the plan for the agent.", "// See docs/plans/lunora-agent.md"],
         path: "packages/a/src/b.ts",
     },
+    "sdk-without-fixture": {
+        bad: [
+            [{ "protocol/fixtures/rpc.json": "{}", "sdks/go/test.go": "rpc.json", "sdks/python/test.py": "ws-frames.json" }],
+            [{ "protocol/fixtures/rpc.json": "{}", "sdks/go/README.md": "rpc.json", "sdks/go/test.go": "" }],
+            [{ "protocol/fixtures/rpc.json": "{}", "sdks/go/test.go": "// TODO: replay rpc.json\n/* rpc.json */\n" }],
+        ],
+        good: [
+            [
+                {
+                    "protocol/fixtures/rpc.json": "{}",
+                    "sdks/go/test.go": "../protocol/fixtures/rpc.json",
+                    "sdks/python/test.py": "load('rpc.json')",
+                    "sdks/smoke/go/a.go": "",
+                },
+            ],
+        ],
+    },
     "test-accepts-any-rejection": {
         bad: [`await expect(run()).rejects.toThrow();`, `const result = await run().then(() => "ok", () => "refused");`],
         good: [
@@ -206,6 +313,25 @@ const cases = {
             `export const makeFixture = () => mkdtempSync(join(tmpdir(), "x-"));`,
         ],
         path: "packages/a/__tests__/b.test.ts",
+    },
+    "unclosed-code-fence": {
+        bad: [
+            "# Page\n\n```ts\nconst a = 1;\n",
+            "```ts\nconst a = 1;\n    ```\n",
+            "# Page\n\n````ts\nconst a = 1;\n```\n\nMore text\n",
+            "```ts\nconst a = 1;\n~~~\n",
+        ],
+        good: [
+            "# Page\n\n```ts\nconst a = 1;\n```\n",
+            "````md\n```ts\nconst a = 1;\n```\n````\n",
+            "Use ```code``` inline.\n",
+            "- item\n\n    ```ts\n    const a = 1;\n    ```\n",
+            "~~~\nraw\n~~~\n",
+            "- ```ts\n  const a = 1;\n  ```\n",
+            "1. Run it:\n\n    ```ts\n    const a = 1;\n    ```\n",
+            "Text\n\n    ```ts\n    indented code, not a fence\n",
+        ],
+        path: "apps/docs/src/content/docs/a.mdx",
     },
     "unwired-check-script": {
         bad: [

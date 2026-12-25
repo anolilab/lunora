@@ -24,6 +24,7 @@ import { isDuplicateInstanceError } from "@lunora/workflow";
 import { BRANCH_MARKER_REJECTION, hasBranchMarker } from "../../../shared/branch-marker";
 import { fnv1a64Hex } from "../../../shared/fnv1a";
 import { importHmacKey } from "../../../shared/hmac-key";
+import { readBodyTextCapped } from "../../../shared/read-body-text-capped";
 import { withRunShard } from "../../../shared/run-shard";
 import { resolveWorkflowHandle } from "../../../shared/workflow-binding";
 import resolveInboundShard from "./inbound-shard";
@@ -400,6 +401,9 @@ const startChannelRun = async (
     return ack();
 };
 
+/** The largest inbound webhook body read: 1 MiB, the cap the runtime puts on its own planes. Chat and git events are a few KiB. */
+const MAX_CHANNEL_BODY_BYTES = 1_048_576;
+
 /**
  * Build an HTTP handler that starts a durable agent run from a verified inbound
  * webhook. The channel is detected from the signature headers; EACH eligible
@@ -414,7 +418,13 @@ const startChannelRun = async (
 const dispatchAgentChannel =
     (targets: ReadonlyArray<AgentChannelTarget>): InboundChannelHandler =>
     async (request, env, context) => {
-        const body = await request.text();
+        // The signature can only be checked once the body is in hand, so the caller is still anonymous here: read it under a byte cap.
+        const body = await readBodyTextCapped(request, MAX_CHANNEL_BODY_BYTES);
+
+        if (body === null) {
+            return new Response("Webhook body too large", { status: 413 });
+        }
+
         const channel = detectChannel(request.headers);
 
         if (channel === undefined) {

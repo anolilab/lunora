@@ -895,6 +895,7 @@ export {
     gatePlatformFeatures,
     liveStreamsDeliveryAuthorizationDiagnostic,
     needsCloudflareModuleWalk,
+    PLATFORM_SIGNAL_KEYS,
     platformFeatureAvailable,
     platformMatrixIds,
     readProjectTarget,

@@ -21732,7 +21732,8 @@ abstract class ShardDO {
         // eslint-disable-next-line unicorn/no-null -- JSON payload: an undefined whisper body serializes to null so the frame carries an explicit value
         const dataJson = JSON.stringify(data ?? null);
 
-        if (dataJson.length > ShardDO.MAX_WHISPER_BYTES) {
+        // The cap is in bytes: a string's `length` counts UTF-16 units, so multibyte text would pass at up to three times the cap.
+        if (new TextEncoder().encode(dataJson).byteLength > ShardDO.MAX_WHISPER_BYTES) {
             return;
         }
 

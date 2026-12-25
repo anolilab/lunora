@@ -7,6 +7,7 @@ import { patchSubjectInputSchema, subjectCookieBannerInputSchema, subjectIdSchem
 import type { BaseIssue } from "valibot";
 import { minLength, object, pipe, safeParse } from "valibot";
 
+import { readBodyTextCapped } from "../../../shared/read-body-text-capped";
 import type { Refusal } from "./consent-decision";
 import { checkDecision, checkTimestamp, isRefusal } from "./consent-decision";
 import type { IdentityVerifier } from "./consent-identity";
@@ -76,22 +77,23 @@ const tooLarge = (): Response => failure(413, "The request body is too large", "
 
 /**
  * The parsed body, or the response that refuses it. A declared `content-length` over the cap is refused before the
- * body is read; the byte count after reading covers a body that declares none.
+ * body is read; the reader stops at the cap, so a body that declares none is never buffered past it.
  */
 const readJson = async (request: Request): Promise<Response | { readonly value: unknown }> => {
     if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
         return tooLarge();
     }
 
-    let text: string;
+    let text: null | string;
 
     try {
-        text = await request.text();
+        text = await readBodyTextCapped(request, MAX_BODY_BYTES);
     } catch {
         return failure(400, "The request body is not JSON", "INVALID_JSON");
     }
 
-    if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) {
+    // A chunked body declares no length, so the cap is enforced while the bytes arrive.
+    if (text === null) {
         return tooLarge();
     }
 
