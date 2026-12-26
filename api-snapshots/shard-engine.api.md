@@ -910,6 +910,12 @@ interface DurableStreamAttach {
 }
 ```
 
+### `DurableStreamFailure` (type)
+
+```ts
+type DurableStreamFailure = Pick<ErrorBody, "code" | "docsUrl" | "hint" | "message" | "why">;
+```
+
 ### `DurableStreamRun` (interface)
 
 ```ts
@@ -917,9 +923,11 @@ interface DurableStreamRun {
     docsUrl?: string;
     error?: string;
     errorCode?: string;
+    hint?: ErrorBody["hint"];
     lastSeq: number;
     startedAt: number;
     status: DurableStreamStatus;
+    why?: string;
 }
 ```
 
@@ -948,11 +956,7 @@ interface DurableStreamSink {
         seq: number;
     }) => boolean;
     readonly complete: () => void;
-    readonly fail: (failure: {
-        code: string;
-        docsUrl?: string;
-        message: string;
-    }) => void;
+    readonly fail: (failure: DurableStreamFailure) => void;
     readonly queue?: {
         readonly backlogged: boolean;
         readonly drained: () => Promise<void>;
@@ -5225,11 +5229,7 @@ const findStorageReferences: (sql: SqlExec, storageColumns: Record<string, strin
 ### `finishStreamRun` (const)
 
 ```ts
-const finishStreamRun: (sql: SqlExec, runKey: string, status: "complete" | "error", lastSeq: number, failure?: {
-    code: string;
-    docsUrl?: string;
-    message: string;
-}) => void;
+const finishStreamRun: (sql: SqlExec, runKey: string, status: "complete" | "error", lastSeq: number, failure?: DurableStreamFailure) => void;
 ```
 
 ### `float64SqlKey` (const)

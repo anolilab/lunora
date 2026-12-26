@@ -19,7 +19,7 @@ import { LunoraError, resolveDocumentationUrl, toErrorBody } from "@lunora/error
 import { encodeWire } from "@lunora/wire";
 
 import type { SqlExec } from "./ctx-db";
-import type { DurableStreamRun } from "./durable-stream";
+import type { DurableStreamFailure, DurableStreamRun } from "./durable-stream";
 import { appendStreamChunk, claimStreamRun, deleteStreamRun, finishStreamRun, readStreamChunks, readStreamRun, trimStreamRuns } from "./durable-stream";
 
 /**
@@ -72,7 +72,7 @@ interface DurableStreamSink {
     /** The run finished successfully. */
     readonly complete: () => void;
     /** The run failed — the message is already redacted. */
-    readonly fail: (failure: { code: string; docsUrl?: string; message: string }) => void;
+    readonly fail: (failure: DurableStreamFailure) => void;
 
     /**
      * Set on a sink whose consumer reads at its own pace. The run never waits for it: past `backlogged` the sink leaves the run, and
@@ -172,19 +172,31 @@ interface LiveRun {
     sinks: Map<DurableStreamSink, DurableStreamAttach>;
 }
 
-const failureOf = (body: ErrorBody): { code: string; docsUrl?: string; message: string } => {
-    return { code: body.code, ...(body.docsUrl === undefined ? {} : { docsUrl: body.docsUrl }), message: body.message };
+const failureOf = (body: ErrorBody): DurableStreamFailure => {
+    return {
+        code: body.code,
+        ...(body.docsUrl === undefined ? {} : { docsUrl: body.docsUrl }),
+        ...(body.hint === undefined ? {} : { hint: body.hint }),
+        message: body.message,
+        ...(body.why === undefined ? {} : { why: body.why }),
+    };
 };
 
 /**
  * The terminal error a failed run recorded, replayed with the same fields the live failure sent. A
  * row written before `docs_url` existed has no link stored, so it gets the code's default one.
  */
-const storedFailure = (run: DurableStreamRun): { code: string; docsUrl?: string; message: string } => {
+const storedFailure = (run: DurableStreamRun): DurableStreamFailure => {
     const code = run.errorCode ?? "INTERNAL_SERVER_ERROR";
     const documentationUrl = resolveDocumentationUrl({ code, docsUrl: run.docsUrl });
 
-    return { code, ...(documentationUrl === undefined ? {} : { docsUrl: documentationUrl }), message: run.error ?? "stream failed" };
+    return {
+        code,
+        ...(documentationUrl === undefined ? {} : { docsUrl: documentationUrl }),
+        ...(run.hint === undefined ? {} : { hint: run.hint }),
+        message: run.error ?? "stream failed",
+        ...(run.why === undefined ? {} : { why: run.why }),
+    };
 };
 
 /**

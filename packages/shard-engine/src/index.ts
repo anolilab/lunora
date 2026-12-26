@@ -201,7 +201,7 @@ export {
     tableColumns,
     tryRowToDocument,
 } from "./do-sql";
-export type { DurableStreamRun } from "./durable-stream";
+export type { DurableStreamFailure, DurableStreamRun } from "./durable-stream";
 export {
     appendStreamChunk,
     claimStreamRun,

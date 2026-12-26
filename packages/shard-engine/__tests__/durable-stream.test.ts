@@ -109,7 +109,34 @@ describe("durable-stream store", () => {
         expect(readStreamRun(harness.sql, "run-a")).toStrictEqual({ lastSeq: 0, startedAt: STARTED_AT, status: "complete" });
     });
 
-    it("adds the docs_url column to a runs table an earlier build created", () => {
+    it("keeps a failure's hint and why on the run row, and clears them when the run completes", () => {
+        expect.assertions(3);
+
+        claimStreamRun(harness.sql, "run-a", STARTED_AT, TTL_MS);
+        finishStreamRun(harness.sql, "run-a", "error", 0, { code: "CONFLICT", hint: ["Re-read the row.", "Retry."], message: "lost a race", why: "row moved" });
+
+        expect(readStreamRun(harness.sql, "run-a")).toMatchObject({ hint: ["Re-read the row.", "Retry."], why: "row moved" });
+
+        claimStreamRun(harness.sql, "run-b", STARTED_AT, TTL_MS);
+        finishStreamRun(harness.sql, "run-b", "error", 0, { code: "CONFLICT", hint: "Retry.", message: "lost a race" });
+
+        expect(readStreamRun(harness.sql, "run-b")).toMatchObject({ hint: "Retry." });
+
+        finishStreamRun(harness.sql, "run-a", "complete", 0);
+
+        expect(readStreamRun(harness.sql, "run-a")).toStrictEqual({ lastSeq: 0, startedAt: STARTED_AT, status: "complete" });
+    });
+
+    it("reads a failure recorded without hint and why as one without them", () => {
+        expect.assertions(1);
+
+        claimStreamRun(harness.sql, "run-a", STARTED_AT, TTL_MS);
+        finishStreamRun(harness.sql, "run-a", "error", 0, { code: "CONFLICT", message: "lost a race" });
+
+        expect(readStreamRun(harness.sql, "run-a")).not.toHaveProperty("hint");
+    });
+
+    it("adds the docs_url, hint and why columns to a runs table an earlier build created", () => {
         expect.assertions(2);
 
         const legacy = createSqliteExec();
@@ -134,9 +161,15 @@ describe("durable-stream store", () => {
             });
 
             claimStreamRun(legacy.sql, "run-a", STARTED_AT, TTL_MS);
-            finishStreamRun(legacy.sql, "run-a", "error", 0, { code: "CONFLICT", docsUrl: "https://example.test/conflict", message: "lost a race" });
+            finishStreamRun(legacy.sql, "run-a", "error", 0, {
+                code: "CONFLICT",
+                docsUrl: "https://example.test/conflict",
+                hint: "Retry.",
+                message: "lost a race",
+                why: "row moved",
+            });
 
-            expect(readStreamRun(legacy.sql, "run-a")?.docsUrl).toBe("https://example.test/conflict");
+            expect(readStreamRun(legacy.sql, "run-a")).toMatchObject({ docsUrl: "https://example.test/conflict", hint: "Retry.", why: "row moved" });
         } finally {
             legacy.close();
         }
