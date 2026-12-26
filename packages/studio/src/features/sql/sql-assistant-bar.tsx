@@ -108,7 +108,7 @@ const SqlAssistantBar = ({
                     </button>
                 )}
             </div>
-            <p className="text-[11px] text-muted-foreground" data-testid="sql-assistant-reason" role="status">
+            <p className="text-[11px] text-muted-foreground empty:absolute" data-testid="sql-assistant-reason" role="status">
                 {reason === undefined ? null : assistantReasonMessage(reason, t)}
             </p>
         </div>

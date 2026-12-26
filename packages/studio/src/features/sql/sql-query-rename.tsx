@@ -130,7 +130,7 @@ const SqlQueryRename = ({
                     </button>
                 )}
             </div>
-            <p className="text-[11px] text-muted-foreground" data-testid="sql-query-name-reason" role="status">
+            <p className="text-[11px] text-muted-foreground empty:absolute" data-testid="sql-query-name-reason" role="status">
                 {reasonMessage}
             </p>
         </form>

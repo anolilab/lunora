@@ -134,7 +134,7 @@ const CronScheduleAssistant = (): ReactElement | null => {
                 </div>
             )}
 
-            <p className="text-[11px] text-muted-foreground" data-testid="cron-assistant-reason" role="status">
+            <p className="text-[11px] text-muted-foreground empty:absolute" data-testid="cron-assistant-reason" role="status">
                 {reasonMessage}
             </p>
         </div>
