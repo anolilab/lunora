@@ -31,6 +31,7 @@ import { startContainerLogStreaming } from "../../src/commands/dev/supervise";
 import type { NodeDevWorker, PlatformNode } from "../../src/commands/dev/types";
 import { findAvailablePort } from "../../src/util/free-port";
 import type { Logger } from "../../src/util/logger";
+import editUntil from "../helpers/edit-until";
 
 // Pass-through spies: what Node dev must not call (binding provisioning under a refused --remote, container log tailing).
 vi.mock(import("../../src/commands/deploy/handler"), async (importOriginal) => {
@@ -183,32 +184,6 @@ const editFile = (path: string, pattern: RegExp, replacement: string): void => {
     }
 
     writeFileSync(path, after, "utf8");
-};
-
-/**
- * Applies `edit` until `milestone` is reached. A watcher opened a moment ago can miss a write made right after it: macOS starts
- * its file-system event stream asynchronously, so one write may land before the stream is live.
- */
-const editUntil = async (milestone: Promise<void>, edit: () => void): Promise<void> => {
-    let reached = false;
-
-    const seen = milestone.then(() => {
-        reached = true;
-
-        return true;
-    });
-
-    await vi.waitFor(
-        () => {
-            if (!reached) {
-                edit();
-
-                throw new Error("the edit has not been seen yet");
-            }
-        },
-        { interval: 250, timeout: 25_000 },
-    );
-    await seen;
 };
 
 /**
@@ -368,8 +343,9 @@ describe("lunora dev --target node", () => {
 
             const reloaded = dev.next("node: reloaded");
 
-            writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource("v2"), "utf8");
-            await reloaded;
+            await editUntil(reloaded, () => {
+                writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource("v2"), "utf8");
+            });
 
             await expect(callQuery(dev.origin, "notes:greeting")).resolves.toStrictEqual({ result: "v2" });
         } finally {
@@ -459,8 +435,9 @@ export default crons;
         try {
             const reloaded = dev.next("node: reloaded");
 
-            writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource("v2"), "utf8");
-            await reloaded;
+            await editUntil(reloaded, () => {
+                writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource("v2"), "utf8");
+            });
 
             await expect(callQuery(dev.origin, "notes:greeting")).resolves.toStrictEqual({ result: "v2" });
         } finally {
@@ -551,8 +528,9 @@ export default crons;
                 expect(dev.errors.join(" ")).toContain("Nothing is serving until a reload succeeds");
             });
 
-            writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource("v3"), "utf8");
-            await reloaded;
+            await editUntil(reloaded, () => {
+                writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource("v3"), "utf8");
+            });
 
             await expect(callQuery(dev.origin, "notes:greeting")).resolves.toStrictEqual({ result: "v3" });
         } finally {
@@ -604,8 +582,9 @@ export default crons;
         try {
             const reloaded = dev.next("node: reloaded");
 
-            writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource("v2"), "utf8");
-            await reloaded;
+            await editUntil(reloaded, () => {
+                writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource("v2"), "utf8");
+            });
 
             expect(hostCloses).toHaveBeenCalledTimes(1);
             await expect(callQuery(dev.origin, "notes:greeting")).resolves.toStrictEqual({ result: "v2" });
@@ -787,8 +766,9 @@ export default crons;
             const reloaded = dev.next("node: reloaded");
             editFile(join(workdir, "wrangler.jsonc"), /"main":\s*"src\/worker\.ts"/u, `"main": "src/other.ts"`);
             // A function edit reloads on its own, so the check holds whichever change the reload follows.
-            writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource("v2"), "utf8");
-            await reloaded;
+            await editUntil(reloaded, () => {
+                writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource("v2"), "utf8");
+            });
 
             await expect(readWhich(dev.origin)).resolves.toBe("other");
         } finally {
@@ -1761,8 +1741,9 @@ export default {
 
             const reloaded = dev.next("node: reloaded");
 
-            writeFileSync(sharedEntry, sharedSource("shared-v2"), "utf8");
-            await reloaded;
+            await editUntil(reloaded, () => {
+                writeFileSync(sharedEntry, sharedSource("shared-v2"), "utf8");
+            });
 
             await expect(readWhich(dev.origin)).resolves.toBe("shared-v2");
         } finally {
@@ -1803,8 +1784,9 @@ export default {
 
             const reloaded = dev.next("node: reloaded");
 
-            writeFileSync(flag, `export const FLAG = "two";\n`, "utf8");
-            await reloaded;
+            await editUntil(reloaded, () => {
+                writeFileSync(flag, `export const FLAG = "two";\n`, "utf8");
+            });
 
             await expect(readWhich(dev.origin)).resolves.toBe("two");
         } finally {
@@ -1846,8 +1828,9 @@ export default {
 
             const reloaded = dev.next("node: reloaded");
 
-            writeFileSync(flag, `export const FLAG = "two";\n`, "utf8");
-            await reloaded;
+            await editUntil(reloaded, () => {
+                writeFileSync(flag, `export const FLAG = "two";\n`, "utf8");
+            });
 
             await expect(readWhich(dev.origin)).resolves.toBe("two");
         } finally {
