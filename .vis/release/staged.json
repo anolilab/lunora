@@ -3,6 +3,114 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/errors@1.0.0-alpha.123"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/ai@0.1.0-alpha.5"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/platform@1.0.0-alpha.103"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/bindings@1.0.0-alpha.160"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/runtime@1.0.0-alpha.343"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/scheduler@1.0.0-alpha.185"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/values@1.0.0-alpha.103"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/server@1.0.0-alpha.337"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/replica@0.1.0-alpha.2"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/client@1.0.0-alpha.354"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/angular@0.1.0-alpha.3"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/auth@1.0.0-alpha.305"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/codegen@1.0.0-alpha.515"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/react@1.0.0-alpha.330"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/studio@1.0.0-alpha.420"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/config@1.0.0-alpha.516"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/platform-node@0.1.0-alpha.3"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/cli@1.0.0-alpha.575"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/db@1.0.0-alpha.295"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/do@1.0.0-alpha.358"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/notify@1.0.0-alpha.130"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/platform-celld@0.1.0-alpha.3"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/solid@1.0.0-alpha.311"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/svelte@1.0.0-alpha.340"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/testing@1.0.0-alpha.359"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/vite@1.0.0-alpha.447"
+    },
+    {
+      "at": "2026-12-26T08:19:39.059Z",
+      "key": "@lunora/vue@1.0.0-alpha.340"
+    },
+    {
       "at": "2026-12-25T23:07:34.514Z",
       "key": "@lunora/codegen@1.0.0-alpha.514"
     },
@@ -293,116 +401,8 @@
     {
       "at": "2026-12-24T02:23:14.834Z",
       "key": "@lunora/notify@1.0.0-alpha.129"
-    },
-    {
-      "at": "2026-12-24T02:23:14.834Z",
-      "key": "@lunora/testing@1.0.0-alpha.357"
-    },
-    {
-      "at": "2026-12-24T00:46:25.325Z",
-      "key": "@lunora/privacy@0.1.0-alpha.3"
-    },
-    {
-      "at": "2026-12-24T00:13:35.726Z",
-      "key": "@lunora/workflow@1.0.0-alpha.121"
-    },
-    {
-      "at": "2026-12-24T00:13:35.726Z",
-      "key": "@lunora/agent@0.1.0-alpha.3"
-    },
-    {
-      "at": "2026-12-24T00:13:35.726Z",
-      "key": "@lunora/cloudflare-access@1.0.0-alpha.262"
-    },
-    {
-      "at": "2026-12-24T00:13:35.726Z",
-      "key": "@lunora/observability@1.0.0-alpha.221"
-    },
-    {
-      "at": "2026-12-24T00:13:35.726Z",
-      "key": "@lunora/platform-node@0.1.0-alpha.2"
-    },
-    {
-      "at": "2026-12-24T00:13:35.726Z",
-      "key": "@lunora/privacy@0.1.0-alpha.2"
-    },
-    {
-      "at": "2026-12-24T00:13:35.726Z",
-      "key": "@lunora/storage@1.0.0-alpha.181"
-    },
-    {
-      "at": "2026-12-23T23:50:58.478Z",
-      "key": "@lunora/workflow@1.0.0-alpha.120"
-    },
-    {
-      "at": "2026-12-23T21:14:27.484Z",
-      "key": "@lunora/platform@1.0.0-alpha.102"
-    },
-    {
-      "at": "2026-12-23T21:14:27.484Z",
-      "key": "@lunora/shard-engine@1.0.0-alpha.260"
-    },
-    {
-      "at": "2026-12-23T21:14:27.484Z",
-      "key": "@lunora/do@1.0.0-alpha.352"
-    },
-    {
-      "at": "2026-12-23T21:14:27.484Z",
-      "key": "@lunora/notify@1.0.0-alpha.127"
-    },
-    {
-      "at": "2026-12-23T21:14:27.484Z",
-      "key": "@lunora/platform-celld@0.1.0-alpha.2"
-    },
-    {
-      "at": "2026-12-23T19:20:37.670Z",
-      "key": "@lunora/shard-engine@1.0.0-alpha.259"
-    },
-    {
-      "at": "2026-12-23T19:20:37.670Z",
-      "key": "@lunora/do@1.0.0-alpha.351"
-    },
-    {
-      "at": "2026-12-23T19:09:42.170Z",
-      "key": "@lunora/errors@1.0.0-alpha.120"
-    },
-    {
-      "at": "2026-12-23T19:09:42.170Z",
-      "key": "@lunora/shard-engine@1.0.0-alpha.258"
-    },
-    {
-      "at": "2026-12-23T19:09:42.170Z",
-      "key": "@lunora/server@1.0.0-alpha.331"
-    },
-    {
-      "at": "2026-12-23T19:09:42.170Z",
-      "key": "@lunora/codegen@1.0.0-alpha.509"
-    },
-    {
-      "at": "2026-12-23T19:09:42.170Z",
-      "key": "@lunora/do@1.0.0-alpha.350"
-    },
-    {
-      "at": "2026-12-23T19:09:42.170Z",
-      "key": "@lunora/testing@1.0.0-alpha.355"
-    },
-    {
-      "at": "2026-12-23T15:47:52.660Z",
-      "key": "@lunora/errors@1.0.0-alpha.119"
-    },
-    {
-      "at": "2026-12-23T15:47:52.660Z",
-      "key": "@lunora/shard-engine@1.0.0-alpha.254"
-    },
-    {
-      "at": "2026-12-23T15:47:52.660Z",
-      "key": "@lunora/server@1.0.0-alpha.327"
-    },
-    {
-      "at": "2026-12-23T15:47:52.660Z",
-      "key": "@lunora/codegen@1.0.0-alpha.506"
     }
   ],
-  "updatedAt": "2026-12-25T23:07:34.514Z",
+  "updatedAt": "2026-12-26T08:19:39.060Z",
   "version": 1
 }
