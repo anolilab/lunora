@@ -184,7 +184,10 @@ interface FakeTopicControls {
 ### `FunctionRegistry` (type)
 
 ```ts
-type FunctionRegistry = Record<string, RegisteredFunction<any, any, "action" | "mutation" | "query">>;
+type FunctionRegistry = Record<string, {
+    handler: (...parameters: never[]) => unknown;
+    kind: "action" | "mutation" | "query" | "stream";
+}>;
 ```
 
 ### `HarnessDispatch` (interface)

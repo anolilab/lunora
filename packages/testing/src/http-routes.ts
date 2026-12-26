@@ -30,6 +30,10 @@ const referencePath = (reference: unknown): string | undefined => {
     return typeof path === "string" ? path : undefined;
 };
 
+/** A generated reference always names a function in production, so this is the test's setup. */
+const unknownFunction = (path: string): LunoraError =>
+    new LunoraError("FUNCTION_NOT_FOUND", `unknown functionPath "${path}" — pass lunoraTest(schema, { functions: { "${path}": … } })`);
+
 /**
  * The Worker's scheduler refuses anything but a generated reference (a bare `"ns:fn"` string
  * included): a route can be reached unauthenticated.
@@ -118,11 +122,7 @@ const serveHttpRoute = async (host: HttpRouteHost, router: TestHttpRouter, path:
             const dispatched = host.dispatch(shardKey, functionPath, args);
 
             if (dispatched === undefined) {
-                // A generated reference always names a function in production, so this is the test's setup.
-                const error = new LunoraError(
-                    "FUNCTION_NOT_FOUND",
-                    `unknown functionPath "${functionPath}" — pass lunoraTest(schema, { functions: { "${functionPath}": … } })`,
-                );
+                const error = unknownFunction(functionPath);
 
                 failure ??= { error };
 
@@ -174,4 +174,4 @@ const serveHttpRoute = async (host: HttpRouteHost, router: TestHttpRouter, path:
 };
 
 export type { TestHttpRouter };
-export { serveHttpRoute };
+export { referencePath, serveHttpRoute, unknownFunction };

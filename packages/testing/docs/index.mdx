@@ -105,7 +105,7 @@ afterEach(() => {
 | `env`               | `undefined`   | The object that `ctx.env` returns in every context.                                                                                                                                                         |
 | `fetch`             | throwing stub | The implementation `ctx.fetch` calls inside actions and HTTP routes. See [Injecting `ctx.fetch`](#injecting-ctxfetch).                                                                                      |
 | `services`          | `undefined`   | A fake for each `lunora.config` service an action calls. See [Injectable `ctx.services`](#injectable-ctxservices).                                                                                          |
-| `functions`         | `undefined`   | The registered functions by path, for the scheduler and HTTP routes. See [Scheduler](#scheduler) and [HTTP routes](#http-routes).                                                                           |
+| `functions`         | `undefined`   | The registered functions by path, for generated references, the scheduler and HTTP routes. See [Generated references](#generated-references).                                                               |
 | `queues` / `topics` | `undefined`   | The export names of the queues and topics that `ctx.queues` and `ctx.topics` accept.                                                                                                                        |
 | `notify`            | `undefined`   | The `lunora/notify.ts` default export that builds `ctx.notify` and `ctx.push`.                                                                                                                              |
 | `events`            | `undefined`   | The `lunora/events.ts` default export that builds `ctx.events`. See [Application events](#application-events).                                                                                              |
@@ -220,6 +220,25 @@ test("internal functions are only reachable via ctx.run*", async () => {
     t.close();
 });
 ```
+
+### Generated references
+
+A handler that calls `ctx.runQuery(internal.orders.get, …)` passes a reference, not a
+function. The harness finds the function by its path in `functions`:
+
+```ts
+const t = lunoraTest(schema, { functions: { "orders:get": get } });
+```
+
+Pass the generated map to register every function of your app at once:
+
+```ts
+import { LUNORA_FUNCTIONS } from "../lunora/_generated/functions";
+
+const t = lunoraTest(schema, { functions: LUNORA_FUNCTIONS });
+```
+
+A path that is not in the map rejects with `FUNCTION_NOT_FOUND`.
 
 ### Shards
 
