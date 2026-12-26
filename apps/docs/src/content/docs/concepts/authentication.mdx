@@ -512,6 +512,26 @@ If you set `security.cors.allowedHeaders`, your list is added to the headers the
 client sends on its own. It no longer replaces them, so a list written before a
 new client header existed cannot block that header.
 
+### A resolver that cannot tell
+
+`resolveIdentity` has three answers. An identity means the caller is signed in.
+`null` means the caller is anonymous. A throw means the resolver could not tell
+(the auth database is unreachable, a key set did not load), which is not the
+same as anonymous: running the call as anonymous would let `ctx.auth.userId`
+read `undefined` for someone who is signed in.
+
+The worker answers a throw `503 IDENTITY_UNAVAILABLE` and runs nothing. The
+resolver's own message goes to the server log (`[lunora] identity resolver
+failed`) and not to the caller. It holds on every route that resolves a caller:
+`/_lunora/rpc`, `/_lunora/rpc-batch`, the socket upgrade and `/_lunora/ws/reauth`,
+`/_lunora/claims`, the REST surface, `httpRouter` routes and `serverQuery`.
+`@lunora/client` treats the code as transient: a queued offline write stays
+queued and is sent again on a backoff.
+
+To give a verdict instead, throw a `LunoraError` with a 4xx status, such as
+`UNAUTHORIZED` or `TOKEN_EXPIRED`. It reaches the caller as thrown, and the
+client already has a rule for each of those codes.
+
 ### Expired credentials
 
 When the identity your `resolveIdentity` returns carries an `exp` (JWT epoch

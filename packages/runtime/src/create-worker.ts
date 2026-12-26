@@ -97,7 +97,7 @@ import type { ExportCursorStore, ExportSink } from "./export-tap";
 import type { HealthProbe } from "./health-routes";
 import { buildHealthRoutes, d1Probe, durableObjectProbe, presenceProbe } from "./health-routes";
 import type { IdentityContractLike, ResolvedIdentity } from "./identity-resolvers";
-import { wrapResolverWithContract } from "./identity-resolvers";
+import { resolveIdentityOrUnavailable, wrapResolverWithContract } from "./identity-resolvers";
 import type { ImportSessionContext } from "./import-session";
 import { abortImport, commitImport, replaceImport, stageImport } from "./import-session";
 import type { RecordImportAudit } from "./import-stream";
@@ -1839,6 +1839,13 @@ interface WorkerOptions {
      * return them. Returning `null` (or omitting this option) means
      * anonymous — no identity headers are injected.
      *
+     * A throw means "could not tell, retry", which is not the same as
+     * anonymous: the worker answers it `IDENTITY_UNAVAILABLE` / 503, runs
+     * nothing, and logs the resolver's own error on the server only. A client
+     * keeps a queued write and sends it again on that code. Throw a
+     * `LunoraError` with a 4xx status (`UNAUTHORIZED`, `TOKEN_EXPIRED`) to give
+     * a verdict instead; it reaches the caller as thrown.
+     *
      * The third argument is the request's `ExecutionContext`, forwarded so a
      * resolver can read identity the platform supplies out-of-band rather than
      * off the request — `context.access` on a Worker protected by Cloudflare
@@ -2893,7 +2900,7 @@ const resolveForwardContext = async (
         return { caller: null, claims: null, headers, identity: null, userId: null };
     }
 
-    const identity = await resolveIdentity(request, env, context);
+    const identity = await resolveIdentityOrUnavailable(resolveIdentity, request, env, context);
 
     if (!identity || typeof identity.userId !== "string" || identity.userId.length === 0) {
         // eslint-disable-next-line unicorn/no-null -- `claims`/`identity`/`userId` feed the public HttpActionContext + authorize* callback contracts, whose anonymous sentinel is `null`

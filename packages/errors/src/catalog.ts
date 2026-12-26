@@ -150,6 +150,14 @@ const ERROR_CATALOG = {
 
     SHARD_ERROR: { status: 503, title: "Shard error" },
     SHARD_UNAVAILABLE: { status: 503, title: "Shard unavailable" },
+
+    /**
+     * The app's `resolveIdentity` threw, so the worker could not tell who is calling. 503, not 500: the worker reached no verdict on
+     * the call, and a client keeps a queued write and retries it on a 503 of this code, where a 500 `INTERNAL` settles it as failed.
+     * Not internal-flagged: the message is fixed text, and the resolver's own error stays in the server log.
+     */
+    IDENTITY_UNAVAILABLE: { status: 503, title: "Identity unavailable" },
+
     /** A fan-out shard call exceeded the coordinator's per-shard deadline. */
     SHARD_TIMEOUT: { status: 504, title: "Shard timeout" },
     /** A fan-out shard call answered with a non-2xx status; the status is in the message, the body is not. */

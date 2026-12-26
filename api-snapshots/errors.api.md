@@ -205,6 +205,10 @@ const ERROR_CATALOG: {
         readonly status: 503;
         readonly title: "Shard unavailable";
     };
+    readonly IDENTITY_UNAVAILABLE: {
+        readonly status: 503;
+        readonly title: "Identity unavailable";
+    };
     readonly SHARD_TIMEOUT: {
         readonly status: 504;
         readonly title: "Shard timeout";

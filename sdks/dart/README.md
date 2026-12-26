@@ -280,7 +280,7 @@ timeout) raises the same exception, with the transport error as its `cause`.
 
 How a replay reads the reply is one rule for a lone write and a batch alike: a
 coded envelope is the server's verdict whatever its HTTP status (so a coded 5xx
-is terminal), and only the transient codes (`SHARD_UNAVAILABLE`, `SHARD_ERROR`, `DELIVERY_FENCED`,
+is terminal), and only the transient codes (`SHARD_UNAVAILABLE`, `SHARD_ERROR`, `IDENTITY_UNAVAILABLE`, `DELIVERY_FENCED`,
 `TOO_MANY_REQUESTS`) re-queue; a reply with no envelope re-queues,
 except a `413`, which splits a batch and settles a lone write
 `PAYLOAD_TOO_LARGE`. A refused credential (`UNAUTHORIZED`, `TOKEN_EXPIRED`,
