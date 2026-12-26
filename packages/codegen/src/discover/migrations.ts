@@ -128,7 +128,7 @@ const isUpFunction = (node: Node): node is UpFunction =>
 
 /**
  * The function an `up` names. A name is followed to its declaration (through an import too) for a few hops; one that cannot be
- * resolved to a function yields `undefined`, which {@link hasIdentityUp} reads as a real transform: the side of "covers" that
+ * resolved to a function yields `undefined`, which {@link upReturn} reads as a real transform: the side of "covers" that
  * keeps a migration whose body we cannot read from being called a no-op.
  */
 const resolveUpFunction = (node: Node, hops = 4): UpFunction | undefined => {
@@ -161,13 +161,19 @@ const resolveUpFunction = (node: Node, hops = 4): UpFunction | undefined => {
     return isUpFunction(declaration) ? declaration : undefined;
 };
 
+/** What an `up` that does no work hands back to the runner. */
+type UpReturn = "document" | "nothing";
+
 /**
- * Whether `up` returns its first parameter unchanged — `(document) => document`,
- * `async (doc) => doc`, or a body that is a single `return doc;` — written inline or given by
- * name (a function declared in this file or imported). Anything else, including an `up` that
- * cannot be resolved to a function, is treated as a real transform.
+ * Whether `up` does no work, and how: it returns its first parameter unchanged — `(document) => document`,
+ * `async (doc) => doc`, or a body that is a single `return doc;` — or it returns nothing — `() => undefined`,
+ * `() => {}`, a single `return;`. Written inline or given by name (a function declared in this file or imported).
+ * Anything else, including an `up` that cannot be resolved to a function, is treated as a real transform.
+ *
+ * The two differ in what the runner does next: a returned document is written back, which stamps a commit sequence on a
+ * `.commitOrdered()` table, while `undefined` leaves the row alone and writes nothing.
  */
-const hasIdentityUp = (object: ObjectLiteralExpression): boolean => {
+const upReturn = (object: ObjectLiteralExpression): UpReturn | undefined => {
     const property = findObjectProperty(object, "up");
     let initializer: Node | undefined = property;
 
@@ -178,35 +184,40 @@ const hasIdentityUp = (object: ObjectLiteralExpression): boolean => {
     }
 
     const up = initializer === undefined ? undefined : resolveUpFunction(initializer);
+    const body = up?.getBody();
 
-    if (up === undefined) {
-        return false;
+    if (up === undefined || body === undefined) {
+        return undefined;
     }
 
     const parameter = up.getParameters()[0]?.getNameNode();
-
-    if (parameter === undefined || !Node.isIdentifier(parameter)) {
-        return false;
-    }
-
-    const returnsParameter = (expression: Node | undefined): boolean => {
+    const classify = (expression: Node | undefined): UpReturn | undefined => {
         const returned = expression === undefined ? undefined : unparenthesized(expression);
 
-        return returned !== undefined && Node.isIdentifier(returned) && returned.getText() === parameter.getText();
-    };
-    const body = up.getBody();
+        if (returned === undefined || (Node.isIdentifier(returned) && returned.getText() === "undefined")) {
+            return "nothing";
+        }
 
-    if (body === undefined) {
-        return false;
-    }
+        return parameter !== undefined && Node.isIdentifier(parameter) && Node.isIdentifier(returned) && returned.getText() === parameter.getText()
+            ? "document"
+            : undefined;
+    };
 
     if (!Node.isBlock(body)) {
-        return returnsParameter(body);
+        return classify(body);
     }
 
     const [only, ...rest] = body.getStatements();
 
-    return rest.length === 0 && only !== undefined && Node.isReturnStatement(only) && returnsParameter(only.getExpression());
+    if (rest.length > 0) {
+        return undefined;
+    }
+
+    if (only === undefined) {
+        return "nothing";
+    }
+
+    return Node.isReturnStatement(only) ? classify(only.getExpression()) : undefined;
 };
 
 /**
@@ -253,13 +264,15 @@ const migrationFromDeclaration = (declaration: VariableDeclaration, relativePath
     }
 
     const covers = coversOf(argument);
+    const up = upReturn(argument);
 
     return {
         ...(covers === undefined ? {} : { covers }),
         exportName,
         filePath: relativePath,
         id,
-        ...(hasIdentityUp(argument) ? { identity: true as const } : {}),
+        ...(up === undefined ? {} : { identity: true as const }),
+        ...(up === "nothing" ? { skipsRows: true as const } : {}),
         table: stringProperty(argument, "table") ?? "",
     };
 };

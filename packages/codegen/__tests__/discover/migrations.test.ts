@@ -99,6 +99,42 @@ describe("discover/migrations", () => {
             });
         });
 
+        it("marks an `up` that returns nothing as an identity that skips every row, in each spelling", () => {
+            expect.assertions(1);
+
+            writeSource(
+                "migrations.ts",
+                `
+            import { defineMigration } from "@lunora/server";
+            export const a = defineMigration({ id: "arrow", table: "t", up: () => undefined });
+            export const b = defineMigration({ id: "async", table: "t", up: async () => undefined });
+            export const c = defineMigration({ id: "empty-block", table: "t", up: () => {} });
+            export const d = defineMigration({ id: "bare-return", table: "t", up(doc) { return; } });
+            export const e = defineMigration({ id: "return-undefined", table: "t", up: function () { return undefined; } });
+            export const f = defineMigration({ id: "parenthesized", table: "t", up: (doc) => (undefined) });
+            export const g = defineMigration({ id: "document", table: "t", up: (doc) => doc });
+            export const h = defineMigration({ id: "side-effect", table: "t", up: (doc) => { console.log(doc); } });
+            export const i = defineMigration({ id: "value", table: "t", up: () => null });
+            export const j = defineMigration({ id: "conditional", table: "t", up: (doc) => (doc.x ? undefined : doc) });
+        `,
+            );
+
+            const result = discoverMigrations(newProject(), workdir);
+
+            expect(Object.fromEntries(result.map((migration) => [migration.id, [migration.identity === true, migration.skipsRows === true]]))).toStrictEqual({
+                arrow: [true, true],
+                async: [true, true],
+                "bare-return": [true, true],
+                conditional: [false, false],
+                document: [true, false],
+                "empty-block": [true, true],
+                "return-undefined": [true, true],
+                parenthesized: [true, true],
+                "side-effect": [false, false],
+                value: [false, false],
+            });
+        });
+
         it("resolves an `up` given by name: a same-file identity function is an identity, a transforming or unresolvable one is not", () => {
             expect.assertions(1);
 

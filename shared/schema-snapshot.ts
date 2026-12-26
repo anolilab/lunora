@@ -474,79 +474,135 @@ const shapeForm = ({ nullable, optional, refined, renamedFrom, unique, ...shape 
     return JSON.stringify(sortKeys(shape as Record<string, unknown>));
 };
 
-/**
- * One accepted value: a canonical shape plus the member-level state that changes
- * what that shape accepts.
- *
- * `shapeForm` alone is wrong here. It strips `optional`/`nullable`/`refined`
- * because a COLUMN's flags are diffed on their own, but a union MEMBER's are
- * diffed nowhere — the only comparison that ever sees them is this one. Stripped,
- * `v.union(v.string(), v.number())` → `v.union(v.string().check(…), v.number())`
- * read as an unchanged member set and was reported `widenedFieldShape` ("every
- * stored value stays valid") for a change that narrows the accepted strings;
- * dropping `v.optional(…)` from a member did the same.
- *
- * `refined` is kept OUT of `form` because it is directional: only its presence is
- * knowable, so a member that drops its predicate still accepts everything the
- * refined one did, while one that gains a predicate does not. Folded into the
- * string, those two read alike. `unique` is left out entirely — it is a storage
- * constraint on the column, not part of the value a member accepts.
- */
-interface AcceptedValue {
-    /** Canonical value shape plus the flags that have to match exactly. */
-    form: string;
-    /** A `.check()`-family predicate narrows this member to a subset the IR cannot read. */
+/** The wrapper state a node contributes to what it accepts: `undefined` (optional), `null` (nullable), and a predicate that narrows it (refined). */
+interface AcceptedFlags {
+    nullable: boolean;
+    optional: boolean;
     refined: boolean;
 }
 
-/** One field snapshot as the value it accepts. */
-const acceptedValueOf = (field: FieldSnapshot): AcceptedValue => {
-    return { form: JSON.stringify([shapeForm(field), field.optional === true, field.nullable === true]), refined: field.refined === true };
+/** One alternative of a field's accepted values: a node that is not a union, carrying the wrapper state of every union above it. */
+type Alternative = FieldSnapshot & AcceptedFlags;
+
+const NO_FLAGS: AcceptedFlags = { nullable: false, optional: false, refined: false };
+
+/**
+ * A field's accepted values as a flat list: a union contributes its members (recursively), anything else contributes itself.
+ *
+ * The flags a union carries apply to every member, so `v.optional(v.union(a, b))` is the two alternatives `a?` and `b?`.
+ * A COLUMN's own `optional` and `nullable` are left out: they are diffed on their own, and the union member it is matched
+ * against carries no column metadata at all, so `v.optional(v.string())` → `v.optional(v.union(v.string(), v.number()))`
+ * would otherwise lose a real widening. `refined` is kept on a column that is not a union (`.max(10)` is the same predicate
+ * on the column and on the member it became), and left to the column-level diff on one that is.
+ * Nested below a column nobody else compares the flags, so they are read in full there.
+ */
+const alternativesOf = (field: FieldSnapshot, inherited: AcceptedFlags, isColumn: boolean): Alternative[] => {
+    const isUnion = field.kind === "union" && field.members !== undefined;
+    const own = isColumn
+        ? { ...NO_FLAGS, refined: !isUnion && field.refined === true }
+        : { nullable: field.nullable === true, optional: field.optional === true, refined: field.refined === true };
+    const flags = { nullable: inherited.nullable || own.nullable, optional: inherited.optional || own.optional, refined: inherited.refined || own.refined };
+
+    return isUnion ? (field.members ?? []).flatMap((member) => alternativesOf(member, flags, false)) : [{ ...field, ...flags }];
+};
+
+/** A `v.literal(...)` source text that is unambiguously a string, number or boolean: the one base type that contains it. */
+const literalBaseKind = (literal: string | undefined): "boolean" | "number" | "string" | undefined => {
+    if (literal === undefined) {
+        return undefined;
+    }
+
+    if (/^(?:"[^"]*"|'[^']*')$/u.test(literal)) {
+        return "string";
+    }
+
+    if (/^-?\d+(?:\.\d+)?$/u.test(literal)) {
+        return "number";
+    }
+
+    return literal === "true" || literal === "false" ? "boolean" : undefined;
 };
 
 /**
- * A field's accepted values: a union contributes its members, anything else
- * contributes itself.
- *
- * A non-union field is normalized to a member's neutral WRAPPER flags first.
- * `optional`/`nullable` belong to the column, are diffed there — unchanged across
- * the pair by the time this runs, or already reported — while the union member it
- * is matched against carries no column metadata at all. Left in,
- * `v.optional(v.string())` → `v.optional(v.union(v.string(), v.number()))` failed
- * to match its own member and lost a real widening.
- *
- * `refined` is NOT a wrapper and so is carried through: `.max(10)` describes the
- * same predicate whether it sits on the column or on the member that column
- * became. Forced to `false`, `v.string().max(10)` →
- * `v.union(v.string().max(10), v.number())` could not match its own member and
- * demanded a backfill migration for a change that invalidates no stored row.
+ * Whether `field` accepts every key and value of an object `old` accepted. Every old key has to survive and still accept what it
+ * did; a key that is new has to be optional, because a stored object does not have it. An object whose shape either side could
+ * not read is judged by identity: nothing is known about what it accepts.
  */
-const acceptedValues = (field: FieldSnapshot): AcceptedValue[] =>
-    field.kind === "union" && field.members
-        ? field.members.map((member) => acceptedValueOf(member))
-        : [acceptedValueOf({ ...field, nullable: false, optional: false })];
+const objectCovers = (old: FieldSnapshot, field: FieldSnapshot): boolean => {
+    if (field.fields === undefined) {
+        return shapeForm(old) === shapeForm(field);
+    }
+
+    const oldFields = old.fields ?? {};
+
+    return (
+        Object.entries(oldFields).every(([key, oldMember]) => {
+            const member = field.fields?.[key];
+
+            return member !== undefined && covers(oldMember, member, false);
+        }) && Object.entries(field.fields).every(([key, member]) => key in oldFields || member.optional)
+    );
+};
 
 /**
- * Is `field` a widening of `old` — does it still accept everything `old` did?
+ * Whether two alternatives of the same kind (neither a union) accept the same values, `field` possibly more.
  *
- * `v.string()` → `v.union(v.string(), v.number())` invalidates no stored row, so
- * it is safe; the reverse narrowing, and a union that SWAPS a member, are not.
- * Judged by union membership alone, which is the only widening the schema
- * surface can express — anything subtler falls through to `breaking`, which is
- * the safe direction to be wrong in.
+ * A `v.from()` output is compared as recorded: {@link comparableFromOutput} already dropped the one a side never recorded
+ * wherever it could pair the two nodes, and where it could not, treating a missing output as a match would let `string`
+ * hide behind an unresolved member.
  */
-const isWidening = (old: FieldSnapshot, field: FieldSnapshot): boolean => {
-    if (field.kind !== "union") {
+const shapeCovers = (old: Alternative, field: Alternative): boolean => {
+    switch (old.kind) {
+        case "array": {
+            return old.of !== undefined && field.of !== undefined ? covers(old.of, field.of, false) : shapeForm(old) === shapeForm(field);
+        }
+        case "object": {
+            return objectCovers(old, field);
+        }
+        case "record": {
+            // The key shape stays as it was: a key that is no longer accepted strands the entries stored under it.
+            return old.key !== undefined && field.key !== undefined && old.of !== undefined && field.of !== undefined
+                ? shapeForm(old.key) === shapeForm(field.key) && covers(old.of, field.of, false)
+                : shapeForm(old) === shapeForm(field);
+        }
+        default: {
+            return shapeForm(old) === shapeForm(field);
+        }
+    }
+};
+
+/**
+ * Whether one alternative of the new field accepts everything one alternative of the old one did.
+ *
+ * `undefined` and `null` are values like any other, so an alternative that accepted one has to keep accepting it; a predicate
+ * the IR cannot read counts as the same one on both sides, so only GAINING one narrows. A literal is contained by its base
+ * type. Every other kind change — `v.id` to `v.string()`, `v.any()` to anything — stays a change: `v.any()` is also what a
+ * validator codegen could not read is recorded as, so it never counts as a type that accepts everything.
+ */
+const alternativeCovers = (old: Alternative, field: Alternative): boolean => {
+    if ((old.optional && !field.optional) || (old.nullable && !field.nullable) || (field.refined && !old.refined)) {
         return false;
     }
 
-    const accepted = acceptedValues(field);
+    if (old.kind !== field.kind) {
+        return old.kind === "literal" && literalBaseKind(old.literal) === field.kind;
+    }
 
-    // A candidate covers an old value when the shape matches and the candidate did
-    // not GAIN a predicate. Dropping one only widens; two predicates the IR cannot
-    // read are taken to be the same one, which is the approximation `refined`
-    // already is everywhere else.
-    return acceptedValues(old).every((value) => accepted.some((candidate) => candidate.form === value.form && (value.refined || !candidate.refined)));
+    return shapeCovers(old, field);
+};
+
+/**
+ * Whether `field` accepts every value `old` accepted, so that no stored value becomes invalid.
+ *
+ * Judged on structure: an object widens when every old key is kept or widened and every new key is optional; an array or
+ * record when its element widens; a union when each old member is covered by some new member, however deep it sits. Anything
+ * else that is not identical is a change. When unsure the answer is no: a wrong "widened" lets a row the new schema rejects
+ * through, a wrong "changed" only asks for a migration.
+ */
+const covers = (old: FieldSnapshot, field: FieldSnapshot, isColumn: boolean): boolean => {
+    const accepted = alternativesOf(field, NO_FLAGS, isColumn);
+
+    return alternativesOf(old, NO_FLAGS, isColumn).every((value) => accepted.some((candidate) => alternativeCovers(value, candidate)));
 };
 
 /**
@@ -736,7 +792,7 @@ const diffFieldShape = (tableName: string, name: string, oldField: FieldSnapshot
         return undefined;
     }
 
-    if (deep && isWidening(old, field)) {
+    if (deep && covers(old, field, true)) {
         return safeFieldChange(
             tableName,
             "widenedFieldShape",
@@ -750,14 +806,6 @@ const diffFieldShape = (tableName: string, name: string, oldField: FieldSnapshot
             "changedFieldKind",
             `field ${tableName}.${name} changed type: ${old.kind} → ${field.kind} — add a data migration to convert existing values`,
         );
-    }
-
-    // A baseline that recorded `v.object(shared)` with no fields predates the resolution of spread shapes. Filling the fields in is only
-    // safe when none of them is required: a stored `{}` still passes an object whose new fields are all optional.
-    const addedFields = Object.values(field.fields ?? {});
-
-    if (deep && old.kind === "object" && Object.keys(old.fields ?? {}).length === 0 && addedFields.length > 0 && addedFields.every((added) => added.optional)) {
-        return safeFieldChange(tableName, "widenedFieldShape", `field ${tableName}.${name} now records its optional object shape — stored values stay valid`);
     }
 
     return breakingFieldChange(
