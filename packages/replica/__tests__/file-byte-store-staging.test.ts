@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -168,7 +168,7 @@ describe("fileByteStore staging files", () => {
     });
 
     it("erases the staging files of a write whatever the spelling its name is looked up by, since they sit where the file system resolves it", async () => {
-        expect.assertions(3);
+        expect.hasAssertions();
 
         const directory = await temporaryDirectory();
         const store = fileByteStore(directory);
@@ -180,11 +180,20 @@ describe("fileByteStore staging files", () => {
         await mkdir(join(directory, STAGING, "bob.sqlite"), { recursive: true });
         await writeFile(join(directory, STAGING, "bob.sqlite", "22222222-2222-4222-8222-222222222222"), bytes(3));
 
+        // Whether this file system tells the two spellings apart: a case-insensitive volume (macOS and Windows by default)
+        // resolves both to one directory, so there is one blob and one staging directory.
+        const [upper, lower] = await Promise.all([stat(join(directory, STAGING, "Bob.sqlite")), stat(join(directory, STAGING, "bob.sqlite"))]);
+        const distinct = upper.ino !== lower.ino;
+        const survivors = distinct ? ["Bob.sqlite"] : [];
+
         await store.remove("bob.sqlite");
 
-        // On a case-sensitive file system these are two blobs, and one's erase does not take the other's staging.
-        await expect(readdir(join(directory, STAGING))).resolves.toStrictEqual(["Bob.sqlite"]);
-        await expect(readdir(join(directory, STAGING, "Bob.sqlite"))).resolves.toStrictEqual(["11111111-1111-4111-8111-111111111111"]);
+        // Where they are two blobs, one's erase does not take the other's staging; where they are one, it takes it all.
+        await expect(readdir(join(directory, STAGING))).resolves.toStrictEqual(survivors);
+
+        await Promise.all(
+            survivors.map(async (name) => expect(readdir(join(directory, STAGING, name))).resolves.toStrictEqual(["11111111-1111-4111-8111-111111111111"])),
+        );
 
         await store.remove("Bob.sqlite");
 

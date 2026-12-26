@@ -1,5 +1,19 @@
+import { EventEmitter } from "node:events";
 import type { FSWatcher } from "node:fs";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
+import {
+    appendFileSync,
+    chmodSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    realpathSync,
+    renameSync,
+    rmSync,
+    symlinkSync,
+    utimesSync,
+    watch,
+    writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -169,6 +183,32 @@ const editFile = (path: string, pattern: RegExp, replacement: string): void => {
     }
 
     writeFileSync(path, after, "utf8");
+};
+
+/**
+ * Applies `edit` until `milestone` is reached. A watcher opened a moment ago can miss a write made right after it: macOS starts
+ * its file-system event stream asynchronously, so one write may land before the stream is live.
+ */
+const editUntil = async (milestone: Promise<void>, edit: () => void): Promise<void> => {
+    let reached = false;
+
+    const seen = milestone.then(() => {
+        reached = true;
+
+        return true;
+    });
+
+    await vi.waitFor(
+        () => {
+            if (!reached) {
+                edit();
+
+                throw new Error("the edit has not been seen yet");
+            }
+        },
+        { interval: 250, timeout: 25_000 },
+    );
+    await seen;
 };
 
 /**
@@ -1049,7 +1089,7 @@ export default crons;
         });
 
         it("reloads once for a file stamped ahead of the clock, not on every reload", async () => {
-            expect.assertions(2);
+            expect.assertions(1);
 
             writeFixture(workdir);
             // An entry that reads nothing generated: no codegen session runs first, so no late write of its can reach a watcher
@@ -1064,6 +1104,11 @@ export default crons;
 
             utimesSync(join(workdir, "src", "worker.ts"), later, later);
 
+            // The file system's own events are left out: a watcher can report a write made just before it started, and that arms a
+            // reload of its own. What is counted here is the stamp's.
+            // eslint-disable-next-line unicorn/prefer-event-target -- the stand-in replaces an `FSWatcher`, which is an EventEmitter the worker calls `on` on
+            vi.mocked(watch).mockImplementation((() => Object.assign(new EventEmitter(), { close: () => undefined })) as unknown as typeof watch);
+
             const setTimeoutCalls = vi.spyOn(globalThis, "setTimeout");
             // Only the reload debounce is counted, by its delay: `scheduleReload` arms it, and nothing else in the worker waits 100 ms.
             const reloadDebounces = (): number => setTimeoutCalls.mock.calls.filter(([, delay]) => delay === RELOAD_DEBOUNCE_MS).length;
@@ -1077,16 +1122,9 @@ export default crons;
                 // The start saw the stamp and armed one reload. That reload's own load saw the same stamp: armed again, it would
                 // have called setTimeout before logging "reloaded", so the count at that milestone is final.
                 expect(reloadDebounces()).toBe(1);
-
-                // A real edit still arms one (or more: a single write can raise more than one change event).
-                const edited = next("node: reloaded");
-
-                writeFileSync(join(workdir, "src", "worker.ts"), `${readFileSync(join(workdir, "src", "worker.ts"), "utf8")}// edited\n`, "utf8");
-                await edited;
-
-                expect(reloadDebounces()).toBeGreaterThanOrEqual(2);
             } finally {
                 setTimeoutCalls.mockRestore();
+                vi.mocked(watch).mockReset();
                 worker.kill("SIGTERM");
                 await worker.exited;
             }
@@ -1485,7 +1523,9 @@ export default crons;
                 // The reload watched the directory afresh, so an edit there reloads again.
                 const reloaded = dev.next("node: reloaded");
 
-                editFile(join(workdir, "src", "worker.ts"), /^/u, "// edited\n");
+                await editUntil(reloaded, () => {
+                    appendFileSync(join(workdir, "src", "worker.ts"), "// edited\n", "utf8");
+                });
 
                 await expect(reloaded).resolves.toBeUndefined();
             } finally {
@@ -1659,8 +1699,9 @@ export default crons;
 
                 const reloaded = dev.next("node: reloaded");
 
-                editFile(join(workdir, ".dev.vars"), /API_KEY=first/u, "API_KEY=second");
-                await reloaded;
+                await editUntil(reloaded, () => {
+                    writeFileSync(join(workdir, ".dev.vars"), "API_KEY=second\n", "utf8");
+                });
 
                 await expect(readEnv(dev.origin)).resolves.toMatchObject({ secret: "second" });
             } finally {
