@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.577](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.576...@lunora/cli@1.0.0-alpha.577) (2026-12-26)
+
+- fix(cli): refuse a background dev start's bad flags before it claims the project (#2317)
+
 ## @lunora/cli [1.0.0-alpha.576](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.575...@lunora/cli@1.0.0-alpha.576) (2026-12-26)
 
 - feat(codegen,cli,do,runtime): run data migrations on .global() tables (#2308)
