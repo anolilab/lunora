@@ -307,7 +307,7 @@ export const warnIgnoredBindingToken = (env: Record<string, unknown>): void => {
     }
 
     warnedWorkersAiBindingToken = true;
-    // eslint-disable-next-line no-console -- a one-time warning for the developer; this package takes no logger
+    // eslint-disable-next-line no-console -- a configuration warning for the developer, written once per isolate
     console.warn(
         `[lunora:ai] ${AI_GATEWAY_TOKEN_ENV} is set, but the Workers AI binding cannot send a gateway auth token — Cloudflare's native gateway option has no authorization field. The token is ignored on this path; use a bring-your-own AI SDK provider (which sends cf-aig-authorization), or make the AI Gateway unauthenticated for Workers AI.`,
     );
