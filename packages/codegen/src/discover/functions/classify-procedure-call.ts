@@ -351,34 +351,8 @@ const registrationOfFactory = (name: string): ProcedureClassification | undefine
     return lifecycle ? { kind: lifecycleKind(lifecycle), lifecycle, visibility: "internal" } : undefined;
 };
 
-const classifyUncached = (call: CallExpression, lazyFunctions: boolean): ProcedureClassification | undefined => {
-    const callee = call.getExpression();
-
-    if (Node.isPropertyAccessExpression(callee)) {
-        // A channel or lifecycle factory reached through a namespace import (`lunora.defineRoom(...)`,
-        // `lunora.defineWebSocket(...)`) is a registration too, found by the same lookup as the identifier form.
-        const receiver = callee.getExpression();
-        const name = callee.getName();
-
-        // The name is checked first: resolving the receiver's symbol is type-checker work, which
-        // only a factory name is worth paying for.
-        if (isRegistrationFactory(name) && Node.isIdentifier(receiver) && isLunoraNamespace(receiver)) {
-            return registrationOfFactory(name);
-        }
-
-        return classifyBuilderTerminal(callee, lazyFunctions);
-    }
-
-    if (!Node.isIdentifier(callee)) {
-        return undefined;
-    }
-
-    const exportedName = resolveCalleeKind(callee);
-
-    if (!exportedName) {
-        return undefined;
-    }
-
+/** What a Lunora factory exported under `exportedName` registers, however the factory was reached. */
+const classifyFactory = (exportedName: string): ProcedureClassification | undefined => {
     if (FUNCTION_KINDS.has(exportedName)) {
         return { kind: exportedName, visibility: "public" };
     }
@@ -390,6 +364,37 @@ const classifyUncached = (call: CallExpression, lazyFunctions: boolean): Procedu
     }
 
     return registrationOfFactory(exportedName);
+};
+
+const classifyUncached = (call: CallExpression, lazyFunctions: boolean): ProcedureClassification | undefined => {
+    const callee = call.getExpression();
+
+    if (Node.isPropertyAccessExpression(callee)) {
+        // A factory reached through a namespace import (`lunora.query(...)`, `lunora.defineRoom(...)`,
+        // `lunora.defineWebSocket(...)`) is a registration too, found by the same lookup as the identifier form.
+        const receiver = callee.getExpression();
+        const name = callee.getName();
+
+        // The name is checked first: resolving the receiver's symbol is type-checker work, which
+        // only a factory name is worth paying for.
+        if (
+            (isRegistrationFactory(name) || FUNCTION_KINDS.has(name) || Object.hasOwn(INTERNAL_FACTORIES, name)) &&
+            Node.isIdentifier(receiver) &&
+            isLunoraNamespace(receiver)
+        ) {
+            return classifyFactory(name);
+        }
+
+        return classifyBuilderTerminal(callee, lazyFunctions);
+    }
+
+    if (!Node.isIdentifier(callee)) {
+        return undefined;
+    }
+
+    const exportedName = resolveCalleeKind(callee);
+
+    return exportedName ? classifyFactory(exportedName) : undefined;
 };
 
 /**

@@ -11,6 +11,7 @@ import { diagnosticAt } from "../diagnostics";
 import type { QueueIR, TopicIR } from "../ir";
 import { declarationLineOf, findObjectProperty, lunoraRelativePath, stringPropertyFor, unwrapToCallExpression } from "./ast";
 import { addressableExportNameOf } from "./attribution";
+import { namespaceMemberOf } from "./callee";
 import { resolveHandlerReference } from "./handler-reference";
 import { discoverModules } from "./modules";
 import { assertInlineSettings } from "./static-settings";
@@ -21,6 +22,8 @@ const QUEUES_FILENAME = "queues.ts";
 /** The `@lunora/queue` factories `lunora/queues.ts` declares with. */
 type QueueFactory = "defineQueue" | "defineSubscription" | "defineTopic";
 
+const isFactory = (name: string): name is QueueFactory => name === "defineQueue" || name === "defineSubscription" || name === "defineTopic";
+
 /**
  * Decide which `@lunora/queue` factory a callee identifier refers to, if any.
  * Mirrors `isDefineWorkflow`: trust the import declaration when the checker has
@@ -28,7 +31,6 @@ type QueueFactory = "defineQueue" | "defineSubscription" | "defineTopic";
  * symbol is available.
  */
 const queueFactoryOf = (identifier: Identifier): QueueFactory | undefined => {
-    const isFactory = (name: string): name is QueueFactory => name === "defineQueue" || name === "defineSubscription" || name === "defineTopic";
     const symbol = identifier.getSymbol();
 
     if (!symbol) {
@@ -52,6 +54,17 @@ const queueFactoryOf = (identifier: Identifier): QueueFactory | undefined => {
     }
 
     return undefined;
+};
+
+/** The `@lunora/queue` factory a call's callee names, imported by name or reached through a namespace import. */
+const queueFactoryOfCallee = (callee: Node): QueueFactory | undefined => {
+    if (Node.isIdentifier(callee)) {
+        return queueFactoryOf(callee);
+    }
+
+    const member = namespaceMemberOf(callee, (specifier) => specifier === "@lunora/queue");
+
+    return member !== undefined && isFactory(member) ? member : undefined;
 };
 
 /** Read a property's string-literal value, or throw a located diagnostic. */
@@ -267,7 +280,7 @@ const factoryExports = (source: SourceFile): FactoryExport[] => {
         }
 
         const callee = call.getExpression();
-        const factory = Node.isIdentifier(callee) ? queueFactoryOf(callee) : undefined;
+        const factory = queueFactoryOfCallee(callee);
 
         if (factory === undefined) {
             continue;

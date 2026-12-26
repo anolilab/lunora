@@ -37,6 +37,7 @@ import {
     unwrapToCallExpression,
 } from "./ast";
 import { addressableExportNameOf } from "./attribution";
+import { namespaceMemberOf } from "./callee";
 import { typePropertyNames } from "./static-settings";
 
 /** The only file containers may be declared in — mirrors `lunora/crons.ts`. */
@@ -71,6 +72,10 @@ const isDefineContainer = (identifier: Identifier): boolean => {
 
     return false;
 };
+
+/** Whether a call's callee is `defineContainer`, imported by name or reached through a namespace import. */
+const isDefineContainerCallee = (callee: Node): boolean =>
+    Node.isIdentifier(callee) ? isDefineContainer(callee) : namespaceMemberOf(callee, (specifier) => specifier === "@lunora/container") === "defineContainer";
 
 /** Read a property's string-literal value, or throw a located diagnostic. */
 const stringProperty = stringPropertyFor("container");
@@ -662,7 +667,7 @@ const containersFromSource = (source: SourceFile): ContainerIR[] => {
 
         const callee = call.getExpression();
 
-        if (!Node.isIdentifier(callee) || !isDefineContainer(callee)) {
+        if (!isDefineContainerCallee(callee)) {
             continue;
         }
 

@@ -1,5 +1,6 @@
 import type {
     ArrowFunction,
+    CallExpression,
     FunctionDeclaration,
     FunctionExpression,
     Identifier,
@@ -17,6 +18,7 @@ import type { MigrationIR } from "../ir";
 import { isServerPackageModule } from "../module-specifiers";
 import { findObjectProperty, listLunoraSourceFiles, lunoraRelativePath, unwrapToCallExpression } from "./ast";
 import { addressableExportNameOf, exportedVariableDeclarationsOf } from "./attribution";
+import { namespaceMemberOf } from "./callee";
 
 /**
  * Decide whether a callee identifier refers to `@lunora/server`'s
@@ -48,6 +50,10 @@ const isDefineMigration = (identifier: Identifier): boolean => {
 
     return false;
 };
+
+/** Whether a call's callee is `defineMigration`, imported by name or reached through a namespace import. */
+const isDefineMigrationCallee = (callee: Node): boolean =>
+    Node.isIdentifier(callee) ? isDefineMigration(callee) : namespaceMemberOf(callee, isServerPackageModule) === "defineMigration";
 
 /** Read a static string-literal property off the `defineMigration({...})` argument, or undefined. */
 const stringProperty = (object: ObjectLiteralExpression, name: string): string | undefined => {
@@ -221,20 +227,17 @@ const upReturn = (object: ObjectLiteralExpression): UpReturn | undefined => {
 };
 
 /**
- * Lift one `export const x = defineMigration({...})` declaration into
- * {@link MigrationIR}, or `undefined` when it isn't a recognised migration.
- * Throws when a recognised call lacks a static string-literal `id`.
+ * Lift one `defineMigration({...})` call, exported as `exportName`, into {@link MigrationIR}, or `undefined`
+ * when it isn't a recognised migration. Throws when a recognised call lacks a static string-literal `id`.
  */
-const migrationFromDeclaration = (declaration: VariableDeclaration, relativePath: string): MigrationIR | undefined => {
-    const call = unwrapToCallExpression(declaration.getInitializer());
-
+const migrationFromCall = (call: CallExpression | undefined, exportNameOf: () => string | undefined, relativePath: string): MigrationIR | undefined => {
     if (!call) {
         return undefined;
     }
 
     const callee = call.getExpression();
 
-    if (!Node.isIdentifier(callee) || !isDefineMigration(callee)) {
+    if (!isDefineMigrationCallee(callee)) {
         return undefined;
     }
 
@@ -245,7 +248,7 @@ const migrationFromDeclaration = (declaration: VariableDeclaration, relativePath
     }
 
     const id = stringProperty(argument, "id");
-    const exportName = addressableExportNameOf(declaration, "member");
+    const exportName = exportNameOf();
 
     if (exportName === undefined) {
         return undefined;
@@ -276,6 +279,10 @@ const migrationFromDeclaration = (declaration: VariableDeclaration, relativePath
         table: stringProperty(argument, "table") ?? "",
     };
 };
+
+/** Lift one `export const x = defineMigration({...})` declaration into {@link MigrationIR}. */
+const migrationFromDeclaration = (declaration: VariableDeclaration, relativePath: string): MigrationIR | undefined =>
+    migrationFromCall(unwrapToCallExpression(declaration.getInitializer()), () => addressableExportNameOf(declaration, "member"), relativePath);
 
 /** Reject duplicate migration ids — the registry keys on `id`, so collisions silently drop a migration. */
 const assertUniqueIds = (migrations: ReadonlyArray<MigrationIR>): void => {
@@ -319,6 +326,17 @@ const discoverMigrations = (project: Project, lunoraDirectory: string): Migratio
             if (migration) {
                 migrations.push(migration);
             }
+        }
+
+        // `export default defineMigration({...})` registers under `default`, as `export default x` does for a declared one.
+        const inlineDefault = migrationFromCall(
+            unwrapToCallExpression(source.getExportAssignment((assignment) => !assignment.isExportEquals())?.getExpression()),
+            () => "default",
+            relativePath,
+        );
+
+        if (inlineDefault) {
+            migrations.push(inlineDefault);
         }
     }
 
