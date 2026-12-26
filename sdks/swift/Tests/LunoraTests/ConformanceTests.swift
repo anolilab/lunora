@@ -468,10 +468,35 @@ final class ConformanceTests: XCTestCase {
                 if testCase["dataDropped"] as? Bool == true {
                     XCTAssertNil(apiError.data, "\(name): undecodable data is dropped, the coded error kept")
                 }
+
+                assertErrorDetail(testCase, data: apiError.data, hint: apiError.hint, why: apiError.why, docsUrl: apiError.docsUrl, name)
             }
         }
 
         commitCursorExcludesBooleans()
+    }
+
+    /// The advice an error carries beside its code: each given field equals, and
+    /// `noDetail` asserts data, hint, why and docsUrl all absent.
+    private func assertErrorDetail(
+        _ expect: [String: Any], data: Any?, hint: String?, why: String?, docsUrl: String?, _ name: String
+    ) {
+        if expect["noDetail"] as? Bool == true {
+            XCTAssertNil(data, name)
+            XCTAssertNil(hint, name)
+            XCTAssertNil(why, name)
+            XCTAssertNil(docsUrl, name)
+        }
+
+        if let want = expect["hint"] as? String { XCTAssertEqual(hint, want, name) }
+        if let want = expect["why"] as? String { XCTAssertEqual(why, want, name) }
+        if let want = expect["docsUrl"] as? String { XCTAssertEqual(docsUrl, want, name) }
+
+        if let wire = expect["dataWire"], let data {
+            XCTAssertEqual(canonical((try? Wire.encode(data)) as Any), canonical(wire), name)
+        } else if expect["dataWire"] != nil {
+            XCTFail("\(name): data is absent")
+        }
     }
 
     /// `NSNumber` bridges JSON `true` to `1`, so a peer sending a boolean cursor
@@ -643,6 +668,10 @@ final class ConformanceTests: XCTestCase {
             if expect["kind"] as? String == "error" {
                 XCTAssertEqual(errors.count, 1)
                 XCTAssertEqual(errors.first?.code, expect["code"] as? String)
+
+                if let error = errors.first {
+                    assertErrorDetail(expect, data: error.data, hint: error.hint, why: error.why, docsUrl: error.docsUrl, name)
+                }
             }
 
             // Cancelled AND kept. Removing the entry takes it out of the

@@ -2376,6 +2376,7 @@ class LunoraClient {
           return kind;
         }
 
+        final detail = LunoraErrorDetail(coded);
         final error = LunoraSubscriptionError(
           coded['code'] is String ? coded['code'] as String : null,
           frame['message'] is String
@@ -2383,6 +2384,10 @@ class LunoraClient {
               : coded['message'] is String
                   ? coded['message'] as String
                   : 'subscription error',
+          detail.data,
+          detail.hint,
+          detail.why,
+          detail.docsUrl,
         );
 
         if (id != null) {

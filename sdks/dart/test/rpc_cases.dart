@@ -102,6 +102,8 @@ void caseRpcResponses() {
       if (testCase['dataDropped'] == true) {
         equals(error.data, null, 'undecodable error data is dropped for ${testCase['name']}');
       }
+
+      expectErrorDetail(testCase, error.data, error.hint, error.why, error.docsUrl, testCase['name']);
     }
   }
 }

@@ -4,6 +4,8 @@
 /// the queue must not import the client — the client imports the queue.
 library;
 
+import 'wire.dart';
+
 /// A coded error: either an RPC error envelope from the server, or one of the
 /// client-side terminal verdicts the offline queue produces.
 ///
@@ -12,11 +14,18 @@ library;
 /// rejected the write, which is terminal; an uncoded throw is a transport
 /// failure, which is transient and re-queues.
 class LunoraApiException implements Exception {
-  const LunoraApiException(this.code, this.message, [this.data, this.transient = false, this.cause]);
+  const LunoraApiException(this.code, this.message, [this.data, this.transient = false, this.cause, this.hint, this.why, this.docsUrl]);
 
   final String code;
   final String message;
   final Object? data;
+
+  /// The server's advice for a reader, each null when the envelope carried none
+  /// or one of the wrong type. A hint sent as a list of lines is one string, the
+  /// lines joined by a newline.
+  final String? hint;
+  final String? why;
+  final String? docsUrl;
 
   /// The transport error behind a refusal that was raised instead of the raw
   /// throw, so the caller can still see why the write never reached the server.
@@ -37,15 +46,59 @@ class LunoraApiException implements Exception {
   String toString() => '$code: $message';
 }
 
-/// A subscription-scoped error the server pushed.
+/// A subscription-scoped error the server pushed. [data] is the wire-decoded
+/// `data` of the frame; [hint], [why] and [docsUrl] are as on
+/// [LunoraApiException].
 class LunoraSubscriptionError {
-  const LunoraSubscriptionError(this.code, this.message);
+  const LunoraSubscriptionError(this.code, this.message, [this.data, this.hint, this.why, this.docsUrl]);
 
   final String? code;
   final String message;
+  final Object? data;
+  final String? hint;
+  final String? why;
+  final String? docsUrl;
 
   @override
   String toString() => '${code ?? 'ERROR'}: $message';
+}
+
+/// The `data`, `hint`, `why` and `docsUrl` an error envelope or frame carries.
+///
+/// A field of the wrong type is absent rather than an error: it is advice for a
+/// reader, and a malformed one must not hide the code. Data the codec refuses is
+/// dropped for the same reason.
+class LunoraErrorDetail {
+  LunoraErrorDetail(Map<String, Object?> envelope)
+      : data = _decodeData(envelope['data']),
+        hint = _hint(envelope['hint']),
+        why = envelope['why'] is String ? envelope['why'] as String : null,
+        docsUrl = envelope['docsUrl'] is String ? envelope['docsUrl'] as String : null;
+
+  final Object? data;
+  final String? hint;
+  final String? why;
+  final String? docsUrl;
+
+  static Object? _decodeData(Object? data) {
+    try {
+      return data == null ? null : decodeWire(data);
+    } on WireFormatException {
+      return null;
+    }
+  }
+
+  static String? _hint(Object? hint) {
+    if (hint is String) {
+      return hint;
+    }
+
+    if (hint is List<Object?> && hint.every((line) => line is String)) {
+      return hint.join('\n');
+    }
+
+    return null;
+  }
 }
 
 /// The queue was over `maxItems` and dropped its oldest entry.
