@@ -36,6 +36,7 @@ type SchemaEditResult =
 
 /** Apply an additive edit through the dev host, normalising every outcome. */
 const applyEdit = async (edit: AdditiveEdit): Promise<SchemaEditResult> => {
+    // repo-rule-disable-next-line fetch-without-deadline -- a dev-host write: giving up on it would report a failure for a schema edit the host may still be applying
     const response = await fetch(SCHEMA_EDIT_ENDPOINT, {
         body: JSON.stringify(edit),
         // `Content-Type: application/json` is the one header the host's

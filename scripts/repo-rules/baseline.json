@@ -156,14 +156,6 @@
         "tests/e2e/playwright.config.ts": 1,
         "tests/e2e/tests/subscriptions.spec.ts": 1
     },
-    "fetch-without-deadline": {
-        "apps/cloud/src/backup/tenant-transport.ts": 1,
-        "apps/cloud/src/outbound/worker.ts": 1,
-        "packages/scheduler/src/scheduler-do.ts": 1,
-        "packages/studio/src/lib/policy-scaffold.ts": 1,
-        "packages/studio/src/lib/rest-dispatch.ts": 1,
-        "packages/studio/src/lib/schema-edit.ts": 1
-    },
     "live-region-mounted-with-message": {
         "apps/cloud/src/client/BoxDetail.tsx": 1,
         "apps/cloud/src/client/BoxesSection.tsx": 1,
