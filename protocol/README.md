@@ -306,7 +306,11 @@ Headers:
   without the client seeing it; a bearer request states its credential and has
   no need. A client receiving `IDENTITY_MISMATCH` should re-resolve who is signed
   in and settle the write against that answer — it is not a verdict on the write
-  itself. Omitting the header keeps the previous behaviour.
+  itself. When the answer changes nothing (the endpoint is missing, failing or
+  unreachable, or it names the identity the write was already refused under), the
+  client keeps the write queued and sends it again after a capped backoff rather
+  than at once: the same request would be refused again, so an immediate re-send
+  is an unbounded loop. Omitting the header keeps the previous behaviour.
 
 Body:
 
