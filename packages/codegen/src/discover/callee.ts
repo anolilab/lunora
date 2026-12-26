@@ -315,6 +315,25 @@ const callsPackageFactory = (
 };
 
 /**
+ * The member a callee reads off a namespace import of an accepted module (`define` for `pkg.define` after
+ * `import * as pkg from "<accepted>"`), or `undefined` for any other callee. The bare-identifier form is each
+ * discoverer's own, symbol-based check; this is its counterpart for the namespace form, read from the imports alone.
+ */
+const namespaceMemberOf = (callee: Node, accepts: (moduleSpecifier: string) => boolean): string | undefined => {
+    if (!TsNode.isPropertyAccessExpression(callee) || !TsNode.isIdentifier(callee.getExpression())) {
+        return undefined;
+    }
+
+    const namespace = callee.getExpression().getText();
+    const imported = callee
+        .getSourceFile()
+        .getImportDeclarations()
+        .some((declaration) => declaration.getNamespaceImport()?.getText() === namespace && accepts(declaration.getModuleSpecifierValue()));
+
+    return imported ? callee.getName() : undefined;
+};
+
+/**
  * Whether `call` invokes the `@lunora/server` factory `exportName`, by its own imports only: a named import of it (an alias
  * counts) or a member of a namespace import. A re-export through the project's own module is not followed, so a wrapper a
  * project builds around the factory is not taken for it.
@@ -322,4 +341,4 @@ const callsPackageFactory = (
 const callsServerFactory = (call: CallExpression, exportName: string): boolean =>
     callsPackageFactory(call, exportName, isServerPackageModule, { followReexports: false });
 
-export { calleeName, callsPackageFactory, callsServerFactory, importAliases, isServerImport, resolveCalleeKind, resolvesToImportedName };
+export { calleeName, callsPackageFactory, callsServerFactory, importAliases, isServerImport, namespaceMemberOf, resolveCalleeKind, resolvesToImportedName };

@@ -12,6 +12,7 @@ import { diagnosticAt } from "../diagnostics";
 import type { HandlerSiteIR, WorkflowIR, WorkflowStepIR } from "../ir";
 import { declarationLineOf, findObjectProperty, lunoraRelativePath, stringPropertyFor, unwrapToCallExpression } from "./ast";
 import { addressableExportNameOf } from "./attribution";
+import { namespaceMemberOf } from "./callee";
 import { resolveHandlerReference } from "./handler-reference";
 import { assertInlineSettings } from "./static-settings";
 
@@ -48,6 +49,10 @@ const isDefineWorkflow = (identifier: Identifier): boolean => {
 
     return false;
 };
+
+/** Whether a call's callee is `defineWorkflow`, imported by name or reached through a namespace import. */
+const isDefineWorkflowCallee = (callee: Node): boolean =>
+    Node.isIdentifier(callee) ? isDefineWorkflow(callee) : namespaceMemberOf(callee, (specifier) => specifier === "@lunora/workflow") === "defineWorkflow";
 
 /** Read a property's string-literal value, or throw a located diagnostic. */
 const stringProperty = stringPropertyFor("workflow");
@@ -350,7 +355,7 @@ const workflowsFromSource = (source: SourceFile, lunoraDirectory: string): Workf
 
         const callee = call.getExpression();
 
-        if (!Node.isIdentifier(callee) || !isDefineWorkflow(callee)) {
+        if (!isDefineWorkflowCallee(callee)) {
             continue;
         }
 

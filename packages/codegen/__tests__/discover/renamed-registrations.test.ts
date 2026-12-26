@@ -311,3 +311,37 @@ describe("emitted output for registrations exported as `default` or a reserved w
         },
     );
 });
+
+describe("emitted output for an inline `export default defineMigration(...)`", () => {
+    beforeEach(() => {
+        workdir = mkdtempSync(join(tmpdir(), "lunora-renamed-inline-"));
+    });
+
+    afterEach(() => {
+        rmSync(workdir, { force: true, recursive: true });
+    });
+
+    it("registers the migration and keeps every generated module parseable", () => {
+        expect.assertions(2);
+
+        const lunora = join(workdir, "lunora");
+
+        mkdirSync(lunora, { recursive: true });
+        writeFileSync(
+            join(lunora, "schema.ts"),
+            `import { defineSchema, defineTable, v } from "@lunora/server";\nexport default defineSchema({ messages: defineTable({ text: v.string() }) });\n`,
+        );
+        writeFileSync(
+            join(lunora, "migrations.ts"),
+            `import { defineMigration } from "@lunora/server";\nexport default defineMigration({ id: "backfill", table: "messages", up: (document) => document });\n`,
+        );
+
+        const { generated } = runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] });
+        const modules = Object.entries(generated).filter(
+            (entry): entry is [string, string] => typeof entry[1] === "string" && !entry[0].endsWith("Json") && !entry[0].startsWith("open"),
+        );
+
+        expect(modules.some(([, text]) => text.includes("backfill"))).toBe(true);
+        expect(modules.flatMap(([name, text]) => syntaxErrorsOf(text).map((message) => `${name}: ${message}`))).toStrictEqual([]);
+    });
+});
