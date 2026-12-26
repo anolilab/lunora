@@ -95,7 +95,7 @@ export const InvitationsSection = ({ organizationId, preloaded }: SectionProps<R
                 </CardHeader>
                 <CardContent className="flex flex-col gap-4">
                     {/* Inline status, not a toast: it stays put until dismissed. */}
-                    <div role="status">
+                    <div className="empty:absolute" role="status">
                         {sentTo ? (
                             <div className="flex items-center gap-3">
                                 <span className={cn(COLUMN_LABEL, "text-success")}>[sent]</span>
