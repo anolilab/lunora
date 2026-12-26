@@ -1,6 +1,6 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 import type { ViteDevServer } from "vite";
 import { createServer } from "vite";
@@ -42,8 +42,11 @@ const startServer = async (root: string, missing: string): Promise<ViteDevServer
  */
 const directoryWatched = async (server: ViteDevServer, directory: string, file: string): Promise<void> => {
     let live = false;
-    const onRaw = (_event: string, _path: string, details: { watchedPath?: string } | undefined): void => {
-        if (details?.watchedPath === directory) {
+    const onRaw = (_event: string, _path: string, details: { path?: string; watchedPath?: string } | undefined): void => {
+        // inotify names the directory that was watched; FSEvents watches a tree and names only the path that changed.
+        const reported = details?.watchedPath === undefined ? details?.path?.startsWith(`${directory}${sep}`) === true : details.watchedPath === directory;
+
+        if (reported) {
             live = true;
         }
     };
@@ -90,7 +93,8 @@ describe(watchPath, () => {
     });
 
     const project = (): string => {
-        const directory = mkdtempSync(join(tmpdir(), "lunora-watch-path-"));
+        // The real path: the temp directory is a symlink on macOS (`/var` -> `/private/var`), and Vite's root and its watcher report real paths.
+        const directory = realpathSync.native(mkdtempSync(join(tmpdir(), "lunora-watch-path-")));
 
         root = directory;
         mkdirSync(join(directory, "lunora"));
