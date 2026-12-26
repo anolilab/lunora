@@ -203,6 +203,20 @@ describe("createAuthAdmin removeUser and the user.delete.before hook", () => {
                     kv.delete(key);
                 },
                 get: async (key) => kv.get(key) ?? null,
+                getAndDelete: async (key) => {
+                    const value = kv.get(key) ?? null;
+
+                    kv.delete(key);
+
+                    return value;
+                },
+                increment: async (key) => {
+                    const next = Number(kv.get(key) ?? 0) + 1;
+
+                    kv.set(key, String(next));
+
+                    return next;
+                },
                 set: async (key, value) => {
                     kv.set(key, value);
                 },
