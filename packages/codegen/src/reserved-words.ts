@@ -67,14 +67,14 @@ const RESERVED_JS_WORDS: ReadonlySet<string> = new Set([
     "yield",
 ]);
 
+/** An ASCII JavaScript identifier. */
+const IDENTIFIER = /^[$A-Z_a-z][\w$]*$/u;
+
 /**
  * Whether `name` can be an ES module binding: an identifier that is not a
  * reserved word (`default`, `delete`, …). Generated code imports and declares
  * export names, class names and binding names as bindings.
  */
-/** An ASCII JavaScript identifier. */
-const IDENTIFIER = /^[$A-Z_a-z][\w$]*$/u;
-
 const isBindingName = (name: string): boolean => IDENTIFIER.test(name) && !RESERVED_JS_WORDS.has(name);
 
 export { isBindingName, RESERVED_JS_WORDS };

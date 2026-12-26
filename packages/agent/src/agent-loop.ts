@@ -127,7 +127,6 @@ interface TurnContext {
     approvalGrantedRef: ReturnType<typeof toFunctionReference>;
     /** History-compaction seam, when the runtime provided one (else `undefined`). */
     compact: AgentCompact | undefined;
-    /** Patch this run's thread by key (status/error/usage/…). */
     /** Retire a persisted message by key (dispatches `agents:agentDeleteMessage`). */
     deleteMessage: (messageKey: string) => Promise<void>;
     /** Sub-agent delegation depth of THIS run (`params.depth`), handed to every tool context. */
@@ -150,6 +149,7 @@ interface TurnContext {
     openSecretRef: ReturnType<typeof toFunctionReference>;
     /** Verified owner of THIS run's thread (`params.owner`), handed to every tool context. */
     owner: string | undefined;
+    /** Patch this run's thread by key (status/error/usage/…). */
     patchThread: (patch: Record<string, unknown>) => Promise<void>;
     persist: (message: Record<string, unknown>) => Promise<void>;
     run: AgentRunFunction;
@@ -1273,16 +1273,6 @@ const dispatchEpisodicMemory = async (
     return readRetrievedContext(retrieved);
 };
 
-/**
- * Dispatch every configured memory source once per run and return the joined
- * context. Sources run in a STABLE order — the default source (from `memory`)
- * first, then skill `knowledge` in declaration order — each inside its own
- * deterministic durable step. A `"semantic"` source keeps the historic
- * `"memory:retrieve[:<key>]"` name so in-flight runs replay identically; a
- * `"graph"` source uses the `"memory:traverse[:<key>]"` namespace (which can't
- * collide). Sourced from `agent.memorySources` (folded by `defineAgent`), falling
- * back to `agent.memory` alone for a directly-authored definition.
- */
 /** Route one injected source to its dispatcher by kind (episodic / graph / semantic). */
 const dispatchInjectedSource = async (
     source: AgentMemorySource,
@@ -1323,6 +1313,16 @@ const dedupeEpisodicSources = (sources: ReadonlyArray<AgentMemorySource>): Agent
     return sources.filter((source, index) => source.kind !== "episodic" || index === first);
 };
 
+/**
+ * Dispatch every configured memory source once per run and return the joined
+ * context. Sources run in a STABLE order — the default source (from `memory`)
+ * first, then skill `knowledge` in declaration order — each inside its own
+ * deterministic durable step. A `"semantic"` source keeps the historic
+ * `"memory:retrieve[:<key>]"` name so in-flight runs replay identically; a
+ * `"graph"` source uses the `"memory:traverse[:<key>]"` namespace (which can't
+ * collide). Sourced from `agent.memorySources` (folded by `defineAgent`), falling
+ * back to `agent.memory` alone for a directly-authored definition.
+ */
 const retrieveMemoryContext = async (
     agent: AgentDefinition,
     input: string,

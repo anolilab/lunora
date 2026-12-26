@@ -85,6 +85,7 @@ const cases = {
             `import a from "a";\n/** @typedef {import("b").B} B */\n/** @typedef {import("b").C} C */\n`,
             `import a from "a";\n/** A section. */\n\n/** What g does. */\nconst g = 1;`,
             `import a from "a";\n/**\n * What f does.\n * @returns the count\n */\nconst f = memoize(() => 5);`,
+            `import a from "a";\n/**\n * What f does.\n * @param name what to call it\n */\ntype F = (name: string) => void;`,
         ],
         path: "packages/a/src/b.ts",
     },

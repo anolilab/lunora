@@ -282,14 +282,14 @@ const ColumnToggle = ({ column }: { readonly column: Column<GridTableFeatures, G
     );
 };
 
+/** Hoisted empty list so the default prop is a stable reference across renders. */
+const NO_BACK_RELATIONS: ReadonlyArray<{ column: string; table: string }> = [];
+
 /**
  * Column-visibility menu: a checkbox per data column to show/hide it. Backed by
  * the TanStack `columnVisibility` state, so toggling a column hides its header and
  * cells everywhere the grid reads `getVisibleCells()`.
  */
-/** Hoisted empty list so the default prop is a stable reference across renders. */
-const NO_BACK_RELATIONS: ReadonlyArray<{ column: string; table: string }> = [];
-
 const ColumnsMenu = ({
     backRelations = NO_BACK_RELATIONS,
     enabledBackRelations,

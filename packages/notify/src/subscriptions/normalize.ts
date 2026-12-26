@@ -423,6 +423,12 @@ const targetOf = (subscription: StoredSubscription): string => {
  */
 const WEB_PUSH_GONE_PATTERN = /\bhttp\s*4(?:04|10)\b/iu;
 
+/** The dead-token report `fcm-transport` writes when FCM's `error.details` carries `UNREGISTERED`. */
+// Anchored to the start of the transport's own message (or to the engine's `[fcm] ` prefix), so text FCM echoes later in the body cannot forge it.
+// Leading only, after the engine's bracketed prefixes: the transport writes its own text first, so FCM's text that
+// follows it can never make this match. A `] FCM 404 UNREGISTERED: ` inside an upstream message does not count.
+const FCM_DEAD_TOKEN_REPORT = /^(?:\[[^\]]*\]\s*)*FCM 404 UNREGISTERED: /u;
+
 /**
  * "Permanently gone" signal for an FCM device of unknown kind: the `UNREGISTERED` code,
  * or the legacy `NotRegistered` / `registration-token-not-registered` codes. For a known
@@ -435,12 +441,6 @@ const WEB_PUSH_GONE_PATTERN = /\bhttp\s*4(?:04|10)\b/iu;
  * the push service's response body into `HTTP ${status}: ${body}`, where "not
  * registered" can be ordinary prose.
  */
-/** The dead-token report `fcm-transport` writes when FCM's `error.details` carries `UNREGISTERED`. */
-// Anchored to the start of the transport's own message (or to the engine's `[fcm] ` prefix), so text FCM echoes later in the body cannot forge it.
-// Leading only, after the engine's bracketed prefixes: the transport writes its own text first, so FCM's text that
-// follows it can never make this match. A `] FCM 404 UNREGISTERED: ` inside an upstream message does not count.
-const FCM_DEAD_TOKEN_REPORT = /^(?:\[[^\]]*\]\s*)*FCM 404 UNREGISTERED: /u;
-
 const FCM_GONE_PATTERN = /\b(?:unregistered|not[\s-]?registered|registration-token-not-registered)\b/iu;
 
 /**

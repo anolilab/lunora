@@ -61,13 +61,6 @@ const RuleStatus = ({ rule }: { rule: EdgeRule | undefined }): ReactElement | nu
         </span>
     ) : null;
 
-/**
- * Edge protection (plan 365 W7): what Cloudflare's edge blocked or challenged on
- * the org's hostnames, and the two settings it controls there — the HTTP DDoS
- * sensitivity, and the anomaly → rate-limit action. Projects not served from the
- * platform zone (customer boxes, the customer's own Cloudflare account) are
- * named, because nothing here covers them.
- */
 /** What the edge did in the last day: the status lines, the unsupported projects, and the event table. */
 const FirewallEvents = ({ error, view }: { error?: string; view?: FirewallView }): ReactElement => (
     <>
@@ -176,6 +169,13 @@ const RecursionPolicy = ({ organizationId }: { organizationId: OrgId }): ReactEl
     );
 };
 
+/**
+ * Edge protection (plan 365 W7): what Cloudflare's edge blocked or challenged on
+ * the org's hostnames, and the two settings it controls there — the HTTP DDoS
+ * sensitivity, and the anomaly → rate-limit action. Projects not served from the
+ * platform zone (customer boxes, the customer's own Cloudflare account) are
+ * named, because nothing here covers them.
+ */
 export const EdgeProtectionCard = ({ organizationId }: { organizationId: OrgId }): ReactElement => {
     const { error, view } = useFirewall(organizationId);
     const rules = useQuery(api.edge.rules, { organizationId });

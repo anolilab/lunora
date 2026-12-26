@@ -17,24 +17,6 @@ const HOT_SHARE_THRESHOLD = 0.5;
  */
 const MIN_TOTAL_REQUESTS = 50;
 
-/**
- * `hot_shard` — flag a shard whose request share is disproportionately high.
- *
- * Sharding (`.shardBy(key)`) spreads state and load across many Durable Objects
- * by user / tenant / room. Its whole value is *even* distribution: when one
- * shard absorbs a dominant fraction of traffic, that single DO becomes the
- * bottleneck (one request stream, one SQLite, one WS fan-out) while its siblings
- * idle — the hot-key skew sharding is meant to avoid. That usually means the
- * shard key has too little cardinality, or one entity is unusually busy and
- * needs its own split.
- *
- * The per-shard request volume comes from the runtime feeder
- * (`context.shardTraffic`): the studio backend fans out over the function's
- * shards and reads each shard's recorded `__lunora_metrics` call total. The lint
- * is pure over that distribution, so it only fires once the window has more than
- * one shard and enough total requests (`MIN_TOTAL_REQUESTS`) for the proportion
- * to be trustworthy.
- */
 /** One shard-group's traffic rows. Mutable: {@link groupByShardGroup} builds the buckets by pushing. */
 type ShardTraffic = NonNullable<Parameters<NonNullable<Lint["run"]>>[0]["shardTraffic"]>[number][];
 
@@ -99,6 +81,24 @@ const hotShardsInGroup = (lint: Lint, groupKey: string, groupShards: ShardTraffi
         });
 };
 
+/**
+ * `hot_shard` — flag a shard whose request share is disproportionately high.
+ *
+ * Sharding (`.shardBy(key)`) spreads state and load across many Durable Objects
+ * by user / tenant / room. Its whole value is *even* distribution: when one
+ * shard absorbs a dominant fraction of traffic, that single DO becomes the
+ * bottleneck (one request stream, one SQLite, one WS fan-out) while its siblings
+ * idle — the hot-key skew sharding is meant to avoid. That usually means the
+ * shard key has too little cardinality, or one entity is unusually busy and
+ * needs its own split.
+ *
+ * The per-shard request volume comes from the runtime feeder
+ * (`context.shardTraffic`): the studio backend fans out over the function's
+ * shards and reads each shard's recorded `__lunora_metrics` call total. The lint
+ * is pure over that distribution, so it only fires once the window has more than
+ * one shard and enough total requests (`MIN_TOTAL_REQUESTS`) for the proportion
+ * to be trustworthy.
+ */
 const hotShard: Lint = {
     categories: ["PERFORMANCE"],
     description:

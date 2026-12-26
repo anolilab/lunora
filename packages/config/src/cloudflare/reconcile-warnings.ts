@@ -16,6 +16,12 @@ import { requiredSecrets } from "../scaffold-dev-variables";
 import type { ExportGap } from "./reconcile-bindings";
 import type { WranglerShape } from "./wrangler-shape";
 
+/** The one Pipelines binding name codegen resolves — `emitPipelinesFragments`'s `env.PIPELINES` fallback, which has no `defineApp` override. */
+const PIPELINES_BINDING = "PIPELINES";
+
+/** The Artifacts binding name codegen falls back to — `config.artifacts?.(env) ?? env.ARTIFACTS`. */
+const ARTIFACTS_BINDING = "ARTIFACTS";
+
 /**
  * Collect hint-only binding warnings. Each carries a remote id/name Lunora
  * can't mint (a Pipelines pipeline name);
@@ -24,12 +30,6 @@ import type { WranglerShape } from "./wrangler-shape";
  * present so a wired-up project starts the dev server clean. Self-describing
  * bindings (browser/images/analytics) are auto-written instead; see reconcile.
  */
-/** The one Pipelines binding name codegen resolves — `emitPipelinesFragments`'s `env.PIPELINES` fallback, which has no `defineApp` override. */
-const PIPELINES_BINDING = "PIPELINES";
-
-/** The Artifacts binding name codegen falls back to — `config.artifacts?.(env) ?? env.ARTIFACTS`. */
-const ARTIFACTS_BINDING = "ARTIFACTS";
-
 const collectHintBindingWarnings = (inferred: InferredBindings, parsed?: WranglerShape, target?: string): string[] => {
     // Reconcile writes the KV and Hyperdrive bindings itself, for a Cloudflare target with a config to write to.
     const writesBindings = parsed !== undefined && (target === undefined || target === "cloudflare");

@@ -427,7 +427,6 @@ export class BoxSessionDO extends DurableObject<BoxSessionEnvironment> implement
         return this.env.DB === undefined ? undefined : controlPlaneDatabase(this.env.DB as D1DatabaseLike);
     }
 
-    /** Sockets of an authenticated box that the control plane has not refused. */
     /** One push, from the rows as they are now, to the sockets that are ready now. */
     private async pushRoutesNow(): Promise<boolean> {
         const database = this.database();
@@ -472,6 +471,7 @@ export class BoxSessionDO extends DurableObject<BoxSessionEnvironment> implement
         }
     }
 
+    /** Sockets of an authenticated box that the control plane has not refused. */
     private readySockets(): SessionSocket[] {
         return this.ctx.getWebSockets().filter((socket) => {
             const attachment = attachmentOf(socket);

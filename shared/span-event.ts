@@ -51,15 +51,6 @@ export interface SpanLink {
 }
 
 /**
- * One span produced by a `ctx.trace(name, fn)` call, or the synthetic root span
- * the shard records for the dispatch itself so a waterfall has a bar to hang
- * its children under.
- *
- * Ids are the same lowercase-hex form the OTLP encoders and `traceparent` use
- * (32-hex trace, 16-hex span), so a `SpanEvent` composes into an OTLP span with
- * no reformatting.
- */
-/**
  * Handle the enclosing `ctx.trace` span hands its body, so the body can attach
  * attributes only known *after* it resolves — an AI call's token usage or dollar
  * cost, a downstream response's status, a computed row count. The start
@@ -186,6 +177,15 @@ export interface SpanOptions {
     links?: SpanLink[];
 }
 
+/**
+ * One span produced by a `ctx.trace(name, fn)` call, or the synthetic root span
+ * the shard records for the dispatch itself so a waterfall has a bar to hang
+ * its children under.
+ *
+ * Ids are the same lowercase-hex form the OTLP encoders and `traceparent` use
+ * (32-hex trace, 16-hex span), so a `SpanEvent` composes into an OTLP span with
+ * no reformatting.
+ */
 export interface SpanEvent {
     /**
      * Structured attributes the caller attached, already normalized to a fresh

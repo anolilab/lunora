@@ -83,6 +83,9 @@ interface D1StoreOptions {
     tableName?: string;
 }
 
+/** Ids per bulk statement — D1 caps bound parameters at 100 and three are taken by the SET values. */
+const OUTCOME_CHUNK = 90;
+
 /**
  * A D1-backed {@link SubscriptionStore}. Edge-safe (D1 is a Worker binding). The
  * backing table is created lazily on first use (`CREATE TABLE IF NOT EXISTS`), so
@@ -104,9 +107,6 @@ interface D1StoreOptions {
  * });
  * ```
  */
-/** Ids per bulk statement — D1 caps bound parameters at 100 and three are taken by the SET values. */
-const OUTCOME_CHUNK = 90;
-
 const d1SubscriptionStore = (database: D1Like, options: D1StoreOptions = {}): SubscriptionStore => {
     const table = options.tableName ?? "lunora_push_subscriptions";
 

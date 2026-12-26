@@ -1565,13 +1565,6 @@ export interface ExplainIssueGrounding {
     groundedId?: string;
 }
 
-/**
- * Payload of a `__lunora_admin__:explainIssue` call, mirroring `@lunora/do`'s
- * `ExplainIssueResult`. A discriminated union on `degraded`: when the app wires an
- * `AI` binding and the model returns text, `explanation` holds the plain-language
- * write-up and `model` echoes the model that produced it. Otherwise `reason` says why the AI path degraded — the studio
- * then falls back to rendering the always-available grounded hint alone.
- */
 /** The arm returned when no inference happened, or it failed, mirroring `@lunora/do`'s `ExplainIssueDegraded`. */
 export interface ExplainIssueDegraded extends ExplainIssueGrounding {
     degraded: true;
@@ -1585,6 +1578,13 @@ export interface ExplainIssueSuccess extends ExplainIssueGrounding {
     model: string;
 }
 
+/**
+ * Payload of a `__lunora_admin__:explainIssue` call, mirroring `@lunora/do`'s
+ * `ExplainIssueResult`. A discriminated union on `degraded`: when the app wires an
+ * `AI` binding and the model returns text, `explanation` holds the plain-language
+ * write-up and `model` echoes the model that produced it. Otherwise `reason` says why the AI path degraded — the studio
+ * then falls back to rendering the always-available grounded hint alone.
+ */
 export type ExplainIssueResult = ExplainIssueDegraded | ExplainIssueSuccess;
 
 /**

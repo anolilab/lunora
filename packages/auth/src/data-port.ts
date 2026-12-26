@@ -92,14 +92,6 @@ const isLiveCredentialTable = (table: string): boolean => LIVE_CREDENTIAL_TABLES
  */
 const isUnmovableAuthTable = (table: string): boolean => isLiveCredentialTable(table) || table.toLowerCase() === AUTH_AUDIT_TABLE.toLowerCase();
 
-/**
- * The physical table names better-auth creates for `options` (plugin tables
- * included), in their own creation order — `user` first.
- * {@link LIVE_CREDENTIAL_TABLES} are left out, by their logical name so a
- * renamed model is still recognised, and so is the audit log (see
- * {@link isUnmovableAuthTable}).
- * @param options The resolved auth options — a built instance's `auth.options`.
- */
 /** The slice of a better-auth table definition {@link parentsFirst} orders by. */
 interface OrderableAuthTable {
     fields: Record<string, { references?: { model: string } }>;
@@ -150,6 +142,14 @@ const parentsFirst = (tables: Readonly<Record<string, OrderableAuthTable>>): [st
     return ordered;
 };
 
+/**
+ * The physical table names better-auth creates for `options` (plugin tables
+ * included), in their own creation order — `user` first.
+ * {@link LIVE_CREDENTIAL_TABLES} are left out, by their logical name so a
+ * renamed model is still recognised, and so is the audit log (see
+ * {@link isUnmovableAuthTable}).
+ * @param options The resolved auth options — a built instance's `auth.options`.
+ */
 const authTableNames = (options: LunoraAuthOptions): string[] =>
     parentsFirst(getAuthTables(options))
         .filter(([logical]) => !isLiveCredentialTable(logical))

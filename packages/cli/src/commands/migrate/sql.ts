@@ -200,11 +200,6 @@ const isFilePlan = (value: unknown): value is MigrateSqlFilePlan => {
     );
 };
 
-/**
- * The per-file plans from a 200 reply, or `undefined` when the reply does not name every file that was sent, exactly
- * once, with the fields the CLI reads. A 200 is not proof the worker ran anything: a proxy or an SPA fallback can
- * answer any path with a success, and a name-only entry would fail later in logging.
- */
 /** The files a dry run says a real run would refuse. A reply without the list, from a worker that predates it, reads as none. */
 const refusedFromReply = (body: unknown): string[] => {
     const refused: unknown = (body as { refused?: unknown } | null | undefined)?.refused;
@@ -212,6 +207,11 @@ const refusedFromReply = (body: unknown): string[] => {
     return Array.isArray(refused) && refused.every((name) => typeof name === "string") ? refused : [];
 };
 
+/**
+ * The per-file plans from a 200 reply, or `undefined` when the reply does not name every file that was sent, exactly
+ * once, with the fields the CLI reads. A 200 is not proof the worker ran anything: a proxy or an SPA fallback can
+ * answer any path with a success, and a name-only entry would fail later in logging.
+ */
 const plansFromReply = (body: unknown, files: ReadonlyArray<{ name: string }>): MigrateSqlFilePlan[] | undefined => {
     const reported: unknown = (body as { files?: unknown } | null | undefined)?.files;
 

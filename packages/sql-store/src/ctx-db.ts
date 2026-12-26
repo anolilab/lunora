@@ -559,13 +559,6 @@ const rankIndexFieldsUnchanged = (index: RankIndexDefinitionLike, previous: Reco
     return fields.every((field) => readFieldPath(previous, field) === readFieldPath(next, field));
 };
 
-/**
- * Build the lexicographic "strictly before" OR-of-AND branches for a rank
- * position count. Each pivot fixes the higher-priority sort columns with `IS ?`
- * equality and applies the directional less-than/greater-than comparison on the
- * pivot column; the final branch tie-breaks on the id column. Returns the SQL
- * branch strings and their bind params in matching order.
- */
 /** Join AND-conditions into one SQL, parenthesizing only when there's more than one. */
 const andBranch = (conditions: SQL[]): SQL => (conditions.length === 1 ? (conditions[0] as SQL) : sql`(${sql.join(conditions, sql` AND `)})`);
 
@@ -626,6 +619,13 @@ const bindableRankValue = (value: unknown): unknown => {
     return Array.isArray(value) ? Uint8Array.from(value as number[]) : value;
 };
 
+/**
+ * Build the lexicographic "strictly before" OR-of-AND branches for a rank
+ * position count. Each pivot fixes the higher-priority sort columns with `IS ?`
+ * equality and applies the directional less-than/greater-than comparison on the
+ * pivot column; the final branch tie-breaks on the id column. Returns the SQL
+ * branch strings and their bind params in matching order.
+ */
 const buildRankBeforeBranches = (
     engine: SqlDialect["name"],
     index: RankIndexDefinitionLike,

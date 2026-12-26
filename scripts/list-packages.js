@@ -85,8 +85,8 @@ const escapeMarkdown = (text) => text.replace(/[\\|]/g, "\\$&").replace(/\n/g, "
 
 /**
  * Human-readable display names for category slugs. Anything not listed is title-cased.
+ * @type {Record<string, string>}
  */
-/** @type {Record<string, string>} */
 const CATEGORY_NAMES = {
     "add-on": "Add-ons",
     advisor: "Advisor",

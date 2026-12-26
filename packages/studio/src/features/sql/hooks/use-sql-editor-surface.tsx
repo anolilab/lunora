@@ -45,9 +45,9 @@ interface InlineEditTarget {
 
 /** Everything {@link useSqlEditorSurface} hands back — what the editor pane renders and wires. */
 interface SqlEditorSurface {
-    /** The completion popover's state, or `null` when closed. */
     /** Splice an accepted AI rewrite over `inlineEdit`'s span and close the panel — or just close it when that span no longer holds the text it targeted. */
     readonly acceptInlineEdit: (sql: string) => void;
+    /** The completion popover's state, or `null` when closed. */
     readonly autocompleteState: SqlAutocomplete["state"];
     /** Dismiss the popover — also called when the panel switches tabs. */
     readonly closeAutocomplete: () => void;

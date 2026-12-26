@@ -336,10 +336,10 @@ const lockDirectory = (lockPath: string): DirectoryLock => {
     }
 };
 
-/** The real PGlite, or `undefined` when either package is not installed. */
 /** A module-not-found error that names one of the PGlite packages. */
 const PGLITE_PACKAGE = /@electric-sql\/pglite/u;
 
+/** The real PGlite, or `undefined` when either package is not installed. */
 const loadPglite = async (): Promise<PgliteRuntime | undefined> => {
     try {
         const [{ PGlite }, { PGLiteSocketServer }] = await Promise.all([import("@electric-sql/pglite"), import("@electric-sql/pglite-socket")]);

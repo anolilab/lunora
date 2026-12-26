@@ -593,6 +593,10 @@ const adminResponse = (result: unknown): Response => jsonResponse({ result: enco
 const wireEncodeFailure = (error: unknown): LunoraError =>
     new LunoraError("WIRE_ENCODE_FAILED", error instanceof Error ? error.message : String(error), { cause: error });
 
+/** Whether a re-subscribe asks for the subscription already registered. Args are wire-decoded (bigint, Date, bytes), which `stableStringify` refuses. */
+const isSameSubscription = (previous: SubscriptionQuery | undefined, query: SubscriptionQuery): boolean =>
+    previous !== undefined && previous.functionPath === query.functionPath && stableWireKey(previous.args ?? {}) === stableWireKey(query.args ?? {});
+
 /**
  * Wire-encode a dispatch's return value, turning the codec's refusal into a
  * coded, non-redacted `WIRE_ENCODE_FAILED` so the handler author sees WHICH
@@ -617,10 +621,6 @@ const wireEncodeFailure = (error: unknown): LunoraError =>
  * has since turned unencodable (a bigint) would fail the reply of a write that
  * already stands.
  */
-/** Whether a re-subscribe asks for the subscription already registered. Args are wire-decoded (bigint, Date, bytes), which `stableStringify` refuses. */
-const isSameSubscription = (previous: SubscriptionQuery | undefined, query: SubscriptionQuery): boolean =>
-    previous !== undefined && previous.functionPath === query.functionPath && stableWireKey(previous.args ?? {}) === stableWireKey(query.args ?? {});
-
 const encodeDispatchResult = (result: unknown): unknown => {
     try {
         return encodeWire(result);
@@ -1313,14 +1313,15 @@ const classifyAgainstWatermark = (seq: number, stored: number, claimed: number |
  * the answer stays a judgement, but a half-made one cannot compile.
  */
 interface RequestScope {
+    /** The caller's CDC baseline (`x-lunora-base-seq`); see {@link ShardDO.currentRequestBaselineSeq}. */
+    baselineSeq: number | undefined;
+
     /**
      * The inbound `x-d1-bookmark`. In the scope for the same reason `userId` is:
      * a queued mutation admitted after a sibling's prologue would otherwise have
      * `getInboundBookmark()` hand its `.global()` reads ANOTHER request's D1
      * session pin, which is read-your-writes reading someone else's.
      */
-    /** The caller's CDC baseline (`x-lunora-base-seq`); see {@link ShardDO.currentRequestBaselineSeq}. */
-    baselineSeq: number | undefined;
     bookmark: string | undefined;
 
     /**
@@ -1502,8 +1503,9 @@ interface DispatchCollectors {
  * Tagged rather than inferred from which half is `undefined`, so a `"cached"`
  * outcome whose stored value happens to BE `undefined` cannot be misread as a
  * fresh run.
+ *
+ * `bookkept`: the dedup row was already written inside the dispatch's read-gate span (a query carrying an idempotency id).
  */
-/** `bookkept`: the dedup row was already written inside the dispatch's read-gate span (a query carrying an idempotency id). */
 type DispatchOutcome = { cached: { value: unknown }; kind: "cached" } | { bookkept?: true; kind: "ran"; result: unknown };
 
 /**
@@ -12283,10 +12285,6 @@ abstract class ShardDO {
         }
     }
 
-    /**
-     * The `importShard` admin op: a dry run is answered without touching storage,
-     * a real import flushes live subscribers and is audited.
-     */
     /** The import RPCs — the append `importShard` and the staged-session ones — or `undefined` for any other admin call. */
     private importAdminRpc(functionPath: string, args: Record<string, unknown>): Promise<Response> | undefined {
         if (functionPath === ADMIN_FUNCTIONS.importShard) {
@@ -12319,6 +12317,10 @@ abstract class ShardDO {
         return adminResponse(result);
     }
 
+    /**
+     * The `importShard` admin op: a dry run is answered without touching storage,
+     * a real import flushes live subscribers and is audited.
+     */
     private async importAdminShard(args: Record<string, unknown>): Promise<Response> {
         const parsed = parseImportShardArgs(args);
         let result: ImportShardResult;
@@ -20753,14 +20755,6 @@ abstract class ShardDO {
         setter.call(this.state, new WebSocketRequestResponsePair(WS_KEEPALIVE_PING, WS_KEEPALIVE_PONG));
     }
 
-    /**
-     * Route the non-RPC requests `fetch` handles before the shard-local RPC
-     * endpoint: a WebSocket upgrade, and the internal `/_lunora/relay` owner↔relay
-     * control channel (never reachable by a client — the runtime forwards only
-     * worker-internal traffic there). Returns `undefined` for an RPC request, which
-     * `fetch` then dispatches.
-     * @returns the routed response, or `undefined` when this is an RPC request
-     */
     /** The three live-stream endpoints, or `undefined` when the request is not one of them. */
     private async routeLive(url: URL, request: Request): Promise<Response | undefined> {
         if (url.pathname === LIVE_CONNECT_PATH && request.method === "GET") {
@@ -20953,6 +20947,14 @@ abstract class ShardDO {
         return jsonResponse({ key: row?.key }, 200);
     }
 
+    /**
+     * Route the non-RPC requests `fetch` handles before the shard-local RPC
+     * endpoint: a WebSocket upgrade, and the internal `/_lunora/relay` owner↔relay
+     * control channel (never reachable by a client — the runtime forwards only
+     * worker-internal traffic there). Returns `undefined` for an RPC request, which
+     * `fetch` then dispatches.
+     * @returns the routed response, or `undefined` when this is an RPC request
+     */
     private async routeNonRpc(url: URL, request: Request): Promise<Response | undefined> {
         if (url.pathname === "/_lunora/relay" && request.method === "POST") {
             // The relay tier is inert on an unnamed (single-DO) DO — nothing forwards

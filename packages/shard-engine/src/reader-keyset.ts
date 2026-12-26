@@ -234,6 +234,15 @@ interface KeysetScan {
     want: number | undefined;
 }
 
+/** The first statement's LIMIT: the rows wanted, over-read when a filter is selective; none for a whole-range read. */
+const firstBatch = (scan: KeysetScan): number | undefined => {
+    if (scan.want === undefined) {
+        return undefined;
+    }
+
+    return scan.selective ? Math.max(scan.want, MIN_FILTER_BATCH) : scan.want;
+};
+
 /**
  * Read up to `want` rows of the staged range that pass `filters`, in
  * {@link paginateOrderKeys} order, starting after `cursor`.
@@ -246,15 +255,6 @@ interface KeysetScan {
  * filters reject most of the range never reads it all up front.
  * @returns the rows, and the order keys their cursors encode with
  */
-/** The first statement's LIMIT: the rows wanted, over-read when a filter is selective; none for a whole-range read. */
-const firstBatch = (scan: KeysetScan): number | undefined => {
-    if (scan.want === undefined) {
-        return undefined;
-    }
-
-    return scan.selective ? Math.max(scan.want, MIN_FILTER_BATCH) : scan.want;
-};
-
 const scanKeyset = (
     sql: SqlExec,
     tableName: string,

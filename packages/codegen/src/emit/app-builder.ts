@@ -2,7 +2,6 @@ import toJsLiteral from "../js-literal";
 import type { ResolvedAppOptions } from "./app-helpers";
 import { hasShardedTables, hasShardExtras, shardExtrasMethods } from "./app-helpers";
 
-/** Per-capability declaration interfaces (the shapes the fluent methods accept). */
 /** The sentence of the `AuthDeclaration.d1` doc about taking the `.global()` binding; empty without a D1 `.global()`. */
 const authD1Note = (hasGlobal: boolean): string =>
     hasGlobal
@@ -44,6 +43,7 @@ const globalDatabaseSelectors = (options: ResolvedAppOptions): string =>
         }`
         : "";
 
+/** Per-capability declaration interfaces (the shapes the fluent methods accept). */
 const buildDeclarationBlocks = (options: ResolvedAppOptions): string[] => [
     ...(options.hasStorage
         ? [

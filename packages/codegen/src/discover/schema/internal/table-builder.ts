@@ -655,11 +655,11 @@ const parseSourceCall = (args: ReadonlyArray<Node>): ExternalSourceIR => {
     };
 };
 
-/** Apply one chained method call (`.index`, `.shardBy`, …) to the accumulator. */
 /** `row` with its declaration site attached, unless the site is unknown (the row then stays as the parser built it). */
 const withSite = <T extends object>(row: T, site: DeclarationSiteIR | undefined): T & { site?: DeclarationSiteIR } =>
     site === undefined ? row : { ...row, site };
 
+/** Apply one chained method call (`.index`, `.shardBy`, …) to the accumulator. */
 const applyTableMethod = (accumulator: TableBuilderAccumulator, method: string, args: ReadonlyArray<Node>, name: string, methodNameNode: Node): void => {
     // The method name, not the whole call: a chained `.index(...)` call starts on the line of its `defineTable(...)` head.
     const site = accumulator.locate(methodNameNode);

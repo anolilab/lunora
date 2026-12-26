@@ -14,12 +14,6 @@
 export type LogFields = Record<string, unknown>;
 
 /**
- * Serialize one field value to a string: strings pass through verbatim;
- * everything else is JSON-encoded, with a `String()` fallback so a value that
- * `JSON.stringify` rejects — a `bigint`, a circular object, a function — still
- * yields a string instead of throwing.
- */
-/**
  * An `Error` as `Name: message` (or `Name` alone for an empty message), the way
  * `Error.prototype.toString` writes it, built from `name` and `message` rather than
  * by calling the Error's own `toString()`: a subclass can override that to include
@@ -32,6 +26,12 @@ export const errorHeadlineOf = (error: Error): string => {
     return message === "" ? name : `${name}: ${message}`;
 };
 
+/**
+ * Serialize one field value to a string: strings pass through verbatim;
+ * everything else is JSON-encoded, with a `String()` fallback so a value that
+ * `JSON.stringify` rejects — a `bigint`, a circular object, a function — still
+ * yields a string instead of throwing.
+ */
 export const stringifyFieldValue = (value: unknown): string => {
     if (typeof value === "string") {
         return value;

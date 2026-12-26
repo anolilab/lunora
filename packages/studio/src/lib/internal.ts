@@ -338,7 +338,7 @@ export const copyToClipboard = (text: string): boolean => {
     return true;
 };
 
-/**
+/*
  * Quote a SQL identifier (table/column) with double quotes, doubling any embedded
  * quote — handles names like `query-result` that aren't bare identifiers.
  *

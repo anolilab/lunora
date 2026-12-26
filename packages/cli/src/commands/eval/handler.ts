@@ -102,6 +102,11 @@ interface EvalCommandResult {
     evals: EvalRunOutcome[];
 }
 
+/** The `--format json` payload: one flat outcome per discovered eval. */
+interface EvalData {
+    evals: EvalJsonOutcome[];
+}
+
 /**
  * The JSON-output shape for one eval's outcome, matching the documented
  * `--format json` contract:
@@ -111,11 +116,6 @@ interface EvalCommandResult {
  * `result.items` the in-process {@link EvalRunOutcome} carries for callers
  * that already hold a reference to the full `EvalResult`.
  */
-/** The `--format json` payload: one flat outcome per discovered eval. */
-interface EvalData {
-    evals: EvalJsonOutcome[];
-}
-
 interface EvalJsonOutcome {
     average?: number;
     error?: string;

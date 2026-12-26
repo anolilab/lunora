@@ -45,7 +45,6 @@ const functionPathOf = (policy: RlsPolicyMetadata): string => (policy.file === "
 interface TableRowState {
     /** `read|insert|update|delete` → covering procedure (or no policy). */
     cells: Record<RlsOperation, CellState>;
-    /** Columns this table masks (from `maskPolicies`). */
     /** Columns this table masks. A Set, so the fold dedups without a parallel map. */
     maskedColumns: Set<string>;
     table: string;

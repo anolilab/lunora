@@ -235,16 +235,6 @@ interface ExplainIssueGrounding {
     groundedId?: string;
 }
 
-/**
- * The `__lunora_admin__:explainIssue` result — a discriminated union on `degraded`
- * rather than a bag of optionals, so each outcome's guaranteed fields are
- * guaranteed in the type too. The AI `explanation` is best-effort: the degraded
- * arm is returned when no `env.AI` binding is configured or the inference call
- * failed, and the client falls back to its own grounded hint alone.
- *
- * Modelling this as one flat interface let a `degraded` result type-check without a
- * `reason`, which the studio silently renders as the generic AI-error copy.
- */
 /** The arm returned when no inference happened, or it failed. */
 interface ExplainIssueDegraded extends ExplainIssueGrounding {
     /** The AI path was unavailable or failed — render the grounded hint instead. */
@@ -263,6 +253,16 @@ interface ExplainIssueSuccess extends ExplainIssueGrounding {
     model: string;
 }
 
+/**
+ * The `__lunora_admin__:explainIssue` result — a discriminated union on `degraded`
+ * rather than a bag of optionals, so each outcome's guaranteed fields are
+ * guaranteed in the type too. The AI `explanation` is best-effort: the degraded
+ * arm is returned when no `env.AI` binding is configured or the inference call
+ * failed, and the client falls back to its own grounded hint alone.
+ *
+ * Modelling this as one flat interface let a `degraded` result type-check without a
+ * `reason`, which the studio silently renders as the generic AI-error copy.
+ */
 type ExplainIssueResult = ExplainIssueDegraded | ExplainIssueSuccess;
 
 /**

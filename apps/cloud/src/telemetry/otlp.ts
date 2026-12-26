@@ -185,14 +185,6 @@ const describeBody = (body: unknown): string => {
 /** Attribute-key prefix for a per-evaluation generation-span score (`gen_ai.evaluation.&lt;name>.score|label`). */
 const EVALUATION_PREFIX = "gen_ai.evaluation.";
 
-/**
- * Collect `gen_ai.evaluation.&lt;name>.score` (+ optional `.label`) attribute pairs
- * into a compact {@link SpanEvaluation}[]. Defensive by design — the framework
- * branch that emits these hasn't landed, so today every span returns `undefined`
- * here (no matching attributes → no array). An eval is kept only when it carries
- * a **finite numeric score**; a lone `.label` with no score is dropped. Names
- * follow attribute (insertion) order, so the output is deterministic.
- */
 /** The name part of a `name`+`suffix` key, or `undefined` when the key doesn't end with `suffix` (or names nothing). */
 const suffixName = (key: string, suffix: string): string | undefined => {
     if (!key.endsWith(suffix)) {
@@ -211,6 +203,14 @@ const evaluationScore = (value: OtlpAnyValue | undefined): number | undefined =>
     return typeof score === "number" && Number.isFinite(score) ? score : undefined;
 };
 
+/**
+ * Collect `gen_ai.evaluation.&lt;name>.score` (+ optional `.label`) attribute pairs
+ * into a compact {@link SpanEvaluation}[]. Defensive by design — the framework
+ * branch that emits these hasn't landed, so today every span returns `undefined`
+ * here (no matching attributes → no array). An eval is kept only when it carries
+ * a **finite numeric score**; a lone `.label` with no score is dropped. Names
+ * follow attribute (insertion) order, so the output is deterministic.
+ */
 const decodeEvaluations = (attributes: OtlpKeyValue[] | undefined): SpanEvaluation[] | undefined => {
     if (attributes === undefined) {
         return undefined;

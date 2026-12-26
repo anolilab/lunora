@@ -83,6 +83,10 @@ const HNSW_DEFAULT_EF_SEARCH = 40;
 /** The largest `hnsw.ef_search` pgvector accepts. */
 const HNSW_MAX_EF_SEARCH = 1000;
 
+/** Affixes every derived identifier is built from; the name budget is what they leave. */
+const TABLE_PREFIX = "__vec_";
+const ANN_INFIX = "__ann_";
+
 /**
  * Per-metric pgvector wiring: the distance operator used for both ORDER BY and
  * the score projection, and the operator class the ANN index must declare.
@@ -99,10 +103,6 @@ const HNSW_MAX_EF_SEARCH = 1000;
  * negating it here would inverted every score against a real binding while
  * leaving the ordering identical: silent, and invisible to an ordering test.
  */
-/** Affixes every derived identifier is built from; the name budget is what they leave. */
-const TABLE_PREFIX = "__vec_";
-const ANN_INFIX = "__ann_";
-
 interface MetricWiring {
     /** Distance operator used for both ORDER BY and the score projection. */
     operator: string;

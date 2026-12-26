@@ -225,6 +225,17 @@ const stepsFromHandler = (body: Node | undefined): WorkflowStepIR[] => {
     return steps;
 };
 
+/** Strip `as` / `satisfies` / parenthesized wrappers from an expression. */
+const unwrapTypeWrappers = (node: Node | undefined): Node | undefined => {
+    let current = node;
+
+    while (current && (Node.isAsExpression(current) || Node.isSatisfiesExpression(current) || Node.isParenthesizedExpression(current))) {
+        current = current.getExpression();
+    }
+
+    return current;
+};
+
 /**
  * Resolve `defineWorkflow`'s argument to the object literal describing the
  * workflow, following one local `const` hop.
@@ -240,17 +251,6 @@ const stepsFromHandler = (body: Node | undefined): WorkflowStepIR[] => {
  * registering a workflow whose declared `name` we could not see would make
  * `ctx.workflows.get("<name>")` throw at runtime with nothing pointing here.
  */
-/** Strip `as` / `satisfies` / parenthesized wrappers from an expression. */
-const unwrapTypeWrappers = (node: Node | undefined): Node | undefined => {
-    let current = node;
-
-    while (current && (Node.isAsExpression(current) || Node.isSatisfiesExpression(current) || Node.isParenthesizedExpression(current))) {
-        current = current.getExpression();
-    }
-
-    return current;
-};
-
 const resolveWorkflowConfig = (argument: Node | undefined): ObjectLiteralExpression | undefined => {
     const unwrapped = unwrapTypeWrappers(argument);
 

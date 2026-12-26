@@ -306,17 +306,17 @@ const toolExports = (names: Iterable<string>): SecretToolExports => {
 
 declare const targetScopeBrand: unique symbol;
 
+/** Opaque: callers only pass it back, so how targets are cached can change without a public API break. */
+interface TargetScope {
+    readonly [targetScopeBrand]: true;
+}
+
 /**
  * The targets one scan follows. A target is parsed at most once per scope, into a project per declaring project: adding it
  * to the declaring project would throw that program away. A target's own relative specifiers resolve with the declaring
  * project's options, so a barrel's next hop keeps its `rootDirs` and `moduleSuffixes`. A scope is made per scan, so an
  * edit between scans is seen and no file is re-read within one.
  */
-/** Opaque: callers only pass it back, so how targets are cached can change without a public API break. */
-interface TargetScope {
-    readonly [targetScopeBrand]: true;
-}
-
 interface TargetScopeState {
     /** Each target project's declaring project, so a target's own hop can still see the declaring project's files. */
     readonly origins: Map<Project, Project>;
@@ -529,7 +529,6 @@ const importedToolNames = (declaration: ImportDeclaration, importer: SourceFile,
     return target === undefined ? toolExports([]) : requestSecretToolExportsOf(target, new Set([importer.getFilePath()]), scope);
 };
 
-/** Whether `file` reads a member of the namespace `namespace` whose name is one of `names` (`ns.requestKey`). */
 /** The member a destructured binding reads: `{ name }` and `{ name: local }` both read `name`. */
 const boundMemberName = (element: BindingElement): string => {
     const key = element.getPropertyNameNode();
@@ -541,6 +540,7 @@ const boundMemberName = (element: BindingElement): string => {
     return Node.isStringLiteral(key) ? key.getLiteralValue() : key.getText();
 };
 
+/** Whether `file` reads a member of the namespace `namespace` whose name is one of `names` (`ns.requestKey`). */
 const readsNamespaceMember = (file: SourceFile, namespace: string, names: ReadonlySet<string>): boolean => {
     // `ns.name`, or `ns.inner.name` through a nested namespace, which `names` records as `inner.name`.
     const readsMember = (expression: string, name: string): boolean => {

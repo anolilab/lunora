@@ -150,6 +150,17 @@ const lunoraAuthAdapter = (store: AuthStore, runInTransaction?: TransactionRunne
     );
 };
 
+/** Options for {@link lunoraD1Adapter}. */
+interface LunoraD1AdapterOptions {
+    /**
+     * Create the tables auth uses if they are missing, before its first statement: typically
+     * `(executor) => runD1GlobalTableMigrationsOnce(binding, executor, schema)` from `@lunora/d1`, which also
+     * coalesces concurrent runs. Not run again once it has finished for the binding, whichever of this adapter and
+     * `prepareAuthData(…, { provision })` ran it.
+     */
+    provision?: (executor: SqlExecutor) => Promise<void>;
+}
+
 /**
  * One-liner for the common case: a better-auth `database` backed by a Cloudflare
  * D1 binding, via Lunora's SQL store — equivalent to
@@ -188,17 +199,6 @@ const lunoraAuthAdapter = (store: AuthStore, runInTransaction?: TransactionRunne
  * lunoraD1Adapter(env.DB, { provision: (exec) => runD1GlobalTableMigrationsOnce(env.DB, exec, schema) });
  * ```
  */
-/** Options for {@link lunoraD1Adapter}. */
-interface LunoraD1AdapterOptions {
-    /**
-     * Create the tables auth uses if they are missing, before its first statement: typically
-     * `(executor) => runD1GlobalTableMigrationsOnce(binding, executor, schema)` from `@lunora/d1`, which also
-     * coalesces concurrent runs. Not run again once it has finished for the binding, whichever of this adapter and
-     * `prepareAuthData(…, { provision })` ran it.
-     */
-    provision?: (executor: SqlExecutor) => Promise<void>;
-}
-
 const lunoraD1Adapter = (d1: Parameters<typeof d1Executor>[0], options: LunoraD1AdapterOptions = {}): ReturnType<typeof lunoraAuthAdapter> => {
     // One executor for both: the check reads the schema through the same seam the
     // store writes through, so it can never be introspecting a different database

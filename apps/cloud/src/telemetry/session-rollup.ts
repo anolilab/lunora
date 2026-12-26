@@ -54,12 +54,6 @@ export interface SessionSummary {
     turnCount: number;
 }
 
-/**
- * Fold generation turns into per-session {@link SessionSummary} rows,
- * newest-active first (by `lastSeen` desc), capped at `limit`. Order-agnostic —
- * first/last seen track min/max and token/error totals accumulate. A span with
- * no `sessionId` is skipped, so the fold is safe to hand the raw span page.
- */
 /** A new per-session summary seeded from its first span. */
 const seedSummary = (span: SessionSpan, sessionId: string, promptTokens: number, completionTokens: number): SessionSummary => {
     return {
@@ -92,6 +86,12 @@ const accumulateSpan = (summary: SessionSummary, span: SessionSpan, promptTokens
     };
 };
 
+/**
+ * Fold generation turns into per-session {@link SessionSummary} rows,
+ * newest-active first (by `lastSeen` desc), capped at `limit`. Order-agnostic —
+ * first/last seen track min/max and token/error totals accumulate. A span with
+ * no `sessionId` is skipped, so the fold is safe to hand the raw span page.
+ */
 export const foldSessions = (spans: ReadonlyArray<SessionSpan>, limit: number): SessionSummary[] => {
     const bySession = new Map<string, SessionSummary>();
 

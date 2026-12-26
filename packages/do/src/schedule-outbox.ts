@@ -180,6 +180,11 @@ const parseScheduleOutboxEnvelope = (
     }
 };
 
+/** Cancel errors raised because there is no scheduler (or none with `cancel`) to ask, as opposed to one that was asked and failed: waiting cannot fix them. */
+const schedulerUnavailableErrors = new WeakSet<Error>();
+
+const isSchedulerUnavailable = (error: unknown): boolean => error instanceof Error && schedulerUnavailableErrors.has(error);
+
 /**
  * Ask the scheduler to cancel `id`, or reject when it cannot be asked. `SchedulerLike` only
  * declares the hand-off methods, but the scheduler a shard is configured with is the real client,
@@ -187,11 +192,6 @@ const parseScheduleOutboxEnvelope = (
  * accepted under a binding that has since gone, so the caller must keep the entry. Resolves to what the
  * scheduler answered: whether it held the job.
  */
-/** Cancel errors raised because there is no scheduler (or none with `cancel`) to ask, as opposed to one that was asked and failed: waiting cannot fix them. */
-const schedulerUnavailableErrors = new WeakSet<Error>();
-
-const isSchedulerUnavailable = (error: unknown): boolean => error instanceof Error && schedulerUnavailableErrors.has(error);
-
 const cancelScheduleOutboxJob = async (scheduler: SchedulerLike | undefined, id: string): Promise<boolean> => {
     const cancel = (scheduler as { cancel?: (jobId: string) => Promise<unknown> } | undefined)?.cancel;
 
@@ -981,7 +981,6 @@ class ScheduleOutboxRunner {
         };
     }
 
-    /** Only a scheduler that is not there at all makes a cancel unconfirmable; one that is down is asked again. */
     /** A drop's cancel that the scheduler confirmed covers every recording up to `through`; see {@link ScheduleOutboxRunner.scheduleOutboxCancelledThrough}. */
     private recordConfirmedScheduleOutboxCancel(id: string, through: number, held: boolean, cancelError: Error | undefined): void {
         if (cancelError === undefined && held) {
@@ -989,6 +988,7 @@ class ScheduleOutboxRunner {
         }
     }
 
+    /** Only a scheduler that is not there at all makes a cancel unconfirmable; one that is down is asked again. */
     private rememberUnconfirmedScheduleOutboxDrop(id: string, version: string, cancelError: Error): void {
         if (!isSchedulerUnavailable(cancelError)) {
             return;

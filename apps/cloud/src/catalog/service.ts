@@ -256,12 +256,12 @@ const fetchBounded = async (fetcher: CatalogDeps["fetch"], url: string, limit: n
     return bytes;
 };
 
-/** The index's verified entries, served from the cache while fresh; otherwise fetched, verified and cached. */
 /** Why an index was not loaded: a refusal of the index itself, or one of the three steps that load it. */
 type IndexLoadCode = IndexErrorCode | "FETCH" | "STALE_INDEX" | "STORE_FAILED";
 
 type IndexLoad = { entries: CatalogIndexEntry[]; ok: true } | Refused<IndexLoadCode>;
 
+/** The index's verified entries, served from the cache while fresh; otherwise fetched, verified and cached. */
 const loadIndex = async (deps: CatalogDeps, config: ReadyConfig): Promise<IndexLoad> => {
     const now = deps.now();
 

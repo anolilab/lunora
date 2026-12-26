@@ -46,8 +46,9 @@ const STANDALONE_TOKEN = /^[\w./+-]+$/u;
  * aren't clobbered; the longer fixed prefixes (`AKIA`, `AIza`, `github_pat`,
  * `Bearer `) are distinctive enough to match directly. A leading word boundary
  * (`\b`) keeps the prefix at the start of a token.
+ *
+ * Short Stripe/GitHub/Slack prefixes followed by `_` or `-`.
  */
-/** Short Stripe/GitHub/Slack prefixes followed by `_` or `-`. */
 const EMBEDDED_PREFIXED_TOKEN_SHORT = /\b(?:(?:sk|pk|rk|ghp|gho|ghs|ghr)_[\w./+-]*|github_pat_[\w./+-]*|xox[baprs]-[\w./+-]*)/gu;
 /** Long fixed AWS/Google prefixes and Bearer tokens. */
 const EMBEDDED_PREFIXED_TOKEN_LONG = /\b(?:AKIA|AIza)[\w./+-]+|Bearer\s+[\w./+-]+/gu;

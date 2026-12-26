@@ -223,17 +223,6 @@ const resolveConstant = (expression: Expression, what: string): Expression => {
     return Node.isIdentifier(bare) ? (resolveBinding(bare.getSymbol(), bare, bare.getText(), what) ?? bare) : bare;
 };
 
-/**
- * The `[key, value]` entries an object literal statically declares, in source
- * order (a later entry overrides an earlier one, as at runtime).
- *
- * `{ maxInstances }` and `{ ...base }` are ordinary ways to write an options
- * object, and this reader used to skip both — so a container declared with a
- * shorthand `maxInstances` deployed with no `max_instances` and no error. A
- * shorthand or spread now resolves through a module-scope `const`; one that
- * does not resolve is a located diagnostic when it can carry a key in `guarded`
- * (a spread's keys come from its type), and is left to the runtime otherwise.
- */
 /** Which keys an unreadable member may not hide: a fixed set, or every key (`buildArgs`, where each one is an `image_vars` entry). */
 type GuardedKeys = ReadonlySet<string> | "every";
 
@@ -288,6 +277,17 @@ const unreadableMemberEntry = (
     return undefined;
 };
 
+/**
+ * The `[key, value]` entries an object literal statically declares, in source
+ * order (a later entry overrides an earlier one, as at runtime).
+ *
+ * `{ maxInstances }` and `{ ...base }` are ordinary ways to write an options
+ * object, and this reader used to skip both — so a container declared with a
+ * shorthand `maxInstances` deployed with no `max_instances` and no error. A
+ * shorthand or spread now resolves through a module-scope `const`; one that
+ * does not resolve is a located diagnostic when it can carry a key in `guarded`
+ * (a spread's keys come from its type), and is left to the runtime otherwise.
+ */
 const staticEntries = (
     object: ObjectLiteralExpression,
     guarded: GuardedKeys,

@@ -22,24 +22,6 @@ type VitestApi = {
     it: typeof import("vitest").it;
 };
 
-/**
- * Define the host-contract conformance suite for the given factory.
- *
- * The suite asserts the provider-neutral behaviors that every Lunora host must
- * provide: single-writer serialization, durable transactions, local SQL,
- * durable alarms, socket accept/send/close, attachment round-trip across
- * recycle, deterministic shard placement, and durable scheduling — including
- * runtime cron registration on the hosts that offer it.
- *
- * Usage:
- *
- * ```ts
- * import { describe, expect, it } from "vitest";
- * import { createReferenceHost, defineHostContractSuite } from "@lunora/platform/conformance";
- *
- * defineHostContractSuite("reference", createReferenceHost, { describe, expect, it });
- * ```
- */
 /** The message every host raises once `disposeTerminally` has run. */
 const PLATFORM_CLOSED = /platform closed/u;
 
@@ -64,6 +46,24 @@ const sleep = (ms: number): Promise<void> =>
         setTimeout(resolve, ms);
     });
 
+/**
+ * Define the host-contract conformance suite for the given factory.
+ *
+ * The suite asserts the provider-neutral behaviors that every Lunora host must
+ * provide: single-writer serialization, durable transactions, local SQL,
+ * durable alarms, socket accept/send/close, attachment round-trip across
+ * recycle, deterministic shard placement, and durable scheduling — including
+ * runtime cron registration on the hosts that offer it.
+ *
+ * Usage:
+ *
+ * ```ts
+ * import { describe, expect, it } from "vitest";
+ * import { createReferenceHost, defineHostContractSuite } from "@lunora/platform/conformance";
+ *
+ * defineHostContractSuite("reference", createReferenceHost, { describe, expect, it });
+ * ```
+ */
 const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, vitest: VitestApi): void => {
     const { describe, expect, it } = vitest;
 

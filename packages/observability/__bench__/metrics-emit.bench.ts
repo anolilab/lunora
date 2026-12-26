@@ -5,7 +5,7 @@ import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 import { createMetrics } from "../src/context-telemetry";
 import { recordMetricHistory } from "../src/metric-history";
 
-/**
+/*
  * Prices one `ctx.metrics.count(...)` call in two layers, because a metric point
  * does more than a buffer push.
  *

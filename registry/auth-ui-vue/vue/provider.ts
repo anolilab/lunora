@@ -46,7 +46,6 @@ interface AuthUIProviderProps {
      */
     discover?: boolean;
 
-    /** Password rules, mirrored from your server's `emailAndPassword` config. */
     /** Which password-reset transport the app uses. */
     forgotPassword?: AuthUIConfig["forgotPassword"];
 
@@ -64,6 +63,7 @@ interface AuthUIProviderProps {
     onSessionChange?: () => void;
     /** Organization UI options. */
     organization?: AuthUIConfig["organization"];
+    /** Password rules, mirrored from your server's `emailAndPassword` config. */
     password?: PasswordPolicy;
     plugins?: PluginFlags;
     redirects?: RedirectConfig;

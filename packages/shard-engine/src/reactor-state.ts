@@ -152,12 +152,6 @@ const parseTables = (raw: unknown): ReadonlyArray<string> | undefined => {
     }
 };
 
-/**
- * Read a reactor's baseline.
- * @returns the stored state, or `undefined` when the reactor has never run —
- * which callers must read as "assume the result changed and the footprint is
- * unknown", never as "nothing changed".
- */
 /** One stored row, before it is shaped into a {@link ReactorState}. */
 interface ReactorRow {
     digest: string;
@@ -186,6 +180,12 @@ const toState = (row: ReactorRow): ReactorState => {
 
 const REACTOR_COLUMNS = "path, digest, tables, runs, suppressed, errors, last_ran_at, last_error";
 
+/**
+ * Read a reactor's baseline.
+ * @returns the stored state, or `undefined` when the reactor has never run —
+ * which callers must read as "assume the result changed and the footprint is
+ * unknown", never as "nothing changed".
+ */
 const readReactorState = (sql: SqlExec, path: string): ReactorState | undefined => {
     const [row] = runDrizzle<ReactorRow>(sql, dsql`SELECT ${dsql.raw(REACTOR_COLUMNS)} FROM ${dsql.identifier(REACTOR_STATE_TABLE)} WHERE path = ${path}`);
 

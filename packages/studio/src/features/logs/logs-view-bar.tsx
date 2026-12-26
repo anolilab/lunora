@@ -6,6 +6,9 @@ import { useT } from "../../i18n/i18n-context";
 import { CLOUDFLARE_OBSERVABILITY_URL } from "../../lib/cf-links";
 import { cn } from "../../lib/utils";
 
+/** Which of the three log views is showing. Owned by the bar that switches them. */
+type LogsView = "archive" | "errors" | "requests";
+
 /**
  * The panel's top bar: which log view is showing, the shard it targets, and
  * the live-subscription error when one is up.
@@ -13,9 +16,6 @@ import { cn } from "../../lib/utils";
  * Its own component because it is the only part of the panel that is the same
  * in all three views — the filter bars below it swap per view, this does not.
  */
-/** Which of the three log views is showing. Owned by the bar that switches them. */
-type LogsView = "archive" | "errors" | "requests";
-
 const LogsViewBar = ({
     liveError,
     onShardKeyChange,

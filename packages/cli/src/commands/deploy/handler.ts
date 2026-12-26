@@ -802,8 +802,9 @@ const celldToolchainError = async (options: DeployCommandOptions, target: string
  * env-guarded `--migrate-url` (or the project link) names, under the admin
  * bearer. No URL means no target — never the localhost default, which would
  * judge a production schema change by an empty dev database.
+ *
+ * The deployed worker the gate reads rows from, or why there is none.
  */
-/** The deployed worker the gate reads rows from, or why there is none. */
 const rowReadTarget = (cwd: string, options: DeployCommandOptions): { reason: string } | { target: ExportTarget | undefined } => {
     // An empty `--migrate-url` is unset, and the link recorded for this `--env` stands in for a missing one.
     const url = resolveWorkerUrl({ cwd, env: options.env, url: options.migrateUrl });

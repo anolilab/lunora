@@ -10,11 +10,6 @@ import { contextSurfacePathOf } from "../context-root";
 /** The name every handler spells its argument object with (`({ args }) => …`, `({ args: { x } }) => …`). */
 const ARGS = "args";
 
-/**
- * The `args` field a node reads: `args.P` / `args?.P` / `args["P"]`, or a
- * destructured `P` out of the handler's `args` (`({ args: { P } })`, or a `const`
- * destructure of `args`). `undefined` for anything else.
- */
 /** Whether `node` names the handler's `args`: `args` itself, or a rename of it (`({ args: arguments_ })`). */
 const isArgsIdentifier = (node: TsNode | undefined): boolean => {
     if (!Node.isIdentifier(node)) {
@@ -30,6 +25,11 @@ const isArgsIdentifier = (node: TsNode | undefined): boolean => {
     return Node.isBindingElement(declaration) && declaration.getDotDotDotToken() === undefined && bindingKeyName(declaration) === ARGS;
 };
 
+/**
+ * The `args` field a node reads: `args.P` / `args?.P` / `args["P"]`, or a
+ * destructured `P` out of the handler's `args` (`({ args: { P } })`, or a `const`
+ * destructure of `args`). `undefined` for anything else.
+ */
 const argumentFieldOf = (node: TsNode): string | undefined => {
     const access = memberAccessOf(node);
 

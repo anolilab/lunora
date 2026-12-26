@@ -167,12 +167,6 @@ interface DurableObjectWiring {
     reexported: (module: GeneratedClassModule) => boolean;
 }
 
-/**
- * The framework Durable Object wiring: the plain per-class bindings, or — when
- * the app merges (plan 462) — one `LunoraDO` hosting the shard and each role
- * module the app has, named after that module. A merged role's class is
- * imported into `LunoraDO`, not re-exported, so wrangler binds one class.
- */
 /** The binding each role module's class is bound under when the app does not merge. */
 const BINDING_BY_MODULE = {
     adminRevocations: DURABLE_OBJECT_BINDINGS.AdminRevocationDO,
@@ -180,6 +174,12 @@ const BINDING_BY_MODULE = {
     shardRegistry: DURABLE_OBJECT_BINDINGS.ShardRegistryDO,
 } as const;
 
+/**
+ * The framework Durable Object wiring: the plain per-class bindings, or — when
+ * the app merges (plan 462) — one `LunoraDO` hosting the shard and each role
+ * module the app has, named after that module. A merged role's class is
+ * imported into `LunoraDO`, not re-exported, so wrangler binds one class.
+ */
 const durableObjectWiring = (base: string, classModules: ReadonlyArray<GeneratedClassModule>, merge: boolean): DurableObjectWiring => {
     if (!merge) {
         return {

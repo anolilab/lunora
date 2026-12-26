@@ -5,7 +5,6 @@ import { randomSecret } from "../keys";
 import type { RouterEnv } from "./shared";
 import { isOptionalString, jsonError, nonEmptyString, readJsonObject, rejected } from "./shared";
 
-/** Body of `POST /v1/notification-channels`. Untrusted until narrowed below. */
 /** Seal a channel's secret at the edge. A response to return instead when the key is missing or sealing fails. */
 const sealChannelSecret = async (
     environment: RouterEnv,

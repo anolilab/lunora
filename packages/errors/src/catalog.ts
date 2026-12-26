@@ -535,7 +535,7 @@ const ERROR_CATALOG = {
      */
     PROCEDURE_META_UNLOADED: { status: 500, title: "Procedure meta is not loaded" },
 
-    /**
+    /*
      * `@lunora/runtime`'s dispatch/security-boundary codes — RPC/HTTP entry, not
      * admin-gated. Fixed, non-sensitive messages throughout, so none are `internal`.
      */
@@ -735,7 +735,7 @@ const ERROR_CATALOG = {
     WIRE_ENCODE_FAILED: { status: 500, title: "Could not encode a return value" },
     UNKNOWN_COLUMN: { status: 404, title: "Unknown column" },
 
-    /**
+    /*
      * `@lunora/do`'s ShardDO — WebSocket-frame codes, changelog-retention refusals
      * and SQLite-in-DO invariants.
      *

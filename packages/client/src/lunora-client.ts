@@ -602,18 +602,18 @@ const mintWithin = (provider: WsTokenProvider, ms: number): Promise<string | und
     });
 };
 
-/**
- * A whisper topic's join on one socket. The shard acknowledges each `whisper_subscribe` once, and a
- * leave does not change the count: `pending` is the number of joins sent for the topic whose ack is
- * still outstanding, and `joined` is set once it reaches zero. `waiters` run when the topic is
- * joined, or on timeout.
- */
 /** One `whisperSubscribe` call's callbacks. */
 interface WhisperRegistration {
     handler: (data: unknown, from?: string) => void;
     onError: SubscriptionErrorCallback | undefined;
 }
 
+/**
+ * A whisper topic's join on one socket. The shard acknowledges each `whisper_subscribe` once, and a
+ * leave does not change the count: `pending` is the number of joins sent for the topic whose ack is
+ * still outstanding, and `joined` is set once it reaches zero. `waiters` run when the topic is
+ * joined, or on timeout.
+ */
 interface WhisperJoin {
     joined: boolean;
     pending: number;

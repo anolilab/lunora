@@ -20,7 +20,7 @@ import type { ssoClient } from "@better-auth/sso/client";
  * ```
  */
 
-/**
+/*
  * Adds `authClient.signIn.sso({ email | domain | providerId })`. Registering the
  * server `sso` plugin without this leaves those actions unavailable and untyped.
  */

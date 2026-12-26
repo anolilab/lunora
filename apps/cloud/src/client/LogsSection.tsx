@@ -47,22 +47,6 @@ const renderFields = (fields: Record<string, unknown>): string =>
         .map(([key, value]) => `${key}=${typeof value === "string" ? value : JSON.stringify(value)}`)
         .join(" ");
 
-/**
- * Logs tab (GAPS.md B2) — full log management. Pick a project, then a deployment;
- * the tenant runtime lines (tail-worker ingested) render newest-first with their
- * full shape: a severity chip, the emitting function, the message, structured
- * `fields`, and a short trace id linking the line to its dispatch trace. Filter
- * by severity (chips) and free-text search (message / function / field values);
- * both push to the server-side `logs.list`. The query is live, so the view tails
- * on its own — no polling.
- *
- * Hierarchy: the console IS the screen, so it is the one element rendered at size
- * — a tall mono block on a surface step (mechanical honesty: a log viewer should
- * look like a log viewer). The toolbar (search + severity chips) is secondary
- * supporting chrome, and everything on a line except the message — timestamp,
- * severity word, function path, fields, trace link — is tertiary mono at reduced
- * contrast, so the eye lands on the message first and the severity colour second.
- */
 /** A set with `value` added if absent and removed if present, leaving the original alone. */
 const toggled = <T,>(set: ReadonlySet<T>, value: T): Set<T> => {
     const next = new Set(set);
@@ -105,6 +89,22 @@ const logQueryArguments = (filters: {
     };
 };
 
+/**
+ * Logs tab (GAPS.md B2) — full log management. Pick a project, then a deployment;
+ * the tenant runtime lines (tail-worker ingested) render newest-first with their
+ * full shape: a severity chip, the emitting function, the message, structured
+ * `fields`, and a short trace id linking the line to its dispatch trace. Filter
+ * by severity (chips) and free-text search (message / function / field values);
+ * both push to the server-side `logs.list`. The query is live, so the view tails
+ * on its own — no polling.
+ *
+ * Hierarchy: the console IS the screen, so it is the one element rendered at size
+ * — a tall mono block on a surface step (mechanical honesty: a log viewer should
+ * look like a log viewer). The toolbar (search + severity chips) is secondary
+ * supporting chrome, and everything on a line except the message — timestamp,
+ * severity word, function path, fields, trace link — is tertiary mono at reduced
+ * contrast, so the eye lands on the message first and the severity colour second.
+ */
 export const LogsSection = ({ focusTraceId, organizationId, preloaded }: SectionProps<ReturnOf<typeof api.projects.listByOrg>>): ReactElement => {
     const { from, to } = useTimeRange();
     const projects = usePreloadedQuery(preloaded);

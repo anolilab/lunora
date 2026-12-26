@@ -8,13 +8,6 @@ import { runMcpInstall, runMcpInstallList } from "./install";
 import { runMcpServe } from "./serve";
 import { runMcpUninstall } from "./uninstall";
 
-/**
- * `lunora mcp <install|serve>` handler (lazy-loaded via the command's `loader`).
- *
- * `serve` never returns while the client holds the connection open: the stdio
- * transport keeps the process alive, so the `{ code: 0 }` below is reached only
- * once the client disconnects (or immediately, on a startup failure).
- */
 /** `--global` / `--project` override each server's preferred scope; neither means "let each go where it belongs". */
 const resolveScope = (options: McpOptions): McpScope | undefined => {
     if (options.global === true) {
@@ -41,7 +34,13 @@ const serve = async (cwd: string, options: McpOptions): Promise<{ code: number }
     return { code };
 };
 
-/** The `lunora mcp` subcommand dispatcher (lazy-loaded via the command's `loader`). */
+/**
+ * `lunora mcp <install|serve>` handler (lazy-loaded via the command's `loader`).
+ *
+ * `serve` never returns while the client holds the connection open: the stdio
+ * transport keeps the process alive, so the `{ code: 0 }` below is reached only
+ * once the client disconnects (or immediately, on a startup failure).
+ */
 const execute: CommandHandler<McpOptions> = defineHandler<McpOptions>(async ({ argument, cwd, logger, options }) => {
     const [subcommand, ...rest] = argument;
 

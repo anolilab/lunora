@@ -194,6 +194,9 @@ const renderNamespaceClass = (namespace: SdkNamespace): string => {
     ].join("\n");
 };
 
+/** An object `Dry::Struct`: its `from_dynamic!` opens by coercing a Hash. */
+const OBJECT_STRUCT = /^class \w+ < Dry::Struct\n[\s\S]*?def self\.from_dynamic!\(d\)\n\s*d = Types::Hash\[d\]/u;
+
 /**
  * Keep a model reference only where quicktype declared an OBJECT `Dry::Struct`
  * for it.
@@ -212,9 +215,6 @@ const renderNamespaceClass = (namespace: SdkNamespace): string => {
  * forms: the decoded result is returned as-is, and the arguments are a plain
  * Hash (`{}`).
  */
-/** An object `Dry::Struct`: its `from_dynamic!` opens by coercing a Hash. */
-const OBJECT_STRUCT = /^class \w+ < Dry::Struct\n[\s\S]*?def self\.from_dynamic!\(d\)\n\s*d = Types::Hash\[d\]/u;
-
 const structsOnly = (namespaces: ReadonlyArray<SdkNamespace>, models: string): ReadonlyArray<SdkNamespace> => {
     const classes = new Map<string, string>();
 

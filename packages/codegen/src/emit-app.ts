@@ -313,7 +313,7 @@ const buildSchemaAuthBlock = (options: ResolvedAppOptions): string =>
  * `@lunora/storage`, …) directly.
  */
 
-/**
+/*
  * Why the auth request instance is constructed before `ensureMigrated` (the
  * emitted comment is deliberately short — it ships into every user's generated
  * tree, where a description of another package's internals would rot unnoticed).

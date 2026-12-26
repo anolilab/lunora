@@ -35,20 +35,6 @@ const flagTypeFromAccess = (access: PropertyAccessExpression): FlagKey["type"] |
     return isContextSurface(receiver, ["flags"]) || isContextSurface(receiver, ["flags", "details"]) ? (name as FlagKey["type"]) : undefined;
 };
 
-/**
- * Statically discover every feature flag the app's `lunora/` handlers read, by
- * scanning for `ctx.flags.<type>("key", …)` (and `ctx.flags.details.<type>(…)`)
- * calls whose first argument is a string literal. Powers the studio's read-only
- * Flags page (`__lunora_admin__:listFlags`) through the generated `evaluateFlags`
- * override, which evaluates each discovered key through the configured provider.
- * It is not the client allowlist: server-only reads land here too, so the public
- * `useFlag` channel serves `defineFlags({ clientKeys })` instead.
- *
- * Best-effort: only literal keys behind a literal `ctx` receiver are captured (a
- * dynamic key or a destructured `flags` binding is skipped — the page simply
- * won't list it). Keys are de-duplicated (first read wins on a type clash) and
- * returned sorted by key for deterministic codegen output.
- */
 /** Extract the `{ key, type }` of a single `ctx.flags.<type>("key", …)` read, or `undefined` when the call isn't one. */
 const flagKeyFromCall = (call: CallExpression): FlagKey | undefined => {
     const callee = call.getExpression();
@@ -74,6 +60,20 @@ const flagKeyFromCall = (call: CallExpression): FlagKey | undefined => {
     return key.length > 0 ? { key, type } : undefined;
 };
 
+/**
+ * Statically discover every feature flag the app's `lunora/` handlers read, by
+ * scanning for `ctx.flags.<type>("key", …)` (and `ctx.flags.details.<type>(…)`)
+ * calls whose first argument is a string literal. Powers the studio's read-only
+ * Flags page (`__lunora_admin__:listFlags`) through the generated `evaluateFlags`
+ * override, which evaluates each discovered key through the configured provider.
+ * It is not the client allowlist: server-only reads land here too, so the public
+ * `useFlag` channel serves `defineFlags({ clientKeys })` instead.
+ *
+ * Best-effort: only literal keys behind a literal `ctx` receiver are captured (a
+ * dynamic key or a destructured `flags` binding is skipped — the page simply
+ * won't list it). Keys are de-duplicated (first read wins on a type clash) and
+ * returned sorted by key for deterministic codegen output.
+ */
 const discoverFlagKeys = (project: Project, lunoraDirectory: string): FlagKey[] => {
     const found = new Map<string, FlagKey["type"]>();
 

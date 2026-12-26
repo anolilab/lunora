@@ -1273,12 +1273,6 @@ const parseRetryVectorSyncArgs = (args: Record<string, unknown>): { id?: string;
     return { ...(id === undefined ? {} : { id: id as string }), ...(table === undefined ? {} : { table: table as string }) };
 };
 
-/**
- * Validate the `__lunora_admin__:rankBefore` payload. `table`, `index`,
- * `partitionKey`, and `rowId` must be non-empty strings and `sortValues` must
- * be an array; anything else throws a 400 `LunoraError` so the cross-shard
- * coordinator surfaces a uniform error rather than a downstream SQL failure.
- */
 /** Arguments accepted by the `__lunora_admin__:releaseShardRegistration` admin RPC. */
 interface ReleaseShardRegistrationArgs {
     /** Report what would be released without touching the registry. */
@@ -1299,6 +1293,12 @@ const parseReleaseShardRegistrationArgs = (args: Record<string, unknown>): Relea
     return { dryRun: args["dryRun"] === true, tables };
 };
 
+/**
+ * Validate the `__lunora_admin__:rankBefore` payload. `table`, `index`,
+ * `partitionKey`, and `rowId` must be non-empty strings and `sortValues` must
+ * be an array; anything else throws a 400 `LunoraError` so the cross-shard
+ * coordinator surfaces a uniform error rather than a downstream SQL failure.
+ */
 const parseRankBeforeArgs = (args: Record<string, unknown>): RunShardRankBeforeArgs => {
     const table = typeof args["table"] === "string" ? args["table"] : "";
     const index = typeof args["index"] === "string" ? args["index"] : "";

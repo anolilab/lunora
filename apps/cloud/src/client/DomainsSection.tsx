@@ -26,21 +26,6 @@ interface TxtRecord {
     txtToken: string;
 }
 
-/**
- * Domains tab (GAPS.md B1). Add a hostname to a project (the response carries
- * the `_lunora.&lt;host>` TXT record to create), then verify — the edge route
- * runs the DNS checks, records the outcome and requests the domain's
- * certificate; the list is live, so the verified and certificate badges move on
- * their own (the hourly sweep follows a certificate until it is active).
- * Removing goes through the edge route too, which releases the certificate first.
- *
- * Hierarchy: the HOSTNAME is what this screen exists to show, so it is the one
- * value rendered at size and in mono — an address is data, and data is the
- * visual. The verified/pending chip is the only tinted thing on a row and it
- * tints the value, never the row; redirect target and actions stay tertiary.
- * The TXT record panel is deliberately the loudest thing on the page while it
- * is up, because it is a one-shot instruction the operator must copy.
- */
 /** Deadline for the two edge-route calls below; a hung route must not wedge the UI. */
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -100,6 +85,21 @@ const useEdgeBlockMode = (organizationId: OrgId): EdgeBlockMode | undefined => {
     return loaded?.organizationId === organizationId ? loaded.mode : undefined;
 };
 
+/**
+ * Domains tab (GAPS.md B1). Add a hostname to a project (the response carries
+ * the `_lunora.&lt;host>` TXT record to create), then verify — the edge route
+ * runs the DNS checks, records the outcome and requests the domain's
+ * certificate; the list is live, so the verified and certificate badges move on
+ * their own (the hourly sweep follows a certificate until it is active).
+ * Removing goes through the edge route too, which releases the certificate first.
+ *
+ * Hierarchy: the HOSTNAME is what this screen exists to show, so it is the one
+ * value rendered at size and in mono — an address is data, and data is the
+ * visual. The verified/pending chip is the only tinted thing on a row and it
+ * tints the value, never the row; redirect target and actions stay tertiary.
+ * The TXT record panel is deliberately the loudest thing on the page while it
+ * is up, because it is a one-shot instruction the operator must copy.
+ */
 export const DomainsSection = ({ organizationId, preloaded }: SectionProps<ReturnOf<typeof api.projects.listByOrg>>): ReactElement => {
     const projects = usePreloadedQuery(preloaded);
     // Plain `string`, not `ProjectId | ""`: Base UI's Select is generic over its value

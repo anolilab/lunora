@@ -8,6 +8,15 @@ import { addTab, closeAllTabs, closeOtherTabs, closeTab, closeTabsToRight, isDir
 /** Which bulk close the tab context menu is offering / confirming. */
 type BulkClose = "all" | "others" | "right";
 
+/** One statement of a script and how it went. */
+interface ScriptRun {
+    /** Client-side wall time of this statement's round trip; absent unless the statement ran to a result. */
+    readonly durationMs?: number;
+    readonly error: null | string;
+    readonly result: null | SqlConsoleResult;
+    readonly sql: string;
+}
+
 /**
  * One editor tab's ephemeral output — the last run's result/error, the statement
  * that failed, the inferred chart, and which result pane is shown. Kept as a
@@ -19,15 +28,6 @@ type BulkClose = "all" | "others" | "right";
  * "Fix this" in tab B against a statement B never ran, and let A's inferred axes
  * render over B's unrelated columns.
  */
-/** One statement of a script and how it went. */
-interface ScriptRun {
-    /** Client-side wall time of this statement's round trip; absent unless the statement ran to a result. */
-    readonly durationMs?: number;
-    readonly error: null | string;
-    readonly result: null | SqlConsoleResult;
-    readonly sql: string;
-}
-
 interface TabOutput {
     /** Model-inferred chart for THIS tab's result, or undefined for the manual one. */
     readonly chart?: AssistantChartConfig;

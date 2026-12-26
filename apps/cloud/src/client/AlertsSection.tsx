@@ -129,7 +129,6 @@ const RuleCondition = ({ progress, rule }: { progress: UsageProgress[number] | u
     );
 };
 
-/** The configured rules, with the per-row enable/disable and remove actions. */
 /** How a rule's destination reads: "owners & admins" for the org-wide address, the destination itself otherwise. */
 const destinationLabel = (destination: string): string => (destination === ORG_ADMINS_DESTINATION ? "owners & admins" : destination);
 
@@ -188,6 +187,7 @@ const TestRuleButton = ({ organizationId, ruleId }: { organizationId: OrgId; rul
     );
 };
 
+/** The configured rules, with the per-row enable/disable and remove actions. */
 const AlertRulesCard = ({
     organizationId,
     progress,

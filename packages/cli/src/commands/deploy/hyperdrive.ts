@@ -49,7 +49,6 @@ interface HyperdriveWrangler {
 }
 
 interface ProvisionHyperdriveOptions {
-    /** Check everything a real deploy would, and make no API call or file change. */
     /** Check everything a real deploy would, make no API call or file change, and still stop on what it would stop on. */
     checkOnly?: boolean;
     cwd: string;
