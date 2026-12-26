@@ -2723,11 +2723,19 @@ const meterGlobalDatabase = (global: DatabaseWriterLike | undefined, headroom: T
 /** A writer and its unmetered twin allocate from one commit sequence, keyed by the twin's options. */
 const commitSequences = new WeakMap<CtxDbOptions, { value: number | undefined }>();
 
-/**
- * ...and count one trigger-recursion depth, so an erase started inside a trigger does not reset the guard, and how
- * many `onDelete` actions are running: a write made under either is reported as derived.
- */
-const derivedDepths = new WeakMap<CtxDbOptions, { cascades: number; triggers: number }>();
+interface WriterLineage {
+    /** How many triggers and `onDelete` actions are running, on any writer of the family: a write made under either is reported as derived. */
+    running: { cascades: number; triggers: number };
+
+    /**
+     * How many triggers deep this writer's writes are. Per writer rather than one counter for all of them: a counter
+     * cannot tell a chain of triggers from many rows of one `Promise.all` whose triggers overlap.
+     */
+    triggerLevel: number;
+}
+
+/** The lineage a writer built by another one starts from, keyed by its options. */
+const writerLineages = new WeakMap<CtxDbOptions, WriterLineage>();
 
 /** Holder rows one page of a `.global()` cascade pre-read loads; only their ids are kept between pages. */
 const CASCADE_HOLDER_PAGE = 500;
@@ -2804,25 +2812,41 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
      * bounded by one row's side effects per iteration.
      */
     const commitSequence = commitSequences.get(options) ?? { value: undefined };
-    const derivedDepth = derivedDepths.get(options) ?? { cascades: 0, triggers: 0 };
+    const { running, triggerLevel } = writerLineages.get(options) ?? { running: { cascades: 0, triggers: 0 }, triggerLevel: 0 };
     let erasureWriter: DatabaseWriterLike | undefined;
     const unmeteredWriter = (): DatabaseWriterLike => {
         if (erasureWriter === undefined) {
             const twinOptions: CtxDbOptions = { ...options, enforceRls: false, headroom: undefined };
 
             commitSequences.set(twinOptions, commitSequence);
-            derivedDepths.set(twinOptions, derivedDepth);
+            // The same level, so an erase started inside a trigger does not reset the recursion guard.
+            writerLineages.set(twinOptions, { running, triggerLevel });
             erasureWriter = createShardCtxDb(twinOptions);
         }
 
         return erasureWriter;
+    };
+
+    let triggerWriter: DatabaseWriterLike | undefined;
+
+    /** The writer this one's triggers write through, one level deeper. Unguarded: a trigger is a system path. */
+    const nestedWriter = (): DatabaseWriterLike => {
+        if (triggerWriter === undefined) {
+            const nestedOptions: CtxDbOptions = { ...options, enforceRls: false };
+
+            commitSequences.set(nestedOptions, commitSequence);
+            writerLineages.set(nestedOptions, { running, triggerLevel: triggerLevel + 1 });
+            triggerWriter = createShardCtxDb(nestedOptions);
+        }
+
+        return triggerWriter;
     };
     const sql = meterReadBytes(options.sql, headroom, options.schema);
     const { schema } = options;
     // An update passes its `previous` row and the columns it wrote. `derived` lets a consumer that keeps a call's own
     // row images (a remote-write capture) tell a trigger's or a cascade's write apart from them.
     const broadcast = (delta: MutationDelta, update?: Pick<RowWriteDetail, "previous" | "written">): void => {
-        options.broadcast?.(delta, { derived: derivedDepth.triggers > 0 || derivedDepth.cascades > 0, ...update });
+        options.broadcast?.(delta, { derived: running.triggers > 0 || running.cascades > 0, ...update });
     };
 
     /**
@@ -3705,37 +3729,40 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     const hasMatchingTrigger = (tableName: string, timing: TriggerTimingLike, op: TriggerOpLike): boolean =>
         triggerMatchers.has(`${tableName} ${timing} ${op}`);
 
+    const triggerContext: TriggerContextLike = {
+        // A getter, so a trigger that writes nothing builds no writer.
+        get db() {
+            return nestedWriter();
+        },
+        scheduler,
+    };
+
     /** Fire matching triggers with a depth guard against runaway self-triggering. */
     const fireTriggers = async (timing: TriggerTimingLike, op: TriggerOpLike, event: TriggerEventLike): Promise<void> => {
-        derivedDepth.triggers += 1;
-
-        if (derivedDepth.triggers > MAX_TRIGGER_DEPTH) {
-            derivedDepth.triggers -= 1;
-
+        if (triggerLevel >= MAX_TRIGGER_DEPTH) {
             throw new ConflictError(
                 `trigger recursion exceeded ${String(MAX_TRIGGER_DEPTH)} levels on "${event.table}" — check for a self-triggering write`,
                 "trigger",
             );
         }
 
+        running.triggers += 1;
+
         try {
-            // `triggerCtx` is declared after this helper but only read here while
-            // a write is in flight — long after construction wires it up.
-            // eslint-disable-next-line @typescript-eslint/no-use-before-define -- lazy closure read of post-construction `triggerCtx`
             await runTriggers({ ctx: triggerContext, event, op, schema, tableName: event.table, timing });
         } finally {
-            derivedDepth.triggers -= 1;
+            running.triggers -= 1;
         }
     };
 
     /** Run an `onDelete` action, whose writes the broadcast reports as derived. */
     const asCascade = async (work: () => Promise<void>): Promise<void> => {
-        derivedDepth.cascades += 1;
+        running.cascades += 1;
 
         try {
             await work();
         } finally {
-            derivedDepth.cascades -= 1;
+            running.cascades -= 1;
         }
     };
 
@@ -6280,15 +6307,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         },
     };
 
-    // Declared after `writer` but closed over by `fireTriggers` (defined above):
-    // safe because `fireTriggers` only runs while a write is in flight, long
-    // after construction has initialized this binding.
-    const triggerContext: TriggerContextLike = { db: writer, scheduler };
-
     // Secure-by-default: under a `.rls("required")` schema the user-facing ctx
     // (codegen `buildCtx`, which sets `enforceRls`) gets a guarded writer that
     // denies protected tables to any handler that never engaged RLS. Triggers
-    // keep the unguarded `writer` above (system path). `guardWriter` is a no-op
+    // write through an unguarded one (`nestedWriter`). `guardWriter` is a no-op
     // for non-`required` schemas, so the common case pays nothing.
     return options.enforceRls === true
         ? guardWriter(writer, schema, (id, expectedTable) => locateRowById(id, expectedTable)?.tableName, relationEdges)

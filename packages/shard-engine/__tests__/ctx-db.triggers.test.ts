@@ -355,6 +355,34 @@ describe("ctx-db triggers", () => {
             await expect(writer.insert("messages", { _id: "m1", body: "hi" }, { allowExplicitId: true })).rejects.toThrow(/trigger recursion exceeded/);
         });
 
+        it("counts how deep a chain is, not how many rows trigger at once", async () => {
+            expect.assertions(1);
+
+            const schema: SchemaLike = {
+                tables: {
+                    log: { indexes: [], shape: { of: { kind: "string" } } },
+                    messages: {
+                        indexes: [],
+                        shape: { body: { kind: "string" } },
+                        triggerMap: {
+                            record: {
+                                handler: async (context: TriggerContextLike) => {
+                                    await context.db.insert("log", { of: "message" });
+                                },
+                                op: "insert",
+                                timing: "after",
+                            },
+                        },
+                    },
+                },
+            };
+            const writer = makeWriter(schema);
+
+            await Promise.all(Array.from({ length: 60 }, async () => writer.insert("messages", { body: "hi" })));
+
+            await expect(writer.count("log")).resolves.toBe(60);
+        });
+
         it("bounds a trigger chain that passes through an erase by one depth", async () => {
             expect.assertions(3);
 
