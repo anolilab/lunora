@@ -157,7 +157,7 @@ describe("a queued write refused with IDENTITY_MISMATCH while the session probe 
     });
 
     it("leaves the write to the identity gate once the probe finally names the user, and stops asking", async () => {
-        expect.assertions(4);
+        expect.assertions(6);
 
         vi.useFakeTimers();
 
@@ -171,11 +171,15 @@ describe("a queued write refused with IDENTITY_MISMATCH while the session probe 
 
         await at(3500);
 
+        // Held, and asked on the backoff, until the route can say.
+        expect([server.requests.rpc, server.requests.session]).toStrictEqual([3, 3]);
+        expect(client.pendingCount()).toBe(1);
+
         server.answer.current = "healthy";
         await at(8000);
 
-        // Queued as nobody and now signed in as `u1`: the gate's verdict, the one it gives a write whose
-        // probe answered at once, instead of a refusal on repeat.
+        // A write queued as nobody, now that `u1` is signed in, is settled by the gate rather than sent as them:
+        // the same verdict it gives a write whose probe answered at once. It is not left queued and not asked again.
         await expect(outcome).resolves.toBe("OFFLINE_IDENTITY_CHANGED");
         expect(client.pendingCount()).toBe(0);
 
