@@ -8,7 +8,7 @@ import { createMockClient } from "../../mock-client";
 
 describe("adminTokensCard", () => {
     it("shows a created token's secret once, lists it, and revokes it", async () => {
-        expect.assertions(5);
+        expect.assertions(6);
 
         render(
             <LunoraProvider client={createMockClient({}).asClient}>
@@ -22,6 +22,8 @@ describe("adminTokensCard", () => {
         const created = await screen.findByTestId("set-admin-token-created");
 
         expect(created.textContent).toContain(`lnat.ci.${"s".repeat(43)}`);
+        // The secret is shown, never announced: it is not inside a live region.
+        expect(screen.getByRole("status").textContent).not.toContain("lnat.");
         await expect(screen.findAllByTestId("set-admin-token-row")).resolves.toHaveLength(1);
 
         const row = screen.getByTestId("set-admin-token-row");
