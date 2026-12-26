@@ -173,6 +173,7 @@ export default createConfig(
             "**/__tests__/ctx-db.geo.test.ts",
             "**/__tests__/ctx-db.headroom.test.ts",
             "**/__tests__/ctx-db.order-plan.test.ts",
+            "**/__tests__/ctx-db.relation-plan.test.ts",
             "**/__tests__/ctx-db.rank.test.ts",
             "**/__tests__/ctx-db.soft-delete.companions.test.ts",
             "**/__tests__/introspect-wire-search.test.ts",

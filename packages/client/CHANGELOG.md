@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.358](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.357...@lunora/client@1.0.0-alpha.358) (2026-12-26)
+
+- fix(do,client,shard-engine): carry an error's data on a refused subscription (#2338)
+
 ## @lunora/client [1.0.0-alpha.357](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.356...@lunora/client@1.0.0-alpha.357) (2026-12-26)
 
 - fix(runtime,client): carry every error field over each transport that rebuilds an error (#2322)
