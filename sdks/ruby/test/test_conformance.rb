@@ -137,6 +137,7 @@ class TestRpc < Minitest::Test
       # An envelope whose data the codec refuses is still the coded verdict,
       # raised with the data dropped rather than as the codec's own error.
       assert_nil error.data, entry["name"] if entry["dataDropped"]
+      assert_error_detail(error, entry)
     end
   end
 
@@ -447,6 +448,7 @@ class TestWsFrames < Minitest::Test
       if expect["kind"] == "error"
         assert_equal 1, errors.length
         assert_equal expect["code"], errors.first.code
+        assert_error_detail(errors.first, expect)
       end
 
       next unless expect["resendsAfterReconnect"]

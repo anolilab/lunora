@@ -301,7 +301,9 @@ pub fn a_topic_refusal_reaches_only_that_topics_on_error() {
         *cursors.lock().expect("errors"),
         vec![SubscriptionError {
             code: Some("NOT_IMPLEMENTED".to_string()),
-            message: "unsupported".to_string()
+            message: "unsupported".to_string(),
+            docs_url: Some("https://lunora.sh/docs/errors#not_implemented".to_string()),
+            ..SubscriptionError::default()
         }]
     );
     assert!(typing.lock().expect("errors").is_empty(), "another topic's refusal reaches no other topic");

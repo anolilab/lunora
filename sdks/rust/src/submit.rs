@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use crate::client::{envelopeless_error, ApiError, Client, ClientError, Subscription, TransportError};
+use crate::client::{envelopeless_error, error_detail, ApiError, Client, ClientError, Subscription, TransportError};
 use crate::key::stable_wire_key;
 use crate::offline::{
     random_id, replay_identity_verdict, same_shard, Discarded, Precondition, QueuedMutation, ReplayVerdict, SettledHandler, AUTH_REPLAY_ERROR_CODES,
@@ -181,6 +181,7 @@ fn coded(code: &str, message: &str) -> ApiError {
         message: message.to_string(),
         transient: false,
         source: None,
+        ..ApiError::default()
     }
 }
 
@@ -903,9 +904,14 @@ fn decode_committed(result: &Value) -> (WireValue, Option<ApiError>) {
 /// Rebuilds an [`ApiError`] from a slot's or a batch's error envelope,
 /// defaulting the way `parse_rpc_response` does.
 fn batch_slot_error(envelope: &Value, fallback: &str) -> ApiError {
+    let detail = error_detail(envelope);
+
     ApiError {
         code: envelope.get("code").and_then(Value::as_str).unwrap_or("INTERNAL").to_string(),
-        data: envelope.get("data").filter(|value| !value.is_null()).and_then(|value| decode_wire(value).ok()),
+        data: detail.data,
+        hint: detail.hint,
+        why: detail.why,
+        docs_url: detail.docs_url,
         message: envelope.get("message").and_then(Value::as_str).unwrap_or(fallback).to_string(),
         // A coded envelope is a verdict: its code alone decides a replay, as
         // on the single-call path (`crate::client::rpc_result`).

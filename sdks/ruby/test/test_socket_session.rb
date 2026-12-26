@@ -205,7 +205,8 @@ class TestSocketSession < Minitest::Test
                                         "type" => "error"
                                       }))
 
-    assert_equal [Lunora::SubscriptionError.new("NOT_IMPLEMENTED", "unsupported")], cursor_errors
+    assert_equal [Lunora::SubscriptionError.new("NOT_IMPLEMENTED", "unsupported", nil, nil, nil, "https://lunora.sh/docs/errors#not_implemented")],
+                 cursor_errors
     assert_empty typing_errors
   end
 

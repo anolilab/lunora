@@ -473,9 +473,29 @@ fn rpc_responses() {
                 if case["dataDropped"] == json!(true) {
                     assert_eq!(error.data, None, "{name}: undecodable data is dropped");
                 }
+
+                assert_error_detail(name, case, error.data.as_ref(), (&error.hint, &error.why, &error.docs_url));
             }
             other => panic!("expected an ApiError for {name}, got {other:?}"),
         }
+    }
+}
+
+/// The advice an error carries beside its code: each given field equals, and
+/// `noDetail` asserts data, hint, why and docsUrl all absent.
+fn assert_error_detail(name: &str, expect: &Value, data: Option<&WireValue>, (hint, why, docs_url): (&Option<String>, &Option<String>, &Option<String>)) {
+    if expect["noDetail"] == json!(true) {
+        assert_eq!((data, hint, why, docs_url), (None, &None, &None, &None), "{name}: malformed detail is absent");
+    }
+
+    for (key, got) in [("hint", hint), ("why", why), ("docsUrl", docs_url)] {
+        if let Some(want) = expect[key].as_str() {
+            assert_eq!(got.as_deref(), Some(want), "{name}: {key}");
+        }
+    }
+
+    if let Some(wire) = expect.get("dataWire") {
+        assert_eq!(canonical(&encode_wire(data.expect("data")).expect("encode")), canonical(wire), "{name}: data");
     }
 }
 
@@ -602,6 +622,7 @@ fn server_frame_consumer() {
 
             assert_eq!(errors.len(), 1, "{name}");
             assert_eq!(errors[0].code.as_deref(), expect["code"].as_str(), "{name}");
+            assert_error_detail(name, expect, errors[0].data.as_ref(), (&errors[0].hint, &errors[0].why, &errors[0].docs_url));
         }
 
         // Cancelled AND kept. Removing the entry takes it out of the map
