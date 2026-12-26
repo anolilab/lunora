@@ -227,6 +227,18 @@ const refusal = (code: string, error: string, init: ResponseInit): Response => {
     return Response.json({ code, ...(documentationUrl === undefined ? {} : { docsUrl: documentationUrl }), error }, init);
 };
 
+/**
+ * An error's `data` as the wire codec carries it, as an RPC error's does: it is how a 429 tells the caller how long to wait.
+ * Data the codec refuses (a cycle, a class instance) is left out rather than losing the code and status.
+ */
+const encodeErrorData = (data: unknown): unknown => {
+    try {
+        return encodeWire(data);
+    } catch {
+        return undefined;
+    }
+};
+
 /** Map a thrown error to its HTTP response, re-throwing anything unrecognised. */
 const errorResponse = (error: unknown): Response => {
     if (error instanceof ValidationError) {
@@ -244,13 +256,7 @@ const errorResponse = (error: unknown): Response => {
         // `data` goes out wire-encoded, as an RPC error's does: it is how a 429 tells the caller how long to wait.
         // Data the codec refuses (a cycle, a class instance) is left out rather than losing the code and status.
         const { body, redacted, status } = toErrorBody(error, {
-            encodeData: (data) => {
-                try {
-                    return encodeWire(data);
-                } catch {
-                    return undefined;
-                }
-            },
+            encodeData: encodeErrorData,
             fallbackCode: "INTERNAL_SERVER_ERROR",
             redactedMessage: "Internal error",
         });
@@ -267,6 +273,7 @@ const errorResponse = (error: unknown): Response => {
                 ...(body.data === undefined ? {} : { data: body.data }),
                 ...(body.docsUrl === undefined ? {} : { docsUrl: body.docsUrl }),
                 error: body.message,
+                ...(body.hint === undefined ? {} : { hint: body.hint }),
                 ...(body.why === undefined ? {} : { why: body.why }),
             },
             { status },
@@ -1115,7 +1122,11 @@ const buildStreamHandler =
                     // (which may carry stack traces, file paths, or internal
                     // identifiers in `.message`) is logged server-side and replaced
                     // with a generic frame.
-                    const { body, redacted } = toErrorBody(error, { fallbackCode: "INTERNAL_SERVER_ERROR", redactedMessage: "Internal error" });
+                    const { body, redacted } = toErrorBody(error, {
+                        encodeData: encodeErrorData,
+                        fallbackCode: "INTERNAL_SERVER_ERROR",
+                        redactedMessage: "Internal error",
+                    });
 
                     if (redacted) {
                         // eslint-disable-next-line no-console -- log internal errors server-side; never echo raw details to the client
@@ -1132,6 +1143,8 @@ const buildStreamHandler =
                                 sseFrame(
                                     {
                                         code: body.code,
+                                        committed: body.committed,
+                                        data: body.data,
                                         docsUrl: body.docsUrl,
                                         hint: body.hint,
                                         message: body.message,

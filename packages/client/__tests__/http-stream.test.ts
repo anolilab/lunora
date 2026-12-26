@@ -247,6 +247,21 @@ describe("httpStream", () => {
         expect((error as Error & { why?: string }).why).toBe("row moved");
     });
 
+    it("keeps the server's data and committed marker on an `event: error` frame", async () => {
+        expect.assertions(2);
+
+        const { fetchImpl } = fetchReturning([
+            `event: error\ndata: ${JSON.stringify({ code: "TOO_MANY_REQUESTS", committed: true, data: { retryAfterMs: 1500 }, message: "slow down" })}\n\n`,
+        ]);
+
+        const error = await collect(httpStream(tokensRef, {}, { fetch: fetchImpl })).catch(
+            (error_: unknown) => error_ as Error & { committed?: boolean; data?: unknown },
+        );
+
+        expect((error as Error & { data?: unknown }).data).toStrictEqual({ retryAfterMs: 1500 });
+        expect((error as Error & { committed?: boolean }).committed).toBe(true);
+    });
+
     it("keeps the server's docsUrl on an `event: error` frame and on a non-2xx error envelope", async () => {
         expect.assertions(2);
 

@@ -244,6 +244,54 @@ const buildHttpStreamUrl = (route: HttpStreamRef, args: HttpStreamCallArgsShape,
 };
 
 /**
+ * The error's wire-encoded `data` (a rate limit's `retryAfterMs` among it). A payload that does not decode is kept
+ * as sent rather than thrown: the attempt's catch would read the throw as a dropped connection and lose the server's
+ * code and status, and dropping it would hide the hint the server sent.
+ */
+const decodeErrorData = (data: unknown): unknown => {
+    if (data === undefined) {
+        return undefined;
+    }
+
+    try {
+        return decodeWire(data);
+    } catch {
+        return data;
+    }
+};
+
+/** The coded error an `event: error` frame carries, with every field of the server's envelope the frame sent. */
+const errorFromFrame = (data: string): LunoraError & { committed?: true; why?: string } => {
+    let payload: { code?: unknown; committed?: unknown; data?: unknown; docsUrl?: unknown; hint?: unknown; message?: unknown; why?: unknown } = {};
+
+    try {
+        payload = JSON.parse(data) as typeof payload;
+    } catch {
+        /* fall through to the generic error below */
+    }
+
+    const message = typeof payload.message === "string" ? payload.message : "stream error";
+    const code = typeof payload.code === "string" ? payload.code : "HTTP_STREAM_ERROR";
+    // The wire carries no status; passing one keeps this rebuild from warning about the code.
+    const error: LunoraError & { committed?: true; why?: string } = new LunoraError(code, message, {
+        data: decodeErrorData(payload.data),
+        ...frameHintOption(payload.hint),
+        ...frameDocumentationUrlOption(payload.docsUrl),
+        status: getCatalogEntry(code)?.status ?? 500,
+    });
+
+    if (typeof payload.why === "string") {
+        error.why = payload.why;
+    }
+
+    if (payload.committed === true) {
+        error.committed = true;
+    }
+
+    return error;
+};
+
+/**
  * Dispatch one parsed SSE frame into the stream handle. Returns `true` when
  * the frame was terminal (`complete` / `error` / a malformed chunk) — the
  * caller stops reading the body.
@@ -256,28 +304,7 @@ const handleSseFrame = (frame: SseFrame, handle: UntypedHandle): boolean => {
     }
 
     if (frame.event === "error") {
-        let payload: { code?: unknown; docsUrl?: unknown; hint?: unknown; message?: unknown; why?: unknown } = {};
-
-        try {
-            payload = JSON.parse(frame.data) as { code?: unknown; docsUrl?: unknown; hint?: unknown; message?: unknown; why?: unknown };
-        } catch {
-            /* fall through to the generic error below */
-        }
-
-        const message = typeof payload.message === "string" ? payload.message : "stream error";
-        const code = typeof payload.code === "string" ? payload.code : "HTTP_STREAM_ERROR";
-        // The wire carries no status; passing one keeps this rebuild from warning about the code.
-        const error: LunoraError & { why?: string } = new LunoraError(code, message, {
-            ...frameHintOption(payload.hint),
-            ...frameDocumentationUrlOption(payload.docsUrl),
-            status: getCatalogEntry(code)?.status ?? 500,
-        });
-
-        if (typeof payload.why === "string") {
-            error.why = payload.why;
-        }
-
-        handle.fail(error);
+        handle.fail(errorFromFrame(frame.data));
 
         return true;
     }
@@ -553,23 +580,6 @@ const pumpBufferedSseBody = async (
         // the bounded queue sees hand-to-hand delivery, not a burst.
         // eslint-disable-next-line no-await-in-loop -- the dispatch loop is deliberately sequential: one frame, one scheduling window for the consumer.
         await sleep(0, attemptAbort.signal);
-    }
-};
-
-/**
- * The error's wire-encoded `data` (a rate limit's `retryAfterMs` among it). A payload that does not decode is kept
- * as sent rather than thrown: the attempt's catch would read the throw as a dropped connection and lose the server's
- * code and status, and dropping it would hide the hint the server sent.
- */
-const decodeErrorData = (data: unknown): unknown => {
-    if (data === undefined) {
-        return undefined;
-    }
-
-    try {
-        return decodeWire(data);
-    } catch {
-        return data;
     }
 };
 
