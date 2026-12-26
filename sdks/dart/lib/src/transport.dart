@@ -182,10 +182,17 @@ class LunoraTransport {
     final envelope = body is Map<String, Object?> ? body['error'] : null;
 
     if (envelope is Map<String, Object?>) {
+      final detail = LunoraErrorDetail(envelope);
+
       return LunoraApiException(
         envelope['code'] is String ? envelope['code'] as String : 'INTERNAL',
         envelope['message'] is String ? envelope['message'] as String : 'request failed',
-        _decodeData(envelope['data']),
+        detail.data,
+        false,
+        null,
+        detail.hint,
+        detail.why,
+        detail.docsUrl,
       );
     }
 
@@ -202,17 +209,6 @@ class LunoraTransport {
     }
 
     return null;
-  }
-
-  /// An envelope's `data`, or null when it does not decode: the code and message
-  /// are the verdict, and a detail the codec refuses must not turn it into a
-  /// throw that loses it.
-  static Object? _decodeData(Object? data) {
-    try {
-      return data == null ? null : decodeWire(data);
-    } on WireFormatException {
-      return null;
-    }
   }
 
   /// A success's `result`, or [wireDecodeFailed] when it does not decode.

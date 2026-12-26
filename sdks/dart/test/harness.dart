@@ -69,6 +69,24 @@ void equals(Object? got, Object? want, String what) {
   }
 }
 
+/// The advice an error carries beside its code: each given field equals, and
+/// `noDetail` asserts data, hint, why and docsUrl all absent.
+void expectErrorDetail(Map<String, Object?> expect, Object? data, String? hint, String? why, String? docsUrl, Object? name) {
+  if (expect['noDetail'] == true) {
+    equals([data, hint, why, docsUrl].every((field) => field == null), true, 'malformed detail is absent for $name');
+  }
+
+  for (final (key, got) in [('hint', hint), ('why', why), ('docsUrl', docsUrl)]) {
+    if (expect[key] is String) {
+      equals(got, expect[key], '$key for $name');
+    }
+  }
+
+  if (expect.containsKey('dataWire')) {
+    equals(canonical(encodeWire(data)), canonical(expect['dataWire']), 'error data for $name');
+  }
+}
+
 /// Re-serialises so two structures compare as text with a canonical key order,
 /// independent of the order the fixture file happens to use.
 String canonical(Object? value) => stableStringify(value);

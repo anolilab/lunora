@@ -33,6 +33,13 @@ public struct LunoraAPIError: Error, CustomStringConvertible {
     public let message: String
     public let data: Any?
 
+    /// The server's advice for a reader, each nil when the envelope carried none
+    /// or one of the wrong type. A hint sent as a list of lines is one string,
+    /// the lines joined by a newline.
+    public let hint: String?
+    public let why: String?
+    public let docsUrl: String?
+
     /// Whether the call reached no verdict — a reply carrying no readable
     /// envelope at all (an edge error page, a WAF block, a proxy; a 413 aside),
     /// or no poster to send it with. A CODED envelope is never transient by
@@ -53,10 +60,16 @@ public struct LunoraAPIError: Error, CustomStringConvertible {
     /// error on its settled event — and is never retried.
     public static let wireDecodeFailed = "WIRE_DECODE_FAILED"
 
-    public init(code: String, message: String, data: Any? = nil, transient: Bool = false, underlying: Error? = nil) {
+    public init(
+        code: String, message: String, data: Any? = nil, hint: String? = nil, why: String? = nil, docsUrl: String? = nil,
+        transient: Bool = false, underlying: Error? = nil
+    ) {
         self.code = code
         self.message = message
         self.data = data
+        self.hint = hint
+        self.why = why
+        self.docsUrl = docsUrl
         self.transient = transient
         self.underlying = underlying
     }
@@ -64,10 +77,49 @@ public struct LunoraAPIError: Error, CustomStringConvertible {
     public var description: String { "\(code): \(message)" }
 }
 
-/// A subscription-scoped error the server pushed.
-public struct LunoraSubscriptionError: Error, Sendable {
+/// A subscription-scoped error the server pushed. `data` is the wire-decoded
+/// `data` of the frame; `hint`, `why` and `docsUrl` are as on ``LunoraAPIError``.
+public struct LunoraSubscriptionError: Error, @unchecked Sendable {
     public let code: String?
     public let message: String
+    public let data: Any?
+    public let hint: String?
+    public let why: String?
+    public let docsUrl: String?
+
+    init(code: String?, message: String, data: Any? = nil, hint: String? = nil, why: String? = nil, docsUrl: String? = nil) {
+        self.code = code
+        self.message = message
+        self.data = data
+        self.hint = hint
+        self.why = why
+        self.docsUrl = docsUrl
+    }
+}
+
+/// The `data`, `hint`, `why` and `docsUrl` an error envelope or frame carries. A
+/// field of the wrong type is absent rather than an error: it is advice for a
+/// reader, and a malformed one must not hide the code. Data the codec refuses is
+/// dropped for the same reason.
+struct LunoraErrorDetail {
+    let data: Any?
+    let hint: String?
+    let why: String?
+    let docsUrl: String?
+
+    init(_ envelope: [String: Any]) {
+        data = envelope["data"].flatMap { $0 is NSNull ? nil : try? Wire.decode($0) }
+
+        if let lines = envelope["hint"] as? [Any] {
+            let text = lines.compactMap { $0 as? String }
+            hint = text.count == lines.count ? text.joined(separator: "\n") : nil
+        } else {
+            hint = envelope["hint"] as? String
+        }
+
+        why = envelope["why"] as? String
+        docsUrl = envelope["docsUrl"] as? String
+    }
 }
 
 /// A joined room, made by ``LunoraClient/connectRoom(_:_:)``.
@@ -957,10 +1009,15 @@ public final class LunoraClient {
     /// Rebuilds a ``LunoraAPIError`` from a slot's or a batch's error envelope,
     /// defaulting the way ``parseRPCResponse(_:status:)`` does.
     static func batchSlotError(_ envelope: [String: Any], fallback: String) -> LunoraAPIError {
-        LunoraAPIError(
+        let detail = LunoraErrorDetail(envelope)
+
+        return LunoraAPIError(
             code: envelope["code"] as? String ?? "INTERNAL",
             message: envelope["message"] as? String ?? fallback,
-            data: envelope["data"].flatMap { $0 is NSNull ? nil : try? Wire.decode($0) }
+            data: detail.data,
+            hint: detail.hint,
+            why: detail.why,
+            docsUrl: detail.docsUrl
         )
     }
 
@@ -1988,9 +2045,14 @@ public final class LunoraClient {
                 return kind
             }
 
+            let detail = LunoraErrorDetail(envelope)
             let error = LunoraSubscriptionError(
                 code: envelope["code"] as? String,
-                message: frame["message"] as? String ?? envelope["message"] as? String ?? "subscription error"
+                message: frame["message"] as? String ?? envelope["message"] as? String ?? "subscription error",
+                data: detail.data,
+                hint: detail.hint,
+                why: detail.why,
+                docsUrl: detail.docsUrl
             )
             let handlers = withLock { () -> [(LunoraSubscriptionError) -> Void] in
                 guard let id else { return whisperRefusedLocked(topic: frame["topic"], error: error, readUnder: readUnder) }

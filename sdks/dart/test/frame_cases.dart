@@ -83,6 +83,8 @@ void caseServerFrameConsumer() {
     if (expect['kind'] == 'error') {
       equals(errors.length, 1, 'onError should fire once for ${testCase['name']}');
       equals(errors.first.code, expect['code'], 'error code for ${testCase['name']}');
+      final error = errors.first;
+      expectErrorDetail(expect, error.data, error.hint, error.why, error.docsUrl, testCase['name']);
     }
 
     // Cancelled AND kept. Removing the entry takes it out of the map
