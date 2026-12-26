@@ -171,7 +171,7 @@ export const BoxesSection = ({ organizationId, preloaded }: SectionProps<ReturnO
                     {boxes !== undefined && boxes.length > 0 && enrolButton ? <CardAction>{enrolButton}</CardAction> : null}
                 </CardHeader>
                 <CardContent className="flex flex-col gap-3">
-                    <p className="m-0 text-sm text-warning" role="status">
+                    <p className="m-0 text-sm text-warning empty:absolute" role="status">
                         {notice}
                     </p>
                     {body}

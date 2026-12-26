@@ -360,7 +360,7 @@ const DataBrowserPage = ({
                 </p>
             )}
 
-            <p className="text-sm text-muted-foreground" data-testid="db-write-notice" role="status">
+            <p className="text-sm text-muted-foreground empty:absolute" data-testid="db-write-notice" role="status">
                 {browser.writeNotice}
             </p>
         </div>

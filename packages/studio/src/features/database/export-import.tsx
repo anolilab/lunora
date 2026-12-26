@@ -1014,7 +1014,7 @@ const ImportCard = ({
                     </Button>
                 </div>
 
-                <p className="text-sm text-muted-foreground" data-testid="ei-progress" role="status">
+                <p className="text-sm text-muted-foreground empty:absolute" data-testid="ei-progress" role="status">
                     {progress}
                 </p>
 

@@ -364,7 +364,7 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
                             >
                                 {t("Requeue parked")}
                             </Button>
-                            <span className="text-xs text-muted-foreground" data-testid="alerts-requeue-result" role="status">
+                            <span className="text-xs text-muted-foreground empty:absolute" data-testid="alerts-requeue-result" role="status">
                                 {requeueResult}
                             </span>
                             {requeue.error !== undefined && (

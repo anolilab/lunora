@@ -254,7 +254,10 @@ export const DomainsSection = ({ organizationId, preloaded }: SectionProps<Retur
                                                     </Button>
                                                 </RowActions>
                                                 <p
-                                                    className={cn("m-0 text-xs text-muted-foreground", certificate?.detail ? "basis-full" : undefined)}
+                                                    className={cn(
+                                                        "m-0 text-xs text-muted-foreground empty:absolute",
+                                                        certificate?.detail ? "basis-full" : undefined,
+                                                    )}
                                                     role="status"
                                                 >
                                                     {certificate?.detail}
