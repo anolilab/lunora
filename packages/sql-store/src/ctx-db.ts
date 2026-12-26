@@ -1974,6 +1974,20 @@ const OWN_MARKER_WRITE = Symbol("lunora.markerWrite");
 /** The `.global()` database `writer` holds: what its `database` option named, or the default database. */
 const databaseOfWriter = (writer: DatabaseWriterLike): string => writerDatabases.get(writer) ?? DEFAULT_GLOBAL_DATABASE;
 
+interface WriterLineage {
+    /** Identifies this writer's rebuilds in the scope-shared map. Its triggers' writers share it: they are part of the write that fired them. */
+    backfillOwner: object;
+
+    /**
+     * How many triggers deep this writer's writes are. Per writer rather than one counter for all of them: a counter
+     * cannot tell a chain of triggers from many rows of one `Promise.all` whose triggers overlap.
+     */
+    triggerLevel: number;
+}
+
+/** The lineage a trigger's writer starts from, keyed by its options. */
+const writerLineages = new WeakMap<SqlCtxDbOptions, WriterLineage>();
+
 const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     const { crossDatabaseReader, crossShardCounter, crossShardReader, maxRelationKeys, schema } = options;
     const database = options.database ?? DEFAULT_GLOBAL_DATABASE;
@@ -2202,7 +2216,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     };
     const scheduler = options.scheduler ?? throwingScheduler;
 
-    let triggerDepth = 0;
+    const { backfillOwner, triggerLevel } = writerLineages.get(options) ?? { backfillOwner: {}, triggerLevel: 0 };
 
     // Memoized companion-DDL guard. In production NOTHING outside this ctx-db
     // calls the `runD1*Migrations` helpers (they're exported for tests/dev
@@ -2325,9 +2339,6 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
     /** How many post-write deltas {@link settledBackfill} has skipped: a write compares it before and after its transaction. */
     let skippedDeltas = 0;
-
-    /** Identifies this writer's rebuilds in the scope-shared map. */
-    const backfillOwner = {};
 
     /**
      * Each run is passed a check for whether it still owns `key`. A run that was replaced (or evicted) stops
@@ -3406,34 +3417,38 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
     const hasMatchingTrigger = (tableName: string, timing: TriggerTimingLike, op: TriggerOpLike): boolean =>
         triggerMatchers.has(`${tableName} ${timing} ${op}`);
 
-    // Forward-declared here so `fireTriggers` (defined below) can close over it;
-    // assigned only after `writer` is built. It is read solely while a write is
-    // in flight — long after construction finishes — so the binding is always
-    // initialized by the time a trigger fires.
-    let triggerContext: TriggerContextLike;
+    let triggerWriter: DatabaseWriterLike | undefined;
+
+    /** The writer this one's triggers write through, one level deeper. */
+    const nestedWriter = (): DatabaseWriterLike => {
+        if (triggerWriter === undefined) {
+            const nestedOptions: SqlCtxDbOptions = { ...options, provisionScope };
+
+            writerLineages.set(nestedOptions, { backfillOwner, triggerLevel: triggerLevel + 1 });
+            triggerWriter = createSqlCtxDb(nestedOptions);
+        }
+
+        return triggerWriter;
+    };
+
+    const triggerContext: TriggerContextLike = {
+        // A getter, so a trigger that writes nothing builds no writer.
+        get db() {
+            return nestedWriter();
+        },
+        scheduler,
+    };
 
     /** Fire matching triggers with a depth guard against runaway self-triggering. */
     const fireTriggers = async (timing: TriggerTimingLike, op: TriggerOpLike, event: TriggerEventLike): Promise<void> => {
-        triggerDepth += 1;
-
-        if (triggerDepth > MAX_TRIGGER_DEPTH) {
-            triggerDepth -= 1;
-
+        if (triggerLevel >= MAX_TRIGGER_DEPTH) {
             throw new ConflictError(
                 `trigger recursion exceeded ${String(MAX_TRIGGER_DEPTH)} levels on "${event.table}" — check for a self-triggering write`,
                 "trigger",
             );
         }
 
-        try {
-            // `triggerCtx` is declared after `writer` (further below) but is only
-            // read here, while a write is in flight — long after construction has
-            // initialized the binding. Referencing it lazily keeps `fireTriggers`
-            // defined before `writer` without a forward use-before-define.
-            await runTriggers({ ctx: triggerContext, event, op, schema, tableName: event.table, timing });
-        } finally {
-            triggerDepth -= 1;
-        }
+        await runTriggers({ ctx: triggerContext, event, op, schema, tableName: event.table, timing });
     };
 
     /**
@@ -5961,8 +5976,6 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             });
         },
     };
-
-    triggerContext = { db: writer, scheduler };
 
     writerDatabases.set(writer, database);
 
