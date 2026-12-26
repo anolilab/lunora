@@ -1870,11 +1870,7 @@ class OwnerRelay extends RelayLink {
     onFlush(changed: Set<string>, frameCursor: number, changedKeys?: ReadonlyMap<string, IndexKeyEntry[] | undefined>, bookmark?: string): Promise<void>;
     resendOwedChanges(): Promise<boolean>;
     owesChanges(): boolean;
-    seedRelayShape(): Promise<"ok" | undefined | {
-        code: string;
-        docsUrl?: string;
-        message: string;
-    }>;
+    seedRelayShape(): Promise<"ok" | undefined | RelayedError>;
     announce(): Promise<boolean>;
     announceDrain(): Promise<void>;
     releaseRelayShapes(): Promise<void>;
@@ -2661,11 +2657,7 @@ class RelayMember extends RelayLink {
     resendOwedChanges(): Promise<boolean>;
     owesChanges(): boolean;
     onFlush(): Promise<void>;
-    seedRelayShape(ws: ShardSocketLike, subId: string, shape: ShapeSubscriptionQuery, identity: SubscriptionIdentity): Promise<"ok" | {
-        code: string;
-        docsUrl?: string;
-        message: string;
-    }>;
+    seedRelayShape(ws: ShardSocketLike, subId: string, shape: ShapeSubscriptionQuery, identity: SubscriptionIdentity): Promise<"ok" | RelayedError>;
     announce(): Promise<boolean>;
     announceDrain(closing: ShardSocketLike): Promise<void>;
     releaseRelayShapes(ws: ShardSocketLike, subId?: string): Promise<void>;
@@ -2793,11 +2785,7 @@ interface RelayShapePoke {
 interface RelayShapeSeed {
     cursor?: number;
     epoch?: string;
-    error?: {
-        code: string;
-        docsUrl?: string;
-        message: string;
-    };
+    error?: RelayedError;
     frames?: string[];
 }
 ```
@@ -7342,11 +7330,7 @@ abstract class RelayLink {
     abstract onFlush(changed: Set<string>, frameCursor: number, changedKeys?: ReadonlyMap<string, IndexKeyEntry[] | undefined>, bookmark?: string): Promise<void>;
     abstract resendOwedChanges(): Promise<boolean>;
     abstract owesChanges(): boolean;
-    abstract seedRelayShape(ws: ShardSocketLike, subId: string, shape: ShapeSubscriptionQuery, identity: SubscriptionIdentity): Promise<"ok" | undefined | {
-        code: string;
-        docsUrl?: string;
-        message: string;
-    }>;
+    abstract seedRelayShape(ws: ShardSocketLike, subId: string, shape: ShapeSubscriptionQuery, identity: SubscriptionIdentity): Promise<"ok" | undefined | RelayedError>;
     abstract announce(): Promise<boolean>;
     abstract announceDrain(closing: ShardSocketLike): Promise<void>;
     abstract releaseRelayShapes(ws: ShardSocketLike, subId?: string): Promise<void>;
@@ -7435,6 +7419,12 @@ interface RelayWhisperAuthorize {
     topic: string;
     type: "relay_whisper_authorize";
 }
+```
+
+### `RelayedError` (type)
+
+```ts
+type RelayedError = Pick<ErrorBody, "code" | "docsUrl" | "hint" | "message" | "why">;
 ```
 
 ### `ReplicaBootstrapFrame` (interface)

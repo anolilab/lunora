@@ -1,7 +1,7 @@
 import type { ArgsOf, FunctionReference, ReturnOf } from "@lunora/client";
+import { subscriptionFailure } from "@lunora/client";
 import type { QuerySource, QueryValue } from "@lunora/client/query";
 import { createQuerySubscription } from "@lunora/client/query";
-import { getCatalogEntry, LunoraError } from "@lunora/errors";
 import { stableWireKey } from "@lunora/wire";
 import type { MaybeRefOrGetter, Ref } from "vue";
 import { onScopeDispose, ref, shallowRef, toValue, watch } from "vue";
@@ -83,18 +83,8 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
                         error.value = undefined;
                     },
                     onError: (subscriptionError) => {
-                        // Preserve the server-supplied `code` so consumers of the
-                        // `error` ref can branch on the error kind (UNAUTHORIZED
-                        // vs NOT_FOUND, …) instead of only seeing a flat message.
-                        // The wire carries no status; passing one keeps this rebuild from warning about the code.
-                        error.value = Object.assign(
-                            subscriptionError.code === undefined
-                                ? new Error(subscriptionError.message)
-                                : new LunoraError(subscriptionError.code, subscriptionError.message, {
-                                      status: getCatalogEntry(subscriptionError.code)?.status ?? 500,
-                                  }),
-                            subscriptionError.why === undefined ? {} : { why: subscriptionError.why },
-                        );
+                        // The server-supplied `code`, `hint`, `docsUrl` and `why` ride on the error, as on the other bindings.
+                        error.value = subscriptionFailure(subscriptionError);
                         data.value = undefined;
                         // `UseQueryOptions.onError` is part of this composable's
                         // surface; forward the raw wire error (code included) so a

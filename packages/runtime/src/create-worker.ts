@@ -88,7 +88,7 @@ import { beginCronRun, endCronRun } from "./cron-runs";
 import { buildDataMovementAdminRoutes } from "./data-movement-admin-routes";
 import { createDeploymentPause, PAUSE_PATH, PAUSED_QUEUE_RETRY_SECONDS } from "./deployment-pause";
 import type { FunctionArgumentDescriptor } from "./describe-args";
-import { LunoraError, toErrorResponse } from "./errors";
+import { errorFromShardAnswer, LunoraError, toErrorResponse } from "./errors";
 import type { ExplainableFunction } from "./explain-access-rpc";
 import { buildExplainAccess, EXPLAIN_ACCESS_OP } from "./explain-access-rpc";
 import type { AuthDataPort } from "./export-sections";
@@ -851,40 +851,6 @@ const unsupportedLivePublisher = (): { publish: () => Promise<never>; revoke: ()
         );
 
     return { publish: unsupported("publish"), revoke: unsupported("revoke") };
-};
-
-/**
- * The error a shard's live publish route refused with. The shard answers
- * `{ error: { code, message } }` at the status it chose (`FORBIDDEN_TOPIC` 403,
- * `BAD_REQUEST` 400, `PAYLOAD_TOO_LARGE` 413), so the Worker rethrows that code,
- * message and status rather than flattening them to `INTERNAL`. A body that is
- * not the shard's error shape keeps `INTERNAL`, but at the HTTP status when that
- * is an error (a platform 413 or 429 HTML page), else 500.
- */
-const shardPublishRefusal = async (response: Response, topic: string, method: "publish" | "revoke" = "publish"): Promise<LunoraError> => {
-    const fallback = new LunoraError(`ctx.live.${method} to "${topic}" failed with HTTP ${String(response.status)}`, {
-        code: "INTERNAL",
-        status: response.status >= 400 ? response.status : 500,
-    });
-
-    let body: { error?: { code?: unknown; message?: unknown } } | null;
-
-    try {
-        body = await response.json();
-    } catch {
-        return fallback;
-    }
-
-    const error = body?.error;
-
-    if (typeof error?.code !== "string" || response.status < 400) {
-        return fallback;
-    }
-
-    return new LunoraError(typeof error.message === "string" ? error.message : `ctx.live.${method} to "${topic}" was refused`, {
-        code: error.code,
-        status: response.status,
-    });
 };
 
 /**
@@ -4331,7 +4297,10 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         );
 
         if (!response.ok) {
-            throw await shardPublishRefusal(response, topic);
+            throw await errorFromShardAnswer(response, {
+                failed: `ctx.live.publish to "${topic}" failed with HTTP ${String(response.status)}`,
+                refused: `ctx.live.publish to "${topic}" was refused`,
+            });
         }
     };
 
@@ -4358,7 +4327,10 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         );
 
         if (!response.ok) {
-            throw await shardPublishRefusal(response, topic, "revoke");
+            throw await errorFromShardAnswer(response, {
+                failed: `ctx.live.revoke to "${topic}" failed with HTTP ${String(response.status)}`,
+                refused: `ctx.live.revoke to "${topic}" was refused`,
+            });
         }
 
         const answer: { revoked?: unknown } = await response.json();

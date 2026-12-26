@@ -49,6 +49,7 @@ import type {
     OwnerRelayFrame,
     PromotionState,
     RelayDelta,
+    RelayedError,
     RelayedSocket,
     RelayFrame,
     RelayLiveFrame,
@@ -78,6 +79,17 @@ import type { SiblingStub } from "./sibling-channel";
 import { RELAY_SIGNATURE_HEADER, siblingSecretOf, siblingStub, signSiblingBody, verifySiblingBody } from "./sibling-channel";
 import { awaitWsDrain, trySendFrame } from "./subscription-delivery";
 import type { MutationDelta, ResolvedShape, ShapeSubscriptionQuery, ShardSocketLike, SocketAttachment, SubscriptionIdentity } from "./types";
+
+/** An error body as it crosses the relay hop: the code and message, and the client-visible detail when the body has any. */
+const relayedError = (body: RelayedError): RelayedError => {
+    return {
+        code: body.code,
+        message: body.message,
+        ...(body.docsUrl === undefined ? {} : { docsUrl: body.docsUrl }),
+        ...(body.hint === undefined ? {} : { hint: body.hint }),
+        ...(body.why === undefined ? {} : { why: body.why }),
+    };
+};
 
 /** Fixed relay-fan when a shard promotes (per-deployment via `LUNORA_RELAY_FAN`). */
 const DEFAULT_RELAY_FAN = 2;
@@ -719,7 +731,7 @@ abstract class RelayLink {
         subId: string,
         shape: ShapeSubscriptionQuery,
         identity: SubscriptionIdentity,
-    ): Promise<"ok" | undefined | { code: string; docsUrl?: string; message: string }>;
+    ): Promise<"ok" | undefined | RelayedError>;
 
     /**
      * A relay announces itself to its owner on its first subscriber (so the owner forwards to it); a no-op on an owner.
@@ -1053,7 +1065,7 @@ class OwnerRelay extends RelayLink {
     }
 
     // eslint-disable-next-line class-methods-use-this -- role hook: an owner serves its own shape subscribers locally, never through a relay
-    public override seedRelayShape(): Promise<"ok" | undefined | { code: string; docsUrl?: string; message: string }> {
+    public override seedRelayShape(): Promise<"ok" | undefined | RelayedError> {
         return Promise.resolve(undefined);
     }
 
@@ -1537,8 +1549,8 @@ class OwnerRelay extends RelayLink {
             // relaying raw error text to the subscribing socket.
             const { body } = toErrorBody(error, { fallbackCode: "SHAPE_RESOLVE_FAILED", redactedMessage: "shape resolution failed" });
 
-            // `docsUrl` rides the hop so a relayed subscriber gets the link `toErrorBody` resolved, custom ones included.
-            return { error: { code: body.code, message: body.message, ...(body.docsUrl === undefined ? {} : { docsUrl: body.docsUrl }) } };
+            // The detail rides the hop so a relayed subscriber gets what a local one does: the link `toErrorBody` resolved, custom ones included, and the `hint` and `why`.
+            return { error: relayedError(body) };
         }
 
         if (resolved === undefined) {
@@ -2265,7 +2277,7 @@ class RelayMember extends RelayLink {
         subId: string,
         shape: ShapeSubscriptionQuery,
         identity: SubscriptionIdentity,
-    ): Promise<"ok" | { code: string; docsUrl?: string; message: string }> {
+    ): Promise<"ok" | RelayedError> {
         if (!this.canAddressSiblings()) {
             return { code: "RELAY_MISCONFIGURED", message: "relay cannot address its owner" };
         }

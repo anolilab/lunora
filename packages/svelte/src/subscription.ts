@@ -1,7 +1,7 @@
 import type { ArgsOf, FunctionReference, LunoraClient, ReturnOf, SubscriptionAnswerCallback, SubscriptionErrorCallback, Unsubscribe } from "@lunora/client";
+import { subscriptionFailure } from "@lunora/client";
 import type { QuerySource, QueryValue } from "@lunora/client/query";
 import { createQuerySubscription } from "@lunora/client/query";
-import { getCatalogEntry, LunoraError } from "@lunora/errors";
 import type { Readable } from "svelte/store";
 import { readable, writable } from "svelte/store";
 
@@ -122,17 +122,8 @@ function subscription<F extends FunctionReference, S extends QuerySource = "netw
                         errorStore.set(undefined);
                     },
                     onError: (subscriptionError) => {
-                        // Preserve the server-supplied `code` (matching Vue/Solid's
-                        // subscription primitives) so consumers can branch on it.
-                        // The wire carries no status; passing one keeps this rebuild from warning about the code.
-                        const error = Object.assign(
-                            subscriptionError.code === undefined
-                                ? new Error(subscriptionError.message)
-                                : new LunoraError(subscriptionError.code, subscriptionError.message, {
-                                      status: getCatalogEntry(subscriptionError.code)?.status ?? 500,
-                                  }),
-                            subscriptionError.why === undefined ? {} : { why: subscriptionError.why },
-                        );
+                        // The server-supplied `code`, `hint`, `docsUrl` and `why` ride on the error, as on the other bindings.
+                        const error = subscriptionFailure(subscriptionError);
 
                         // Rows of a refused subscription must not stay on screen; a local source falls back to the replica's.
                         set(undefined);

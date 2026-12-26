@@ -56,6 +56,42 @@ describe("useSubscription", () => {
         });
     });
 
+    it("keeps the server hint and docsUrl on the surfaced Error", async () => {
+        expect.hasAssertions();
+
+        const mock = createMockClient();
+
+        const Probe = (): ReactElement => {
+            const { error } = useSubscription(makeRef("messages:list"), EMPTY_ARGS);
+            const { docsUrl, hint } = (error ?? {}) as { docsUrl?: string; hint?: string };
+
+            return <div data-testid="probe">{error === undefined ? "ok" : `${hint ?? "no-hint"} ${docsUrl ?? "no-docs"}`}</div>;
+        };
+
+        render(
+            <LunoraProvider client={mock.asClient}>
+                <Probe />
+            </LunoraProvider>,
+        );
+
+        await waitFor(() => {
+            expect(mock.subscribe).toHaveBeenCalledTimes(1);
+        });
+
+        await act(async () => {
+            mock.emitError("messages:list", {
+                code: "CONFLICT",
+                message: "stale",
+                hint: "Re-read the row and retry.",
+                docsUrl: "https://docs.example.test/errors#conflict",
+            });
+        });
+
+        await waitFor(() => {
+            expect(screen.getByTestId("probe").textContent).toBe("Re-read the row and retry. https://docs.example.test/errors#conflict");
+        });
+    });
+
     it("keeps the server error code on the surfaced Error", async () => {
         expect.hasAssertions();
 

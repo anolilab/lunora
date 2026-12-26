@@ -2647,6 +2647,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `subscriptionFailure` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ## `lunorash/client/admin`
 
 ### `LunoraAdminClient` (class)

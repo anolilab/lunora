@@ -1,7 +1,8 @@
-import type { ErrorBody } from "@lunora/errors";
 import { LunoraError } from "@lunora/errors";
 import { describe, expect, it } from "vitest";
 
+import type { OptionalKey } from "../../errors/__tests__/helpers/error-envelope";
+import { failureOf, FIELDS, KEYS } from "../../errors/__tests__/helpers/error-envelope";
 import type { HttpActionCtx as HttpActionContext } from "../src/index";
 import { httpAction, httpRoute, httpRouter } from "../src/index";
 
@@ -13,22 +14,7 @@ import { httpAction, httpRoute, httpRouter } from "../src/index";
  * until it has a value, and then fails the test until each transport carries it or records why it does not.
  */
 
-type OptionalKey = Exclude<keyof ErrorBody, "code" | "message">;
-
-const FIELDS: { [Key in OptionalKey]-?: NonNullable<ErrorBody[Key]> } = {
-    committed: true,
-    data: { retryAfterMs: 1500 },
-    docsUrl: "https://docs.example.test/errors#conflict",
-    hint: "Re-read the row and retry.",
-    why: "The row moved while the handler ran.",
-};
-
-const KEYS = Object.keys(FIELDS) as OptionalKey[];
-
-const failure = (): LunoraError =>
-    Object.assign(new LunoraError("CONFLICT", "stale", { data: FIELDS.data, docsUrl: FIELDS.docsUrl, hint: FIELDS.hint, why: FIELDS.why }), {
-        committed: FIELDS.committed,
-    });
+const failure = (): LunoraError => failureOf(LunoraError);
 
 const context = {} as HttpActionContext;
 

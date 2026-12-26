@@ -128,6 +128,24 @@ describe(useSubscription, () => {
         scope.stop();
     });
 
+    it("keeps the SubscriptionError hint and docsUrl on the error ref", () => {
+        const fake = createFakeClient();
+
+        const scope = effectScope();
+        const { error } = scope.run(() => fake.provide(() => useSubscription(msgRef, args)))!;
+
+        fake.subscribeCalls[0]?.options.onError?.({
+            code: "CONFLICT",
+            message: "stale",
+            hint: "Re-read the row and retry.",
+            docsUrl: "https://docs.example.test/errors#conflict",
+        });
+
+        expect(error.value).toMatchObject({ docsUrl: "https://docs.example.test/errors#conflict", hint: "Re-read the row and retry." });
+
+        scope.stop();
+    });
+
     it("preserves the SubscriptionError code on the error ref", () => {
         const fake = createFakeClient();
 

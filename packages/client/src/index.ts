@@ -72,6 +72,7 @@ export type {
     SubscriptionState,
 } from "./subscription";
 export { SubscriptionRegistry } from "./subscription";
+export { default as subscriptionFailure } from "./subscription-failure";
 export type {
     AdminTokenIdentity,
     AdminTokenSummary,
