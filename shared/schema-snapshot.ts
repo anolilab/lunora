@@ -534,13 +534,16 @@ const objectCovers = (old: FieldSnapshot, field: FieldSnapshot): boolean => {
     }
 
     const oldFields = old.fields ?? {};
+    const newFields = field.fields;
 
+    // Own keys only: a field named `constructor` or `toString` is found on every plain object, so a bare lookup or `in` would read
+    // a required key that is new as one the old shape already had.
     return (
         Object.entries(oldFields).every(([key, oldMember]) => {
-            const member = field.fields?.[key];
+            const member = Object.hasOwn(newFields, key) ? newFields[key] : undefined;
 
             return member !== undefined && covers(oldMember, member, false);
-        }) && Object.entries(field.fields).every(([key, member]) => key in oldFields || member.optional)
+        }) && Object.entries(newFields).every(([key, member]) => Object.hasOwn(oldFields, key) || member.optional)
     );
 };
 
@@ -560,9 +563,10 @@ const shapeCovers = (old: Alternative, field: Alternative): boolean => {
             return objectCovers(old, field);
         }
         case "record": {
-            // The key shape stays as it was: a key that is no longer accepted strands the entries stored under it.
+            // The keys widen like any other value: one that is no longer accepted (a pattern added to the key validator) strands the
+            // entries stored under it.
             return old.key !== undefined && field.key !== undefined && old.of !== undefined && field.of !== undefined
-                ? shapeForm(old.key) === shapeForm(field.key) && covers(old.of, field.of, false)
+                ? covers(old.key, field.key, false) && covers(old.of, field.of, false)
                 : shapeForm(old) === shapeForm(field);
         }
         default: {

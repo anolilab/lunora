@@ -471,12 +471,19 @@ const scaffoldLine = (table: string): string => `      lunora migrate create bac
  */
 const noOpMigrationLines = (uncovered: ReadonlyArray<DriftChange>, identityIds: ReadonlyArray<string>, skippingIds: ReadonlyArray<string>): string[] => {
     const lines: string[] = [];
+    const returning = identityIds.filter((id) => !skippingIds.includes(id));
+    const owesBackfill = uncovered.some((change) => change.identityRewrites !== true);
+    const owesStamp = uncovered.some((change) => change.identityRewrites === true);
 
-    if (identityIds.length > 0 && uncovered.some((change) => change.identityRewrites !== true)) {
-        lines.push(`  • Migration(s) ${identityIds.join(", ")} return each document unchanged, so they rewrite no row and cover nothing. Fill in \`up\`.\n`);
+    if (returning.length > 0 && owesBackfill) {
+        lines.push(`  • Migration(s) ${returning.join(", ")} return each document unchanged, so they rewrite no row and cover nothing. Fill in \`up\`.\n`);
     }
 
-    if (skippingIds.length > 0 && uncovered.some((change) => change.identityRewrites === true)) {
+    if (skippingIds.length > 0 && owesBackfill) {
+        lines.push(`  • Migration(s) ${skippingIds.join(", ")} return nothing, so they rewrite no row and cover nothing. Fill in \`up\`.\n`);
+    }
+
+    if (skippingIds.length > 0 && owesStamp) {
         lines.push(
             `  • Migration(s) ${skippingIds.join(", ")} return nothing, so the runner leaves every row alone and stamps no commit sequence. Return the document instead.\n`,
         );
