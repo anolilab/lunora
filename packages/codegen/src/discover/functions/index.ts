@@ -16,6 +16,7 @@ import type {
 } from "ts-morph";
 import { Node, SyntaxKind, VariableDeclarationKind } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../../shared/compare-code-units";
 import declaredOutputWins from "../../declared-output";
 import type { ExposeCacheIR, FunctionIR, ValidatorIR } from "../../ir";
 import { parseFrom, parseValidatorReadingShapes, resolveObjectLiteral } from "../../parse-validator";
@@ -1115,14 +1116,14 @@ const discoverFunctions = (project: Project, lunoraDirectory: string, options: {
     const listenerCalls = new Map<CallExpression, Set<Node | undefined>>();
 
     // Sorted, so which module keeps a re-exported listener's event does not depend on the walk order.
-    for (const filePath of filePaths.toSorted((a, b) => a.localeCompare(b))) {
+    for (const filePath of filePaths.toSorted(compareCodeUnits)) {
         const source: SourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
         const relativePath = lunoraRelativePath(lunoraDirectory, filePath);
 
         functions.push(...discoverFileFunctions(source, relativePath, options.lazyFunctions === true, join(lunoraDirectory, "events.ts"), listenerCalls));
     }
 
-    functions.sort((a, b) => `${a.filePath}:${a.exportName}`.localeCompare(`${b.filePath}:${b.exportName}`));
+    functions.sort((a, b) => compareCodeUnits(`${a.filePath}:${a.exportName}`, `${b.filePath}:${b.exportName}`));
 
     assertNoNamespaceCollision(functions);
     assertUniqueRoomNames(functions);

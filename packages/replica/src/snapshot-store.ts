@@ -48,7 +48,7 @@ export class InMemorySnapshotStore implements SnapshotStore {
         // The SnapshotStore contract intentionally uses `null` to mean
         // "missing" so callers can distinguish a stored `undefined` from
         // a missing key.
-        // eslint-disable-next-line unicorn/no-null
+        // eslint-disable-next-line unicorn/no-null -- the SnapshotStore contract uses `null` for a missing key
         return Promise.resolve(value === undefined ? null : structuredClone(value));
     }
 

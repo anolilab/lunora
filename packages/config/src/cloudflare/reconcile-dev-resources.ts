@@ -12,6 +12,7 @@ import { existsSync } from "node:fs";
 
 import { parse as parseJsonc } from "jsonc-parser";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { applyModify } from "../jsonc-edit";
 import join from "../path";
 import bindingNameOwner from "./binding-name-owner";
@@ -144,7 +145,7 @@ const mirrorResourceBindings = (
         result.updated.push(...updated);
 
         if (ours.length > 0) {
-            result.owned[section] = ours.map(([name]) => name).toSorted((a, b) => a.localeCompare(b));
+            result.owned[section] = ours.map(([name]) => name).toSorted(compareCodeUnits);
         }
     }
 

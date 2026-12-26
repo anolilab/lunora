@@ -4,6 +4,7 @@ import type { Expression, ObjectLiteralExpression, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
 import { moduleOf } from "../../../../shared/architecture-manifest";
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { diagnosticAt } from "../diagnostics";
 import type { ModuleIR, SchemaIR } from "../ir";
 import { sanitizeNamespace } from "../paths";
@@ -118,7 +119,7 @@ const discoverModules = (project: Project, lunoraDirectory: string): ModuleIR[] 
         }
     }
 
-    return modules.toSorted((a, b) => a.name.localeCompare(b.name));
+    return modules.toSorted((a, b) => compareCodeUnits(a.name, b.name));
 };
 
 /**
@@ -149,7 +150,7 @@ const mergeInstalledComponents = (declared: ReadonlyArray<ModuleIR>, schema: Sch
             return { installed: true, name: key, ...(fromPackage ? { ownsFolder: false as const } : {}), tables: tables.map((table) => table.name) };
         });
 
-    return [...merged, ...installed].toSorted((a, b) => a.name.localeCompare(b.name));
+    return [...merged, ...installed].toSorted((a, b) => compareCodeUnits(a.name, b.name));
 };
 
 /** Reject a module nested inside another (a component counts): a file belongs to one module. */

@@ -68,6 +68,7 @@
  * type system, and neither invents a value.
  */
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import type { OpenRpcDocument } from "./spec";
 import { commentText, kotlinLiteral, modelSources, stringLiteral, toPascalCase } from "./spec";
 
@@ -241,7 +242,7 @@ const constUnion = (schema: Record<string, unknown>): ReadonlyArray<string> | un
         return undefined;
     }
 
-    return [...new Set(values as ReadonlyArray<string>)].toSorted((a, b) => a.localeCompare(b));
+    return [...new Set(values as ReadonlyArray<string>)].toSorted(compareCodeUnits);
 };
 
 /**
@@ -458,7 +459,7 @@ const jvmDeclarations = (document: OpenRpcDocument): ReadonlyArray<JvmDeclaratio
         }
     }
 
-    return [...declarations.values()].toSorted((a, b) => a.name.localeCompare(b.name));
+    return [...declarations.values()].toSorted((a, b) => compareCodeUnits(a.name, b.name));
 };
 
 /** The two-line generated banner, as `//` comments. */

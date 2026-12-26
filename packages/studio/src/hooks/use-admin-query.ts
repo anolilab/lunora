@@ -310,7 +310,7 @@ function useAdminQuery<T>(path: string, args: Record<string, unknown>, options: 
         // exists for the read leg of the same swap. Omitting it left the live
         // bridge bound to the closed client for the life of the mount — the panel
         // re-fetched and looked fixed while it had silently stopped streaming.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- the omitted dependencies are covered by `keySignature` or are provider-stable, see above
     }, [client, keySignature, enabled, live]);
 
     // When the read is gated off or live mode is disabled the subscription effect

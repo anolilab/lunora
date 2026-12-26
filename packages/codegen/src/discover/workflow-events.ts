@@ -2,6 +2,7 @@ import { LunoraError } from "@lunora/errors";
 import type { Project, SourceFile } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { diagnosticAt } from "../diagnostics";
 import type { WorkflowEventIR } from "../ir";
 import { descendantsOfKind, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
@@ -103,7 +104,7 @@ const discoverWorkflowEvents = (project: Project, lunoraDirectory: string): Work
         seen.set(event.type, event);
     }
 
-    return events.toSorted((a, b) => a.type.localeCompare(b.type));
+    return events.toSorted((a, b) => compareCodeUnits(a.type, b.type));
 };
 
 export default discoverWorkflowEvents;

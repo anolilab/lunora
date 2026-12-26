@@ -1,6 +1,7 @@
 import { LunoraError } from "@lunora/errors";
 
 import { AGENT_RUNTIME_FUNCTIONS } from "../../../../shared/agent-naming";
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import type { AgentIR, FunctionIR, HttpRouteIR, MutatorIR, ShapeIR, WorkflowIR } from "../ir";
 import pascalCase from "../pascal-case";
 import { sanitizeNamespace } from "../paths";
@@ -100,7 +101,7 @@ export interface WorkflowReference<Params = Record<string, unknown>> {
 `;
 
     if (workflows.length > 0) {
-        const sorted = [...workflows].toSorted((a, b) => a.exportName.localeCompare(b.exportName));
+        const sorted = [...workflows].toSorted((a, b) => compareCodeUnits(a.exportName, b.exportName));
         const refMembers = sorted
             .map((workflow) => `    ${workflow.exportName}: WorkflowReference<WorkflowParamsInputOf<typeof lunoraWorkflowDefinitions.${workflow.exportName}>>;`)
             .join("\n");
@@ -125,7 +126,7 @@ ${objectMembers}
     }
 
     if (agents.length > 0) {
-        const sorted = [...agents].toSorted((a, b) => a.exportName.localeCompare(b.exportName));
+        const sorted = [...agents].toSorted((a, b) => compareCodeUnits(a.exportName, b.exportName));
         const refMembers = sorted.map((agent) => `    ${agent.exportName}: WorkflowReference<AgentRunInput>;`).join("\n");
         const objectMembers = sorted
             .map(
@@ -162,7 +163,7 @@ ${objectMembers}
  * is auto-registered without touching this file — only the typed api surface
  * below is pinned by hand.
  */
-const agentRuntimeFunctionNames = (): ReadonlyArray<string> => Object.keys(AGENT_RUNTIME_FUNCTIONS).toSorted((a, b) => a.localeCompare(b));
+const agentRuntimeFunctionNames = (): ReadonlyArray<string> => Object.keys(AGENT_RUNTIME_FUNCTIONS).toSorted(compareCodeUnits);
 
 /** Names the app registered itself under the `agents` namespace — they win over auto-registration. */
 const takenAgentFunctionNames = (functions: ReadonlyArray<FunctionIR>): ReadonlySet<string> =>

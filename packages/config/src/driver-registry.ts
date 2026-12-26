@@ -15,6 +15,7 @@
  * the wrong provider — the one failure mode this resolution must never have.
  */
 
+import { compareCodeUnits } from "../../../shared/compare-code-units";
 import CELLD_DRIVER from "./celld/celld-driver";
 import CLOUDFLARE_DRIVER from "./cloudflare/cloudflare-driver";
 import type { DeployDriver, ProjectionPurpose, ToolchainCommand } from "./deploy-driver";
@@ -34,7 +35,7 @@ const DEPLOY_DRIVERS: Readonly<Record<string, DeployDriver>> = {
 };
 
 /** The ids a caller may select, for error messages and `--target` help text. */
-const deployTargetIds = (): ReadonlyArray<string> => Object.keys(DEPLOY_DRIVERS).toSorted((a, b) => a.localeCompare(b));
+const deployTargetIds = (): ReadonlyArray<string> => Object.keys(DEPLOY_DRIVERS).toSorted(compareCodeUnits);
 
 /**
  * Resolve a target name to its driver.

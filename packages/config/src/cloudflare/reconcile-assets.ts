@@ -1,3 +1,4 @@
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { isPlainObject } from "../../../../shared/is-plain-object";
 import { applyModify } from "../jsonc-edit";
 import type { Manifest } from "./lunora-manifest";
@@ -167,7 +168,7 @@ const planRunWorkerFirst = (routes: ReadonlyArray<string>): { rules: string[]; w
     const all = [...LUNORA_WORKER_FIRST_PATHS, ...routeRules];
     const kept = [...new Set(all)]
         .filter((rule) => !all.some((wider) => coveredBy(rule, wider)) && !LUNORA_WORKER_FIRST_PATHS.includes(rule))
-        .toSorted((a, b) => a.localeCompare(b));
+        .toSorted(compareCodeUnits);
     const room = MAX_RUN_WORKER_FIRST_RULES - LUNORA_WORKER_FIRST_PATHS.length;
 
     if (kept.length > room) {
@@ -268,7 +269,7 @@ const planSpaRunWorkerFirst = (workerRules: ReadonlyArray<string>, staticPaths: 
     );
     const negatives = exempt
         .filter((path) => !exempt.some((wider) => coveredBy(path, wider)))
-        .toSorted((a, b) => a.localeCompare(b))
+        .toSorted(compareCodeUnits)
         .map((path) => `!${path}`);
     const room = MAX_RUN_WORKER_FIRST_RULES - 1;
     const warnings =

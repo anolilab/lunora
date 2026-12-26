@@ -6,6 +6,7 @@ import { queueBindingName, queueDefaultName } from "@lunora/queue";
 import type { CallExpression, Expression, Identifier, ObjectLiteralExpression, Project, SourceFile } from "ts-morph";
 import { Node } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { diagnosticAt } from "../diagnostics";
 import type { QueueIR, TopicIR } from "../ir";
 import { declarationLineOf, findObjectProperty, lunoraRelativePath, stringPropertyFor, unwrapToCallExpression } from "./ast";
@@ -409,11 +410,11 @@ const discoverQueueDeclarations = (project: Project, lunoraDirectory: string): {
     // Every file is added before any is read, so a subscription's imported topic resolves.
     const sources = queueFilesIn(project, lunoraDirectory).map((path) => project.getSourceFile(path) ?? project.addSourceFileAtPath(path));
     const { queues, topics } = queuesFromSources(sources, lunoraDirectory);
-    const sortedQueues = queues.toSorted((a, b) => a.exportName.localeCompare(b.exportName));
+    const sortedQueues = queues.toSorted((a, b) => compareCodeUnits(a.exportName, b.exportName));
 
     assertUniqueNames(sortedQueues);
 
-    return { queues: sortedQueues, topics: topics.toSorted((a, b) => a.exportName.localeCompare(b.exportName)) };
+    return { queues: sortedQueues, topics: topics.toSorted((a, b) => compareCodeUnits(a.exportName, b.exportName)) };
 };
 
 /** The queues half of {@link discoverQueueDeclarations} — what the config layer reconciles into wrangler. */

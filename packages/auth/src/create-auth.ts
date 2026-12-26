@@ -307,7 +307,7 @@ const hardenAuthOptions = (options: BetterAuthOptions): BetterAuthOptions => {
             throw new LunoraError("INTERNAL", message);
         }
 
-        // eslint-disable-next-line no-console
+        // eslint-disable-next-line no-console -- a configuration warning for the developer, shown for a local `http://` origin
         console.warn(message);
     }
 

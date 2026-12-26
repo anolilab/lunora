@@ -31,6 +31,7 @@
  */
 import { LunoraError } from "@lunora/errors";
 
+import { compareCodeUnits } from "../../../shared/compare-code-units";
 import type { DriftChange, FieldSnapshot, IndexSnapshot, RelationSnapshot, SchemaSnapshot, TableSnapshot } from "../../../shared/schema-snapshot";
 import { diffSchemaSnapshots, parseSnapshotJson, SCHEMA_SNAPSHOT_VERSION, sortKeys } from "../../../shared/schema-snapshot";
 import comparableTypeText from "./comparable-type-text";
@@ -533,7 +534,7 @@ const blockedReason = (
 
         const example = coverage.table ?? uncovered.find((entry) => entry.table !== undefined)?.table ?? "users";
         const declaration = `{ ${Object.entries(coverage)
-            .toSorted(([first], [second]) => first.localeCompare(second))
+            .toSorted(([first], [second]) => compareCodeUnits(first, second))
             .map(
                 ([key, value]) =>
                     `${key}: ${

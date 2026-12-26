@@ -9,6 +9,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import type { FormattingOptions } from "jsonc-parser";
 import { applyEdits, findNodeAtLocation, modify, parseTree } from "jsonc-parser";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import join from "../path";
 
 /** Leading whitespace of the first indented line — the file's own indent unit. */
@@ -67,7 +68,7 @@ const readManifest = (projectRoot: string): Manifest | undefined => {
 const canonical = (value: unknown): string | undefined =>
     JSON.stringify(value, (_key, item: unknown) =>
         typeof item === "object" && item !== null && !Array.isArray(item)
-            ? Object.fromEntries(Object.entries(item).toSorted(([a], [b]) => a.localeCompare(b)))
+            ? Object.fromEntries(Object.entries(item).toSorted(([a], [b]) => compareCodeUnits(a, b)))
             : item,
     );
 

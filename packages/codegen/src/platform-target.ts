@@ -42,6 +42,7 @@ import type { PlatformCapabilities } from "@lunora/platform";
 import { CELLD_CAPABILITIES, CLOUDFLARE_CAPABILITIES, NODE_CAPABILITIES } from "@lunora/platform";
 import type { StudioFeaturesResult } from "@lunora/shard-engine";
 
+import { compareCodeUnits } from "../../../shared/compare-code-units";
 import type { CapabilityKey } from "./capabilities";
 import type { CloudflareModuleImport } from "./discover/cloudflare-modules";
 import type { FeatureUsage } from "./discover/feature-usage";
@@ -209,7 +210,7 @@ const platformFeatureAvailable = (target: string, feature: PlatformFeatureKey): 
  * lives.
  * @returns the registered matrix ids, sorted.
  */
-const platformMatrixIds = (): ReadonlyArray<string> => Object.keys(PLATFORM_MATRICES).toSorted((a, b) => a.localeCompare(b));
+const platformMatrixIds = (): ReadonlyArray<string> => Object.keys(PLATFORM_MATRICES).toSorted(compareCodeUnits);
 
 /** A platform feature key in the `@lunora/platform` capability matrix. */
 type PlatformFeatureKey = keyof PlatformCapabilities["features"];
@@ -880,7 +881,7 @@ const studioPlatformFor = (target: string): StudioFeaturesResult["platform"] => 
     const unsupported = Object.entries(matrix.features)
         .filter(([, capability]) => capability.level === "unsupported")
         .map(([key]) => key)
-        .toSorted((a, b) => a.localeCompare(b));
+        .toSorted(compareCodeUnits);
 
     return { id: matrix.id, name: matrix.name, unsupported };
 };

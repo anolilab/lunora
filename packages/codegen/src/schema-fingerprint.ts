@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { compareCodeUnits } from "../../../shared/compare-code-units";
 import { listLunoraSourceFiles } from "./discover/ast";
 
 /**
@@ -46,7 +47,7 @@ const fingerprintSchemaSources = (schemaDirectory: string): string => {
 
     const hash = createHash("sha256");
 
-    for (const path of paths.toSorted((a, b) => a.localeCompare(b))) {
+    for (const path of paths.toSorted(compareCodeUnits)) {
         try {
             hash.update(path).update("\u0000").update(readFileSync(path));
         } catch {

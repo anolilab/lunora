@@ -11,6 +11,7 @@ import type {
 } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { diagnosticAt } from "../diagnostics";
 import type { MigrationIR } from "../ir";
 import { isServerPackageModule } from "../module-specifiers";
@@ -308,7 +309,7 @@ const discoverMigrations = (project: Project, lunoraDirectory: string): Migratio
         }
     }
 
-    migrations.sort((a, b) => a.id.localeCompare(b.id));
+    migrations.sort((a, b) => compareCodeUnits(a.id, b.id));
     assertUniqueIds(migrations);
 
     return migrations;

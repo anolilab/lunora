@@ -1,3 +1,4 @@
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import type { IdentityIR } from "../ir";
 import type { ResolvedAppOptions } from "./app-helpers";
 import { hasEmailAgents, hasLiveStreamMounts, hasShardedTables } from "./app-helpers";
@@ -64,7 +65,7 @@ const buildGlobalImports = (hasGlobal: boolean, hasAuth: boolean, hasNamed: bool
 
     return [
         `import type { D1CtxDbOptions, D1DatabaseLike, D1Exec } from "@lunora/d1";`,
-        `import { ${names.toSorted((left, right) => left.localeCompare(right)).join(", ")} } from "@lunora/d1";`,
+        `import { ${names.toSorted(compareCodeUnits).join(", ")} } from "@lunora/d1";`,
     ];
 };
 
@@ -141,7 +142,7 @@ const buildRuntimeImports = (options: ResolvedAppOptions): string[] => {
     ].join(", ");
 
     return [
-        `import type { ${[...runtimeTypeImports].toSorted((a, b) => a.localeCompare(b)).join(", ")} } from "${runtimeModule}";`,
+        `import type { ${[...runtimeTypeImports].toSorted(compareCodeUnits).join(", ")} } from "${runtimeModule}";`,
         `import { ${runtimeValueImports} } from "${runtimeModule}";`,
     ];
 };

@@ -526,7 +526,7 @@ const containerContext = (context: ParseContext, sensitiveSubtree: boolean): Par
 // `: never` return as a control-flow assertion — callers rely on this to narrow
 // `value` after `if (!check) fail(...)`. `func-style` is disabled here because
 // an arrow const loses that narrowing and surfaces no-unsafe-call downstream.
-// eslint-disable-next-line func-style
+// eslint-disable-next-line func-style -- an arrow const loses the narrowing of `never` at call sites
 function fail(context: ParseContext, expected: string, received: unknown, options?: { redactValue?: boolean }): never {
     if (context.probe === true) {
         throw PROBE_MISS;

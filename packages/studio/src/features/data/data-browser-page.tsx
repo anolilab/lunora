@@ -360,11 +360,9 @@ const DataBrowserPage = ({
                 </p>
             )}
 
-            {browser.writeNotice !== null && (
-                <p className="text-sm text-muted-foreground" data-testid="db-write-notice" role="status">
-                    {browser.writeNotice}
-                </p>
-            )}
+            <p className="text-sm text-muted-foreground" data-testid="db-write-notice" role="status">
+                {browser.writeNotice}
+            </p>
         </div>
 
         {browser.viewMode === "table" && page.rows.length === 0 && (

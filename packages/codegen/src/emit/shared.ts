@@ -1,5 +1,6 @@
 import { LunoraError } from "@lunora/errors";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import type { AgentIR, FunctionIR, JurisdictionIR, MutatorIR, ShapeIR, TableIR, ValidatorIR } from "../ir";
 import toJsLiteral from "../js-literal";
 import LITERAL_VALUE_RE from "../literal-value";
@@ -162,7 +163,7 @@ const groupByFileSorted = <T extends { filePath: string }>(entries: ReadonlyArra
         namespaces.set(entry.filePath, list);
     }
 
-    return [...namespaces.entries()].toSorted(([a], [b]) => a.localeCompare(b));
+    return [...namespaces.entries()].toSorted(([a], [b]) => compareCodeUnits(a, b));
 };
 
 interface NamespaceNode<T> {
@@ -226,9 +227,9 @@ const renderNamespaceTree = <T extends { exportName: string; filePath: string }>
             );
         }
 
-        const leaves = list.toSorted((a, b) => a.exportName.localeCompare(b.exportName)).map((entry) => `${indent}${renderLeaf(entry)}`);
+        const leaves = list.toSorted((a, b) => compareCodeUnits(a.exportName, b.exportName)).map((entry) => `${indent}${renderLeaf(entry)}`);
         const nested = [...node.children.entries()]
-            .toSorted(([a], [b]) => a.localeCompare(b))
+            .toSorted(([a], [b]) => compareCodeUnits(a, b))
             .map(([key, child]) => `${indent}${renderKey(key)}: {\n${render(child, depth + 1).join("\n")}\n${indent}}${terminator}`);
 
         return [...leaves, ...nested];

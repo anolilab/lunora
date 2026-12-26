@@ -1,3 +1,4 @@
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import type { BespokeShardKey, CapabilityDescriptor, CapabilityKey, ShardBindingFacet, ShardEnvBinding } from "../capabilities";
 import { CAPABILITIES } from "../capabilities";
 import type { EnvIR } from "../ir";
@@ -56,7 +57,7 @@ const renderThrowingStub = (
         ),
         ...getters.map((getter) => [getter, `    get ${getter}(): never {\n        ${missing}\n    },`] as const),
     ]
-        .toSorted(([a], [b]) => a.localeCompare(b))
+        .toSorted(([a], [b]) => compareCodeUnits(a, b))
         .map(([, member]) => member)
         .join("\n");
 
@@ -561,7 +562,7 @@ const emitBindingClientFragments = (property: string, moduleSpecifier: string, f
     }
 
     const bindingType = binding.bindingType ?? clientType;
-    const typeNames = [...new Set([bindingType, clientType])].toSorted((left, right) => left.localeCompare(right));
+    const typeNames = [...new Set([bindingType, clientType])].toSorted(compareCodeUnits);
 
     return {
         build: renderBindingBuild(property, clientType, binding),

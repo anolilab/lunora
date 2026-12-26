@@ -15,6 +15,7 @@
 import type { ObjectLiteralExpression, SourceFile } from "ts-morph";
 import { Node as TsNode, SyntaxKind, VariableDeclarationKind } from "ts-morph";
 
+import { compareCodeUnits } from "../../../shared/compare-code-units";
 import type { SecurityHeadersOptions } from "../../../shared/security-headers";
 import { HSTS_KEYS, SECURITY_HEADER_KEYS } from "../../../shared/security-headers";
 import { closestMatch } from "../../../shared/suggest";
@@ -78,7 +79,7 @@ const SECURITY_HEADER_SHAPES: Readonly<Record<keyof SecurityHeadersOptions, Fiel
 const SECURITY_HEADERS: FieldShape = {
     accepts: ["boolean", "object"],
     expected: "a boolean or an object",
-    keys: Object.fromEntries(SECURITY_HEADER_KEYS.toSorted((left, right) => left.localeCompare(right)).map((key) => [key, SECURITY_HEADER_SHAPES[key]])),
+    keys: Object.fromEntries(SECURITY_HEADER_KEYS.toSorted(compareCodeUnits).map((key) => [key, SECURITY_HEADER_SHAPES[key]])),
 };
 
 /** `value` with any `satisfies`, `as` or parenthesised wrapper peeled off. */

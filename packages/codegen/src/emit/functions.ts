@@ -1,5 +1,6 @@
 import { LunoraError } from "@lunora/errors";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import compileArgsValidator from "../compile-validator";
 import type { AgentIR, FunctionIR, MigrationIR, MutatorIR, ShapeIR, ValidatorIR } from "../ir";
 import toJsLiteral from "../js-literal";
@@ -30,7 +31,7 @@ const moduleAlias = (filePath: string, index: number): string => `lunora_${sanit
 const renderArgumentDescriptors = (args: Record<string, ValidatorIR>): string =>
     toJsLiteral(
         Object.entries(args)
-            .toSorted(([left], [right]) => left.localeCompare(right))
+            .toSorted(([left], [right]) => compareCodeUnits(left, right))
             .map(([name, original]) => {
                 const optional = original.kind === "optional";
                 const validator = optional ? (original.inner ?? { kind: "unknown" }) : original;

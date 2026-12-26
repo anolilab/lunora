@@ -1,3 +1,4 @@
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import type { CapabilityKey, CapabilityTier } from "../capabilities";
 import { CAPABILITIES } from "../capabilities";
 import type { AuthClaim } from "../discover/auth-claims";
@@ -56,7 +57,7 @@ const buildStorageBucketNames = (schema: SchemaIR, ruleBuckets: ReadonlyArray<st
         }
     }
 
-    return ["default", ...[...named].toSorted((a, b) => a.localeCompare(b))];
+    return ["default", ...[...named].toSorted(compareCodeUnits)];
 };
 
 interface EmitServerOptions {
@@ -148,7 +149,7 @@ const emitServer = ({
     // `SandboxContainerAccessor` for a `sandbox: true` container, whose `.get()`
     // adds the file, backup and mount helpers.
     const accessorType = (container: ContainerIR): string => (container.sandbox === true ? "SandboxContainerAccessor" : "ContainerAccessor");
-    const accessorTypes = [...new Set(containers.map((container) => accessorType(container)))].toSorted((a, b) => a.localeCompare(b));
+    const accessorTypes = [...new Set(containers.map((container) => accessorType(container)))].toSorted(compareCodeUnits);
     const containersTypeImport = containers.length > 0 ? `import type { ${accessorTypes.join(", ")} } from "@lunora/container";\n` : "";
     const containersActionField =
         containers.length > 0
@@ -296,7 +297,7 @@ ${workflows.map((workflow) => `    get(name: ${JSON.stringify(workflow.exportNam
     const queueTypeNames = [...(hasQueues ? ["QueueProducer"] : []), ...(hasTopics ? ["TopicPublisher"] : [])];
     // One namespace import per declaring file, `lunora/queues.ts` first under the bare name.
     const queueFiles = [...new Set([...sendableQueues, ...topics].map((entry) => entry.filePath))].toSorted(
-        (a, b) => Number(b === "queues") - Number(a === "queues") || a.localeCompare(b),
+        (a, b) => Number(b === "queues") - Number(a === "queues") || compareCodeUnits(a, b),
     );
     const queueNamespace = (filePath: string): string =>
         filePath === "queues" ? "lunoraQueueDefinitions" : `lunoraQueueDefinitions${String(queueFiles.indexOf(filePath))}`;

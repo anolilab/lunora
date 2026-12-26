@@ -108,7 +108,7 @@ const classifyChanges = (diff: TableDiff): { deletes: RowChange[]; inserts: RowC
 const mergeDiffs = (diffs: ReadonlyArray<TableDiff>): TableDiff | null => {
     if (diffs.length === 0) {
         // `null` is part of the public return contract for "nothing to merge".
-        // eslint-disable-next-line unicorn/no-null
+        // eslint-disable-next-line unicorn/no-null -- `null` is the public return contract for nothing to merge
         return null;
     }
 

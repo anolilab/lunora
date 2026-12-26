@@ -3,6 +3,7 @@ import { isAbsolute, join, resolve } from "node:path";
 
 import { ts } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { COMPANION_BINDING, COMPANION_SERVICE_NAME, companionDirectory, companionName, wranglerString } from "../companion";
 import type { ServiceBindingIR, ServiceIdentityIR } from "../ir";
 import type { ServiceLiteral } from "../project-config-file";
@@ -140,7 +141,7 @@ const resolveServiceBindings = (projectRoot: string): ServiceBindingIR[] => {
 
     const resolved = Object.entries(services?.declared ?? {})
         .map(([key, declaration]) => resolveService(projectRoot, key, declaration))
-        .toSorted((a, b) => a.name.localeCompare(b.name));
+        .toSorted((a, b) => compareCodeUnits(a.name, b.name));
 
     // `docParser` and `doc_parser` both become `SERVICE_DOC_PARSER`; one binding
     // cannot serve two keys.

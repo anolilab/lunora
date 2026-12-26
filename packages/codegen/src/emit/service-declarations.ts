@@ -3,6 +3,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 import { Project, ts } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import type { ServiceBindingIR } from "../ir";
 import { GENERATED_HEADER } from "./shared";
 
@@ -138,7 +139,7 @@ const treeStampOf = (directory: string, generatedDirectory: string): string | un
         return undefined;
     }
 
-    return [...new Set(entries)].toSorted((left, right) => left.localeCompare(right)).join("\n");
+    return [...new Set(entries)].toSorted(compareCodeUnits).join("\n");
 };
 
 /** The `node_modules` directory a package sits in, stepping past its `@scope` directory when it has one. */

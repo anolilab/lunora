@@ -17,6 +17,7 @@ import type {
 } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { diagnosticAt } from "../diagnostics";
 import type { MutatorIR } from "../ir";
 import { isServerSurfaceModule } from "../module-specifiers";
@@ -315,7 +316,7 @@ const discoverMutators = (project: Project, lunoraDirectory: string): MutatorIR[
     const source = project.getSourceFile(mutatorsPath) ?? project.addSourceFileAtPath(mutatorsPath);
     const mutators = mutatorsFromSource(source);
 
-    mutators.sort((a, b) => a.exportName.localeCompare(b.exportName));
+    mutators.sort((a, b) => compareCodeUnits(a.exportName, b.exportName));
 
     return mutators;
 };

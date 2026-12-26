@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { CallExpression, Identifier, Node as TsNode, Project, SourceFile } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { diagnosticAt } from "../diagnostics";
 import type { ShapeIR } from "../ir";
 import { isServerPackageModule } from "../module-specifiers";
@@ -234,7 +235,7 @@ const discoverShapes = (project: Project, lunoraDirectory: string): ShapeIR[] =>
     const source = project.getSourceFile(shapesPath) ?? project.addSourceFileAtPath(shapesPath);
     const shapes = shapesFromSource(source);
 
-    shapes.sort((a, b) => a.exportName.localeCompare(b.exportName));
+    shapes.sort((a, b) => compareCodeUnits(a.exportName, b.exportName));
 
     return shapes;
 };

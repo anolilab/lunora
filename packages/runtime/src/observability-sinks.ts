@@ -295,17 +295,17 @@ export const consoleSink = (options: OnlyErrorsOption = {}): ObservabilitySink =
             // `onlyErrors` filters the RPC summary stream; application log lines
             // are emitted whole so a developer still sees their `ctx.log` output.
             if (event.level === "error" || event.level === "fatal") {
-                // eslint-disable-next-line no-console
+                // eslint-disable-next-line no-console -- the console sink exists to write to the console
                 console.error("[lunora:log]", event.functionPath, event.message);
             } else {
-                // eslint-disable-next-line no-console
+                // eslint-disable-next-line no-console -- the console sink exists to write to the console
                 console.log("[lunora:log]", event.functionPath, event.message);
             }
         },
         onMetric: (event) => {
             // Measurements, like log lines, are the developer's own output and so
             // are never scoped by `onlyErrors`.
-            // eslint-disable-next-line no-console
+            // eslint-disable-next-line no-console -- the console sink exists to write to the console
             console.log("[lunora:metric]", `${event.name}=${String(event.value)}`, event.kind, event.functionPath);
         },
         onRpc: (event) => {
@@ -314,17 +314,17 @@ export const consoleSink = (options: OnlyErrorsOption = {}): ObservabilitySink =
             }
 
             if (event.ok) {
-                // eslint-disable-next-line no-console
+                // eslint-disable-next-line no-console -- the console sink exists to write to the console
                 console.log("[lunora:rpc]", event);
             } else {
-                // eslint-disable-next-line no-console
+                // eslint-disable-next-line no-console -- the console sink exists to write to the console
                 console.error("[lunora:rpc]", event);
             }
         },
         onSpan: (event) => {
             const status = event.ok ? "ok" : `error ${event.error?.type ?? ""}`.trim();
 
-            // eslint-disable-next-line no-console
+            // eslint-disable-next-line no-console -- the console sink exists to write to the console
             console.log("[lunora:span]", event.name, `${String(event.durationMs)}ms`, status, event.functionPath);
         },
     };
@@ -947,7 +947,7 @@ export const otlpSink = (options: OtlpSinkOptions): ObservabilitySink => {
                 ? " Further tailSampler failures from this sink are silenced until the isolate restarts."
                 : "";
 
-        // eslint-disable-next-line no-console
+        // eslint-disable-next-line no-console -- the observability pipeline has no sink to report its own failure to
         console.error(
             `[lunora:otlp] tailSampler threw for ${String(traces)} trace(s) in this flush window; keeping them (fail-open), so the sampling policy did NOT apply.${silencing}`,
             error,

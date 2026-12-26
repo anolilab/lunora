@@ -77,6 +77,12 @@ const CronScheduleAssistant = (): ReactElement | null => {
         fireAndForget(write());
     };
 
+    let reasonMessage: string | undefined;
+
+    if (reason !== undefined) {
+        reasonMessage = reason === "ai-error" ? t("The model could not be reached.") : t("The model did not return a schedule Cron Triggers accept.");
+    }
+
     return (
         <div className="flex flex-col gap-1.5" data-testid="cron-assistant">
             <div className="flex items-center gap-2">
@@ -128,11 +134,9 @@ const CronScheduleAssistant = (): ReactElement | null => {
                 </div>
             )}
 
-            {reason !== undefined && (
-                <p className="text-[11px] text-muted-foreground" data-testid="cron-assistant-reason" role="status">
-                    {reason === "ai-error" ? t("The model could not be reached.") : t("The model did not return a schedule Cron Triggers accept.")}
-                </p>
-            )}
+            <p className="text-[11px] text-muted-foreground" data-testid="cron-assistant-reason" role="status">
+                {reasonMessage}
+            </p>
         </div>
     );
 };

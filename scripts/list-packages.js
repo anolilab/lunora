@@ -15,6 +15,9 @@ const rootDir = join(__dirname, "..");
 const packagesDir = join(rootDir, "packages");
 const readmePath = join(rootDir, "README.md");
 
+/** Code-unit order: `localeCompare` follows the machine's locale and ICU data, so a generated file would differ between machines. */
+const compareCodeUnits = (left, right) => (left === right ? 0 : left < right ? -1 : 1);
+
 /**
  * Reads the `category:<slug>` tag from a package's project.json.
  * @param {string} packageDir - Absolute path to the package directory
@@ -134,7 +137,7 @@ const generateTableContent = (packagesByCategory) => {
             return 1;
         }
 
-        return a.localeCompare(b);
+        return compareCodeUnits(a, b);
     });
 
     for (const category of sortedCategories) {
@@ -144,7 +147,7 @@ const generateTableContent = (packagesByCategory) => {
         content += "| Package | Version | Description |\n";
         content += "| --- | --- | --- |\n";
 
-        packages.sort((a, b) => a.name.localeCompare(b.name));
+        packages.sort((a, b) => compareCodeUnits(a.name, b.name));
 
         for (const pkg of packages) {
             const packageLink = `[\`${pkg.name}\`](${pkg.path}/README.md)`;

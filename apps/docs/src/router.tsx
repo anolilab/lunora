@@ -6,7 +6,7 @@ import { NotFound } from "@/pages/not-found";
 
 import { routeTree } from "./routeTree.gen";
 
-// eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
+// eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types -- the router type is inferred from the generated route tree
 export const getRouter = () =>
     createTanStackRouter({
         defaultErrorComponent: DefaultCatchBoundary,

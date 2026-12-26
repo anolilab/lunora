@@ -1,5 +1,6 @@
 import type { JsonSchema } from "@lunora/values";
 
+import { compareCodeUnits } from "../../../shared/compare-code-units";
 import type { RestCachePolicy, RestFunctionKind } from "../../../shared/rest-surface";
 import { cacheControlValue, cacheVaryValue, restMethodForKind, restPathForFunction } from "../../../shared/rest-surface";
 import { moduleTagOf } from "./discover/modules";
@@ -383,13 +384,11 @@ const buildOpenApiDocument = (input: OpenApiEmitInput): Record<string, unknown> 
         paths[rest.path] = pathItem;
     }
 
-    const tags = [...tagNames]
-        .toSorted((a, b) => a.localeCompare(b))
-        .map((name) => {
-            const tagged = modules.find((candidate) => candidate.name === name);
+    const tags = [...tagNames].toSorted(compareCodeUnits).map((name) => {
+        const tagged = modules.find((candidate) => candidate.name === name);
 
-            return { description: tagged?.description ?? `Operations declared in \`lunora/${name}\`.`, name };
-        });
+        return { description: tagged?.description ?? `Operations declared in \`lunora/${name}\`.`, name };
+    });
 
     const document = {
         components: {

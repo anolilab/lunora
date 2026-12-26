@@ -65,10 +65,15 @@ export const anyRejection = {
         }
 
         const name = memberName(node.callee);
-        const [, onRejected] = node.arguments;
+        const [onFulfilled, onRejected] = node.arguments;
         const bareMatcher =
             /^(?:toBeDefined|toThrow|toThrowError)$/u.test(name ?? "") && node.arguments.length === 0 && memberName(node.callee.object) === "rejects";
-        const mapsAll = name === "then" && isFunction(onRejected) && onRejected.params.length === 0 && unwrap(onRejected.body)?.type === "Literal";
+        const labelOf = (handler) => (isFunction(handler) && handler.params.length === 0 ? unwrap(handler.body) : undefined);
+        const fulfilledLabel = labelOf(onFulfilled);
+        const rejectedLabel = labelOf(onRejected);
+        // The same label on both sides only asks whether the promise settled; two labels turn any error into one answer.
+        const mapsAll =
+            name === "then" && rejectedLabel?.type === "Literal" && !(fulfilledLabel?.type === "Literal" && fulfilledLabel.value === rejectedLabel.value);
 
         if (bareMatcher || mapsAll) {
             file.report(node);

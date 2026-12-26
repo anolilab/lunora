@@ -86,6 +86,7 @@ export const tenantSender = (target: { adminToken: string; url: string }): Tenan
     const base = stripTrailingSlashes(target.url);
 
     return (path, body, contentType) =>
+        // repo-rule-disable-next-line fetch-without-deadline -- a snapshot export or restore streams for as long as the tenant's data takes, and the caller's own heartbeat reaps a stalled operation, so a fixed deadline would cut a healthy transfer short
         fetch(`${base}${path}`, { body, headers: { authorization: `Bearer ${target.adminToken}`, "content-type": contentType }, method: "POST" });
 };
 

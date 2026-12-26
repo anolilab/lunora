@@ -4,6 +4,14 @@
 // packages/cli/src/util/cloud-client.ts (collectAssets). Do not edit: re-run the script.
 // Third-party licences: release-manifest.LICENSES beside this file.
 
+// shared/compare-code-units.ts
+var compareCodeUnits = (left, right) => {
+  if (left === right) {
+    return 0;
+  }
+  return left < right ? -1 : 1;
+};
+
 // packages/config/src/cloudflare/binding-manifest.ts
 var BINDING_MANIFEST_VERSION = 1;
 var NON_BINDING_FIELDS = /* @__PURE__ */ new Set([
@@ -242,24 +250,24 @@ var buildBindingManifest = (config) => {
   const unmodelled = [];
   const malformed = /* @__PURE__ */ new Set();
   const source = recordOf(config, "(wrangler config)", malformed);
-  const bindings = collectBindings(source, unnamed, unmodelled, malformed).map((requirement) => compact(requirement)).toSorted((a, b2) => a.type.localeCompare(b2.type) || a.binding.localeCompare(b2.binding));
+  const bindings = collectBindings(source, unnamed, unmodelled, malformed).map((requirement) => compact(requirement)).toSorted((a, b2) => compareCodeUnits(a.type, b2.type) || compareCodeUnits(a.binding, b2.binding));
   const unknown = [
     ...Object.keys(source).filter((field) => !NON_BINDING_FIELDS.has(field) && !KNOWN_BINDING_FIELDS.has(field)),
     ...unnamed.map((field) => `${field} (entry with no binding name)`),
     ...unmodelled
-  ].toSorted((a, b2) => a.localeCompare(b2));
+  ].toSorted(compareCodeUnits);
   const compatibilityDate = stringOf(source["compatibility_date"], "compatibility_date", malformed);
   const flags = source["compatibility_flags"];
   const compatibilityFlags = flags === void 0 || flags === null ? void 0 : stringsOf(flags, "compatibility_flags", malformed);
   const crons = stringsOf(recordOf(source["triggers"], "triggers", malformed)["crons"], "triggers.crons", malformed);
   const name = stringOf(source["name"], "name", malformed);
-  const variableNames = Object.keys(recordOf(source["vars"], "vars", malformed)).toSorted((a, b2) => a.localeCompare(b2));
+  const variableNames = Object.keys(recordOf(source["vars"], "vars", malformed)).toSorted(compareCodeUnits);
   return {
     bindings,
     ...compatibilityDate === void 0 ? {} : { compatibilityDate },
     ...compatibilityFlags === void 0 ? {} : { compatibilityFlags },
     crons,
-    malformed: [...malformed].toSorted((a, b2) => a.localeCompare(b2)),
+    malformed: [...malformed].toSorted(compareCodeUnits),
     ...name === void 0 ? {} : { name },
     unknown,
     vars: variableNames,

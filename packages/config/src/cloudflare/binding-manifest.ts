@@ -33,6 +33,7 @@
  * {@link BindingManifest.unknown} rather than dropped, so a binding type added to
  * wrangler before it is added here degrades to a name instead of vanishing.
  */
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import type { WranglerConfigShape } from "./wrangler-to-alchemy";
 
 /** Schema version of the emitted document, so a consumer can gate on shape changes. */
@@ -542,27 +543,27 @@ const buildBindingManifest = (config: ManifestConfigShape): BindingManifest => {
     const source = recordOf(config, "(wrangler config)", malformed);
     const bindings = collectBindings(source, unnamed, unmodelled, malformed)
         .map((requirement) => compact(requirement))
-        .toSorted((a, b) => a.type.localeCompare(b.type) || a.binding.localeCompare(b.binding));
+        .toSorted((a, b) => compareCodeUnits(a.type, b.type) || compareCodeUnits(a.binding, b.binding));
 
     const unknown = [
         ...Object.keys(source).filter((field) => !NON_BINDING_FIELDS.has(field) && !KNOWN_BINDING_FIELDS.has(field)),
         ...unnamed.map((field) => `${field} (entry with no binding name)`),
         ...unmodelled,
-    ].toSorted((a, b) => a.localeCompare(b));
+    ].toSorted(compareCodeUnits);
 
     const compatibilityDate = stringOf(source["compatibility_date"], "compatibility_date", malformed);
     const flags = source["compatibility_flags"];
     const compatibilityFlags = flags === undefined || flags === null ? undefined : stringsOf(flags, "compatibility_flags", malformed);
     const crons = stringsOf(recordOf(source["triggers"], "triggers", malformed)["crons"], "triggers.crons", malformed);
     const name = stringOf(source["name"], "name", malformed);
-    const variableNames = Object.keys(recordOf(source["vars"], "vars", malformed)).toSorted((a, b) => a.localeCompare(b));
+    const variableNames = Object.keys(recordOf(source["vars"], "vars", malformed)).toSorted(compareCodeUnits);
 
     return {
         bindings,
         ...(compatibilityDate === undefined ? {} : { compatibilityDate }),
         ...(compatibilityFlags === undefined ? {} : { compatibilityFlags }),
         crons,
-        malformed: [...malformed].toSorted((a, b) => a.localeCompare(b)),
+        malformed: [...malformed].toSorted(compareCodeUnits),
         ...(name === undefined ? {} : { name }),
         unknown,
         vars: variableNames,

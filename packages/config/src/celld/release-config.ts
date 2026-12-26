@@ -135,6 +135,7 @@ const queueSection = (alias: string, manifest: CelldReleaseManifest): Config | u
 /** The sections every binding type maps to, keyed by their wrangler name; absent when the release has none of that type. */
 const bindingSections = (alias: string, manifest: CelldReleaseManifest, options: CelldReleaseOptions): Config => {
     const durableObjects = ofType(manifest, "durable_object");
+    // repo-rule-disable-next-line locale-sort-in-generated-output -- the celld daemon reproduces this order (`locale_compare` in apps/hostd), so the two change together
     const sqliteClasses = [...new Set(durableObjects.map((requirement) => requirement.className as string))].toSorted((a, b) => a.localeCompare(b));
     const assets = ofType(manifest, "assets")[0];
     const sections: Config = {

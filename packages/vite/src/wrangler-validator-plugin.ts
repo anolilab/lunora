@@ -48,7 +48,7 @@ const warnWhenDockerMissing = (wranglerPath: string, environment: string | undef
         return;
     }
 
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- a build-time notice for the developer, shown in the Vite terminal
     console.warn(
         lunoraLine(
             `${basename(wranglerPath)} declares containers built from a local Dockerfile, but no Docker-compatible engine is running. Start Docker (or Colima) before \`vite dev\`, or the container instances will fail to start.`,

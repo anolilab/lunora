@@ -1,6 +1,7 @@
 import type { CallExpression, Expression, Node as TsNode, Project } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import type { FunctionIR, QueryReadIR } from "../ir";
 import { collectCallRows } from "./ast";
 import { callSiteScopeOf, withCallerVisibility } from "./attribution";
@@ -195,7 +196,7 @@ const indexBoundsOf = (callback: TsNode, parameter: string): string[] | undefine
     const [first, ...rest] = returned.map((expression) => boundsOfExpression(expression, parameter));
     const shared = [...(first ?? new Set<string>())].filter((bound) => rest.every((set) => set.has(bound)));
 
-    return shared.toSorted((a, b) => a.localeCompare(b));
+    return shared.toSorted(compareCodeUnits);
 };
 
 /** The fields a `.filter(…)` predicate reads off its row parameter. */
@@ -263,7 +264,7 @@ const filterFieldsOfChain = (filters: ReadonlyArray<CallExpression>): string[] |
         return undefined;
     }
 
-    return [...new Set(readable)].toSorted((a, b) => a.localeCompare(b));
+    return [...new Set(readable)].toSorted(compareCodeUnits);
 };
 
 /**

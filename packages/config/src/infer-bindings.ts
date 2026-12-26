@@ -49,6 +49,7 @@ import { Project } from "ts-morph";
 
 import { AUTHORIZATION_SERVER_PREFIX, DEFAULT_AUTH_BASE_PATH, PROTECTED_RESOURCE_PREFIX } from "../../../shared/auth-base-path";
 import { withoutComments } from "../../../shared/code-only";
+import { compareCodeUnits } from "../../../shared/compare-code-units";
 import type { AgentIR } from "./agent-info";
 import { discoverAgentInfo } from "./agent-info";
 import { readSendEmailBindings } from "./app-secrets";
@@ -219,7 +220,7 @@ type CapabilityFlag = (typeof CONFIG_ONLY_SOURCES)[number][0] | `uses${Capitaliz
 const FLAG_PACKAGES: ReadonlyArray<readonly [CapabilityFlag, string]> = [
     ...CODEGEN_CAPABILITIES.map((key) => [flagOf(key), CAPABILITY_PROBES[key].moduleSpecifier] as const),
     ...CONFIG_ONLY_SOURCES,
-].toSorted(([left], [right]) => left.localeCompare(right));
+].toSorted(([left], [right]) => compareCodeUnits(left, right));
 
 /**
  * The `@lunora/notify` push channels → the secrets-registry key their secrets are
@@ -514,7 +515,7 @@ const authBasePaths = (scannedFiles: ReadonlySet<string>): string[] => {
         }
     }
 
-    return found.size === 0 ? [DEFAULT_AUTH_BASE_PATH] : [...found].toSorted((a, b) => a.localeCompare(b));
+    return found.size === 0 ? [DEFAULT_AUTH_BASE_PATH] : [...found].toSorted(compareCodeUnits);
 };
 
 /**

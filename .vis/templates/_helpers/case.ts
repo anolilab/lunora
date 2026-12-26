@@ -2,9 +2,7 @@
  * String-casing helpers shared by the lunora-* generators. Kept here so each
  * template stays small and the conversion rules don't drift between them.
  */
-// sonarjs/slow-regex: the character classes [-_\s] and \w don't overlap, so
-// there is no catastrophic backtracking risk on the +(\w) boundary.
-// eslint-disable-next-line sonarjs/slow-regex
+// eslint-disable-next-line sonarjs/slow-regex -- the classes `[-_\s]` and `\w` do not overlap, so the match cannot backtrack catastrophically
 const CAMEL_BOUNDARY = /[-_\s]+(\w)/gu;
 
 const CAMEL_LEADING_UPPER = /^[A-Z]/u;

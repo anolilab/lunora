@@ -1,3 +1,4 @@
+import { compareCodeUnits } from "../../../shared/compare-code-units";
 import { GENERATED_HEADER } from "./emit";
 import { buildDeclarationBlocks, buildFieldLines, buildGlobalWriterMethod, buildMethodBlocks, buildShardFactoryBody } from "./emit/app-builder";
 import type { EmitAppOptions, ResolvedAppOptions } from "./emit/app-helpers";
@@ -133,7 +134,7 @@ const emitAuthModule = (hasAuth: boolean, hasGlobal: boolean): string => {
         "resolveSessionIdentity",
         // Only an app with D1 `.global()` tables has a schema that can declare the auth tables.
         ...(hasGlobal ? ["createSchemaOwnedAuth", "declaredAuthTables"] : []),
-    ].toSorted((a, b) => a.localeCompare(b));
+    ].toSorted(compareCodeUnits);
 
     return `${GENERATED_HEADER}export { ${names.join(", ")} } from "@lunora/auth/worker";\n`;
 };
@@ -211,7 +212,7 @@ const buildExportedTypes = (options: ResolvedAppOptions): string =>
         "Selector",
         ...(options.hasStorage ? ["StorageDeclaration"] : []),
     ]
-        .toSorted((a, b) => a.localeCompare(b))
+        .toSorted(compareCodeUnits)
         .join(", ");
 
 /** The `getAuth` member of the `ComposedApp` interface; empty without `.auth()`. */

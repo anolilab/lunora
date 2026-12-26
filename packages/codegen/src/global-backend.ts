@@ -16,6 +16,7 @@
  * forms agree on discovered schemas and only the negative form is right for the
  * rest.
  */
+import { compareCodeUnits } from "../../../shared/compare-code-units";
 import { DEFAULT_GLOBAL_DATABASE } from "../../../shared/global-database";
 import type { TableIR } from "./ir";
 
@@ -34,7 +35,7 @@ const namedGlobalDatabases = (tables: ReadonlyArray<TableIR>): string[] =>
         ...new Set(
             tables.filter((table) => isD1GlobalTable(table) && globalDatabaseOf(table) !== DEFAULT_GLOBAL_DATABASE).map((table) => globalDatabaseOf(table)),
         ),
-    ].toSorted((left, right) => left.localeCompare(right));
+    ].toSorted(compareCodeUnits);
 
 export { globalDatabaseOf, isD1GlobalTable, isHyperdriveGlobalTable, namedGlobalDatabases };
 

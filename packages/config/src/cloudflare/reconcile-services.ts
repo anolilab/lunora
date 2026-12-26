@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 
 import type { ServiceBindingIR } from "@lunora/codegen";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { applyModify } from "../jsonc-edit";
 import join from "../path";
 import type { Manifest } from "./lunora-manifest";
@@ -97,7 +98,7 @@ const reconcileScope = (
 
     return {
         added,
-        owned: ours.map(([binding]) => binding).toSorted((a, b) => a.localeCompare(b)),
+        owned: ours.map(([binding]) => binding).toSorted(compareCodeUnits),
         text: changed ? applyModify(text, path, written) : text,
         updated,
         warnings,

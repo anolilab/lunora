@@ -621,7 +621,7 @@ describe("inviteOnly", () => {
         // `init()` runs when the context resolves, not at construction.
         await auth.$context;
 
-        // eslint-disable-next-line no-console
+        // eslint-disable-next-line no-console -- the test captures what the plugin writes to the console
         expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("requireEmailVerification"));
     });
 });

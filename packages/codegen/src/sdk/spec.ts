@@ -1,3 +1,5 @@
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
+
 /**
  * Language-agnostic half of SDK generation: turn an OpenRPC document
  * (`_generated/openrpc.json`, see {@link file://../openrpc.ts}) into the parsed
@@ -487,7 +489,7 @@ const collectNullPaths = (schema: unknown, prefix: ReadonlyArray<string>, into: 
     }
 
     const shapes = objectShapes(schema);
-    const keys = [...new Set(shapes.flatMap((shape) => Object.keys(shape.properties)))].toSorted((a, b) => a.localeCompare(b));
+    const keys = [...new Set(shapes.flatMap((shape) => Object.keys(shape.properties)))].toSorted(compareCodeUnits);
 
     for (const key of keys) {
         const path = [...prefix, key];
@@ -524,7 +526,7 @@ const collectNullPaths = (schema: unknown, prefix: ReadonlyArray<string>, into: 
 };
 
 /** Sorted so two runs over one schema emit byte-identical paths. */
-const byPath = (a: SchemaPath, b: SchemaPath): number => a.join("\u0000").localeCompare(b.join("\u0000"));
+const byPath = (a: SchemaPath, b: SchemaPath): number => compareCodeUnits(a.join("\u0000"), b.join("\u0000"));
 
 /**
  * The {@link ModelNullPaths} of one schema.
@@ -587,9 +589,9 @@ const parseSpec = (document: OpenRpcDocument): ReadonlyArray<SdkNamespace> => {
     }
 
     return [...byNamespace.entries()]
-        .toSorted(([a], [b]) => a.localeCompare(b))
+        .toSorted(([a], [b]) => compareCodeUnits(a, b))
         .map(([name, methods]) => {
-            return { methods: methods.toSorted((a, b) => a.functionName.localeCompare(b.functionName)), name };
+            return { methods: methods.toSorted((a, b) => compareCodeUnits(a.functionName, b.functionName)), name };
         });
 };
 
@@ -609,7 +611,7 @@ const modelSources = (document: OpenRpcDocument): ReadonlyArray<{ name: string; 
             ];
         })
         .filter((source): source is { name: string; schema: Record<string, unknown> } => source.name !== undefined && source.schema !== undefined)
-        .toSorted((a, b) => a.name.localeCompare(b.name));
+        .toSorted((a, b) => compareCodeUnits(a.name, b.name));
 
 /** A generated identifier must start with a letter and continue alphanumerically. */
 const VALID_IDENTIFIER = /^[A-Za-z][A-Za-z0-9]*$/u;
@@ -803,7 +805,7 @@ const referencedModels = (namespaces: ReadonlyArray<SdkNamespace>): ReadonlyArra
                 .flatMap((method) => [method.argsType, method.resultType])
                 .filter((name): name is string => name !== undefined),
         ),
-    ].toSorted((a, b) => a.localeCompare(b));
+    ].toSorted(compareCodeUnits);
 
 /** A type declaration in any language quicktype renders for us. */
 const TYPE_DECLARATION = /\b(?:class|enum|struct|type|typealias) ([A-Z]\w*)/gu;
@@ -893,7 +895,7 @@ const unrepresentableFunctions = (document: OpenRpcDocument): ReadonlyArray<stri
     invocableMethods(document)
         .filter((method) => hasUnrepresentableWireType(method.params?.[0]?.schema) || hasUnrepresentableWireType(method.result?.schema))
         .map((method) => method.name)
-        .toSorted((a, b) => a.localeCompare(b));
+        .toSorted(compareCodeUnits);
 
 /** Model names that were predicted but not declared — reported by the CLI. */
 const undeclaredModels = (namespaces: ReadonlyArray<SdkNamespace>, models: string): ReadonlyArray<string> => {

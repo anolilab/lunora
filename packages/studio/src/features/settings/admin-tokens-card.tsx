@@ -155,9 +155,13 @@ const AdminTokensCard = (): ReactElement => {
                     </p>
                 )}
 
+                {/* Only the instruction is announced: the token itself stays out of the live region so it is not spoken aloud. */}
+                <p className="text-xs text-muted-foreground" role="status">
+                    {created === null ? null : t("Copy this token now. It is not shown again.")}
+                </p>
+
                 {created !== null && (
-                    <div className="rounded-md border border-border p-3 text-xs" data-testid="set-admin-token-created" role="status">
-                        <p className="pb-1 text-muted-foreground">{t("Copy this token now. It is not shown again.")}</p>
+                    <div className="rounded-md border border-border p-3 text-xs" data-testid="set-admin-token-created">
                         <code className="font-mono break-all select-all">{created.token}</code>
                         <div className="pt-2">
                             <Button

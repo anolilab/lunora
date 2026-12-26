@@ -232,7 +232,7 @@ const resolvePlan = async (names: ReadonlyArray<string>, options: AddCommandOpti
         // by design — fetch order + cycle detection rely on it, so a parallel
         // map would break correctness.
         for (const requirement of manifest.requires ?? []) {
-            // eslint-disable-next-line no-await-in-loop
+            // eslint-disable-next-line no-await-in-loop -- dependencies are visited one at a time: fetch order and cycle detection rely on it
             await visit(requirement);
         }
 
@@ -243,7 +243,7 @@ const resolvePlan = async (names: ReadonlyArray<string>, options: AddCommandOpti
 
     try {
         for (const name of names) {
-            // eslint-disable-next-line no-await-in-loop
+            // eslint-disable-next-line no-await-in-loop -- dependencies are visited one at a time: fetch order and cycle detection rely on it
             await visit(name);
         }
     } catch (error) {

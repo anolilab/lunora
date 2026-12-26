@@ -23,7 +23,7 @@ const isCI = process.env.CI === "true";
 const skip = cloudSkipReason();
 
 if (skip !== undefined) {
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- progress for the person running the suite
     console.warn(`[cloud-e2e] skipping the control-plane suite — ${skip}`);
 }
 

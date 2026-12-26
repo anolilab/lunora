@@ -495,7 +495,7 @@ describe("codegen-plugin", () => {
             // eslint-disable-next-line no-console -- capturing console refs to restore after the test
             const originalError = console.error;
 
-            // eslint-disable-next-line no-console
+            // eslint-disable-next-line no-console -- the test captures what the plugin writes to the console
             console.error = (message: string) => errors.push(message);
 
             try {
@@ -510,7 +510,7 @@ describe("codegen-plugin", () => {
                 // Codegen still wrote its output — dev is log-only, not blocking.
                 expect(existsSync(join(workdir, "lunora", "_generated", "api.ts"))).toBe(true);
             } finally {
-                // eslint-disable-next-line no-console
+                // eslint-disable-next-line no-console -- the test captures what the plugin writes to the console
                 console.error = originalError;
             }
         });
@@ -525,9 +525,9 @@ describe("codegen-plugin", () => {
             // eslint-disable-next-line no-console -- capturing console refs to restore after the test
             const originalError = console.error;
 
-            // eslint-disable-next-line no-console
+            // eslint-disable-next-line no-console -- the test captures what the plugin writes to the console
             console.warn = (message: string) => warnings.push(message);
-            // eslint-disable-next-line no-console
+            // eslint-disable-next-line no-console -- the test captures what the plugin writes to the console
             console.error = (message: string) => errors.push(message);
 
             try {
@@ -538,9 +538,9 @@ describe("codegen-plugin", () => {
                 expect(warnings.some((warning) => warning.includes("schema.ts not found"))).toBe(true);
                 expect(errors).toHaveLength(0);
             } finally {
-                // eslint-disable-next-line no-console
+                // eslint-disable-next-line no-console -- the test captures what the plugin writes to the console
                 console.warn = originalWarn;
-                // eslint-disable-next-line no-console
+                // eslint-disable-next-line no-console -- the test captures what the plugin writes to the console
                 console.error = originalError;
             }
         });
@@ -1692,7 +1692,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
             const errors: string[] = [];
             // eslint-disable-next-line no-console -- capturing to assert no overlay call
             const originalError = console.error;
-            // eslint-disable-next-line no-console
+            // eslint-disable-next-line no-console -- the test captures what the plugin writes to the console
             console.error = (message: string) => errors.push(message);
 
             try {
@@ -1707,7 +1707,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
                 // call known to throw at runtime).
                 await expect((plugin.buildStart as (this: typeof buildContext) => Promise<void>).call(buildContext)).rejects.toThrow(/codegen failed/u);
             } finally {
-                // eslint-disable-next-line no-console
+                // eslint-disable-next-line no-console -- the test captures what the plugin writes to the console
                 console.error = originalError;
             }
 
@@ -1728,7 +1728,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
             const errors: string[] = [];
             // eslint-disable-next-line no-console -- capturing console refs to restore after the test
             const originalError = console.error;
-            // eslint-disable-next-line no-console
+            // eslint-disable-next-line no-console -- the test captures what the plugin writes to the console
             console.error = (message: string) => errors.push(message);
 
             try {
@@ -1739,7 +1739,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
 
                 expect(errors.some((message) => message.includes("codegen failed"))).toBe(true);
             } finally {
-                // eslint-disable-next-line no-console
+                // eslint-disable-next-line no-console -- the test captures what the plugin writes to the console
                 console.error = originalError;
             }
         });
@@ -1761,13 +1761,13 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
             // eslint-disable-next-line no-console -- capturing to assert the warn fires
             const originalWarn = console.warn;
 
-            // eslint-disable-next-line no-console
+            // eslint-disable-next-line no-console -- the test captures what the plugin writes to the console
             console.warn = (message: string) => warnings.push(message);
 
             try {
                 await (plugin.buildStart as (this: unknown) => Promise<void>).call(undefined);
             } finally {
-                // eslint-disable-next-line no-console
+                // eslint-disable-next-line no-console -- the test captures what the plugin writes to the console
                 console.warn = originalWarn;
             }
 
