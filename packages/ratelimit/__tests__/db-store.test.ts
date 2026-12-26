@@ -222,6 +222,28 @@ describe("db store", () => {
         await expect(limiter.limit("send", { key: "u1" })).resolves.toMatchObject({ ok: true });
     });
 
+    it.each(["fixed window", "sliding window", "token bucket"] as const)(
+        "gives back a %s charge through the conditional write, from a fresh store",
+        async (kind) => {
+            expect.assertions(3);
+
+            const database = createFakeDatabase();
+            const config = { send: { kind, period: 1000, rate: 3 } } as const;
+
+            await new RateLimiter({ config, now: () => 0, store: createDatabaseStore({ db: database }) }).limit("send", { count: 3, key: "u1" });
+
+            // A fresh limiter and store, as a handler builds them: the refund reads the row the charge wrote.
+            const refunding = new RateLimiter({ config, now: () => 0, store: createDatabaseStore({ db: database }) });
+
+            await expect(refunding.limit("send", { key: "u1" })).resolves.toMatchObject({ ok: false });
+
+            await refunding.refund("send", { count: 3, key: "u1" });
+
+            await expect(refunding.getValue("send", { key: "u1" })).resolves.toMatchObject({ value: 3 });
+            expect(database.rows.size).toBe(1);
+        },
+    );
+
     it("the real ctx.db writer is assignable to RateLimitDb", () => {
         expect.assertions(1);
 

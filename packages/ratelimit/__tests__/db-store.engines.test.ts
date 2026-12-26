@@ -156,6 +156,27 @@ describe.each<Engine>(["shard-local", "global (sql-store / D1)"])("createDbStore
         expect(rowsFor(database, engine, "send:u1")).toBe(1);
     });
 
+    it.each(["fixed window", "sliding window", "token bucket"] as const)("gives back a %s charge, matching the stored row in SQL", async (kind) => {
+        expect.assertions(4);
+
+        const db = await writerFor(engine, database);
+        const clock = { now: 0 };
+        const limiter = new RateLimiter({ config: { send: { kind, period: 1000, rate: 3 } }, now: () => clock.now, store: createDbStore({ db }) });
+
+        await limiter.limit("send", { count: 3, key: "u1" });
+
+        // A fraction in the stored value is the case where the conditional write misses if the float does not round-trip.
+        clock.now = 333;
+        await limiter.limit("send", { key: "u1" });
+        await limiter.refund("send", { key: "u1" });
+        await limiter.refund("send", { count: 3, key: "u1" });
+
+        await expect(limiter.getValue("send", { key: "u1" })).resolves.toMatchObject({ value: 3 });
+        await expect(limiter.limit("send", { count: 3, key: "u1" })).resolves.toMatchObject({ ok: true });
+        await expect(limiter.limit("send", { key: "u1" })).resolves.toMatchObject({ ok: false });
+        expect(rowsFor(database, engine, "send:u1")).toBe(1);
+    });
+
     it("sweep deletes rows at or before the horizon and keeps debts and live rows", async () => {
         expect.assertions(3);
 

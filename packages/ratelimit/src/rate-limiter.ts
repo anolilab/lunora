@@ -1,10 +1,10 @@
 import { LunoraError } from "@lunora/errors";
 
 import { ipRateLimitKey } from "../../../shared/ip-rate-limit-key";
-import { availableAt, enforcedCapacity, evaluate, retentionMs } from "./algorithms";
+import { availableAt, enforcedCapacity, evaluate, refundAt, retentionMs } from "./algorithms";
 import RateLimitError from "./error";
 import { createMemoryStore } from "./store";
-import type { RateLimitArgs, RateLimitConfig, RateLimitConfigMap, RateLimitStatus, RateLimitStore, RateLimitValue } from "./types";
+import type { RateLimitArgs, RateLimitConfig, RateLimitConfigMap, RateLimitRefundArgs, RateLimitStatus, RateLimitStore, RateLimitValue } from "./types";
 
 interface RateLimiterOptions<Names extends string> {
     config: RateLimitConfigMap<Names>;
@@ -106,6 +106,15 @@ const assertCapacity = (name: string, config: RateLimitConfig): void => {
     // ignores `capacity`, so only its `rate` is held to this.
     if (config.kind !== "sliding window" && config.capacity < 1) {
         throw new LunoraError("INTERNAL", `rate limit "${name}": capacity must be at least 1`);
+    }
+};
+
+// A zero/negative/NaN/fractional count would distort or refill the bucket, so
+// reject anything that isn't a positive integer before it reaches the
+// accounting layer.
+const assertCount = (name: string, count: number): void => {
+    if (!Number.isInteger(count) || count <= 0) {
+        throw new LunoraError("INTERNAL", `rate limit "${name}": count must be a positive integer`);
     }
 };
 
@@ -221,6 +230,46 @@ class RateLimiter<Names extends string = string> {
         return this.run(name, args, true);
     }
 
+    /**
+     * Give up to `count` units back to a `(name, key)` pair, for work that was charged
+     * and then refused before it started. Pass the same `name` and `key` as the
+     * `limit` call. It undoes what the stored state still holds, per algorithm (see
+     * {@link refundAt}): never past the limit's capacity, and nothing when the window
+     * has rolled over or nothing was charged. Unlike {@link RateLimiter.reset} it leaves
+     * every other caller's charges in place.
+     */
+    public async refund(name: Names, args: RateLimitRefundArgs = {}): Promise<void> {
+        const config = this.resolve(name);
+        const count = args.count ?? 1;
+
+        assertCount(name, count);
+
+        const normalizedKey = this.normalizeKey(args.key);
+
+        // A denied key is never charged, so there is nothing to give back.
+        if (this.denies(normalizedKey, args.key)) {
+            return;
+        }
+
+        const storageKey = storageKeyFor(name, normalizedKey);
+
+        for (let attempt = 0; attempt < MAX_DECIDE_ATTEMPTS; attempt += 1) {
+            // Same read discipline as `decide`: no `await` on a synchronous store, so read and write stay one step.
+            const read = this.store.get(storageKey);
+            // eslint-disable-next-line no-await-in-loop -- a retry must re-read what the lost write replaced
+            const prior = isThenable(read) ? await read : read;
+            const value = refundAt(config, prior, { count, now: this.now() });
+
+            // eslint-disable-next-line no-await-in-loop -- returns on the first pass; only a lost `setIf` loops
+            if (value === undefined || (await this.write(storageKey, value, prior))) {
+                return;
+            }
+        }
+
+        // Unlike a refused consume, a refund that is dropped silently keeps units the caller was owed.
+        throw new LunoraError("INTERNAL", `rate limit "${name}": refund lost to concurrent writes`);
+    }
+
     /** Clear accounting for a `(name, key)` pair (e.g. on successful login). */
     public async reset(name: Names, args: { key?: string } = {}): Promise<void> {
         this.resolve(name);
@@ -317,6 +366,17 @@ class RateLimiter<Names extends string = string> {
         return this.store.setIf(storageKey, value, prior);
     }
 
+    /**
+     * Whether the deny list bans a key. The deny list short-circuits before any token
+     * accounting. Both the normalizer's output and the raw input are checked, against a
+     * list that holds every entry in both forms too (see the constructor) — so a caller
+     * can populate the deny-list either before or after normalization, and either form
+     * of a key is caught.
+     */
+    private denies(normalizedKey: string | undefined, rawKey: string | undefined): boolean {
+        return normalizedKey !== undefined && (this.denyList.has(normalizedKey) || this.denyList.has(rawKey as string));
+    }
+
     private normalizeKey(key: string | undefined): string | undefined {
         return key === undefined ? undefined : this.normalize(key);
     }
@@ -338,12 +398,7 @@ class RateLimiter<Names extends string = string> {
         const config = this.resolve(name);
         const normalizedKey = this.normalizeKey(args.key);
 
-        // The deny list short-circuits before any token accounting. Both the
-        // normalizer's output and the raw input are checked, against a list that
-        // holds every entry in both forms too (see the constructor) — so a
-        // caller can populate the deny-list either before or after
-        // normalization, and either form of a key is caught.
-        if (normalizedKey !== undefined && (this.denyList.has(normalizedKey) || this.denyList.has(args.key as string))) {
+        if (this.denies(normalizedKey, args.key)) {
             const status: RateLimitStatus = { ok: false, reason: "deny", retryAfter: Number.POSITIVE_INFINITY };
 
             if (args.throws) {
@@ -355,12 +410,7 @@ class RateLimiter<Names extends string = string> {
 
         const count = args.count ?? 1;
 
-        // A zero/negative/NaN/fractional count would distort or refill the
-        // bucket, so reject anything that isn't a positive integer before it
-        // reaches the accounting layer.
-        if (!Number.isInteger(count) || count <= 0) {
-            throw new LunoraError("INTERNAL", `rate limit "${name}": count must be a positive integer`);
-        }
+        assertCount(name, count);
 
         const storageKey = storageKeyFor(name, normalizedKey);
         const status = await this.decide(config, storageKey, { consume, count, reserve: args.reserve ?? false });

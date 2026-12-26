@@ -97,8 +97,9 @@ Each entry in the config map is a `RateLimitConfig`:
 
 `limiter.limit(name, args)` consumes capacity and returns a `RateLimitStatus`
 (`{ ok, reason?, retryAfter }`). `limiter.check(name, args)` peeks without
-consuming. `limiter.reset(name, { key })` clears accounting for a pair (e.g. on a
-successful login).
+consuming. `limiter.refund(name, { key, count })` gives units back (see
+[Giving units back](#giving-units-back)). `limiter.reset(name, { key })` clears
+accounting for a pair (e.g. on a successful login).
 
 ```ts
 import { RateLimiter, RateLimitError, createDbStore } from "@lunora/ratelimit";
@@ -135,6 +136,48 @@ export const login = action.action(async ({ ctx, args }) => {
     on their own, so the unit stays spent whether or not the handler throws. The same applies to `.use(dbRateLimit(...))` on a mutation whose handler rejects. A
     mutation that must keep the charge can return a failure value instead of throwing.
 </Callout>
+
+### Giving units back
+
+Charge first, do the work second, and when the work is refused before it starts
+(a safety check fails, a queue is down) hand the units back:
+
+```ts
+const status = await limiter.limit("send", { key: userId, count: 3 });
+
+if (!status.ok) {
+    throw new RateLimitError(status);
+}
+
+try {
+    await enqueue(job);
+} catch (error) {
+    await limiter.refund("send", { key: userId, count: 3 });
+
+    throw error;
+}
+```
+
+`refund(name, { key?, count? })` takes the same `name`, `key` (and `normalize`d
+form) as the `limit` call it undoes, and checks `count` the same way: a positive
+integer, `1` by default. It undoes up to `count` units of what the stored state
+still holds, and writes nothing when there is nothing to undo:
+
+- **Token bucket:** the balance rises by `count` after being refilled to now, never above `capacity`.
+- **Fixed window:** the balance of the window the stored state belongs to rises by `count`, never above `capacity`. Once the window has rolled over and nothing has been charged since, nothing is returned.
+- **Sliding window:** the current window's count falls by `count`, to zero at the lowest. Once the window has rolled over and nothing has been charged since, nothing is returned.
+
+A key that was never charged, a charge that has aged out, and a key on the deny
+list all leave the store untouched, and a refund never creates a row. Unlike
+`reset`, it leaves every other caller's charges in place. It writes through the
+same compare-and-set as `limit`, so a refund racing a consume re-reads and
+decides again; if every attempt loses it throws rather than keep units the
+caller is owed. Refund no more than you charged, and soon after: the limiter does
+not remember which charge a refund belongs to, so a late refund after a newer
+charge in the next window credits that window's balance instead.
+
+On a database store inside a mutation the refund commits with the handler, like
+the charge; consume from an action when a failed attempt must still count.
 
 Per-call `RateLimitArgs`:
 
@@ -239,11 +282,11 @@ Persistence is a `RateLimitStore` (`get`/`set`/`delete`, sync or async):
 | `createMemoryStore()`           | An in-process `Map`. The default when no `store` is given.         | Single-DO/process limits where state needn't survive eviction.                                                                                            |
 | `createSqlStore({ sql })`       | `state.storage.sql` (workerd `SqlStorage`, also `node:sqlite`).    | Durable per-DO state that survives hibernation, and you have raw SQL.                                                                                     |
 | `createDbStore({ db })`         | A Lunora table via `ctx.db` (the ORM writer on a mutation/action). | Durable per-DO limits inside a procedure, where there is no raw SQL. Inside a mutation the consumed unit commits with the handler and a throw returns it. |
-| `createReadOnlyDbStore({ db })` | The same table through a **query** context's reader `ctx.db`.      | Showing remaining quota from a query — `getValue`/`check` only; `limit`/`reset` throw.                                                                    |
+| `createReadOnlyDbStore({ db })` | The same table through a **query** context's reader `ctx.db`.      | Showing remaining quota from a query — `getValue`/`check` only; `limit`/`refund`/`reset` throw.                                                           |
 
 `createReadOnlyDbStore` exists so a remaining-quota display does not have to cast
 a query's `ctx.db` to the writer type. `getValue` and `check` project the stored
-value forward to the current clock, which is a pure read; only `limit`/`reset`
+value forward to the current clock, which is a pure read; only `limit`/`refund`/`reset`
 write, and those reject with a message naming `createDbStore` as the fix.
 
 `createSqlStore` creates its table (default `_lunora_rate_limits`) if missing.
@@ -334,7 +377,7 @@ record.
 
 `ratelimitPlugin(limiter)` packages the limiter as a `Plugin` that
 exposes the resolved `RateLimiter` under `ctx.api.ratelimit`, so a handler can
-call `limit()`/`check()`/`reset()` programmatically instead of (or alongside) the
+call `limit()`/`check()`/`refund()`/`reset()` programmatically instead of (or alongside) the
 enforcing middleware. Install its middleware with one `.use(...)`:
 
 ```ts
@@ -370,8 +413,8 @@ Reference for the main exports of `@lunora/ratelimit`. The config and status typ
 
 **Type:** `class`, constructed with `new RateLimiter({ config, store?, denyList?, normalize?, now? })`
 
-Holds the named limits and evaluates them. `limit` consumes, `check` peeks, and
-`reset` clears accounting for one name and key.
+Holds the named limits and evaluates them. `limit` consumes, `check` peeks,
+`refund` gives units back, and `reset` clears accounting for one name and key.
 
 ### `RateLimiterOptions`
 

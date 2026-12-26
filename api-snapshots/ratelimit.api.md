@@ -140,6 +140,15 @@ interface RateLimitMiddlewareOptions<Context> {
 type RateLimitReason = "deny" | "rate";
 ```
 
+### `RateLimitRefundArgs` (interface)
+
+```ts
+interface RateLimitRefundArgs {
+    count?: number;
+    key?: string;
+}
+```
+
 ### `RateLimitStatus` (interface)
 
 ```ts
@@ -187,6 +196,7 @@ class RateLimiter<Names extends string = string> {
         value: number;
     }>;
     limit(name: Names, args?: RateLimitArgs): Promise<RateLimitStatus>;
+    refund(name: Names, args?: RateLimitRefundArgs): Promise<void>;
     reset(name: Names, args?: {
         key?: string;
     }): Promise<void>;
