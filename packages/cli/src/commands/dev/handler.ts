@@ -1296,6 +1296,9 @@ const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ a
     const remote = resolveDevRemote(cwd, options);
 
     if (!isDaemon && (options.background === true || agent !== undefined)) {
+        // Before the start record is claimed and the daemon spawned: a refused flag must not leave `.lunora/dev.json` or a log behind.
+        validateStartFlags(cwd, options);
+
         // A live record is answered, not overwritten: exit 0 when its server answers, 8 otherwise.
         const existing = readLiveReportingExited(cwd, logger);
 
