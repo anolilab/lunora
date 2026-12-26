@@ -114,6 +114,7 @@ describe("shardDO in-flight dispatch claim under real workerd", () => {
         const caller = new AbortController();
 
         // Parked on request-owned timer I/O, the shape of an outbound call.
+        // repo-rule-disable-next-line test-accepts-any-rejection -- the test aborts this request itself, so the abort is the only rejection it can see
         const first = stub.fetch(abortable("counter:hang", "job-1", caller.signal)).then(
             () => "answered",
             () => "aborted",
