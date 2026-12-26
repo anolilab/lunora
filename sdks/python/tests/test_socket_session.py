@@ -33,7 +33,7 @@ from lunora.client import (
     build_whisper_subscribe_frame,
     build_whisper_unsubscribe_frame,
 )
-from lunora.wire import encode_wire
+from lunora.wire import UNDEFINED, encode_wire
 from tests._fixtures import load
 from tests._manifest import covers
 
@@ -235,8 +235,42 @@ class TestSocketSessionBehaviour(unittest.TestCase):
             }
         )
 
-        self.assertEqual([(error.code, error.message) for error in cursor_errors], [("NOT_IMPLEMENTED", "unsupported")])
+        self.assertEqual(
+            [(error.code, error.message, error.docs_url) for error in cursor_errors],
+            [("NOT_IMPLEMENTED", "unsupported", "https://lunora.sh/docs/errors#not_implemented")],
+        )
         self.assertEqual(typing_errors, [])
+
+    def test_a_topic_refusal_keeps_its_detail_for_a_later_listener(self):
+        # The stored refusal is copied for each late listener: the wire `undefined` in its data must survive
+        # the copy by identity, and the copy shares no mutable part with the original.
+        client = _client()
+        client.whisper_subscribe("cursors", lambda _value: None, lambda _error: None)
+        client.handle_frame(
+            {
+                "type": "error",
+                "topic": "cursors",
+                "error": {
+                    "code": "NOT_IMPLEMENTED",
+                    "message": "unsupported",
+                    "data": {"gone": ["$lunora.wire$", "undefined"], "tags": ["a"]},
+                    "hint": ["Use rooms.", "Not whispers."],
+                    "why": "No relay here.",
+                    "docsUrl": "https://lunora.sh/docs/errors#not_implemented",
+                },
+            }
+        )
+        heard: list = []
+        client.whisper_subscribe("cursors", lambda _value: None, heard.append)
+        heard[0].data["tags"].append("b")
+        again: list = []
+        client.whisper_subscribe("cursors", lambda _value: None, again.append)
+
+        self.assertIs(heard[0].data["gone"], UNDEFINED)
+        self.assertEqual(again[0].data["tags"], ["a"])
+        self.assertEqual(
+            (again[0].hint, again[0].why, again[0].docs_url), ("Use rooms.\nNot whispers.", "No relay here.", "https://lunora.sh/docs/errors#not_implemented")
+        )
 
     def test_a_topic_refusal_reaches_a_later_listener_until_the_topic_is_left(self):
         client = _client()
