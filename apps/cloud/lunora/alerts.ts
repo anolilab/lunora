@@ -79,16 +79,6 @@ export const rules = query
         );
     });
 
-/**
- * Validate a new rule's numeric shape, split out of {@link createRule} so the
- * mutation body stays about authorization + persistence.
- *
- * The rules differ by target family: count-crossing thresholds are event counts
- * (≥ 1), while metric thresholds are percentages / ms / cost budgets that may
- * legitimately be fractional (≥ 0) — and in `deviation` mode a percent change,
- * where a NEGATIVE threshold is the meaningful way to say "fell below normal",
- * so that mode is deliberately not floor-checked.
- */
 /** The largest anomaly threshold accepted, in standard deviations; past it a rule could never fire. */
 const MAX_ANOMALY_THRESHOLD = 50;
 
@@ -113,6 +103,16 @@ const assertAnomalyThreshold = (args: { comparator?: "gt" | "lt"; mode?: "deviat
     }
 };
 
+/**
+ * Validate a new rule's numeric shape, split out of {@link createRule} so the
+ * mutation body stays about authorization + persistence.
+ *
+ * The rules differ by target family: count-crossing thresholds are event counts
+ * (≥ 1), while metric thresholds are percentages / ms / cost budgets that may
+ * legitimately be fractional (≥ 0) — and in `deviation` mode a percent change,
+ * where a NEGATIVE threshold is the meaningful way to say "fell below normal",
+ * so that mode is deliberately not floor-checked.
+ */
 const assertRuleShape = (
     args: { baselineWindows?: number; comparator?: "gt" | "lt"; mode?: "deviation" | "threshold"; threshold: number; windowMinutes?: number },
     family: AlertFamily,
@@ -610,13 +610,6 @@ export const fireDeployAlerts = async (
         context.db.insert("alerts", row),
     );
 
-/**
- * Fire the org's `spend` rules for a soft-cap warning or a hard-cap suspension
- * (plan 365 W2), in the enforcement sweep's own transaction — the latch it
- * stamps and the alert rows it raises are one outcome. Delivered by the drain
- * sweep, like `deploy`. `hash` names the period and level, so a re-fire for the
- * same period is identifiable in the alert list.
- */
 /** The name of the `spend` rule an organization gets when it never made one. */
 const DEFAULT_SPEND_RULE_NAME = "Spend warnings (default)";
 
@@ -662,6 +655,13 @@ const spendRulesFor = async (context: MutationContext, organizationId: Id<"organ
     return [{ channel: "email", destination: ORG_ADMINS_DESTINATION, name: DEFAULT_SPEND_RULE_NAME, ruleId }];
 };
 
+/**
+ * Fire the org's `spend` rules for a soft-cap warning or a hard-cap suspension
+ * (plan 365 W2), in the enforcement sweep's own transaction — the latch it
+ * stamps and the alert rows it raises are one outcome. Delivered by the drain
+ * sweep, like `deploy`. `hash` names the period and level, so a re-fire for the
+ * same period is identifiable in the alert list.
+ */
 export const fireSpendAlerts = async (
     context: MutationContext,
     organizationId: Id<"organizations">,

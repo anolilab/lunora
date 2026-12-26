@@ -278,21 +278,6 @@ const validateImportRow = (schema: SchemaLike, table: string, record: Record<str
     return validateAgainstShape(definition, payload);
 };
 
-/**
- * Re-insert every row in `args.rows` through the writer, validating each one
- * against the table's declared shape. Rows that fail validation are recorded
- * in the result's `errors` array; rows whose `_id` already exists in the SAME
- * table are skipped and counted in `conflicts` (`onConflict: "skip"`) or
- * overwritten and counted in `replaced` (`onConflict: "replace"`), or overwritten
- * and counted in `inserted` in a replace import's tables (see
- * `ImportShardArgs.replaceTables`), and one already
- * held by a different table is an `ID_COLLISION` error.
- * All `inserted` counts are bucketed per table.
- *
- * The writer is responsible for invoking this from within the appropriate
- * transaction; this helper takes no SQL handle of its own. With `dryRun` set it
- * writes nothing and reports only the shape errors (see `ImportShardArgs.dryRun`).
- */
 /** Outcome of importing one row: a recorded error, a skipped conflict, or a successful insert into `table`. */
 type RowOutcome =
     | { error: ImportError; kind: "error" }
@@ -301,6 +286,17 @@ type RowOutcome =
     | { kind: "deleted" }
     | { kind: "inserted"; table: string }
     | { kind: "replaced" };
+
+/** The table that holds `explicitId`, `undefined` when none does. A failed probe throws. */
+const findIdOwner = async (writer: DatabaseWriterLike, table: string, explicitId: string): Promise<string | undefined> => {
+    if (writer.lookupById) {
+        const located = await writer.lookupById(explicitId);
+
+        return located === null ? undefined : located.tableName;
+    }
+
+    return (await writer.get(table, explicitId)) === null ? undefined : table;
+};
 
 /**
  * The name of the table that already holds `explicitId`, or `undefined` when the
@@ -316,17 +312,6 @@ type RowOutcome =
  * same id and every by-id read resolving to whichever the probe hit first. It is
  * reported per row instead.
  */
-/** The table that holds `explicitId`, `undefined` when none does. A failed probe throws. */
-const findIdOwner = async (writer: DatabaseWriterLike, table: string, explicitId: string): Promise<string | undefined> => {
-    if (writer.lookupById) {
-        const located = await writer.lookupById(explicitId);
-
-        return located === null ? undefined : located.tableName;
-    }
-
-    return (await writer.get(table, explicitId)) === null ? undefined : table;
-};
-
 const locateExistingId = async (writer: DatabaseWriterLike, table: string, explicitId: string): Promise<string | undefined> => {
     try {
         return await findIdOwner(writer, table, explicitId);
@@ -647,6 +632,21 @@ const replaceScopeOf = (schema: SchemaLike, requested: ReadonlyArray<string> | u
 const dryRunError = (schema: SchemaLike, row: ImportRow, line: number, deletes: boolean): ImportError | undefined =>
     opError(row, line, deletes) ?? (row.op === "delete" ? deleteRowError(schema, row, line) : rowShapeError(schema, row, line));
 
+/**
+ * Re-insert every row in `args.rows` through the writer, validating each one
+ * against the table's declared shape. Rows that fail validation are recorded
+ * in the result's `errors` array; rows whose `_id` already exists in the SAME
+ * table are skipped and counted in `conflicts` (`onConflict: "skip"`) or
+ * overwritten and counted in `replaced` (`onConflict: "replace"`), or overwritten
+ * and counted in `inserted` in a replace import's tables (see
+ * `ImportShardArgs.replaceTables`), and one already
+ * held by a different table is an `ID_COLLISION` error.
+ * All `inserted` counts are bucketed per table.
+ *
+ * The writer is responsible for invoking this from within the appropriate
+ * transaction; this helper takes no SQL handle of its own. With `dryRun` set it
+ * writes nothing and reports only the shape errors (see `ImportShardArgs.dryRun`).
+ */
 const importShardRows = async (writer: DatabaseWriterLike, schema: SchemaLike, args: ImportShardArgs): Promise<ImportShardResult> => {
     const tally: ImportTally = { conflicts: 0, deleted: 0, errors: [], inserted: {}, replaced: 0 };
     let line = (args.startLine ?? 1) - 1;

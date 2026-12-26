@@ -53,7 +53,7 @@ export const parsePlanMaxStaleHours = (raw: string | undefined): number => {
     return Number.isFinite(hours) && hours > 0 ? hours : PLAN_MAX_STALE_HOURS_DEFAULT;
 };
 
-/**
+/*
  * The plan the resolver answers when it has nothing verified to go on: a lookup
  * that failed, timed out or came back malformed, with no fresh-enough answer
  * cached. Not servable, so it is refused — never served on a default tier.

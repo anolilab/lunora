@@ -66,6 +66,9 @@ const projectIdOf = (rawServiceAccount: string): string | undefined => {
     }
 };
 
+/** Whether the "static token outside development" warning has been emitted in this isolate. */
+let warnedStaticTokenOutsideDev = false;
+
 /**
  * Resolve an {@link FcmConfig} from the Worker `env`.
  *
@@ -83,9 +86,6 @@ const projectIdOf = (rawServiceAccount: string): string | undefined => {
  * here: the token source rejects with the parse error instead, so only FCM sends fail, not
  * the other channels that share this engine.
  */
-/** Whether the "static token outside development" warning has been emitted in this isolate. */
-let warnedStaticTokenOutsideDev = false;
-
 const fcmFromEnv = (env: NotifyEnv, overrides?: Partial<FcmConfig>): FcmConfig | undefined => {
     const envProjectId = readString(env, FCM_ENV_KEYS.projectId); // secret-scanner:allow -- `projectId` is a config field name, not a credential
     const rawServiceAccount = readString(env, FCM_ENV_KEYS.serviceAccount);

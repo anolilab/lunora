@@ -4,12 +4,6 @@ import { Node, SyntaxKind } from "ts-morph";
 /** No literal: a sentinel distinct from every value a literal can evaluate to, `undefined` included. */
 const NOT_LITERAL = Symbol("not-literal");
 
-/**
- * Evaluate a JSON-shaped literal (string, number, boolean, `null`, array, plain
- * object with static keys). Anything else — an identifier, a call, a function —
- * is {@link NOT_LITERAL}: codegen hands these values to package code and copies
- * them into generated output, so it must never evaluate the user's own code.
- */
 /** A numeric literal's value as JavaScript reads it. `getLiteralValue()` answers `NaN` for an overflowing `1e999`, which is `Infinity`. */
 const numericValueOf = (node: NumericLiteral): number => Number(node.getText().replaceAll("_", ""));
 
@@ -79,6 +73,12 @@ const arithmeticOf = (node: BinaryExpression): unknown => {
         : NOT_LITERAL;
 };
 
+/**
+ * Evaluate a JSON-shaped literal (string, number, boolean, `null`, array, plain
+ * object with static keys). Anything else — an identifier, a call, a function —
+ * is {@link NOT_LITERAL}: codegen hands these values to package code and copies
+ * them into generated output, so it must never evaluate the user's own code.
+ */
 const literalOf = (node: TsNode): unknown => {
     if (Node.isParenthesizedExpression(node) || Node.isAsExpression(node) || Node.isSatisfiesExpression(node)) {
         return literalOf(node.getExpression());

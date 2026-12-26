@@ -480,18 +480,6 @@ interface HarnessView {
     runScheduledJob: (kind: "action" | "mutation", reference: unknown, args: unknown) => Promise<unknown>;
 }
 
-/**
- * Build the `subscribe` method for a harness view. Extracted to keep
- * `createView` below the 4-level function-nesting limit.
- *
- * Returned function signature: `(referenceOrInline, args?) => TestSubscription`
- *
- * Design — push-based channel with a single pending-result slot:
- * - On each mutation, the listener re-evaluates the query and either resolves a waiting
- * `next()` call immediately, or stores the snapshot so the next `next()` resolves synchronously.
- * - Intermediate snapshots between two `next()` calls are coalesced (the next `next()` sees
- * the most-recent state).
- */
 /** The clock the current top-level harness call reads through `ctx.now`. */
 const runClock = new AsyncLocalStorage<number>();
 
@@ -518,6 +506,18 @@ const wireRoundTrip = (value: unknown): unknown => {
 /** Each top-level dispatch's resource budget, so overlapping queries and actions never share one. */
 const dispatchBudget = new AsyncLocalStorage<TransactionHeadroomTracker>();
 
+/**
+ * Build the `subscribe` method for a harness view. Extracted to keep
+ * `createView` below the 4-level function-nesting limit.
+ *
+ * Returned function signature: `(referenceOrInline, args?) => TestSubscription`
+ *
+ * Design — push-based channel with a single pending-result slot:
+ * - On each mutation, the listener re-evaluates the query and either resolves a waiting
+ * `next()` call immediately, or stores the snapshot so the next `next()` resolves synchronously.
+ * - Intermediate snapshots between two `next()` calls are coalesced (the next `next()` sees
+ * the most-recent state).
+ */
 const buildSubscribe = (
     runRegistered: RunRegisteredFunction,
     queryContext: CallerSurface & QueryCtx,

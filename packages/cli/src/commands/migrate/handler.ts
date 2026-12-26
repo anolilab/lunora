@@ -367,6 +367,9 @@ const RESERVED_WORDS = new Set([
     "yield",
 ]);
 
+/** An already-scaffolded `defineMigration` import, under EITHER supported specifier. */
+const EXISTING_DEFINE_MIGRATION_IMPORT_RE = /^import\s*\{\s*defineMigration\s*\}\s*from\s*["'](?:@lunora\/server|lunorash\/server)["'][^\n]*$/mu;
+
 /**
  * The `defineMigration` import the scaffold writes.
  *
@@ -378,9 +381,6 @@ const RESERVED_WORDS = new Set([
  * other generated import: umbrella when the project declares it, scoped
  * otherwise.
  */
-/** An already-scaffolded `defineMigration` import, under EITHER supported specifier. */
-const EXISTING_DEFINE_MIGRATION_IMPORT_RE = /^import\s*\{\s*defineMigration\s*\}\s*from\s*["'](?:@lunora\/server|lunorash\/server)["'][^\n]*$/mu;
-
 const defineMigrationImportFor = (projectRoot: string): string => {
     const dependencies = readPackageDependencies(projectRoot);
     const useUmbrella = dependencies?.has("lunorash") ?? false;

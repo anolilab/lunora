@@ -100,7 +100,7 @@ const paymentConfig = (env: ShardEnv): PaymentsFromContextOptions => {
     return cachedPayment.config;
 };
 
-/**
+/*
  * The build box's Container DO, plus the `ContainerProxy` its egress firewall
  * routes through (GAPS.md A3).
  *
@@ -111,21 +111,21 @@ const paymentConfig = (env: ShardEnv): PaymentsFromContextOptions => {
  */
 export * from "../lunora/_generated/containers";
 
-/**
+/*
  * One per customer box (plan 458 G11): the end of the WebSocket `lunora-hostd`
  * dials out to, and the control plane's only way to reach the box. Bound as
  * `BOX_SESSION`, named by box id; `GET /v1/boxes/connect` forwards the upgrade.
  */
 export { BoxSessionDO } from "./boxes/session-do";
 
-/**
+/*
  * One per git build (GAPS.md A3): runs the build and its release in its own
  * alarm invocations, off the every-minute cron that claims it. Bound as
  * `BUILD_RUNNER`, named by build id.
  */
 export { BuildRunnerDO } from "./builds/runner-do";
 
-/**
+/*
  * Deferred-dispatch DO for `@lunora/scheduler`. The control plane's own crons
  * (`lunora/crons.ts`) ride Cloudflare cron triggers and don't need this, but the
  * class must be exported for the `SCHEDULER` binding to be provisionable — so

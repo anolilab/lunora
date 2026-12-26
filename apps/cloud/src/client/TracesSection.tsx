@@ -213,24 +213,6 @@ const OpenTraceCard = ({
     );
 };
 
-/**
- * Traces tab — real-duration, nested trace waterfalls over the span store
- * (`observations`), the Langfuse-teardown follow-on. Pick a project, then a
- * deployment; recent dispatch traces render newest-active first (via
- * `traces.list`), each with its real latency bar, span count, and error count.
- * Select one to drill into its **waterfall** (`traces.get` → `buildTraceTree`):
- * every span placed on the trace timeline by its real start + duration and
- * indented by its depth under `parentSpanId` — a true span waterfall, not a
- * log-gap timeline. Both queries are live.
- *
- * Hierarchy: latency is what a trace is read for, so the open trace's total
- * duration is the one value at display size — mono, tabular, tinted destructive
- * when the trace carries errors. In the list each row's latency is the emphasized
- * value (a hairline proportion bar plus the precise number), the root operation
- * is the row's label, and trace ids, span counts and timestamps stay tertiary in
- * the mono label voice. Nothing tints a row: the selected trace is a value step
- * on its background, and errors colour the latency and the status chip only.
- */
 /** One archived trace row, as `traces.listArchived` resolves it. */
 type ArchivedTraceRow = ReturnOf<typeof api.traces.listArchived> extends ReadonlyArray<infer R> ? R : never;
 
@@ -380,6 +362,24 @@ const ArchiveFooter = ({
     return null;
 };
 
+/**
+ * Traces tab — real-duration, nested trace waterfalls over the span store
+ * (`observations`), the Langfuse-teardown follow-on. Pick a project, then a
+ * deployment; recent dispatch traces render newest-active first (via
+ * `traces.list`), each with its real latency bar, span count, and error count.
+ * Select one to drill into its **waterfall** (`traces.get` → `buildTraceTree`):
+ * every span placed on the trace timeline by its real start + duration and
+ * indented by its depth under `parentSpanId` — a true span waterfall, not a
+ * log-gap timeline. Both queries are live.
+ *
+ * Hierarchy: latency is what a trace is read for, so the open trace's total
+ * duration is the one value at display size — mono, tabular, tinted destructive
+ * when the trace carries errors. In the list each row's latency is the emphasized
+ * value (a hairline proportion bar plus the precise number), the root operation
+ * is the row's label, and trace ids, span counts and timestamps stay tertiary in
+ * the mono label voice. Nothing tints a row: the selected trace is a value step
+ * on its background, and errors colour the latency and the status chip only.
+ */
 export const TracesSection = ({ focusTraceId, organizationId, preloaded }: SectionProps<ReturnOf<typeof api.projects.listByOrg>>): ReactElement => {
     const { from, to } = useTimeRange();
     const projects = usePreloadedQuery(preloaded);

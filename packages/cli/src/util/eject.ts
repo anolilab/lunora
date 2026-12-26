@@ -163,12 +163,6 @@ const assertJurisdictionsAreStrings = (config: Record<string, unknown>): void =>
 /** A blank `database_name` falls back to the binding, as the Alchemy program does, so the command and the program name one database. */
 const databaseName = (name: string | undefined, binding: string | undefined): string => (name === undefined || name === "" ? (binding ?? "") : name);
 
-/**
- * Replace the ids that name resources in the account the config was written for
- * — they mean nothing in the account being ejected to — with the command that
- * creates the replacement. Names (buckets, queues, database names) carry over:
- * they are what gets created.
- */
 /** Per section: the id field, the preview id to drop, and the command that mints a new id. */
 const ID_PLACEHOLDERS: ReadonlyArray<{ command: (entry: Record<string, string | undefined>) => string; drop?: string; idKey: string; section: string }> = [
     {
@@ -185,6 +179,12 @@ const ID_PLACEHOLDERS: ReadonlyArray<{ command: (entry: Record<string, string | 
     },
 ];
 
+/**
+ * Replace the ids that name resources in the account the config was written for
+ * — they mean nothing in the account being ejected to — with the command that
+ * creates the replacement. Names (buckets, queues, database names) carry over:
+ * they are what gets created.
+ */
 const scrubIds = (config: Record<string, unknown>): Record<string, unknown> => {
     const scrubbed = Object.fromEntries(Object.entries(config).filter(([key]) => key !== "account_id"));
 

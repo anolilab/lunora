@@ -186,6 +186,13 @@ const triggerDownload = (url: string, filename: string): void => {
 /** Selection identity for a bucket object: its full key. */
 const keyOf = (object: StorageObject): string => object.key;
 
+/**
+ * The file browser's controller: owns all listing/pagination, prefix +
+ * folder-navigation, sort, view + thumbnail-size, share-link expiry, selection +
+ * bulk delete, copy, delete and upload state, and composes {@link useKeySelection}.
+ * Returns a flat {@link FileBrowserModel} so the panel + toolbar + list/gallery
+ * stay presentational.
+ */
 const useFileBrowser = ({ initialPrefix, pageSize }: UseFileBrowserOptions): FileBrowserModel => {
     const client = useStudioClient();
 
@@ -734,12 +741,5 @@ const useFileBrowser = ({ initialPrefix, pageSize }: UseFileBrowserOptions): Fil
     };
 };
 
-/**
- * The file browser's controller: owns all listing/pagination, prefix +
- * folder-navigation, sort, view + thumbnail-size, share-link expiry, selection +
- * bulk delete, copy, delete and upload state, and composes {@link useKeySelection}.
- * Returns a flat {@link FileBrowserModel} so the panel + toolbar + list/gallery
- * stay presentational.
- */
 export { enumerateLiveKeys, ORPHAN_LIVE_KEY_CAP, THUMBNAIL_URL_TTL, useFileBrowser };
 export type { FileBrowserModel, FileView };

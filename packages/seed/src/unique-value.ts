@@ -353,14 +353,6 @@ const stringCapacity = ({ format, maxLength }: Constraints): number => {
     return maxLength <= overhead ? 0 : 10 ** (maxLength - overhead);
 };
 
-/**
- * The deal for a string-valued column. This is the one shape whose value still
- * comes from the normal generator — the field-name heuristics are worth keeping
- * — so the tag is applied on top of what the generator produced.
- *
- * A column whose declared shape the tag would break is refused here instead of
- * being seeded with a value its own validator rejects on insert.
- */
 /** Why an index tag would break this string column's declared shape, or `undefined` when tagging is safe. */
 const untaggableReason = ({ format, pattern }: Constraints): string | undefined => {
     if (pattern !== undefined) {
@@ -375,6 +367,14 @@ const untaggableReason = ({ format, pattern }: Constraints): string | undefined 
         : `the column declares format "${format}", which an index-tagged value would no longer satisfy`;
 };
 
+/**
+ * The deal for a string-valued column. This is the one shape whose value still
+ * comes from the normal generator — the field-name heuristics are worth keeping
+ * — so the tag is applied on top of what the generator produced.
+ *
+ * A column whose declared shape the tag would break is refused here instead of
+ * being seeded with a value its own validator rejects on insert.
+ */
 const stringDeal = (constraints: Constraints, table: string, column: string): UniqueDeal => {
     const why = untaggableReason(constraints);
 

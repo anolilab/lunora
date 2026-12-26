@@ -3654,13 +3654,6 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                   ]),
               );
 
-    /**
-     * Every worker→shard hop, with the app's placement policy applied in one
-     * place. A shard that already exists ignores the hint, so this is safe to
-     * call on the hot path; a shard being created for the first time lands
-     * where `options.shardRegion` says instead of wherever the creating request
-     * happened to run.
-     */
     /** One log line per isolate when a residency pin makes the placement hints inert. */
     let warnedPlacementUnderResidency = false;
 
@@ -3703,6 +3696,13 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         return undefined;
     };
 
+    /**
+     * Every worker→shard hop, with the app's placement policy applied in one
+     * place. A shard that already exists ignores the hint, so this is safe to
+     * call on the hot path; a shard being created for the first time lands
+     * where `options.shardRegion` says instead of wherever the creating request
+     * happened to run.
+     */
     const forwardToShard = async (
         namespace: ShardNamespaceLike,
         shardKey: string,

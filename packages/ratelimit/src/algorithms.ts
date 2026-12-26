@@ -42,15 +42,15 @@ const throwCountExceedsCapacity = (count: number, capacity: number): never => {
     throw new LunoraError("INTERNAL", `@lunora/ratelimit: requested count ${String(count)} exceeds the limiter capacity ${String(capacity)}`);
 };
 
+/** Corrections the token bucket makes to a rounded-short retry-after; see {@link tokenBucket}. */
+const MAX_RETRY_AFTER_CORRECTIONS = 4;
+
 /**
  * Project a token bucket's stored state forward to `now`: how many tokens have
  * refilled (capped at `capacity`), with the derived `capacity`/`ratePerMs` the
  * caller reuses. Shared by {@link evaluate} and {@link availableAt} so the
  * refill math lives in one place.
  */
-/** Corrections the token bucket makes to a rounded-short retry-after; see {@link tokenBucket}. */
-const MAX_RETRY_AFTER_CORRECTIONS = 4;
-
 const projectTokenBucket = (
     config: RateLimitConfig,
     prior: RateLimitValue | undefined,

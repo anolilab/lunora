@@ -324,10 +324,6 @@ const resolveSecurity = (security: SecurityOptions | undefined, env?: Record<str
     };
 };
 
-/**
- * Origin component of a URL string (e.g. a `Referer`), or `undefined` if unparseable.
- * @returns the origin string, or `undefined` when `value` is null/empty/unparseable.
- */
 /** Hostnames that can only ever be the local machine. */
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
 
@@ -347,6 +343,10 @@ const isLoopbackOrigin = (origin: string): boolean => {
     }
 };
 
+/**
+ * Origin component of a URL string (e.g. a `Referer`), or `undefined` if unparseable.
+ * @returns the origin string, or `undefined` when `value` is null/empty/unparseable.
+ */
 const originOf = (value: string | null): string | undefined => {
     if (!value) {
         return undefined;

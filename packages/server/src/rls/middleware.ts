@@ -2711,15 +2711,6 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
     return wrapped;
 };
 
-/**
- * Procedure-builder middleware. Apply per-request via `.use(rls(policies))`.
- * Closes over the policy list at builder-construction time; resolves the
- * effective decision per call against the live ctx.
- *
- * IMPORTANT: a policy MUST be in scope only for procedures whose builder
- * chain includes this middleware — opt-in, never global. This is the
- * `PLAN2 §3.2` invariant.
- */
 /** Normalize a permission (object or bare name) to its name. */
 const permissionName = (permission: Permission | string): string => (typeof permission === "string" ? permission : permission.name);
 
@@ -2884,6 +2875,15 @@ const assertPoliciesNameDeclaredTables = (perTable: ReadonlyMap<string, unknown>
     }
 };
 
+/**
+ * Procedure-builder middleware. Apply per-request via `.use(rls(policies))`.
+ * Closes over the policy list at builder-construction time; resolves the
+ * effective decision per call against the live ctx.
+ *
+ * IMPORTANT: a policy MUST be in scope only for procedures whose builder
+ * chain includes this middleware — opt-in, never global. This is the
+ * `PLAN2 §3.2` invariant.
+ */
 const rls = <Context extends RlsContextIn = RlsContextIn>(
     policies: ReadonlyArray<Policy<Context>>,
     options: RlsOptions = {},

@@ -59,10 +59,10 @@ interface DeployCommandOptions {
 
     cwd?: string;
 
-    /** Docker-availability probe injected in tests. Defaults to a real `docker info` check. */
     /** Memoises project discovery for this invocation; `executeDeploy` creates one, and codegen clears it. */
     discoveryCache?: DiscoveryCache;
 
+    /** Docker-availability probe injected in tests. Defaults to a real `docker info` check. */
     dockerAvailable?: DockerProbe;
 
     /**
@@ -282,10 +282,6 @@ interface DeployedIdentity {
     workerName?: string;
 }
 
-/**
- * The `--format json` payload: where the thing went, and every verdict the
- * pre-deploy pipeline reached on the way. `code` and `error` are the envelope's.
- */
 /** What `lunora deploy --target node` wrote, and the image it built when `--image` was given and Docker answered. */
 interface NodeContainerOutput {
     directory: string;
@@ -293,6 +289,10 @@ interface NodeContainerOutput {
     image?: string;
 }
 
+/**
+ * The `--format json` payload: where the thing went, and every verdict the
+ * pre-deploy pipeline reached on the way. `code` and `error` are the envelope's.
+ */
 interface DeployCommandData {
     container?: NodeContainerOutput;
     deployment?: DeployedIdentity;

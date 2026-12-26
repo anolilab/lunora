@@ -3503,16 +3503,6 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     const relationFetcher = (relationTable: string, relationArgs: QueryArgs): Promise<QueryPage> =>
         routeBackend(relationTable, "relation load").findMany(relationTable, relationArgs);
 
-    /**
-     * Child reader for relation-predicate semijoin resolution. A local child
-     * routes back through this DO's own `findMany`, which stamps its read
-     * dependency for free — but a global (D1) child routes straight to
-     * `globalDb.findMany`, which has no reactive tracker, so a live
-     * relation-predicate subscription would never refresh on global-child
-     * writes. Stamp the conservative `*scan` marker here for global children
-     * (the EXISTS fast path stamps local children in its strategy; nested
-     * multi-hop fetches pass through here too, so each global hop is covered).
-     */
     /** The tables a relation reads: its target, and for a many-to-many its join table too. */
     const relationTables = (relation: RelationDefinitionLike): string[] =>
         relation.through === undefined ? [relation.table] : [relation.through.table, relation.table];
@@ -3556,6 +3546,16 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         }
     };
 
+    /**
+     * Child reader for relation-predicate semijoin resolution. A local child
+     * routes back through this DO's own `findMany`, which stamps its read
+     * dependency for free — but a global (D1) child routes straight to
+     * `globalDb.findMany`, which has no reactive tracker, so a live
+     * relation-predicate subscription would never refresh on global-child
+     * writes. Stamp the conservative `*scan` marker here for global children
+     * (the EXISTS fast path stamps local children in its strategy; nested
+     * multi-hop fetches pass through here too, so each global hop is covered).
+     */
     const relationPredicateFetcher = (relationTable: string, relationArgs: QueryArgs): Promise<QueryPage> => {
         if (isGlobalTable(relationTable)) {
             onRead(relationTable, SCAN_DEP);
@@ -3880,11 +3880,6 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     const globalFallbackFor = (expectedTable: string): DatabaseWriterLike | undefined =>
         isGlobalTable(expectedTable) ? globalWriterFor(expectedTable, "by-id op") : undefined;
 
-    /**
-     * The rows a `.global()` delete cascades to or nulls out. The D1 writer applies `onDelete` inside
-     * its own backend, so those writes never reach this DO's `broadcast`. Read before the delete, they
-     * are announced by their real ids. Only `.global()` holders live in that backend.
-     */
     /** The `.global()` holders whose `onDelete` cascades to, or nulls out, rows of `tableName`. */
     const globalCascadeRelations = (tableName: string): { action: "delete" | "update"; field: string; holderTable: string; references: string }[] =>
         Object.entries(schema.tables).flatMap(([holderTable, holderDefinition]) => {
@@ -3979,6 +3974,11 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         };
     };
 
+    /**
+     * The rows a `.global()` delete cascades to or nulls out. The D1 writer applies `onDelete` inside
+     * its own backend, so those writes never reach this DO's `broadcast`. Read before the delete, they
+     * are announced by their real ids. Only `.global()` holders live in that backend.
+     */
     const globalCascadeEffects = async (
         global: DatabaseWriterLike,
         tableName: string,

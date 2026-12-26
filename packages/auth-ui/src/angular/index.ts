@@ -2,7 +2,7 @@
 // config, and types from the same entry point.
 export * from "../core";
 
-/**
+/*
  * Angular port barrel. In a consumer project this is copied to
  * `lunora/auth-ui/angular/index.ts` alongside `lunora/auth-ui/core/*`, so the
  * relative `../core` imports resolve unchanged — no import rewriting on copy.

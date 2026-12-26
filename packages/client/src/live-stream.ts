@@ -78,7 +78,6 @@ interface LiveStreamGap {
     topic: string;
 }
 
-/** Options for {@link LiveStream.subscribe}. */
 /** A subscribe the shard refused for good: a reconnect would only be refused again. */
 interface LiveStreamSubscribeError {
     /**
@@ -94,6 +93,7 @@ interface LiveStreamSubscribeError {
     topic: string;
 }
 
+/** Options for {@link LiveStream.subscribe}. */
 interface LiveStreamSubscribeOptions {
     /** Stable caller id; a generated one is used when omitted. */
     id?: string;

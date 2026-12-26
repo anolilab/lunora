@@ -2413,16 +2413,16 @@ const bindingScopesKey = (identifier: TsNode, wholeKey: TsNode | undefined): boo
     return read !== undefined && Node.isIdentifier(identifier) && rowScopesKey(read, identifier, destructuredFieldOf(declarationOf(identifier)), wholeKey);
 };
 
-/**
- * The parts of a key built by concatenation, in order: template spans and `+` operands, with
- * nested templates and `+` chains flattened into them. A single part for anything else.
- */
 /** One part of a concatenated key, and the node in the key it lands at: a local's reference for a part of its initializer. */
 interface KeyPart {
     anchor: TsNode;
     part: TsNode;
 }
 
+/**
+ * The parts of a key built by concatenation, in order: template spans and `+` operands, with
+ * nested templates and `+` chains flattened into them. A single part for anything else.
+ */
 const keyPartsOf = (node: TsNode, followLocal = true): KeyPart[] => {
     const value = strippedValue(node);
 

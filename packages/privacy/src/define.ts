@@ -188,10 +188,6 @@ const listOpen = async (scope: Scope): Promise<ReadonlyArray<RequestRecord>> => 
     return listed.filter((record) => !isTerminal(record.status));
 };
 
-/**
- * The one-call erasure. The tombstone store and secret are checked before anything runs, so a call
- * without them is refused outright and leaves the request as it was.
- */
 /** Refuses a request of the other kind, so an export run cannot erase a subject and an erasure cannot skip its grace. */
 const requireType = async (scope: Scope, requestId: string, type: RequestRecord["type"]): Promise<void> => {
     const record = await requireRequest(scope.ports.store, requestId);
@@ -201,6 +197,10 @@ const requireType = async (scope: Scope, requestId: string, type: RequestRecord[
     }
 };
 
+/**
+ * The one-call erasure. The tombstone store and secret are checked before anything runs, so a call
+ * without them is refused outright and leaves the request as it was.
+ */
 const runErasureNow = async (scope: Scope, requestId: string): Promise<ErasureOutcome> => {
     await requireType(scope, requestId, "erasure");
     requireTombstones(scope);

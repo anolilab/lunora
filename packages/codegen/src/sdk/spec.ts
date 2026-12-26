@@ -392,25 +392,6 @@ const mergeAlternatives = (base: ObjectShape, alternatives: ObjectShape[], conju
     });
 };
 
-/**
- * The object shapes quicktype will MERGE into a single class for this node.
- *
- * This is the part that cannot be read off one `required` list, and getting it
- * wrong regresses working calls. quicktype folds the branches of an `anyOf` into
- * ONE class whose every property is nullable unless every branch requires it —
- * so for `v.union(v.object({a}), v.object({b}))` it renders one class with `a`
- * and `b` both optional, and a model built from it emits BOTH, one of them null.
- * A walk that read each branch's own `required` in isolation would call both
- * properties required, prune nothing, and send `{"a":"x","b":null}` — which
- * neither branch of the union accepts.
- *
- * So an `anyOf`/`oneOf` yields one shape PER BRANCH and the caller intersects:
- * a property is required only where every shape both has it and requires it. A
- * non-object branch — the `{ type: "null" }` of a `.nullable()`, say — yields no
- * shape at all, so wrapping an object in `.nullable()` does not make its
- * properties optional. An `allOf` is a conjunction rather than a choice, so its
- * branches fold INTO the surrounding shape instead of standing beside it.
- */
 /** The shape a node declares directly, if it declares one. */
 const ownShape = (node: Record<string, unknown>): ObjectShape[] => {
     const { properties } = node;
@@ -441,6 +422,25 @@ const branchShapes = (node: Record<string, unknown>, key: string, depth: number)
     return branches.flatMap((branch) => objectShapes(branch, depth + 1));
 };
 
+/**
+ * The object shapes quicktype will MERGE into a single class for this node.
+ *
+ * This is the part that cannot be read off one `required` list, and getting it
+ * wrong regresses working calls. quicktype folds the branches of an `anyOf` into
+ * ONE class whose every property is nullable unless every branch requires it —
+ * so for `v.union(v.object({a}), v.object({b}))` it renders one class with `a`
+ * and `b` both optional, and a model built from it emits BOTH, one of them null.
+ * A walk that read each branch's own `required` in isolation would call both
+ * properties required, prune nothing, and send `{"a":"x","b":null}` — which
+ * neither branch of the union accepts.
+ *
+ * So an `anyOf`/`oneOf` yields one shape PER BRANCH and the caller intersects:
+ * a property is required only where every shape both has it and requires it. A
+ * non-object branch — the `{ type: "null" }` of a `.nullable()`, say — yields no
+ * shape at all, so wrapping an object in `.nullable()` does not make its
+ * properties optional. An `allOf` is a conjunction rather than a choice, so its
+ * branches fold INTO the surrounding shape instead of standing beside it.
+ */
 const objectShapes = (schema: unknown, depth = 0): ObjectShape[] => {
     if (depth > MAX_SCHEMA_DEPTH || schema === null || typeof schema !== "object") {
         return [];

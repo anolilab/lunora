@@ -205,11 +205,6 @@ const deliveredCronSchedules = async (cronsModule: string): Promise<string[]> =>
     return Object.keys(crons.LUNORA_CRONS ?? {});
 };
 
-/**
- * Read what the server entry has to compose, or throw naming what is missing or unservable. Reads the wrangler config only, so the
- * deploy runs it before codegen writes anything.
- * @param projectRoot Directory containing the wrangler config.
- */
 /** `queues` entries of one kind (`producers`, `consumers`), as records; anything else in the list is dropped. */
 
 /**
@@ -244,6 +239,11 @@ const unboundQueues = (queues: unknown, mailQueues: ReadonlyArray<string>): stri
     ];
 };
 
+/**
+ * Read what the server entry has to compose, or throw naming what is missing or unservable. Reads the wrangler config only, so the
+ * deploy runs it before codegen writes anything.
+ * @param projectRoot Directory containing the wrangler config.
+ */
 const readNodeDeployProject = (projectRoot: string): NodeDeployProject => {
     const configPath = findWranglerFile(projectRoot);
 

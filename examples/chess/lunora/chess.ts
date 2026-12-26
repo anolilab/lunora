@@ -147,14 +147,6 @@ const findKing = (board: (ChessPiece | null)[][], color: PieceColor): Square | n
     return null;
 };
 
-/**
- * Is `(row, col)` attacked by `byColor`?
- *
- * Written as an outward scan from the square rather than a sweep over every
- * enemy piece: it is the inner loop of legality checking (every candidate move
- * is simulated and then tested), so it stays proportional to the board's rays,
- * not to the piece count.
- */
 /** Is `byColor` attacking (row, col) with a piece that steps rather than slides? */
 const isSteppedAttack = (board: (ChessPiece | null)[][], row: number, col: number, byColor: PieceColor): boolean => {
     // Pawns attack diagonally forward, so an attacker sits one rank *behind*
@@ -212,6 +204,14 @@ const isSlidingAttack = (board: (ChessPiece | null)[][], row: number, col: numbe
     return rays.some(([directions, slider]) => directions.some((direction) => rayHasAttacker(board, row, col, direction, byColor, slider)));
 };
 
+/**
+ * Is `(row, col)` attacked by `byColor`?
+ *
+ * Written as an outward scan from the square rather than a sweep over every
+ * enemy piece: it is the inner loop of legality checking (every candidate move
+ * is simulated and then tested), so it stays proportional to the board's rays,
+ * not to the piece count.
+ */
 const isSquareAttacked = (board: (ChessPiece | null)[][], row: number, col: number, byColor: PieceColor): boolean =>
     isSteppedAttack(board, row, col, byColor) || isSlidingAttack(board, row, col, byColor);
 

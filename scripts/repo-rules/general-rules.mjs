@@ -14,8 +14,13 @@ const STANDS_ALONE = /@(?:callback|copyright|file|fileoverview|import|license|mo
 
 /** What a `const` or a type can not have: these tags belong to a function that moved away from its comment. */
 const takesNoArguments = (node) => {
-    if (node.type === "TSInterfaceDeclaration" || node.type === "TSTypeAliasDeclaration") {
+    if (node.type === "TSInterfaceDeclaration") {
         return true;
+    }
+
+    // A function type documents its own parameters: `type Tracer = (name: string) => void` takes `@param name`.
+    if (node.type === "TSTypeAliasDeclaration") {
+        return node.typeAnnotation.type !== "TSFunctionType";
     }
 
     // A call can return a function (`memoize(() => …)`), so only plain values count.

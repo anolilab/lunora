@@ -55,7 +55,7 @@
  * the plugin factories with a Lunora-namespaced import path.
  */
 
-/**
+/*
  * Fills a new session's `activeOrganizationId` from the user's memberships, so an
  * org-scoped app opens on an organization after sign-in. Lunora's own.
  */

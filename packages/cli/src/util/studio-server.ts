@@ -511,5 +511,5 @@ export interface StudioServerHandle {
     url: string;
 }
 
-/** Exported for the proxy timeout test only; not part of the package surface. */
+/* Exported for the proxy timeout test only; not part of the package surface. */
 export { proxyHttp };

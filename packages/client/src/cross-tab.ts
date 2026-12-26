@@ -69,9 +69,6 @@ interface TabCoordinatorOptions {
      */
     onConnectionStatus?: (status: ConnectionStatus, identity?: string | null, shards?: Record<string, ConnectionStatus>) => void;
 
-    /**
-     * Called when the leader broadcasts a subscription error.
-     */
     /** Fired on the LEADER when it answers another tab's leadership claim — the moment a new follower is known to be listening. */
     onLeaderClaimAnswered?: () => void;
 
@@ -93,6 +90,10 @@ interface TabCoordinatorOptions {
      * absent-field mixed-version rule — identical here).
      */
     onSubscriptionData?: (key: string, data: unknown, cursor?: number, epoch?: string, identity?: string | null, claims?: string, blank?: boolean) => void;
+
+    /**
+     * Called when the leader broadcasts a subscription error.
+     */
     onSubscriptionError?: (key: string, error: SubscriptionError, identity?: string | null, claims?: string) => void;
 
     /**

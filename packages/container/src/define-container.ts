@@ -145,23 +145,6 @@ const containerBindingName = (exportName: string): string => `CONTAINER_${export
  */
 const containerBuildTag = (exportName: string): string => `lunora-${exportName.replaceAll(/(?<=[a-z0-9])(?=[A-Z])/g, "-").toLowerCase()}:build`;
 
-/**
- * Declare a container deployed alongside the app. Pure validation + branding:
- * codegen discovers the export, emits the Container DO class
- * (`_generated/containers.ts`), and wires the typed `ctx.containers` handle;
- * the config layer reconciles the wrangler `containers[]` entry and Durable
- * Object binding from the same definition.
- *
- * ```ts
- * // lunora/containers.ts
- * export const transcoder = defineContainer({
- *     image: "./containers/transcoder",
- *     defaultPort: 8080,
- *     instanceType: "standard-1",
- *     maxInstances: 5,
- * });
- * ```
- */
 /** Validate the `image` source — a local path, a registry ref, or a Railpack build dir. */
 const assertValidImage = (image: ContainerImageSource): void => {
     if (typeof image === "string") {
@@ -515,6 +498,22 @@ const assertValidDefaultScheduling = (config: DefaultScheduledContainerConfig): 
 };
 
 /**
+ * Declare a container deployed alongside the app. Pure validation + branding:
+ * codegen discovers the export, emits the Container DO class
+ * (`_generated/containers.ts`), and wires the typed `ctx.containers` handle;
+ * the config layer reconciles the wrangler `containers[]` entry and Durable
+ * Object binding from the same definition.
+ *
+ * ```ts
+ * // lunora/containers.ts
+ * export const transcoder = defineContainer({
+ *     image: "./containers/transcoder",
+ *     defaultPort: 8080,
+ *     instanceType: "standard-1",
+ *     maxInstances: 5,
+ * });
+ * ```
+ *
  * `defineContainer` is part of the experimental `@lunora/container` API and may change without a major version bump.
  */
 const defineContainer: {

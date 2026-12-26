@@ -337,7 +337,6 @@ const parseFileEntry = (entry: unknown, seen: ReadonlySet<string>): FieldResult<
     return { field: { path, sha256, size }, ok: true };
 };
 
-/** The Worker runtimes a manifest may name. */
 /** The runtimes an app can target: a Lunora app, or a plain Worker. Absent in a manifest means `worker`. */
 export type CatalogRuntime = "lunora" | "worker";
 

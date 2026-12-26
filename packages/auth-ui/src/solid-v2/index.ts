@@ -2,7 +2,7 @@
 // config, and types from the same entry point.
 export * from "../core";
 
-/**
+/*
  * Solid port barrel. In a consumer project this is copied to
  * `lunora/auth-ui/solid/index.ts` alongside `lunora/auth-ui/core/*`, so the
  * relative `../core` imports resolve unchanged — no import rewriting on copy.

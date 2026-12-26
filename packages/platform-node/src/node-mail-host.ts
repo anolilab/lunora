@@ -380,7 +380,7 @@ interface KeyClaims {
     take: (key: string, fingerprint: string, messageId: string, enqueuedAt: number) => TakeOutcome;
 }
 
-/**
+/*
  * A key's deliveries are numbered across every queue row that carries it, and
  * that number, not the row's own `attempts`, is what `consumeQueuedSend` keys
  * its attempt marks on. With row attempts, a second row of one key started over
