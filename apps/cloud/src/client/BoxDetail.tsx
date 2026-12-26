@@ -175,7 +175,8 @@ const BoxFleets = ({ box }: Pick<BoxDetailProps, "box">): ReactElement => {
 
 /** The findings that need a sentence: outdated, single trust, a DNS failure. The region stays mounted so a finding that appears is announced. */
 const BoxFindings = ({ box }: Pick<BoxDetailProps, "box">): ReactElement => (
-    <div role="status">
+    // `empty:absolute` takes the empty region out of the grid flow, so it leaves no gap; `hidden` would unmount it from the accessibility tree.
+    <div className="empty:absolute" role="status">
         {box.outdated || box.singleTrust || box.dnsError ? (
             <section className="grid gap-2 rounded-xl border border-border bg-muted/20 p-4">
                 {box.outdated ? <p className="m-0 text-[13px] text-warning">{OUTDATED_EXPLANATION}</p> : null}
