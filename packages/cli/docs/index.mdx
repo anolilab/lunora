@@ -71,7 +71,7 @@ lunora preview deploy <name>            # isolated copy: own Worker, Durable Obj
 lunora preview list | delete <name> [--env <name>]  # previews on record (--env: that environment's account)
 lunora link --url <url> [--env <name>]  # link this checkout to its deployed worker
 lunora verify [--api-spec <spec>]       # dry-run codegen + tsc --noEmit (no files written)
-              [--no-typecheck] [--lazy-functions]
+              [--no-typecheck] [--lazy-functions] [--check-baseline]
 lunora analyze [--format json]          # wrangler dry-run: bundle size + top modules
 lunora advisor [--all] [--min-score n]  # score the static advisor findings into a health map
                [--baseline] [--no-write]
@@ -1783,6 +1783,16 @@ way `lunora deploy --env <name>` will. It matters for bindings: `durable_objects
 is not inheritable, so one declared only under `env.production` is invisible from
 the top level, and a PR check without the flag validates a surface the deploy
 does not use.
+
+`verify` also reports a schema baseline that is behind `schema.ts`. `lunora prepare`
+advances `lunora/.lunora-schema.json` when a schema change is safe, and the file is
+committed; a pull request that changes the schema without it leaves the next person's
+`prepare` carrying your change, and a later breaking change is judged against an old
+shape. Drift the committed baseline lacks is a warning that names `lunora prepare` as the
+fix, and an error with `--check-baseline`. With `--format json` the result carries
+`data.schemaBaseline` (`behind`, and the `changes` the baseline lacks). A project with no
+baseline file yet is not reported (the first `prepare` writes it), and neither is drift
+that `--allow-schema-drift` let through.
 
 Part of the wrangler validation is a cross-check of every declared
 `durable_objects` / `workflows` `class_name` against the worker entry's exports —

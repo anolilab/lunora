@@ -74,6 +74,12 @@ const writeBaseline = (snapshotPath: string, snapshot: SchemaSnapshot): void => 
 
 /** The structured outcome a command embeds in its `--format json` result + uses for exit code. */
 interface SchemaDriftGateResult {
+    /**
+     * True when the run is allowed to proceed but the committed baseline does not describe the schema it ran against: a
+     * `lunora prepare` or `deploy` would advance it, and a read-only run (`verify`) cannot. Not set for a blocked run, or one
+     * `--allow-schema-drift` let through, which leaves the baseline alone on purpose.
+     */
+    baselineBehind?: true;
     /** True when the deploy must be aborted with a non-zero exit. */
     blocked: boolean;
     /** Per-change classification (both severities), for machine-readable output. */
@@ -336,7 +342,14 @@ const runSchemaDriftGate = async (options: {
 
         await warnAboutProceeding(decision.changes, context);
 
-        return { blocked: false, changes: decision.changes, reason: decision.reason, rebless: readOnly ? undefined : context.rebless };
+        return {
+            // A missing baseline is a first capture, which codegen writes on its own; only a committed one can be behind.
+            ...(baseline.status === "ok" ? { baselineBehind: true as const } : {}),
+            blocked: false,
+            changes: decision.changes,
+            reason: decision.reason,
+            rebless: readOnly ? undefined : context.rebless,
+        };
     }
 
     return { blocked: false, changes: decision.changes, reason: decision.reason };

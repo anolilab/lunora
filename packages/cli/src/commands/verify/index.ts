@@ -9,6 +9,7 @@ const verifyCommand: Command = {
     examples: [
         ["lunora verify", "Validate wrangler + codegen + tsc"],
         ["lunora verify --no-typecheck", "Skip the TypeScript type-check"],
+        ["lunora verify --check-baseline", "Fail when the committed schema baseline is behind schema.ts"],
         ["lunora verify --health-url https://my-app.workers.dev", "Also probe the deployment's /_lunora/health"],
         ["lunora verify --env production", "Validate the env.production view, as `lunora deploy --env production` will"],
     ],
@@ -21,6 +22,12 @@ const verifyCommand: Command = {
     options: [
         { description: "Treat breaking schema drift as a warning instead of a failure", name: "allow-schema-drift", type: Boolean },
         { description: `Which API spec(s) to emit: ${API_SPEC_HELP} (default openapi)`, name: "api-spec", type: String },
+        // Verify never writes the baseline, so a schema change committed without it only shows up as the next `prepare`'s diff.
+        {
+            description: "Fail when lunora/.lunora-schema.json is behind schema.ts (a warning by default); `lunora prepare` writes it",
+            name: "check-baseline",
+            type: Boolean,
+        },
         { description: "Use per-module lazy function imports (opt-in; default eager)", name: "lazy-functions", type: Boolean },
         // `verify` is the cheap gate people put in PR CI while `build`/`deploy`
         // run on the deploy job — so it has to validate the view the deploy
@@ -70,6 +77,7 @@ export { verifyCommand };
 export type VerifyOptions = CreateOptions<{
     "allow-schema-drift": boolean | undefined;
     "api-spec": string | undefined;
+    "check-baseline": boolean | undefined;
     env: string | undefined;
     format: string | undefined;
     "health-url": string | undefined;
