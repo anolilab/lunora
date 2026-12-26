@@ -54,7 +54,7 @@ const warnUnknownCode = (code: string): void => {
     }
 
     warnedUnknownCodes.add(code);
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- a one-time warning for the developer; this package takes no logger
     console.warn(
         `[lunora] LunoraError code "${code}" is not in the error catalogue and no \`status\` was given, so it answers HTTP 500. Pass \`{ status }\` for a custom code.`,
     );

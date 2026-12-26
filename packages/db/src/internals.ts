@@ -359,7 +359,7 @@ const createExecutorOutboxSink = (executor: OutboxExecutor, options: ExecutorOut
             if (!carrier && !warnedMissingCarrier) {
                 warnedMissingCarrier = true;
 
-                // eslint-disable-next-line no-console
+                // eslint-disable-next-line no-console -- a one-time warning for the developer; this package takes no logger
                 console.warn(
                     "[@lunora/db] createExecutorOutboxSink: no outbox carrier is registered for this executor. " +
                         "On a TanStack OfflineExecutor a zero-mutation transaction is silently dropped, so offline " +

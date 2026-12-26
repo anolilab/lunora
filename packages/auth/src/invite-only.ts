@@ -362,7 +362,7 @@ const warnIfVerificationOff = (options: BetterAuthOptions): void => {
         return;
     }
 
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- a one-time warning for the developer; this package takes no logger
     console.warn(
         "@lunora/auth: inviteOnly() is installed with password sign-up but without " +
             "`emailAndPassword: { requireEmailVerification: true }`. The invitation link is a bearer " +

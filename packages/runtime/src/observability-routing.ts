@@ -155,7 +155,7 @@ const reportEnricherFailure = (error: unknown): void => {
     try {
         // Only the error's name is logged: its message can carry the very credential the
         // enricher was handling, and the event itself is delivered unchanged either way.
-        // eslint-disable-next-line no-console
+        // eslint-disable-next-line no-console -- the observability pipeline has no sink to report its own failure to
         console.error(
             `[lunora:observability] enrichSink's enricher threw; delivering the event without its extra attributes.${silencing}`,
             error instanceof Error ? error.name : typeof error,

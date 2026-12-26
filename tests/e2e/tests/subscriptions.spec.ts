@@ -64,7 +64,7 @@ test("tab B sees a message from tab A within 1.5s via WS subscription", async ({
 
     const elapsed = Date.now() - sentAt;
 
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- progress for the person running the suite
     console.info(`[e2e:subscriptions] B-saw-A in ${elapsed}ms`);
 
     await contextA.close();

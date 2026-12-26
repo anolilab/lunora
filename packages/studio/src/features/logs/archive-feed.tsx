@@ -201,7 +201,7 @@ export const ArchiveFeed = ({ shardKey }: ArchiveFeedProps): ReactElement => {
         // `baseQuery` is intentionally omitted — `querySignature` is its serialization
         // and the sole thing that should re-trigger a refetch (a new object identity
         // each render would loop).
-        // eslint-disable-next-line react-hooks/exhaustive-deps
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `baseQuery` is left out on purpose: `querySignature` is its serialization, and a new object each render would loop
     }, [client, querySignature]);
 
     const loadMore = async (): Promise<void> => {

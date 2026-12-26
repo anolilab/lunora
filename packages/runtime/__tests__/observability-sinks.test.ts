@@ -2161,7 +2161,7 @@ describe("observability-sinks", () => {
                         pending.push(promise);
                     },
                 });
-                // eslint-disable-next-line no-await-in-loop
+                // eslint-disable-next-line no-await-in-loop -- each flush window settles before the next one starts
                 await Promise.all(pending);
             }
 

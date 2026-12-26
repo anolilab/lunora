@@ -505,7 +505,7 @@ const startLocalHyperdrive = async (options: StartLocalHyperdriveOptions): Promi
             // Sequential: two engines booting at once contend for the same WASM instantiation.
             startingFromExistingData = existed ? { binding, directory } : undefined;
 
-            // eslint-disable-next-line no-await-in-loop
+            // eslint-disable-next-line no-await-in-loop -- two engines booting at once contend for the same WASM instantiation
             const server = await startServer(runtime, directory, lock);
 
             startingFromExistingData = undefined;

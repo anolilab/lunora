@@ -43,7 +43,7 @@ const firefoxAvailable = ((): boolean => {
 })();
 
 if (!firefoxAvailable) {
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- progress for the person running the suite
     console.warn("[e2e] Firefox is not installed — running Chromium only. Run `playwright install firefox` for the full matrix (CI does).");
 }
 

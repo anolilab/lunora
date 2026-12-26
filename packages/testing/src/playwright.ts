@@ -463,7 +463,7 @@ const mockLunora = async (page: MockablePage, options: MockLunoraOptions = {}): 
                     if (shapes[name] === undefined && !warnedUnknownShapes.has(name)) {
                         warnedUnknownShapes.add(name);
 
-                        // eslint-disable-next-line no-console
+                        // eslint-disable-next-line no-console -- once per shape, in the output of the test run
                         console.warn(
                             `[mockLunora] the app subscribed to shape "${name}", which is not in \`shapes\` — it will replicate nothing and never poke. ` +
                                 `Declared: ${Object.keys(shapes).length === 0 ? "(none)" : Object.keys(shapes).join(", ")}.`,

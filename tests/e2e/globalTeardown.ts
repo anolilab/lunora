@@ -57,7 +57,7 @@ const killProc = async (name: string, proc: ChildProcess): Promise<void> => {
         return;
     }
 
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- progress for the person running the suite
     console.warn(`[e2e:${name}] did not exit on SIGTERM within 5s — escalating to SIGKILL`);
     killGroup(pid, "SIGKILL");
     await waitForExit(proc, 2000);

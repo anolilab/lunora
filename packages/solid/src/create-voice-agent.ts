@@ -222,7 +222,7 @@ const createVoiceAgent = (options: CreateVoiceAgentOptions): CreateVoiceAgentRes
             // after teardown would otherwise still run the handlers and write the
             // status/transcript/error of a call that no longer exists — the
             // handlers guard the CONNECTION mutations, not the UI writes.
-            /* eslint-disable unicorn/prefer-add-event-listener */
+            /* eslint-disable unicorn/prefer-add-event-listener -- the injectable `VoiceSocket` exposes only `on*` handler slots, not an EventTarget */
             // eslint-disable-next-line unicorn/no-null -- the socket seam types its handler slots as `... | null`
             connection.socket.onmessage = null;
             // eslint-disable-next-line unicorn/no-null -- as above
@@ -416,7 +416,7 @@ const createVoiceAgent = (options: CreateVoiceAgentOptions): CreateVoiceAgentRes
 
             // The injectable `VoiceSocket` exposes only `on*` handler slots (not a
             // real EventTarget), so assign them directly.
-            /* eslint-disable unicorn/prefer-add-event-listener */
+            /* eslint-disable unicorn/prefer-add-event-listener -- the injectable `VoiceSocket` exposes only `on*` handler slots, not an EventTarget */
             socket.onmessage = (event): void => {
                 if (typeof event.data === "string") {
                     try {

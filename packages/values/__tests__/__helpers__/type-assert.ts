@@ -19,7 +19,7 @@ type Assert<T extends true> = T;
  * assignability, which is what distinguishes `unknown` from `any`, and a union
  * from one of its members.
  */
-// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- the type-equality check needs `T` once on each side
 type Equal<X, Y> = (<T>() => T extends X ? 1 : 2) extends <T>() => T extends Y ? 1 : 2 ? true : false;
 
 /**

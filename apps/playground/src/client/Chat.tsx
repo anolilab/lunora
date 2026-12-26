@@ -131,7 +131,7 @@ export const Chat = ({ userId }: { userId: string }): ReactElement => {
                 <h2>Channels</h2>
                 <button
                     onClick={() => {
-                        // eslint-disable-next-line no-alert
+                        // eslint-disable-next-line no-alert -- a one-off prompt in the playground, which has no dialog component for it
                         const name = globalThis.prompt("Channel name?");
 
                         if (!name) {

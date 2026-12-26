@@ -144,7 +144,7 @@ const spawnProc = (name: string, command: string, args: string[], cwd: string, e
     proc.stderr?.on("data", record);
 
     proc.on("error", (error) => {
-        // eslint-disable-next-line no-console
+        // eslint-disable-next-line no-console -- progress for the person running the suite
         console.error(`[e2e:${name}] failed to spawn:`, error);
     });
 

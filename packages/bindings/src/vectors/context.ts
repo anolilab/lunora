@@ -614,7 +614,7 @@ const warnSharedNamespace = (indexName: string): void => {
 
     sharedNamespaceWarned.add(indexName);
 
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- a one-time warning for the developer; this package takes no logger
     console.warn(
         `[@lunora/bindings/vectors] index "${indexName}" syncs vectors without a namespace — in a\n` +
             "multi-tenant/sharded app this exposes one tenant's vectors (and any captured\n" +

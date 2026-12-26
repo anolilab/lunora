@@ -155,9 +155,9 @@ export const createNodeShardState = (shard: NodeShard, onBlockConcurrency?: (wor
 /** The two socket hooks a `ShardDO` runs on the Cloudflare runtime's behalf. */
 export interface ShardSocketHooks {
     // Method syntax on purpose: a method's parameters are bivariant, so a `ShardDO` whose hooks take its own socket type is accepted.
-    // eslint-disable-next-line @typescript-eslint/method-signature-style
+    // eslint-disable-next-line @typescript-eslint/method-signature-style -- method syntax keeps the parameters bivariant, see above
     webSocketClose(ws: unknown, code: number, reason: string, wasClean: boolean): unknown;
-    // eslint-disable-next-line @typescript-eslint/method-signature-style
+    // eslint-disable-next-line @typescript-eslint/method-signature-style -- method syntax keeps the parameters bivariant, see above
     webSocketMessage(ws: unknown, message: string | ArrayBuffer): unknown;
 }
 
