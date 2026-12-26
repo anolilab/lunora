@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.360](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.359...@lunora/do@1.0.0-alpha.360) (2026-12-26)
+
+- feat(codegen,cli,do,runtime): run data migrations on .global() tables (#2308)
+
 ## @lunora/do [1.0.0-alpha.359](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.358...@lunora/do@1.0.0-alpha.359) (2026-12-26)
 
 - fix(server,do,codegen)!: hold queue sends and cancels until the commit (#2300)

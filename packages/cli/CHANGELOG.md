@@ -1,3 +1,8 @@
+## @lunora/cli [1.0.0-alpha.576](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.575...@lunora/cli@1.0.0-alpha.576) (2026-12-26)
+
+- feat(codegen,cli,do,runtime): run data migrations on .global() tables (#2308)
+- feat(cli): report a schema baseline that is behind schema.ts in verify (#2307)
+
 ## @lunora/cli [1.0.0-alpha.575](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.574...@lunora/cli@1.0.0-alpha.575) (2026-12-26)
 
 - fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)

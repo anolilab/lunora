@@ -1,3 +1,9 @@
+## @lunora/runtime [1.0.0-alpha.345](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.344...@lunora/runtime@1.0.0-alpha.345) (2026-12-26)
+
+- feat(runtime): pick the shard of an unnamed call by its caller (#2310)
+- feat(codegen,cli,do,runtime): run data migrations on .global() tables (#2308)
+- fix(runtime): answer a throwing resolveIdentity with a retryable IDENTITY_UNAVAILABLE (#2305)
+
 ## @lunora/runtime [1.0.0-alpha.344](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.343...@lunora/runtime@1.0.0-alpha.344) (2026-12-26)
 
 - fix(auth): let a user.delete.before hook refuse removeUser without side effects (#2299)
