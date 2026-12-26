@@ -1,4 +1,4 @@
-import { LunoraError, resolveDocumentationUrl } from "@lunora/errors";
+import { LunoraError, resolveDocumentationUrl, resolveHint } from "@lunora/errors";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DurableStreamRun } from "../src/durable-stream";
@@ -165,7 +165,7 @@ describe("durableStreamRunner.attach", () => {
 
     interface SinkEvent {
         data?: unknown;
-        failure?: { code: string; docsUrl?: string; message: string };
+        failure?: { code: string; docsUrl?: string; hint?: string | ReadonlyArray<string>; message: string; why?: string };
         generation?: number;
         seq?: number;
         type: "chunk" | "complete" | "fail";
@@ -709,7 +709,36 @@ describe("durableStreamRunner.attach", () => {
 
         expect(resumeIterator).not.toHaveBeenCalled();
         expect(live.events.at(-1)?.failure?.docsUrl).toBe("https://example.test/conflict");
-        expect(replayed.events.at(-1)?.failure).toStrictEqual({ code: "CONFLICT", docsUrl: "https://example.test/conflict", message: "lost a race" });
+        expect(replayed.events.at(-1)?.failure).toStrictEqual({
+            code: "CONFLICT",
+            docsUrl: "https://example.test/conflict",
+            hint: resolveHint({ code: "CONFLICT" }),
+            message: "lost a race",
+        });
+    });
+
+    it("replays a failed run's hint and why to a later attach, as the live failure carried them", async () => {
+        expect.assertions(3);
+
+        const runner = new DurableStreamRunner({ sql: () => harness.sql });
+        const live = recordingSink();
+
+        const failing = async function* (): AsyncGenerator<string> {
+            yield "partial";
+            throw new LunoraError("CONFLICT", "lost a race", { hint: "Re-read the row and retry.", why: "the row moved" });
+        };
+
+        await runner.attach({ iterator: () => failing(), runKey: "run-a", sinceChunk: 0, sink: live.sink });
+
+        const generation = chunksOf(live.events)[0]?.generation;
+        const replayed = recordingSink();
+        const resumeIterator = vi.fn<() => AsyncGenerator<string>>(() => failing());
+
+        await runner.attach({ generation, iterator: resumeIterator, runKey: "run-a", sinceChunk: 1, sink: replayed.sink });
+
+        expect(resumeIterator).not.toHaveBeenCalled();
+        expect(live.events.at(-1)?.failure).toMatchObject({ hint: "Re-read the row and retry.", why: "the row moved" });
+        expect(replayed.events.at(-1)?.failure).toStrictEqual(live.events.at(-1)?.failure);
     });
 
     it("replays a failure recorded before docs_url existed with the code's default link", async () => {
@@ -741,6 +770,7 @@ describe("durableStreamRunner.attach", () => {
         expect(replayed.events.at(-1)?.failure).toStrictEqual({
             code: "CONFLICT",
             docsUrl: resolveDocumentationUrl({ code: "CONFLICT" }),
+            hint: resolveHint({ code: "CONFLICT" }),
             message: "lost a race",
         });
     });

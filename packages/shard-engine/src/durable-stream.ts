@@ -30,6 +30,7 @@
  * that guarantee today.
  */
 
+import type { ErrorBody } from "@lunora/errors";
 import { sql as dsql } from "drizzle-orm";
 
 import type { SqlExec } from "./ctx-db";
@@ -41,6 +42,9 @@ const STREAM_CHUNKS_TABLE = "__stream_chunks";
 /** Terminal and non-terminal states a durable run can be in. */
 type DurableStreamStatus = "complete" | "error" | "running";
 
+/** What a failed run records and replays: the code and message, and the client-visible detail `toErrorBody` resolved. */
+type DurableStreamFailure = Pick<ErrorBody, "code" | "docsUrl" | "hint" | "message" | "why">;
+
 /** A durable run's header row — everything but the chunks themselves. */
 interface DurableStreamRun {
     /** The failure's documentation link as `toErrorBody` resolved it, custom ones included; only when `status === "error"`. */
@@ -49,11 +53,15 @@ interface DurableStreamRun {
     error?: string;
     /** Error code, present only when `status === "error"`. */
     errorCode?: string;
+    /** The failure's `hint` as `toErrorBody` resolved it; only when `status === "error"` and the failure had one. */
+    hint?: ErrorBody["hint"];
     /** Highest `seq` appended so far; `0` before the first chunk. */
     lastSeq: number;
     /** Wall-clock millis when the run started — drives TTL trimming. */
     startedAt: number;
     status: DurableStreamStatus;
+    /** The failure's `why` explanation; only when `status === "error"` and the failure had one. */
+    why?: string;
 }
 
 /** One persisted chunk, in `seq` order. */
@@ -78,13 +86,15 @@ const migrateDurableStreams = (sql: SqlExec): void => {
             error_code TEXT,
             error TEXT,
             docs_url TEXT,
+            hint TEXT,
+            why TEXT,
             started_at REAL NOT NULL,
             ttl_ms REAL NOT NULL
         )`,
     );
 
-    // A table created by an earlier build has no `docs_url`, and `CREATE TABLE IF NOT EXISTS` will not
-    // add it. Pragma-checked rather than blindly ALTERed: this runs on every cold start, and an ALTER
+    // A table created by an earlier build lacks the failure's detail columns, and `CREATE TABLE IF NOT EXISTS` will not
+    // add them. Pragma-checked rather than blindly ALTERed: this runs on every cold start, and an ALTER
     // that raises "duplicate column" each time is a failed statement per wake. Same shape as
     // `ctx-db-search-state.ts`.
     const columns = new Set(
@@ -93,8 +103,10 @@ const migrateDurableStreams = (sql: SqlExec): void => {
             .map((column) => column.name),
     );
 
-    if (!columns.has("docs_url")) {
-        runDrizzle(sql, dsql`ALTER TABLE ${dsql.identifier(STREAM_RUNS_TABLE)} ADD COLUMN ${dsql.identifier("docs_url")} TEXT`);
+    for (const column of ["docs_url", "hint", "why"]) {
+        if (!columns.has(column)) {
+            runDrizzle(sql, dsql`ALTER TABLE ${dsql.identifier(STREAM_RUNS_TABLE)} ADD COLUMN ${dsql.identifier(column)} TEXT`);
+        }
     }
 
     runDrizzle(
@@ -108,18 +120,35 @@ const migrateDurableStreams = (sql: SqlExec): void => {
     );
 };
 
+/** The `{ hint }` a stored hint column holds (a JSON string or array of strings), or `{}` when there is none or it is unreadable. */
+const hintOf = (stored: string | null): { hint?: ErrorBody["hint"] } => {
+    if (stored === null) {
+        return {};
+    }
+
+    try {
+        const hint: unknown = JSON.parse(stored);
+
+        return typeof hint === "string" || (Array.isArray(hint) && hint.every((entry) => typeof entry === "string")) ? { hint } : {};
+    } catch {
+        return {};
+    }
+};
+
 /** Read a run header, or `undefined` when the run was never started (or was trimmed). */
 const readStreamRun = (sql: SqlExec, runKey: string): DurableStreamRun | undefined => {
     const rows = runDrizzle<{
         docs_url: string | null;
         error: string | null;
         error_code: string | null;
+        hint: string | null;
         last_seq: number;
         started_at: number;
         status: string;
+        why: string | null;
     }>(
         sql,
-        dsql`SELECT status, last_seq, error_code, error, docs_url, started_at FROM ${dsql.identifier(STREAM_RUNS_TABLE)} WHERE run_key = ${runKey} LIMIT 1`,
+        dsql`SELECT status, last_seq, error_code, error, docs_url, hint, why, started_at FROM ${dsql.identifier(STREAM_RUNS_TABLE)} WHERE run_key = ${runKey} LIMIT 1`,
     ).toArray();
 
     const row = rows[0];
@@ -132,9 +161,11 @@ const readStreamRun = (sql: SqlExec, runKey: string): DurableStreamRun | undefin
         ...(row.docs_url === null ? {} : { docsUrl: row.docs_url }),
         ...(row.error === null ? {} : { error: row.error }),
         ...(row.error_code === null ? {} : { errorCode: row.error_code }),
+        ...hintOf(row.hint),
         lastSeq: row.last_seq,
         startedAt: row.started_at,
         status: row.status as DurableStreamStatus,
+        ...(row.why === null ? {} : { why: row.why }),
     };
 };
 
@@ -224,7 +255,7 @@ const readStreamChunks = (sql: SqlExec, runKey: string, sinceSeq: number, limit 
         });
 
 /**
- * Mark a run finished. `errorCode`/`error`/`docsUrl` are written only for the
+ * Mark a run finished. `errorCode`/`error`/`docsUrl`/`hint`/`why` are written only for the
  * `error` status.
  *
  * A run whose row is already gone gets its chunks dropped instead. The
@@ -236,13 +267,7 @@ const readStreamChunks = (sql: SqlExec, runKey: string, sinceSeq: number, limit 
  * what keeps the next claim under that key from inheriting them through
  * `appendStreamChunk`'s `INSERT OR IGNORE`.
  */
-const finishStreamRun = (
-    sql: SqlExec,
-    runKey: string,
-    status: "complete" | "error",
-    lastSeq: number,
-    failure?: { code: string; docsUrl?: string; message: string },
-): void => {
+const finishStreamRun = (sql: SqlExec, runKey: string, status: "complete" | "error", lastSeq: number, failure?: DurableStreamFailure): void => {
     if (readStreamRun(sql, runKey) === undefined) {
         deleteStreamChunks(sql, runKey);
 
@@ -253,12 +278,14 @@ const finishStreamRun = (
     const errorCode = failure?.code ?? null;
     const errorMessage = failure?.message ?? null;
     const documentationUrl = failure?.docsUrl ?? null;
+    const hint = failure?.hint === undefined ? null : JSON.stringify(failure.hint);
+    const why = failure?.why ?? null;
     /* eslint-enable unicorn/no-null */
 
     runDrizzle(
         sql,
         dsql`UPDATE ${dsql.identifier(STREAM_RUNS_TABLE)}
-             SET status = ${status}, last_seq = ${lastSeq}, error_code = ${errorCode}, error = ${errorMessage}, docs_url = ${documentationUrl}
+             SET status = ${status}, last_seq = ${lastSeq}, error_code = ${errorCode}, error = ${errorMessage}, docs_url = ${documentationUrl}, hint = ${hint}, why = ${why}
              WHERE run_key = ${runKey}`,
     );
 };
@@ -298,4 +325,4 @@ const trimStreamRuns = (sql: SqlExec, now: number, live: ReadonlySet<string>): v
 };
 
 export { appendStreamChunk, claimStreamRun, deleteStreamRun, finishStreamRun, migrateDurableStreams, readStreamChunks, readStreamRun, trimStreamRuns };
-export type { DurableStreamChunk, DurableStreamRun, DurableStreamStatus };
+export type { DurableStreamChunk, DurableStreamFailure, DurableStreamRun, DurableStreamStatus };
