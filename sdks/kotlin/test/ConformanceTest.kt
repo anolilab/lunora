@@ -676,7 +676,7 @@ private fun topicRefusalReachesOnlyThatTopicsOnError() {
     )
 
     check(
-        cursorErrors == listOf(SubscriptionError("NOT_IMPLEMENTED", "unsupported")),
+        cursorErrors == listOf(SubscriptionError("NOT_IMPLEMENTED", "unsupported", docsUrl = "https://lunora.sh/docs/errors#not_implemented")),
         "a topic's refusal must reach that topic's onError, got $cursorErrors",
     )
     check(typingErrors.isEmpty(), "a topic's refusal must reach no other topic's onError")
@@ -1556,7 +1556,24 @@ private fun rpcResponses() {
 
             // Undecodable `data` is dropped, never the codec's exception.
             if (testCase["dataDropped"] == true) check(error.data == null, "data dropped for ${testCase["name"]}")
+
+            expectErrorDetail(testCase, error.data, error.hint, error.why, error.docsUrl, testCase["name"])
         }
+    }
+}
+
+/** The advice an error carries beside its code: each given field equals, and `noDetail` asserts all absent. */
+private fun expectErrorDetail(expect: Map<*, *>, data: WireValue?, hint: String?, why: String?, docsUrl: String?, name: Any?) {
+    if (expect["noDetail"] == true) {
+        check(data == null && hint == null && why == null && docsUrl == null, "malformed detail is absent for $name")
+    }
+
+    for ((key, got) in listOf("hint" to hint, "why" to why, "docsUrl" to docsUrl)) {
+        (expect[key] as? String)?.let { check(got == it, "$key for $name") }
+    }
+
+    if (expect.containsKey("dataWire")) {
+        check(data != null && canonical(Wire.encode(data)) == canonical(expect["dataWire"]), "data for $name")
     }
 }
 
@@ -1855,6 +1872,7 @@ private fun serverFrameConsumer() {
         if (expect["kind"] == "error") {
             check(errors.size == 1, "onError should fire once")
             check(errors[0].code == expect["code"], "error code")
+            expectErrorDetail(expect, errors[0].data, errors[0].hint, errors[0].why, errors[0].docsUrl, testCase["name"])
         }
 
         // Cancelled AND kept. Removing the entry takes it out of the map

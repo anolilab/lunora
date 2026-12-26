@@ -173,6 +173,44 @@ public final class ConformanceTest {
         return (Map<String, Object>) Json.parse(Files.readString(fixturesDir().resolve(name)));
     }
 
+    /**
+     * The advice an error carries beside its code: each given field equals, and {@code noDetail}
+     * asserts data, hint, why and docsUrl all absent.
+     */
+    static void expectErrorDetail(
+            Map<String, Object> expect,
+            Object data,
+            String hint,
+            String why,
+            String docsUrl,
+            Map<String, Object> testCase) {
+        String name = String.valueOf(testCase.get("name"));
+
+        if (Boolean.TRUE.equals(expect.get("noDetail"))) {
+            check(
+                    data == null && hint == null && why == null && docsUrl == null,
+                    "malformed detail is absent for " + name);
+        }
+
+        if (expect.get("hint") instanceof String want) {
+            check(want.equals(hint), "hint for " + name);
+        }
+
+        if (expect.get("why") instanceof String want) {
+            check(want.equals(why), "why for " + name);
+        }
+
+        if (expect.get("docsUrl") instanceof String want) {
+            check(want.equals(docsUrl), "docsUrl for " + name);
+        }
+
+        if (expect.containsKey("dataWire")) {
+            check(
+                    canonical(Wire.encode(data)).equals(canonical(expect.get("dataWire"))),
+                    "data for " + name);
+        }
+    }
+
     /** Canonical text form so two structures compare independent of key order. */
     private static String canonical(Object value) {
         return Key.stableStringify(value);
@@ -871,6 +909,9 @@ public final class ConformanceTest {
                 if (Boolean.TRUE.equals(testCase.get("dataDropped"))) {
                     check(error.data == null, "data is dropped for " + testCase.get("name"));
                 }
+
+                expectErrorDetail(
+                        testCase, error.data, error.hint, error.why, error.docsUrl, testCase);
             }
         }
     }
@@ -986,6 +1027,9 @@ public final class ConformanceTest {
                 check(
                         java.util.Objects.equals(errors.get(0).code(), expect.get("code")),
                         "error code");
+                Client.SubscriptionError error = errors.get(0);
+                expectErrorDetail(
+                        expect, error.data(), error.hint(), error.why(), error.docsUrl(), testCase);
             }
 
             // Cancelled AND kept. Removing the entry takes it out of the map

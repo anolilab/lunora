@@ -882,7 +882,14 @@ final class SocketSessionTest {
 
         check(
                 cursorErrors.equals(
-                        List.of(new Client.SubscriptionError("NOT_IMPLEMENTED", "unsupported"))),
+                        List.of(
+                                new Client.SubscriptionError(
+                                        "NOT_IMPLEMENTED",
+                                        "unsupported",
+                                        null,
+                                        null,
+                                        null,
+                                        "https://lunora.sh/docs/errors#not_implemented"))),
                 "a topic's refusal must reach that topic's onError, got " + cursorErrors);
         check(typingErrors.isEmpty(), "a topic's refusal must reach no other topic's onError");
     }

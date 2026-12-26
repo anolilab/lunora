@@ -108,6 +108,15 @@ public final class Client {
         public final transient Object data;
 
         /**
+         * The server's advice for a reader, each null when the envelope carried none or one of the
+         * wrong type. A hint sent as a list of lines is one string, the lines joined by a newline.
+         */
+        public final String hint;
+
+        public final String why;
+        public final String docsUrl;
+
+        /**
          * Whether the call reached no verdict: a reply carrying no readable error envelope at all
          * (an edge error page, a WAF block, a proxy, a body that is not a JSON object) — except a
          * 413, which is a verdict on the request whatever its body.
@@ -121,15 +130,58 @@ public final class Client {
         public final boolean transientFailure;
 
         public ApiException(String code, String message, Object data, boolean transientFailure) {
+            this(code, message, data, transientFailure, ErrorDetail.NONE);
+        }
+
+        ApiException(
+                String code,
+                String message,
+                Object data,
+                boolean transientFailure,
+                ErrorDetail detail) {
             super(message);
             this.code = code;
             this.data = data;
             this.transientFailure = transientFailure;
+            this.hint = detail.hint();
+            this.why = detail.why();
+            this.docsUrl = detail.docsUrl();
         }
     }
 
-    /** A subscription-scoped error the server pushed. */
-    public record SubscriptionError(String code, String message) {}
+    /**
+     * A subscription-scoped error the server pushed. {@code data} is the wire-decoded {@code data}
+     * of the frame; {@code hint}, {@code why} and {@code docsUrl} are as on {@link ApiException}.
+     */
+    public record SubscriptionError(
+            String code, String message, Object data, String hint, String why, String docsUrl) {
+        public SubscriptionError(String code, String message) {
+            this(code, message, null, null, null, null);
+        }
+    }
+
+    /**
+     * The {@code hint}, {@code why} and {@code docsUrl} an error envelope or frame carries. A field
+     * of the wrong type is absent rather than an error: it is advice for a reader, and a malformed
+     * one must not hide the code.
+     */
+    record ErrorDetail(String hint, String why, String docsUrl) {
+        static final ErrorDetail NONE = new ErrorDetail(null, null, null);
+
+        static ErrorDetail of(Map<?, ?> envelope) {
+            String hint = envelope.get("hint") instanceof String text ? text : null;
+
+            if (envelope.get("hint") instanceof List<?> lines
+                    && lines.stream().allMatch(line -> line instanceof String)) {
+                hint = String.join("\n", lines.stream().map(String.class::cast).toList());
+            }
+
+            return new ErrorDetail(
+                    hint,
+                    envelope.get("why") instanceof String text ? text : null,
+                    envelope.get("docsUrl") instanceof String text ? text : null);
+        }
+    }
 
     /**
      * The code every port reports for a frame whose payload will not decode. Shared spelling
@@ -1471,7 +1523,8 @@ public final class Client {
                     code instanceof String text ? text : "INTERNAL",
                     message instanceof String text ? text : "request failed",
                     data,
-                    false);
+                    false,
+                    ErrorDetail.of(error));
         }
 
         if (status < 200 || status > 299) {
@@ -2690,9 +2743,15 @@ public final class Client {
                                 : envelope.get("message") instanceof String inner
                                         ? inner
                                         : "subscription error";
+                ErrorDetail detail = ErrorDetail.of(envelope);
                 SubscriptionError error =
                         new SubscriptionError(
-                                envelope.get("code") instanceof String code ? code : null, message);
+                                envelope.get("code") instanceof String code ? code : null,
+                                message,
+                                decodeErrorData(envelope.get("data")),
+                                detail.hint(),
+                                detail.why(),
+                                detail.docsUrl());
 
                 // Token expiry is the session's, not the subscription's: report it, and do not
                 // route the frame, whether or not it names one.
