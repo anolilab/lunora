@@ -137,6 +137,16 @@ class TestRpcFixtures(unittest.TestCase):
                     self.assertEqual(encode_wire(ctx.exception.data), case["dataWire"])
                 if case.get("dataDropped"):
                     self.assertIsNone(ctx.exception.data)
+                self.assert_detail(ctx.exception, case)
+
+    def assert_detail(self, error, expect):
+        """The hint, why and docsUrl an error carries, against the fixture's: absent when it says `noDetail`."""
+
+        for field, attribute in (("hint", "hint"), ("why", "why"), ("docsUrl", "docs_url")):
+            if field in expect:
+                self.assertEqual(getattr(error, attribute), expect[field], field)
+            elif expect.get("noDetail"):
+                self.assertIsNone(getattr(error, attribute), field)
 
 
 class TestWsFrameBuilders(unittest.TestCase):
@@ -231,6 +241,11 @@ class TestWsFrameConsumer(unittest.TestCase):
                     self.assertEqual(descriptor["message"], expect["message"])
                     self.assertEqual(len(errors), 1)
                     self.assertEqual(errors[0].code, expect["code"])
+                    TestRpcFixtures.assert_detail(self, errors[0], expect)
+                    if "dataWire" in expect:
+                        self.assertEqual(encode_wire(errors[0].data), expect["dataWire"])
+                    elif expect.get("noDetail"):
+                        self.assertIsNone(errors[0].data)
                 if expect.get("resendsAfterReconnect"):
                     cancellations += 1
                     # Cancelled AND kept. Dropping the registration takes it out

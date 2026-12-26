@@ -509,7 +509,7 @@ func TestATopicRefusalReachesOnlyThatTopicsOnError(t *testing.T) {
 		t.Fatalf("handle frame: %v", err)
 	}
 
-	if want := []SubscriptionError{{Code: "NOT_IMPLEMENTED", Message: "unsupported"}}; !reflect.DeepEqual(cursorErrors, want) {
+	if want := []SubscriptionError{{Code: "NOT_IMPLEMENTED", Message: "unsupported", DocsURL: "https://lunora.sh/docs/errors#not_implemented"}}; !reflect.DeepEqual(cursorErrors, want) {
 		t.Errorf("cursors onError got %v, want %v", cursorErrors, want)
 	}
 

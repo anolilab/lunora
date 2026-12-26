@@ -340,9 +340,13 @@ Failure — the body carries an `error` envelope (HTTP status also non-2xx):
 { "error": { "code": "<CODE>", "message": "<msg>", "data": <encodeWire(data)?>, "hint": <string|string[]?>, "docsUrl": <string?>, "why": <string?>, "committed": <true?> } }
 ```
 
-The client raises an error carrying `code`, `message`, `decodeWire(data)`, and `why`
-(the cause explanation, when the server sent a string). `why` is client-visible like
-`hint`; the operator-only `internal` context is never part of the envelope.
+The client raises an error carrying `code`, `message`, `decodeWire(data)`, `hint`
+(the fix, Markdown), `why` (the cause explanation) and `docsUrl`, each only when the
+server sent a value of the right type: a string, or for `hint` a list of strings. A
+port without a string-or-list type surfaces a hint list as one string, the lines
+joined by a newline. `why` and `hint` are client-visible; the operator-only `internal`
+context is never part of the envelope. A subscription's `error` frame (section 5)
+carries the same fields, and a port surfaces them on its subscription error too.
 `committed: true` means the mutation's writes are durable although the call
 failed (a job it scheduled was refused for good after the commit), so the caller
 must not run it again. The field is optional: a client that ignores it still reads

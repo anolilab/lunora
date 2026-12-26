@@ -79,6 +79,12 @@ type APIError struct {
 	// is the verdict whatever the status, so a coded 5xx is terminal on the
 	// single-call and batch replay paths alike. See isTransient.
 	Transient bool
+	// Hint, Why and DocsURL are the server's advice for a reader; empty when the
+	// envelope carried none, or one of the wrong type. A hint sent as a list of
+	// lines is one string, the lines joined by a newline.
+	Hint    string
+	Why     string
+	DocsURL string
 	// resultUndecodable marks the error this client raises when a SUCCESSFUL
 	// reply's result will not decode — the write committed. It is where the
 	// failure arose, not the code: a server may answer WIRE_DECODE_FAILED
@@ -92,6 +98,51 @@ func (e APIError) Error() string { return fmt.Sprintf("%s: %s", e.Code, e.Messag
 type SubscriptionError struct {
 	Code    string
 	Message string
+	// Data is the wire-decoded `data` of the error frame, nil when it carried
+	// none or one the codec refuses. Hint, Why and DocsURL are as on APIError.
+	Data    any
+	Hint    string
+	Why     string
+	DocsURL string
+}
+
+// errorDetail reads the advice an error envelope or error frame carries. A
+// field of the wrong type is absent rather than an error: it is advice for a
+// reader, and a malformed one must not hide the code. A `data` the codec
+// refuses is dropped for the same reason: the envelope is still the server's
+// coded verdict, and escaping as a bare codec error made a replay classify it
+// as a transport failure and re-send it forever.
+func errorDetail(envelope map[string]any) (data any, hint, why, docsURL string) {
+	if payload, present := envelope["data"]; present && payload != nil {
+		if decoded, err := DecodeWire(payload); err == nil {
+			data = decoded
+		}
+	}
+
+	switch value := envelope["hint"].(type) {
+	case string:
+		hint = value
+	case []any:
+		lines := make([]string, 0, len(value))
+
+		for _, line := range value {
+			text, isString := line.(string)
+			if !isString {
+				lines = nil
+
+				break
+			}
+
+			lines = append(lines, text)
+		}
+
+		hint = strings.Join(lines, "\n")
+	}
+
+	why, _ = envelope["why"].(string)
+	docsURL, _ = envelope["docsUrl"].(string)
+
+	return data, hint, why, docsURL
 }
 
 func (e SubscriptionError) Error() string {
@@ -1009,21 +1060,12 @@ func ParseRPCEnvelope(status int, raw []byte) (any, *int64, error) {
 			message = "request failed"
 		}
 
-		var data any
-
-		// A `data` the codec refuses is dropped, not raised: the envelope is still
-		// the server's coded verdict, and escaping as a bare codec error made a
-		// replay classify it as a transport failure and re-send it forever.
-		if payload, present := envelope["data"]; present && payload != nil {
-			if decoded, err := DecodeWire(payload); err == nil {
-				data = decoded
-			}
-		}
+		data, hint, why, docsURL := errorDetail(envelope)
 
 		// Classified by its code alone, whatever the status: a coded 5xx is the
 		// server's verdict, on this path and the batch path alike. Only the codes
 		// isTransient names re-queue a replay.
-		return nil, nil, APIError{Code: code, Data: data, Message: message}
+		return nil, nil, APIError{Code: code, Data: data, Message: message, Hint: hint, Why: why, DocsURL: docsURL}
 	}
 
 	if status < 200 || status > 299 {
@@ -2365,6 +2407,8 @@ func (c *Client) handleFrame(raw []byte, generation int, scoped bool) (string, e
 			if message, ok := envelope["message"].(string); ok && message != "" {
 				subscriptionError.Message = message
 			}
+
+			subscriptionError.Data, subscriptionError.Hint, subscriptionError.Why, subscriptionError.DocsURL = errorDetail(envelope)
 		}
 
 		if message, ok := frame["message"].(string); ok && message != "" {

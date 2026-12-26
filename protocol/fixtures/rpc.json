@@ -1,5 +1,5 @@
 {
-    "$comment": "Golden fixtures for the HTTP RPC envelope (POST /_lunora/rpc). `request` cases assert build_rpc_body(functionPath, args, shardKey) == body (an omitted shardKey is dropped from the body). Typed args are supplied wire-encoded in `argsWire` and decoded to native before building. `responseOk` cases assert encode(parse_response(response)) == response.result (the decoded result re-encodes to the same wire). `responseError` cases assert the raised error carries the given code/message (and encode(error.data) == error.data wire when present). `responseTransportError` cases assert that parse_response(response, status) raises the SDK's own error type with the given code — protocol/README.md §4.2's INTERNAL transport error. They are all non-2xx bodies that carry no usable `error` envelope: the key is absent, or it holds something that is not an OBJECT, which a proxy's `{\"error\":\"bad gateway\"}` page is the everyday shape of. Reading such a slot without a type check raises the LANGUAGE's error rather than the SDK's, escaping every handler the caller wrote — which is what two ports did, while the same response was already classified as transport by the batch replay path beside them.",
+    "$comment": "Golden fixtures for the HTTP RPC envelope (POST /_lunora/rpc). `request` cases assert build_rpc_body(functionPath, args, shardKey) == body (an omitted shardKey is dropped from the body). Typed args are supplied wire-encoded in `argsWire` and decoded to native before building. `responseOk` cases assert encode(parse_response(response)) == response.result (the decoded result re-encodes to the same wire). `responseError` cases assert the raised error carries the given code/message (and encode(error.data) == error.data wire when present, and the given `hint`/`why`/`docsUrl`; `noDetail` asserts all three absent). `responseTransportError` cases assert that parse_response(response, status) raises the SDK's own error type with the given code — protocol/README.md §4.2's INTERNAL transport error. They are all non-2xx bodies that carry no usable `error` envelope: the key is absent, or it holds something that is not an OBJECT, which a proxy's `{\"error\":\"bad gateway\"}` page is the everyday shape of. Reading such a slot without a type check raises the LANGUAGE's error rather than the SDK's, escaping every handler the caller wrote — which is what two ports did, while the same response was already classified as transport by the batch replay path beside them.",
     "request": {
         "path": "/_lunora/rpc",
         "method": "POST",
@@ -54,6 +54,42 @@
             "code": "CONFLICT",
             "message": "stale",
             "dataDropped": true
+        },
+        {
+            "$comment": "The client-visible detail of an error rides the envelope beside `code` and `message`, and every port surfaces it on its error type: `hint` (the actionable fix, Markdown), `why` (the cause), `docsUrl` and the decoded `data`. A port with no field for one of them has dropped what the server sent.",
+            "name": "with-detail",
+            "response": {
+                "error": {
+                    "code": "CONFLICT",
+                    "message": "stale",
+                    "data": { "retryAfterMs": 1500, "attempts": ["$lunora.wire$", "bigint", "3"] },
+                    "hint": "Re-read the row and retry.",
+                    "why": "The row moved while the handler ran.",
+                    "docsUrl": "https://lunora.sh/docs/errors#conflict"
+                }
+            },
+            "code": "CONFLICT",
+            "message": "stale",
+            "dataWire": { "retryAfterMs": 1500, "attempts": ["$lunora.wire$", "bigint", "3"] },
+            "hint": "Re-read the row and retry.",
+            "why": "The row moved while the handler ran.",
+            "docsUrl": "https://lunora.sh/docs/errors#conflict"
+        },
+        {
+            "$comment": "A hint the server sends as a list of lines is surfaced as ONE string, the lines joined by a newline: it is Markdown either way, and a port is not asked to model a string-or-list.",
+            "name": "hint-as-lines",
+            "response": { "error": { "code": "CONFLICT", "message": "stale", "hint": ["Re-read the row.", "", "Retry the mutation."] } },
+            "code": "CONFLICT",
+            "message": "stale",
+            "hint": "Re-read the row.\n\nRetry the mutation."
+        },
+        {
+            "$comment": "A detail field of the wrong type is absent, not an error and not coerced: the code is still the server's verdict. A hint list holding a non-string is not a hint.",
+            "name": "malformed-detail",
+            "response": { "error": { "code": "CONFLICT", "message": "stale", "hint": ["fine", 7], "why": { "text": "no" }, "docsUrl": 7 } },
+            "code": "CONFLICT",
+            "message": "stale",
+            "noDetail": true
         }
     ],
     "responseTransportError": [
