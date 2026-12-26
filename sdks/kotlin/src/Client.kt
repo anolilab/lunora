@@ -139,10 +139,46 @@ private class RetryBook {
  * status, so a coded 5xx is the server's verdict on the single-call path exactly
  * as it is on the batch path.
  */
-class ApiException(val code: String, message: String, val data: WireValue? = null, val transient: Boolean = false) : RuntimeException(message)
+class ApiException(
+    val code: String,
+    message: String,
+    val data: WireValue? = null,
+    val transient: Boolean = false,
+    /** The server's advice for a reader, each null when the envelope carried none or one of the wrong type. */
+    val hint: String? = null,
+    val why: String? = null,
+    val docsUrl: String? = null,
+) : RuntimeException(message)
 
-/** A subscription-scoped error the server pushed. */
-data class SubscriptionError(val code: String?, val message: String)
+/**
+ * A subscription-scoped error the server pushed. [data] is the wire-decoded `data` of the frame; [hint],
+ * [why] and [docsUrl] are as on [ApiException].
+ */
+data class SubscriptionError(
+    val code: String?,
+    val message: String,
+    val data: WireValue? = null,
+    val hint: String? = null,
+    val why: String? = null,
+    val docsUrl: String? = null,
+)
+
+/**
+ * A hint sent as a list of lines is one string, the lines joined by a newline; anything else that is not a
+ * string is absent. Advice for a reader: a malformed one must not hide the code.
+ */
+internal fun errorHint(envelope: Map<*, *>): String? = when (val hint = envelope["hint"]) {
+    is String -> hint
+    is List<*> -> if (hint.all { it is String }) hint.joinToString("\n") else null
+    else -> null
+}
+
+/** An error envelope's `data`, or null when the codec refuses it: the code is still the server's verdict. */
+internal fun errorData(envelope: Map<*, *>): WireValue? = try {
+    envelope["data"]?.let { Wire.decode(it) }
+} catch (error: WireFormatException) {
+    null
+}
 
 /** One HTTP response: the status matters, see [Client.parseRpcResponse]. */
 data class HttpResponse(val status: Int, val body: String)
@@ -494,11 +530,10 @@ class Client(
         internal fun envelopeError(envelope: Map<*, *>, fallback: String): ApiException = ApiException(
             envelope["code"] as? String ?: "INTERNAL",
             envelope["message"] as? String ?: fallback,
-            try {
-                envelope["data"]?.let { Wire.decode(it) }
-            } catch (error: WireFormatException) {
-                null
-            },
+            errorData(envelope),
+            hint = errorHint(envelope),
+            why = envelope["why"] as? String,
+            docsUrl = envelope["docsUrl"] as? String,
         )
 
         /**
@@ -2060,6 +2095,10 @@ class Client(
                 val error = SubscriptionError(
                     envelope["code"] as? String,
                     frame["message"] as? String ?: envelope["message"] as? String ?: "subscription error",
+                    errorData(envelope),
+                    errorHint(envelope),
+                    envelope["why"] as? String,
+                    envelope["docsUrl"] as? String,
                 )
                 val delay = retryAfterNanos(envelope)
                 var refusedUnder = 0L

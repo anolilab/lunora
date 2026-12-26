@@ -1045,7 +1045,8 @@ public final class Submit {
                 // body only — so a batch envelope is classified by its CODE alone. That is enough:
                 // an envelope-less non-2xx never reaches here (it parses to no `results` and no
                 // `error`, which the caller already treats as transport).
-                false);
+                false,
+                Client.ErrorDetail.of(envelope));
     }
 
     /** The refusal an online-only write gets when it cannot go out over a live connection. */
