@@ -1,7 +1,7 @@
 import type { ArgsOf, FunctionReference, ReturnOf } from "@lunora/client";
+import { subscriptionFailure } from "@lunora/client";
 import type { QuerySource, QueryValue } from "@lunora/client/query";
 import { createQuerySubscription } from "@lunora/client/query";
-import { getCatalogEntry, LunoraError } from "@lunora/errors";
 import type { Accessor } from "solid-js";
 import { createSignal } from "solid-js";
 
@@ -64,21 +64,8 @@ const createSubscription = <F extends FunctionReference, S extends QuerySource =
                     setError(() => undefined);
                 },
                 onError: (subscriptionError) => {
-                    // Preserve the wire-level `code` the server attached (e.g.
-                    // "auth-expired" vs "not-found") so callers can branch on it —
-                    // a plain `new Error(message)` would discard it. When a code is
-                    // present, surface a `LunoraError` (its `.code` is typed);
-                    // otherwise fall back to a bare `Error`.
-                    // The server's `why` explanation rides along the same way, as on the other adapters.
-                    // The wire carries no status; passing one keeps this rebuild from warning about the code.
-                    const normalized = Object.assign(
-                        subscriptionError.code
-                            ? new LunoraError(subscriptionError.code, subscriptionError.message, {
-                                  status: getCatalogEntry(subscriptionError.code)?.status ?? 500,
-                              })
-                            : new Error(subscriptionError.message),
-                        subscriptionError.why === undefined ? {} : { why: subscriptionError.why },
-                    );
+                    // The server-supplied `code`, `hint`, `docsUrl` and `why` ride on the error, as on the other bindings.
+                    const normalized = subscriptionFailure(subscriptionError);
 
                     setError(() => normalized);
                     setData(() => undefined);

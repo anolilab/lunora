@@ -18,7 +18,7 @@ const createFakeClient = () => {
             function_: unknown,
             args: unknown,
             callback: (value: unknown) => void,
-            options?: { onError?: (error: { code?: string; message: string; why?: string }) => void },
+            options?: { onError?: (error: { code?: string; docsUrl?: string; hint?: string; message: string; why?: string }) => void },
         ) => () => void
     >((_fn, _args, callback, options) => {
         lastCallback = callback;
@@ -33,7 +33,7 @@ const createFakeClient = () => {
         client,
         emit: (value: unknown) => lastCallback?.(value),
         emitError: (message: string, code?: string) => lastOnError?.(code === undefined ? { message } : { code, message }),
-        emitErrorObject: (error: { code?: string; message: string; why?: string }) => lastOnError?.(error),
+        emitErrorObject: (error: { code?: string; docsUrl?: string; hint?: string; message: string; why?: string }) => lastOnError?.(error),
         subscribeSpy,
         unsubscribeSpy,
     };
@@ -117,6 +117,21 @@ describe("subscription store", () => {
         emitErrorObject({ code: "CONFLICT", message: "stale", why: "row moved" });
 
         expect((get(error) as { why?: string } | undefined)?.why).toBe("row moved");
+
+        stopError();
+        stopData();
+    });
+
+    it("keeps the SubscriptionError hint and docsUrl on the error store", () => {
+        const { client, emitErrorObject } = createFakeClient();
+        const { data, error } = subscription(client, fnRef, args, {});
+
+        const stopData = data.subscribe(() => {});
+        const stopError = error.subscribe(() => {});
+
+        emitErrorObject({ code: "CONFLICT", message: "stale", hint: "Re-read the row and retry.", docsUrl: "https://docs.example.test/errors#conflict" });
+
+        expect(get(error)).toMatchObject({ docsUrl: "https://docs.example.test/errors#conflict", hint: "Re-read the row and retry." });
 
         stopError();
         stopData();

@@ -157,6 +157,31 @@ describe(createSubscription, () => {
         expect((capturedError!() as LunoraError & { why?: string }).why).toBe("row moved");
     });
 
+    it("keeps the SubscriptionError hint and docsUrl on the surfaced error", () => {
+        const fake = createFakeClient();
+        let capturedError: (() => Error | undefined) | undefined;
+
+        render(
+            () => {
+                const { error } = createSubscription(msgRef, { channelId: "c1" });
+
+                capturedError = error;
+
+                return <pre>{String(error()?.message)}</pre>;
+            },
+            { wrapper: (props) => <LunoraProvider client={fake.asClient}>{props.children}</LunoraProvider> },
+        );
+
+        fake.subscriptions[0]?.error({
+            code: "CONFLICT",
+            message: "stale",
+            hint: "Re-read the row and retry.",
+            docsUrl: "https://docs.example.test/errors#conflict",
+        });
+
+        expect(capturedError!()).toMatchObject({ docsUrl: "https://docs.example.test/errors#conflict", hint: "Re-read the row and retry." });
+    });
+
     it("surfaces a bare Error when the SubscriptionError carries no code", () => {
         const fake = createFakeClient();
         let capturedError: (() => Error | undefined) | undefined;

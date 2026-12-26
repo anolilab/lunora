@@ -1,9 +1,9 @@
 "use client";
 
 import type { ArgsOf, FunctionReference, LunoraClient, ReturnOf } from "@lunora/client";
+import { subscriptionFailure } from "@lunora/client";
 import type { QuerySource, QueryValue } from "@lunora/client/query";
 import { createQuerySubscription, resolveSourceValue } from "@lunora/client/query";
-import { getCatalogEntry, LunoraError } from "@lunora/errors";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useLunora } from "./lunora-provider";
@@ -118,16 +118,8 @@ const useSubscription = <F extends FunctionReference, S extends QuerySource = "n
                     setState({ client, key, pushed: true, result: { data: value, error: undefined } });
                 },
                 onError: (error) => {
-                    // Preserve the server-supplied `code` (matching Vue/Svelte's
-                    // subscription primitives) so consumers can branch on the
-                    // error kind instead of only seeing a flat message.
-                    // The wire carries no status; passing one keeps this rebuild from warning about the code.
-                    const normalized = Object.assign(
-                        error.code === undefined
-                            ? new Error(error.message)
-                            : new LunoraError(error.code, error.message, { status: getCatalogEntry(error.code)?.status ?? 500 }),
-                        error.why === undefined ? {} : { why: error.why },
-                    );
+                    // The server-supplied `code`, `hint`, `docsUrl` and `why` ride on the error, as on the other bindings.
+                    const normalized = subscriptionFailure(error);
 
                     reportError(error);
 

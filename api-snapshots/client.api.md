@@ -1978,6 +1978,14 @@ const setAuthTokenProvider: (client: LunoraClient, fetchToken: AuthTokenFetcher,
 const subscribeLiveTopic: (options: SubscribeLiveTopicOptions) => (() => void);
 ```
 
+### `subscriptionFailure` (const)
+
+```ts
+const subscriptionFailure: (error: SubscriptionError) => Error & {
+    why?: string;
+};
+```
+
 ## `@lunora/client/admin`
 
 ### `LunoraAdminClient` (class)

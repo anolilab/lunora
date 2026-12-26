@@ -85,10 +85,14 @@ class TestShard extends ShardDO {
     public queryGate: Promise<void> | undefined;
     public queryCalls = 0;
     public queryFailure: Error | undefined;
+    public rpcFailure: Error | undefined;
     public observedIdentity: SubscriptionIdentity | undefined;
 
     public override async handleRpc(functionPath: string): Promise<unknown> {
         this.rpcRuns += 1;
+        if (this.rpcFailure !== undefined) {
+            throw this.rpcFailure;
+        }
         if (functionPath === "messages:slow") {
             this.rpcStarted.resolve();
             await this.rpcGate;

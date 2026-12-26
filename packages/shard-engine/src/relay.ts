@@ -238,6 +238,9 @@ interface RelayShapeUnsubscribe {
     type: "relay_shape_unsubscribe";
 }
 
+/** A refusal that crosses the relay hop: the code and message, and the client-visible detail `toErrorBody` resolved. */
+type RelayedError = Pick<ErrorBody, "code" | "docsUrl" | "hint" | "message" | "why">;
+
 /**
  * The owner's response to a {@link RelayShapeSubscribe}: the serialized poke
  * frames (pokeStart/pokePart…/pokeEnd) to send to the subscribing socket, plus
@@ -254,7 +257,7 @@ interface RelayShapeUnsubscribe {
 interface RelayShapeSeed {
     cursor?: number;
     epoch?: string;
-    error?: { code: string; docsUrl?: string; message: string };
+    error?: RelayedError;
     frames?: string[];
 }
 
@@ -508,6 +511,7 @@ export type {
     RelayAttach,
     RelayDelta,
     RelayDetach,
+    RelayedError,
     RelayedSocket,
     RelayFrame,
     RelayLifecycle,
