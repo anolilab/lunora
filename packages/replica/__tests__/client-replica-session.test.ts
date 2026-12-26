@@ -2,12 +2,21 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { memoryByteStore } from "../src/storage/byte-stores";
 import type { ByteStore } from "../src/storage/types";
-import { ANON_FILE, closers, fileOf, LIST, localChanged, newClient, recorder, serverSends, todos, track } from "./_helpers/lunora-client-fixtures";
+import {
+    ANON_FILE,
+    closers,
+    fileOf,
+    LEADER_CLAIM_MS,
+    LIST,
+    localChanged,
+    newClient,
+    recorder,
+    serverSends,
+    todos,
+    track,
+} from "./_helpers/lunora-client-fixtures";
 import type { HarnessSocket } from "./_helpers/socket-harness";
 import { jsonResponse } from "./_helpers/socket-harness";
-
-/** Past the 3s a tab waits for a leader to answer, and short of the 10s a socket has to open. */
-const LEADER_CLAIM_MS = 3500;
 
 // eslint-disable-next-line vitest/require-top-level-describe -- the clients opened by every block below are closed in one file-scoped hook
 afterEach(() => {

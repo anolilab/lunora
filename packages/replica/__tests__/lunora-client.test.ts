@@ -8,6 +8,7 @@ import {
     ANON_FILE,
     closers,
     fileOf,
+    LEADER_CLAIM_MS,
     LIST,
     localChanged,
     newClient,
@@ -534,8 +535,9 @@ describe("localReplica", () => {
         // Opened while another tab might lead: this one does not write, not even the fresh file.
         expect(replica.log.filter((entry) => entry.startsWith("write"))).toStrictEqual([]);
 
-        // No other tab answers the claim, so this one takes the lead, opens its socket and persists the first frame.
-        await vi.advanceTimersByTimeAsync(60_000);
+        // No other tab answers the claim, so this one takes the lead and opens its socket. Stopping before the socket's connect
+        // timeout matters: past it the client abandons that socket and dials another, and the frame below would answer the old one.
+        await vi.advanceTimersByTimeAsync(LEADER_CLAIM_MS);
         serverSends(sockets.at(-1) as HarnessSocket, [{ id: "1", title: "one" }]);
         await replica.replicas[0]?.flush();
 

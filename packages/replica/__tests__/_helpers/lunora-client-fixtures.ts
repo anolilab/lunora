@@ -18,6 +18,9 @@ const TABLE = "fn_todos_list";
 const fileOf = (identity: string): string => `lunora-replica-u-${encodeURIComponent(identity)}.sqlite`;
 const ANON_FILE = "lunora-replica-anon.sqlite";
 
+/** Past the 3s a tab waits for a leader to answer, and short of the 10s a socket has to open. */
+const LEADER_CLAIM_MS = 3500;
+
 interface Recorder {
     /** Hold every database open until `release()`. */
     hold: () => () => void;
@@ -197,5 +200,5 @@ const reload = async (client: LunoraClient, replica: Recorder): Promise<void> =>
     client.close();
 };
 
-export { ANON_FILE, closers, fileOf, LIST, localChanged, newClient, recorder, reload, serverSends, signedInWith, TABLE, todos, track };
+export { ANON_FILE, closers, fileOf, LEADER_CLAIM_MS, LIST, localChanged, newClient, recorder, reload, serverSends, signedInWith, TABLE, todos, track };
 export type { Recorder };
