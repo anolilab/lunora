@@ -234,17 +234,5 @@
         "scripts/generate-labeler-config.js": 1,
         "scripts/list-packages.js": 2,
         "scripts/release-baseline.mjs": 1
-    },
-    "test-accepts-any-rejection": {
-        "packages/ai/__tests__/rag-primitives.test.ts": 1,
-        "packages/auth/__tests__/plugins.behaviour.test.ts": 1,
-        "packages/client/__tests__/cookie-session-identity.test.ts": 1,
-        "packages/codegen/__tests__/emit-lazy-composition-transaction.test.ts": 1,
-        "packages/container/__tests__/base-patch.test.ts": 1,
-        "packages/db/__tests__/outbox-replay.test.ts": 2,
-        "packages/do/__tests__/workerd/shard-do-dispatch-claim.workerd.test.ts": 1,
-        "packages/notify/__tests__/fcm-transport.test.ts": 1,
-        "packages/platform-celld/__tests__/celld/celld-process.ts": 1,
-        "packages/platform-node/__tests__/transaction-concurrency.test.ts": 1
     }
 }

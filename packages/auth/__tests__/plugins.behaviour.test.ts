@@ -111,13 +111,12 @@ describe("admin plugin behaviour", () => {
         });
 
         // Better-auth throws an `APIError` from the sign-in endpoint when the
-        // account is banned. We don't need the exact error shape — proving
-        // sign-in *rejects* is enough.
+        // account is banned.
         await expect(
             auth.api.signInEmail({
                 body: { email: "victim@example.com", password: STRONG_PASSWORD },
             }),
-        ).rejects.toBeDefined();
+        ).rejects.toMatchObject({ body: { code: "BANNED_USER" }, status: "FORBIDDEN" });
     });
 });
 
