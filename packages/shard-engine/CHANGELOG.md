@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.269](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.268...@lunora/shard-engine@1.0.0-alpha.269) (2026-12-26)
+
+- fix(do,client,shard-engine): carry an error's data on a refused subscription (#2338)
+
 ## @lunora/shard-engine [1.0.0-alpha.268](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.267...@lunora/shard-engine@1.0.0-alpha.268) (2026-12-26)
 
 - fix(shard-engine,do): keep a failed durable stream's hint and why with its record (#2337)

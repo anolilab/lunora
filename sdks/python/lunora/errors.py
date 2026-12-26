@@ -7,6 +7,7 @@ the write path — putting them in either of those two makes the import a cycle.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any, Optional
 
 from .wire import WireFormatError, decode_wire
@@ -77,6 +78,11 @@ class SubscriptionError:
         self.hint = hint
         self.why = why
         self.docs_url = docs_url
+
+    def copy(self) -> SubscriptionError:
+        """A copy no other listener shares, so one that edits its error changes nothing another hears."""
+
+        return SubscriptionError(self.message, self.code, deepcopy(self.data), self.hint, self.why, self.docs_url)
 
     def __repr__(self) -> str:  # pragma: no cover - trivial
         return f"SubscriptionError(code={self.code!r}, message={self.message!r})"
