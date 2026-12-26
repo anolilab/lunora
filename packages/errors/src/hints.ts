@@ -135,7 +135,7 @@ const ERROR_HINTS: Readonly<Partial<Record<LunoraErrorCode, ErrorHint>>> = {
     IDENTITY_MISMATCH: [
         "A write queued offline was replayed on a session that now belongs to someone else (a sign-out, or another user's sign-in, while it waited), so the worker refused it rather than commit it as them.",
         "",
-        "`@lunora/client` re-resolves the session on this refusal and settles the write itself. If every replay is refused while the same user stays signed in, your worker's `resolveIdentity` returns a different `userId` than better-auth's `user.id`, or the RPC request carries no session cookie.",
+        "`@lunora/client` re-resolves the session on this refusal and settles the write itself. A client that has not yet learned who is signed in keeps the write queued while the session route cannot say (it is missing, failing or unreachable), and sends it again on a capped backoff, 1 s doubling to 30 s. If every replay is refused while the same user stays signed in, your worker's `resolveIdentity` returns a different `userId` than better-auth's `user.id`, or the RPC request carries no session cookie.",
     ],
     IDENTITY_UNAVAILABLE: [
         "Your worker's `resolveIdentity` threw, so the worker could not tell who is calling and ran nothing. This is not a verdict on the call: `@lunora/client` keeps a queued write and sends it again on a backoff.",

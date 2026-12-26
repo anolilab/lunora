@@ -508,6 +508,16 @@ session cookie (a cross-origin client needs `credentials: "include"`).
 Otherwise every replay is refused, and the client logs a one-time warning that
 names this cause.
 
+After a refusal the client asks `/get-session` who is signed in. A client that
+has not yet learned who is signed in keeps the write queued while that route is
+missing, failing or unreachable (an app whose `resolveIdentity` does not use
+better-auth has no `/api/auth/get-session`), and sends it again after a capped
+backoff (1 s, doubling to 30 s), asking again each time it is refused. It is not
+sent again straight away. Once the route names a user, the write is judged
+against that user like any other queued write: a write queued before the client
+knew who was signed in is settled with `OFFLINE_IDENTITY_CHANGED`, not sent as
+them.
+
 If you set `security.cors.allowedHeaders`, your list is added to the headers the
 client sends on its own. It no longer replaces them, so a list written before a
 new client header existed cannot block that header.

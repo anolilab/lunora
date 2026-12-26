@@ -572,6 +572,9 @@ const OWN_CLAIMS_RETRY_BASE_MS = 500;
 const DECLARED_SESSION_RETRY_BASE_MS = 1000;
 const DECLARED_SESSION_RETRY_MAX_MS = 30_000;
 
+/** The wait before the `failures + 1`th re-ask of a session probe (or the re-send held for one): doubling, capped. */
+const sessionProbeBackoffMs = (failures: number): number => Math.min(DECLARED_SESSION_RETRY_BASE_MS * 2 ** failures, DECLARED_SESSION_RETRY_MAX_MS);
+
 /**
  * How long a `/get-session` probe may take, request and body together. Every identity
  * gate holds while one is outstanding, and `fetch` has no deadline of its own: a stalled
@@ -1342,6 +1345,15 @@ class LunoraClient {
     private declaredSessionFailures = 0;
 
     private declaredSessionRetryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    /**
+     * The held re-send of writes a replay got `IDENTITY_MISMATCH` for, while asking who is signed in changes nothing
+     * (the probe failed, or answered with the identity this client already had): how many times that has repeated, and
+     * the pending timer. See `noteIdentityMismatch`.
+     */
+    private mismatchRetryFailures = 0;
+
+    private mismatchRetryTimer: ReturnType<typeof setTimeout> | undefined;
 
     /**
      * Distinct shard keys with a mutation currently sitting in `offlineQueue`
@@ -2254,103 +2266,7 @@ class LunoraClient {
      * retires the previous session — see {@link onIdentityChange}.
      */
     public async getCurrentUser(): Promise<User | null> {
-        // Asking IS the declaration that this client resolves an identity — see
-        // `identityResolutionExpected`. Recorded before the early return so a
-        // client that cannot ask is not mistaken for one that never would.
-        this.identityResolutionExpected = true;
-
-        if (this.closed || !this.fetchImpl) {
-            // No transport to ask over, and none is coming: this is as settled
-            // as the answer gets, so the gates must not hold on it forever.
-            this.identitySettled = true;
-            this.bindProvisionalStamp(this.identityFingerprint());
-            this.replica?.reconcile();
-
-            // eslint-disable-next-line unicorn/no-null -- signed-out / unavailable sentinel matches the User | null contract
-            return null;
-        }
-
-        const headers: Record<string, string> = {};
-        // The credential this answer is about. A token that rotates while the
-        // request is in flight makes the answer stale — see `adoptResolvedSubject`.
-        const requestToken = this.authToken;
-
-        if (this.authToken) {
-            headers["authorization"] = `Bearer ${this.authToken}`;
-        }
-
-        // Every identity gate holds while this is outstanding — see
-        // `sessionProbesInFlight`. Incremented before the await and released in
-        // `finally` so a rejection (offline) reopens the gates too: an endpoint
-        // that cannot be reached is never going to name anyone.
-        this.sessionProbesInFlight += 1;
-        this.identityQuestions += 1;
-        this.sessionProbeGeneration = this.identityQuestions;
-
-        const requestGeneration = this.sessionProbeGeneration;
-        // A probe past its deadline is a probe that got no answer: aborted, and rejected
-        // like an unreachable endpoint. Nothing awaits it afterwards, so a late response
-        // is never adopted.
-        const abort = new AbortController();
-        let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-        const deadline = new Promise<never>((_resolve, reject) => {
-            deadlineTimer = setTimeout(() => {
-                abort.abort();
-                reject(new Error(`session probe timed out after ${String(SESSION_PROBE_TIMEOUT_MS)}ms`));
-            }, SESSION_PROBE_TIMEOUT_MS);
-        });
-
-        try {
-            // Deliberately un-caught: a rejection here means the endpoint was
-            // unreachable, and nothing about the session is known — including for
-            // `adoptResolvedSubject`, which must not run on a non-answer.
-            const response = await Promise.race([
-                this.fetchImpl(joinUrl(this.url, `${this.authBasePath}${GET_SESSION_PATH}`), {
-                    credentials: "include",
-                    headers,
-                    method: "GET",
-                    signal: abort.signal,
-                }),
-                deadline,
-            ]);
-
-            if (!response.ok) {
-                // A response, and therefore an answer — see `identitySettled`.
-                this.identitySettled = true;
-
-                // 401 is the server saying "no session" — under a cookie
-                // session, a sign-out, adopted like a `200 null`. A bearer
-                // session ignores a null user inside `adoptResolvedSubject`.
-                // Nothing else is a verdict on anyone: a 403 on this route is
-                // as likely a WAF or bot challenge as the auth server, and
-                // adopting it would wipe the screen and the durable read cache
-                // of a user who is still signed in.
-                if (response.status === 401) {
-                    // eslint-disable-next-line unicorn/no-null -- the resolved "no session" answer
-                    this.adoptResolvedSubject(requestToken, null, requestGeneration);
-                }
-
-                // eslint-disable-next-line unicorn/no-null -- non-OK (e.g. 401) means signed out
-                return null;
-            }
-
-            // better-auth returns `{ user, session }` when authenticated and
-            // `null` (or an empty body) when not. Narrow defensively.
-            const body = (await Promise.race([response.json(), deadline])) as { user?: User } | null;
-            // eslint-disable-next-line unicorn/no-null -- explicit signed-out sentinel
-            const user = body?.user ?? null;
-
-            // The body parsed into a verdict: either a named user, or the
-            // server saying there is no session. Both settle the fingerprint.
-            this.identitySettled = true;
-
-            this.adoptResolvedSubject(requestToken, user, requestGeneration);
-
-            return user;
-        } finally {
-            clearTimeout(deadlineTimer);
-            this.releaseSessionProbe();
-        }
+        return this.askSession(true);
     }
 
     /**
@@ -4582,6 +4498,8 @@ class LunoraClient {
         this.stopOwnClaimsRetry();
         clearTimeout(this.declaredSessionRetryTimer);
         this.declaredSessionRetryTimer = undefined;
+        clearTimeout(this.mismatchRetryTimer);
+        this.mismatchRetryTimer = undefined;
         this.suspendedFollowerValues.clear();
 
         for (const timer of this.leaderAnswerTimers.values()) {
@@ -10469,6 +10387,111 @@ class LunoraClient {
     }
 
     /**
+     * One `/get-session` round trip. `flushOnRelease` is whether releasing the probe re-flushes the writes it
+     * was holding. {@link noteIdentityMismatch} turns it off and paces the re-send itself, because a re-flush
+     * from here is what made a refused replay ask again at once.
+     */
+    private async askSession(flushOnRelease: boolean): Promise<User | null> {
+        // Asking IS the declaration that this client resolves an identity — see
+        // `identityResolutionExpected`. Recorded before the early return so a
+        // client that cannot ask is not mistaken for one that never would.
+        this.identityResolutionExpected = true;
+
+        if (this.closed || !this.fetchImpl) {
+            // No transport to ask over, and none is coming: this is as settled
+            // as the answer gets, so the gates must not hold on it forever.
+            this.identitySettled = true;
+            this.bindProvisionalStamp(this.identityFingerprint());
+            this.replica?.reconcile();
+
+            // eslint-disable-next-line unicorn/no-null -- signed-out / unavailable sentinel matches the User | null contract
+            return null;
+        }
+
+        const headers: Record<string, string> = {};
+        // The credential this answer is about. A token that rotates while the
+        // request is in flight makes the answer stale — see `adoptResolvedSubject`.
+        const requestToken = this.authToken;
+
+        if (this.authToken) {
+            headers["authorization"] = `Bearer ${this.authToken}`;
+        }
+
+        // Every identity gate holds while this is outstanding — see
+        // `sessionProbesInFlight`. Incremented before the await and released in
+        // `finally` so a rejection (offline) reopens the gates too: an endpoint
+        // that cannot be reached is never going to name anyone.
+        this.sessionProbesInFlight += 1;
+        this.identityQuestions += 1;
+        this.sessionProbeGeneration = this.identityQuestions;
+
+        const requestGeneration = this.sessionProbeGeneration;
+        // A probe past its deadline is a probe that got no answer: aborted, and rejected
+        // like an unreachable endpoint. Nothing awaits it afterwards, so a late response
+        // is never adopted.
+        const abort = new AbortController();
+        let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+        const deadline = new Promise<never>((_resolve, reject) => {
+            deadlineTimer = setTimeout(() => {
+                abort.abort();
+                reject(new Error(`session probe timed out after ${String(SESSION_PROBE_TIMEOUT_MS)}ms`));
+            }, SESSION_PROBE_TIMEOUT_MS);
+        });
+
+        try {
+            // Deliberately un-caught: a rejection here means the endpoint was
+            // unreachable, and nothing about the session is known — including for
+            // `adoptResolvedSubject`, which must not run on a non-answer.
+            const response = await Promise.race([
+                this.fetchImpl(joinUrl(this.url, `${this.authBasePath}${GET_SESSION_PATH}`), {
+                    credentials: "include",
+                    headers,
+                    method: "GET",
+                    signal: abort.signal,
+                }),
+                deadline,
+            ]);
+
+            if (!response.ok) {
+                // A response, and therefore an answer — see `identitySettled`.
+                this.identitySettled = true;
+
+                // 401 is the server saying "no session" — under a cookie
+                // session, a sign-out, adopted like a `200 null`. A bearer
+                // session ignores a null user inside `adoptResolvedSubject`.
+                // Nothing else is a verdict on anyone: a 403 on this route is
+                // as likely a WAF or bot challenge as the auth server, and
+                // adopting it would wipe the screen and the durable read cache
+                // of a user who is still signed in.
+                if (response.status === 401) {
+                    // eslint-disable-next-line unicorn/no-null -- the resolved "no session" answer
+                    this.adoptResolvedSubject(requestToken, null, requestGeneration);
+                }
+
+                // eslint-disable-next-line unicorn/no-null -- non-OK (e.g. 401) means signed out
+                return null;
+            }
+
+            // better-auth returns `{ user, session }` when authenticated and
+            // `null` (or an empty body) when not. Narrow defensively.
+            const body = (await Promise.race([response.json(), deadline])) as { user?: User } | null;
+            // eslint-disable-next-line unicorn/no-null -- explicit signed-out sentinel
+            const user = body?.user ?? null;
+
+            // The body parsed into a verdict: either a named user, or the
+            // server saying there is no session. Both settle the fingerprint.
+            this.identitySettled = true;
+
+            this.adoptResolvedSubject(requestToken, user, requestGeneration);
+
+            return user;
+        } finally {
+            clearTimeout(deadlineTimer);
+            this.releaseSessionProbe(flushOnRelease);
+        }
+    }
+
+    /**
      * Ask `/get-session` for a client whose only reason to expect a session is
      * the page-wide declaration (`lunoraSessionSync()`). No identity store is
      * attached to ask for it, and a socket that authenticates with a ticket or a
@@ -10499,7 +10522,7 @@ class LunoraClient {
             return;
         }
 
-        const delay = Math.min(DECLARED_SESSION_RETRY_BASE_MS * 2 ** this.declaredSessionFailures, DECLARED_SESSION_RETRY_MAX_MS);
+        const delay = sessionProbeBackoffMs(this.declaredSessionFailures);
 
         // Stops growing once the delay is capped, so the exponent stays small.
         if (delay < DECLARED_SESSION_RETRY_MAX_MS) {
@@ -10556,13 +10579,19 @@ class LunoraClient {
      * until the heap gave out. Narrowing to the `null` fingerprint makes the
      * cycle unreachable rather than merely rare: the branch that starts a probe
      * cannot be entered by a flush this guard lets through.
+     *
+     * That holds for a probe a flush started. A probe a replay's `IDENTITY_MISMATCH`
+     * started reaches it from the other side: the re-flush sent the same refused
+     * write, which started the probe again, with nothing between them but the
+     * network. That probe passes `flush: false` and is paced by
+     * {@link noteIdentityMismatch}.
      */
-    private releaseSessionProbe(): void {
+    private releaseSessionProbe(flush: boolean): void {
         this.sessionProbesInFlight -= 1;
         // The answer (or the lack of one) may have settled who this client is, signed out included: a wait on the replica ends.
         this.replica?.reconcile();
 
-        if (this.identityUnresolved() || this.identityFingerprint() !== null) {
+        if (!flush || this.identityUnresolved() || this.identityFingerprint() !== null) {
             return;
         }
 
@@ -11912,6 +11941,8 @@ class LunoraClient {
 
     /** Settle a write that replayed successfully: confirm its optimistic layer against the echoed commit cursor BEFORE resolving, so the gapless drop is in place when the awaiter (and any confirming frame) observes the settle. */
     private settleReplaySuccess(item: QueuedMutation, value: unknown, commitCursor: number | undefined): void {
+        // The worker took a write: whatever it refused before is settled, so the next refusal starts the backoff over.
+        this.mismatchRetryFailures = 0;
         this.unpersist(item.id);
         // A replayed write commits like any other, so it advances this shard's
         // read-your-writes bookmark too. Recorded HERE rather than only in
@@ -12141,20 +12172,48 @@ class LunoraClient {
      * Whether `failure` is the worker's `IDENTITY_MISMATCH` refusal, and if so,
      * ask who is signed in now: the answer is what re-runs the replay gate
      * ({@link setAuthToken}), and nothing else would on a cookie session.
+     *
+     * An answer that changes who this client is re-flushes through that gate. For a
+     * client that has named nobody, a probe that changes nothing (the endpoint is
+     * missing, failing or unreachable, or it says nobody is signed in) leaves the same
+     * write to be refused again, so the re-send waits out a capped backoff instead of
+     * following the probe at once, and the write stays queued meanwhile. The re-sent
+     * write asks again if it is refused again.
      */
     private noteIdentityMismatch(failure: unknown): boolean {
         if ((failure as { code?: unknown } | undefined)?.code !== "IDENTITY_MISMATCH") {
             return false;
         }
 
+        this.askSessionAfterMismatch();
+
+        return true;
+    }
+
+    /** The probe of {@link noteIdentityMismatch}, and what its answer leaves to do. */
+    private askSessionAfterMismatch(): void {
         const before = this.identityFingerprint();
 
-        this.getCurrentUser()
-            .then(() => {
+        this.askSession(false)
+            // An unreachable endpoint rejects: it is as unanswered as a 503, and the write is held the same way.
+            .catch(() => undefined)
+            .then((user) => {
+                if (this.identityFingerprint() !== before) {
+                    this.mismatchRetryFailures = 0;
+
+                    return undefined;
+                }
+
+                // Nothing learned. A client that has named nobody is the one `releaseSessionProbe` would have re-flushed at once;
+                // one that has named a user keeps waiting for the next reconnect, as it always did.
+                if (before === null) {
+                    this.holdMismatchedWrites();
+                }
+
                 // The worker said the cookie is someone else's, and the probe
                 // says it is still us: the two resolve different ids for one
                 // session, and every replay will be refused until they agree.
-                if (!this.warnedIdentityDisagreement && this.identityFingerprint() === before) {
+                if (user && !this.warnedIdentityDisagreement) {
                     this.warnedIdentityDisagreement = true;
                     // eslint-disable-next-line no-console -- one-time configuration diagnostic
                     console.warn(
@@ -12167,8 +12226,38 @@ class LunoraClient {
                 return undefined;
             })
             .catch(() => undefined);
+    }
 
-        return true;
+    /**
+     * Try the held writes again after the next capped backoff step, one timer at a time.
+     *
+     * A probe that got no answer leaves the identity gate holding the writes without sending
+     * anything, so nothing would refuse them again to start the next probe: the timer asks itself.
+     * Otherwise the re-send is what is refused (or taken), and its refusal asks.
+     */
+    private holdMismatchedWrites(): void {
+        if (this.closed || this.mismatchRetryTimer !== undefined) {
+            return;
+        }
+
+        const delay = sessionProbeBackoffMs(this.mismatchRetryFailures);
+
+        this.mismatchRetryFailures += 1;
+        this.mismatchRetryTimer = setTimeout(() => {
+            this.mismatchRetryTimer = undefined;
+
+            if (this.closed || this.offlineQueue.size === 0 || !isLiveStatus(this.computeStatus())) {
+                return;
+            }
+
+            if (this.sessionProbesInFlight > 0) {
+                this.holdMismatchedWrites();
+            } else if (this.identityUnresolved()) {
+                this.askSessionAfterMismatch();
+            } else {
+                this.flushAllOfflineQueues();
+            }
+        }, delay);
     }
 
     /**
