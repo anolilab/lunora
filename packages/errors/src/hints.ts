@@ -137,6 +137,11 @@ const ERROR_HINTS: Readonly<Partial<Record<LunoraErrorCode, ErrorHint>>> = {
         "",
         "`@lunora/client` re-resolves the session on this refusal and settles the write itself. If every replay is refused while the same user stays signed in, your worker's `resolveIdentity` returns a different `userId` than better-auth's `user.id`, or the RPC request carries no session cookie.",
     ],
+    IDENTITY_UNAVAILABLE: [
+        "Your worker's `resolveIdentity` threw, so the worker could not tell who is calling and ran nothing. This is not a verdict on the call: `@lunora/client` keeps a queued write and sends it again on a backoff.",
+        "",
+        'Return `null` for a request that is anonymous. Throw only for "could not tell, try again" (the auth database is unreachable, a key set did not load); the resolver\'s own message is logged on the server as `[lunora] identity resolver failed` and is not sent to the caller. A `LunoraError` with a 4xx status (`UNAUTHORIZED`, `TOKEN_EXPIRED`) is a verdict and passes through unchanged.',
+    ],
     JURISDICTION_MOVE: [
         "The schema declares `.jurisdiction(...)` and the project has DO-backed auth (`.auth({ namespace })`). Pinning the auth object to the jurisdiction resolves it to a new, empty one: every user, account and session stays in the unpinned object until copied across. Voice sessions are pinned without an acknowledgement: they store nothing, and their transcripts are rows in the already-pinned shards.",
         "",

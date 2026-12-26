@@ -82,7 +82,7 @@ to branch on, see [Error handling](/docs/concepts/error-handling).
 
 ## Error codes
 
-All 271 codes Lunora publishes, generated from the catalog the runtime, CLI, overlay, Studio and client SDK all read.
+All 272 codes Lunora publishes, generated from the catalog the runtime, CLI, overlay, Studio and client SDK all read.
 Every heading is an anchor, so `/docs/errors#conflict` links straight to one.
 
 ### `ADMIN_FORBIDDEN`
@@ -571,6 +571,14 @@ A write queued offline was replayed on a session that now belongs to someone els
 ### `IDENTITY_STALE`
 
 `409` — Socket identity stale
+
+### `IDENTITY_UNAVAILABLE`
+
+`503` — Identity unavailable
+
+Your worker's `resolveIdentity` threw, so the worker could not tell who is calling and ran nothing. This is not a verdict on the call: `@lunora/client` keeps a queued write and sends it again on a backoff.
+
+Return `null` for a request that is anonymous. Throw only for "could not tell, try again" (the auth database is unreachable, a key set did not load); the resolver's own message is logged on the server as `[lunora] identity resolver failed` and is not sent to the caller. A `LunoraError` with a 4xx status (`UNAUTHORIZED`, `TOKEN_EXPIRED`) is a verdict and passes through unchanged.
 
 ### `ID_COLLISION`
 

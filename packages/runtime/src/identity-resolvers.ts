@@ -20,6 +20,8 @@
  * separate primitives with distinct names to avoid confusing the two.
  */
 
+import { isLunoraError } from "@lunora/errors";
+
 import type { ExecutionContextLike } from "../../../shared/execution-context";
 import { LunoraError } from "./errors";
 
@@ -33,6 +35,12 @@ import { LunoraError } from "./errors";
  * Return `null` to signal that the request is anonymous; the runtime will
  * skip both `x-lunora-userid` and `x-lunora-identity` headers, and
  * `ctx.auth.userId` will be `undefined` on the shard side.
+ *
+ * Throw when the resolver could not tell who is calling (the auth database is
+ * unreachable, a key set did not load): `null` would run the call as anonymous.
+ * The runtime answers a throw `IDENTITY_UNAVAILABLE` / 503 and logs the error on
+ * the server only, and a client keeps a queued write and retries it. A
+ * `LunoraError` with a 4xx status is a verdict and passes through as thrown.
  *
  * A credential that verified but has EXPIRED is not anonymous: return the
  * identity with its past `exp` / `expiresAtMs` (or throw
@@ -160,6 +168,44 @@ const routeIdentityResolvers = (routes: Record<string, IdentityResolver>): Ident
     };
 };
 
+/**
+ * Call the app's resolver, answering a throw with the retryable `IDENTITY_UNAVAILABLE` (503).
+ *
+ * `null` is the resolver's way to say "anonymous"; a throw means it could not tell. Left alone, that throw reaches the
+ * client as a 500 `INTERNAL` (or whatever code the app picked), which a client reads as a verdict on the call and,
+ * for a queued offline write, drops the write the worker never looked at.
+ *
+ * A `LunoraError` with a 4xx status is the exception: a resolver that throws `UNAUTHORIZED`, `TOKEN_EXPIRED` or
+ * `TOO_MANY_REQUESTS` on purpose is giving a verdict (the contract gate's `UNAUTHENTICATED` 401 is one), and the
+ * client already has a rule for each. Matched structurally, since an app throws `@lunora/server`'s class as often as this one.
+ *
+ * The resolver's own message stays out of the answer (it can name a database or a key) and goes to the server log.
+ * @throws {LunoraError} `IDENTITY_UNAVAILABLE` for any throw that is not a 4xx `LunoraError`.
+ */
+const resolveIdentityOrUnavailable = async (
+    resolveIdentity: IdentityResolver,
+    request: Request,
+    env: unknown,
+    context: ExecutionContextLike | undefined,
+): Promise<ResolvedIdentity | null> => {
+    try {
+        return await resolveIdentity(request, env, context);
+    } catch (error: unknown) {
+        if (isLunoraError(error) && error.status >= 400 && error.status < 500) {
+            throw error;
+        }
+
+        // eslint-disable-next-line no-console -- log the raw resolver error server-side; the client only gets the fixed answer below
+        console.error("[lunora] identity resolver failed:", error);
+
+        throw new LunoraError("The caller's identity could not be resolved right now. Retry the call.", {
+            cause: error,
+            code: "IDENTITY_UNAVAILABLE",
+            status: 503,
+        });
+    }
+};
+
 /** The result of validating a candidate identity against an {@link IdentityContractLike}. */
 type IdentityValidation = { ok: true } | { error: string; ok: false };
 
@@ -234,4 +280,4 @@ export type {
     IdentityValidation,
     ResolvedIdentity,
 };
-export { composeIdentityResolvers, routeIdentityResolvers, wrapResolverWithContract };
+export { composeIdentityResolvers, resolveIdentityOrUnavailable, routeIdentityResolvers, wrapResolverWithContract };

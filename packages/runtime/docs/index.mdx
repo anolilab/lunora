@@ -63,7 +63,7 @@ path). Internally `fetch`:
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | `shardDO` (required)                                       | The shard `DurableObjectNamespace` (typically `env.SHARD`)                                                                    |
 | `queryCoordinator`                                         | Enables cross-shard fan-out (`createQueryCoordinator({ registry })`); without it `fanOut` 400s                                |
-| `resolveIdentity`                                          | `(request, env) => identity \| null`; sets `ctx.auth` on the shard                                                            |
+| `resolveIdentity`                                          | `(request, env) => identity \| null`; sets `ctx.auth` on the shard; a throw is answered `IDENTITY_UNAVAILABLE` (503)          |
 | `authorizeShard` / `authorizeFanOut`                       | Per-shard / fan-out authorization gates (return `false` to reject)                                                            |
 | `allowUnauthenticatedShardAccess`                          | Opt into open shard/fan-out access (only safe when every table is per-row RLS-protected)                                      |
 | `routes`                                                   | `Record<string, Route>` of custom HTTP handlers (`"GET /healthz"` or `"/healthz"`)                                            |
