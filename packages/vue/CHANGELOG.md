@@ -1,3 +1,7 @@
+## @lunora/vue [1.0.0-alpha.341](https://github.com/anolilab/lunora/compare/@lunora/vue@1.0.0-alpha.340...@lunora/vue@1.0.0-alpha.341) (2026-12-26)
+
+- fix(runtime,client): carry every error field over each transport that rebuilds an error (#2322)
+
 ## @lunora/vue [1.0.0-alpha.340](https://github.com/anolilab/lunora/compare/@lunora/vue@1.0.0-alpha.339...@lunora/vue@1.0.0-alpha.340) (2026-12-26)
 
 - fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)

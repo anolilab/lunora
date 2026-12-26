@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.346](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.345...@lunora/runtime@1.0.0-alpha.346) (2026-12-26)
+
+- fix(runtime,client): carry every error field over each transport that rebuilds an error (#2322)
+
 ## @lunora/runtime [1.0.0-alpha.345](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.344...@lunora/runtime@1.0.0-alpha.345) (2026-12-26)
 
 - feat(runtime): pick the shard of an unnamed call by its caller (#2310)

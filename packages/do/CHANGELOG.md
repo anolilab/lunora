@@ -1,3 +1,8 @@
+## @lunora/do [1.0.0-alpha.361](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.360...@lunora/do@1.0.0-alpha.361) (2026-12-26)
+
+- fix(shard-engine,do): keep a failed durable stream's hint and why with its record (#2337)
+- fix(runtime,client): carry every error field over each transport that rebuilds an error (#2322)
+
 ## @lunora/do [1.0.0-alpha.360](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.359...@lunora/do@1.0.0-alpha.360) (2026-12-26)
 
 - feat(codegen,cli,do,runtime): run data migrations on .global() tables (#2308)

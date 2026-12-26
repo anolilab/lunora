@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.125](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.124...@lunora/errors@1.0.0-alpha.125) (2026-12-26)
+
+- fix(runtime,client): carry every error field over each transport that rebuilds an error (#2322)
+
 ## @lunora/errors [1.0.0-alpha.124](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.123...@lunora/errors@1.0.0-alpha.124) (2026-12-26)
 
 - fix(client): pace the re-send of a write refused with IDENTITY_MISMATCH (#2309)

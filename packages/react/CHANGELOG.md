@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.331](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.330...@lunora/react@1.0.0-alpha.331) (2026-12-26)
+
+- fix(runtime,client): carry every error field over each transport that rebuilds an error (#2322)
+
 ## @lunora/react [1.0.0-alpha.330](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.329...@lunora/react@1.0.0-alpha.330) (2026-12-26)
 
 - fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)

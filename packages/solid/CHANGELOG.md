@@ -1,3 +1,7 @@
+## @lunora/solid [1.0.0-alpha.312](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.311...@lunora/solid@1.0.0-alpha.312) (2026-12-26)
+
+- fix(runtime,client): carry every error field over each transport that rebuilds an error (#2322)
+
 ## @lunora/solid [1.0.0-alpha.311](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.310...@lunora/solid@1.0.0-alpha.311) (2026-12-26)
 
 - fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)

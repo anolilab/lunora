@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.357](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.356...@lunora/client@1.0.0-alpha.357) (2026-12-26)
+
+- fix(runtime,client): carry every error field over each transport that rebuilds an error (#2322)
+
 ## @lunora/client [1.0.0-alpha.356](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.355...@lunora/client@1.0.0-alpha.356) (2026-12-26)
 
 - fix(server,client): carry every error field on the HTTP action and the stream error frame (#2316)
