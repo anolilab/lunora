@@ -1199,7 +1199,12 @@ const makeRelationExistsSqlStrategy = (onRead: ReadHook): WhereSqlStrategy => {
 
             const parentColumn = relation.kind === "one" ? relation.field : relation.references;
             const childColumn = relation.kind === "one" ? relation.references : relation.field;
-            const correlation = dsql`${qualifiedJsonPathSql(alias, childColumn)} = ${qualifiedJsonPathSql(parentRef, parentColumn)}`;
+            // To-many: the child's foreign key is an indexed expression and the parent column has TEXT affinity,
+            // which SQLite will not compare through that index, so every parent row scanned the child table. The
+            // unary plus drops the affinity (as for `+canonical IS NULL` in the auth backfill) and lets the
+            // correlation probe the index; to-one already probes the child's primary key.
+            const parentReference = qualifiedJsonPathSql(parentRef, parentColumn);
+            const correlation = dsql`${qualifiedJsonPathSql(alias, childColumn)} = ${relation.kind === "one" ? parentReference : dsql`+${parentReference}`}`;
 
             scopeStack.push(alias);
 
@@ -1239,7 +1244,9 @@ const makeRelationExistsTextStrategy = (onRead: ReadHook): WhereSqlStrategy<Text
 
             const parentColumn = relation.kind === "one" ? relation.field : relation.references;
             const childColumn = relation.kind === "one" ? relation.references : relation.field;
-            const correlation = rawText(`${qualifiedJsonPath(alias, childColumn)} = ${qualifiedJsonPath(parentRef, parentColumn)}`);
+            // See the SQL twin: `+` keeps the to-many correlation on the child's foreign-key index.
+            const parentReference = `${relation.kind === "one" ? "" : "+"}${qualifiedJsonPath(parentRef, parentColumn)}`;
+            const correlation = rawText(`${qualifiedJsonPath(alias, childColumn)} = ${parentReference}`);
 
             scopeStack.push(alias);
 

@@ -663,7 +663,7 @@ class LunoraClient:
         #: The topic refusal each joined topic got, as ``(attach generation, code, message)``. A later
         #: listener on the topic sends no join of its own, so it would never hear the verdict without
         #: it. Kept as values, not the error a callback got, so no callback can edit what the next hears.
-        self._whisper_refusals: dict[str, tuple[int, Optional[str], str]] = {}
+        self._whisper_refusals: dict[str, tuple[int, SubscriptionError]] = {}
         #: What each topic's membership frames have done on the attached socket. See
         #: :meth:`_sync_whisper_topic`.
         self._whisper_memberships: dict[str, _WhisperMembership] = {}
@@ -1463,7 +1463,7 @@ class LunoraClient:
         kept = self._whisper_refusals.get(topic)
         if kept is None or kept[0] != self._attach_generation:
             return None
-        return SubscriptionError(kept[2], kept[1])
+        return kept[1].copy()
 
     def _drop_whisper_registration(self, topic: str, registration: _WhisperRegistration) -> bool:
         """Remove exactly ``registration``; ``True`` when it was the topic's last. Runs with the lock held."""
@@ -2600,11 +2600,11 @@ class LunoraClient:
             self._retries.cancel(sub_id)
         if frame.get("id") is None:
             # Each callback gets its own error, so one that edits it changes nothing another hears.
-            refused = self._whisper_refused(frame.get("topic"), code, message, generation)
-            deferred.extend(partial(self._deliver_whisper_refusal, entry, SubscriptionError(message, code), self._attach_generation) for entry in refused)
+            refused = self._whisper_refused(frame.get("topic"), error, generation)
+            deferred.extend(partial(self._deliver_whisper_refusal, entry, error.copy(), self._attach_generation) for entry in refused)
         return {"kind": "error", "id": sub_id, "code": code, "message": message}
 
-    def _whisper_refused(self, topic: Any, code: Optional[str], message: str, generation: Optional[int]) -> list[_WhisperRegistration]:
+    def _whisper_refused(self, topic: Any, error: SubscriptionError, generation: Optional[int]) -> list[_WhisperRegistration]:
         # Whisper frames carry no id. The socket's authorization cap reaches every topic, whether or
         # not the frame names one; NOT_IMPLEMENTED reaches the topic it names, and is kept for the
         # listeners that join it later. A frame from a socket a newer attach or a detach has replaced
@@ -2612,12 +2612,12 @@ class LunoraClient:
         # error is a whisper verdict.
         if generation is not None and generation != self._attach_generation:
             refused = []
-        elif code == "TOO_MANY_WHISPER_TOPICS":
+        elif error.code == "TOO_MANY_WHISPER_TOPICS":
             refused = [entry for entries in self._whisper_listeners.values() for entry in entries]
-        elif code == "NOT_IMPLEMENTED" and isinstance(topic, str):
+        elif error.code == "NOT_IMPLEMENTED" and isinstance(topic, str):
             refused = self._whisper_listeners.get(topic, [])
             if refused:
-                self._whisper_refusals[topic] = (self._attach_generation, code, message)
+                self._whisper_refusals[topic] = (self._attach_generation, error.copy())
         else:
             refused = []
         return [entry for entry in refused if entry.on_error is not None]
