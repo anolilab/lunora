@@ -603,6 +603,9 @@ describe("canonical email on the schema paths", () => {
     it("runs a bounded pass on the Durable Object's cold start and continues it on the next request", async () => {
         expect.assertions(2);
 
+        // The cold-start pass fills four thousand rows through the storage shim: about ten seconds on a quiet machine, past the
+        // default budget, and twice that on a busy one.
+
         const database = new DatabaseSync(":memory:");
 
         for (const statement of authDoSchemaStatements(resolveAuthOptions({ secret: SECRET }))) {
@@ -635,7 +638,7 @@ describe("canonical email on the schema paths", () => {
         await request();
 
         expect(unfilled()).toEqual({ n: 0 });
-    });
+    }, 60_000);
 
     it("installs the hooks once, even when the app declares the field itself, keeping its column name", async () => {
         expect.assertions(4);
