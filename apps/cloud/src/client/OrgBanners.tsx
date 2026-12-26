@@ -3,17 +3,7 @@ import type { ReactElement } from "react";
 
 import type { api } from "../../lunora/_generated/api";
 
-/**
- * The suspension/deletion fields off an organization row.
- *
- * Derived from the query's own return type rather than hand-declared. The previous
- * local shadow typed these as `number | undefined` and was reconciled with an
- * `org as OrgFlags` cast — which is exactly what hid a live bug: these columns come
- * from D1, which returns explicit `null` for an unset value, so the `=== undefined`
- * tests below were false for every organization and BOTH banners rendered on every
- * one. The cast asserted a shape the data never had, so the compiler could not say
- * so. Typing from the source keeps `null` visible.
- */
+/** The suspension/deletion fields off an organization row, typed from the query so they cannot drift from it. */
 type OrgFlags = Pick<ReturnOf<typeof api.organizations.list>[number], "deletionRequestedAt" | "suspendedAt" | "suspendedReason">;
 
 /**
