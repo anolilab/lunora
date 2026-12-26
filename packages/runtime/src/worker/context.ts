@@ -23,4 +23,6 @@ export interface WorkerRuntimeContext {
     readonly defaultShard: string;
     /** Owns the warn-once flag, so it cannot move out of `createWorker` yet. */
     readonly guardUnauthenticatedShardAccess: (kind: "fan-out" | "shard") => void;
+    /** The shard this caller's calls go to when they name none. */
+    readonly omittedShardFor: (owner: Pick<AuthorizeShardCaller, "caller" | "identity">) => Promise<string>;
 }

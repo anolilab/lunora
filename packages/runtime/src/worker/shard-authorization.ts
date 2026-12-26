@@ -34,7 +34,8 @@ const grants = async (verdict: unknown): Promise<boolean> => (await verdict) ===
  * Per-shard authorization for a client-originated request, shared by the
  * RPC, REST, `serverQuery`, and WebSocket-upgrade paths: run
  * `authorizeShard` when configured (403 `FORBIDDEN_SHARD` on deny);
- * otherwise a non-default shard is default-denied via
+ * otherwise a shard that is neither the default nor the caller's own
+ * ({@link WorkerOptions.shardForCaller}) is default-denied via
  * {@link WorkerRuntimeContext.guardUnauthenticatedShardAccess}.
  *
  * Server-initiated dispatch does not call this — see
@@ -78,7 +79,8 @@ const assertShardAuthorized = async (
         if (!allowed) {
             throw new LunoraError("Forbidden shard", { code: "FORBIDDEN_SHARD", status: 403 });
         }
-    } else if (shardKey !== context.defaultShard) {
+    } else if (shardKey !== context.defaultShard && shardKey !== (await context.omittedShardFor({ ...(caller === undefined ? {} : { caller }), identity }))) {
+        // A caller may always use the shard the app itself picks for them.
         context.guardUnauthenticatedShardAccess("shard");
     }
 };

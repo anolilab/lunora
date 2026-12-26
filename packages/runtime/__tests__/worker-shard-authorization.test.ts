@@ -11,6 +11,7 @@ const buildContext = (overrides: Partial<WorkerRuntimeContext> = {}): WorkerRunt
         guardUnauthenticatedShardAccess: (kind) => {
             throw new LunoraError(`${kind} access is default-denied`, { code: kind === "fan-out" ? "FORBIDDEN_FANOUT" : "FORBIDDEN_SHARD", status: 403 });
         },
+        omittedShardFor: () => Promise.resolve("__root__"),
         ...overrides,
     };
 };
@@ -40,6 +41,15 @@ describe("shard authorization (direct, hand-built context)", () => {
 
         await expect(assertShardAuthorized(context, null, "tenant-a")).rejects.toMatchObject({ code: "FORBIDDEN_SHARD" });
         await expect(assertShardAuthorized(context, null, "__root__")).resolves.toBeUndefined();
+    });
+
+    it("allows a caller the shard the app picks for them, and still denies another one", async () => {
+        expect.assertions(2);
+
+        const context = buildContext({ omittedShardFor: ({ identity }) => Promise.resolve(identity?.userId ?? "__root__") });
+
+        await expect(assertShardAuthorized(context, { userId: "u1" }, "u1")).resolves.toBeUndefined();
+        await expect(assertShardAuthorized(context, { userId: "u1" }, "u2")).rejects.toMatchObject({ code: "FORBIDDEN_SHARD" });
     });
 
     it("default-denies a fan-out when only authorizeShard is configured", async () => {

@@ -65,6 +65,7 @@ path). Internally `fetch`:
 | `queryCoordinator`                                         | Enables cross-shard fan-out (`createQueryCoordinator({ registry })`); without it `fanOut` 400s                                |
 | `resolveIdentity`                                          | `(request, env) => identity \| null`; sets `ctx.auth` on the shard; a throw is answered `IDENTITY_UNAVAILABLE` (503)          |
 | `authorizeShard` / `authorizeFanOut`                       | Per-shard / fan-out authorization gates (return `false` to reject)                                                            |
+| `shardForCaller`                                           | `({ identity }) => string \| undefined`; the shard of a client's call that names none (see below)                             |
 | `allowUnauthenticatedShardAccess`                          | Opt into open shard/fan-out access (only safe when every table is per-row RLS-protected)                                      |
 | `routes`                                                   | `Record<string, Route>` of custom HTTP handlers (`"GET /healthz"` or `"/healthz"`)                                            |
 | `httpRouter`                                               | A meta-framework SSR handler / `httpRouter()` app, dispatched after the reserved endpoints                                    |
@@ -92,6 +93,12 @@ scheduler endpoint authenticates an HMAC signature or admin bearer first) and
 never reaches the gate, so `identity === null` always means an anonymous end
 user and `({ identity }) => identity?.userId !== undefined` is a complete gate
 that cannot starve the scheduler.
+
+`shardForCaller` picks the shard of a client-originated call that names none. In an app
+sharded per user, `({ identity }) => identity?.userId ?? undefined` sends every such call to
+the caller's own shard. `authorizeShard` runs on the result; without one, callers may use the
+shard picked for them and no other. See
+[Sharding](/docs/concepts/sharding#send-each-caller-to-their-own-shard).
 
 ## `composeWorker` / `withFrameworkWorker`
 
