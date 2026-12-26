@@ -1,5 +1,5 @@
 /** Rules that do not depend on one part of the product: source, tests, workflows and agent docs. */
-import { calleeName, chain, contains, enclosingFunction, hasSpread, isCall, memberName, property, unwrap } from "./ast.mjs";
+import { calleeName, chain, contains, enclosingFunction, hasSpread, isCall, isFunction, memberName, property, unwrap } from "./ast.mjs";
 
 const CODE = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
 const NOT_OURS = /(?:^|\/)(?:_generated|__fixtures__|dist|fixtures|node_modules|public|vendor)\/|^(?:\.agents|\.claude|plans)\/|\.gen\.|\.d\.ts$/u;
@@ -65,10 +65,17 @@ export const anyRejection = {
         }
 
         const name = memberName(node.callee);
+        const [onFulfilled, onRejected] = node.arguments;
         const bareMatcher =
             /^(?:toBeDefined|toThrow|toThrowError)$/u.test(name ?? "") && node.arguments.length === 0 && memberName(node.callee.object) === "rejects";
+        const labelOf = (handler) => (isFunction(handler) && handler.params.length === 0 ? unwrap(handler.body) : undefined);
+        const fulfilledLabel = labelOf(onFulfilled);
+        const rejectedLabel = labelOf(onRejected);
+        // The same label on both sides only asks whether the promise settled; two labels turn any error into one answer.
+        const mapsAll =
+            name === "then" && rejectedLabel?.type === "Literal" && !(fulfilledLabel?.type === "Literal" && fulfilledLabel.value === rejectedLabel.value);
 
-        if (bareMatcher) {
+        if (bareMatcher || mapsAll) {
             file.report(node);
         }
     },

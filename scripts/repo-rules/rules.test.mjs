@@ -261,12 +261,16 @@ const cases = {
         ],
     },
     "test-accepts-any-rejection": {
-        bad: [`await expect(run()).rejects.toThrow();`, `await expect(run()).rejects.toBeDefined();`],
+        bad: [
+            `await expect(run()).rejects.toThrow();`,
+            `await expect(run()).rejects.toBeDefined();`,
+            `const result = await run().then(() => "ok", () => "refused");`,
+        ],
         good: [
             `await expect(run()).rejects.toThrow(/not allowed/);`,
             `await expect(run()).rejects.toMatchObject({ code: "FORBIDDEN" });`,
             `await run().then(() => "ok", (error) => error.code);`,
-            // A probe that asks only whether a promise has settled, with the failure asserted elsewhere.
+            // A probe that asks only whether a promise has settled: the same label on both sides.
             `const state = await run().then(() => "settled", () => "settled");`,
         ],
         path: "packages/a/__tests__/b.test.ts",

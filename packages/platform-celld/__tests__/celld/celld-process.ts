@@ -117,6 +117,7 @@ const waitUntilServing = async (url: string, captured: CapturedProcess, deadline
                 return "exited";
             }
 
+            // repo-rule-disable-next-line test-accepts-any-rejection -- a refused connection is how a daemon that is still starting answers
             return fetch(`${url}/ready`).then(
                 () => "serving",
                 () => "starting",

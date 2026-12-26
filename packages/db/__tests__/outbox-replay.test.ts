@@ -2032,7 +2032,7 @@ describe("durable replay while the connection is down", () => {
         const { id, transaction } = database.actions.notes({ text: "early, unstored" });
         const verdict = transaction.isPersisted.promise.then(
             () => "persisted",
-            () => "failed",
+            (error: unknown) => (error instanceof Error ? error.message : error),
         );
 
         vi.spyOn(database.executor, "createOfflineTransaction").mockImplementationOnce(() => ({ commit, mutate: () => undefined }) as never);
@@ -2041,7 +2041,7 @@ describe("durable replay while the connection is down", () => {
         await vi.advanceTimersByTimeAsync(20_000);
 
         expect(sent).toStrictEqual([]);
-        await expect(verdict).resolves.toBe("failed");
+        await expect(verdict).resolves.toBe("offline write could not be stored: Storage quota exceeded");
         expect(rejected).toHaveBeenCalledTimes(1);
         expect(rejected.mock.calls[0]?.[0]).toMatchObject({ collection: "notes", row: { _id: id, text: "early, unstored" } });
     });
@@ -2063,7 +2063,7 @@ describe("durable replay while the connection is down", () => {
         const { transaction } = database.actions.notes({ text: "early, refused" });
         const verdict = transaction.isPersisted.promise.then(
             () => "persisted",
-            () => "failed",
+            (error: unknown) => (error instanceof Error ? error.message : error),
         );
 
         await awaitInit(database.executor);
@@ -2071,7 +2071,7 @@ describe("durable replay while the connection is down", () => {
         await vi.advanceTimersByTimeAsync(20_000);
 
         expect(sent).toStrictEqual([]);
-        await expect(verdict).resolves.toBe("failed");
+        await expect(verdict).resolves.toBe("not allowed");
         expect(rejected).toHaveBeenCalledTimes(1);
     });
 
