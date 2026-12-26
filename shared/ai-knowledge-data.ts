@@ -565,7 +565,7 @@ export const DOC_TOPICS: ReadonlyArray<{
         headings: [
             "The deploy gate tells you when you need one",
             "Schema migrations (global tables)",
-            "Data migrations (sharded tables)",
+            "Data migrations",
             "Inspecting run-state in the Studio",
             "One-off data edits without a deploy",
             "Resetting local state",
@@ -872,6 +872,7 @@ export const DOC_TOPICS: ReadonlyArray<{
             "Going global",
             "Cross-shard reads",
             "The shard registry",
+            "Send each caller to their own shard",
             "Securing shard access",
         ],
         id: "concepts/sharding",
