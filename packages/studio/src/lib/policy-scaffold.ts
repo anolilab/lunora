@@ -61,6 +61,7 @@ type PolicyScaffoldResult =
 
 /** Apply a scaffolder request through the dev host, normalising every outcome. */
 const applyPolicyScaffold = async (request: PolicyScaffoldRequest): Promise<PolicyScaffoldResult> => {
+    // repo-rule-disable-next-line fetch-without-deadline -- a dev-host write: giving up on it would report a failure for a file the host may still be writing
     const response = await fetch(POLICY_SCAFFOLD_ENDPOINT, {
         body: JSON.stringify(request),
         headers: { "Content-Type": "application/json" },

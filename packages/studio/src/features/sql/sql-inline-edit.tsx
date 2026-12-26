@@ -227,11 +227,9 @@ const SqlInlineEdit = ({
                 )}
             </div>
             {proposal !== null && <DiffView lines={lineDiff(source, proposal)} />}
-            {reason !== undefined && (
-                <p className="text-[11px] text-muted-foreground" data-testid="sql-inline-edit-reason" role="status">
-                    {assistantReasonMessage(reason, t)}
-                </p>
-            )}
+            <p className="text-[11px] text-muted-foreground" data-testid="sql-inline-edit-reason" role="status">
+                {reason === undefined ? null : assistantReasonMessage(reason, t)}
+            </p>
         </div>
     );
 };

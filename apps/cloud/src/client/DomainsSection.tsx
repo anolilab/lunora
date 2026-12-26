@@ -253,11 +253,9 @@ export const DomainsSection = ({ organizationId, preloaded }: SectionProps<Retur
                                                         Remove
                                                     </Button>
                                                 </RowActions>
-                                                {certificate?.detail ? (
-                                                    <p className="m-0 basis-full text-xs text-muted-foreground" role="status">
-                                                        {certificate.detail}
-                                                    </p>
-                                                ) : null}
+                                                <p className="m-0 basis-full text-xs text-muted-foreground" role="status">
+                                                    {certificate?.detail}
+                                                </p>
                                             </Row>
                                         );
                                     })}

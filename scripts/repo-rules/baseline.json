@@ -104,29 +104,6 @@
         "shared/redact-secrets.ts": 1,
         "shared/span-event.ts": 1
     },
-    "fetch-without-deadline": {
-        "apps/cloud/src/backup/tenant-transport.ts": 1,
-        "apps/cloud/src/outbound/worker.ts": 1,
-        "packages/scheduler/src/scheduler-do.ts": 1,
-        "packages/studio/src/lib/policy-scaffold.ts": 1,
-        "packages/studio/src/lib/rest-dispatch.ts": 1,
-        "packages/studio/src/lib/schema-edit.ts": 1
-    },
-    "live-region-mounted-with-message": {
-        "apps/cloud/src/client/BoxDetail.tsx": 1,
-        "apps/cloud/src/client/BoxesSection.tsx": 1,
-        "apps/cloud/src/client/BuildSettingsCard.tsx": 1,
-        "apps/cloud/src/client/DomainsSection.tsx": 1,
-        "apps/cloud/src/client/InvitationsSection.tsx": 1,
-        "packages/studio/src/features/alerts/alerts-panel.tsx": 1,
-        "packages/studio/src/features/data/data-browser-page.tsx": 1,
-        "packages/studio/src/features/database/export-import.tsx": 1,
-        "packages/studio/src/features/logs/cron-schedule-assistant.tsx": 1,
-        "packages/studio/src/features/settings/admin-tokens-card.tsx": 1,
-        "packages/studio/src/features/sql/sql-assistant-bar.tsx": 1,
-        "packages/studio/src/features/sql/sql-inline-edit.tsx": 1,
-        "packages/studio/src/features/sql/sql-query-rename.tsx": 1
-    },
     "locale-sort-in-generated-output": {
         "packages/codegen/src/architecture.ts": 3,
         "packages/codegen/src/blocking.ts": 1,
@@ -182,17 +159,5 @@
         "scripts/generate-labeler-config.js": 1,
         "scripts/list-packages.js": 2,
         "scripts/release-baseline.mjs": 1
-    },
-    "test-accepts-any-rejection": {
-        "packages/ai/__tests__/rag-primitives.test.ts": 1,
-        "packages/auth/__tests__/plugins.behaviour.test.ts": 1,
-        "packages/client/__tests__/cookie-session-identity.test.ts": 1,
-        "packages/codegen/__tests__/emit-lazy-composition-transaction.test.ts": 1,
-        "packages/container/__tests__/base-patch.test.ts": 1,
-        "packages/db/__tests__/outbox-replay.test.ts": 2,
-        "packages/do/__tests__/workerd/shard-do-dispatch-claim.workerd.test.ts": 1,
-        "packages/notify/__tests__/fcm-transport.test.ts": 1,
-        "packages/platform-celld/__tests__/celld/celld-process.ts": 1,
-        "packages/platform-node/__tests__/transaction-concurrency.test.ts": 1
     }
 }

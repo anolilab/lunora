@@ -40,6 +40,7 @@ export default {
         return forwardWithEgress(
             request,
             policy,
+            // repo-rule-disable-next-line fetch-without-deadline -- the tenant's own outbound request is forwarded as it is, and the tenant decides how long it waits for the answer
             (outgoing) => fetch(outgoing),
             (hop) => stampLineage(hop, env, Date.now()),
         );
