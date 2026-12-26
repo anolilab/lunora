@@ -737,9 +737,10 @@ const deleteExisting = async (
     }
 };
 
-/** What {@link demoteUserOwnerships} leaves for the caller: the member rows to delete (with the role each now holds) and the way back. */
-interface MembershipRemovalPlan {
-    removals: { id: string; role: string }[];
+/** What {@link demoteUserOwnerships} leaves for the caller: a re-check of the demotions, and the way back. */
+interface OwnershipDemotions {
+    /** Refuse (`MEMBERSHIP_CHANGED`) when another admin changed a demoted row's role since it was demoted. */
+    confirm: () => Promise<void>;
     undo: () => Promise<void>;
 }
 
@@ -749,20 +750,26 @@ interface MembershipRemovalPlan {
  * user is an organization's last owner. Nothing is deleted here, so the caller can
  * still back out (`undo`) if the user turns out not to be deletable.
  *
+ * The roster check inside `demoteOwner` counts a demoted row as no longer an
+ * owner, so a concurrent `updateMemberRole` that re-promotes it lets another
+ * removal count it as the remaining owner. `confirm` catches that while the user
+ * is still intact. A re-promotion landing after it, before the user's rows go,
+ * is not caught: nothing offers a conditional write across the user and its rows.
+ *
  * `removeUser` unwinds `member` rows, so without this the org survives with zero
  * owners: nobody can administer it, invite to it, or delete it, and the operator
  * gets no signal that it happened. Transferring ownership or calling
  * `deleteOrganization` first are both explicit acts; silently orphaning an org is
  * not one of them.
  */
-const demoteUserOwnerships = async (context_: AuthContext, userId: string): Promise<MembershipRemovalPlan> => {
+const demoteUserOwnerships = async (context_: AuthContext, userId: string): Promise<OwnershipDemotions> => {
     const memberships = await findAll<{ id?: string; organizationId?: string; role?: string }>(context_.adapter, {
         model: "member",
         where: [{ field: "userId", value: userId }],
     });
 
     const undos: (() => Promise<void>)[] = [];
-    const removals: { id: string; role: string }[] = [];
+    const demoted: { id: string; role: string }[] = [];
     const undo = async (): Promise<void> => {
         await Promise.all(undos.map(async (step) => undoAfterFailure(step)));
     };
@@ -781,9 +788,7 @@ const demoteUserOwnerships = async (context_: AuthContext, userId: string): Prom
                 const demotion = await demoteOwner(context_, { id: membership.id, organizationId: membership.organizationId, role: membership.role }, nextRole);
 
                 undos.push(demotion.undo);
-                removals.push({ id: membership.id, role: nextRole });
-            } else {
-                removals.push({ id: membership.id, role: membership.role });
+                demoted.push({ id: membership.id, role: nextRole });
             }
         }
     } catch (error) {
@@ -792,7 +797,20 @@ const demoteUserOwnerships = async (context_: AuthContext, userId: string): Prom
         throw error;
     }
 
-    return { removals, undo };
+    const confirm = async (): Promise<void> => {
+        for (const { id, role } of demoted) {
+            // Sequential: the first changed row ends the check.
+            // eslint-disable-next-line no-await-in-loop -- see above
+            const row = await context_.adapter.findOne<{ role?: string }>({ model: "member", where: [{ field: "id", value: id }] });
+
+            // A row that is gone was removed by someone else, which is not a re-promotion.
+            if (row && row.role !== role) {
+                throw new LunoraAuthAdminError(`member ${id} changed role while its user was being removed — retry`, "MEMBERSHIP_CHANGED");
+            }
+        }
+    };
+
+    return { confirm, undo };
 };
 
 /**
@@ -1820,8 +1838,9 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
         // The user goes first, because that is where an app's `user.delete.before`
         // hook can refuse (by throwing, or by returning `false`, which better-auth
         // reports as nothing at all). Only the owner demotions precede it: they are
-        // undone if the delete is refused, so a refused removal changes nothing.
-        // Everything after it runs once the row is really gone.
+        // checked just before it and undone if the delete is refused, so a refused
+        // removal changes nothing. Nothing after it can refuse, so once the row is
+        // gone a retry always finishes.
         //
         // The cascade is several non-atomic writes, so a failure in it leaves the
         // user gone and some rows behind. Every step is idempotent and keyed on the
@@ -1832,12 +1851,14 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
             withContext(async (context_) => {
                 const tables = getAuthTables(context_.options);
                 const user = await context_.internalAdapter.findUserById(userId);
-                let removals: MembershipRemovalPlan["removals"] | undefined;
 
                 if (user) {
-                    const plan = tables["member"] ? await demoteUserOwnerships(context_, userId) : { removals: [], undo: async () => {} };
+                    const demotions: OwnershipDemotions = tables["member"]
+                        ? await demoteUserOwnerships(context_, userId)
+                        : { confirm: async () => {}, undo: async () => {} };
 
                     try {
+                        await demotions.confirm();
                         await context_.internalAdapter.deleteUser(userId);
 
                         // A hook that returns `false` leaves `deleteUser` resolving with the user still there.
@@ -1852,23 +1873,21 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                         );
 
                         if (!gone) {
-                            await plan.undo();
+                            await demotions.undo();
                         }
 
                         throw error;
                     }
-
-                    ({ removals } = plan);
                 }
-
-                // Deleted one by one first so a role changed since the demotion is noticed; `member` is in the cascade too, for rows without an id or role.
-                await Promise.all((removals ?? []).map(async ({ id, role }) => deleteMemberIfUnchanged(context_, id, role)));
 
                 await Promise.all(
                     USER_CASCADE.filter(({ model }) => tables[model]).map(({ field, model }) =>
                         context_.adapter.deleteMany({ model, where: [{ field, value: userId }] }),
                     ),
                 );
+
+                // `deleteUser` clears the cached sessions as its last step; when that step failed the user is gone and only this reaches them.
+                await context_.internalAdapter.deleteUserSessions(userId);
             }),
 
         // Keyed on the session *id*, not its token: tokens are bearer credentials we

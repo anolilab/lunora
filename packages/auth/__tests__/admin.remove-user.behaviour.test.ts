@@ -173,10 +173,58 @@ describe("createAuthAdmin removeUser and the user.delete.before hook", () => {
         await expect(plane.removeUser({ userId: user.id })).rejects.toThrow(/lost the connection/u);
         // The row is gone, so the demotion is not undone: restoring ownership to a user who no longer exists would help nobody.
         expect(rowsOf(database, "user", "id", user.id)).toHaveLength(0);
-        expect(rowsOf(database, "member", "userId", user.id)).toHaveLength(2);
+        // The user's ownership was demoted before the delete, and stays demoted: no one is left to own it.
+        expect((rowsOf(database, "member", "userId", user.id) as { role: string }[]).map((row) => row.role)).toStrictEqual(["member", "member"]);
 
         await plane.removeUser({ userId: user.id });
 
         expect(rowsOf(database, "member", "userId", user.id)).toHaveLength(0);
+    });
+
+    it("revokes cached sessions on a retry when the first attempt failed while clearing them", async () => {
+        expect.assertions(5);
+
+        const kv = new Map<string, string>();
+        let failNextDelete = false;
+        const database: Database = { account: [], session: [], user: [], verification: [] };
+        const auth = createAuth({
+            baseURL: "http://localhost",
+            database: memoryAdapter(database),
+            emailAndPassword: { enabled: true },
+            plugins: [admin()],
+            secondaryStorage: {
+                delete: async (key) => {
+                    if (failNextDelete) {
+                        failNextDelete = false;
+
+                        throw new Error("kv went away");
+                    }
+
+                    kv.delete(key);
+                },
+                get: async (key) => kv.get(key) ?? null,
+                set: async (key, value) => {
+                    kv.set(key, value);
+                },
+            },
+            secret: SECRET,
+        });
+        const plane = createAuthAdmin(auth);
+        const { internalAdapter } = await auth.$context;
+        const user = await plane.createUser({ email: "cached@example.com", name: "Cached" });
+        const session = await internalAdapter.createSession(user.id);
+
+        expect(kv.has(session.token)).toBe(true);
+
+        // The cached session is the last thing the delete clears, after the user row is gone.
+        failNextDelete = true;
+
+        await expect(plane.removeUser({ userId: user.id })).rejects.toThrow(/kv went away/u);
+        expect(rowsOf(database, "user", "id", user.id)).toHaveLength(0);
+
+        await plane.removeUser({ userId: user.id });
+
+        expect(kv.has(session.token)).toBe(false);
+        expect(kv.has(`active-sessions-${user.id}`)).toBe(false);
     });
 });

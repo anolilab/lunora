@@ -723,28 +723,32 @@ describe("createAuthAdmin", () => {
         expect(roleOf(orgDatabase, first.memberId)).toBe("owner");
     });
 
-    it("refuses removeUser when a demoted membership is re-promoted before its delete", async () => {
-        expect.assertions(2);
+    it("refuses removeUser, leaving the user and its rows, when a demoted membership is re-promoted before the user is deleted", async () => {
+        expect.assertions(5);
 
         const { first, orgAdmin, orgAuth, orgDatabase, second } = await createTwoOwnerOrg("repromote");
         const { adapter } = await orgAuth.$context;
-        const remove = adapter.delete.bind(adapter);
+        const find = adapter.findOne.bind(adapter);
         let interleaved = false;
 
-        // Between removeUser's demotion of `first` and its delete, another admin re-promotes `first` and, counting
+        // Between removeUser's demotion of `first` and its re-check, another admin re-promotes `first` and, counting
         // it as the remaining owner, removes `second`.
-        vi.spyOn(adapter, "delete").mockImplementation(async (query) => {
+        vi.spyOn(adapter, "findOne").mockImplementation(async (query) => {
             if (!interleaved && query.model === "member" && query.where[0]?.value === first.memberId) {
                 interleaved = true;
                 await orgAdmin.updateMemberRole({ memberId: first.memberId, role: "owner" });
                 await orgAdmin.removeMember({ memberId: second.memberId });
             }
 
-            return remove(query);
+            return find(query);
         });
 
         await expect(orgAdmin.removeUser({ userId: first.userId })).rejects.toThrow(/MEMBERSHIP_CHANGED|changed role/iu);
         expect(ownerCount(orgDatabase)).toBe(1);
+        // Refused before the user went: the user and the membership that keeps the organization owned are both still there.
+        expect((orgDatabase["user"] as { id: string }[]).some((row) => row.id === first.userId)).toBe(true);
+        expect(roleOf(orgDatabase, first.memberId)).toBe("owner");
+        expect(interleaved).toBe(true);
     });
 
     it("keeps an owner when removeUser races removeMember over the last two owners", async () => {
