@@ -205,6 +205,7 @@ import {
     deriveShapeCheckpointKey,
     diffGlobalMembership,
     DurableStreamRunner,
+    encodeFrameErrorData,
     envOptionalPositiveInt,
     envPositiveInt,
     expireAdminTokenRecord,
@@ -798,13 +799,15 @@ const refuseUnauthenticatedSocket = (ws: ShardSocketLike): void => {
 };
 
 /**
- * The client-visible `why`/`hint`/`docsUrl` of a non-redacted error body, for an error frame. A redacted
- * body carries none of them, since `toErrorBody` already applied the redaction rule.
+ * The client-visible `data`/`why`/`hint`/`docsUrl` of a non-redacted error body, for an error frame. A redacted
+ * body carries none of them, since `toErrorBody` already applied the redaction rule. `data` is there only for a
+ * body built with {@link encodeFrameErrorData}: it is bounded, and the call sites without it carry none.
  */
-type ErrorBodyDetail = Pick<ErrorBody, "docsUrl" | "hint" | "why">;
+type ErrorBodyDetail = Pick<ErrorBody, "data" | "docsUrl" | "hint" | "why">;
 
-const errorBodyDetail = ({ docsUrl, hint, why }: ErrorBodyDetail): ErrorBodyDetail => {
+const errorBodyDetail = ({ data, docsUrl, hint, why }: ErrorBodyDetail): ErrorBodyDetail => {
     return {
+        ...(data === undefined ? {} : { data }),
         ...(why === undefined ? {} : { why }),
         ...(hint === undefined ? {} : { hint }),
         ...(docsUrl === undefined ? {} : { docsUrl }),
@@ -11082,7 +11085,7 @@ abstract class ShardDO {
             return false;
         }
         this.unsubscribe(ws, subId);
-        const { body } = toErrorBody(error, { redactedMessage: "internal error" });
+        const { body } = toErrorBody(error, { encodeData: encodeFrameErrorData, redactedMessage: "internal error" });
         this.sendSubscriptionError(ws, subId, body.code, body.message, body);
         this.recordSubscriptionRefreshError(functionPath, error, { subId });
         return true;
@@ -16732,7 +16735,7 @@ abstract class ShardDO {
             this.unsubscribe(ws, subId);
             // `toErrorBody` resolves the catalog hint (and redacts as the other paths do); the client no longer
             // falls back to one when it rebuilds the error.
-            const { body } = toErrorBody(error);
+            const { body } = toErrorBody(error, { encodeData: encodeFrameErrorData });
 
             this.sendSubscriptionError(ws, subId, body.code, body.message, body);
             this.recordSubscriptionRefreshError(functionPath, error, { subId });
@@ -16757,7 +16760,11 @@ abstract class ShardDO {
             return;
         }
 
-        const { body } = toErrorBody(error, { fallbackCode: "SUBSCRIPTION_REFRESH_FAILED", redactedMessage: "subscription refresh failed" });
+        const { body } = toErrorBody(error, {
+            encodeData: encodeFrameErrorData,
+            fallbackCode: "SUBSCRIPTION_REFRESH_FAILED",
+            redactedMessage: "subscription refresh failed",
+        });
 
         // The hint tells a client that honours it when to re-subscribe; a client that ignores it sees the frame it always did.
         this.sendSubscriptionError(ws, subId, body.code, body.message, body, this.subscriptionFailures.retryHintMs(ws, subId));
@@ -17009,7 +17016,11 @@ abstract class ShardDO {
         this.recordSubscriptionRefreshError(functionPath, error, { subId });
         this.subscriptionFailures.recordFailure(ws, subId, subscriptionIdentityKey(socketIdentity(this.readAttachment(ws))), Date.now());
 
-        const { body } = toErrorBody(error, { fallbackCode: "SUBSCRIPTION_REFRESH_FAILED", redactedMessage: "subscription refresh failed" });
+        const { body } = toErrorBody(error, {
+            encodeData: encodeFrameErrorData,
+            fallbackCode: "SUBSCRIPTION_REFRESH_FAILED",
+            redactedMessage: "subscription refresh failed",
+        });
 
         this.sendSubscriptionError(ws, subId, body.code, body.message, body, this.subscriptionFailures.retryHintMs(ws, subId));
     }
@@ -17092,7 +17103,11 @@ abstract class ShardDO {
             // this file: a deliberate `LunoraError` keeps its code and message
             // (`UNAUTHORIZED`, `NOT_FOUND`, a validator's `BAD_REQUEST`), an
             // internal or bare throw is redacted.
-            const { body, redacted } = toErrorBody(error, { fallbackCode: "SUBSCRIPTION_SEED_FAILED", redactedMessage: "subscription seed failed" });
+            const { body, redacted } = toErrorBody(error, {
+                encodeData: encodeFrameErrorData,
+                fallbackCode: "SUBSCRIPTION_SEED_FAILED",
+                redactedMessage: "subscription seed failed",
+            });
 
             if (redacted) {
                 // eslint-disable-next-line no-console -- server-side diagnostic: the client and the user log only see the redacted body
@@ -17285,7 +17300,13 @@ abstract class ShardDO {
             // Without a body the owner redacted (and logged) the failure; thrown bare, this DO redacts it in turn.
             throw body === undefined
                 ? new Error("the shard owner failed to run the live query")
-                : new LunoraError(body.code, body.message, { docsUrl: body.docsUrl, hint: body.hint, status, why: body.why });
+                : new LunoraError(body.code, body.message, {
+                      data: body.data === undefined ? undefined : decodeWire(body.data),
+                      docsUrl: body.docsUrl,
+                      hint: body.hint,
+                      status,
+                      why: body.why,
+                  });
         }
 
         if (outcome !== undefined) {
@@ -17407,7 +17428,7 @@ abstract class ShardDO {
 
     /** Report a relayed run that threw, once however many sockets shared it, and answer it with what the client may see. */
     private relayedRunFailure(functionPath: string, error: unknown, reported: Set<unknown>): RelayQueryResult {
-        const { body, redacted, status } = toErrorBody(error);
+        const { body, redacted, status } = toErrorBody(error, { encodeData: encodeFrameErrorData });
 
         if (!reported.has(error)) {
             reported.add(error);
@@ -17561,7 +17582,11 @@ abstract class ShardDO {
             // a structured error's `code` (e.g. the cross-shard-join guard).
             this.recordShapeError(`shape:seed:${subId}`, error);
 
-            const { body } = toErrorBody(error, { fallbackCode: "SHAPE_RESOLVE_FAILED", redactedMessage: "shape resolution failed" });
+            const { body } = toErrorBody(error, {
+                encodeData: encodeFrameErrorData,
+                fallbackCode: "SHAPE_RESOLVE_FAILED",
+                redactedMessage: "shape resolution failed",
+            });
 
             return { code: body.code, message: body.message, ...errorBodyDetail(body) };
         }
@@ -17617,7 +17642,7 @@ abstract class ShardDO {
         } catch (error) {
             this.recordShapeError(`shape:seed:${subId}`, error);
 
-            const { body } = toErrorBody(error, { fallbackCode: "SHAPE_SEED_FAILED", redactedMessage: "shape seed failed" });
+            const { body } = toErrorBody(error, { encodeData: encodeFrameErrorData, fallbackCode: "SHAPE_SEED_FAILED", redactedMessage: "shape seed failed" });
 
             return { code: body.code, message: body.message, ...errorBodyDetail(body) };
         }

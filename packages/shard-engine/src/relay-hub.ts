@@ -39,6 +39,7 @@ import {
     writeRelayShapeCursor,
 } from "./ctx-db-relay-shapes";
 import { envPositiveInt } from "./env-int";
+import { encodeFrameErrorData } from "./error-data";
 import type { MaskPoliciesResult, RlsPoliciesResult } from "./introspect";
 import { KeyedQueue } from "./keyed-queue";
 import { stableWireKey } from "./reactive-cache";
@@ -85,6 +86,7 @@ const relayedError = (body: RelayedError): RelayedError => {
     return {
         code: body.code,
         message: body.message,
+        ...(body.data === undefined ? {} : { data: body.data }),
         ...(body.docsUrl === undefined ? {} : { docsUrl: body.docsUrl }),
         ...(body.hint === undefined ? {} : { hint: body.hint }),
         ...(body.why === undefined ? {} : { why: body.why }),
@@ -1547,7 +1549,11 @@ class OwnerRelay extends RelayLink {
             // structured error's real `code`/`message` (e.g. a cross-shard-join
             // guard), but redact an internal-coded or unrecognized throw instead of
             // relaying raw error text to the subscribing socket.
-            const { body } = toErrorBody(error, { fallbackCode: "SHAPE_RESOLVE_FAILED", redactedMessage: "shape resolution failed" });
+            const { body } = toErrorBody(error, {
+                encodeData: encodeFrameErrorData,
+                fallbackCode: "SHAPE_RESOLVE_FAILED",
+                redactedMessage: "shape resolution failed",
+            });
 
             // The detail rides the hop so a relayed subscriber gets what a local one does: the link `toErrorBody` resolved, custom ones included, and the `hint` and `why`.
             return { error: relayedError(body) };
