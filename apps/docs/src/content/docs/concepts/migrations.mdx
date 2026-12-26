@@ -58,9 +58,12 @@ Docs: https://lunora.sh/docs/concepts/migrations
 ```
 
 The scaffolded `up` is `(document) => document`, an identity transform. A
-migration whose `up` only returns its document rewrites no row, so it does not
-cover anything: the gate names it and keeps blocking until you fill it in, or
-until the stored rows show the backfill is not needed.
+migration whose `up` only returns its document, or returns nothing
+(`() => undefined`), changes no row, so it does not cover anything: the gate names
+it and keeps blocking until you fill it in, or until the stored rows show the
+backfill is not needed. A no-op `up` is not how you record a widening either: an
+optional key added inside a `v.object`, or a member added to a union that sits in an
+object, an array or a record, is a widening the gate lets through without one.
 
 ### When the stored rows already fit
 
@@ -114,29 +117,33 @@ worker memory before streaming them, so the check is bounded by that.
 
 A migration only clears the drift on **the table it iterates**, so a backfill on
 `messages` will not wave through a required field added to `users`. A migration
-whose `up` returns the document unchanged, or whose `table` is not a string
+whose `up` returns the document unchanged or returns nothing, or whose `table` is not a string
 literal, covers nothing. An `up` given by name is followed to its declaration (in
 the file or imported); one that cannot be resolved to a function is treated as a
-real transform, so it is trusted to cover.
+real transform, so it is trusted to cover. The one exception is turning
+`.commitOrdered()` on: an `up` that returns the document does clear it, because
+writing the row back stamps its sequence, while an `up` that returns nothing writes no row
+and does not.
 
 Every change is classified by what it can do to the stored data:
 
-| Change                                                                          | Effect on stored data                                     | How it clears                                                                                                                                                           |
-| ------------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| New optional field, new table, new index, new relation                          | none                                                      | Does not block                                                                                                                                                          |
-| Field made optional or nullable, constraint relaxed                             | none                                                      | Does not block                                                                                                                                                          |
-| TTL lengthened or removed                                                       | every row stays (it expires later, or is no longer swept) | Does not block; warns                                                                                                                                                   |
-| New required field, optional made required, type or shape change, dropped field | rows can become invalid                                   | `lunora deploy` reads the rows and passes if all fit; otherwise a migration on the table                                                                                |
-| New unique index, index made unique, field made `.unique()`                     | duplicate values would break the index                    | `lunora deploy` reads the rows and passes if no value repeats (naming the repeats otherwise); otherwise a migration that de-duplicates                                  |
-| No longer nullable, gained a refinement, `.commitOrdered()` turned on           | rows can become invalid or lack a sequence                | A migration on the table                                                                                                                                                |
-| Dropped index, unique or not                                                    | none                                                      | Does not block, unless a query still names it through `withIndex`: the deploy is refused naming the function; point the query elsewhere first                           |
-| Dropped table                                                                   | rows are left in place, unreachable                       | Does not block; warns. Export the shard if the data must be kept, or declare the table again                                                                            |
-| Dropped relation                                                                | foreign-key values stay; its `onDelete` stops             | Does not block; warns                                                                                                                                                   |
-| TTL added, moved to another column, or shortened                                | the next sweep deletes rows now past the cutoff           | Blocks until a new migration declares `covers: { table, ttl: { field, after } }`; the message counts the rows that would go when `lunora deploy` can read the worker    |
-| `.commitOrdered()` turned off                                                   | none; a `_commitSeq` changefeed stops advancing           | Does not block; warns                                                                                                                                                   |
-| [Shard-mode flip](/docs/concepts/sharding#migrating-a-populated-table)          | rows move to other storage                                | Blocks until a new migration declares `covers: { table, shardMode }` naming the table and the mode it moves to, after the rows are moved by an export/import round trip |
-| Table turned `.memory()`                                                        | every row is deleted on the next cold start               | Blocks until a new migration declares `covers: { table, memory: true }`; export the rows first if they must be kept                                                     |
-| [Jurisdiction change](/docs/concepts/data-residency)                            | every Durable Object is re-homed                          | Blocks until a new migration declares `covers: { jurisdiction }` naming the jurisdiction it moves to (`none` when removed), after the data is moved                     |
+| Change                                                                                                  | Effect on stored data                                     | How it clears                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| New optional field, new table, new index, new relation                                                  | none                                                      | Does not block                                                                                                                                                          |
+| Field made optional or nullable, constraint relaxed                                                     | none                                                      | Does not block                                                                                                                                                          |
+| Field widened: an optional key added to an object, a member added to a union, anywhere inside the field | none                                                      | Does not block                                                                                                                                                          |
+| TTL lengthened or removed                                                                               | every row stays (it expires later, or is no longer swept) | Does not block; warns                                                                                                                                                   |
+| New required field, optional made required, type or shape change, dropped field                         | rows can become invalid                                   | `lunora deploy` reads the rows and passes if all fit; otherwise a migration on the table                                                                                |
+| New unique index, index made unique, field made `.unique()`                                             | duplicate values would break the index                    | `lunora deploy` reads the rows and passes if no value repeats (naming the repeats otherwise); otherwise a migration that de-duplicates                                  |
+| No longer nullable, gained a refinement, `.commitOrdered()` turned on                                   | rows can become invalid or lack a sequence                | A migration on the table                                                                                                                                                |
+| Dropped index, unique or not                                                                            | none                                                      | Does not block, unless a query still names it through `withIndex`: the deploy is refused naming the function; point the query elsewhere first                           |
+| Dropped table                                                                                           | rows are left in place, unreachable                       | Does not block; warns. Export the shard if the data must be kept, or declare the table again                                                                            |
+| Dropped relation                                                                                        | foreign-key values stay; its `onDelete` stops             | Does not block; warns                                                                                                                                                   |
+| TTL added, moved to another column, or shortened                                                        | the next sweep deletes rows now past the cutoff           | Blocks until a new migration declares `covers: { table, ttl: { field, after } }`; the message counts the rows that would go when `lunora deploy` can read the worker    |
+| `.commitOrdered()` turned off                                                                           | none; a `_commitSeq` changefeed stops advancing           | Does not block; warns                                                                                                                                                   |
+| [Shard-mode flip](/docs/concepts/sharding#migrating-a-populated-table)                                  | rows move to other storage                                | Blocks until a new migration declares `covers: { table, shardMode }` naming the table and the mode it moves to, after the rows are moved by an export/import round trip |
+| Table turned `.memory()`                                                                                | every row is deleted on the next cold start               | Blocks until a new migration declares `covers: { table, memory: true }`; export the rows first if they must be kept                                                     |
+| [Jurisdiction change](/docs/concepts/data-residency)                                                    | every Durable Object is re-homed                          | Blocks until a new migration declares `covers: { jurisdiction }` naming the jurisdiction it moves to (`none` when removed), after the data is moved                     |
 
 A field dropped from a `.global()` table keeps its column and values in the database, because
 provisioning only adds columns. The column stops being addressable: a `where`, `orderBy`,
@@ -152,7 +159,7 @@ absent), or `jurisdiction` (`eu`, `fedramp`, `us`, or `none`). It must
 match the change exactly: the table and the mode the table moves to, or the
 jurisdiction the schema moves to. Where a table is involved the migration must also
 iterate that table with an `up` that rewrites rows (one that returns the document
-unchanged covers nothing); a jurisdiction change has no table, so `covers` alone is the
+unchanged, or nothing, covers nothing); a jurisdiction change has no table, so `covers` alone is the
 acknowledgement. A missing, different or unreadable `covers` keeps the block, and the
 message names what to declare. For a `users` table moving to `.shardBy("tenantId")`:
 

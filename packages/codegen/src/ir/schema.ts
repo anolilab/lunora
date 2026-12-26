@@ -465,11 +465,18 @@ export interface MigrationIR {
     id: string;
 
     /**
-     * `true` when `up` returns its document unchanged (`(document) => document`, the
-     * shape `lunora migrate create` scaffolds). Such a migration rewrites no row, so it
-     * cannot by itself account for a schema change on its table.
+     * `true` when `up` does no work: it returns its document unchanged (`(document) => document`, the
+     * shape `lunora migrate create` scaffolds) or returns nothing (`() => undefined`). Such a migration changes no
+     * row, so it cannot by itself account for a schema change on its table.
      */
     identity?: true;
+
+    /**
+     * `true` when `up` returns nothing, which the runner reads as "leave this row alone" and writes no row at all.
+     * Set together with {@link MigrationIR.identity}. It matters for a change that only rewriting a row settles
+     * (a `.commitOrdered()` stamp), which a returned document does and this does not.
+     */
+    skipsRows?: true;
     /** Table the migration iterates; `""` when not a static string literal. */
     table: string;
 }

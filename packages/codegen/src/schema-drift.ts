@@ -463,6 +463,29 @@ const TABLE_IDENTIFIER = /^[A-Za-z_]\w*$/u;
 const scaffoldLine = (table: string): string => `      lunora migrate create backfill_${table} --table ${table}`;
 
 /**
+ * The lines naming a new migration that does no work, when one of them is what leaves a change uncovered.
+ *
+ * The scaffold's placeholder used to clear the gate the moment it existed, so a forgotten `up` shipped the change with no
+ * backfill behind it. A migration returning nothing is skipped row by row, so it cannot stamp the commit sequence that
+ * a `.commitOrdered()` table is owed either, which is the one change a returned document does settle.
+ */
+const noOpMigrationLines = (uncovered: ReadonlyArray<DriftChange>, identityIds: ReadonlyArray<string>, skippingIds: ReadonlyArray<string>): string[] => {
+    const lines: string[] = [];
+
+    if (identityIds.length > 0 && uncovered.some((change) => change.identityRewrites !== true)) {
+        lines.push(`  • Migration(s) ${identityIds.join(", ")} return each document unchanged, so they rewrite no row and cover nothing. Fill in \`up\`.\n`);
+    }
+
+    if (skippingIds.length > 0 && uncovered.some((change) => change.identityRewrites === true)) {
+        lines.push(
+            `  • Migration(s) ${skippingIds.join(", ")} return nothing, so the runner leaves every row alone and stamps no commit sequence. Return the document instead.\n`,
+        );
+    }
+
+    return lines;
+};
+
+/**
  * Render the blocked-deploy message: what is still uncovered, what to do about
  * it, and the one-run override.
  *
@@ -473,10 +496,10 @@ const scaffoldLine = (table: string): string => `      lunora migrate create bac
  */
 const blockedReason = (
     uncovered: ReadonlyArray<DriftChange>,
-    migrationNotes: { identity: ReadonlyArray<string>; unresolved: ReadonlyArray<string> },
+    migrationNotes: { identity: ReadonlyArray<string>; skipping: ReadonlyArray<string>; unresolved: ReadonlyArray<string> },
     command: string | undefined,
 ): string => {
-    const { identity: identityMigrationIds, unresolved: unresolvedMigrationIds } = migrationNotes;
+    const { identity: identityMigrationIds, skipping: skippingMigrationIds, unresolved: unresolvedMigrationIds } = migrationNotes;
     const owedTables = [
         ...new Set(uncovered.filter((change) => isBackfillable(change) && change.coverage === undefined).flatMap((change) => change.table ?? [])),
     ];
@@ -509,13 +532,7 @@ const blockedReason = (
         );
     }
 
-    // The scaffold's placeholder used to clear the gate the moment it existed, so a
-    // forgotten `up` shipped the change with no backfill behind it.
-    if (identityMigrationIds.length > 0 && uncovered.some((change) => change.identityRewrites !== true)) {
-        fixLines.push(
-            `  • Migration(s) ${identityMigrationIds.join(", ")} return each document unchanged, so they rewrite no row and cover nothing. Fill in \`up\`.\n`,
-        );
-    }
+    fixLines.push(...noOpMigrationLines(uncovered, identityMigrationIds, skippingMigrationIds));
 
     // Named from every command: only deploy reads a deployment, but the one running offline (prepare in CI) is
     // where the operator learns that the deploy step can settle this without a migration.
@@ -636,7 +653,7 @@ const evaluateSchemaDrift = (options: {
     /** The `.withIndex` reads the application makes, so a dropped index a query still names is refused. */
     indexReferences?: ReadonlyArray<IndexReference>;
     /** This run's declared migrations, so a new one is matched to the table it iterates. */
-    migrations: ReadonlyArray<Pick<MigrationIR, "covers" | "id" | "identity" | "table">>;
+    migrations: ReadonlyArray<Pick<MigrationIR, "covers" | "id" | "identity" | "skipsRows" | "table">>;
 }): SchemaDriftDecision => {
     const { allowDrift = false, baseline, command, current, indexReferences = [], migrations } = options;
     const drift = {
@@ -663,6 +680,7 @@ const evaluateSchemaDrift = (options: {
     );
     const unresolvedMigrationIds = newMigrations.filter((migration) => migration.table === "").map((migration) => migration.id);
     const identityMigrationIds = newMigrations.filter((migration) => migration.table !== "" && migration.identity === true).map((migration) => migration.id);
+    const skippingMigrationIds = newMigrations.filter((migration) => migration.table !== "" && migration.skipsRows === true).map((migration) => migration.id);
 
     // No drift at all, or a first-ever capture (no baseline to compare against) —
     // never block.
@@ -689,8 +707,9 @@ const evaluateSchemaDrift = (options: {
         }
 
         // Rewriting a row is what stamps its commit sequence, so a migration returning it unchanged does the backfill.
+        // One that returns nothing makes the runner skip the row, so it stamps nothing.
         if (change.identityRewrites === true && change.table !== undefined) {
-            return newMigrations.some((migration) => migration.table === change.table);
+            return newMigrations.some((migration) => migration.table === change.table && migration.skipsRows !== true);
         }
 
         return isBackfillable(change) && coveredTables.has(change.table);
@@ -705,7 +724,9 @@ const evaluateSchemaDrift = (options: {
             .filter((migration) =>
                 breaking.some((change) =>
                     change.coverage === undefined
-                        ? isBackfillable(change) && (migration.identity !== true || change.identityRewrites === true) && change.table === migration.table
+                        ? isBackfillable(change) &&
+                          (migration.identity !== true || (change.identityRewrites === true && migration.skipsRows !== true)) &&
+                          change.table === migration.table
                         : migrationCovers(migration, change),
                 ),
             )
@@ -717,7 +738,7 @@ const evaluateSchemaDrift = (options: {
         );
     }
 
-    const reason = blockedReason(uncovered, { identity: identityMigrationIds, unresolved: unresolvedMigrationIds }, command);
+    const reason = blockedReason(uncovered, { identity: identityMigrationIds, skipping: skippingMigrationIds, unresolved: unresolvedMigrationIds }, command);
 
     if (allowDrift) {
         return decide(false, `${reason}\n\n(overridden by --allow-schema-drift)`, uncovered);

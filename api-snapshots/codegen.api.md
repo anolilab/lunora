@@ -688,6 +688,7 @@ interface MigrationIR {
     filePath: string;
     id: string;
     identity?: true;
+    skipsRows?: true;
     table: string;
 }
 ```

@@ -568,6 +568,18 @@ describe("schema-drift", () => {
             ).not.toContain("cover nothing");
         });
 
+        it("turning .commitOrdered() on is not backfilled by a migration that returns nothing, because the runner then writes no row", () => {
+            expect.assertions(3);
+
+            const off = buildSchemaSnapshot(schema([table("rows", { n: numberField }, { commitOrdered: false })]), []);
+            const on = buildSchemaSnapshot(schema([table("rows", { n: numberField }, { commitOrdered: true })]), ["stamp"]);
+            const decision = evaluateSchemaDrift({ baseline: off, current: on, migrations: [{ id: "stamp", identity: true, skipsRows: true, table: "rows" }] });
+
+            expect(decision.blocked).toBe(true);
+            expect(decision.reason).toContain("stamp return nothing");
+            expect(evaluateSchemaDrift({ baseline: off, current: on, migrations: [{ id: "stamp", identity: true, table: "rows" }] }).blocked).toBe(false);
+        });
+
         it("a dropped index is refused while a query still names it, naming the function, and passes once nothing does", () => {
             expect.assertions(5);
 
