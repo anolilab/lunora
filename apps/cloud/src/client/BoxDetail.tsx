@@ -173,17 +173,18 @@ const BoxFleets = ({ box }: Pick<BoxDetailProps, "box">): ReactElement => {
     );
 };
 
-/** The findings that need a sentence: outdated, single trust, a DNS failure. */
-const BoxFindings = ({ box }: Pick<BoxDetailProps, "box">): ReactElement | null =>
-    box.outdated || box.singleTrust || box.dnsError ? (
-        <section className="grid gap-2 rounded-xl border border-border bg-muted/20 p-4">
-            {box.outdated ? <p className="m-0 text-[13px] text-warning">{OUTDATED_EXPLANATION}</p> : null}
-            {box.singleTrust ? <p className="m-0 text-[13px] text-muted-foreground">{SINGLE_TRUST_EXPLANATION}</p> : null}
-            <p className="m-0 text-[13px] text-destructive" role="status">
-                {box.dnsError ? `DNS: ${box.dnsError}` : null}
-            </p>
-        </section>
-    ) : null;
+/** The findings that need a sentence: outdated, single trust, a DNS failure. The region stays mounted so a finding that appears is announced. */
+const BoxFindings = ({ box }: Pick<BoxDetailProps, "box">): ReactElement => (
+    <div role="status">
+        {box.outdated || box.singleTrust || box.dnsError ? (
+            <section className="grid gap-2 rounded-xl border border-border bg-muted/20 p-4">
+                {box.outdated ? <p className="m-0 text-[13px] text-warning">{OUTDATED_EXPLANATION}</p> : null}
+                {box.singleTrust ? <p className="m-0 text-[13px] text-muted-foreground">{SINGLE_TRUST_EXPLANATION}</p> : null}
+                {box.dnsError ? <p className="m-0 text-[13px] text-destructive">DNS: {box.dnsError}</p> : null}
+            </section>
+        ) : null}
+    </div>
+);
 
 /** The charts this panel would hold, said plainly to be absent: the agent does not collect them. */
 const BoxTelemetryEmpty = (): ReactElement => (
