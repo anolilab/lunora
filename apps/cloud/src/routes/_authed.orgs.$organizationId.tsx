@@ -1,5 +1,4 @@
 import { HugeiconsIcon } from "@hugeicons/react";
-import type { ReturnOf } from "@lunora/client";
 import { usePreloadedQuery } from "@lunora/react";
 import { createFileRoute, Link, Outlet, redirect, useLocation, useNavigate } from "@tanstack/react-router";
 import type { ReactElement } from "react";
@@ -12,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../../lunora/_generated/api";
 import { identifyOperator } from "../client/analytics";
 import { DashboardLayout } from "../client/DashboardLayout";
+import { OrgBanners } from "../client/OrgBanners";
 import { OrgSwitcher } from "../client/OrgSwitcher";
 import { TAB_GROUPS, TABS, TABS_BY_GROUP } from "../client/tabs";
 import { TimeRangeProvider } from "../client/TimeRangeProvider";
@@ -21,56 +21,6 @@ import { loadMyOrganizationIds, preload } from "../ssr/loader";
 
 /** Strip a trailing slash before reading the active segment off the pathname. */
 const TRAILING_SLASH = /\/$/;
-
-/**
- * The suspension/deletion fields off an organization row.
- *
- * Derived from the query's own return type rather than hand-declared. The previous
- * local shadow typed these as `number | undefined` and was reconciled with an
- * `org as OrgFlags` cast — which is exactly what hid a live bug: these columns come
- * from D1, which returns explicit `null` for an unset value, so the `=== undefined`
- * tests below were false for every organization and BOTH banners rendered on every
- * one. The cast asserted a shape the data never had, so the compiler could not say
- * so. Typing from the source keeps `null` visible.
- */
-type OrgFlags = Pick<ReturnOf<typeof api.organizations.list>[number], "deletionRequestedAt" | "suspendedAt" | "suspendedReason">;
-
-/**
- * Why an organization is suspended, keyed by `suspendedReason`. A lookup rather than
- * a ternary so a third reason is one entry, not a nested conditional.
- */
-const SUSPENSION_DETAIL: Record<string, string> = {
-    default: " — spend cap reached. Raise the cap or upgrade your plan to restore service.",
-    dunning: " — payment failed. Update your billing details to restore service.",
-};
-
-/** Suspension / pending-deletion banners. */
-const OrgBanners = ({ org }: { org: OrgFlags }): ReactElement | null => {
-    // `== null` on purpose: D1 hands back `null`, the validators describe the column
-    // as optional, and both mean "not set". `=== undefined` caught only one of them.
-    const suspended = org.suspendedAt != null;
-    const deleting = org.deletionRequestedAt != null;
-
-    if (!suspended && !deleting) {
-        return null;
-    }
-
-    return (
-        <>
-            {suspended ? (
-                <div className="callout error" role="alert">
-                    This organization is suspended
-                    {SUSPENSION_DETAIL[org.suspendedReason ?? ""] ?? SUSPENSION_DETAIL.default}
-                </div>
-            ) : null}
-            {deleting ? (
-                <div className="rounded-lg border bg-muted/30 p-4 text-sm" role="alert">
-                    Deletion requested — this organization and all its data will be erased after the 30-day retention window.
-                </div>
-            ) : null}
-        </>
-    );
-};
 
 /**
  * The ⌘K command list for one organization — every tab plus "back to organizations".

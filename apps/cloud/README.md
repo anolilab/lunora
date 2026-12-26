@@ -1450,9 +1450,10 @@ A connected repository deploys without the CLI. The flow, end to end:
    last NDJSON line is the whole release: bundle, hash, binding manifest, crons
    and static assets, held to the deploy caps (100 MiB body, 50 MiB / 20,000
    asset files) so an oversized project fails its build, not its release.
-   A release near 100 MiB can still exceed the Worker's memory, and build plus
-   release have to finish within the 30-minute build lease. Yarn PnP projects are
-   not supported: the build box runs `node_modules/.bin/lunora`.
+   A release near 100 MiB can still exceed the Worker's memory. The box run (install,
+   build, scan) has 9 minutes (`BUILD_EXECUTE_BUDGET_MS`), and build plus release
+   have to finish within the 30-minute build lease. Yarn PnP projects are not
+   supported: the build box runs `node_modules/.bin/lunora`.
    Before it, the box **scans the built bundle** (see _Build scan_ below) and
    streams each finding as an `{"advisory"}` record plus a `warning: …` log line.
 4. **Release.** `src/builds/release.ts` hands it to `startRelease`, the same
