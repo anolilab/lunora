@@ -30,7 +30,8 @@ interface Transport {
 
 /** The `error` object of a JSON answer shaped `{ error }`. */
 const errorOf = async (response: Response): Promise<Answer> => {
-    const body = await response.json();
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- tsc sees Response.json() as `unknown`; the cast is load-bearing for lint:types
+    const body = (await response.json()) as { error: Answer };
 
     return body.error;
 };
@@ -66,7 +67,8 @@ const TRANSPORTS: Readonly<Record<string, Transport>> = {
                     method: "POST",
                 }),
             );
-            const { results } = await response.json();
+            // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- tsc sees Response.json() as `unknown`; the cast is load-bearing for lint:types
+            const { results } = (await response.json()) as { results: { body: { error: Answer } }[] };
 
             return results[0]?.body.error ?? {};
         },
