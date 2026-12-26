@@ -254,7 +254,7 @@ const STATE_TEXT: Record<QuotaState, string> = {
 const METER_SEGMENTS = Array.from({ length: 40 }, (_, index) => index);
 
 /**
- * Included-vs-used meter (GAPS.md ring 3): a plan-quota bar that turns amber
+ * Included-vs-used meter: a plan-quota bar that turns amber
  * approaching the allowance and red past it, with an honest overage label —
  * usage beyond the plan draws prepaid credits, never a surprise invoice.
  *
@@ -329,7 +329,7 @@ const UsageBars = ({ series }: { series: { day: number; requests: number }[] }):
 };
 
 /**
- * Usage tab: plan-quota meters (included vs used, GAPS.md ring 3), the
+ * Usage tab: plan-quota meters (included vs used), the
  * period's daily request volume, and the raw totals — all live.
  *
  * Hierarchy: request volume is what "usage this month" means, so it is the one

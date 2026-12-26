@@ -1,5 +1,5 @@
 /**
- * Telemetry store for the Cloud Observability pipeline (GAPS.md B2).
+ * Telemetry store for the Cloud Observability pipeline.
  * Grouped issues/incidents are durable Lunora `.global()` rows
  * (written by `lunora/telemetry.ts`); this adapter owns the *non-relational* side
  * — fire-and-forget metrics (Analytics Engine) and raw-event archival (a

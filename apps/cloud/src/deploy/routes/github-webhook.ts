@@ -23,7 +23,7 @@ export const handleWebhookRoute = (request: Request, environment: RouterEnv): Pr
 
     return handleGitHubWebhook(request, {
         ...(githubApp === null ? {} : { listChangedFiles: githubApp.listChangedFiles, postCommitStatus: githubApp.postCommitStatus }),
-        // installation created/deleted → link/unlink the org (GAPS.md A4).
+        // installation created/deleted → link/unlink the org.
         onInstallation: async (intent) => {
             await (intent.action === "created"
                 ? context.runMutation(internal.github_installations.record, {
@@ -37,7 +37,7 @@ export const handleWebhookRoute = (request: Request, environment: RouterEnv): Pr
         // PR closed → retire its branch preview now rather than at its TTL.
         onPreviewClose: ({ branch, installationId, repository }) =>
             context.runMutation<{ destroyed: number }>(internal.deployments.closePreview, { branch, installationId, repository }),
-        // PR upsert → server-side preview build (same pipeline, GAPS.md A3).
+        // PR upsert → server-side preview build (same pipeline).
         onPreviewBuild: (intent) =>
             context.runMutation<BuildRecordResult>(internal.builds.recordPush, {
                 branch: intent.branch,
@@ -50,7 +50,7 @@ export const handleWebhookRoute = (request: Request, environment: RouterEnv): Pr
                 repository: intent.repository,
                 trigger: "pull_request",
             }),
-        // default-branch push → record a build (dedup by commit SHA, GAPS.md A3).
+        // default-branch push → record a build (dedup by commit SHA).
         onPush: (intent) =>
             context.runMutation<BuildRecordResult>(internal.builds.recordPush, {
                 before: intent.before,

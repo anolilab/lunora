@@ -1,5 +1,5 @@
 /**
- * Resource teardown sweep (GAPS.md A1). The lifecycle crons
+ * Resource teardown sweep. The lifecycle crons
  * (`cleanupExpiredPreviews`, `pruneSuperseded`, `organizations.purgeDeleted`)
  * only transition deployments to `destroyed`; the target and R2 work happens
  * here, off that status.

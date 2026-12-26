@@ -1,5 +1,5 @@
 /**
- * Shared dashboard time-range presets (GAPS.md ring 3 "time-range picker"). Pure
+ * Shared dashboard time-range presets. Pure
  * range math, kept out of the React provider so it unit-tests under the node
  * vitest env. The presets thread a `[from, to]` epoch-ms window into the Traces,
  * Logs, and Metrics reads (all of which already take `from`/`to`).

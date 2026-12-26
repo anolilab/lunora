@@ -1,6 +1,6 @@
 /**
  * The control plane's own D1 export, for the off-database backup sweep
- * (`./sweep.ts`, GAPS.md D1).
+ * (`./sweep.ts`).
  *
  * This is the one place outside `src/targets/cloudflare-wfp/` that talks to the
  * Cloudflare REST API, and deliberately so: the database it exports is the

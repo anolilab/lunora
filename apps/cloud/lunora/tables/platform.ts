@@ -42,7 +42,7 @@ export const platformTables = {
         name: v.string(),
         plan,
         slug: v.string(),
-        // Aggregate period spend cap in minor units (GAPS.md C1). Unset = the
+        // Aggregate period spend cap in minor units. Unset = the
         // plan default; explicit 0 = uncapped (support escape hatch).
         spendCapMinor: v.optional(v.number()),
         // Soft cap (plan 365 W2): the period spend at which the org's `spend`
@@ -67,13 +67,13 @@ export const platformTables = {
         // Which mechanism suspended the org ("spend-cap" | "dunning" |
         // "overage" | "support"); each one only lifts its own suspensions.
         suspendedReason: v.optional(v.string()),
-        // Dunning (GAPS.md C2): when payment failure was first observed; the
+        // Dunning: when payment failure was first observed; the
         // grace window measures from here.
         paymentFailedAt: v.optional(v.number()),
-        // Creem credits-account id (prepaid overage, GAPS.md C3): set when the
+        // Creem credits-account id (prepaid overage): set when the
         // first credit pack is purchased; the reconciliation debits against it.
         creditsAccountId: v.optional(v.string()),
-        // Right-to-erasure (GAPS.md D3): an owner requested deletion; the purge
+        // Right-to-erasure: an owner requested deletion; the purge
         // cron erases the org's data once the retention window passes.
         deletionRequestedAt: v.optional(v.number()),
         // Recursion protection (plan 365 W5): what the dispatcher does with a chain
@@ -109,7 +109,7 @@ export const platformTables = {
         .index("by_user", ["userId"]),
 
     projects: defineTable({
-        // The production release currently on the project's Worker (GAPS.md A1):
+        // The production release currently on the project's Worker:
         // moved by a health-checked deploy or a rollback, which re-provisions a
         // retained release's stored bundle. A plain string (not v.id)
         // deliberately: projects ↔ deployments would otherwise be circularly
@@ -198,7 +198,7 @@ export const platformTables = {
         .global()
         .index("by_org", ["organizationId"]),
 
-    // GitHub App installations (GAPS.md A4). Two-phase: the webhook *stages* an
+    // GitHub App installations. Two-phase: the webhook *stages* an
     // installation (no org linkage — a spoofed call is harmless), then an org
     // owner/admin *claims* it from the dashboard. Push-to-deploy only accepts
     // pushes whose installation is claimed by the project's org.

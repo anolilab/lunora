@@ -6,7 +6,7 @@ import { applyCreditPurchase, createCreemCreditsLedger } from "../src/billing/cr
 import type { OverageOrgInput } from "../src/billing/overage";
 import { reconcileAllOverages } from "../src/billing/overage";
 
-/** Creem credits-ledger adapter + fleet overage reconciliation (GAPS.md C3). */
+/** Creem credits-ledger adapter + fleet overage reconciliation. */
 
 const clientWith = (balance: string): { calls: string[]; client: CreemCreditsClientLike } => {
     const calls: string[] = [];

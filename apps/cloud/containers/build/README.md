@@ -1,4 +1,4 @@
-# The build box (GAPS.md A3)
+# The build box
 
 The container image that turns a repo tarball into a release: the single Worker
 module the deploy path uploads, plus the binding manifest, crons and static

@@ -28,7 +28,7 @@ const BUILD_TONE = {
 } as const;
 
 /**
- * Builds tab (GAPS.md A3). Pick a project → its builds (live, newest first;
+ * Builds tab. Pick a project → its builds (live, newest first;
  * push-to-deploy creates them) → expand one to tail its streamed output. The
  * log query is live, so lines appear as the runner writes them.
  *

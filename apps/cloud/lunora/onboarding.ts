@@ -2,7 +2,7 @@ import { query, v } from "./_generated/server";
 import { assertMember } from "./authz";
 
 /**
- * First-run onboarding checklist (GAPS.md ring 3 #5).
+ * First-run onboarding checklist.
  *
  * **Derived, never stored.** Every step is computed from the org's real rows, so
  * there is no completion flag to get out of sync with the thing it claims — an

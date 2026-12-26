@@ -1,5 +1,5 @@
 /**
- * The build box's HTTP surface (GAPS.md A3).
+ * The build box's HTTP surface.
  *
  * Three routes, and the reason there are three rather than one is the shape of
  * `BuildRunnerPorts.execute`:

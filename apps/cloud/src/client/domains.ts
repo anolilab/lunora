@@ -4,7 +4,7 @@ import type { api } from "../../lunora/_generated/api";
 import type { EdgeBlockMode } from "../domains/edge-block-mode";
 
 /**
- * Pure helpers for the Domains tab (GAPS.md B1): how a verified domain's
+ * Pure helpers for the Domains tab: how a verified domain's
  * certificate reads. Kept out of the component so each state is testable in
  * node, without a DOM.
  */

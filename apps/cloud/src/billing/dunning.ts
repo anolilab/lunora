@@ -1,5 +1,5 @@
 /**
- * Dunning state machine (GAPS.md C2). Payment failure → grace window → suspend,
+ * Dunning state machine. Payment failure → grace window → suspend,
  * driven off the synced subscription state (`@lunora/payment` webhooks keep the
  * `payment_subscriptions` table current). Pure: the evaluator maps an org's
  * subscription states + failure timestamp to a phase; the enforcement cron does

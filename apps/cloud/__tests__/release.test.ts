@@ -17,7 +17,7 @@ import { fakeDriver } from "./support/memory-driver";
 type Provisioner = Pick<TargetDriver, "deploy" | "destroy">;
 
 /**
- * The release flow on a project's ONE stable Worker (GAPS.md A1): every deploy
+ * The release flow on a project's ONE stable Worker: every deploy
  * and rollback converges the same tenant (the alias) on the project's target, so its
  * Durable Object data persists; releases are stored payloads; a failed health
  * check — which runs after cutover — puts the previous release back.

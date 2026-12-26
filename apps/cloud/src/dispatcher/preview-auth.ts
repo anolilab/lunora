@@ -1,5 +1,5 @@
 /**
- * Deployment protection for preview deployments (GAPS.md B-series follow-on).
+ * Deployment protection for preview deployments.
  *
  * A preview deployment is a real, publicly-addressable URL the moment it exists.
  * That is the point of a preview — you paste it to a colleague — but it also

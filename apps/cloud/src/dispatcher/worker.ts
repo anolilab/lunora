@@ -57,7 +57,7 @@ interface DispatcherEnv {
     LUNORA_AI_PROXY_URL?: string;
     LUNORA_APP_DOMAIN?: string;
 
-    /** Cell name stamped into the `X-Lunora-Id` debug header (GAPS.md B3). */
+    /** Cell name stamped into the `X-Lunora-Id` debug header. */
     LUNORA_CELL?: string;
 
     /**
@@ -78,7 +78,7 @@ interface DispatcherEnv {
     PLAN_KV?: Pick<KvNamespaceLike, "get">;
     /** Maximum age in hours of a persisted non-suspended plan (plan 476 §4.2). Absent or invalid ⇒ 48. */
     PLAN_MAX_STALE_HOURS?: string;
-    /** Platform self-metrics dataset (GAPS.md E1, `src/telemetry/platform-metrics.ts`). Optional. */
+    /** Platform self-metrics dataset (`src/telemetry/platform-metrics.ts`). Optional. */
     PLATFORM_METRICS?: AnalyticsEngineDatasetLike;
     /** Analytics Engine dataset for per-request metering (§4). Optional. */
     USAGE_ANALYTICS?: AnalyticsEngineDatasetLike;
@@ -311,7 +311,7 @@ const controlPlaneUnconfigured = (env: DispatcherEnv, missing: ControlPlaneSetti
 };
 
 /**
- * Answer a redirect-only custom domain (GAPS.md B1), or `undefined` to route
+ * Answer a redirect-only custom domain, or `undefined` to route
  * normally.
  *
  * `redirectTo`/`redirectStatusCode` come from a tenant-editable control-plane
@@ -526,7 +526,7 @@ const dispatchTo = async (
 
         meterRequest(env.USAGE_ANALYTICS, request, response, route, url, startedAt);
 
-        // Debug header (GAPS.md B3): which cell + script served this. `fetch` stamps it, with the
+        // Debug header: which cell + script served this. `fetch` stamps it, with the
         // platform headers, in its single copy; a 101 upgrade is left untouched there.
         return { lunoraId: `${cellOf(env)}:${route.scriptName}`, response };
     } catch (error) {
@@ -583,7 +583,7 @@ const serveVerified = async (request: Request, env: DispatcherEnv, context: Wait
         return { response: NOT_FOUND("no tenant for this hostname") };
     }
 
-    // Admission (GAPS.md C1, plan 365 W3): only a verified servable plan is
+    // Admission (plan 365 W3): only a verified servable plan is
     // served. `suspended` is a suspended or over-cap org; `unknown` a script no
     // verified row serves; anything else a lookup that failed or answered
     // nonsense — refused, never served on a default tier.
@@ -685,7 +685,7 @@ const serve = async (request: Request, env: DispatcherEnv, context: WaitUntil | 
 export default {
     /**
      * Every request, timed end to end for the platform's own latency and outcome
-     * (GAPS.md E1) — routing, the plan lookup and the tenant's response together,
+     * — routing, the plan lookup and the tenant's response together,
      * which is what an eyeball waits on. A thrown dispatch is `exception`.
      */
     async fetch(request: Request, env: DispatcherEnv, context?: WaitUntil): Promise<Response> {

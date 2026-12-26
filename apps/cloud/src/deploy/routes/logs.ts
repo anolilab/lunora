@@ -24,7 +24,7 @@ interface LogsLine {
 }
 
 /**
- * `POST /v1/logs/ingest` — tenant runtime log ingestion (GAPS.md B2). The
+ * `POST /v1/logs/ingest` — tenant runtime log ingestion. The
  * dispatch-namespace tail worker maps each tenant `ctx.log` console event onto a
  * batch and POSTs it here; deploy-key authorized inside the `logs.ingest`
  * mutation, which validates each line's full structured shape.

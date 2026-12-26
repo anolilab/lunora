@@ -1,4 +1,4 @@
-# The Lunora Cloud build box (GAPS.md A3).
+# The Lunora Cloud build box.
 #
 # One throwaway container per build: it receives a repo tarball, installs the
 # project's own dependencies, runs the project's own `lunora build`, and hands

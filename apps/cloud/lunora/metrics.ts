@@ -11,7 +11,7 @@ import { collectAll } from "./paginate";
 import { boundedString, LIMITS } from "./validators";
 
 /**
- * Cloud metrics trend read (GAPS.md ring 3 "metrics trend UI"). Tenant
+ * Cloud metrics trend read. Tenant
  * `ctx.metrics.*` measurements land in Analytics Engine (`store.ts`
  * `recordMetrics`) with no UI; this action reads them back as per-metric time
  * series for the dashboard Metrics tab's sparklines.

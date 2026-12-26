@@ -9,7 +9,7 @@ import { defineTable, v } from "@lunora/server";
 import { deployTarget, placementHost, usageMeter } from "./shared";
 
 export const billingTables = {
-    // Overage-debit watermarks (GAPS.md C3 follow-up): cumulative credits
+    // Overage-debit watermarks: cumulative credits
     // already debited from the org's Creem prepaid-credits account per billing
     // period. The reconciliation loop debits only the delta between credits
     // owed (from platformUsage) and this watermark, with an idempotent

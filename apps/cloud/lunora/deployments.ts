@@ -292,7 +292,7 @@ export const planForScript = query
             return { plan: "unknown" };
         }
 
-        // A suspended org (spend cap breached / abuse, GAPS.md C1) resolves to the
+        // A suspended org (spend cap breached / abuse) resolves to the
         // sentinel plan "suspended" — the dispatcher serves 503 for it. Encoded in
         // the plan string so the dispatcher's existing TTL cache carries it.
         //
@@ -481,7 +481,7 @@ export const create = mutation
         projectId: v.id("projects"),
         // What the release is (`src/project-runtime.ts`); absent is a Lunora app.
         runtime: v.optional(storedProjectRuntime),
-        // @lunora/runtime version bundled into this release (fleet-upgrade planner input, GAPS.md E4).
+        // @lunora/runtime version bundled into this release (fleet-upgrade planner input).
         runtimeVersion: v.optional(boundedString(LIMITS.id)),
         scriptName: boundedString(LIMITS.name),
     })
@@ -654,7 +654,7 @@ export const attachAdminToken = internalMutation
     );
 
 /**
- * Record a health-checked deployment as its alias's live release (GAPS.md A1).
+ * Record a health-checked deployment as its alias's live release.
  * The Worker already runs it — this is bookkeeping, not a cutover. Marks every
  * other live deployment of the same alias + kind `superseded`: their stored
  * bundles are the rollback targets. Authorized by the deploy key (CI) or an
@@ -736,7 +736,7 @@ export const activate = mutation
     });
 
 /**
- * Record a completed rollback (GAPS.md A1). The deploy edge calls this only
+ * Record a completed rollback. The deploy edge calls this only
  * AFTER it has re-provisioned the target's stored bundle onto the alias's
  * Worker (`src/deploy/release.ts`) — calling it alone would claim a release the
  * Worker is not running, so it is an `internalMutation`: only the deploy edge's
@@ -872,7 +872,7 @@ export const releaseTarget = internalQuery
         },
     );
 
-/** Superseded releases retained per alias for rollback (GAPS.md A1). */
+/** Superseded releases retained per alias for rollback. */
 export const SUPERSEDED_RETENTION = 3;
 
 /**

@@ -80,7 +80,7 @@ const EVERY_HOUR = "0 */1 * * *";
 const EVERY_SIX_HOURS = "0 */6 * * *";
 
 /**
- * Reclaim what the lifecycle crons marked `destroyed` (§2.3 / GAPS.md A1): each
+ * Reclaim what the lifecycle crons marked `destroyed` (§2.3): each
  * pruned or failed release's stored bundle, and — once an alias has no
  * deployment left — its tenant and resources, through the row's target driver.
  * No-ops without the `RELEASES` bucket (deploys are refused without it, so there
@@ -147,7 +147,7 @@ const sweepUsageRollback = async (database: ControlPlaneStore, env: ControlPlane
 };
 
 /**
- * Reconcile prepaid-credit overage for the fleet (GAPS.md C3): debit each org's
+ * Reconcile prepaid-credit overage for the fleet: debit each org's
  * period overage against its Creem credits balance, suspend the exhausted, and
  * lift overage suspensions once a balance is restored. Runs on Creem's credits
  * API — no-ops without `CREEM_API_KEY`. (Self-serve credit-pack *purchase* — the
@@ -290,7 +290,7 @@ const sweepAlertDrain = async (database: ControlPlaneStore, env: ControlPlaneEnv
 };
 
 /**
- * Back the control plane up to R2 (GAPS.md D1).
+ * Back the control plane up to R2.
  *
  * Needs the account credentials (the export goes through D1's REST API), the
  * database's own uuid, and a bucket — each absent piece makes this a no-op
@@ -428,8 +428,8 @@ const sweepOutdatedBoxes = async (database: ControlPlaneStore): Promise<void> =>
 };
 
 /**
- * Follow custom-domain certificates until they are issued (GAPS.md B1,
- * `src/domains/certificate-sweep.ts`), each through the issuer recorded with
+ * Follow custom-domain certificates until they are issued
+ * (`src/domains/certificate-sweep.ts`), each through the issuer recorded with
  * it — `cloudflare-wfp`'s SaaS zone, when this cell has one. No-ops without
  * the database.
  */
@@ -555,8 +555,8 @@ const sweepHalts = async (database: ControlPlaneStore, env: ControlPlaneEnv): Pr
 };
 
 /**
- * Sample the build and deploy queues into the platform's own metrics (GAPS.md
- * E1). Skipped — no D1 read at all — without the `PLATFORM_METRICS` binding.
+ * Sample the build and deploy queues into the platform's own metrics. Skipped —
+ * no D1 read at all — without the `PLATFORM_METRICS` binding.
  */
 const sampleQueueDepth = async (database: ControlPlaneStore, env: ControlPlaneEnv): Promise<void> => {
     if (!env.PLATFORM_METRICS) {
@@ -649,7 +649,7 @@ const withStore =
 const BUILD_DISPATCH_URL = "https://control-plane.internal/v1/builds/dispatch";
 
 /**
- * Drain the git build queue (GAPS.md A3) through `POST /v1/builds/dispatch`:
+ * Drain the git build queue through `POST /v1/builds/dispatch`:
  * claim queued builds and hand each to its own build runner
  * (`src/builds/runner-do.ts`), which builds and releases it in its own alarm
  * invocations. Nothing slow happens on this tick, so its 15-minute wall-clock
@@ -820,7 +820,7 @@ const SCHEDULED_SWEEPS: { cron: string; run: (tick: TickContext) => Promise<void
     { cron: EVERY_HOUR, run: withStore(sweepTokenReseal) },
     // Boxes a week behind the newest stable celld (plan 458 W7's security floor).
     { cron: EVERY_HOUR, run: withStore(sweepOutdatedBoxes) },
-    // Custom-domain certificates still validating or deploying (GAPS.md B1).
+    // Custom-domain certificates still validating or deploying.
     { cron: EVERY_HOUR, run: withStore(sweepCertificates) },
     // Suspended organizations blocked at the edge, recovered ones restored (plan 365 W8).
     { cron: EVERY_HOUR, run: withStore(sweepEdgeBlocks) },
@@ -845,7 +845,7 @@ const SCHEDULED_SWEEPS: { cron: string; run: (tick: TickContext) => Promise<void
     { cron: EVERY_MINUTE, run: withStore(sweepAlertDrain) },
     // Edge rules (plan 365 W7): settings and anomaly engagements applied within a minute.
     { cron: EVERY_MINUTE, run: withStore(sweepEdgeRules) },
-    // Queue depth for the platform's own metrics (GAPS.md E1), sampled once a minute.
+    // Queue depth for the platform's own metrics, sampled once a minute.
     { cron: EVERY_MINUTE, run: withStore(sampleQueueDepth) },
     // A suspension or recovery reaches customer boxes within a minute (plan 365).
     { cron: EVERY_MINUTE, run: withStore(sweepBoxSuspensions) },

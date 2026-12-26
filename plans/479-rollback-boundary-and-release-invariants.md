@@ -10,8 +10,8 @@
   the backend and deps: any other key throws and is recorded, and the recorded list must be empty. Sabotage-checked: an
   added backend read in `reprovision` and a dropped `cronSpecs` spread both turn it red.
 - **B not done.** Studio copy on the rollback confirmation, out of scope for this change.
-- **C not done.** The audit-row check (`GAPS.md:878`) is a separate piece of work.
-- **D not done.** It needs a retention-window product decision (`GAPS.md:891`).
+- **C not done.** The audit-row check ([`GAPS.md:878`](https://github.com/anolilab/lunora/blob/f27cc6e1f47c80bd0c36ab8c4ffb7c3679289951/apps/cloud/GAPS.md?plain=1#L878)) is a separate piece of work.
+- **D not done.** It needs a retention-window product decision ([`GAPS.md:891`](https://github.com/anolilab/lunora/blob/f27cc6e1f47c80bd0c36ab8c4ffb7c3679289951/apps/cloud/GAPS.md?plain=1#L891)).
 
 ## 0. Headline finding
 
@@ -35,7 +35,7 @@ Size: **S–M**.
 - `apps/cloud/src/deploy/release.ts:257, 283` — `keepClasses` refuses a rollback that would drop a Durable Object class on targets with `dropsUnboundClasses`.
 - Cron: `apps/cloud/src/deploy/release-core.ts:468` takes `cronSpecs` from the request; `release.ts:312` carries `target.cronSpecs` from the deployment row into the
   reprovision. A rollback reads crons from the **target deployment's row**. Probably correct; nothing tests it.
-- `apps/cloud/GAPS.md:878` and `:891` — rollback audit coverage and a rollback control on superseded releases are open.
+- [`apps/cloud/GAPS.md:878`](https://github.com/anolilab/lunora/blob/f27cc6e1f47c80bd0c36ab8c4ffb7c3679289951/apps/cloud/GAPS.md?plain=1#L878) and [`:891`](https://github.com/anolilab/lunora/blob/f27cc6e1f47c80bd0c36ab8c4ffb7c3679289951/apps/cloud/GAPS.md?plain=1#L891) — rollback audit coverage and a rollback control on superseded releases are open.
 
 ## 2. Existing seams (do not reinvent)
 
@@ -64,9 +64,9 @@ Size: **S–M**.
 
 **B. `vars` on the rollback confirmation (S).** The studio's rollback control states that the release's environment variables will be restored. Copy only.
 
-**C. Audit row for rollback (S).** Close `GAPS.md:878`: the rollback writes an audit entry with source and target deployment ids. Check first whether the deploy route that calls `rollbackRelease` already writes one.
+**C. Audit row for rollback (S).** Close [`GAPS.md:878`](https://github.com/anolilab/lunora/blob/f27cc6e1f47c80bd0c36ab8c4ffb7c3679289951/apps/cloud/GAPS.md?plain=1#L878): the rollback writes an audit entry with source and target deployment ids. Check first whether the deploy route that calls `rollbackRelease` already writes one.
 
-**D. Rollback on superseded releases (S, product).** Close `GAPS.md:891` only if the retention window still holds the bundle. Otherwise the control is offered only within the window, and the UI says so.
+**D. Rollback on superseded releases (S, product).** Close [`GAPS.md:891`](https://github.com/anolilab/lunora/blob/f27cc6e1f47c80bd0c36ab8c4ffb7c3679289951/apps/cloud/GAPS.md?plain=1#L891) only if the retention window still holds the bundle. Otherwise the control is offered only within the window, and the UI says so.
 
 ## 6. Platform parity
 

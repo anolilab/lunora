@@ -554,7 +554,7 @@ const cellsWithUnreadBilling = async (context: MutationContext): Promise<Set<str
 };
 
 /**
- * Enforce aggregate spend caps (GAPS.md C1). Estimates each org's current-
+ * Enforce aggregate spend caps. Estimates each org's current-
  * period spend from the metered platform usage and suspends orgs over their
  * cap (plan default or org override) — the dispatcher serves 503 for a
  * suspended org's tenants. Self-healing: orgs back under the cap (new period,
@@ -653,7 +653,7 @@ export const enforceSpendCaps = internalMutation.mutation(async ({ ctx: context 
             organization.suspendedReason === "spend-cap" &&
             !incompleteCells.has(organization.cellId)
         ) {
-            // Only lift our own suspensions — dunning/support ones stay (GAPS.md C2).
+            // Only lift our own suspensions — dunning/support ones stay.
             // eslint-disable-next-line no-await-in-loop -- small batch; sequential keeps the writer simple
             unsuspended += await liftSpendCapSuspension(context, organizationId, organization.paymentFailedAt, audit, decision);
         }
@@ -680,7 +680,7 @@ export const enforceSpendCaps = internalMutation.mutation(async ({ ctx: context 
 
 /**
  * The overage-debit watermark for (org, period) — how many prepaid credits
- * previous reconciliation runs already debited (GAPS.md C3 follow-up).
+ * previous reconciliation runs already debited.
  * SYSTEM only (reconciliation dispatch).
  */
 export const overageWatermark = internalQuery
@@ -717,7 +717,7 @@ export const recordOverageDebit = internalMutation
 
 /**
  * Daily usage series for the period (members) — feeds the studio's usage
- * chart (GAPS.md ring 3). Buckets raw `platformUsage` events by UTC day of
+ * chart. Buckets raw `platformUsage` events by UTC day of
  * their `createdAt`; compacted history keeps period totals correct, so the
  * series is best-effort recent detail, not an invoice.
  *

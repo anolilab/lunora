@@ -1,5 +1,5 @@
 /**
- * Overage billing on Creem prepaid credits (GAPS.md C3 follow-up). Creem has
+ * Overage billing on Creem prepaid credits. Creem has
  * no metered subscription pricing (products are `recurring`/`onetime` only),
  * but it ships a first-party credits ledger (per-customer accounts, idempotent
  * credit/debit by `reference`). So overage is **prepaid**: orgs buy credit

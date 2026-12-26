@@ -10,7 +10,7 @@ import { api } from "../../lunora/_generated/api";
 import type { OrgId } from "./types";
 
 /**
- * First-run checklist on the Projects tab (GAPS.md ring 3 #5).
+ * First-run checklist on the Projects tab.
  *
  * Renders only until the org finishes, then disappears for good — a permanent
  * "you're all set" panel is clutter charged to every future visit for a message

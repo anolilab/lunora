@@ -1,5 +1,5 @@
 /**
- * `lunora cloud eject` core (GAPS.md D2) — the no-lock-in exit hatch. Packages a
+ * `lunora cloud eject` core — the no-lock-in exit hatch. Packages a
  * managed deployment for the BYO-account path: takes the data snapshot the
  * control plane pulled from the tenant's admin API, derives a BYO
  * `wrangler.jsonc` and an Alchemy 2 program from the project's own wrangler

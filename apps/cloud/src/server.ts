@@ -39,7 +39,7 @@ interface ShardEnv {
  * always wired so entitlement reads work offline — only live Creem calls
  * (checkout/portal/webhook) need a real `CREEM_API_KEY`. Creem is a
  * Merchant-of-Record: it is the legal seller and calculates/collects/remits
- * sales tax/VAT globally (the GAPS.md C3 decision). Membership is
+ * sales tax/VAT globally. Membership is
  * gated by the `lunora/billing.ts` functions (which `assertMember` before
  * touching `ctx.payments`), so the per-caller `authorize` here is allow-all.
  */
@@ -102,7 +102,7 @@ const paymentConfig = (env: ShardEnv): PaymentsFromContextOptions => {
 
 /*
  * The build box's Container DO, plus the `ContainerProxy` its egress firewall
- * routes through (GAPS.md A3).
+ * routes through.
  *
  * Wrangler requires every `containers[].class_name` to be exported by the
  * deployed worker, and codegen warns when one is not — without this the
@@ -119,7 +119,7 @@ export * from "../lunora/_generated/containers";
 export { BoxSessionDO } from "./boxes/session-do";
 
 /*
- * One per git build (GAPS.md A3): runs the build and its release in its own
+ * One per git build: runs the build and its release in its own
  * alarm invocations, off the every-minute cron that claims it. Bound as
  * `BUILD_RUNNER`, named by build id.
  */

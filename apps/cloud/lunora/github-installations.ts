@@ -6,7 +6,7 @@ import { assertMember } from "./authz";
 import { rateLimit } from "./guards";
 
 /**
- * GitHub App installations (GAPS.md A4), staged-claim model: the HMAC-verified
+ * GitHub App installations, staged-claim model: the HMAC-verified
  * webhook {@link record}s an installation with **no org linkage** (so a spoofed
  * RPC call stages a harmless orphan row at worst). The signed setup callback
  * {@link bind}s it to an org, and only after proving the install. Push-to-deploy

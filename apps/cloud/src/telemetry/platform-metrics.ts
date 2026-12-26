@@ -1,5 +1,5 @@
 /**
- * Platform self-metrics (GAPS.md E1): what the control plane and the dispatcher
+ * Platform self-metrics: what the control plane and the dispatcher
  * say about THEMSELVES — dispatcher latency and outcome, build/deploy queue
  * depth, provisioning failures. The studio observes tenants; this observes us.
  *

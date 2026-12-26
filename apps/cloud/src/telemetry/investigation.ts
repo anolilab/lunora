@@ -1,7 +1,7 @@
 /**
- * Pluggable agentic incident-investigation runner (GAPS.md Ring 3, backlog #1 —
- * the "investigate-and-suggest-remediation" loop that differentiates us from
- * competitor self-healing observability). Where `incidents.triage` does a single
+ * Pluggable agentic incident-investigation runner — the
+ * "investigate-and-suggest-remediation" loop that differentiates us from
+ * competitor self-healing observability. Where `incidents.triage` does a single
  * LLM call → a free-text summary, an {@link IncidentInvestigationRunner} gathers
  * a read-only **evidence bundle** (related error spans, correlated logs, a
  * counts/timeline rollup) and returns a **structured** {@link InvestigationResult}

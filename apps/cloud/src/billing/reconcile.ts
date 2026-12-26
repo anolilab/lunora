@@ -1,5 +1,5 @@
 /**
- * Overage-reconciliation glue (GAPS.md C3 follow-up). Wires the pure
+ * Overage-reconciliation glue. Wires the pure
  * `reconcileAllOverages` fleet driver to the control-plane D1: gathers each
  * org's plan + period usage + already-debited watermark, and builds the fleet
  * ports (watermark advance, exhaustion suspend, recovery un-suspend). The Creem

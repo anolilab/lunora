@@ -133,7 +133,7 @@ export const handlePreviewAuthRoute = async (request: Request, environment: Rout
 /**
  * `GET /v1/tenants/custom-domain?host=&lt;hostname>` — resolve a verified custom
  * hostname to a redirect or the owning project's active script, for the
- * dispatcher (GAPS.md B1). Bearer-gated with `LUNORA_ADMIN_TOKEN`.
+ * dispatcher. Bearer-gated with `LUNORA_ADMIN_TOKEN`.
  */
 export const handleTenantCustomDomainRoute = async (request: Request, environment: RouterEnv): Promise<Response> => {
     const context = requireContext(environment);

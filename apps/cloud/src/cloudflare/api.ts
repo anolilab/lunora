@@ -36,7 +36,7 @@ export interface DnsRecord {
 }
 
 export interface CloudflareApi {
-    /** Create a Cloudflare-for-SaaS custom hostname for a tenant domain (GAPS.md B1): DV certificate, HTTP validation. */
+    /** Create a Cloudflare-for-SaaS custom hostname for a tenant domain: DV certificate, HTTP validation. */
     createCustomHostname: (input: { hostname: string; zoneId: string }) => Promise<CustomHostname>;
 
     /** Create one DNS-only (unproxied) record. */

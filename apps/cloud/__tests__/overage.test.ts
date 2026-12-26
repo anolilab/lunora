@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CreditsLedgerPort, OverageFleetPorts, OverageOrgInput } from "../src/billing/overage";
 import { includedUsageFor, overageCreditsOwed, planOverageDebit, reconcileAllOverages, reconcileOverage } from "../src/billing/overage";
 
-/** Prepaid-credits overage billing on Creem (GAPS.md C3 follow-up). */
+/** Prepaid-credits overage billing on Creem. */
 
 describe(overageCreditsOwed, () => {
     it("owes nothing inside the included quota", () => {

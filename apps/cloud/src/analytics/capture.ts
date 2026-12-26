@@ -1,5 +1,5 @@
 /**
- * Server-side product analytics for the control plane itself (GAPS.md E1 — the
+ * Server-side product analytics for the control plane itself (the
  * studio observes tenants; nothing observed us).
  *
  * Plain `fetch` against PostHog's capture endpoint rather than `posthog-node`:

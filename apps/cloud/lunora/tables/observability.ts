@@ -31,7 +31,7 @@ export const observabilityTables = {
         .index("by_org_at", ["organizationId", "at"])
         .index("by_org_name_at", ["organizationId", "name", "at"]),
 
-    // Tenant runtime logs (GAPS.md B2): console/exception events batched in by
+    // Tenant runtime logs: console/exception events batched in by
     // the dispatch-namespace tail worker via `POST /v1/logs/ingest`. Retention-
     // capped by the prune cron; the ingest seam can re-point to Analytics
     // Engine later without touching consumers.
@@ -69,8 +69,7 @@ export const observabilityTables = {
         // Fetch every line in a trace (log↔trace correlation), org-scoped.
         .index("by_trace", ["organizationId", "traceId"]),
 
-    // Dispatch spans as **observations** (Traces, GAPS.md B2 — the span store the
-    // Langfuse teardown pointed to). Every OTLP span (not just the error spans the
+    // Dispatch spans as **observations** (Traces). Every OTLP span (not just the error spans the
     // Issue path keeps) lands here with its real timing + identity, so the Traces
     // waterfall renders true durations and whatever nesting `parentSpanId` carries.
     // Retention-pruned like `tenantLogs`.

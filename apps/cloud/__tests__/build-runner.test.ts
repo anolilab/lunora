@@ -8,7 +8,7 @@ import type { DeployHandlerDeps } from "../src/deploy/release-core";
 import type { RouterEnv } from "../src/deploy/routes/shared";
 
 /**
- * A git build's runner (GAPS.md A3): each half of the build runs in its own
+ * A git build's runner: each half of the build runs in its own
  * alarm invocation, so neither the cron that claimed it nor any one alarm has
  * to fit a build AND its release inside 15 minutes of wall time.
  */

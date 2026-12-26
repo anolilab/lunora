@@ -1,5 +1,5 @@
 /**
- * Git build → release (GAPS.md A3): the runner's `release` port.
+ * Git build → release: the runner's `release` port.
  *
  * A pushed build is released through the deploy core `POST /v1/deploy` runs
  * ({@link startRelease} in `src/deploy/release-core.ts`) — the same validation, the

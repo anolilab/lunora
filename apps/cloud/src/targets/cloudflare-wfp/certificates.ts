@@ -1,5 +1,5 @@
 /**
- * Custom-domain certificates on `cloudflare-wfp` (GAPS.md B1): Cloudflare for
+ * Custom-domain certificates on `cloudflare-wfp`: Cloudflare for
  * SaaS custom hostnames on the platform's SaaS zone — the zone of
  * `LUNORA_APP_DOMAIN`, which custom domains CNAME to (`LUNORA_SAAS_ZONE_ID`).
  * Cloudflare issues and renews a DV certificate per hostname (HTTP

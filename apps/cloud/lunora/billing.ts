@@ -129,7 +129,7 @@ export const processWebhook = action
     });
 
 /**
- * Dunning enforcement (GAPS.md C2): payment failure → 14-day grace → suspend.
+ * Dunning enforcement: payment failure → 14-day grace → suspend.
  * Reads the synced subscription states per org (the billing webhook keeps them
  * current), stamps/clears `paymentFailedAt`, and suspends orgs whose grace ran
  * out — lifting only its own suspensions on recovery (spend-cap/support ones

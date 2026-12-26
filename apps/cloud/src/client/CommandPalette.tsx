@@ -5,7 +5,7 @@ import { captureEvent } from "./analytics";
 import type { PaletteCommand } from "./use-command-palette";
 
 /**
- * ⌘K command palette (GAPS.md ring 3). Zero-dependency: substring matching
+ * ⌘K command palette. Zero-dependency: substring matching
  * over injected commands (tab navigation + actions), arrow/enter keyboard
  * flow, Escape to dismiss. The dialog's state lives in an inner component
  * that mounts fresh on every open — no reset effects needed.

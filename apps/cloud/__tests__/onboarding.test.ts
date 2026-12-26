@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { deriveChecklistSteps } from "../lunora/onboarding";
 
 /**
- * The onboarding checklist's derivation (GAPS.md ring 3 #5). The steps are
+ * The onboarding checklist's derivation. The steps are
  * computed from real rows rather than stored, so these are the rules that decide
  * what a user is told to do next.
  */

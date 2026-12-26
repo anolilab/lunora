@@ -1,5 +1,5 @@
 /**
- * `BuildRunnerDO` — one per git build, named by its id (GAPS.md A3): where a
+ * `BuildRunnerDO` — one per git build, named by its id: where a
  * claimed build actually runs, off the cron path.
  *
  * The every-minute cron only claims builds and hands each one here

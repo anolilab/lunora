@@ -1,4 +1,4 @@
-# Spike: fat vs thin tenant workers (GAPS.md E4)
+# Spike: fat vs thin tenant workers
 
 **Question.** `@lunora/runtime` + `@lunora/do` are bundled **into** every tenant
 worker, so a security patch to the runtime today means rebuild + redeploy the

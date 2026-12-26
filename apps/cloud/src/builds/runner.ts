@@ -1,5 +1,5 @@
 /**
- * Build-runner orchestration (GAPS.md A3). Pure over injected ports: the
+ * Build-runner orchestration. Pure over injected ports: the
  * source fetch (GitHub tarball via an App installation token) and the build
  * execution (a throwaway Cloudflare Container running `lunora build` — the
  * `@lunora/container` seam) are 🌐; this module owns the order of operations —
@@ -118,7 +118,7 @@ export interface BuildRunnerPorts {
     recordAdvisory?: (buildId: string, advisory: BuildAdvisory) => Promise<void>;
 
     /**
-     * Build → deploy handoff (GAPS.md A3): feed the build into the same release
+     * Build → deploy handoff: feed the build into the same release
      * core `POST /v1/deploy` runs (`src/builds/release.ts`). Runs while the build
      * still holds its lease, so the release's progress lands in `buildLogs`. A
      * release failure fails the *deploy*, never the completed build — it either
@@ -129,7 +129,7 @@ export interface BuildRunnerPorts {
     release?: (build: ClaimedBuild, execution: BuildExecution) => Promise<BuildRelease | BuildReleaseSkipped>;
 
     /**
-     * Report the build's state back to the commit that triggered it (GAPS.md A4)
+     * Report the build's state back to the commit that triggered it
      * — the half of push-to-deploy that was missing, where the person who pushed
      * finds out what happened without opening the dashboard.
      *

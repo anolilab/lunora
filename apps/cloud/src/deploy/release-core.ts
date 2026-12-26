@@ -39,7 +39,7 @@ export interface DeployTarget {
  */
 export interface DeployBackend extends ReleaseBackend {
     // Record this now-healthy deployment as live and supersede the previous live
-    // release of its alias (GAPS.md A1). Omit to skip pointer management.
+    // release of its alias. Omit to skip pointer management.
     activateDeployment?: (input: { deploymentId: string; key: string }) => Promise<void>;
     /** Record a queued deployment; `previousDeploymentId` is the release of the same alias live before it, if any. */
     createDeployment: (input: {
@@ -84,7 +84,7 @@ export interface DeployBackend extends ReleaseBackend {
 export interface DeployHandlerDeps extends ReleaseDeps {
     /**
      * Record the deployment's outcome for platform self-observability
-     * (GAPS.md E1 — the studio observes tenants; nothing observed us).
+     * (the studio observes tenants; nothing observed us).
      *
      * A port rather than a direct call so this module stays free of `env` and
      * `fetch`, and so a test can assert what was recorded without a network
@@ -95,7 +95,7 @@ export interface DeployHandlerDeps extends ReleaseDeps {
     backend: DeployBackend;
 
     /**
-     * Probe the project's URL once the release is on its Worker (GAPS.md A1).
+     * Probe the project's URL once the release is on its Worker.
      * `false` fails the deployment and re-provisions the previous live release.
      * Omit to skip health gating.
      */
@@ -110,7 +110,7 @@ export interface DeployHandlerDeps extends ReleaseDeps {
 
     /**
      * Count a failed release by the step it failed at and a bounded reason, for
-     * the platform's own provisioning-failure rate (GAPS.md E1). Fire-and-forget
+     * the platform's own provisioning-failure rate. Fire-and-forget
      * like `analytics`: it must not throw and is never awaited.
      */
     provisionFailed?: (step: ProvisionStep, reason: string) => void;
@@ -482,7 +482,7 @@ const runRelease = async (release: RecordedRelease, deps: DeployHandlerDeps, wri
     }
 
     // Health-checked release: record it live and supersede the previous
-    // one (GAPS.md A1). An activation failure fails the release, but the Worker
+    // one. An activation failure fails the release, but the Worker
     // already runs it, so the previous release goes back on first — the same
     // revert a failed health check gets — or the record and the Worker disagree.
     if (outcome.status === "live" && deps.backend.activateDeployment) {

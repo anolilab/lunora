@@ -1,5 +1,5 @@
 /**
- * Build-queue dispatcher (GAPS.md A3): the loop that CLAIMS queued builds and
+ * Build-queue dispatcher: the loop that CLAIMS queued builds and
  * hands each to its own runner. `builds.recordPush` enqueues, `builds.claimNext`
  * leases, and a build runner (`src/builds/runner-do.ts`, one Durable Object per
  * build) fetches, executes, releases and completes it — in its own alarm

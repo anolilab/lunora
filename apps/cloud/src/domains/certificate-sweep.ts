@@ -1,5 +1,5 @@
 /**
- * The hourly custom-domain certificate sweep (GAPS.md B1): a certificate is
+ * The hourly custom-domain certificate sweep: a certificate is
  * requested when its domain verifies (the target driver's `domains.issue`),
  * and then takes minutes to hours to validate, issue and deploy. Until it is
  * `active`, this re-reads each one through the issuer recorded with it

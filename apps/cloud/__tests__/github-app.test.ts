@@ -5,7 +5,7 @@ import { createGitHubApp, DEFAULT_STATUS_CONTEXT, MAX_TARBALL_BYTES, mintAppJwt,
 import runBuild from "./support/run-build";
 
 /**
- * Writing the build's outcome back to the commit that triggered it (GAPS.md A4).
+ * Writing the build's outcome back to the commit that triggered it.
  *
  * The push-to-deploy loop produced a preview URL and told GitHub nothing, so the
  * only way to find it was to go looking in the dashboard. These cover the client

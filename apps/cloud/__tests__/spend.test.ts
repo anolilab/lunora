@@ -14,7 +14,7 @@ import {
     USAGE_METERS,
 } from "../src/billing/spend";
 
-/** Aggregate spend caps over the full Cloudflare bill (GAPS.md C1). */
+/** Aggregate spend caps over the full Cloudflare bill. */
 
 describe("rate card", () => {
     /**

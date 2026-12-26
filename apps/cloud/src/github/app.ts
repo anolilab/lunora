@@ -1,6 +1,6 @@
 /**
  * The GitHub App client — minting an installation token and writing a commit
- * status back to the repository that triggered a build (GAPS.md A4).
+ * status back to the repository that triggered a build.
  *
  * The push-to-deploy loop was open at exactly one end. A push produced a build,
  * a build produced a preview deployment, and GitHub was never told any of it: the
@@ -90,7 +90,7 @@ export interface CommitStatus {
 
 export interface GitHubApp {
     /**
-     * Download the repository tarball at one commit (GAPS.md A3).
+     * Download the repository tarball at one commit.
      *
      * The source half of a server-side build. Uses the same cached installation
      * token as the status write-back, so a build and its three status posts

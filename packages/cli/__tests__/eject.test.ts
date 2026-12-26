@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { EjectPorts } from "../src/util/eject";
 import { byoConfig, runEject } from "../src/util/eject";
 
-/** `lunora cloud eject` — the no-lock-in exit hatch (GAPS.md D2). */
+/** `lunora cloud eject` — the no-lock-in exit hatch. */
 
 const target = {
     projectSlug: "acme-app",

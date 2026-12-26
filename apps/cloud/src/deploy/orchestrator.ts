@@ -45,7 +45,7 @@ export interface RunDeploymentOptions {
     scheduler: ConvergeScheduler;
 
     /**
-     * Health check the project's Worker once the release is on it (GAPS.md A1).
+     * Health check the project's Worker once the release is on it.
      *
      * This runs AFTER cutover: the project has one stable script, so the release
      * is already serving 100% of traffic when it is probed. Returning `false`

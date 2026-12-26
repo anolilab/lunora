@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-/** A palette entry: grouped, labeled, and runnable (GAPS.md ring 3). */
+/** A palette entry: grouped, labeled, and runnable. */
 export interface PaletteCommand {
     /** Group header shown above the command (e.g. "Go to", "Actions"). */
     group: string;

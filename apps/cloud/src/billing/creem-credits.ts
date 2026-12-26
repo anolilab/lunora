@@ -1,5 +1,5 @@
 /**
- * Creem credits-ledger adapter (GAPS.md C3 follow-up) — the concrete
+ * Creem credits-ledger adapter — the concrete
  * {@link CreditsLedgerPort} over Creem's first-party `customerCredits` API.
  * Account ids are resolved through an injected lookup (the platform stores
  * each org's credits-account id at first purchase), so the adapter never
