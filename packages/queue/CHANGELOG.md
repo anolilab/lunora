@@ -1,3 +1,7 @@
+## @lunora/queue [1.0.0-alpha.156](https://github.com/anolilab/lunora/compare/@lunora/queue@1.0.0-alpha.155...@lunora/queue@1.0.0-alpha.156) (2026-12-26)
+
+- fix(server,do,codegen)!: hold queue sends and cancels until the commit (#2300)
+
 ## @lunora/queue [1.0.0-alpha.155](https://github.com/anolilab/lunora/compare/@lunora/queue@1.0.0-alpha.154...@lunora/queue@1.0.0-alpha.155) (2026-12-22)
 
 - fix(config): write wrangler configs that deploy and read the whole schema (#2108)

@@ -1,3 +1,7 @@
+## @lunora/scheduler [1.0.0-alpha.186](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.185...@lunora/scheduler@1.0.0-alpha.186) (2026-12-26)
+
+- fix(server,do,codegen)!: hold queue sends and cancels until the commit (#2300)
+
 ## @lunora/scheduler [1.0.0-alpha.185](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.184...@lunora/scheduler@1.0.0-alpha.185) (2026-12-26)
 
 - fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)

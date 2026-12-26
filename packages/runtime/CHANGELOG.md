@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.344](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.343...@lunora/runtime@1.0.0-alpha.344) (2026-12-26)
+
+- fix(auth): let a user.delete.before hook refuse removeUser without side effects (#2299)
+
 ## @lunora/runtime [1.0.0-alpha.343](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.342...@lunora/runtime@1.0.0-alpha.343) (2026-12-26)
 
 - fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)

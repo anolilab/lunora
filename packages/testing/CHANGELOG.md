@@ -1,3 +1,8 @@
+## @lunora/testing [1.0.0-alpha.360](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.359...@lunora/testing@1.0.0-alpha.360) (2026-12-26)
+
+- feat(testing): resolve generated references in ctx.run* (#2303)
+- fix(server,do,codegen)!: hold queue sends and cancels until the commit (#2300)
+
 ## @lunora/testing [1.0.0-alpha.359](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.358...@lunora/testing@1.0.0-alpha.359) (2026-12-26)
 
 - fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)

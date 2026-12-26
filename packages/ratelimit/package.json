@@ -1,6 +1,6 @@
 {
     "name": "@lunora/ratelimit",
-    "version": "1.0.0-alpha.204",
+    "version": "1.0.0-alpha.205",
     "description": "Rate limiting: token-bucket / fixed-window / sliding-window algorithms, deny list, pluggable stores, and procedure middleware",
     "keywords": [
         "cloudflare",
@@ -66,8 +66,8 @@
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@codspeed/vitest-plugin": "catalog:test",
         "@lunora/d1": "^1.0.0-alpha.252",
-        "@lunora/server": "^1.0.0-alpha.324",
-        "@lunora/shard-engine": "^1.0.0-alpha.251",
+        "@lunora/server": "^1.0.0-alpha.338",
+        "@lunora/shard-engine": "^1.0.0-alpha.266",
         "@lunora/values": "^1.0.0-alpha.102",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",

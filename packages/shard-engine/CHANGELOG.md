@@ -1,3 +1,8 @@
+## @lunora/shard-engine [1.0.0-alpha.266](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.265...@lunora/shard-engine@1.0.0-alpha.266) (2026-12-26)
+
+- fix(shard-engine,sql-store): count trigger recursion per chain (#2302)
+- fix(server,do,codegen)!: hold queue sends and cancels until the commit (#2300)
+
 ## @lunora/shard-engine [1.0.0-alpha.265](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.264...@lunora/shard-engine@1.0.0-alpha.265) (2026-12-25)
 
 - fix(shard-engine): sweep client watermark rows past a 30-day window (#2261)

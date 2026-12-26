@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.359](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.358...@lunora/do@1.0.0-alpha.359) (2026-12-26)
+
+- fix(server,do,codegen)!: hold queue sends and cancels until the commit (#2300)
+
 ## @lunora/do [1.0.0-alpha.358](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.357...@lunora/do@1.0.0-alpha.358) (2026-12-26)
 
 - fix(do): stop reading a live control body at its byte cap (#2292)

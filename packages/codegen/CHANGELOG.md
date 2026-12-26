@@ -1,3 +1,8 @@
+## @lunora/codegen [1.0.0-alpha.516](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.515...@lunora/codegen@1.0.0-alpha.516) (2026-12-26)
+
+- fix(codegen)!: classify a widening nested in a column as safe drift (#2304)
+- fix(server,do,codegen)!: hold queue sends and cancels until the commit (#2300)
+
 ## @lunora/codegen [1.0.0-alpha.515](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.514...@lunora/codegen@1.0.0-alpha.515) (2026-12-26)
 
 - fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
