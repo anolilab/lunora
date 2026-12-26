@@ -56,11 +56,17 @@ pub enum Verb {
 }
 
 /// A coded error from an RPC error envelope.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ApiError {
     pub code: String,
     pub message: String,
     pub data: Option<WireValue>,
+    /// The server's advice for a reader, each `None` when the envelope carried
+    /// none or one of the wrong type. A hint sent as a list of lines is one
+    /// string, the lines joined by a newline.
+    pub hint: Option<String>,
+    pub why: Option<String>,
+    pub docs_url: Option<String>,
     /// Whether the call reached no verdict — a reply carrying no error envelope
     /// at all (an edge error page, a WAF block, a proxy, an unreadable body),
     /// other than a 413.
@@ -102,11 +108,43 @@ impl fmt::Display for TransportError {
 
 impl std::error::Error for TransportError {}
 
-/// A subscription-scoped error the server pushed.
-#[derive(Clone, Debug, PartialEq)]
+/// A subscription-scoped error the server pushed. `data` is the wire-decoded
+/// `data` of the frame; `hint`, `why` and `docs_url` are as on [`ApiError`].
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SubscriptionError {
     pub code: Option<String>,
     pub message: String,
+    pub data: Option<WireValue>,
+    pub hint: Option<String>,
+    pub why: Option<String>,
+    pub docs_url: Option<String>,
+}
+
+/// The `data`, `hint`, `why` and `docsUrl` an error envelope or frame carries.
+/// A field of the wrong type is absent rather than an error: it is advice for a
+/// reader, and a malformed one must not hide the code. Data the codec refuses is
+/// dropped for the same reason.
+pub(crate) struct ErrorDetail {
+    pub data: Option<WireValue>,
+    pub hint: Option<String>,
+    pub why: Option<String>,
+    pub docs_url: Option<String>,
+}
+
+pub(crate) fn error_detail(envelope: &Value) -> ErrorDetail {
+    let hint = match envelope.get("hint") {
+        Some(Value::String(text)) => Some(text.clone()),
+        Some(Value::Array(lines)) => lines.iter().map(|line| line.as_str()).collect::<Option<Vec<_>>>().map(|lines| lines.join("\n")),
+        _ => None,
+    };
+    let text = |key: &str| envelope.get(key).and_then(Value::as_str).map(str::to_string);
+
+    ErrorDetail {
+        data: envelope.get("data").filter(|inner| !inner.is_null()).and_then(|inner| decode_wire(inner).ok()),
+        hint,
+        why: text("why"),
+        docs_url: text("docsUrl"),
+    }
 }
 
 #[derive(Debug)]
@@ -265,11 +303,14 @@ pub(crate) fn rpc_result(body: &Value, status: u16) -> Result<&Value, ClientErro
         // Data the codec refuses is DROPPED, never allowed to turn the envelope
         // into a codec error: the envelope is still the server's coded verdict,
         // and a codec error would neither carry its code nor classify by it.
-        let data = envelope.get("data").filter(|inner| !inner.is_null()).and_then(|inner| decode_wire(inner).ok());
+        let detail = error_detail(&body["error"]);
 
         return Err(ClientError::Api(Box::new(ApiError {
             code: envelope.get("code").and_then(Value::as_str).unwrap_or("INTERNAL").to_string(),
-            data,
+            data: detail.data,
+            hint: detail.hint,
+            why: detail.why,
+            docs_url: detail.docs_url,
             message: envelope.get("message").and_then(Value::as_str).unwrap_or("request failed").to_string(),
             // A coded envelope is the server's verdict whatever the status
             // carrying it: its CODE alone says whether a replay is worth it
@@ -306,6 +347,7 @@ pub(crate) fn envelopeless_error(status: u16) -> ApiError {
             message: "HTTP 413 without an error envelope".to_string(),
             transient: false,
             source: None,
+            ..ApiError::default()
         };
     }
 
@@ -315,6 +357,7 @@ pub(crate) fn envelopeless_error(status: u16) -> ApiError {
         message: format!("HTTP {status} without a readable Lunora response"),
         transient: true,
         source: None,
+        ..ApiError::default()
     }
 }
 
@@ -1685,6 +1728,7 @@ impl Client {
                         let mut reported = SubscriptionError {
                             code: Some(CODE_INVALID_FRAME.to_string()),
                             message: error.to_string(),
+                            ..SubscriptionError::default()
                         };
                         let mut already_frozen = false;
 
@@ -1750,6 +1794,7 @@ impl Client {
                                     handler(&SubscriptionError {
                                         code: Some("delta_unmergeable".to_string()),
                                         message: "row change could not be merged; subscription frozen until a snapshot or resubscribe".to_string(),
+                                        ..SubscriptionError::default()
                                     });
                                 }
 
@@ -1849,6 +1894,7 @@ impl Client {
                     return Ok(Some("error".to_string()));
                 }
 
+                let detail = envelope.map(error_detail);
                 let error = SubscriptionError {
                     code: code.map(str::to_string),
                     message: frame
@@ -1857,6 +1903,10 @@ impl Client {
                         .or_else(|| envelope.and_then(|inner| inner.get("message")).and_then(Value::as_str))
                         .unwrap_or("subscription error")
                         .to_string(),
+                    data: detail.as_ref().and_then(|inner| inner.data.clone()),
+                    hint: detail.as_ref().and_then(|inner| inner.hint.clone()),
+                    why: detail.as_ref().and_then(|inner| inner.why.clone()),
+                    docs_url: detail.and_then(|inner| inner.docs_url),
                 };
 
                 if let Some(handler) = self.subscriptions.get(&id).and_then(|entry| entry.on_error.as_ref()) {
@@ -1894,6 +1944,7 @@ impl Client {
                     handler(&SubscriptionError {
                         code: Some("SUBSCRIPTION_CANCELLED".to_string()),
                         message: "subscription was cancelled by the server".to_string(),
+                        ..SubscriptionError::default()
                     });
                 }
             }
@@ -2025,6 +2076,7 @@ impl Client {
                         handler(&SubscriptionError {
                             code: Some(CODE_WIRE_DECODE_FAILED.to_string()),
                             message: error.to_string(),
+                            ..SubscriptionError::default()
                         });
                     }
 

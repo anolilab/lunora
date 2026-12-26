@@ -205,7 +205,8 @@ class TestSocketSession < Minitest::Test
                                         "type" => "error"
                                       }))
 
-    assert_equal [Lunora::SubscriptionError.new("NOT_IMPLEMENTED", "unsupported")], cursor_errors
+    assert_equal [Lunora::SubscriptionError.new("NOT_IMPLEMENTED", "unsupported", nil, nil, nil, "https://lunora.sh/docs/errors#not_implemented")],
+                 cursor_errors
     assert_empty typing_errors
   end
 
@@ -229,6 +230,22 @@ class TestSocketSession < Minitest::Test
     # The topic is joined afresh, so neither its first listener nor a later one hears the old verdict.
     2.times { client.whisper_subscribe("cursors", on_error: ->(error) { rejoined_errors << error.code }) { |_value| nil } }
     assert_empty rejoined_errors
+  end
+
+  # The stored refusal is copied for each late listener; a wire `undefined` in its data (a
+  # sentinel with a singleton method) must survive the copy by identity, not raise out of the read loop.
+  def test_a_topic_refusal_with_undefined_data_reaches_a_later_listener_intact
+    client = Lunora::Client.new("https://app.example")
+    client.whisper_subscribe("cursors") { |_value| nil }
+
+    client.handle_frame(JSON.generate({ "type" => "error", "topic" => "cursors",
+                                        "error" => { "code" => "NOT_IMPLEMENTED", "message" => "unsupported",
+                                                     "data" => { "gone" => ["$lunora.wire$", "undefined"], "tags" => %w[a] } } }))
+    heard = []
+    client.whisper_subscribe("cursors", on_error: ->(error) { heard << error }) { |_value| nil }
+
+    assert_equal 1, heard.length
+    assert_same Lunora::UNDEFINED, heard.first.data["gone"]
   end
 
   def test_a_join_that_raises_takes_its_listener_with_it

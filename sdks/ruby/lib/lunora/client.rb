@@ -82,14 +82,21 @@ module Lunora
   # the INTERNAL this client synthesises for a body that never came from one. A
   # CODED envelope is never transient by status — its code is the verdict,
   # whatever the HTTP status (see +Client#transient?+).
+  #
+  # +hint+, +why+ and +docs_url+ are the server's advice for a reader, nil when
+  # the envelope carried none or one of the wrong type; a hint sent as a list of
+  # lines is one string, the lines joined by a newline.
   class ApiError < StandardError
-    attr_reader :code, :data, :transient
+    attr_reader :code, :data, :transient, :hint, :why, :docs_url
 
-    def initialize(code, message, data = nil, transient = false)
+    def initialize(code, message, data = nil, transient = false, hint: nil, why: nil, docs_url: nil)
       super(message)
       @code = code
       @data = data
       @transient = transient
+      @hint = hint
+      @why = why
+      @docs_url = docs_url
     end
   end
 
@@ -99,8 +106,16 @@ module Lunora
   # the same public code WIRE_DECODE_FAILED in an envelope, and that is a refusal.
   class ResultDecodeError < ApiError; end
 
-  # A subscription-scoped error the server pushed.
-  SubscriptionError = Struct.new(:code, :message)
+  # A subscription-scoped error the server pushed. +data+ is the wire-decoded
+  # +data+ of the frame, +hint+, +why+ and +docs_url+ its advice for a reader;
+  # each is nil when the frame carried none, or one of the wrong type.
+  SubscriptionError = Struct.new(:code, :message, :data, :hint, :why, :docs_url) do
+    # A copy no other listener shares, so one that edits its error changes
+    # nothing another hears.
+    def copy
+      self.class.new(code&.dup, message.dup, Lunora.copy_wire(data), hint&.dup, why&.dup, docs_url&.dup)
+    end
+  end
 
   # A joined room. Made by +Client#connect_room+; +close+ leaves it and is
   # idempotent, because the unsubscribe it wraps is.
@@ -217,7 +232,7 @@ module Lunora
       # a coded 5xx is the server's verdict, and the batch path already read it
       # as one. A status-derived flag made the same reply terminal for a write
       # replayed in a batch and retried forever for one replayed alone.
-      raise ApiError.new(envelope.fetch("code", "INTERNAL"), envelope.fetch("message", "request failed"), data)
+      raise ApiError.new(envelope.fetch("code", "INTERNAL"), envelope.fetch("message", "request failed"), data, **error_detail(envelope))
     end
 
     # A 413 is PAYLOAD_TOO_LARGE whatever its body: an edge in front of the
@@ -254,6 +269,21 @@ module Lunora
     raw.nil? ? nil : decode_wire(raw)
   rescue WireFormatError
     nil
+  end
+
+  # The +hint+, +why+ and +docs_url+ an error envelope or frame carries, as
+  # keyword arguments. A field of the wrong type is absent rather than an
+  # error: it is advice for a reader, and a malformed one must not hide the
+  # code. A hint sent as a list of lines is one string joined by a newline.
+  def error_detail(envelope)
+    hint = envelope["hint"]
+    hint = hint.join("\n") if hint.is_a?(Array) && hint.all?(String)
+
+    {
+      hint: hint.is_a?(String) ? hint : nil,
+      why: envelope["why"].is_a?(String) ? envelope["why"] : nil,
+      docs_url: envelope["docsUrl"].is_a?(String) ? envelope["docsUrl"] : nil
+    }
   end
 
   # The CDC cursor a write committed at, echoed on a mutation's response.
@@ -1285,7 +1315,7 @@ module Lunora
     # hint's re-send both resume from the checkpoint and epoch the view holds, with the signature that vouches for them.
     def shape_resubscribe_frame(id, shape)
       Lunora.build_shape_subscribe_frame(id, shape[:name], shape[:args], since_checkpoint: shape[:checkpoint], since_epoch: shape[:epoch],
-                                         since_checkpoint_sig: shape[:checkpoint_sig])
+                                                                         since_checkpoint_sig: shape[:checkpoint_sig])
     end
 
     # Whether a call other than +claim+'s writes what +attachment+ owes. A retired socket's flush, still
@@ -1796,7 +1826,8 @@ module Lunora
       end
 
       message = [frame["message"], envelope["message"]].find { |text| text.is_a?(String) } || "subscription error"
-      error = SubscriptionError.new(envelope["code"], message)
+      error = SubscriptionError.new(envelope["code"], message, Lunora.decode_error_data(envelope["data"]),
+                                    *Lunora.error_detail(envelope).values_at(:hint, :why, :docs_url))
       id = frame["id"]
 
       handlers = [@subscriptions[id]&.fetch(:on_error, nil), @shapes[id]&.fetch(:on_error, nil)]
@@ -1807,7 +1838,7 @@ module Lunora
       if id.nil?
         generation = @attach_generation
         whisper_refused(frame["topic"], error).each do |entry|
-          deferred << -> { deliver_whisper_refusal(entry, SubscriptionError.new(error.code&.dup, error.message.dup), generation) }
+          deferred << -> { deliver_whisper_refusal(entry, error.copy, generation) }
         end
       end
 
@@ -2414,8 +2445,8 @@ module Lunora
     # A fresh copy of the refusal the attached socket gave +topic+, or nil. Runs with
     # the lock held.
     def current_whisper_refusal(topic)
-      generation, code, message = @whisper_refusals[topic]
-      SubscriptionError.new(code&.dup, message.dup) if generation == @attach_generation
+      generation, refusal = @whisper_refusals[topic]
+      refusal.copy if generation == @attach_generation
     end
 
     # Removes the listener +id+ from +topic+, forgetting the topic with its last
@@ -2447,7 +2478,7 @@ module Lunora
                   @whispers.values.flatten(1)
                 elsif error.code == "NOT_IMPLEMENTED" && topic.is_a?(String)
                   listeners = @whispers.fetch(topic, [])
-                  @whisper_refusals[topic] = [@attach_generation, error.code.dup.freeze, error.message.dup.freeze] unless listeners.empty?
+                  @whisper_refusals[topic] = [@attach_generation, error.copy] unless listeners.empty?
                   listeners
                 else
                   []
@@ -3161,7 +3192,8 @@ module Lunora
       ApiError.new(
         envelope["code"].is_a?(String) ? envelope["code"] : "INTERNAL",
         envelope["message"].is_a?(String) ? envelope["message"] : fallback,
-        Lunora.decode_error_data(envelope["data"])
+        Lunora.decode_error_data(envelope["data"]),
+        **Lunora.error_detail(envelope)
       )
     end
 

@@ -47,6 +47,22 @@ module FixtureLoader
     Lunora.stable_stringify(value)
   end
 
+  # The advice an error carries beside its code: each given field equals, and
+  # +noDetail+ asserts data, hint, why and docsUrl all absent.
+  def assert_error_detail(error, expect)
+    if expect["noDetail"]
+      assert_nil error.data
+      assert_nil error.hint
+      assert_nil error.why
+      assert_nil error.docs_url
+    end
+
+    assert_equal expect["hint"], error.hint if expect.key?("hint")
+    assert_equal expect["why"], error.why if expect.key?("why")
+    assert_equal expect["docsUrl"], error.docs_url if expect.key?("docsUrl")
+    assert_equal canonical(expect["dataWire"]), canonical(Lunora.encode_wire(error.data)) if expect.key?("dataWire")
+  end
+
   # Renders a value the way client.rb puts it on the socket, with JSON.generate.
   # Separate from +canonical+, which is free to normalise: +stable_stringify+
   # spells every number the ECMAScript way, so 1.0 and 1 compare EQUAL through
