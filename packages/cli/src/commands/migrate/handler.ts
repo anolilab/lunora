@@ -793,6 +793,13 @@ const migrationRollUpFailure = (body: unknown): string | undefined => {
     return undefined;
 };
 
+/** Rows processed so far when the roll-up says the run stopped before the end of the table, else `undefined`. */
+const unfinishedAt = (body: unknown): number | undefined => {
+    const rollUp = (body ?? {}) as { processed?: unknown; status?: unknown };
+
+    return rollUp.status === "in_progress" ? Number(rollUp.processed ?? 0) : undefined;
+};
+
 /** Build the RPC args payload for a data migration. */
 const buildMigrateArgs = (options: MigrateDataCommandOptions): Record<string, unknown> => {
     const args: Record<string, unknown> = { id: options.id };
@@ -838,14 +845,33 @@ const runMigrateDataCommand = async (options: MigrateDataCommandOptions): Promis
 
     options.logger.info(`POST ${requestUrl} -> ${options.subcommand} ${options.id} (table "${table}")`);
 
-    const response = await fetchImpl(requestUrl, {
-        body: JSON.stringify({ args, functionPath, table }),
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        method: "POST",
-    });
+    const post = async (): Promise<{ body: unknown; failure: string | undefined; response: Awaited<ReturnType<FetchLike>> }> => {
+        const answer = await fetchImpl(requestUrl, {
+            body: JSON.stringify({ args, functionPath, table }),
+            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+            method: "POST",
+        });
+        const answerBody = await readAndLogBody(answer, options.logger);
 
-    const body = await readAndLogBody(response, options.logger);
-    const rollUpFailure = migrationRollUpFailure(body);
+        return { body: answerBody, failure: migrationRollUpFailure(answerBody), response: answer };
+    };
+
+    let { body, failure: rollUpFailure, response } = await post();
+    // A `.global()` table is rewritten a bounded number of rows per call. `--steps` asks for a pause, and a dry run keeps no position to go on from.
+    const drains = options.subcommand !== "status" && options.dryRun !== true && options.maxBatches === undefined;
+
+    for (let reached = unfinishedAt(body); drains && response.ok && rollUpFailure === undefined && reached !== undefined;) {
+        // eslint-disable-next-line no-await-in-loop -- each call goes on from the row the last one stopped at
+        ({ body, failure: rollUpFailure, response } = await post());
+
+        const next = unfinishedAt(body);
+
+        if (next !== undefined && next <= reached) {
+            rollUpFailure ??= "the run is not finished and made no progress; another one may hold it. Check `lunora migrate status`, then run this again";
+        }
+
+        reached = next;
+    }
 
     if (rollUpFailure !== undefined) {
         options.logger.error(`migrate ${options.subcommand} "${options.id}": ${rollUpFailure}`);

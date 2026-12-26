@@ -15,7 +15,7 @@ import { TRIGGER_SCHEDULER_SOURCE } from "./shard-bindings";
  * call site put seven copies of this block — and seven copies of its comments
  * — into every user's `_generated/shard.ts`, which was ~15% of the file.
  */
-const adminWriterMethod = (hasVectorIndexes: boolean): string => `        /**
+const adminWriterMethod = (hasVectorIndexes: boolean, hasGlobalTables: boolean): string => `        /**
          * The bare writer every admin/maintenance entry point writes through.
          *
          * Admin and maintenance writes go through the SAME reactive-cache hooks as a
@@ -45,7 +45,7 @@ const adminWriterMethod = (hasVectorIndexes: boolean): string => `        /**
                  : ""
          }
          */
-        protected override adminWriter(headroom?: TransactionHeadroomTracker, auth?: { readonly identity: Record<string, unknown> | null; readonly userId: null | string }, options?: { replay?: boolean; vectorSync?: false }): DatabaseWriterLike {
+        protected override adminWriter(headroom?: TransactionHeadroomTracker, auth?: { readonly identity: Record<string, unknown> | null; readonly userId: null | string }, options?: { ${hasGlobalTables ? "globalTables?: boolean; " : ""}replay?: boolean; vectorSync?: false }): DatabaseWriterLike {
             const env = (this.env ?? {}) as Record<string, unknown>;
             const scheduler = ${TRIGGER_SCHEDULER_SOURCE};${
                 hasVectorIndexes ? "\n            const vectorSync = options?.vectorSync === false ? undefined : this.vectorSync(env);" : ""
@@ -58,7 +58,9 @@ const adminWriterMethod = (hasVectorIndexes: boolean): string => `        /**
                 },
                 ...(auth === undefined ? {} : { auth }),
                 cdc: config.cdc ?? false,
-                ...(headroom === undefined ? {} : { headroom }),
+                ...(headroom === undefined ? {} : { headroom }),${
+                    hasGlobalTables ? "\n                ...(options?.globalTables === true ? { globalDb: this.migrationGlobalDatabases() } : {})," : ""
+                }
                 // Live predicate, same as the user-facing ctx — see \`databaseOptions\`.
                 inTransaction: () => this.isInTransaction(),${hasVectorIndexes ? "\n                ...this.vectorSyncWriter(vectorSync)," : ""}
                 scheduler,
@@ -79,13 +81,62 @@ const replayWriterPrelude = (hasVectorIndexes: boolean): string =>
     `            const writer = this.adminWriter(undefined, undefined, { replay: args.replay === true${hasVectorIndexes ? ", vectorSync: false" : ""} });`;
 
 /**
+ * Rows a data migration on a `.global()` table rewrites per call: a page read, then a re-read, the write's own
+ * snapshot, the update and its companion writes per row, which has to stay under the 1000 subrequests a Worker
+ * invocation is given, and well under the coordinator's per-shard timeout.
+ */
+const GLOBAL_MIGRATION_ROWS = 150;
+
+/** The thunk expressions a `.global()` data migration builds its writers from. */
+interface MigrationGlobalDatabases {
+    /** The default database's thunk, `config.d1` or `config.hyperdriveGlobal`. */
+    defaultThunk: string;
+    /** Named D1 databases and their thunks. */
+    named: ReadonlyArray<{ key: string; thunk: string }>;
+}
+
+/**
+ * The `.global()` writers a data migration rewrites rows through. The admin writer has none otherwise: every other
+ * admin path is about the rows of one shard. A migration on a `.global()` table reaches only the default shard (the
+ * registry lists shards for `.shardBy()` tables), so it runs once.
+ */
+const migrationGlobalDatabasesMethod = ({ defaultThunk, named }: MigrationGlobalDatabases): string => `
+        private migrationGlobalDatabases(): ReturnType<typeof createGlobalDatabaseRouter> {
+            const env = (this.env ?? {}) as Record<string, unknown>;
+            const writeSession = {};
+            const onWrite = (table: string, settledLate?: boolean) => { if (settledLate === true) { this.recordLateGlobalWrite(table); } else { this.recordGlobalWrite(table, undefined, writeSession); } };
+            // A rewrite must start from the row as stored, so every read goes to the primary.
+            const globalRequest = {
+                ...this.globalCdcOptions(config.cdc ?? false),
+                bookmark: "first-primary",
+                onWrite,
+                shardKey: this.currentShardKey(),
+            };${
+                named.length === 0
+                    ? ""
+                    : `
+            const namedGlobalRequest = { bookmark: "first-primary", cdc: false, onWrite, shardKey: this.currentShardKey() };`
+            }
+
+            return createGlobalDatabaseRouter(schema as unknown as SchemaLike, {
+                default: this.handlerGlobalDb(${defaultThunk}?.(env, globalRequest) ?? globalDbStub),${named
+                    .map(({ key, thunk }) => `\n                ${key}: this.handlerGlobalDb(${thunk}?.(env, namedGlobalRequest) ?? globalDbStub),`)
+                    .join("")}
+            });
+        }
+`;
+
+/**
  * The admin write methods. With a vector index, `adminWriter` keeps Vectorize in sync, and two
  * callers opt out: `runShardApplyCdc` replays another shard's changelog (a region replica, a
  * `lunora dev --remote-data` mirror), whose owner already synced the index, and `runShardImport`
  * would embed every imported row inline, which `backfillVectors` does a bounded page at a time.
  */
-const adminWriteMethods = (hasVectorIndexes: boolean): string => `${adminWriterMethod(hasVectorIndexes)}
-
+const adminWriteMethods = (
+    hasVectorIndexes: boolean,
+    globalDatabases?: MigrationGlobalDatabases,
+): string => `${adminWriterMethod(hasVectorIndexes, globalDatabases !== undefined)}
+${globalDatabases === undefined ? "" : migrationGlobalDatabasesMethod(globalDatabases)}
         protected override async runShardDataMigration(args: RunShardMigrationArgs): Promise<MigrationRunResult> {
             this.ensureMigrated();
 
@@ -101,13 +152,25 @@ const adminWriteMethods = (hasVectorIndexes: boolean): string => `${adminWriterM
                 throw new LunoraError("MIGRATION_NOT_FOUND", \`data migration "\${args.id}" is not registered\`, { status: 404 });
             }
 
-${adminWriterPrelude()}
+${
+    globalDatabases === undefined
+        ? adminWriterPrelude()
+        : `            const isGlobal = (schema as unknown as SchemaLike).tables[migration.table]?.shardMode?.kind === "global";
+
+            // Its rows are the same from every shard and its run-state is this shard's own, so only the fan-out, which
+            // sends it to one shard, may start it: from a second shard it would rewrite every row again.
+            if (isGlobal && args.table !== migration.table) {
+                throw new LunoraError("BAD_REQUEST", \`data migration "\${args.id}" is on the .global() table "\${migration.table}", so it runs once and not per shard: use \\\`lunora migrate \${args.direction ?? "up"} \${args.id}\\\`\`);
+            }
+
+            const writer = this.adminWriter(undefined, undefined, { globalTables: isGlobal });`
+}
 
             try {
                 return await runDataMigration({
                     ...(args.batchSize === undefined ? {} : { batchSize: args.batchSize }),
                     ...(args.direction === undefined ? {} : { direction: args.direction }),
-                    ...(args.dryRun === undefined ? {} : { dryRun: args.dryRun }),
+                    ...(args.dryRun === undefined ? {} : { dryRun: args.dryRun }),${globalDatabases === undefined ? "" : `\n                    // Every row is several D1 calls, and one invocation may make only so many. The caller asks again until it is done.\n                    ...(isGlobal ? { maxRows: ${String(GLOBAL_MIGRATION_ROWS)} } : {}),`}
                     ...(args.maxBatches === undefined ? {} : { maxBatches: args.maxBatches }),
                     migration: migration as unknown as DataMigrationLike,
                     // Flush after each batch so live migrationStatus subscribers see

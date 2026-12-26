@@ -3224,6 +3224,7 @@ interface RunDataMigrationOptions {
     direction?: MigrationDirection;
     dryRun?: boolean;
     maxBatches?: number;
+    maxRows?: number;
     migration: DataMigrationLike;
     onBatch?: (progress: {
         batches: number;

@@ -276,6 +276,30 @@ describe("runDataMigration", () => {
             expect(snapshot.map((document) => document["version"])).toEqual([1, 1, 1, 1, 1]);
         });
 
+        it("stops at maxRows, also part-way through a batch, and a dry run ignores it", async () => {
+            expect.assertions(4);
+
+            const writer = setupWriter();
+
+            await seed(writer);
+
+            const preview = await runDataMigration({ dryRun: true, maxRows: 3, migration: bumpVersion, sql: harness.sql, writer });
+
+            expect(preview.processed).toBe(5);
+
+            const first = await runDataMigration({ batchSize: 2, maxRows: 3, migration: bumpVersion, sql: harness.sql, writer });
+
+            expect([first.status, first.processed]).toEqual(["in_progress", 3]);
+
+            const second = await runDataMigration({ batchSize: 2, maxRows: 3, migration: bumpVersion, sql: harness.sql, writer });
+
+            expect([second.status, second.processed]).toEqual(["completed", 5]);
+
+            const snapshot = await allUsers(writer);
+
+            expect(snapshot.map((document) => document["version"])).toEqual([1, 1, 1, 1, 1]);
+        });
+
         it("a maxBatches pause still returns in_progress even when releaseClaim's UPDATE throws", async () => {
             expect.assertions(4);
 

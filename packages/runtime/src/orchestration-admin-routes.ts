@@ -312,7 +312,8 @@ const buildOrchestrationAdminRoutes = (deps: OrchestrationAdminRouteDeps): Recor
         const { headers: forwardedHeaders } = await resolveForwardContext(request, env);
 
         const result = await coordinator.orchestrateMigration(shardDO, {
-            args: migrate.args,
+            // The table goes along, so a shard can tell this fan-out from a run started on it alone.
+            args: { ...migrate.args, table: migrate.table },
             defaultShardKey: defaultShard,
             functionPath: migrate.functionPath,
             headers: forwardedHeaders,

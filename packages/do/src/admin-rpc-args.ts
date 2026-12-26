@@ -81,6 +81,13 @@ interface RunShardMigrationArgs {
     dryRun?: boolean;
     id: string;
     maxBatches?: number;
+
+    /**
+     * The table the worker's fan-out picked its shards by. A migration on a `.global()` table requires it: its rows are
+     * the same from every shard and its run-state is this shard's own, so started on a second shard by hand it would
+     * rewrite every row again.
+     */
+    table?: string;
 }
 
 /** Arguments accepted by the `__lunora_admin__:exportShard` admin RPC. */
@@ -318,6 +325,7 @@ const parseRunMigrationArgs = (args: Record<string, unknown>): RunShardMigration
         dryRun: args["dryRun"] === true,
         id,
         maxBatches: typeof args["maxBatches"] === "number" ? args["maxBatches"] : undefined,
+        table: typeof args["table"] === "string" ? args["table"] : undefined,
     };
 };
 

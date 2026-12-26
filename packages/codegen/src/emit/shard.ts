@@ -1323,7 +1323,17 @@ ${alertsFragments.overrides}${flagsOverrides.evaluateOverride}${flagsOverrides.s
             return LUNORA_ADVISORIES();
         }
 
-${adminWriteMethods(hasVectorIndexes)}
+${adminWriteMethods(
+    hasVectorIndexes,
+    hasGlobalTables
+        ? {
+              defaultThunk: globalDatabaseThunk,
+              named: namedDatabases.map((name) => {
+                  return { key: renderObjectKey(name), thunk: `config.d1Databases?.[${JSON.stringify(name)}]` };
+              }),
+          }
+        : undefined,
+)}
 
         /**
          * Migrate the base schema. A UNIQUE index that existing duplicate rows block

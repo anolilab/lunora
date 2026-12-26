@@ -314,6 +314,7 @@ interface RunShardMigrationArgs {
     dryRun?: boolean;
     id: string;
     maxBatches?: number;
+    table?: string;
 }
 ```
 
