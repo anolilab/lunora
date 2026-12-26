@@ -1,3 +1,7 @@
+## @lunora/scheduler [1.0.0-alpha.185](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.184...@lunora/scheduler@1.0.0-alpha.185) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/scheduler [1.0.0-alpha.184](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.183...@lunora/scheduler@1.0.0-alpha.184) (2026-12-23)
 
 - Merge commit from fork

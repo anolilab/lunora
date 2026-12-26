@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.330](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.329...@lunora/react@1.0.0-alpha.330) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/react [1.0.0-alpha.329](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.328...@lunora/react@1.0.0-alpha.329) (2026-12-24)
 
 - Merge commit from fork

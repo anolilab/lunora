@@ -1,3 +1,7 @@
+## @lunora/vue [1.0.0-alpha.340](https://github.com/anolilab/lunora/compare/@lunora/vue@1.0.0-alpha.339...@lunora/vue@1.0.0-alpha.340) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/vue [1.0.0-alpha.339](https://github.com/anolilab/lunora/compare/@lunora/vue@1.0.0-alpha.338...@lunora/vue@1.0.0-alpha.339) (2026-12-24)
 
 - Merge commit from fork

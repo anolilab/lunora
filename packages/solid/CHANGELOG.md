@@ -1,3 +1,7 @@
+## @lunora/solid [1.0.0-alpha.311](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.310...@lunora/solid@1.0.0-alpha.311) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/solid [1.0.0-alpha.310](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.309...@lunora/solid@1.0.0-alpha.310) (2026-12-24)
 
 - Merge commit from fork

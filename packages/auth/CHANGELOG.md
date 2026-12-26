@@ -1,3 +1,7 @@
+## @lunora/auth [1.0.0-alpha.305](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.304...@lunora/auth@1.0.0-alpha.305) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/auth [1.0.0-alpha.304](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.303...@lunora/auth@1.0.0-alpha.304) (2026-12-25)
 
 - fix: bound outgoing fetch calls with a timeout (#2252)

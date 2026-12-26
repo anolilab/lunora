@@ -1,3 +1,7 @@
+## @lunora/vite [1.0.0-alpha.447](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.446...@lunora/vite@1.0.0-alpha.447) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/vite [1.0.0-alpha.446](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.445...@lunora/vite@1.0.0-alpha.446) (2026-12-24)
 
 - fix(cli): verify the dev server pid before dev stop signals it (#2236)

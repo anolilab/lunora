@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.337](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.336...@lunora/server@1.0.0-alpha.337) (2026-12-26)
+
+- fix(do): stop reading a live control body at its byte cap (#2292)
+
 ## @lunora/server [1.0.0-alpha.336](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.335...@lunora/server@1.0.0-alpha.336) (2026-12-25)
 
 - fix(agent,privacy,server): stop reading a public request body at its byte cap (#2276)

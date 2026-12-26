@@ -1,3 +1,7 @@
+## @lunora/testing [1.0.0-alpha.359](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.358...@lunora/testing@1.0.0-alpha.359) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/testing [1.0.0-alpha.358](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.357...@lunora/testing@1.0.0-alpha.358) (2026-12-24)
 
 - feat(testing): test HTTP routes without a running worker (#2210)

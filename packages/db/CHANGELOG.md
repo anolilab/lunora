@@ -1,3 +1,7 @@
+## @lunora/db [1.0.0-alpha.295](https://github.com/anolilab/lunora/compare/@lunora/db@1.0.0-alpha.294...@lunora/db@1.0.0-alpha.295) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/db [1.0.0-alpha.294](https://github.com/anolilab/lunora/compare/@lunora/db@1.0.0-alpha.293...@lunora/db@1.0.0-alpha.294) (2026-12-23)
 
 - feat(shard-engine)!: let patch unset optional fields and cap patchIf retries (#2159)

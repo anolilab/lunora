@@ -1,3 +1,7 @@
+## @lunora/platform-celld [0.1.0-alpha.3](https://github.com/anolilab/lunora/compare/@lunora/platform-celld@0.1.0-alpha.2...@lunora/platform-celld@0.1.0-alpha.3) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/platform-celld [0.1.0-alpha.2](https://github.com/anolilab/lunora/compare/@lunora/platform-celld@0.1.0-alpha.1...@lunora/platform-celld@0.1.0-alpha.2) (2026-12-23)
 
 - fix(do): run streams on relay-held sockets against the shard's data (#2197)

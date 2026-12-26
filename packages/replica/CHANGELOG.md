@@ -1,3 +1,7 @@
+## @lunora/replica [0.1.0-alpha.2](https://github.com/anolilab/lunora/compare/@lunora/replica@0.1.0-alpha.1...@lunora/replica@0.1.0-alpha.2) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/replica [0.1.0-alpha.1](https://github.com/anolilab/lunora/compare/@lunora/replica@0.1.0-alpha.0...@lunora/replica@0.1.0-alpha.1) (2026-12-23)
 
 - feat(release)!: version the experimental tier 0.x and make channel cuts work (#2155)

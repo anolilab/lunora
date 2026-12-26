@@ -1,3 +1,7 @@
+## @lunora/values [1.0.0-alpha.103](https://github.com/anolilab/lunora/compare/@lunora/values@1.0.0-alpha.102...@lunora/values@1.0.0-alpha.103) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/values [1.0.0-alpha.102](https://github.com/anolilab/lunora/compare/@lunora/values@1.0.0-alpha.101...@lunora/values@1.0.0-alpha.102) (2026-12-22)
 
 - release every package

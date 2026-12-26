@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.123](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.122...@lunora/errors@1.0.0-alpha.123) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/errors [1.0.0-alpha.122](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.121...@lunora/errors@1.0.0-alpha.122) (2026-12-25)
 
 - fix(errors): answer 500 for a status a Response rejects (#2259)

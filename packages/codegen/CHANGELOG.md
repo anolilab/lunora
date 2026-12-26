@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.515](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.514...@lunora/codegen@1.0.0-alpha.515) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/codegen [1.0.0-alpha.514](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.513...@lunora/codegen@1.0.0-alpha.514) (2026-12-25)
 
 - fix(codegen,cli,config): read object-literal members whose key is quoted (#2266)

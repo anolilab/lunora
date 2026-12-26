@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.354](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.353...@lunora/client@1.0.0-alpha.354) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/client [1.0.0-alpha.353](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.352...@lunora/client@1.0.0-alpha.353) (2026-12-25)
 
 - fix(shard-engine): sweep client watermark rows past a 30-day window (#2261)

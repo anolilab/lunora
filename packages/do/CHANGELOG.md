@@ -1,3 +1,8 @@
+## @lunora/do [1.0.0-alpha.358](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.357...@lunora/do@1.0.0-alpha.358) (2026-12-26)
+
+- fix(do): stop reading a live control body at its byte cap (#2292)
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/do [1.0.0-alpha.357](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.356...@lunora/do@1.0.0-alpha.357) (2026-12-25)
 
 - fix(do): count the whisper size cap in bytes (#2270)

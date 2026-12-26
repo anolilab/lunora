@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.420](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.419...@lunora/studio@1.0.0-alpha.420) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/studio [1.0.0-alpha.419](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.418...@lunora/studio@1.0.0-alpha.419) (2026-12-25)
 
 - fix: bound outgoing fetch calls with a timeout (#2252)

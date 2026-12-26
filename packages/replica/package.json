@@ -1,6 +1,6 @@
 {
     "name": "@lunora/replica",
-    "version": "0.1.0-alpha.1",
+    "version": "0.1.0-alpha.2",
     "description": "Local-first replica runtime + local SQLite mirror for Lunora",
     "keywords": [
         "cloudflare",
@@ -87,8 +87,8 @@
         "@cloudflare/vitest-plugin": "catalog:cloudflare",
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@codspeed/vitest-plugin": "catalog:test",
-        "@lunora/client": "^1.0.0-alpha.347",
-        "@lunora/server": "^1.0.0-alpha.326",
+        "@lunora/client": "^1.0.0-alpha.354",
+        "@lunora/server": "^1.0.0-alpha.337",
         "@testing-library/dom": "catalog:frontend",
         "@testing-library/react": "catalog:frontend",
         "@types/node": "catalog:types",

@@ -1,3 +1,7 @@
+## @lunora/bindings [1.0.0-alpha.160](https://github.com/anolilab/lunora/compare/@lunora/bindings@1.0.0-alpha.159...@lunora/bindings@1.0.0-alpha.160) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/bindings [1.0.0-alpha.159](https://github.com/anolilab/lunora/compare/@lunora/bindings@1.0.0-alpha.158...@lunora/bindings@1.0.0-alpha.159) (2026-12-23)
 
 - fix(do)!: retry vector syncs that fail after their write committed (#2163)

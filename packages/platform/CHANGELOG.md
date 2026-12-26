@@ -1,3 +1,7 @@
+## @lunora/platform [1.0.0-alpha.103](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.102...@lunora/platform@1.0.0-alpha.103) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/platform [1.0.0-alpha.102](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.101...@lunora/platform@1.0.0-alpha.102) (2026-12-23)
 
 - fix(do): run streams on relay-held sockets against the shard's data (#2197)

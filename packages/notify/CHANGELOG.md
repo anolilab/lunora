@@ -1,3 +1,7 @@
+## @lunora/notify [1.0.0-alpha.130](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.129...@lunora/notify@1.0.0-alpha.130) (2026-12-26)
+
+- fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
+
 ## @lunora/notify [1.0.0-alpha.129](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.128...@lunora/notify@1.0.0-alpha.129) (2026-12-24)
 
 - install @visulima/notification 2.0.7, whose mail library no longer brings in an HTML parser with open advisories
