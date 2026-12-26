@@ -234,6 +234,7 @@ describe("createNodeShardHost transaction concurrency", () => {
             // the shape an alarm or a `storage.transaction` bridge takes while
             // a socket frame drives a boundary of its own, which nothing on a
             // Node process serializes against it.
+            // repo-rule-disable-next-line test-accepts-any-rejection -- the transaction body throws `boom` itself, so a rollback is the only rejection it can see
             const outcome = host
                 .transaction(async () => {
                     host.sql.exec("INSERT INTO rows_ (id) VALUES ('A')");

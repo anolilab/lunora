@@ -674,13 +674,13 @@ describe("createFcmTransport", () => {
             const transport = createFcmTransport({ ...config, retries: 0 }, { fetch: fetchMock });
             const outcome = transport.sendTo({ topic: "news" }, { body: "x" }).then(
                 () => "resolved",
-                () => "rejected",
+                (error: unknown) => (error instanceof Error ? error.message : error),
             );
 
             // No timer is advanced: a failure that waited for the Retry-After would still be pending here.
             await vi.advanceTimersByTimeAsync(0);
 
-            await expect(outcome).resolves.toBe("rejected");
+            await expect(outcome).resolves.toMatch(/RESOURCE_EXHAUSTED/u);
         } finally {
             vi.useRealTimers();
         }

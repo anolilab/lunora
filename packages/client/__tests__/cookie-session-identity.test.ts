@@ -569,6 +569,7 @@ describe("c3 — an account switch", () => {
 
         const pending = client.mutation(fnRef("todos.add"), { text: "written by A" });
         // Never let the rejection float.
+        // repo-rule-disable-next-line test-accepts-any-rejection -- the rejection's code is asserted through `onMutationSettled` below
         const outcome = pending.then(
             () => "committed",
             () => "rejected",

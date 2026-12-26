@@ -115,8 +115,8 @@ export const block = { args: {}, kind: "mutation", handler: async (ctx) => {
             releaseLoad.resolve();
             const first = await Promise.race([
                 action.then(
-                    () => "action completed",
-                    () => "action rejected",
+                    () => "action settled",
+                    () => "action settled",
                 ),
                 queued.promise.then(() => "action queued"),
             ]);

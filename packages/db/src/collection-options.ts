@@ -85,7 +85,7 @@ const defaultOnFallback = (event: CheckpointFallbackEvent): void => {
 
     warnedCheckpointFallback = true;
 
-    // eslint-disable-next-line no-console -- a one-time warning for the developer; this package takes no logger
+    // eslint-disable-next-line no-console -- a diagnostic for the developer, written once per process
     console.warn(
         `[@lunora/db] released an optimistic overlay via the ${String(event.waitedMs)}ms checkpoint fallback: the server confirmed ` +
             `${event.kind} ${String(event.watermark)} but no sync frame ever echoed it. A dropped shape poke or \`settled\` frame is the ` +
