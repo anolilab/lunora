@@ -316,6 +316,36 @@ describe("fake scheduler", () => {
         expect(log).toHaveLength(2);
     });
 
+    it("keeps the pending job when the mutation that replaced it throws", async () => {
+        expect.assertions(2);
+
+        const t = start();
+        const jobId = await t.mutation(scheduleAppend, { delayMs: 1000, message: "old" });
+
+        await expect(
+            t.mutation(async (ctx) => {
+                await ctx.scheduler.cancel(jobId);
+                await ctx.scheduler.runAfter(1000, "log:appendLog", { message: "new" });
+
+                throw new Error("rolled back");
+            }),
+        ).rejects.toThrow("rolled back");
+
+        await t.scheduler.advance(1000);
+
+        await expect(t.query(readLog, {})).resolves.toMatchObject([{ message: "old" }]);
+    });
+
+    it("cancels a job the same mutation scheduled", async () => {
+        expect.assertions(2);
+
+        const t = start();
+        const answer = await t.mutation(async (ctx) => ctx.scheduler.cancel(await ctx.scheduler.runAfter(1000, "log:appendLog", { message: "never" })));
+
+        expect(answer).toStrictEqual({ cancelled: true });
+        expect(t.scheduler.list()).toStrictEqual([]);
+    });
+
     it("cancel removes the job from the queue and returns cancelled: true", async () => {
         expect.assertions(3);
 

@@ -186,7 +186,9 @@ that is also its answer for a job an earlier hand-off delivered without the shar
 may already have run.
 Entries are listed oldest first, parked or not. Both are admin RPCs (`__lunora_admin__:retryOutboxEntry`
 and `dropOutboxEntry`), are recorded in the audit log, and act on one
-shard at a time. The MCP server's `lunora_get_schedule_outbox` tool reads the
+shard at a time. The list also holds the cancels (`cancel:<job id>`) and the
+[queue sends](/docs/packages/queue) (`queue:<uuid>`) a mutation made and the shard has not
+been able to hand over; dropping one of those discards the call. The MCP server's `lunora_get_schedule_outbox` tool reads the
 same list.
 
 ### Retry policy
@@ -224,6 +226,21 @@ the action first:
 ```ts
 const { cancelled } = await ctx.scheduler.cancel(reminderId);
 ```
+
+In a mutation a `cancel` waits for the commit too, so replacing a pending job is
+safe: when the mutation rolls back, the old job is still there and the new one was
+never scheduled.
+
+```ts
+await ctx.scheduler.cancel(row.jobId);
+const jobId = await ctx.scheduler.runAfter(60_000, internal.reminders.send, { id });
+await ctx.db.patch("reminders", id, { jobId });
+```
+
+`cancelled` then says whether the job was still waiting or running when the mutation
+asked. A job due in the same instant can still start before the commit, so its handler
+should check the row it is about. A job scheduled earlier in the same mutation is dropped
+on the spot and never reaches the scheduler. An action's `cancel` is sent at once.
 
 `get(id)` reports where a job is in its life as `state`: `pending`, `running`,
 then how it ended — `succeeded` (the dispatch returned 2xx; for a workflow or

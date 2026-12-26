@@ -145,14 +145,27 @@ describe("recording ctx.queues", () => {
         ]);
     });
 
-    it("keeps a send made by a mutation that then threw, as production does", async () => {
+    it("records nothing for a mutation that sent and then threw, as production sends nothing", async () => {
         expect.assertions(3);
 
         const t = start({ queues: ["jobs"] });
 
         await expect(t.mutation(placeOrderThenFail, { item: "lamp" })).rejects.toThrow("payment declined");
-        // The write rolled back; the send did not.
         await expect(t.run(async (ctx) => ctx.db.query("orders").collect())).resolves.toStrictEqual([]);
+        expect(t.queues.sent("jobs")).toStrictEqual([]);
+    });
+
+    it("records an action's send even when the action then throws", async () => {
+        expect.assertions(2);
+
+        const t = start({ queues: ["jobs"] });
+        const sendThenFail = action.input({}).action(async ({ ctx }) => {
+            await (ctx as unknown as WithQueues).queues.jobs.send({ kind: "fulfil" });
+
+            throw new Error("card reader offline");
+        });
+
+        await expect(t.action(sendThenFail, {})).rejects.toThrow("card reader offline");
         expect(t.queues.sent("jobs")).toHaveLength(1);
     });
 
@@ -251,12 +264,12 @@ describe("recording ctx.queues", () => {
             t.mutation(async (ctx) => {
                 await (ctx as unknown as WithQueues).queues.jobs.send("x".repeat(200 * 1024));
             }),
-        ).rejects.toThrow(/over the Cloudflare Queues limit of 131072 \(128 KB\)/u);
+        ).rejects.toThrow(/over the Cloudflare Queues limit of 128000/u);
         await expect(
             t.mutation(async (ctx) => {
                 await (ctx as unknown as WithQueues).queues.jobs.sendBatch([{ body: chunk }, { body: chunk }, { body: chunk }]);
             }),
-        ).rejects.toThrow(/over the Cloudflare Queues limit of 262144 \(256 KB\)/u);
+        ).rejects.toThrow(/over the Cloudflare Queues limit of 256000/u);
         expect(t.queues.sent("jobs")).toStrictEqual([]);
 
         await t.mutation(async (ctx) => {

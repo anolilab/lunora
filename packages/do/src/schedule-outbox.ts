@@ -1,8 +1,8 @@
 /**
- * Durable custody for a shard's deferred `ctx.scheduler` calls: the outbox the
- * generated `buildCtx` records into inside the mutation's transaction, the retry
- * loop that re-offers what never reached the scheduler, and the operator's drop
- * and retry.
+ * Durable custody for a shard's deferred `ctx.scheduler` calls and queue sends:
+ * the outbox the generated `buildCtx` records into inside the mutation's
+ * transaction, the retry loop that re-offers what never reached the scheduler or
+ * the queue, and the operator's drop and retry.
  *
  * Owns the in-memory hand-off and drop bookkeeping and reaches the shard only
  * through {@link ScheduleOutboxHost}. `ShardDO` keeps the protected
@@ -27,6 +27,8 @@ import {
     trimScheduleOutbox,
 } from "@lunora/shard-engine";
 import { decodeWire, isPlainObject } from "@lunora/wire";
+
+import { heldCallKind, heldCancelId } from "../../../shared/held-call-id";
 
 /**
  * The trace a log line is stamped with. Structurally `ShardDO`'s `TraceRefLike`,
@@ -269,6 +271,43 @@ const retriesForever = (envelope: ScheduleOutboxEnvelope): boolean => {
     return isPlainObject(retry) && retry["forever"] === true;
 };
 
+/** The slice of a Cloudflare `Queue` producer binding a stored send is replayed through. */
+interface QueueSenderLike {
+    send: (body: unknown, options?: Record<string, unknown>) => Promise<unknown>;
+    sendBatch: (messages: Iterable<{ body: unknown }>, options?: Record<string, unknown>) => Promise<unknown>;
+}
+
+interface StoredQueueSend {
+    batch: boolean;
+    messages: (Record<string, unknown> & { body: unknown })[];
+}
+
+const queueSenderOf = (env: unknown, name: string): QueueSenderLike | undefined => {
+    const binding = (env as Record<string, Partial<QueueSenderLike> | undefined> | undefined)?.[name];
+
+    return typeof binding?.send === "function" && typeof binding.sendBatch === "function" ? (binding as QueueSenderLike) : undefined;
+};
+
+const isStoredQueueSend = (args: unknown): args is StoredQueueSend =>
+    isPlainObject(args) && typeof args["batch"] === "boolean" && Array.isArray(args["messages"]) && args["messages"].every((message) => isPlainObject(message));
+
+/** `options` with its delay shortened by the time the send spent in custody, so it is still delivered when it was meant to be. */
+const withRemainingDelay = <T extends Record<string, unknown>>(options: T, heldSince: number): T =>
+    typeof options["delaySeconds"] === "number"
+        ? { ...options, delaySeconds: Math.max(0, options["delaySeconds"] - Math.floor((Date.now() - heldSince) / 1000)) }
+        : options;
+
+const replayQueueSend = async (queue: QueueSenderLike, send: StoredQueueSend, envelope: ScheduleOutboxEnvelope): Promise<void> => {
+    const options = envelope.options === undefined ? undefined : withRemainingDelay(envelope.options, envelope.when);
+
+    await (send.batch
+        ? queue.sendBatch(
+              send.messages.map((message) => withRemainingDelay(message, envelope.when)),
+              options,
+          )
+        : queue.send(send.messages[0]?.body, options));
+};
+
 /** A refusal of the call itself, which no later attempt can change. */
 const isRefusedAsInvalid = (error: unknown): error is LunoraErrorLike =>
     isLunoraError(error) && (error.code === "INVALID_INPUT" || error.code === "INVALID_SCHEDULE_ID");
@@ -306,6 +345,8 @@ const SCHEDULE_OUTBOX_RETENTION_MS = 604_800_000;
 interface ScheduleOutboxHost {
     /** `ShardDO.admitScheduleRate`: the per-target schedule budget the facade consults. */
     admitScheduleRate: (target: string) => number | undefined;
+    /** The Worker `env`, for the queue bindings a stored send is replayed through. */
+    env: () => unknown;
     /** The in-memory log ring the Studio reads; outbox parks and drops are reported there. */
     logs: () => LogBuffer;
     recordAudit: (call: Record<string, unknown>, op: string, fields?: { detail?: Record<string, unknown>; id?: string }) => void;
@@ -575,7 +616,8 @@ class ScheduleOutboxRunner {
             let held = true;
 
             try {
-                held = await cancelScheduleOutboxJob(this.host.scheduler(), id);
+                // A stored cancel or queue send is no job, so the scheduler has nothing to take back.
+                held = heldCallKind(id) !== "schedule" || (await cancelScheduleOutboxJob(this.host.scheduler(), id));
             } catch (error) {
                 cancelError = error instanceof Error ? error : new Error(String(error));
             }
@@ -704,14 +746,14 @@ class ScheduleOutboxRunner {
         // With no scheduler the retry loop has nothing to offer the row to, and no retry changes a refusal of the call itself.
         if (
             row.createdAt !== token ||
-            this.host.scheduler() === undefined ||
+            (heldCallKind(id) !== "queue" && this.host.scheduler() === undefined) ||
             isRefusedAsInvalid(error) ||
             (isLunoraError(error) && error.code === "DUPLICATE_SCHEDULE_ID")
         ) {
             return false;
         }
 
-        const message = `deferred schedule ${id} was not handed to the scheduler: ${error instanceof Error ? error.message : String(error)}. Its mutation committed; the shard keeps the job and retries.`;
+        const message = `deferred call ${id} was not handed over: ${error instanceof Error ? error.message : String(error)}. Its mutation committed; the shard keeps the call and retries.`;
 
         // eslint-disable-next-line no-console -- the log ring below dies with the instance, and the caller is not told
         console.warn(`[@lunora/do] ${message}`);
@@ -801,7 +843,7 @@ class ScheduleOutboxRunner {
         // this one, so the snapshot may predate an operator's drop, requeue or park.
         // The row is read again, synchronously with the claim below, and that read is
         // what gets replayed. A cancel in flight, or an attempt a drop covers, owns the id until it settles.
-        const fenced = this.scheduleOutboxFences(snapshot.id).length > 0;
+        const fenced = this.scheduleOutboxFences(snapshot.id).length > 0 || this.isScheduleOutboxCancelOutstanding(snapshot.id);
         const entry = fenced ? undefined : readDueScheduleOutboxEntry(sql, snapshot.id, Date.now());
         const state = readScheduleOutboxState(sql, snapshot.id);
 
@@ -820,12 +862,13 @@ class ScheduleOutboxRunner {
 
         const { envelope } = stored;
         const forever = retriesForever(envelope);
+        const delivery = this.deliveryOf(scheduler, entry.id, stored, state?.createdAt);
 
-        if (scheduler === undefined) {
+        if ("reason" in delivery) {
             if (forever) {
                 this.deferScheduleOutboxEntry(sql, entry.id, attempts, true, trace);
             } else {
-                this.parkScheduleOutboxEntry(sql, entry.id, attempts, envelope.target, "no scheduler is configured on this shard", trace);
+                this.parkScheduleOutboxEntry(sql, entry.id, attempts, envelope.target, delivery.reason, trace);
             }
 
             return false;
@@ -838,15 +881,7 @@ class ScheduleOutboxRunner {
         this.scheduleOutboxAttempts.set(entry.id, awaiting);
 
         try {
-            // `runAt`, never `runAfter`: the envelope stores the absolute instant
-            // the caller asked for, so an entry that spent an hour in custody still
-            // fires when it was meant to rather than an hour late.
-            await (scheduler.runAt as (timestampMs: number, target: never, args: never, options?: never) => Promise<string>)(
-                envelope.when,
-                envelope.target as never,
-                stored.args as never,
-                { ...envelope.options, ...replayDedupKey(envelope.options, entry.id, state?.createdAt), id: entry.id } as never,
-            );
+            await delivery.deliver();
 
             await this.settleScheduleOutboxHandOff(sql, scheduler, entry.id, attempt, this.wasScheduleOutboxDropped(entry.id, attempt), true, trace);
         } catch (error) {
@@ -856,6 +891,59 @@ class ScheduleOutboxRunner {
         }
 
         return false;
+    }
+
+    /** How to replay a stored call, or `reason` why this shard has nothing to replay it through. */
+    private deliveryOf(
+        scheduler: SchedulerLike | undefined,
+        id: string,
+        { args, envelope }: { args: unknown; envelope: ScheduleOutboxEnvelope },
+        createdAt: number | undefined,
+    ): { deliver: () => Promise<unknown> } | { reason: string } {
+        const kind = heldCallKind(id);
+
+        if (kind === "queue") {
+            const name = String(envelope.target);
+            const queue = queueSenderOf(this.host.env(), name);
+
+            if (!isStoredQueueSend(args)) {
+                return { reason: "its stored payload is not a queue send" };
+            }
+
+            return queue === undefined
+                ? { reason: `this Worker has no queue binding "${name}"` }
+                : { deliver: async () => replayQueueSend(queue, args, envelope) };
+        }
+
+        if (scheduler === undefined) {
+            return { reason: "no scheduler is configured on this shard" };
+        }
+
+        if (kind === "cancel") {
+            return { deliver: async () => cancelScheduleOutboxJob(scheduler, String(envelope.target)) };
+        }
+
+        // `runAt`, never `runAfter`: the envelope stores the absolute instant
+        // the caller asked for, so an entry that spent an hour in custody still
+        // fires when it was meant to rather than an hour late.
+        return {
+            deliver: async () =>
+                (scheduler.runAt as (timestampMs: number, target: never, args: never, options?: never) => Promise<string>)(
+                    envelope.when,
+                    envelope.target as never,
+                    args as never,
+                    { ...envelope.options, ...replayDedupKey(envelope.options, id, createdAt), id } as never,
+                ),
+        };
+    }
+
+    /**
+     * Whether a cancel of job `id` committed and has not reached the scheduler yet. A schedule under
+     * that id waits for it: sent first it would be refused as a duplicate of the job being cancelled,
+     * or be the job the late cancel removes. A parked cancel is one the shard gave up on, so it holds nothing back.
+     */
+    private isScheduleOutboxCancelOutstanding(id: string): boolean {
+        return heldCallKind(id) === "schedule" && readDueScheduleOutboxEntry(this.host.sql(), heldCancelId(id), Number.MAX_SAFE_INTEGER) !== undefined;
     }
 
     /**
@@ -870,8 +958,8 @@ class ScheduleOutboxRunner {
             // Covered by a drop already: it never goes out, and waits for nothing. Otherwise a newer
             // schedule must not meet an id-only cancel for the old one at the scheduler, so it goes out
             // only once nothing that could still send one is left.
-            if (!this.isScheduleOutboxTokenDropped(id, token) && !(await this.awaitScheduleOutboxFences(id))) {
-                // Still fenced at the deadline. The call stays in custody, live, and the retry loop
+            if (!this.isScheduleOutboxTokenDropped(id, token) && (!(await this.awaitScheduleOutboxFences(id)) || this.isScheduleOutboxCancelOutstanding(id))) {
+                // Still fenced at the deadline, or behind a cancel of the same job that has to be retried. The call stays in custody, live, and the retry loop
                 // hands it off once the fences clear; the reply does not wait on another job's RPC.
                 this.armFirstScheduleOutboxRetry();
 
@@ -1120,7 +1208,7 @@ class ScheduleOutboxRunner {
     /** A hand-off that threw: end custody if the scheduler turns out to hold the job, else defer or park the entry. */
     private async settleFailedScheduleOutboxAttempt(
         sql: SqlExec,
-        scheduler: SchedulerLike,
+        scheduler: SchedulerLike | undefined,
         failed: {
             attempt: ScheduleOutboxAttempt;
             attempts: number;
@@ -1196,6 +1284,13 @@ class ScheduleOutboxRunner {
             if (readScheduleOutboxState(sql, id)?.createdAt === attempt.token) {
                 forgetScheduleOutbox(sql, id);
             }
+
+            return;
+        }
+
+        // A cancel or a queue send that went out cannot be taken back, so there is only the row to end.
+        if (heldCallKind(id) !== "schedule") {
+            forgetScheduleOutbox(sql, id);
 
             return;
         }
@@ -1281,14 +1376,14 @@ class ScheduleOutboxRunner {
         }
     }
 
-    /** Park one entry and say so at `error` — a job was promised to a caller and will not be enqueued. */
+    /** Park one entry and say so at `error` — a call was promised to a caller and will not land. */
     private parkScheduleOutboxEntry(sql: SqlExec, id: string, attempts: number, target: unknown, why: string, trace?: TraceRef): void {
         parkScheduleOutbox(sql, id, attempts, Date.now());
 
         this.host.logs().push({
             functionPath: "scheduler:outbox",
             level: "error",
-            message: `deferred schedule ${id} (target ${target === undefined ? "<unreadable>" : JSON.stringify(target)}) will not be enqueued: ${why}. Its mutation committed; the job did not.`,
+            message: `deferred call ${id} (target ${target === undefined ? "<unreadable>" : JSON.stringify(target)}) will not be handed over: ${why}. Its mutation committed; the call did not land.`,
             timestamp: Date.now(),
             traceId: trace?.traceId,
         });

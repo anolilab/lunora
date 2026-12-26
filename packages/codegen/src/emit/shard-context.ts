@@ -147,6 +147,12 @@ ${actionOnlyBuild.replaceAll(/^(?=.)/gmu, "    ")}${actionOnlyFields.map((field)
 `
         : "";
     // A composed mutation emits whatever ctx composed it, even one with no kind of its own.
+    const composedSendsDescriptors = [...(queuesBuild === "" ? [] : ["queues"]), ...(topicsBuild === "" ? [] : ["topics"])]
+        .map(
+            (field) => `
+                                ${field}: { configurable: true, enumerable: true, value: ${field}For(mutationScheduler), writable: true },`,
+        )
+        .join("");
     const composedEventsDescriptor = hasEvents ? `\n                                events: ${eventsDescriptor.replaceAll("\n", "\n                ")},` : "";
     const queryViewEventsDelete = hasEvents ? "                    delete descriptors.events;\n" : "";
 
@@ -488,7 +494,7 @@ ${
                                 fetch: { configurable: true, enumerable: true, value: refuseFetch, writable: true },
                                 random: { configurable: true, enumerable: true, value: mutationRandom, writable: true },
                                 scheduler: { configurable: true, enumerable: true, value: mutationScheduler, writable: true },
-                                storage: { configurable: true, enumerable: true, value: withDeferredDeletes(storage), writable: true },${composedEventsDescriptor}
+                                storage: { configurable: true, enumerable: true, value: withDeferredDeletes(storage), writable: true },${composedSendsDescriptors}${composedEventsDescriptor}
                             });
 
                             this.guardRemoteSideEffects(composed, "mutation");
