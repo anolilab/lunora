@@ -26,6 +26,9 @@ import { pathToFileURL } from "node:url";
 
 import semver from "semver";
 
+/** Code-unit order: `localeCompare` follows the machine's locale and ICU data, so a generated file would differ between machines. */
+const compareCodeUnits = (left, right) => (left === right ? 0 : left < right ? -1 : 1);
+
 /** Prerelease channels, lowest precedence first. SemVer compares the identifiers as text, which gives this order. */
 const PRERELEASE_CHANNELS = ["alpha", "beta", "next"];
 
@@ -57,7 +60,7 @@ const publishedPackages = (cwd) =>
             }
         })
         .filter(({ manifest }) => manifest.private !== true)
-        .sort((a, b) => a.manifest.name.localeCompare(b.manifest.name));
+        .sort((a, b) => compareCodeUnits(a.manifest.name, b.manifest.name));
 
 const lastTag = (cwd, branch) => {
     const patterns = PRERELEASE_CHANNELS.includes(branch)

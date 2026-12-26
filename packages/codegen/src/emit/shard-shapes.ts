@@ -1,5 +1,7 @@
 import type { RlsPoliciesResult } from "@lunora/shard-engine";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
+
 /**
  * The emitted ShardDO's local-first sync overrides — `resolveShape`, the
  * custom-mutator watermark guard, the boot-time shape read-policy check — and
@@ -129,7 +131,7 @@ ${shapeResolveEntry}
     // without shapes or without read policies keeps a byte-identical `shard.ts`.
     const shapeReadPolicyTables = hasShapes
         ? [...new Set(rlsData.policies.filter((policy) => policy.on === "read" && policy.table !== "").map((policy) => policy.table))].toSorted((a, b) =>
-              a.localeCompare(b),
+              compareCodeUnits(a, b),
           )
         : [];
     const shapeReadPolicyAssertion =

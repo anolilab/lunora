@@ -11,6 +11,9 @@ import { readdirSync, existsSync, writeFileSync, statSync } from "node:fs";
 import { resolve, join, relative, basename } from "node:path";
 import * as prettier from "prettier";
 
+/** Code-unit order: `localeCompare` follows the machine's locale and ICU data, so a generated file would differ between machines. */
+const compareCodeUnits = (left, right) => (left === right ? 0 : left < right ? -1 : 1);
+
 /**
  * Pairs of package labels and their corresponding paths
  * @typedef {[string, string]} LabelerPair
@@ -113,7 +116,7 @@ const readPairsFromFs = () => {
     });
 
     // Sort by package name in alphabetical order
-    pairs.sort((a, b) => a[0].localeCompare(b[0]));
+    pairs.sort((a, b) => compareCodeUnits(a[0], b[0]));
 
     return pairs;
 };

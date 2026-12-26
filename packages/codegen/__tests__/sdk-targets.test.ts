@@ -189,7 +189,7 @@ describe("model names that differ only in case", () => {
             .map(([, contents]) => contents)
             .join("\n");
 
-        expect(undeclared).toStrictEqual(["UsersGetByIdArgs", "UsersGetByIDArgs"]);
+        expect(undeclared).toStrictEqual(["UsersGetByIDArgs", "UsersGetByIdArgs"]);
         expect(surface).not.toMatch(/UsersGetByIdArgs/iu);
     });
 

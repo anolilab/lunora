@@ -1,6 +1,7 @@
 import type { CallExpression, Project, PropertyAccessExpression, SourceFile } from "ts-morph";
 import { Node } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import type { HttpRouteIR, ValidatorIR } from "../ir";
 import { parseObjectShape, parseValidator, resolveObjectLiteral } from "../parse-validator";
 import { listLunoraSourceFiles, lunoraRelativePath, unwrapToCallExpression } from "./ast";
@@ -161,7 +162,7 @@ const discoverHttpRoutes = (project: Project, lunoraDirectory: string): HttpRout
         routes.push(...discoverFileRoutes(source, relativePath));
     }
 
-    routes.sort((a, b) => `${a.method} ${a.path}`.localeCompare(`${b.method} ${b.path}`) || a.filePath.localeCompare(b.filePath));
+    routes.sort((a, b) => compareCodeUnits(`${a.method} ${a.path}`, `${b.method} ${b.path}`) || compareCodeUnits(a.filePath, b.filePath));
 
     return routes;
 };

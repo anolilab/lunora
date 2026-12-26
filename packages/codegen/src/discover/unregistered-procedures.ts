@@ -4,6 +4,7 @@ import type { Finding } from "@lunora/advisor";
 import type { ExportDeclaration, ExportedDeclarations, Project, SourceFile, Type, VariableDeclaration } from "ts-morph";
 import { Node } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { isBindingName } from "../reserved-words";
 import { listLunoraSourceFiles, lunoraRelativePath, unwrapExpression } from "./ast";
 import { exportedVariableDeclarationsOf, exportNamesOfDeclaration, isAddressableExportName } from "./attribution";
@@ -673,7 +674,7 @@ const discoverUnregisteredProcedures = (project: Project, lunoraDirectory: strin
         findings.push(typeCheckUnavailable(first));
     }
 
-    return findings.toSorted((a, b) => a.cacheKey.localeCompare(b.cacheKey));
+    return findings.toSorted((a, b) => compareCodeUnits(a.cacheKey, b.cacheKey));
 };
 
 export default discoverUnregisteredProcedures;

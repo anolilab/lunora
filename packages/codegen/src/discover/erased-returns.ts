@@ -2,6 +2,7 @@ import type { Finding } from "@lunora/advisor";
 import type { Node as TsNode } from "ts-morph";
 import { Node } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { lunoraRelativePath } from "./ast";
 
 /** One return/output type that could not be rendered into `_generated/` and became `unknown`. */
@@ -186,7 +187,7 @@ const erasedReturnFindings = (records: ReadonlyArray<ErasedReturn>, lunoraDirect
         byKey.set(finding.cacheKey, finding);
     }
 
-    return [...byKey.values()].toSorted((a, b) => a.cacheKey.localeCompare(b.cacheKey));
+    return [...byKey.values()].toSorted((a, b) => compareCodeUnits(a.cacheKey, b.cacheKey));
 };
 
 export type { ErasedReturn };

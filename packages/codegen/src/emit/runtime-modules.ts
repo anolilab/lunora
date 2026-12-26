@@ -1,3 +1,4 @@
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import type { CronJobIR, JurisdictionIR, TableIR, VectorIndexIR } from "../ir";
 import { isShardByTable } from "../ir";
 import { baseSpecifiers, GENERATED_HEADER } from "./shared";
@@ -253,7 +254,7 @@ export const LUNORA_CRONS: Record<string, ReadonlyArray<LunoraCronJob>> = {${map
  */
 const emitVectors = (vectorIndexes: ReadonlyArray<VectorIndexIR>): string => {
     const entries = [...vectorIndexes]
-        .toSorted((a, b) => a.name.localeCompare(b.name))
+        .toSorted((a, b) => compareCodeUnits(a.name, b.name))
         .map((index) => {
             const parts = [`name: ${JSON.stringify(index.name)}`, `table: ${JSON.stringify(index.table)}`];
 

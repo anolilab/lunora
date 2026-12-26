@@ -23,6 +23,7 @@ import type {
 } from "ts-morph";
 import { Node, SyntaxKind, ts, VariableDeclarationKind } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import type { CallSiteScope, FunctionIR } from "../ir";
 import { isBindingName } from "../reserved-words";
 import { descendantsOfKind, isWriteTarget, outermostValueWrapper, unwrapExpression } from "./ast";
@@ -590,9 +591,7 @@ const helperReachOf = (helpers: ReadonlyArray<TopLevelDeclaration>, references: 
         }
     }
 
-    return new Map(
-        [...callers].map(([helper, names]) => [helper, { callers: [...names].toSorted((a, b) => a.localeCompare(b)), untracked: untracked.has(helper) }]),
-    );
+    return new Map([...callers].map(([helper, names]) => [helper, { callers: [...names].toSorted(compareCodeUnits), untracked: untracked.has(helper) }]));
 };
 
 /** Build (or reuse) the attribution index of one parsed file. */

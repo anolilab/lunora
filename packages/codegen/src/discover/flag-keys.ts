@@ -1,6 +1,7 @@
 import type { CallExpression, Project, PropertyAccessExpression } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { descendantsOfKind, listLunoraSourceFiles } from "./ast";
 import { isContextSurface } from "./context-root";
 
@@ -92,7 +93,7 @@ const discoverFlagKeys = (project: Project, lunoraDirectory: string): FlagKey[] 
         .map(([key, type]) => {
             return { key, type };
         })
-        .toSorted((a, b) => a.key.localeCompare(b.key));
+        .toSorted((a, b) => compareCodeUnits(a.key, b.key));
 };
 
 export { discoverFlagKeys };

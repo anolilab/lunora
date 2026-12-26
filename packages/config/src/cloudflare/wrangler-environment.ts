@@ -1,5 +1,6 @@
 /** Resolving the `--env` view of a wrangler config: which keys an environment inherits from the top level and which it must redeclare. */
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { isPlainObject } from "./guards";
 import type { WranglerConfig } from "./wrangler-config";
 
@@ -125,7 +126,7 @@ const mergeWranglerEnvironment = (wrangler: WranglerConfig, environment: string 
     const envBlock = environments !== undefined && Object.hasOwn(environments, environment) ? environments[environment] : undefined;
 
     if (envBlock === undefined) {
-        const declared = Object.keys(wrangler.env ?? {}).toSorted((a, b) => a.localeCompare(b));
+        const declared = Object.keys(wrangler.env ?? {}).toSorted(compareCodeUnits);
         const declaredSuffix = declared.length > 0 ? ` (declared: ${declared.join(", ")}).` : " (no environments are declared).";
 
         return {

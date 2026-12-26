@@ -1,6 +1,7 @@
 import type { DoStatement, Expression, ForStatement, Node as TsNode, Project, WhileStatement } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import type { UnboundedLoopIR } from "../ir";
 import { collectNodeRows, isFunctionLike, isSameNode, unwrapExpression } from "./ast";
 import { callSiteScopeOf } from "./attribution";
@@ -94,6 +95,6 @@ const discoverUnboundedLoops = (project: Project, lunoraDirectory: string): Unbo
         ...collectNodeRows(project, lunoraDirectory, SyntaxKind.WhileStatement, rowOf),
         ...collectNodeRows(project, lunoraDirectory, SyntaxKind.ForStatement, rowOf),
         ...collectNodeRows(project, lunoraDirectory, SyntaxKind.DoStatement, rowOf),
-    ].toSorted((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
+    ].toSorted((a, b) => compareCodeUnits(a.file, b.file) || a.line - b.line);
 
 export default discoverUnboundedLoops;

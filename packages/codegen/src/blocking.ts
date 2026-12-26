@@ -13,10 +13,11 @@
  */
 import type { Finding } from "@lunora/advisor";
 
+import { compareCodeUnits } from "../../../shared/compare-code-units";
 import type { PlatformDiagnostic } from "./platform-target";
 import type { CodegenResult } from "./run-codegen";
 
-const sortedUniqueNames = (names: Iterable<string>): ReadonlyArray<string> => [...new Set(names)].toSorted((a, b) => a.localeCompare(b));
+const sortedUniqueNames = (names: Iterable<string>): ReadonlyArray<string> => [...new Set(names)].toSorted(compareCodeUnits);
 
 /** Deduplicated, sorted names of every ERROR-level advisory in `advisories`. */
 const errorAdvisoryNames = (advisories: ReadonlyArray<Pick<Finding, "level" | "name" | "suppressed">>): ReadonlyArray<string> =>

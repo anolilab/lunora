@@ -6,6 +6,7 @@ import type { CallExpression, Expression, Identifier, Project, SourceFile } from
 import { Node, SyntaxKind } from "ts-morph";
 
 import { agentClassName, agentDefaultName, voiceBindingName, voiceClassName } from "../../../../shared/agent-naming";
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { diagnosticAt } from "../diagnostics";
 import type { AgentIR } from "../ir";
 import { findObjectProperty, stringPropertyFor, unwrapToCallExpression } from "./ast";
@@ -241,7 +242,7 @@ const discoverAgents = (project: Project, lunoraDirectory: string): AgentIR[] =>
     const source = project.getSourceFile(agentsPath) ?? project.addSourceFileAtPath(agentsPath);
     const agents = agentsFromSource(source);
 
-    agents.sort((a, b) => a.exportName.localeCompare(b.exportName));
+    agents.sort((a, b) => compareCodeUnits(a.exportName, b.exportName));
     assertUniqueNames(agents);
 
     return agents;

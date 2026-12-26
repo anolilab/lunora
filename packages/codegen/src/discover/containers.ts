@@ -22,6 +22,7 @@ import type {
 } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { diagnosticAt } from "../diagnostics";
 import type { ContainerImageIR, ContainerIR, DefaultScheduledContainerIR, DurableObjectScheduledContainerIR } from "../ir";
 import {
@@ -716,7 +717,7 @@ const discoverContainers = (project: Project, lunoraDirectory: string): Containe
     const source = project.getSourceFile(containersPath) ?? project.addSourceFileAtPath(containersPath);
     const containers = containersFromSource(source);
 
-    containers.sort((a, b) => a.exportName.localeCompare(b.exportName));
+    containers.sort((a, b) => compareCodeUnits(a.exportName, b.exportName));
 
     return containers;
 };

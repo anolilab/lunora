@@ -7,6 +7,7 @@ import { workflowClassName, workflowDefaultName } from "@lunora/workflow";
 import type { CallExpression, Expression, Identifier, ObjectLiteralExpression, Project, PropertyAccessExpression, SourceFile } from "ts-morph";
 import { Node, SyntaxKind, VariableDeclarationKind } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { diagnosticAt } from "../diagnostics";
 import type { HandlerSiteIR, WorkflowIR, WorkflowStepIR } from "../ir";
 import { declarationLineOf, findObjectProperty, lunoraRelativePath, stringPropertyFor, unwrapToCallExpression } from "./ast";
@@ -432,7 +433,7 @@ const discoverWorkflows = (project: Project, lunoraDirectory: string): WorkflowI
     const source = project.getSourceFile(workflowsPath) ?? project.addSourceFileAtPath(workflowsPath);
     const workflows = workflowsFromSource(source, lunoraDirectory);
 
-    workflows.sort((a, b) => a.exportName.localeCompare(b.exportName));
+    workflows.sort((a, b) => compareCodeUnits(a.exportName, b.exportName));
     assertUniqueNames(workflows);
 
     return workflows;

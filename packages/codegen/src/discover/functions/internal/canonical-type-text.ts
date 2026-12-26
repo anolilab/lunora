@@ -1,15 +1,8 @@
 import { ts } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../../../shared/compare-code-units";
+
 const PREFIX = "type T = ";
-
-// Code-unit order, not `localeCompare`: generated output must not depend on the machine's locale.
-const compareCodeUnits = (left: string, right: string): number => {
-    if (left === right) {
-        return 0;
-    }
-
-    return left < right ? -1 : 1;
-};
 
 const hasParseError = (node: ts.Node): boolean => {
     // eslint-disable-next-line no-bitwise -- NodeFlags is a bit set
@@ -89,4 +82,6 @@ const canonicalTypeText = (rendered: string): string => {
     return canonicalNodeText(statement.type, source);
 };
 
-export { canonicalTypeText, compareCodeUnits };
+export { canonicalTypeText };
+
+export { compareCodeUnits } from "../../../../../../shared/compare-code-units";

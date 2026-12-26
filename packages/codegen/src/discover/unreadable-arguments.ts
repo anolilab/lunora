@@ -2,6 +2,7 @@ import type { Finding } from "@lunora/advisor";
 import type { CallExpression, Node as TsNode, Project, SourceFile, VariableDeclaration } from "ts-morph";
 import { Node } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { procedureArgumentObjects } from "../procedure-argument-objects";
 import { findObjectProperty, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
 import { classifyProcedureCall } from "./functions/classify-procedure-call";
@@ -106,7 +107,7 @@ const discoverUnreadableArguments = (project: Project, lunoraDirectory: string):
         }
     }
 
-    return findings.toSorted((a, b) => a.cacheKey.localeCompare(b.cacheKey));
+    return findings.toSorted((a, b) => compareCodeUnits(a.cacheKey, b.cacheKey));
 };
 
 export default discoverUnreadableArguments;

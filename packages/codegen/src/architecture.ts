@@ -7,6 +7,7 @@
  */
 import type { ArchitectureEdge, ArchitectureEdgeKind, ArchitectureManifest, ArchitectureNode, UnresolvedEdge } from "../../../shared/architecture-manifest";
 import { moduleOf } from "../../../shared/architecture-manifest";
+import { compareCodeUnits } from "../../../shared/compare-code-units";
 import { WORKFLOWS_FILENAME } from "./discover/workflows";
 import { GENERATED_HEADER } from "./emit";
 import type {
@@ -331,8 +332,8 @@ const buildArchitecture = (input: ArchitectureInput): ArchitectureManifest => {
     }
 
     return {
-        edges: [...edges.values()].toSorted((a, b) => edgeKey(a).localeCompare(edgeKey(b))),
-        nodes: [...nodes.values()].toSorted((a, b) => a.id.localeCompare(b.id)),
+        edges: [...edges.values()].toSorted((a, b) => compareCodeUnits(edgeKey(a), edgeKey(b))),
+        nodes: [...nodes.values()].toSorted((a, b) => compareCodeUnits(a.id, b.id)),
         modules: input.modules.map((entry) => {
             return {
                 ...(entry.description === undefined ? {} : { description: entry.description }),
@@ -342,7 +343,7 @@ const buildArchitecture = (input: ArchitectureInput): ArchitectureManifest => {
                 tables: [...entry.tables],
             };
         }),
-        unresolved: [...unresolved.values()].toSorted((a, b) => a.file.localeCompare(b.file) || a.line - b.line),
+        unresolved: [...unresolved.values()].toSorted((a, b) => compareCodeUnits(a.file, b.file) || a.line - b.line),
         version: 1,
     };
 };

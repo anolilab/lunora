@@ -1,5 +1,6 @@
 import type { JsonSchema } from "@lunora/values";
 
+import { compareCodeUnits } from "../../../shared/compare-code-units";
 import { moduleTagOf } from "./discover/modules";
 import { GENERATED_HEADER } from "./emit";
 import type { FunctionIR, ModuleIR } from "./ir";
@@ -134,7 +135,7 @@ const buildOpenRpcDocument = (input: OpenRpcEmitInput): Record<string, unknown> 
     const modules = input.modules ?? [];
     const methods = rpcFunctions
         .map((definition) => rpcMethod(definition, moduleTagOf(modules, definition.filePath)))
-        .toSorted((a, b) => (a.name as string).localeCompare(b.name as string));
+        .toSorted((a, b) => compareCodeUnits(a.name as string, b.name as string));
 
     const document = {
         info: {

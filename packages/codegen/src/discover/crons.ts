@@ -5,6 +5,7 @@ import isValidCronExpression from "@lunora/scheduler/validate";
 import type { CallExpression, Identifier, ObjectLiteralExpression, Project, PropertyAccessExpression, SourceFile } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { CodegenDiagnosticError, diagnosticAt } from "../diagnostics";
 import type { AgentIR, CronJobIR, WorkflowIR } from "../ir";
 import { isCronSourceModule } from "../module-specifiers";
@@ -537,7 +538,7 @@ const discoverCrons = (
         }
     }
 
-    crons.sort((a, b) => a.name.localeCompare(b.name));
+    crons.sort((a, b) => compareCodeUnits(a.name, b.name));
     assertUniqueNames(crons);
 
     return crons;

@@ -1,3 +1,4 @@
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import type { IndexIR, SchemaIR, TableIR, ValidatorIR } from "../ir";
 import { SCHEMA_MODULE_PATH } from "./data-model";
 import { rebaseRelativeQualifiers } from "./qualifiers";
@@ -234,8 +235,8 @@ const usedImports = (tables: ReadonlyArray<TableIR>, knownTables: ReadonlySet<st
     }
 
     return {
-        columns: [...columns].toSorted((a, b) => a.localeCompare(b)),
-        indexes: [...indexes].toSorted((a, b) => a.localeCompare(b)),
+        columns: [...columns].toSorted(compareCodeUnits),
+        indexes: [...indexes].toSorted(compareCodeUnits),
         needsAnyColumn,
         needsId,
     };
@@ -249,7 +250,7 @@ const renderDrizzleFile = (tables: ReadonlyArray<TableIR>, useUmbrella = false):
     const base = baseSpecifiers(useUmbrella);
     const knownTables = new Set(tables.map((table) => table.name));
     const { columns, indexes, needsAnyColumn, needsId } = usedImports(tables, knownTables);
-    const importParts = [...indexes, ...columns].toSorted((a, b) => a.localeCompare(b));
+    const importParts = [...indexes, ...columns].toSorted(compareCodeUnits);
 
     const tableBlocks = tables.map((table) => renderDrizzleTable(table, knownTables)).join("\n\n");
 
