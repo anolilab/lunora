@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.267](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.266...@lunora/shard-engine@1.0.0-alpha.267) (2026-12-26)
+
+- feat(codegen,cli,do,runtime): run data migrations on .global() tables (#2308)
+
 ## @lunora/shard-engine [1.0.0-alpha.266](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.265...@lunora/shard-engine@1.0.0-alpha.266) (2026-12-26)
 
 - fix(shard-engine,sql-store): count trigger recursion per chain (#2302)

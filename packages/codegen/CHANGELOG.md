@@ -1,3 +1,9 @@
+## @lunora/codegen [1.0.0-alpha.517](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.516...@lunora/codegen@1.0.0-alpha.517) (2026-12-26)
+
+- fix(codegen): judge a nested widening by own keys and by the record key (#2311)
+- feat(codegen,cli,do,runtime): run data migrations on .global() tables (#2308)
+- fix(codegen): type an unreadable nested v.object as unknown and report it (#2306)
+
 ## @lunora/codegen [1.0.0-alpha.516](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.515...@lunora/codegen@1.0.0-alpha.516) (2026-12-26)
 
 - fix(codegen)!: classify a widening nested in a column as safe drift (#2304)
