@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.339](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.338...@lunora/server@1.0.0-alpha.339) (2026-12-26)
+
+- fix(server,client): carry every error field on the HTTP action and the stream error frame (#2316)
+
 ## @lunora/server [1.0.0-alpha.338](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.337...@lunora/server@1.0.0-alpha.338) (2026-12-26)
 
 - fix(server,do,codegen)!: hold queue sends and cancels until the commit (#2300)

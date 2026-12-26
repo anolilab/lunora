@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.518](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.517...@lunora/codegen@1.0.0-alpha.518) (2026-12-26)
+
+- fix(codegen): discover registrations made through a namespace import or an inline default (#2315)
+
 ## @lunora/codegen [1.0.0-alpha.517](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.516...@lunora/codegen@1.0.0-alpha.517) (2026-12-26)
 
 - fix(codegen): judge a nested widening by own keys and by the record key (#2311)

@@ -25,6 +25,32 @@ const recordDevServer = (state: Record<string, unknown> = {}): void => {
     );
 };
 
+/**
+ * Applies `edit` until `milestone` is reached. A watcher opened a moment ago can miss a write made right after it: macOS starts
+ * its file-system event stream asynchronously, so one write may land before the stream is live.
+ */
+const editUntil = async (milestone: Promise<void>, edit: () => void): Promise<void> => {
+    let reached = false;
+
+    const seen = milestone.then(() => {
+        reached = true;
+
+        return true;
+    });
+
+    await vi.waitFor(
+        () => {
+            if (!reached) {
+                edit();
+
+                throw new Error("the edit has not been seen yet");
+            }
+        },
+        { interval: 250, timeout: 25_000 },
+    );
+    await seen;
+};
+
 const textOf = (result: { content: { text: string }[] }): string => result.content.map((part) => part.text).join("");
 
 /**
@@ -324,8 +350,9 @@ describe("lunora mcp serve", () => {
 
             // The watcher is set up right after the ready line, so a rewrite past it is seen.
             await ready;
-            writeFileSync(specPath, JSON.stringify({ methods: [{ name: "notes:list" }] }), "utf8");
-            await announced;
+            await editUntil(announced, () => {
+                writeFileSync(specPath, JSON.stringify({ methods: [{ name: "notes:list" }] }), "utf8");
+            });
 
             expect((connect.mock.calls[0]?.[0].openRpcSpec as () => unknown)()).toStrictEqual({ methods: [{ name: "notes:list" }] });
 
@@ -382,9 +409,10 @@ describe("lunora mcp serve", () => {
             );
 
             await ready;
-            mkdirSync(join(workdir, "lunora", "_generated"), { recursive: true });
-            writeFileSync(specPath, JSON.stringify({ methods: [{ name: "notes:list" }] }), "utf8");
-            await announced;
+            await editUntil(announced, () => {
+                mkdirSync(join(workdir, "lunora", "_generated"), { recursive: true });
+                writeFileSync(specPath, JSON.stringify({ methods: [{ name: "notes:list" }] }), "utf8");
+            });
 
             expect((connect.mock.calls[0]?.[0].openRpcSpec as () => unknown)()).toStrictEqual({ methods: [{ name: "notes:list" }] });
 

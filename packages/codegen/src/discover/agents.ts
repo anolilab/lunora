@@ -11,6 +11,7 @@ import { diagnosticAt } from "../diagnostics";
 import type { AgentIR } from "../ir";
 import { findObjectProperty, stringPropertyFor, unwrapToCallExpression } from "./ast";
 import { addressableExportNameOf } from "./attribution";
+import { namespaceMemberOf } from "./callee";
 import { assertInlineSettings, assertNoSettingInSpread } from "./static-settings";
 
 /** The entries that export `defineAgent`: the barrel and the startup-light `/core`. */
@@ -46,6 +47,10 @@ const isDefineAgent = (identifier: Identifier): boolean => {
 
     return false;
 };
+
+/** Whether a call's callee is `defineAgent`, imported by name or reached through a namespace import. */
+const isDefineAgentCallee = (callee: Node): boolean =>
+    Node.isIdentifier(callee) ? isDefineAgent(callee) : namespaceMemberOf(callee, (specifier) => DEFINE_AGENT_MODULES.has(specifier)) === "defineAgent";
 
 /** Read a property's string-literal value, or throw a located diagnostic. */
 const stringProperty = stringPropertyFor("agent");
@@ -156,7 +161,7 @@ const agentsFromSource = (source: SourceFile): AgentIR[] => {
 
         const callee = call.getExpression();
 
-        if (!Node.isIdentifier(callee) || !isDefineAgent(callee)) {
+        if (!isDefineAgentCallee(callee)) {
             continue;
         }
 

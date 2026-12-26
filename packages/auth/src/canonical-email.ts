@@ -476,7 +476,9 @@ const pageFills = (rows: Record<string, unknown>[]): Map<string, [unknown, strin
  * let in, and which account keeps the address is the operator's call, not a migration's:
  * they stay `NULL`, are counted, and are reported on every pass until resolved. `IS NULL`
  * is a range of the canonical column's own index, so a fully backfilled table costs one
- * empty read.
+ * empty read. The `UPDATE` writes that guard as `+column IS NULL`: left bare, the planner probes
+ * the unique index for `NULL` (every unfilled row is in it) once per row of the page and filters
+ * by `rowid`, so a page costs the square of its size; the unary plus keeps the `rowid` lookup.
  *
  * At most `maxPages` pages a run. Each page records the last row it read, so the next run (or a
  * retry of one cut short) resumes after it; reaching the end clears that, so the next pass
@@ -543,7 +545,7 @@ const backfillSteps = function* backfillSteps(column: CanonicalEmailColumn, maxP
                 sql:
                     `UPDATE ${table} SET ${canonical} = ${values}."canonical" ` +
                     `FROM (SELECT json_extract("value", '$[0]') AS "rid", json_extract("value", '$[1]') AS "email", json_extract("value", '$[2]') AS "canonical" FROM json_each(?)) AS ${values} ` +
-                    `WHERE ${table}.rowid = ${values}."rid" AND ${table}.${email} = ${values}."email" AND ${table}.${canonical} IS NULL ` +
+                    `WHERE ${table}.rowid = ${values}."rid" AND ${table}.${email} = ${values}."email" AND +${table}.${canonical} IS NULL ` +
                     `AND NOT EXISTS (SELECT 1 FROM ${table} AS ${held} WHERE ${held}.${canonical} = ${values}."canonical") RETURNING rowid AS "rid"`,
             };
 

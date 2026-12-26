@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.356](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.355...@lunora/client@1.0.0-alpha.356) (2026-12-26)
+
+- fix(server,client): carry every error field on the HTTP action and the stream error frame (#2316)
+
 ## @lunora/client [1.0.0-alpha.355](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.354...@lunora/client@1.0.0-alpha.355) (2026-12-26)
 
 - fix(client): pace the re-send of a write refused with IDENTITY_MISMATCH (#2309)

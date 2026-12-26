@@ -1705,7 +1705,7 @@ const evaluateSchemaDrift: (options: {
     command?: string;
     current: SchemaSnapshot;
     indexReferences?: ReadonlyArray<IndexReference>;
-    migrations: ReadonlyArray<Pick<MigrationIR, "covers" | "id" | "identity" | "table">>;
+    migrations: ReadonlyArray<Pick<MigrationIR, "covers" | "id" | "identity" | "skipsRows" | "table">>;
 }) => SchemaDriftDecision;
 ```
 

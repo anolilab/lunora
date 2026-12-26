@@ -252,6 +252,20 @@ const ownerFromMutator = (literal: ObjectLiteralExpression | undefined): string 
     return initializer && Node.isStringLiteral(initializer) ? initializer.getLiteralValue() : undefined;
 };
 
+/** The IR of one `defineMutator({...})` call exported as `exportName`. */
+const mutatorFromCall = (call: CallExpression, exportName: string): MutatorIR => {
+    const literal = mutatorLiteral(call);
+
+    return {
+        args: argsFromCall(call),
+        exportName,
+        filePath: "mutators",
+        line: call.getStartLineNumber(),
+        owner: ownerFromMutator(literal),
+        returnType: returnTypeFromMutator(literal),
+    };
+};
+
 /** Collect exported `defineMutator` declarations from one source file. */
 const mutatorsFromSource = (source: SourceFile): MutatorIR[] => {
     const mutators: MutatorIR[] = [];
@@ -279,19 +293,17 @@ const mutatorsFromSource = (source: SourceFile): MutatorIR[] => {
             throw diagnosticAt(nameNode, "defineMutator exports must be plain named exports (no destructuring)");
         }
 
-        const literal = mutatorLiteral(call);
-
         // Under every name the module exports it as; the dispatch table reads it off the namespace by name.
         for (const exportName of exportNamesOfDeclaration(declaration).filter((name) => isAddressableExportName(name))) {
-            mutators.push({
-                args: argsFromCall(call),
-                exportName,
-                filePath: "mutators",
-                line: call.getStartLineNumber(),
-                owner: ownerFromMutator(literal),
-                returnType: returnTypeFromMutator(literal),
-            });
+            mutators.push(mutatorFromCall(call, exportName));
         }
+    }
+
+    // `export default defineMutator({...})` has no declaration to name it, so it registers under `default`.
+    const inlineDefault = unwrapToCallExpression(source.getExportAssignment((assignment) => !assignment.isExportEquals())?.getExpression());
+
+    if (inlineDefault !== undefined && isDefineMutatorCallee(inlineDefault.getExpression())) {
+        mutators.push(mutatorFromCall(inlineDefault, "default"));
     }
 
     return mutators;
