@@ -1,3 +1,8 @@
+## @lunora/client [1.0.0-alpha.355](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.354...@lunora/client@1.0.0-alpha.355) (2026-12-26)
+
+- fix(client): pace the re-send of a write refused with IDENTITY_MISMATCH (#2309)
+- fix(runtime): answer a throwing resolveIdentity with a retryable IDENTITY_UNAVAILABLE (#2305)
+
 ## @lunora/client [1.0.0-alpha.354](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.353...@lunora/client@1.0.0-alpha.354) (2026-12-26)
 
 - fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
