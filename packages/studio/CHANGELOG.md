@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.421](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.420...@lunora/studio@1.0.0-alpha.421) (2026-12-26)
+
+- fix(studio,cloud): take every empty status region out of the layout flow (#2312)
+
 ## @lunora/studio [1.0.0-alpha.420](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.419...@lunora/studio@1.0.0-alpha.420) (2026-12-26)
 
 - fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
