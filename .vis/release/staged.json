@@ -3,6 +3,26 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-26T13:00:37.710Z",
+      "key": "@lunora/server@1.0.0-alpha.339"
+    },
+    {
+      "at": "2026-12-26T13:00:37.710Z",
+      "key": "@lunora/auth@1.0.0-alpha.307"
+    },
+    {
+      "at": "2026-12-26T13:00:37.710Z",
+      "key": "@lunora/codegen@1.0.0-alpha.518"
+    },
+    {
+      "at": "2026-12-26T13:00:37.710Z",
+      "key": "@lunora/cli@1.0.0-alpha.577"
+    },
+    {
+      "at": "2026-12-26T13:00:37.710Z",
+      "key": "@lunora/client@1.0.0-alpha.356"
+    },
+    {
       "at": "2026-12-26T10:48:10.136Z",
       "key": "@lunora/errors@1.0.0-alpha.124"
     },
@@ -381,28 +401,8 @@
     {
       "at": "2026-12-24T11:22:08.332Z",
       "key": "@lunora/do@1.0.0-alpha.353"
-    },
-    {
-      "at": "2026-12-24T11:22:08.332Z",
-      "key": "@lunora/flags@1.0.0-alpha.108"
-    },
-    {
-      "at": "2026-12-24T11:22:08.332Z",
-      "key": "@lunora/nuxt@1.0.0-alpha.309"
-    },
-    {
-      "at": "2026-12-24T11:22:08.332Z",
-      "key": "@lunora/rspack@0.1.0-alpha.2"
-    },
-    {
-      "at": "2026-12-24T11:22:08.332Z",
-      "key": "@lunora/solid@1.0.0-alpha.310"
-    },
-    {
-      "at": "2026-12-24T11:22:08.332Z",
-      "key": "@lunora/svelte@1.0.0-alpha.339"
     }
   ],
-  "updatedAt": "2026-12-26T10:48:10.137Z",
+  "updatedAt": "2026-12-26T13:00:37.711Z",
   "version": 1
 }
