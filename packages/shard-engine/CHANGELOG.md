@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.270](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.269...@lunora/shard-engine@1.0.0-alpha.270) (2026-12-26)
+
+- fix(shard-engine): probe the child's foreign-key index in a pushed-down to-many relation filter (#2343)
+
 ## @lunora/shard-engine [1.0.0-alpha.269](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.268...@lunora/shard-engine@1.0.0-alpha.269) (2026-12-26)
 
 - fix(do,client,shard-engine): carry an error's data on a refused subscription (#2338)
