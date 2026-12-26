@@ -12,6 +12,8 @@ import { pickBox, UNCOLLECTED_TELEMETRY } from "../src/client/boxes";
  */
 /** A key/value row labelled as bare or used memory — the mislabel this panel fixed. */
 const MEMORY_MISLABEL = /<dt[^>]*>\s*memory(?: used)?\s*<\/dt>/iu;
+/** The DNS finding, inside the always-mounted status region. */
+const DNS_IN_STATUS_REGION = /role="status"[^>]*>.*DNS: (?:<!-- -->)?no TXT record/su;
 /** Any version annotation: only a positive outdated finding may produce one. */
 const VERSION_ANNOTATION = /<span[^>]*>outdated<\/span>/u;
 
@@ -78,7 +80,7 @@ describe("the box detail panel", () => {
         expect.assertions(2);
 
         expect(render(box())).toContain('role="status"');
-        expect(render(box({ dnsError: "no TXT record" }))).toMatch(/role="status"[^>]*>.*DNS: (?:<!-- -->)?no TXT record/su);
+        expect(render(box({ dnsError: "no TXT record" }))).toMatch(DNS_IN_STATUS_REGION);
     });
 
     it("marks celld outdated only when the finding is positive", () => {
