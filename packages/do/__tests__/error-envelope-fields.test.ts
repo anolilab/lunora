@@ -1,4 +1,6 @@
 import { LunoraError } from "@lunora/errors";
+import { MAX_ERROR_DATA_BYTES } from "@lunora/shard-engine";
+import { decodeWire } from "@lunora/wire";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { OptionalKey } from "../../errors/__tests__/helpers/error-envelope";
@@ -51,7 +53,6 @@ class ThrowingShard extends ShardDO {
 }
 
 const NO_TRANSACTION = "a live subscription runs no transaction, so there is no commit for its frame to report";
-const NO_DATA = "the client's SubscriptionError has no data field: a subscription's refusal is coded by `code` and `retryAfterMs`";
 
 const TRANSPORTS: Readonly<Record<string, Transport>> = {
     "batch entry": {
@@ -98,7 +99,7 @@ const TRANSPORTS: Readonly<Record<string, Transport>> = {
                 database.close();
             }
         },
-        notCarried: { committed: NO_TRANSACTION, data: NO_DATA },
+        notCarried: { committed: NO_TRANSACTION },
     },
     "shard answer rebuilt by the worker": {
         answer: async (error) => {
@@ -131,7 +132,7 @@ const TRANSPORTS: Readonly<Record<string, Transport>> = {
 
             return (socket.frames.find((frame) => frame["type"] === "error")?.["error"] ?? {}) as Answer;
         },
-        notCarried: { committed: NO_TRANSACTION, data: NO_DATA },
+        notCarried: { committed: NO_TRANSACTION },
     },
     "worker error answer": {
         answer: async (error) => errorOf(toErrorResponse(error)),
@@ -160,5 +161,42 @@ describe("every ErrorBody field reaches the client on every shard and worker tra
             expect(sent["code"]).toBe("INTERNAL");
             expect(Object.keys(sent).filter((key) => KEYS.includes(key as OptionalKey) && key !== "committed")).toStrictEqual([]);
         });
+    });
+});
+
+describe("an error's data on a subscription's error frame", () => {
+    afterEach(cleanupDatabases);
+
+    const frameFor = async (error: Error): Promise<Answer> => TRANSPORTS["subscription error frame"]!.answer(error);
+
+    it("is left out beyond the size a frame may carry, and the error still goes out", async () => {
+        expect.assertions(3);
+
+        const frame = await frameFor(new LunoraError("CONFLICT", "stale", { data: { blob: "x".repeat(MAX_ERROR_DATA_BYTES) } }));
+
+        expect(frame["code"]).toBe("CONFLICT");
+        expect(frame["message"]).toBe("stale");
+        expect(frame).not.toHaveProperty("data");
+    });
+
+    it("is left out when the codec refuses it, and the error still goes out", async () => {
+        expect.assertions(2);
+
+        const cyclic: Record<string, unknown> = {};
+
+        cyclic["self"] = cyclic;
+
+        const frame = await frameFor(new LunoraError("CONFLICT", "stale", { data: cyclic }));
+
+        expect(frame["code"]).toBe("CONFLICT");
+        expect(frame).not.toHaveProperty("data");
+    });
+
+    it("keeps a bigint and a Date as the codec writes them", async () => {
+        expect.assertions(1);
+
+        const frame = await frameFor(new LunoraError("CONFLICT", "stale", { data: { at: new Date(0), count: 3n } }));
+
+        expect(decodeWire(frame["data"])).toStrictEqual({ at: new Date(0), count: 3n });
     });
 });

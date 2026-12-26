@@ -4,11 +4,12 @@ import { describe, expect, it } from "vitest";
 import subscriptionFailure from "../src/subscription-failure";
 
 describe("subscriptionFailure", () => {
-    it("rebuilds a coded frame as a LunoraError carrying its code, hint, docsUrl and why", () => {
+    it("rebuilds a coded frame as a LunoraError carrying its code, data, hint, docsUrl and why", () => {
         expect.assertions(4);
 
         const failure = subscriptionFailure({
             code: "CONFLICT",
+            data: { retryAfterMs: 1500 },
             docsUrl: "https://docs.example.test/errors#conflict",
             hint: ["Re-read the row.", "Retry."],
             message: "stale",

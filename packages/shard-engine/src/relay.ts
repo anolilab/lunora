@@ -239,7 +239,7 @@ interface RelayShapeUnsubscribe {
 }
 
 /** A refusal that crosses the relay hop: the code and message, and the client-visible detail `toErrorBody` resolved. */
-type RelayedError = Pick<ErrorBody, "code" | "docsUrl" | "hint" | "message" | "why">;
+type RelayedError = Pick<ErrorBody, "code" | "data" | "docsUrl" | "hint" | "message" | "why">;
 
 /**
  * The owner's response to a {@link RelayShapeSubscribe}: the serialized poke

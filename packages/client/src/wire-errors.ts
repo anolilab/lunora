@@ -3,6 +3,7 @@ import { getCatalogEntry, LunoraError } from "@lunora/errors";
 import { decodeWire } from "@lunora/wire";
 
 import { getRetryAfterMs, TransportError } from "./errors";
+import frameDataOption from "./frame-data";
 import frameDocumentationUrlOption from "./frame-documentation-url";
 import frameHintOption from "./frame-hint";
 import type { SubscriptionError } from "./subscription";
@@ -151,12 +152,15 @@ interface ErrorFrame {
 
 /** Narrow a server `error` frame into an {@link ErrorFrame}. */
 const parseErrorFrame = (frame: ServerErrorMessage): ErrorFrame => {
-    const body = frame.error as { code?: unknown; docsUrl?: unknown; hint?: unknown; message?: unknown; retryAfterMs?: unknown; why?: unknown } | undefined;
+    const body = frame.error as
+        | { code?: unknown; data?: unknown; docsUrl?: unknown; hint?: unknown; message?: unknown; retryAfterMs?: unknown; why?: unknown }
+        | undefined;
     const retryAfterMs = body?.retryAfterMs;
 
     return {
         details: {
             ...(typeof body?.code === "string" ? { code: body.code } : {}),
+            ...frameDataOption(body?.data),
             ...frameHintOption(body?.hint),
             ...frameDocumentationUrlOption(body?.docsUrl),
             ...(typeof body?.why === "string" ? { why: body.why } : {}),

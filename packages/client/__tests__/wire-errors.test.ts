@@ -2,7 +2,7 @@ import { encodeWire } from "@lunora/wire";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TransportError } from "../src/errors";
-import { errorEnvelopeOf, reconstructError, retryAfterHeaderMs, slotError } from "../src/wire-errors";
+import { errorEnvelopeOf, parseErrorFrame, reconstructError, retryAfterHeaderMs, slotError } from "../src/wire-errors";
 
 describe("reconstructError", () => {
     it("falls back to 'request failed' when the envelope carries no message", () => {
@@ -62,6 +62,28 @@ describe("reconstructError", () => {
         expect(error.data).toBeUndefined();
         expect(error.code).toBe("CONFLICT");
         expect(error.message).toBe("conflict");
+    });
+});
+
+describe("parseErrorFrame", () => {
+    it("decodes the data of a subscription error frame, bigint and Date included", () => {
+        expect.assertions(1);
+
+        const frame = parseErrorFrame({
+            error: { code: "CONFLICT", data: encodeWire({ at: new Date(0), count: 3n }), message: "stale" },
+            type: "error",
+        });
+
+        expect(frame.details).toStrictEqual({ code: "CONFLICT", data: { at: new Date(0), count: 3n } });
+    });
+
+    it("leaves data out of a frame that has none, and out of one the codec refuses", () => {
+        expect.assertions(2);
+
+        expect(parseErrorFrame({ error: { code: "CONFLICT", message: "stale" }, type: "error" }).details).not.toHaveProperty("data");
+        expect(
+            parseErrorFrame({ error: { code: "CONFLICT", data: ["$lunora.wire$", "bigint", "not-a-number"], message: "stale" }, type: "error" }).details,
+        ).toStrictEqual({ code: "CONFLICT" });
     });
 });
 

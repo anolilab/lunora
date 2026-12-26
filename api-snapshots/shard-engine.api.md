@@ -1641,6 +1641,12 @@ const MAX_DURABLE_STREAM_BYTES: number;
 const MAX_DURABLE_STREAM_CHUNKS = 50000;
 ```
 
+### `MAX_ERROR_DATA_BYTES` (const)
+
+```ts
+const MAX_ERROR_DATA_BYTES = 4096;
+```
+
 ### `MAX_PAGE_SIZE` (const)
 
 ```ts
@@ -5117,6 +5123,12 @@ const encodeAggregateKey: (by: ReadonlyArray<string>, source: Record<string, unk
 const encodeCursor: (record: Record<string, unknown>, keys: OrderKey[]) => string;
 ```
 
+### `encodeFrameErrorData` (const)
+
+```ts
+const encodeFrameErrorData: (data: unknown) => unknown;
+```
+
 ### `encodeGeohash` (const)
 
 ```ts
@@ -7424,7 +7436,7 @@ interface RelayWhisperAuthorize {
 ### `RelayedError` (type)
 
 ```ts
-type RelayedError = Pick<ErrorBody, "code" | "docsUrl" | "hint" | "message" | "why">;
+type RelayedError = Pick<ErrorBody, "code" | "data" | "docsUrl" | "hint" | "message" | "why">;
 ```
 
 ### `ReplicaBootstrapFrame` (interface)
