@@ -74,6 +74,13 @@ describe("the box detail panel", () => {
         expect(html).not.toContain("<polyline");
     });
 
+    it("keeps the findings region on the page when there is no finding, so one that appears is announced", () => {
+        expect.assertions(2);
+
+        expect(render(box())).toContain('role="status"');
+        expect(render(box({ dnsError: "no TXT record" }))).toMatch(/role="status"[^>]*>.*DNS: (?:<!-- -->)?no TXT record/su);
+    });
+
     it("marks celld outdated only when the finding is positive", () => {
         expect.hasAssertions();
 
