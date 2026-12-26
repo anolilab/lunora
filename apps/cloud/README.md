@@ -248,8 +248,8 @@ Cloudflare, described under "Customer Cloudflare accounts" below; `celld-vps`
 (`src/targets/celld-vps/`) under "Customer boxes".
 
 What each binding type gets (provisioned, bound, routed or refused) is
-`BINDING_SUPPORT` in the contract, one table per target; GAPS.md has the
-`cloudflare-wfp` table. Queue consumers are
+`BINDING_SUPPORT` in the contract, one table per target; GAPS.md lists what
+`cloudflare-wfp` refuses. Queue consumers are
 routed: the box attaches this Worker as the consumer of each per-project queue,
 and `queue()` in `src/server.ts` forwards the batch to the owning project's live
 release.
