@@ -541,6 +541,20 @@ const validatorContainsSensitive = (validator: ValidatorIR): boolean => {
     return children.some((child) => child !== undefined && validatorContainsSensitive(child));
 };
 
+/**
+ * True when the IR tree rooted at `validator` holds a `v.object(...)` whose field map could not be read, so the type
+ * generated for it says `unknown` where the runtime enforces a shape.
+ */
+const holdsUnresolvedShape = (validator: ValidatorIR): boolean => {
+    if (validator.unresolvedShape === true) {
+        return true;
+    }
+
+    const children = [validator.inner, validator.keyType, validator.valueType, ...(validator.members ?? []), ...Object.values(validator.shape ?? {})];
+
+    return children.some((child) => child !== undefined && holdsUnresolvedShape(child));
+};
+
 const LEADING_DIGIT = /^\d/u;
 
 /**
@@ -804,6 +818,7 @@ const parseValidatorCall = (call: CallExpression): ValidatorIR => {
 
 export {
     COLUMN_MODIFIERS,
+    holdsUnresolvedShape,
     METADATA_MODIFIERS,
     PARSE_BEHAVIOR_MODIFIERS,
     parseFrom,

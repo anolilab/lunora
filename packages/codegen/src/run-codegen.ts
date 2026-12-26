@@ -637,7 +637,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
                           byName: new Set([...workflows, ...queues, ...agents, ...containers].map((entry) => entry.exportName)),
                           byPath: new Set([...functions, ...mutators, ...shapes, ...migrations].map((entry) => `${entry.filePath}:${entry.exportName}`)),
                       }),
-                      ...discoverUnreadableArguments(project, lunoraDirectory),
+                      ...discoverUnreadableArguments(project, lunoraDirectory, schema),
                       // The third, and the output-side twin of the second: a return
                       // type codegen could render as neither a name nor a structure,
                       // so `api.ts` says `unknown` where the runtime returns a shape.

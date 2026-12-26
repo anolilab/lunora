@@ -3,6 +3,8 @@ import type { CallExpression, Node as TsNode, Project, SourceFile, VariableDecla
 import { Node } from "ts-morph";
 
 import { compareCodeUnits } from "../../../../shared/compare-code-units";
+import type { SchemaIR } from "../ir";
+import { holdsUnresolvedShape, parseObjectShape } from "../parse-validator";
 import { procedureArgumentObjects } from "../procedure-argument-objects";
 import { findObjectProperty, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
 import { classifyProcedureCall } from "./functions/classify-procedure-call";
@@ -30,19 +32,49 @@ const findingFor = (relativePath: string, exportName: string, line: number): Fin
         cacheKey: `procedure_arguments_unreadable:${relativePath}:${exportName}`,
         categories: ["SCHEMA"],
         description:
-            "Codegen reads an argument record statically. One built at runtime — a factory call, or a property off a value it cannot follow — has no literal to read, so the generated `FunctionReference` carries only the arguments it could see while the runtime validator still enforces all of them.",
+            "Codegen reads an argument record statically. One built at runtime — a factory call, or a property off a value it cannot follow — has no literal to read, so the generated `FunctionReference` carries only the arguments it could see while the runtime validator still enforces all of them. The same holds one level down: a nested `v.object(...)` whose field map is built at runtime is typed `unknown`.",
         detail: `\`${exportName}\` in \`${relativePath}\` (line ${line.toString()}) declares arguments codegen could not read, so its generated type is missing some of them.`,
         facing: "INTERNAL",
         level: "WARN",
         metadata: { exportName, filePath: relativePath, line },
         name: "procedure_arguments_unreadable",
-        remediation: `Declare the arguments as an object literal, or as a \`const\` object literal the chain names — \`const ${exportName}Args = { … };\` then \`.input(${exportName}Args)\`. Both resolve; a record returned by a call does not.`,
+        remediation: `Declare the arguments as an object literal, or as a \`const\` object literal the chain names — \`const ${exportName}Args = { … };\` then \`.input(${exportName}Args)\`. Both resolve; a record returned by a call does not. Give a nested \`v.object(...)\` the same: a literal, or a \`const\` one.`,
         title: "Procedure arguments are missing from the generated type",
     };
 };
 
 /**
- * Whether this registration DECLARES an argument record that could not be read.
+ * The same finding for a column. No advisory names a schema column whose type codegen could not read, and this one is the
+ * closest: the cause is the same (a field map built by a call), and so is the effect, a generated type that says `unknown`
+ * where the runtime enforces a shape.
+ */
+const columnFindingFor = (table: string, column: string): Finding => {
+    return {
+        cacheKey: `procedure_arguments_unreadable:column:${table}.${column}`,
+        categories: ["SCHEMA"],
+        description:
+            "Codegen reads a `v.object(...)` field map statically. One built at runtime — a factory call, or a property off a value it cannot follow — has no literal to read, so the generated `Doc_*` type of the column is `unknown` while the runtime validator still enforces every field.",
+        detail: `Column \`${table}.${column}\` holds a \`v.object(...)\` whose field map codegen could not read, so its generated type is \`unknown\`.`,
+        facing: "INTERNAL",
+        level: "WARN",
+        metadata: { column, table },
+        name: "procedure_arguments_unreadable",
+        remediation:
+            "Declare the object's fields as an object literal, or as a `const` object literal the call names: `v.object({ … })`, or `const fields = { … };` then `v.object(fields)`. Both resolve; a record returned by a call does not.",
+        title: "Column object fields are missing from the generated type",
+    };
+};
+
+/** One finding per schema column that holds a `v.object(...)` whose fields could not be read, at any depth. */
+const columnFindings = (schema: SchemaIR): Finding[] =>
+    schema.tables.flatMap((table) =>
+        Object.entries(table.shape)
+            .filter(([, validator]) => holdsUnresolvedShape(validator))
+            .map(([column]) => columnFindingFor(table.name, column)),
+    );
+
+/**
+ * Whether this registration DECLARES an argument record that could not be read, or one with a nested object whose fields could not.
  *
  * Narrower than `opaque`, deliberately. `opaque` is the conservative tri-state a
  * security lint gates on, so it also covers "the whole registration is a
@@ -60,7 +92,10 @@ const declaresUnreadableArguments = (call: CallExpression, receiver: TsNode | un
         }
     }
 
-    return procedureArgumentObjects(call, receiver).opaque;
+    const { objects, opaque } = procedureArgumentObjects(call, receiver);
+
+    // A record that reads can still hold a `v.object(partial(fields))` somewhere inside, which generates as `unknown`.
+    return opaque || objects.some((object) => Object.values(parseObjectShape(object)).some((validator) => holdsUnresolvedShape(validator)));
 };
 
 /** The `[exportName, line]` of every procedure in one file whose declared args could not be read. */
@@ -92,10 +127,10 @@ const fileFindings = (source: SourceFile, relativePath: string): Finding[] => {
 
 /**
  * Every procedure in the `lunora/` source set whose argument declarations codegen
- * could not fully read.
+ * could not fully read, and every column of `schema` holding an object whose fields it could not.
  */
-const discoverUnreadableArguments = (project: Project, lunoraDirectory: string): Finding[] => {
-    const findings: Finding[] = [];
+const discoverUnreadableArguments = (project: Project, lunoraDirectory: string, schema?: SchemaIR): Finding[] => {
+    const findings: Finding[] = schema === undefined ? [] : columnFindings(schema);
 
     for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
         // Only files the discovery pass already loaded — never add one here, so

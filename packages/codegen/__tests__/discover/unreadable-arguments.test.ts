@@ -16,6 +16,7 @@ import { Project } from "ts-morph";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import discoverUnreadableArguments from "../../src/discover/unreadable-arguments";
+import type { SchemaIR, ValidatorIR } from "../../src/ir";
 
 // Self-contained, like `procedure-middleware.test.ts`: the classifier keys on
 // the `__lunoraProcedure` brand, so the builder has to carry it here rather than
@@ -100,6 +101,90 @@ describe("discoverUnreadableArguments", () => {
 `);
 
         expect(findings).toStrictEqual([]);
+    });
+
+    it.each([
+        ["an argument", "{ patch: v.object(partial(itemFields)) }"],
+        ["an array element", "{ rows: v.array(v.object(partial(itemFields))) }"],
+        ["an optional argument", "{ patch: v.optional(v.object(partial(itemFields))) }"],
+        ["a union member", "{ patch: v.union(v.string(), v.object(partial(itemFields))) }"],
+        ["a record value", "{ patch: v.record(v.string(), v.object(partial(itemFields))) }"],
+        ["a nested object", "{ outer: v.object({ inner: v.object(partial(itemFields)) }) }"],
+        ["a spread record that holds one", "{ ...sharedArgs }"],
+        ["an object that spreads a call next to readable fields", "{ patch: v.object({ id: v.string(), ...partial(itemFields) }) }"],
+    ])("reports a `v.object(call())` as %s", (_name, args) => {
+        expect.assertions(2);
+
+        const findings = findingsFor(`
+    declare const partial: (fields: unknown) => Record<string, unknown>;
+    declare const itemFields: Record<string, unknown>;
+    const sharedArgs = { patch: v.object(partial(itemFields)) };
+
+    export const update = c.query.input(${args}).query(async () => []);
+`);
+
+        expect(findings).toHaveLength(1);
+        expect(findings[0]).toMatchObject({ level: "WARN", metadata: { exportName: "update" }, name: "procedure_arguments_unreadable" });
+    });
+
+    it.each([
+        ["an empty object written literally", "{ patch: v.object({}) }"],
+        ["a const field map", "{ patch: v.object(itemFields) }"],
+        ["an inline field map", "{ patch: v.object({ id: v.string() }) }"],
+        ["a field map that spreads a const", "{ patch: v.object({ ...itemFields, extra: v.number() }) }"],
+        ["an array of readable objects", "{ rows: v.array(v.object(itemFields)) }"],
+    ])("stays quiet for %s", (_name, args) => {
+        expect.assertions(1);
+
+        expect(
+            findingsFor(`
+    const itemFields = { id: v.string() };
+
+    export const update = c.query.input(${args}).query(async () => []);
+`),
+        ).toStrictEqual([]);
+    });
+
+    describe("a schema column", () => {
+        const unreadable: ValidatorIR = { kind: "object", shape: {}, unresolvedShape: true };
+        const schemaOf = (shape: Record<string, ValidatorIR>): SchemaIR => {
+            return {
+                tables: [{ indexes: [], name: "items", rankIndexes: [], relations: [], searchIndexes: [], shape, shardMode: "root", vectorIndexes: [] }],
+                vectorIndexes: [],
+            };
+        };
+        const run = (shape: Record<string, ValidatorIR>) => discoverUnreadableArguments(project, join(workdir, "lunora"), schemaOf(shape));
+
+        it.each([
+            ["a column", { d: unreadable }],
+            ["an optional column", { d: { inner: unreadable, kind: "optional" } }],
+            ["an array column", { d: { inner: unreadable, kind: "array" } }],
+            ["an object column that holds one", { d: { kind: "object", shape: { inner: unreadable } } }],
+        ] as [string, Record<string, ValidatorIR>][])("reports %s with an object whose fields could not be read, naming table and column", (_name, shape) => {
+            expect.assertions(2);
+
+            const findings = run({ title: { kind: "string" }, ...shape });
+
+            expect(findings).toHaveLength(1);
+            expect(findings[0]).toMatchObject({
+                detail: expect.stringContaining("items.d"),
+                level: "WARN",
+                metadata: { column: "d", table: "items" },
+                name: "procedure_arguments_unreadable",
+            });
+        });
+
+        it("stays quiet for an object written literally empty, a readable one, and a table with no such column", () => {
+            expect.assertions(1);
+
+            expect(run({ a: { kind: "object", shape: {} }, b: { kind: "object", shape: { x: { kind: "string" } } }, c: { kind: "string" } })).toStrictEqual([]);
+        });
+
+        it("is not asked for when codegen has no schema to read", () => {
+            expect.assertions(1);
+
+            expect(discoverUnreadableArguments(project, join(workdir, "lunora"))).toStrictEqual([]);
+        });
     });
 
     it("stays quiet for a procedure that declares no arguments at all", () => {

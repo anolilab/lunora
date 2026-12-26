@@ -317,6 +317,29 @@ const validatorToType = (validator: ValidatorIR, side: TypeSide): string =>
 const optionalValueToType = (validator: ValidatorIR, side: TypeSide): string =>
     widenNullable(validator, validator.inner ? validatorToType(validator.inner, side) : "unknown");
 
+/** The TS type of a `v.object(...)`: its fields, or what is known of an object whose field map is not. */
+const objectToType = (validator: ValidatorIR, side: TypeSide): string => {
+    if (!validator.shape) {
+        return "Record<string, unknown>";
+    }
+
+    // `{}` would accept anything and `{ a: string }` (a partly read map) would reject a field the runtime takes: neither is true
+    // of a map that is built at runtime, so it says what is known, which is nothing.
+    if (validator.unresolvedShape === true) {
+        return "unknown";
+    }
+
+    // Same optionality rule `renderArgsType` applies at the top level of
+    // `.input()`. Rendering an optional child as a required key typed
+    // `T | undefined` forced every caller of a partial-update shape to
+    // pass explicit `undefined`s, which a `{...args.patch}` spread then
+    // carried into `ctx.db.patch` — a partial update that is not partial.
+    // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: renderShapeEntry re-enters validatorToType for the property's type
+    const fields = Object.entries(validator.shape).map(([key, child]) => renderShapeEntry(key, child, side));
+
+    return `{ ${fields.join("; ")} }`;
+};
+
 /** The TS type of a {@link ValidatorIR}'s kind, before {@link validatorToType}'s `.nullable()` widening. */
 const kindToType = (validator: ValidatorIR, side: TypeSide): string => {
     const scalar = SCALAR_TYPE_BY_KIND[validator.kind];
@@ -343,21 +366,7 @@ const kindToType = (validator: ValidatorIR, side: TypeSide): string => {
             return literalToType(validator.literalValue);
         }
         case "object": {
-            if (!validator.shape) {
-                return "Record<string, unknown>";
-            }
-
-            // Same optionality rule `renderArgsType` applies at the top level of
-            // `.input()`. Rendering an optional child as a required key typed
-            // `T | undefined` forced every caller of a partial-update shape to
-            // pass explicit `undefined`s, which a `{...args.patch}` spread then
-            // carried into `ctx.db.patch` — a partial update that is not partial.
-            const fields = Object.entries(validator.shape)
-                // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: renderShapeEntry re-enters validatorToType for the property's type
-                .map(([key, child]) => renderShapeEntry(key, child, side))
-                .join("; ");
-
-            return `{ ${fields} }`;
+            return objectToType(validator, side);
         }
         case "optional": {
             return `${validator.inner ? validatorToType(validator.inner, side) : "unknown"} | undefined`;
