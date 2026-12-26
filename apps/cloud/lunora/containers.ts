@@ -1,7 +1,7 @@
 import { defineContainer } from "@lunora/container";
 
 /**
- * Control-plane containers (GAPS.md A3).
+ * Control-plane containers.
  *
  * Two, deliberately separate because they sit on opposite sides of a trust
  * line:

@@ -18,7 +18,7 @@ import { collectAll } from "./paginate";
 import { boundedString, LIMITS } from "./validators";
 
 /**
- * Server-side builds (GAPS.md A3/A4). A verified GitHub push records a build
+ * Server-side builds. A verified GitHub push records a build
  * via {@link recordPush}; the runner claims work with {@link claimNext}
  * (leased, stale-recoverable), streams output through {@link appendLog}, and
  * finishes with {@link complete} / {@link fail}. A successful build for the
@@ -360,7 +360,7 @@ export const installedProjects = async (context: MutationContext, repository: st
 };
 
 /**
- * Record a build for a push to a connected repository (GAPS.md A4). Resolves
+ * Record a build for a push to a connected repository. Resolves
  * the projects from the repository name itself — callers cannot aim it at an
  * arbitrary project. Every project in the repository whose org has claimed the
  * installation is a candidate, and each candidate gets its own decision: a
@@ -452,7 +452,7 @@ export const recordPush = internalMutation
 const CLAIM_SCAN = 50;
 
 /**
- * Claim the next runnable build under a lease (GAPS.md A3). Picks the oldest
+ * Claim the next runnable build under a lease. Picks the oldest
  * `pending` build — or a `building` one whose lease went stale (dead runner) —
  * and stamps the runner id + lease start. SYSTEM only (cron dispatch).
  */
@@ -851,7 +851,7 @@ export const logs = query
 export const PENDING_EXPIRY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Self-heal the build queue (GAPS.md A3 seam): fail pending builds nothing
+ * Self-heal the build queue: fail pending builds nothing
  * ever claimed within 24h, and fail building rows whose lease has been stale
  * for over 2h (a claim-crash loop shouldn't pin the dashboard on "building"
  * forever — a fresh push can always re-queue). SYSTEM only (cron dispatch).

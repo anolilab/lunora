@@ -200,8 +200,8 @@ const gatherEvidence = async (context: ActionContext, organizationId: Id<"organi
 };
 
 /**
- * Investigate an incident with the pluggable agentic runner (GAPS.md Ring 3
- * backlog #1) — the investigate-and-suggest-remediation loop that supersedes the
+ * Investigate an incident with the pluggable agentic runner — the
+ * investigate-and-suggest-remediation loop that supersedes the
  * single-shot {@link triage}. It gathers a read-only evidence bundle (related
  * error spans + correlated logs + a counts/timeline rollup), runs the resolved
  * runner over it, and **persists** the structured result on the incident row

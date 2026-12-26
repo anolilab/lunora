@@ -90,7 +90,7 @@ const logQueryArguments = (filters: {
 };
 
 /**
- * Logs tab (GAPS.md B2) — full log management. Pick a project, then a deployment;
+ * Logs tab — full log management. Pick a project, then a deployment;
  * the tenant runtime lines (tail-worker ingested) render newest-first with their
  * full shape: a severity chip, the emitting function, the message, structured
  * `fields`, and a short trace id linking the line to its dispatch trace. Filter

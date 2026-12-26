@@ -23,7 +23,7 @@ import readJson from "./_helpers/read-json";
 import { memoryStore } from "./support/memory-store";
 
 /**
- * Custom-domain certificates on `cloudflare-wfp` (GAPS.md B1): a verified
+ * Custom-domain certificates on `cloudflare-wfp`: a verified
  * domain gets a Cloudflare-for-SaaS custom hostname (and with it a DV
  * certificate) through the driver's `domains.issue`, recorded with its issuer;
  * the hourly sweep follows it to `active` through that issuer; removing the

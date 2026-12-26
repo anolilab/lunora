@@ -1,6 +1,6 @@
 /**
  * The off-site copy of every backup: an R2 bucket in a second Cloudflare
- * account, reached over R2's S3 API (GAPS.md D1).
+ * account, reached over R2's S3 API.
  *
  * A Worker's R2 binding cannot address another account, so the primary
  * buckets (`BACKUPS`, `TENANT_BACKUPS`) die with the cell's account. This copies

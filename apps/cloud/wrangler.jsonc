@@ -31,7 +31,7 @@
                 "name": "BOX_SESSION",
             },
             {
-                // One per git build, named by build id (GAPS.md A3): runs the build
+                // One per git build, named by build id: runs the build
                 // and its release in its own alarms, off the cron that claims it
                 // (src/builds/runner-do.ts).
                 "class_name": "BuildRunnerDO",
@@ -49,7 +49,7 @@
             "tag": "v2",
         },
         {
-            // The build box's Container DO (GAPS.md A3). SQLite-class like the
+            // The build box's Container DO. SQLite-class like the
             // others — `@cloudflare/containers` keeps its instance state there.
             "new_sqlite_classes": ["BuildBoxContainer"],
             "tag": "v3",
@@ -67,7 +67,7 @@
             "tag": "v5",
         },
         {
-            // The per-build runner (GAPS.md A3). SQLite-class: it keeps its build's
+            // The per-build runner. SQLite-class: it keeps its build's
             // claim and stage in its own storage between alarms.
             "new_sqlite_classes": ["BuildRunnerDO"],
             "tag": "v6",
@@ -146,7 +146,7 @@
             "dataset": "TELEMETRY",
         },
         {
-            // The platform's OWN metrics (GAPS.md E1): queue depth and provisioning
+            // The platform's OWN metrics: queue depth and provisioning
             // failures from here, dispatcher latency from dispatcher.wrangler.jsonc —
             // both bind the same dataset. Separate from the billing meter on purpose.
             // Read back by `GET /v1/platform/metrics`; unbound → nothing is recorded.

@@ -9,7 +9,7 @@ import { collectAll } from "./paginate";
 
 type DeploymentRow = Document_<"deployments">;
 
-/** The `${status}At` timestamp column stamped on each phase transition (GAPS.md A2). */
+/** The `${status}At` timestamp column stamped on each phase transition. */
 export const PHASE_TIMESTAMP: Record<
     DeploymentStatus,
     "destroyedAt" | "failedAt" | "liveAt" | "provisioningAt" | "queuedAt" | "supersededAt" | "verifyingAt" | null

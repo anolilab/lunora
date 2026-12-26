@@ -1,5 +1,5 @@
 /**
- * Dispatch-namespace tail worker (GAPS.md B2 — the missing producer). Attached
+ * Dispatch-namespace tail worker. Attached
  * as a `tail_consumer` of the tenant scripts in the `lunora-production` dispatch
  * namespace, it receives every tenant worker's console output, decodes the
  * `ctx.log` events (`{ source: "lunora", type: "log" }`) via `parse.ts`, groups

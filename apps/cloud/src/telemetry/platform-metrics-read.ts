@@ -1,5 +1,5 @@
 /**
- * Read-back of the platform's own metrics (GAPS.md E1) — the write side and the
+ * Read-back of the platform's own metrics — the write side and the
  * row layouts are `./platform-metrics.ts`. Served to operators by
  * `GET /v1/platform/metrics` (admin-token gated); never to a tenant.
  *

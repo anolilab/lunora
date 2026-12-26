@@ -15,7 +15,7 @@ Lunora app owns its auth. It is a real gap for organisations that want company-w
 - `apps/cloud/src/dispatcher/preview-auth.ts:140-146` — the preview cookie is `HttpOnly; Secure; SameSite=Lax`, an HMAC over the script name. Plan 478 covers its hostname scope.
 - `apps/cloud/src/dispatcher/worker.ts:195-222` — the preview password is verified by the control plane (`POST /v1/tenants/preview-auth`).
 - `apps/cloud/src/auth.ts` — the control plane's sign-in is better-auth (OAuth, 2FA, passkeys). That identity is for control-plane users, not for an app's end users.
-- `apps/cloud/GAPS.md:839` — "Dashboard SSO (SAML/OIDC) + SCIM (🌐) — `sso` plan flag exists, unwired." Plan `166-enterprise-auth-saml-scim.md` is open.
+- [`apps/cloud/GAPS.md:839`](https://github.com/anolilab/lunora/blob/f27cc6e1f47c80bd0c36ab8c4ffb7c3679289951/apps/cloud/GAPS.md?plain=1#L839) — "Dashboard SSO (SAML/OIDC) + SCIM (🌐) — `sso` plan flag exists, unwired." Plan `166-enterprise-auth-saml-scim.md` is open.
 - The framework provides app auth through its own registry item (the `auth` item, via `lunora add auth`), so an app's end-user auth is a few commands away.
 
 ## 2. Existing seams (do not reinvent)

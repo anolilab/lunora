@@ -426,7 +426,7 @@ const runRollback = async (options: CloudCommandOptions, deps: CloudCommandDeps,
 };
 
 /**
- * `lunora cloud eject <deployment-id>` — the no-lock-in exit hatch (GAPS.md D2).
+ * `lunora cloud eject <deployment-id>` — the no-lock-in exit hatch.
  *
  * Writes `export.ndjson`, a BYO `wrangler.jsonc` and an Alchemy 2 program (both
  * derived from the project's own wrangler config) and a restore README into

@@ -13,7 +13,7 @@ export const EJECT_HEADERS = {
 } as const;
 
 /**
- * `POST /v1/eject` — the no-lock-in exit hatch, over a deploy key (GAPS.md D2).
+ * `POST /v1/eject` — the no-lock-in exit hatch, over a deploy key.
  *
  * Streams the deployment's data snapshot as the NDJSON body, with the identity
  * the BYO `wrangler.jsonc` is named after in {@link EJECT_HEADERS}, so

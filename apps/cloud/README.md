@@ -18,8 +18,8 @@ Cloudflare Workers for Platforms; it is **not** a tenant worker.
 > verification/reset, optional OAuth, 2FA/passkeys, rate limiting). Still open
 > (needs live infra/services): end-to-end deploy validation, the billing-provider
 > charge wiring against a real Creem account, cell bring-up IaC, custom-domain
-> certificates against a real Cloudflare-for-SaaS zone, and the items still
-> marked infrastructure-blocked in [`GAPS.md`](./GAPS.md).
+> certificates against a real Cloudflare-for-SaaS zone, and the other checks listed in
+> [#2336](https://github.com/anolilab/lunora/issues/2336). Open work is tracked under [#1210](https://github.com/anolilab/lunora/issues/1210).
 
 ## Layout
 
@@ -180,6 +180,10 @@ action context (`env.__lunoraCtx.runMutation`); they stay **public** (not
 function would 404 at the RPC visibility gate — so authorization is enforced
 inside each mutation (deploy key or membership).
 
+**Staged rollouts are refused** on Workers for Platforms: a canary cannot share the
+project's Durable Object data, so every release takes all traffic
+(`lunora/rollouts.ts`).
+
 **Static assets** ride in the body as `assets: { files, config? }`
 (`AssetsUpload`, `src/provision-contract.ts`), validated by
 `src/deploy/manifest-parse.ts` (50 MiB / 20,000 files, 25 MiB a file). Caching
@@ -248,8 +252,7 @@ Cloudflare, described under "Customer Cloudflare accounts" below; `celld-vps`
 (`src/targets/celld-vps/`) under "Customer boxes".
 
 What each binding type gets (provisioned, bound, routed or refused) is
-`BINDING_SUPPORT` in the contract, one table per target; GAPS.md lists what
-`cloudflare-wfp` refuses. Queue consumers are
+`BINDING_SUPPORT` in the contract, one table per target. Queue consumers are
 routed: the box attaches this Worker as the consumer of each per-project queue,
 and `queue()` in `src/server.ts` forwards the batch to the owning project's live
 release.
@@ -503,7 +506,7 @@ frame decode, `receiveFrame`, job correlation, a liveness tick over 1,000
 attachments — are benched in plain node (`__bench__/box-session.bench.ts`,
 `pnpm run test:bench`; CodSpeed runs it with every package's benches).
 
-### Custom domains (`lunora/domains.ts`, GAPS.md B1)
+### Custom domains (`lunora/domains.ts`)
 
 A project's own hostname: `POST /v1/domains` adds it (minting the
 `_lunora.<hostname>` TXT token), `POST /v1/domains/verify` checks the TXT record
@@ -922,6 +925,9 @@ and **monthly usage** (`usage_threshold`). Every family is delivered the same
 way (email, webhook, Slack, PagerDuty) and latches in `alertRuleState`, so a
 sustained breach alerts once and clears on recovery.
 
+Rules watch app telemetry. For Worker errors, CPU overruns and sustained 5xx, use
+Cloudflare Notifications and Health Checks.
+
 **Monthly usage alerts** (`src/telemetry/usage-alerts.ts`,
 `src/telemetry/usage-alert-sweep.ts`) answer "tell me when this month's Workers
 requests pass 2M". A `usage_threshold` rule names a meter (`alertRules.meter`),
@@ -1239,7 +1245,7 @@ What exactly it covers, how atomic each store is, and the manual recovery paths
 are in [`docs/RESTORE.md`](docs/RESTORE.md).
 
 Snapshots stream to R2 as multipart uploads, so their size is not capped by the
-Worker's memory. With the four `BACKUP_OFFSITE_*` secrets set
+Worker's memory; a snapshot is capped at 4 GiB compressed. With the four `BACKUP_OFFSITE_*` secrets set
 (`src/backup/offsite.ts`), every snapshot and every control-plane dump is also
 copied to an R2 bucket in a second Cloudflare account over the S3 API and
 pruned there on the same schedule. A failed copy never fails the backup; it is
@@ -1444,6 +1450,9 @@ A connected repository deploys without the CLI. The flow, end to end:
    last NDJSON line is the whole release: bundle, hash, binding manifest, crons
    and static assets, held to the deploy caps (100 MiB body, 50 MiB / 20,000
    asset files) so an oversized project fails its build, not its release.
+   A release near 100 MiB can still exceed the Worker's memory, and build plus
+   release have to finish within the 30-minute build lease. Yarn PnP projects are
+   not supported: the build box runs `node_modules/.bin/lunora`.
    Before it, the box **scans the built bundle** (see _Build scan_ below) and
    streams each finding as an `{"advisory"}` record plus a `warning: …` log line.
 4. **Release.** `src/builds/release.ts` hands it to `startRelease`, the same
@@ -1719,7 +1728,7 @@ query (an operator types anything into a search box). `captureEvent` types its
 properties to primitives so an object cannot smuggle a whole row along.
 
 **The Worker** (`src/analytics/capture.ts`) records platform events for
-self-observability (GAPS.md E1 — the studio observes tenants; nothing observed
+self-observability (the studio observes tenants; nothing observed
 us). Plain `fetch` rather than `posthog-node`: that SDK batches on a timer and
 flushes on process exit, and a Worker isolate has neither, so a queued batch is
 simply lost. One request per event, handed to `waitUntil`.
@@ -1784,7 +1793,7 @@ merely a project token.
 2. **Discard client IP data** — on.
 3. **Retention** — set it. Short retention is most of the answer to Art. 17, and
    the only one that works without an API key.
-4. **DPA with PostHog**, and list them as a sub-processor (GAPS.md F).
+4. **DPA with PostHog**, and list them as a sub-processor.
 
 **Known follow-ups** (neither is a blocker for the posture above, both are real):
 
@@ -1799,7 +1808,7 @@ Use a **separate project** from `apps/docs`. That one is a public marketing
 site with a cookie banner and a different legal basis; this one carries
 authenticated control-plane usage, and mixing them makes both harder to read.
 
-## Platform self-metrics (GAPS.md E1)
+## Platform self-metrics
 
 The studio observes tenants; these observe the platform itself. They are the
 inputs for SLOs and alerts, which are configured outside this repo.
@@ -1961,7 +1970,7 @@ unset.
   there: every box gets its A/AAAA records at enrolment (plan 458 G13), and
   Zone → SSL and Certificates:Edit on the SaaS zone (`LUNORA_SAAS_ZONE_ID`, the
   zone of `LUNORA_APP_DOMAIN`) to create, read and delete the custom hostnames
-  that carry custom-domain certificates (GAPS.md B1). Edge protection (plan 365
+  that carry custom-domain certificates. Edge protection (plan 365
   W7) adds Zone → Analytics:Read and Zone → WAF:Edit on that same zone. Scoping them per environment is what lets production carry a
   required reviewer.
 - The gates run as `lunora verify` (wrangler validation, codegen dry-run, the

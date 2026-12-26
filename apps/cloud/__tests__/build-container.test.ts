@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 
 /**
- * The build box's HTTP contract (GAPS.md A3).
+ * The build box's HTTP contract.
  *
  * Covers the half that needs nothing but Node: the exec protocol
  * `@lunora/container` will call, the routing, and the guards that fire before a

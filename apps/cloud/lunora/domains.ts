@@ -21,7 +21,7 @@ import { deployTarget } from "./tables/shared";
 import { boundedString, LIMITS } from "./validators";
 
 /**
- * Custom domains (GAPS.md B1). A hostname is added (minting a TXT verification
+ * Custom domains. A hostname is added (minting a TXT verification
  * token), verified by the edge (`POST /v1/domains/verify` does the DNS lookups
  * via `src/domains/verify.ts`, then calls {@link markVerified}), and routed by
  * the dispatcher through {@link routeForHostname}. Its certificate is requested
@@ -115,7 +115,7 @@ const addDomain = async (
     await assertServing(context, member.organizationId);
     await assertTargetServesDomains(context, arguments_.projectId);
 
-    // Custom domains are a plan feature (GAPS.md B1) — enforce the
+    // Custom domains are a plan feature — enforce the
     // entitlement, not just the flag on the pricing page.
     const entitlements = await orgEntitlements(context, arguments_.organizationId);
 

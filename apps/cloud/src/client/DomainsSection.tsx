@@ -86,7 +86,7 @@ const useEdgeBlockMode = (organizationId: OrgId): EdgeBlockMode | undefined => {
 };
 
 /**
- * Domains tab (GAPS.md B1). Add a hostname to a project (the response carries
+ * Domains tab. Add a hostname to a project (the response carries
  * the `_lunora.&lt;host>` TXT record to create), then verify — the edge route
  * runs the DNS checks, records the outcome and requests the domain's
  * certificate; the list is live, so the verified and certificate badges move on

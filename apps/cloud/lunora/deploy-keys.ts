@@ -148,7 +148,7 @@ export const rollRefusalReason = (existing: RollCandidate): string | undefined =
 
 /**
  * Roll a deploy key: mint a replacement and revoke the old one in a single
- * mutation (GAPS.md ring 3 #7). Owners/admins only.
+ * mutation. Owners/admins only.
  *
  * **Why this is one operation rather than two calls.** Rolling by hand is
  * `issue` then `revoke`, and between those two calls the org sits in one of two

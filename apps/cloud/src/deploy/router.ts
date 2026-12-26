@@ -185,7 +185,7 @@ export const createDeployRouter = (): HttpRouterLike => {
         { handler: handleLogsTailRoute, method: "POST", path: "/v1/logs/tail", spec: { auth: "tailSecret" } },
     ];
 
-    // The MCP surface (GAPS.md Ring-3 #8): opted-in tool routes are exposed to
+    // The MCP surface: opted-in tool routes are exposed to
     // agents and dispatched directly to their handlers (no router re-entry). It
     // validates the deploy key before anything (tools/list included) and is
     // itself deploy-key gated + deny-listed (never a tool).
@@ -247,7 +247,7 @@ export const createDeployRouter = (): HttpRouterLike => {
         // lunora-hostd releases (plan 458 G17): stored and rolled out by the operator.
         { handler: handleHostdReleaseRoute, method: "POST", path: "/v1/hostd/releases", spec: { auth: "adminToken" } },
         { handler: handleHostdRolloutRoute, method: "POST", path: "/v1/hostd/rollout", spec: { auth: "adminToken" } },
-        // The platform's own metrics (GAPS.md E1): operator-only, never an MCP tool.
+        // The platform's own metrics: operator-only, never an MCP tool.
         { handler: handlePlatformMetricsRoute, method: "GET", path: "/v1/platform/metrics", spec: { auth: "adminToken" } },
         // Account deletion: called in-process by the auth layer's delete hooks and the orphaned-membership sweep.
         { handler: handleAccountEraseRoute, method: "POST", path: "/v1/account/erase", spec: { auth: "adminToken" } },

@@ -11,8 +11,8 @@ import { rateLimit } from "./guards";
 import { boundedString, LIMITS } from "./validators";
 
 /**
- * Traces over stored **observations** (spans) — the real-duration Traces model
- * (GAPS.md B2, the Langfuse-teardown follow-on). `list` rolls recent spans up
+ * Traces over stored **observations** (spans) — the real-duration Traces model.
+ * `list` rolls recent spans up
  * into one row per trace (real latency, span/error counts, root op); `get`
  * returns a trace's spans (D1 hot window) for the nested waterfall;
  * `getArchived` reads a trace's spans back from the columnar archive (R2 SQL

@@ -9,7 +9,7 @@ Durable background work is the feature most likely to block an app built with a 
 Cloudflare-native targets and supported only on the customer-box target:
 
 - **Workers for Platforms (managed, the default):** `workflow: unsupported` (`apps/cloud/src/provision-contract.ts:402`), with the reason "Workflows register per
-  account script, and Workers for Platforms scripts have no such registration yet" (`:467`). `apps/cloud/GAPS.md:205` lists it as 🔨 unsupported.
+  account script, and Workers for Platforms scripts have no such registration yet" (`:467`). [`apps/cloud/GAPS.md:205`](https://github.com/anolilab/lunora/blob/f27cc6e1f47c80bd0c36ab8c4ffb7c3679289951/apps/cloud/GAPS.md?plain=1#L205) lists it as 🔨 unsupported.
 - **Bring-your-own Cloudflare (`cloudflare-workers`):** `workflow: unsupported` (`provision-contract.ts:438`). The surprising one: the Worker is a plain Worker in the
   customer's own account, where a Workflow can be registered natively, so the refusal is probably stale. It must be probed, not assumed.
 - **Customer box (`celld-vps`):** workflows are not refused, so they are supported. celld's matrix (`packages/platform/src/capabilities/celld.ts:227-229`) marks `workflows`
@@ -22,9 +22,9 @@ Size: **M** for the BYO path, **L or blocked** for WfP.
 - `apps/cloud/src/provision-contract.ts:402` — `workflow: "unsupported"` for `cloudflare-wfp`.
 - `apps/cloud/src/provision-contract.ts:438` — `workflow: "unsupported"` for `cloudflare-workers`.
 - `apps/cloud/src/provision-contract.ts:467` — the WfP refusal reason.
-- `apps/cloud/GAPS.md:205` — `workflow | 🔨 unsupported | registered per account script; no dispatch-namespace variant yet`.
+- [`apps/cloud/GAPS.md:205`](https://github.com/anolilab/lunora/blob/f27cc6e1f47c80bd0c36ab8c4ffb7c3679289951/apps/cloud/GAPS.md?plain=1#L205) — `workflow | 🔨 unsupported | registered per account script; no dispatch-namespace variant yet`.
 - `apps/cloud/src/deploy/worker-classes.ts` — records which Durable Object and workflow classes each alias's Worker runs. Type-agnostic.
-- `apps/cloud/src/deploy/halt-stub.ts:45` and `:126` — a halt treats `durable_object` and `workflow` as class types; `provisionableClasses` drops any type the target refuses.
+- `apps/cloud/src/deploy/halt-stub.ts:45` and [`:126`](https://github.com/anolilab/lunora/blob/f27cc6e1f47c80bd0c36ab8c4ffb7c3679289951/apps/cloud/GAPS.md?plain=1#L126) — a halt treats `durable_object` and `workflow` as class types; `provisionableClasses` drops any type the target refuses.
   On WfP a workflow class is silently not provisioned.
 - `packages/platform/src/capabilities/celld.ts:219-229` — `workflows` supported on celld; `workflowRollback` and `workflowSchedules` unsupported.
 - Framework: `packages/config/src/workflow-info.ts` discovers `defineWorkflow` declarations; `packages/config/src/cloudflare/binding-manifest.ts` derives workflow bindings.

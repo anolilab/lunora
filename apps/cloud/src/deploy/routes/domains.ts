@@ -1,5 +1,5 @@
 /**
- * Custom domains (GAPS.md B1), under the caller's session:
+ * Custom domains, under the caller's session:
  *
  * - `POST /v1/domains` — add a hostname to a project.
  * - `POST /v1/domains/verify` — run its DNS checks against the project's
@@ -74,8 +74,8 @@ const notifyDomainsChanged = async (driver: TargetDriver | undefined, hostname: 
 };
 
 /**
- * `POST /v1/domains` — add a hostname to a project under the caller's session
- * (GAPS.md B1). Returns the `_lunora.&lt;host>` TXT record the user must create.
+ * `POST /v1/domains` — add a hostname to a project under the caller's session.
+ * Returns the `_lunora.&lt;host>` TXT record the user must create.
  */
 export const handleDomainAddRoute = async (request: Request, environment: RouterEnv): Promise<Response> => {
     const context = requireContext(environment);
@@ -149,7 +149,7 @@ const issueFor = async (driver: TargetDriver, domain: DomainRowLike): Promise<Do
 
 /**
  * `POST /v1/domains/verify` — run the DNS checks for a domain (TXT token +
- * pointing at the platform) and record the outcome (GAPS.md B1). Runs under
+ * pointing at the platform) and record the outcome. Runs under
  * the caller's session; the DNS lookups use DNS-over-HTTPS at the edge.
  */
 export const handleDomainVerifyRoute = async (request: Request, environment: RouterEnv): Promise<Response> => {

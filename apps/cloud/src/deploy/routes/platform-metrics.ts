@@ -1,5 +1,5 @@
 /**
- * `GET /v1/platform/metrics?hours=24` — the platform's own metrics (GAPS.md E1):
+ * `GET /v1/platform/metrics?hours=24` — the platform's own metrics:
  * dispatcher p50/p95 latency and outcomes per cell, build/deploy queue depth
  * over time, provisioning failures by step and reason.
  *

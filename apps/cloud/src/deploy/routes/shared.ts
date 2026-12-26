@@ -60,7 +60,7 @@ export type RouterEnv = {
     LUNORA_TAIL_SECRET?: string;
     /** Sender address for invitation email; the mailer reads the rest of env too. */
     MAIL_FROM?: string;
-    /** Platform self-metrics dataset (GAPS.md E1, `src/telemetry/platform-metrics.ts`); unbound → not recorded. */
+    /** Platform self-metrics dataset (`src/telemetry/platform-metrics.ts`); unbound → not recorded. */
     PLATFORM_METRICS?: AnalyticsEngineDatasetLike;
     /** AE dataset name `PLATFORM_METRICS` writes to, for the read-back (`GET /v1/platform/metrics`). */
     PLATFORM_METRICS_DATASET?: string;

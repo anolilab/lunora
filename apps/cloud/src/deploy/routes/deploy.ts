@@ -174,7 +174,7 @@ const releaseDeps = (context: LunoraActionContext, environment: RouterEnv, pacer
 const HEALTH_CHECK_TIMEOUT_MS = 10_000;
 
 /**
- * Probe the project's Worker once the release is on it (GAPS.md A1): any
+ * Probe the project's Worker once the release is on it: any
  * response below 500 counts as healthy (the app may 404 its root route); a
  * network error, a timeout or 5xx fails the release and reverts to the previous one.
  */
@@ -215,7 +215,7 @@ export const deployDeps = (context: LunoraActionContext, environment: RouterEnv,
     const backend: DeployBackend = {
         ...release.backend,
         // Record the health-checked release live and supersede the previous
-        // live release of its alias (GAPS.md A1).
+        // live release of its alias.
         activateDeployment: async ({ deploymentId, key }) => {
             await context.runMutation(api.deployments.activate, { deployKey: key, id: deploymentId });
         },
@@ -302,7 +302,7 @@ export const createDeployRoutes = (
 
     /**
      * Roll a project back to a retained release: re-provision its stored bundle
-     * onto the alias's Worker, then record it live (GAPS.md A1). `key` is the
+     * onto the alias's Worker, then record it live. `key` is the
      * deploy key, or `undefined` for the studio, whose member session authorizes.
      */
     const rollback = async (request: Request, environment: RouterEnv, key: string | undefined): Promise<Response> => {
@@ -336,7 +336,7 @@ export const createDeployRoutes = (
     return {
         /**
          * `POST /v1/builds/dispatch` — claim queued git builds and hand each to
-         * its build runner (GAPS.md A3). Called in-process by the Worker's own
+         * its build runner. Called in-process by the Worker's own
          * every-minute `scheduled()` (`drainBuildQueue` in
          * `src/sweeps/scheduled.ts`), which is what hands it the request-scoped
          * Lunora context every route runs on. Admin-token gated by the router's

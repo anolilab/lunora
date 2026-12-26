@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { FleetDeployment } from "../src/fleet/upgrade";
 import { planFleetUpgrade, runFleetUpgrade } from "../src/fleet/upgrade";
 
-/** Fleet runtime re-release (GAPS.md E4 — the fat path's patch pipeline). */
+/** Fleet runtime re-release (the fat path's patch pipeline). */
 
 const fleet = (count: number, runtimeVersion?: string): FleetDeployment[] =>
     Array.from({ length: count }, (_, index) => {

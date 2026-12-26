@@ -1,6 +1,6 @@
 {
     "$schema": "node_modules/wrangler/config-schema.json",
-    // The dispatch-namespace tail worker (GAPS.md B2) — a SEPARATE deployable from
+    // The dispatch-namespace tail worker — a SEPARATE deployable from
     // the control plane (wrangler.jsonc) and the dispatcher (dispatcher.wrangler.jsonc).
     // Deploy with:
     //   wrangler deploy -c tail.wrangler.jsonc

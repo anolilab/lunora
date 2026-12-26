@@ -1,5 +1,5 @@
 /**
- * Off-database backups of the control plane (GAPS.md D1).
+ * Off-database backups of the control plane.
  *
  * D1's Time Travel already covers "someone dropped a table" — it restores any
  * point in the last 30 days, in place, with no code. What it cannot survive is

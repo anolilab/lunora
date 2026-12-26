@@ -6,7 +6,7 @@ import type { ClaimedBuild } from "../src/builds/runner";
 import type { BuildJob } from "../src/builds/runner-job";
 
 /**
- * The cron's half of a git build (GAPS.md A3): it claims queued builds and hands
+ * The cron's half of a git build: it claims queued builds and hands
  * each to its own runner, and never runs one — the build and its release run in
  * the runner's own alarms (`build-runner.test.ts`), off the tick's wall-clock cap.
  */

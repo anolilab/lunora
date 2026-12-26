@@ -44,7 +44,7 @@ const SUSPENSION_DETAIL: Record<string, string> = {
     dunning: " — payment failed. Update your billing details to restore service.",
 };
 
-/** Suspension / pending-deletion banners (GAPS.md C1/C2/D3). */
+/** Suspension / pending-deletion banners. */
 const OrgBanners = ({ org }: { org: OrgFlags }): ReactElement | null => {
     // `== null` on purpose: D1 hands back `null`, the validators describe the column
     // as optional, and both mean "not set". `=== undefined` caught only one of them.

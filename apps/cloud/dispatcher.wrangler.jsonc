@@ -25,8 +25,8 @@
     // Per-request metering source (§4): the dispatcher writes one data point per
     // tenant request; the control-plane rollup reads it back via the AE SQL API.
     //
-    // `PLATFORM_METRICS` is the platform's own latency/outcome stream (GAPS.md
-    // E1) — the same dataset the control plane binds, never the billing meter.
+    // `PLATFORM_METRICS` is the platform's own latency/outcome stream — the same
+    // dataset the control plane binds, never the billing meter.
     "analytics_engine_datasets": [
         { "binding": "USAGE_ANALYTICS", "dataset": "lunora_tenant_usage" },
         { "binding": "PLATFORM_METRICS", "dataset": "lunora_platform_metrics" },

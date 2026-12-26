@@ -100,7 +100,7 @@ const toCustomDomainRoute = (data: unknown): CustomDomainRoute | null => {
 
 /**
  * Build a cached custom-hostname resolver over the control plane's
- * `GET /v1/tenants/custom-domain` (GAPS.md B1). Returns the redirect, the
+ * `GET /v1/tenants/custom-domain`. Returns the redirect, the
  * owning project's active script, or the suspension of its organization, for a
  * verified* domain. Unknown hostnames, malformed answers and control-plane
  * blips resolve to `null` (→ 404 at the dispatcher): a hostname is never routed

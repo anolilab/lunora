@@ -18,7 +18,7 @@ import { boundedString, LIMITS } from "./validators";
  * An organization as the dashboard consumes it.
  *
  * The suspension / pending-deletion columns are part of the contract, not an
- * afterthought: the studio's org banners key on them (GAPS.md C1/C2/D3). They were
+ * afterthought: the studio's org banners key on them. They were
  * absent from this type while the rows carried them at runtime, so the UI had to
  * re-declare a local shape and cast to it — and the cast typed them as
  * `number | undefined` when D1 actually returns `null`, which silently made every
@@ -101,7 +101,7 @@ export const create = mutation
     .use(rateLimit("provision"))
     .input({
         // Explicit cell placement; omit to let `jurisdiction` (or the default
-        // pool) pick an active cell (GAPS.md F data-residency).
+        // pool) pick an active cell.
         cellId: v.optional(v.id("cells")),
         // "eu" | "fedramp" — restricts placement to cells in that jurisdiction.
         jurisdiction: v.optional(boundedString(LIMITS.tag)),
@@ -194,7 +194,7 @@ export const rename = mutation
     });
 
 /**
- * Request org deletion (owner only, GAPS.md D3). Starts the retention window;
+ * Request org deletion (owner only). Starts the retention window;
  * the purge cron erases everything once it passes. Reversible until then via
  * {@link cancelDeletion}.
  */
@@ -286,7 +286,7 @@ const ORG_PURGE_TABLES = orgPurgeTables();
 
 /**
  * Purge orgs whose deletion request has aged past the retention window
- * (GAPS.md D3 right-to-erasure). Erases the org's control-plane rows across
+ * (right-to-erasure). Erases the org's control-plane rows across
  * every org-scoped table, marks its deployments destroyed (the provisioner
  * teardown of live scripts/D1/R2 is the 🌐 half, driven off the destroyed
  * status), and finally deletes the org row itself. SYSTEM only (cron).
@@ -384,7 +384,7 @@ export const purgeDeleted = internalMutation.mutation(async ({ ctx: context }): 
 
 /**
  * Persist the org's Creem credits-account id after the first credit-pack
- * purchase created it (GAPS.md C3 prepaid overage). Never overwrites an
+ * purchase created it (prepaid overage). Never overwrites an
  * existing id — an account, once linked, stays linked. SYSTEM only
  * (billing-webhook post-processing dispatch).
  */

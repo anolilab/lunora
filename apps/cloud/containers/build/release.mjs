@@ -1,6 +1,6 @@
 /**
  * The release half of a build: turning `lunora build`'s output into everything
- * the control plane needs to deploy it (GAPS.md A3).
+ * the control plane needs to deploy it.
  *
  * A Worker module alone does not deploy. The deploy path also needs the binding
  * manifest, the crons and the static assets, and the code that derives those

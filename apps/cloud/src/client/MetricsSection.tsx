@@ -15,7 +15,7 @@ interface MetricsSectionProps {
 }
 
 /**
- * Metrics tab (GAPS.md ring 3) — per-metric trend sparklines over the tenant
+ * Metrics tab — per-metric trend sparklines over the tenant
  * `ctx.metrics.*` measurements. Reads `metrics.series` — a **live query** over the
  * exact D1 `metricPoints` store, where every measurement in a bucket is averaged
  * (precise, not sampled). Each series shows its name, kind, last value, a

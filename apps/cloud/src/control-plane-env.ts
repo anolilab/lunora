@@ -31,7 +31,7 @@ export type ControlPlaneEnv = OffsiteEnvironment &
         AUTH_URL?: string;
 
         /**
-         * Private R2 bucket the control-plane dumps are written to (GAPS.md D1).
+         * Private R2 bucket the control-plane dumps are written to.
          * Absent → the backup sweep no-ops. The dump contains every sealed admin
          * token and auth session in the cell, so this bucket must never be public.
          */
@@ -92,7 +92,7 @@ export type ControlPlaneEnv = OffsiteEnvironment &
         MAIL_FROM?: string;
         /** Stored tenant plan records the hourly sweep keeps current (plan 476). Type only: no wrangler binding until a namespace exists. */
         PLAN_KV?: KvNamespaceLike;
-        /** Platform self-metrics dataset (GAPS.md E1); absent → the queue-depth sample no-ops. */
+        /** Platform self-metrics dataset; absent → the queue-depth sample no-ops. */
         PLATFORM_METRICS?: AnalyticsEngineDatasetLike;
         /** Private R2 bucket of stored releases (`src/deploy/release-store.ts`); absent → the teardown sweep no-ops. */
         RELEASES?: ReleaseBucket;

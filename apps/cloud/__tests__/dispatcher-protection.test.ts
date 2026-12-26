@@ -5,7 +5,7 @@ import dispatcher from "../src/dispatcher/worker";
 import { dispatcherEnv } from "./_helpers/dispatcher-env";
 
 /**
- * Deployment protection at the dispatcher (GAPS.md B-series follow-on).
+ * Deployment protection at the dispatcher.
  *
  * A preview deployment is publicly addressable the moment it exists. These tests
  * pin the gate that stands in front of it: nothing reaches the tenant without a

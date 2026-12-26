@@ -81,7 +81,7 @@ export const deployTables = {
         // deployment was provisioned onto — the alias. One script per alias,
         // not per release: a Durable Object namespace belongs to the script
         // defining its class, so a script per release would start every release
-        // on an empty database (GAPS.md A1).
+        // on an empty database.
         scriptName: v.string(),
         status: deploymentStatus,
         // The target this release was converged on, copied from the project when
@@ -93,11 +93,11 @@ export const deployTables = {
         url: v.optional(v.string()),
         // Monotonic release number per (project, kind).
         version: v.optional(v.number()),
-        // @lunora/runtime version bundled into this release (GAPS.md E4) — the
+        // @lunora/runtime version bundled into this release — the
         // fleet-upgrade planner targets deployments pinned below the fleet
         // minimum for forced re-release.
         runtimeVersion: v.optional(v.string()),
-        // Phase-transition timestamps (GAPS.md A2) — status history for free.
+        // Phase-transition timestamps — status history for free.
         queuedAt: v.optional(v.number()),
         provisioningAt: v.optional(v.number()),
         verifyingAt: v.optional(v.number()),
@@ -107,7 +107,7 @@ export const deployTables = {
         destroyedAt: v.optional(v.number()),
         // Set when the teardown sweep has reclaimed this row's stored release —
         // and, for the alias's last deployment, its Worker and project resources
-        // (GAPS.md A1 / §2.3). The sweep only acts on `destroyed`/`failed` rows
+        // (§2.3). The sweep only acts on `destroyed`/`failed` rows
         // where this is unset, so it is crash-safe idempotent.
         teardownAt: v.optional(v.number()),
         // The catalog app this release was installed from, written by `finishInstall` once the
@@ -264,7 +264,7 @@ export const deployTables = {
         .index("by_delivery", ["deliveryId"], { unique: true })
         .index("by_received", ["receivedAt"]),
 
-    // Server-side builds (GAPS.md A3): a push (or PR) creates a build; the
+    // Server-side builds: a push (or PR) creates a build; the
     // runner claims it via a lease, streams lines into buildLogs, and hands the
     // bundle to the deploy pipeline. Dedup: a successful build for the same
     // (project, commitSha) is reused instead of rebuilt.
@@ -349,7 +349,7 @@ export const deployTables = {
         // each org-deletion sweep degrades into a full scan of every build ever run.
         .index("by_org", ["organizationId"]),
 
-    // Streamed build output, one row per line (GAPS.md A3); the dashboard tails
+    // Streamed build output, one row per line; the dashboard tails
     // a build live. Pruned with the retention cron.
     buildLogs: defineTable({
         buildId: v.id("builds"),
@@ -363,7 +363,7 @@ export const deployTables = {
         // Same reason as `builds.by_org` — the purge sweep filters on it.
         .index("by_org", ["organizationId"]),
 
-    // Custom domains (GAPS.md B1). A hostname routes to a project's active
+    // Custom domains. A hostname routes to a project's active
     // deployment once DNS-verified; cert issuance (Cloudflare for SaaS) is only
     // requested for verified rows — DB-gated on-demand TLS.
     domains: defineTable({

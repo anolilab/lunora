@@ -87,5 +87,5 @@ exercises the cold-wake path.
   `src/dispatcher/worker.ts`). Confirm whether per-frame CPU should be metered
   via the DO/AE path if message volume matters for billing.
 
-Record the observed outcome (and any limit threshold) in `../../GAPS.md` once
+Record the observed outcome (and any limit threshold) in [#2336](https://github.com/anolilab/lunora/issues/2336) once
 run.

@@ -1,7 +1,7 @@
 /**
- * Fleet runtime re-release (GAPS.md E4, the operational answer to fat tenant
+ * Fleet runtime re-release (the operational answer to fat tenant
  * workers). A runtime security patch becomes a paced batch job over the
- * existing machinery: rebuild each stale project (A3 server-side builds),
+ * existing machinery: rebuild each stale project (server-side builds),
  * release it onto the project's Worker through the health-checked release path
  * (A1) — a failed health check re-provisions the tenant's previous release. Pure over an injected `release` port; the runner
  * canaries the first batch and halts the fleet when the failure rate breaks

@@ -115,7 +115,7 @@ export type Comparator = "gt" | "lt";
  * three are typed webhook POSTs (see {@link webhookRequestFor}): `webhook` posts
  * a plain `{ subject, body }`, `slack` an incoming-webhook message, `pagerduty` a
  * PagerDuty Events API v2 event. App-semantic rules use these; infra-level alerts
- * (Worker errors, health) are better served by Cloudflare Notifications (GAPS.md).
+ * (Worker errors, health) are better served by Cloudflare Notifications.
  */
 export type AlertChannel = "email" | "pagerduty" | "slack" | "webhook";
 

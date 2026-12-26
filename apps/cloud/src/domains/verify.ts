@@ -2,7 +2,7 @@ import { sha256Hex } from "../deploy/keys";
 import readJson from "../read-json";
 
 /**
- * Custom-domain DNS verification (GAPS.md B1, Zeitwork's flow adapted). A
+ * Custom-domain DNS verification (Zeitwork's flow adapted). A
  * domain is verified when its `_lunora.&lt;hostname>` TXT record equals the
  * domain row's token AND the hostname resolves toward the platform (CNAME to
  * the app domain, or any resolution when `platformTargets` is empty). Pure

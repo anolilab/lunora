@@ -17,14 +17,14 @@ crons.interval("cleanup expired previews", { hours: 1 }, internal.deployments.cl
 crons.interval("rollup platform usage", { hours: 1 }, internal.usage.rollup, {});
 
 // Suspend orgs whose estimated period spend breached their cap; unsuspend the
-// recovered ones (GAPS.md C1 abuse/bill-shock control).
+// recovered ones (abuse/bill-shock control).
 crons.interval("enforce spend caps", { hours: 1 }, internal.usage.enforceSpendCaps, {});
 
-// Dunning (GAPS.md C2): payment failure → 14-day grace → suspend; recovery
+// Dunning: payment failure → 14-day grace → suspend; recovery
 // lifts only dunning suspensions.
 crons.interval("enforce dunning", { hours: 6 }, internal.billing.enforceDunning, {});
 
-// Prune tenant runtime logs past the 48h retention window (GAPS.md B2).
+// Prune tenant runtime logs past the 48h retention window.
 crons.interval("prune tenant logs", { hours: 6 }, internal.logs.prune, {});
 
 // Span observations backing Traces — 7-day hot window (older served from the archive).
@@ -35,7 +35,7 @@ crons.interval("prune trace observations", { hours: 6 }, internal.telemetry.prun
 // trigger — Cloudflare's 3-trigger cap).
 crons.interval("prune metric points", { hours: 6 }, internal.metrics.prune, {});
 
-// Prune superseded releases past the rollback retention (GAPS.md A1) so
+// Prune superseded releases past the rollback retention so
 // dispatch namespaces never accumulate unboundedly.
 //
 // (The build queue is drained from the Worker's own `scheduled()` — see
@@ -47,7 +47,7 @@ crons.interval("prune superseded releases", { hours: 6 }, internal.deployments.p
 crons.interval("expire stale builds", { hours: 1 }, internal.builds.expireStale, {});
 
 // Erase orgs whose deletion request aged past the 30-day retention window
-// (GAPS.md D3 right-to-erasure). Rides the 6h bucket — the purge itself gates
+// (right-to-erasure). Rides the 6h bucket — the purge itself gates
 // on the per-org retention cutoff, so cadence only affects erasure latency, and
 // reusing an existing expression keeps us within Cloudflare's 3-trigger cap.
 crons.interval("purge deleted organizations", { hours: 6 }, internal.organizations.purgeDeleted, {});

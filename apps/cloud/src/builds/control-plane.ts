@@ -1,5 +1,5 @@
 /**
- * The build queue, wired to the control-plane Worker (GAPS.md A3).
+ * The build queue, wired to the control-plane Worker.
  *
  * `builds.recordPush` enqueues; {@link dispatchBuilds} (`POST /v1/builds/dispatch`,
  * called by the Worker's every-minute `scheduled()`) claims builds and hands

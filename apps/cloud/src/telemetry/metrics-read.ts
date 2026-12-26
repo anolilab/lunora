@@ -1,6 +1,6 @@
 /**
- * Read-back of tenant **metric series** from Analytics Engine (GAPS.md B2 / ring
- * 3 "metrics trend UI"). The write side (`store.ts` `recordMetrics`) lands every
+ * Read-back of tenant **metric series** from Analytics Engine.
+ * The write side (`store.ts` `recordMetrics`) lands every
  * `ctx.metrics.*` measurement as one AE data point —
  * `blob1=name`, `blob2=kind`, `blob3=functionPath`, `blob4=organizationId`,
  * `blob5=serviceName`, `double1=value`, `index1=name`. This module reads it back

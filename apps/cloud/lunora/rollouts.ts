@@ -5,7 +5,7 @@ import { assertMember } from "./authz";
 import { rateLimit } from "./guards";
 
 /**
- * Staged rollouts — refused on Lunora Cloud (GAPS.md A1 follow-on).
+ * Staged rollouts — refused on Lunora Cloud.
  *
  * A rollout serves a candidate release to a share of traffic while the active
  * one serves the rest, which needs two Workers live at once. A Lunora app keeps

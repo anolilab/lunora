@@ -4,7 +4,7 @@ import { enforceDunning } from "../lunora/billing";
 import { DUNNING_GRACE_MS, evaluateDunning } from "../src/billing/dunning";
 import { makeCtx } from "./_helpers/fake-ctx";
 
-/** Dunning state machine (GAPS.md C2). */
+/** Dunning state machine. */
 
 const NOW = 1_000_000_000;
 

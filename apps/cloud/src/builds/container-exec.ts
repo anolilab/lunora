@@ -1,5 +1,5 @@
 /**
- * Reading the build box's NDJSON reply (GAPS.md A3).
+ * Reading the build box's NDJSON reply.
  *
  * Lives beside `runner.ts` and `dispatch.ts` rather than in `lunora/builds.ts`
  * for the same reason they do: it is the part with logic worth testing, and the

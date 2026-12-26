@@ -11,7 +11,7 @@ import { rateLimit } from "./guards";
 import { boundedString, LIMITS } from "./validators";
 
 /**
- * Tenant runtime logs (GAPS.md B2) — full log management. The dispatch-namespace
+ * Tenant runtime logs — full log management. The dispatch-namespace
  * tail worker (`src/tail/worker.ts`) maps each tenant `ctx.log` console event
  * (`{ source: "lunora", type: "log" }`) onto a batch and POSTs it to
  * `POST /v1/logs/ingest` (deploy-key authorized, like usage metering). Every
@@ -351,7 +351,7 @@ export const list = query
         return rows;
     });
 
-/** Delete log lines past retention (GAPS.md B2). SYSTEM only (cron dispatch). */
+/** Delete log lines past retention. SYSTEM only (cron dispatch). */
 export const prune = internalMutation.mutation(async ({ ctx: context }): Promise<{ pruned: number }> => {
     const cutoff = context.now - LOG_RETENTION_MS;
     // Filter in the QUERY, not after it: the cutoff is a `where` predicate, so every

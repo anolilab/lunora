@@ -9,7 +9,7 @@ import type { TimeRange, TimeRangePreset } from "./time-range";
 import { DEFAULT_TIME_RANGE_PRESET, rangeForPreset, TIME_RANGE_PRESETS } from "./time-range";
 
 /**
- * Shared time-range state for the observability tabs (GAPS.md ring 3). A tiny
+ * Shared time-range state for the observability tabs. A tiny
  * context so Traces, Logs, and Metrics read one `[from, to]` window from the same
  * preset picker — pick 1h/24h/7d once and every tab reflows. The window is
  * snapshotted when the preset changes (a stable absolute range, not a per-render

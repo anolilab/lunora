@@ -5,7 +5,7 @@ import { ALARM_INVOCATION_LIMIT_MS, BUILD_EXECUTE_BUDGET_MS, withinBudget } from
 import { parseInstallationEvent, parsePushEvent } from "../src/github/webhook";
 import runBuild from "./support/run-build";
 
-/** Server-side builds + push-to-deploy (GAPS.md A3/A4). */
+/** Server-side builds + push-to-deploy. */
 
 describe(parsePushEvent, () => {
     it("accepts a default-branch push", () => {

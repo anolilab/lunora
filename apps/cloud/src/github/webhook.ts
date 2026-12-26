@@ -43,7 +43,7 @@ export interface PreviewIntent {
     /** PR base commit — the other end of the diff the preview path filter reads. */
     baseSha?: string;
     branch: string;
-    /** PR head commit — the server-side preview build target (GAPS.md A3). */
+    /** PR head commit — the server-side preview build target. */
     commitSha?: string;
 
     /**
@@ -199,7 +199,7 @@ export const pushChanges = (event: PushPayload): PushChanges => {
 };
 
 /**
- * Map a `push` webhook payload to a build intent (GAPS.md A4), or `null` when
+ * Map a `push` webhook payload to a build intent, or `null` when
  * irrelevant: only pushes to the repository's default branch build (Zeitwork's
  * rule), and branch-delete pushes (zero SHA) are ignored.
  */
@@ -247,7 +247,7 @@ interface InstallationPayload {
     sender?: { id?: number; login?: string };
 }
 
-/** Map an `installation` webhook payload to a link/unlink intent (GAPS.md A4), or `null`. */
+/** Map an `installation` webhook payload to a link/unlink intent, or `null`. */
 export const parseInstallationEvent = (payload: unknown): InstallationIntent | null => {
     if (!payload || typeof payload !== "object") {
         return null;
@@ -313,14 +313,14 @@ export type ResolveProject = (repository: string) => Promise<null | { organizati
  * acknowledgement, not minting cross-org deploys.
  */
 export interface GitHubWebhookHooks {
-    /** Record a server-side preview build for a PR head (upsert events, GAPS.md A3). */
+    /** Record a server-side preview build for a PR head (upsert events). */
 
     /**
      * List the files a PR changes (`base...head`) for the preview path filter.
      * Absent — no App credentials — previews build unfiltered.
      */
     listChangedFiles?: (range: { base: string; head: string; installationId: number; repository: string }) => Promise<PushChanges>;
-    /** Link/unlink a GitHub App installation (`installation` events, GAPS.md A4). */
+    /** Link/unlink a GitHub App installation (`installation` events). */
     onInstallation?: (intent: InstallationIntent) => Promise<void>;
     onPreviewBuild?: (
         intent: Delivery & {
@@ -337,7 +337,7 @@ export interface GitHubWebhookHooks {
     ) => Promise<BuildRecordResult>;
     /** Retire a closed pull request's branch preview in every project it was built for (`remove` events from the repository itself). */
     onPreviewClose?: (intent: { branch: string; installationId: number; repository: string }) => Promise<{ destroyed: number }>;
-    /** Record a build for a default-branch push (`push` events, GAPS.md A4). Returns one entry per candidate project; empty when the repo isn't connected. */
+    /** Record a build for a default-branch push (`push` events). Returns one entry per candidate project; empty when the repo isn't connected. */
     onPush?: (intent: Delivery & PushIntent) => Promise<BuildRecordResult>;
 
     /**
@@ -417,7 +417,7 @@ const handlePullRequestIntent = async (intent: PreviewIntent, delivery: Delivery
         return Response.json({ ignored: true, reason: "repository not connected to a project" }, { status: 202 });
     }
 
-    // Server-side preview build (GAPS.md A3): a PR upsert with a known head
+    // Server-side preview build: a PR upsert with a known head
     // commit + installation queues a build just like a default-branch push.
     let previewBuild: BuildRecordResult = [];
 
