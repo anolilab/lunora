@@ -155,24 +155,26 @@ const AdminTokensCard = (): ReactElement => {
                     </p>
                 )}
 
-                {created !== null && (
-                    <div className="rounded-md border border-border p-3 text-xs" data-testid="set-admin-token-created" role="status">
-                        <p className="pb-1 text-muted-foreground">{t("Copy this token now. It is not shown again.")}</p>
-                        <code className="font-mono break-all select-all">{created.token}</code>
-                        <div className="pt-2">
-                            <Button
-                                data-testid="set-admin-token-dismiss"
-                                onClick={() => {
-                                    setIssued(null);
-                                }}
-                                size="xs"
-                                variant="outline"
-                            >
-                                {t("Dismiss")}
-                            </Button>
+                <div role="status">
+                    {created !== null && (
+                        <div className="rounded-md border border-border p-3 text-xs" data-testid="set-admin-token-created">
+                            <p className="pb-1 text-muted-foreground">{t("Copy this token now. It is not shown again.")}</p>
+                            <code className="font-mono break-all select-all">{created.token}</code>
+                            <div className="pt-2">
+                                <Button
+                                    data-testid="set-admin-token-dismiss"
+                                    onClick={() => {
+                                        setIssued(null);
+                                    }}
+                                    size="xs"
+                                    variant="outline"
+                                >
+                                    {t("Dismiss")}
+                                </Button>
+                            </div>
                         </div>
-                    </div>
-                )}
+                    )}
+                </div>
 
                 <form className="flex flex-wrap items-end gap-2" onSubmit={onCreate}>
                     <Input

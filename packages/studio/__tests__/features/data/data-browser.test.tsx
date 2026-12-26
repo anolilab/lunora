@@ -4183,7 +4183,7 @@ describe("dataBrowser — bulk op finishing after a table switch", () => {
         });
 
         // "3 rows deleted." describes `messages`, and page 2 of `users` stays put.
-        expect(screen.queryByTestId("db-write-notice")).toBeNull();
+        expect(screen.getByTestId("db-write-notice").textContent).toBe("");
         expect(screen.getByText("3-4 of 5")).not.toBeNull();
     });
 
@@ -4225,6 +4225,6 @@ describe("dataBrowser — bulk op finishing after a table switch", () => {
             await drainMicrotasks();
         });
 
-        expect(screen.queryByTestId("db-write-notice")).toBeNull();
+        expect(screen.getByTestId("db-write-notice").textContent).toBe("");
     });
 });

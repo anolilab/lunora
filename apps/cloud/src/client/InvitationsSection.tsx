@@ -94,24 +94,26 @@ export const InvitationsSection = ({ organizationId, preloaded }: SectionProps<R
                     <CardDescription>The accept link is emailed to the invitee — the one-time token is never shown here.</CardDescription>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-4">
-                    {sentTo ? (
-                        // Inline status, not a toast: it stays put until dismissed.
-                        <div className="flex items-center gap-3" role="status">
-                            <span className={cn(COLUMN_LABEL, "text-success")}>[sent]</span>
-                            <span className="text-muted-foreground min-w-0 truncate text-sm">Invitation emailed to {sentTo}.</span>
-                            <Button
-                                className="ml-auto"
-                                onClick={() => {
-                                    setSentTo(null);
-                                }}
-                                size="sm"
-                                type="button"
-                                variant="ghost"
-                            >
-                                Dismiss
-                            </Button>
-                        </div>
-                    ) : null}
+                    {/* Inline status, not a toast: it stays put until dismissed. */}
+                    <div role="status">
+                        {sentTo ? (
+                            <div className="flex items-center gap-3">
+                                <span className={cn(COLUMN_LABEL, "text-success")}>[sent]</span>
+                                <span className="text-muted-foreground min-w-0 truncate text-sm">Invitation emailed to {sentTo}.</span>
+                                <Button
+                                    className="ml-auto"
+                                    onClick={() => {
+                                        setSentTo(null);
+                                    }}
+                                    size="sm"
+                                    type="button"
+                                    variant="ghost"
+                                >
+                                    Dismiss
+                                </Button>
+                            </div>
+                        ) : null}
+                    </div>
                     <FieldForm
                         action={() => {
                             setError(null);
