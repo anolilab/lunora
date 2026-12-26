@@ -73,6 +73,12 @@ const SqlQueryRename = ({
         onSave(trimmed, description.trim());
     };
 
+    let reasonMessage: string | undefined;
+
+    if (reason !== undefined) {
+        reasonMessage = reason === "ai-error" ? t("The model could not be reached.") : t("The model returned nothing usable.");
+    }
+
     return (
         <form className="flex flex-col gap-1 rounded-md bg-sidebar-accent p-1.5" data-testid={`sql-query-rename-${query.id}`} onSubmit={submit}>
             <Input
@@ -124,11 +130,9 @@ const SqlQueryRename = ({
                     </button>
                 )}
             </div>
-            {reason !== undefined && (
-                <p className="text-[11px] text-muted-foreground" data-testid="sql-query-name-reason" role="status">
-                    {reason === "ai-error" ? t("The model could not be reached.") : t("The model returned nothing usable.")}
-                </p>
-            )}
+            <p className="text-[11px] text-muted-foreground" data-testid="sql-query-name-reason" role="status">
+                {reasonMessage}
+            </p>
         </form>
     );
 };

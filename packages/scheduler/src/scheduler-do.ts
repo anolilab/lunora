@@ -1194,6 +1194,7 @@ class SchedulerDO {
                 headers.authorization = `Bearer ${this.env.LUNORA_ADMIN_TOKEN}`;
             }
 
+            // repo-rule-disable-next-line fetch-without-deadline -- a deadline would abandon an attempt that is still running and the re-fire would overlap it; the claim ceiling, DISPATCH_LEASE_MS, bounds an attempt instead
             const response = await fetch(`${originUrl}/_lunora/scheduler/dispatch`, {
                 body,
                 headers,
