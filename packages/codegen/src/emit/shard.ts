@@ -425,6 +425,8 @@ const LUNORA_EVENT_LISTENERS: Readonly<Record<string, readonly string[]>> = ${re
         rlsData,
     });
 
+    const deferredSendsImport = queuesBuild === "" && topicsBuild === "" ? "" : "withDeferredQueueSends, ";
+
     // The declared streams the shard checks every publish against. Value imports (the validators run here), so this is
     // the server graph and not the client-safe `_generated/live.ts`. A lazy shard keeps that graph out of its startup, the
     // way it does for functions: each stream's module is imported on the first publish to it, through `loadLiveStream`.
@@ -491,8 +493,8 @@ ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, ()
         // read-registry builder + `composeShapeReadWhere` so `resolveShape` can
         // AND-merge a shape's predicate with the table's read base-where.
         hasShapes
-            ? `import { asBucketStorage, ${shapeReadPolicyImport}beginDeferredDeletes, beginDeferredSchedules, composeShapeReadWhere, createSecrets, flushDeferredDeletes, LunoraError, withDeferredDeletes, withDeferredSchedules } from "${base.server}";`
-            : `import { asBucketStorage, beginDeferredDeletes, beginDeferredSchedules, createSecrets, flushDeferredDeletes, LunoraError, withDeferredDeletes, withDeferredSchedules } from "${base.server}";`,
+            ? `import { asBucketStorage, ${shapeReadPolicyImport}beginDeferredDeletes, beginDeferredSchedules, composeShapeReadWhere, createSecrets, flushDeferredDeletes, LunoraError, withDeferredDeletes, ${deferredSendsImport}withDeferredSchedules } from "${base.server}";`
+            : `import { asBucketStorage, beginDeferredDeletes, beginDeferredSchedules, createSecrets, flushDeferredDeletes, LunoraError, withDeferredDeletes, ${deferredSendsImport}withDeferredSchedules } from "${base.server}";`,
     ];
 
     // The per-table facade binding lives in `@lunora/server` so codegen and the

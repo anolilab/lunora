@@ -11,6 +11,7 @@
  */
 import type { QueueContentType, Topics } from "@lunora/queue";
 import { createTopicContext } from "@lunora/queue";
+import { withDeferredQueueSends } from "@lunora/server";
 
 import { stubProxy, unavailable } from "./context-fakes";
 import { createRecorder } from "./fake-queues";
@@ -25,8 +26,8 @@ interface PublishedTopicMessage {
 }
 
 /**
- * Inspect what handlers published. Like queue sends, a publish is not
- * transactional, so one made by a mutation that then threw stays recorded.
+ * Inspect what handlers published. Like queue sends, a mutation's publishes are
+ * recorded once it commits, and a mutation that throws has published nothing.
  */
 interface FakeTopicControls {
     /** Forget every recorded message. */
@@ -40,6 +41,12 @@ interface TopicSurface {
     topics: Topics;
 }
 
+interface FakeTopics {
+    controls: FakeTopicControls;
+    /** The `ctx.topics` of a context whose `ctx.scheduler` is `scheduler`: a publish waits for the transaction open on it. */
+    surfacesFor: (scheduler: object) => TopicSurface;
+}
+
 const OPTION = "topics: [...]";
 
 /**
@@ -47,22 +54,21 @@ const OPTION = "topics: [...]";
  * naming it — and a `published()` that throws too, so a handler swallowing the
  * stub's error cannot make "nothing was published" pass vacuously.
  */
-const createFakeTopics = (names: ReadonlyArray<string> | undefined): { controls: FakeTopicControls; surfaces: TopicSurface } => {
+const createFakeTopics = (names: ReadonlyArray<string> | undefined): FakeTopics => {
     if (names === undefined) {
         return {
             controls: { clear: () => unavailable("topics", OPTION), published: () => unavailable("topics", OPTION) },
-            surfaces: { topics: stubProxy("topics", OPTION) as Topics },
+            surfacesFor: () => {
+                return { topics: stubProxy("topics", OPTION) as Topics };
+            },
         };
     }
 
     const recorder = createRecorder(names);
     // The recorder's bindings are keyed by topic name, so each topic's one subscription binds by that name.
-    const topics = createTopicContext(
-        recorder.bindings,
-        names.map((name) => {
-            return { exportName: name, subscriptions: [{ binding: name, exportName: name }] };
-        }),
-    );
+    const specs = names.map((name) => {
+        return { exportName: name, subscriptions: [{ binding: name, exportName: name }] };
+    });
 
     return {
         controls: {
@@ -72,7 +78,9 @@ const createFakeTopics = (names: ReadonlyArray<string> | undefined): { controls:
                     return { ...message, topic: destination };
                 }),
         },
-        surfaces: { topics },
+        surfacesFor: (scheduler) => {
+            return { topics: createTopicContext(withDeferredQueueSends(recorder.bindings, scheduler), specs) };
+        },
     };
 };
 

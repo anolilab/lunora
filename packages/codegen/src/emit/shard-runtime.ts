@@ -513,10 +513,11 @@ const emitQueueFragments = (queues: ReadonlyArray<QueueIR>): { build: string; co
         .join("\n");
 
     return {
+        // Per scheduler, because its transaction is the one a send waits for: a composed mutation has its own.
         build: `
-            const queues = createQueueContext(env, LUNORA_QUEUES);
+            const queuesFor = (scheduler: object) => createQueueContext(withDeferredQueueSends(env, scheduler), LUNORA_QUEUES);
 `,
-        contextField: `\n                queues,`,
+        contextField: `\n                queues: queuesFor(scheduler),`,
         importLines: [`import type { QueueBindingSpec } from "@lunora/queue";`, `import { createQueueContext } from "@lunora/queue";`],
         specs: `
 /** Wiring specs for \`ctx.queues\` (codegen-derived from \`lunora/queues.ts\`). */
@@ -554,9 +555,9 @@ const emitTopicFragments = (
 
     return {
         build: `
-            const topics = createTopicContext(env, LUNORA_TOPICS);
+            const topicsFor = (scheduler: object) => createTopicContext(withDeferredQueueSends(env, scheduler), LUNORA_TOPICS);
 `,
-        contextField: `\n                topics,`,
+        contextField: `\n                topics: topicsFor(scheduler),`,
         importLines: [`import type { TopicBindingSpec } from "@lunora/queue";`, `import { createTopicContext } from "@lunora/queue";`],
         specs: `
 /** Wiring specs for \`ctx.topics\` (codegen-derived from \`lunora/queues.ts\`): each topic's subscription queues. */

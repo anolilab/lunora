@@ -72,6 +72,10 @@ await scheduler.runAt(new Date("2026-06-01T12:00:00Z"), api.cleanup.run, { older
 await scheduler.cancel(id);
 ```
 
+Called on a scheduler you built like this, all three reach the `SchedulerDO` at once.
+On `ctx.scheduler` inside a mutation they wait for the commit; see
+[Scheduling](/docs/concepts/scheduling#inspecting-and-cancelling).
+
 `runAfter`/`runAt` resolve the **job id** — the same string `cancel`, `get` and
 `ctx.scheduler` deal in. `scheduler.get(id)` answers the job with its `state`
 (`pending`, `running`, `succeeded`, `failed`, `canceled`) and, once finished,

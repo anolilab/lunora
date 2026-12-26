@@ -427,7 +427,7 @@ const createHarness = (configuration: { scheduler?: boolean } = {}): Harness => 
 };
 
 /** The log line a failed post-commit hand-off leaves: the caller is answered normally, so this is where it shows. */
-const HAND_OFF_FAILED = { level: "warn", message: expect.stringContaining("was not handed to the scheduler: SchedulerDO unreachable") as string };
+const HAND_OFF_FAILED = { level: "warn", message: expect.stringContaining("was not handed over: SchedulerDO unreachable") as string };
 
 const register = (path: string, kind: "action" | "mutation" | "query", handler: (ctx: TestCtx) => unknown): void => {
     (LUNORA_FUNCTIONS as unknown as Record<string, unknown>)[path] = { args: {}, handler, kind };
@@ -2376,7 +2376,7 @@ describe("emitted shard — a retry.forever deferred schedule", () => {
         expect(harness.logs("scheduler:outbox")).toStrictEqual([
             {
                 level: "error",
-                message: expect.stringMatching(/job-5 \(target \{"__lunoraRef":"outbox:charge"\}\) will not be enqueued: its fire time is missing/u),
+                message: expect.stringMatching(/job-5 \(target \{"__lunoraRef":"outbox:charge"\}\) will not be handed over: its fire time is missing/u),
             },
         ]);
     });

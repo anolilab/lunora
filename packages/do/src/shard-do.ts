@@ -3800,6 +3800,7 @@ abstract class ShardDO {
      */
     private readonly scheduleOutboxRunner = new ScheduleOutboxRunner({
         admitScheduleRate: (target) => this.admitScheduleRate(target),
+        env: () => this.env,
         logs: () => this.logs,
         recordAudit: (call, op, fields) => {
             this.recordAudit(call, op, fields);

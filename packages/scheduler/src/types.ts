@@ -361,6 +361,11 @@ export interface CronRunInFlight {
 }
 
 export interface Scheduler {
+    /**
+     * Stop a job that is waiting or running. On `ctx.scheduler` inside a mutation the call is held
+     * until the commit and dropped on a rollback, so `cancelled` says whether the job could be
+     * cancelled when the handler asked.
+     */
     cancel: (id: string) => Promise<{ cancelled: boolean }>;
 
     /**

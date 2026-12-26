@@ -5547,7 +5547,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
         });
 
         it("wires ctx.queues producers onto Mutation + Action ctx — never query — and the runtime specs into the shard", () => {
-            expect.assertions(7);
+            expect.assertions(8);
 
             const queues = [
                 { bindingName: "QUEUE_EMAIL", exportName: "emailQueue", filePath: "queues", mode: "push" as const, name: "email-queue", tuning: {} },
@@ -5564,7 +5564,9 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             // The shard resolves producers from env via the codegen-emitted specs.
             const shard = emitShard({ queues, schema: { tables: [], vectorIndexes: [] } });
 
-            expect(shard).toContain("createQueueContext(env, LUNORA_QUEUES)");
+            expect(shard).toContain("createQueueContext(withDeferredQueueSends(env, scheduler), LUNORA_QUEUES)");
+            // A composed mutation has a transaction of its own for a send to wait for.
+            expect(shard).toContain("value: queuesFor(mutationScheduler)");
             expect(shard).toContain('{ binding: "QUEUE_EMAIL", exportName: "emailQueue", name: "email-queue" }');
         });
 
@@ -5635,7 +5637,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
         });
 
         it("emits ctx.topics without ctx.queues when every queue is a subscription", () => {
-            expect.assertions(4);
+            expect.assertions(5);
 
             const queues = [
                 {
@@ -5654,7 +5656,9 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
 
             expect(server).not.toContain("LunoraQueues");
             expect(server).toContain('import type { TopicPublisher } from "@lunora/queue";');
-            expect(shard).toContain("createTopicContext(env, LUNORA_TOPICS)");
+            expect(shard).toContain("createTopicContext(withDeferredQueueSends(env, scheduler), LUNORA_TOPICS)");
+            // A composed mutation has a transaction of its own for a send to wait for.
+            expect(shard).toContain("value: topicsFor(mutationScheduler)");
             expect(shard).not.toContain("createQueueContext");
         });
 

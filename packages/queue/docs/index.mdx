@@ -132,6 +132,10 @@ export const invite = mutation.input({ email: v.string() }).mutation(async ({ ct
 });
 ```
 
+**In a mutation, a send waits for the commit.** `send`, `sendBatch` and a topic's `publish` are held until the mutation's transaction has committed and are dropped if it rolls back, like a job from [`ctx.scheduler`](/docs/concepts/scheduling#if-the-job-cant-reach-the-scheduler). The consumer never hears about a row that was not written. The shard stores the message with the writes, so a message the queue does not take after the commit is sent again until it does. A bad message is still refused inside the mutation: a declared schema, the batch cap, the delay ceiling and the 128 KB message and 256 KB batch limits are all checked when you call `send`. A `v8` body can hold what the Lunora wire can carry (`Date`, `Map`, `Set`, bytes, `bigint`); send anything else from an action.
+
+**In an action, a send leaves at once**, since there is no transaction to wait for.
+
 ## Topics (pub/sub)
 
 A queue has one consumer. To hand one event to several independent consumers, declare a **topic** and subscribe to it. Each subscription is its own queue with its own retries and dead-letter queue, so a failing subscriber never holds up the others:

@@ -368,10 +368,9 @@ interface TestHarness {
 
     /**
      * What handlers enqueued through `ctx.queues` (declared by `options.queues`):
-     * `sent(name?)` in send order, `clear()` to reset. Sends are not
-     * transactional in production, so one made by a mutation that then threw is
-     * recorded too. Both throw when the option was not passed. Shared with every
-     * view.
+     * `sent(name?)` in send order, `clear()` to reset. A mutation's sends are
+     * recorded once it commits, so one that throws leaves none. Both throw when
+     * the option was not passed. Shared with every view.
      */
     queues: FakeQueueControls;
 
@@ -432,8 +431,8 @@ interface TestHarness {
 
     /**
      * What handlers published through `ctx.topics` (declared by `options.topics`):
-     * `published(name?)` in publish order, `clear()` to reset. Like queue sends,
-     * publishes are not transactional. Both throw when the option was not passed.
+     * `published(name?)` in publish order, `clear()` to reset. Like queue sends, a
+     * mutation's are recorded once it commits. Both throw when the option was not passed.
      * Shared with every view.
      */
     topics: FakeTopicControls;
@@ -827,8 +826,8 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
     const dispatchSpan = createRecordingSpan();
     // Recorders shared by every view, like the scheduler: what one identity's
     // handler sends is visible from any `withIdentity` scope.
-    const { controls: queueControls, surfaces: queueSurfaces } = createFakeQueues(options?.queues);
-    const { controls: topicControls, surfaces: topicSurfaces } = createFakeTopics(options?.topics);
+    const { controls: queueControls, surfacesFor: queueSurfacesFor } = createFakeQueues(options?.queues);
+    const { controls: topicControls, surfacesFor: topicSurfacesFor } = createFakeTopics(options?.topics);
     const { controls: notifyControls, surfaces: notifySurfaces } = createFakeNotify(options?.notify, options?.env ?? {});
 
     // One scheduler and one virtual clock for every shard and view.
@@ -868,6 +867,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             userId: resolved.userId,
         };
         const { database, rawDatabase } = createWriters(resolved);
+        const sendSurfaces: QueueSurface & TopicSurface = { ...queueSurfacesFor(scheduler), ...topicSurfacesFor(scheduler) };
 
         const queryContext: CallerSurface & NotifySurfaces & QueryCtx = {
             ...notifySurfaces,
@@ -899,8 +899,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
         const mutationContext: HarnessMutationContext = {
             ...notifySurfaces,
             ...eventSurfaces,
-            ...queueSurfaces,
-            ...topicSurfaces,
+            ...sendSurfaces,
             auth,
             caller,
             db: database,
@@ -954,8 +953,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
         const actionContext: ActionCtx & CallerSurface & NotifySurfaces & QueueSurface & TopicSurface & { services: Record<string, object> } = {
             ...notifySurfaces,
             ...eventSurfaces,
-            ...queueSurfaces,
-            ...topicSurfaces,
+            ...sendSurfaces,
             auth,
             caller,
             db: database,

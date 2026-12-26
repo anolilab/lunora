@@ -22,6 +22,10 @@
  * `resolveScheduleId`): re-dispatching an entry the SchedulerDO already accepted
  * is refused as a duplicate rather than double-scheduled.
  *
+ * A held `ctx.scheduler.cancel` and a held queue send are stored here too, for the
+ * same reason. Their ids say so (`shared/held-call-id.ts`): the envelope's `target`
+ * is then the job id to cancel, or the queue binding to send through.
+ *
  * Extracted as a cohesive unit next to `ctx-db-idempotency.ts`, which it exists
  * to make honest, and it touches the store only through `SqlExec`.
  */

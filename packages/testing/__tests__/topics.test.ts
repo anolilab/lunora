@@ -50,6 +50,12 @@ const publishBestEffort = mutation.input({}).mutation(async ({ ctx }) => {
     }
 });
 
+const publishThenFail = mutation.input({}).mutation(async ({ ctx }) => {
+    await (ctx as unknown as WithTopics).topics.signups.publish({});
+
+    throw new Error("payment declined");
+});
+
 const harnesses = trackHarnesses();
 
 const start = (options?: Parameters<typeof lunoraTest>[1]): ReturnType<typeof lunoraTest> => harnesses.track(lunoraTest(schema, options));
@@ -90,6 +96,15 @@ describe("recording ctx.topics", () => {
         await expect(t.mutation(publishTooLate, {})).rejects.toThrow(/ceiling of 86400/u);
         await expect(t.mutation(publishToUndeclared, {})).rejects.toThrow(/no topic named "typo" \(known topics: audit, signups\)/u);
         await expect(t.action(auditBatch, { count: 101 })).rejects.toThrow(/exceeds 100 \(got 101\)/u);
+        expect(t.topics.published()).toStrictEqual([]);
+    });
+
+    it("records nothing for a mutation that published and then threw", async () => {
+        expect.assertions(2);
+
+        const t = start({ topics: ["audit", "signups"] });
+
+        await expect(t.mutation(publishThenFail, {})).rejects.toThrow("payment declined");
         expect(t.topics.published()).toStrictEqual([]);
     });
 

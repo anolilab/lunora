@@ -82,7 +82,7 @@ describe("schedule outbox — a failed post-commit hand-off", () => {
             const token = record(shard);
 
             await expect(handOff(shard, token, error)).resolves.toBeUndefined();
-            expect(warn).toHaveBeenCalledWith(expect.stringContaining("job-1 was not handed to the scheduler: scheduler unreachable"));
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining("job-1 was not handed over: scheduler unreachable"));
             expect(readScheduleOutboxState(harness.sql, "job-1")?.parked).toBe(false);
         },
     );

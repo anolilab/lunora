@@ -330,8 +330,8 @@ const orderId = await t.mutation(placeOrder, { item: "lamp" });
 expect(t.queues.sent("jobs")).toEqual([{ body: { kind: "fulfil", orderId }, queue: "jobs" }]);
 ```
 
-As in production a send is not transactional: one made by a mutation that then
-throws stays recorded even though the mutation's writes roll back.
+As in production, a mutation's sends are recorded once it commits: a mutation that
+throws has sent nothing. An action's sends are recorded at once.
 
 ### Topics
 

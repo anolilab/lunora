@@ -4531,6 +4531,12 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 const withDeferredDeletes: (storage: unknown) => unknown;
 ```
 
+### `withDeferredQueueSends` (const)
+
+```ts
+const withDeferredQueueSends: (env: Record<string, unknown>, scheduler: object) => Record<string, unknown>;
+```
+
 ### `withDeferredSchedules` (const)
 
 ```ts
@@ -7446,6 +7452,17 @@ interface HeadroomScope {
 }
 ```
 
+### `HeldCallEnvelope` (interface)
+
+```ts
+interface HeldCallEnvelope {
+    args: unknown;
+    options: Record<string, unknown> | undefined;
+    target: unknown;
+    when: number;
+}
+```
+
 ### `HrTime` (type)
 
 ```ts
@@ -8149,12 +8166,7 @@ interface ScheduleOutbox {
     admit: (target: string) => number | undefined;
     forget: (id: string) => void;
     handOff?: (id: string, run: () => Promise<unknown>, token?: string) => Promise<void>;
-    record: (id: string, envelope: {
-        args: unknown;
-        options: Record<string, unknown> | undefined;
-        target: unknown;
-        when: number;
-    }) => string | undefined;
+    record: (id: string, envelope: HeldCallEnvelope) => string | undefined;
     wake: () => void;
 }
 ```
@@ -8163,6 +8175,8 @@ interface ScheduleOutbox {
 
 ```ts
 interface SchedulerLike {
+    cancel?: (id: string) => Promise<unknown>;
+    get?: (id: string) => Promise<unknown>;
     runAfter: (delayMs: number, target: never, args: never, options?: never) => Promise<string>;
     runAt: (timestampMs: number, target: never, args: never, options?: never) => Promise<string>;
 }

@@ -1,7 +1,7 @@
 /**
  * The recording `ctx.queues` the `lunoraTest` harness hands mutation and action
  * contexts. Each declared queue gets a recording producer binding, wrapped in
- * `@lunora/queue`'s own `createQueues` — so the batch cap, the delay ceiling and
+ * `@lunora/queue`'s own `createQueueContext` — so the batch cap, the delay ceiling and
  * the reserved-key check reject in a test exactly as they do in production, and
  * an undeclared name rejects naming the declared ones. Each body is recorded as
  * the consumer would decode it: encoded with its content type (Cloudflare's
@@ -18,7 +18,8 @@ import { deserialize, serialize } from "node:v8";
 
 import { LunoraError } from "@lunora/errors";
 import type { MessageSendRequestLike, QueueBindingLike, QueueContentType, Queues, QueueSendBatchOptions, QueueSendOptions } from "@lunora/queue";
-import { createQueues } from "@lunora/queue";
+import { createQueueContext } from "@lunora/queue";
+import { withDeferredQueueSends } from "@lunora/server";
 
 import { stubProxy, unavailable } from "./context-fakes";
 
@@ -32,10 +33,10 @@ interface SentQueueMessage {
 }
 
 /**
- * Inspect what handlers enqueued. Production sends are not transactional — a
- * mutation that throws after `ctx.queues.x.send(...)` has still sent it — so the
- * record keeps those too. Nothing is consumed: a test asserts on the messages and
- * drives the consumer itself if it wants to.
+ * Inspect what handlers enqueued. As in production, a mutation's sends are
+ * recorded once it commits, and a mutation that throws has sent nothing; an
+ * action's are recorded at once. Nothing is consumed: a test asserts on the
+ * messages and drives the consumer itself if it wants to.
  */
 interface FakeQueueControls {
     /** Forget every recorded message. */
@@ -49,11 +50,17 @@ interface QueueSurface {
     queues: Queues;
 }
 
+interface FakeQueues {
+    controls: FakeQueueControls;
+    /** The `ctx.queues` of a context whose `ctx.scheduler` is `scheduler`: a send waits for the transaction open on it. */
+    surfacesFor: (scheduler: object) => QueueSurface;
+}
+
 const OPTION = "queues: [...]";
 
-/** Cloudflare Queues' per-message and per-batch body ceilings. `@lunora/queue` leaves them to the platform, so the harness, standing in for it, enforces them. */
-const MAX_MESSAGE_BYTES = 128 * 1024;
-const MAX_BATCH_BYTES = 256 * 1024;
+/** Cloudflare Queues' per-message and per-batch body ceilings, which count 1 KB as 1000 bytes. `@lunora/queue` leaves them to the platform, so the harness, standing in for it, enforces them. */
+const MAX_MESSAGE_BYTES = 128_000;
+const MAX_BATCH_BYTES = 256_000;
 
 /** Cloudflare's content type when a message names none. */
 const DEFAULT_CONTENT_TYPE: QueueContentType = "json";
@@ -193,7 +200,7 @@ const createRecorder = (
     };
 };
 
-const createRecordingQueues = (names: ReadonlyArray<string>): { controls: FakeQueueControls; surfaces: QueueSurface } => {
+const createRecordingQueues = (names: ReadonlyArray<string>): FakeQueues => {
     const recorder = createRecorder(names);
 
     return {
@@ -204,7 +211,16 @@ const createRecordingQueues = (names: ReadonlyArray<string>): { controls: FakeQu
                     return { ...message, queue: destination };
                 }),
         },
-        surfaces: { queues: createQueues({ bindings: recorder.bindings }) },
+        surfacesFor: (scheduler) => {
+            return {
+                queues: createQueueContext(
+                    withDeferredQueueSends(recorder.bindings, scheduler),
+                    names.map((name) => {
+                        return { binding: name, exportName: name, name };
+                    }),
+                ),
+            };
+        },
     };
 };
 
@@ -213,14 +229,16 @@ const createRecordingQueues = (names: ReadonlyArray<string>): { controls: FakeQu
  * naming it — and a `sent()` that throws too, so a handler swallowing the stub's
  * error cannot make "nothing was enqueued" pass vacuously.
  */
-const createFakeQueues = (names: ReadonlyArray<string> | undefined): { controls: FakeQueueControls; surfaces: QueueSurface } => {
+const createFakeQueues = (names: ReadonlyArray<string> | undefined): FakeQueues => {
     if (names !== undefined) {
         return createRecordingQueues(names);
     }
 
     return {
         controls: { clear: () => unavailable("queues", OPTION), sent: () => unavailable("queues", OPTION) },
-        surfaces: { queues: stubProxy("queues", OPTION) as Queues },
+        surfacesFor: () => {
+            return { queues: stubProxy("queues", OPTION) as Queues };
+        },
     };
 };
 

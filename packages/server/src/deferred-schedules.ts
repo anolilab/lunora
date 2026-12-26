@@ -1,6 +1,7 @@
 import { assertDedupKey, assertScheduleDelay, assertScheduleInstant, resolveScheduleId } from "@lunora/scheduler";
 import { encodeArgsOrThrow } from "@lunora/wire";
 
+import { heldCancelId } from "../../../shared/held-call-id";
 import { AGENT_RUN_FUNCTION_PATH } from "../../../shared/scheduler-dispatch";
 
 /**
@@ -80,16 +81,33 @@ import { AGENT_RUN_FUNCTION_PATH } from "../../../shared/scheduler-dispatch";
  * So a window is a buffer: the calls made while it is the innermost open one are
  * its own, a rollback drops only those, and a commit either dispatches them (no
  * enclosing window) or hands them to the window that will commit on its behalf.
+ *
+ * ## What else a window holds
+ *
+ * `cancel`, because "replace the pending job" is a cancel and a schedule: sent at
+ * once, the cancel survived a rollback that dropped the replacement, and nothing
+ * was left to run. And queue sends (`deferred-queue-sends.ts`), which leave the
+ * shard the same way a job does.
  */
 
+/** A held call as the outbox stores it. What it means depends on the kind of id it is stored under; see `shared/held-call-id.ts`. */
+interface HeldCallEnvelope {
+    args: unknown;
+    options: Record<string, unknown> | undefined;
+    target: unknown;
+    when: number;
+}
+
 /**
- * A buffered `runAfter`/`runAt`, ready to be replayed against the real scheduler.
+ * A buffered call, ready to be replayed against the real scheduler or queue.
  *
  * The `id` rides along because the window owes the outbox a `forget(id)` on both
- * exits — the job landed, or the window it belonged to was dropped — and the
- * closure alone cannot say which entry it is.
+ * exits — the call landed, or the window it belonged to was dropped — and the
+ * closure alone cannot say which entry it is. The envelope does so custody can be
+ * taken again when a nested rollback undoes the cancel that ended it.
  */
-interface PendingSchedule {
+interface PendingCall {
+    envelope: HeldCallEnvelope;
     id: string;
     run: () => Promise<unknown>;
 
@@ -146,7 +164,7 @@ interface ScheduleOutbox {
      * replayed after an hour in custody would fire an hour late, and the retry has
      * to reproduce the fire time the caller asked for, not the wait.
      */
-    record: (id: string, envelope: { args: unknown; options: Record<string, unknown> | undefined; target: unknown; when: number }) => string | undefined;
+    record: (id: string, envelope: HeldCallEnvelope) => string | undefined;
 
     /** Ask the host to wake its retry loop — called when a dispatch left entries behind. */
     wake: () => void;
@@ -158,7 +176,9 @@ interface ScheduleWindow {
     open: boolean;
     /** The window that was innermost when this one opened — the transaction whose commit this one rides. */
     parent: ScheduleWindow | undefined;
-    pending: PendingSchedule[];
+    pending: PendingCall[];
+    /** Puts back the enclosing windows' jobs this one cancelled, should it roll back while they still commit. */
+    restores: (() => void)[];
 }
 
 interface ScheduleQueue {
@@ -225,14 +245,82 @@ const enclosingWindow = (from: ScheduleWindow | undefined): ScheduleWindow | und
     return candidate;
 };
 
+/** Every window that has not settled, from `from` outwards. */
+const openWindows = (from: ScheduleWindow | undefined): ScheduleWindow[] => {
+    const windows: ScheduleWindow[] = [];
+
+    for (let window = enclosingWindow(from); window !== undefined; window = enclosingWindow(window.parent)) {
+        windows.push(window);
+    }
+
+    return windows;
+};
+
+/** The newest call held under `id` and the window that holds it. */
+const findHeldCall = (from: ScheduleWindow | undefined, id: string): { call: PendingCall; owner: ScheduleWindow } | undefined => {
+    for (const owner of openWindows(from)) {
+        const call = owner.pending.findLast((candidate) => candidate.id === id);
+
+        if (call !== undefined) {
+            return { call, owner };
+        }
+    }
+
+    return undefined;
+};
+
+/** Take a call out of the window that holds it, and out of custody. */
+const dropHeldCall = (queue: ScheduleQueue, owner: ScheduleWindow, call: PendingCall): number => {
+    const index = owner.pending.indexOf(call);
+
+    owner.pending.splice(index, 1);
+    queue.outbox?.forget(call.id);
+
+    return index;
+};
+
+/**
+ * Hold a call until the transaction `window` belongs to commits, taking custody of it on the way.
+ * Buffered against the window that is innermost at the call, so it is dropped only if THAT
+ * transaction rolls back.
+ */
+const holdCall = (queue: ScheduleQueue, window: ScheduleWindow, id: string, envelope: HeldCallEnvelope, run: () => Promise<unknown>): PendingCall => {
+    const call: PendingCall = { envelope, id, run, token: queue.outbox?.record(id, envelope) };
+
+    window.pending.push(call);
+
+    return call;
+};
+
+/**
+ * Hold `run` until the transaction open on `scheduler` commits. For the calls that leave the shard
+ * through something other than the scheduler, but have to land with the same commit.
+ * @returns `false` when no transaction is open, so the caller makes the call itself
+ */
+const holdUntilCommit = (scheduler: object, id: string, envelope: HeldCallEnvelope, run: () => Promise<unknown>): boolean => {
+    const queue = queues.get(scheduler);
+
+    if (queue?.innermost === undefined) {
+        return false;
+    }
+
+    holdCall(queue, queue.innermost, id, envelope, run);
+
+    return true;
+};
+
+/** Whether a call on `scheduler` would be held right now. */
+const isHoldingCalls = (scheduler: object): boolean => queues.get(scheduler)?.innermost !== undefined;
+
 /** The slice of a function context the window needs. */
 interface DeferredScheduleContext {
     scheduler?: unknown;
 }
 
 /**
- * The scheduler surface the facade wraps — the two methods it intercepts, plus
- * whatever else the concrete scheduler carries (spread through untouched).
+ * The scheduler surface the facade wraps — the methods it intercepts, plus
+ * whatever else the concrete scheduler carries (spread through untouched). `cancel`
+ * and `get` are optional because a scheduler double may have neither.
  *
  * A structural mirror rather than an import: `@lunora/scheduler`'s `Scheduler`,
  * `@lunora/shard-engine`'s `SchedulerLike` and the test harness's fake all reach
@@ -251,6 +339,8 @@ interface DeferredScheduleContext {
  * optional) and the harness fake all satisfy it.
  */
 interface SchedulerLike {
+    cancel?: (id: string) => Promise<unknown>;
+    get?: (id: string) => Promise<unknown>;
     runAfter: (delayMs: number, target: never, args: never, options?: never) => Promise<string>;
     runAt: (timestampMs: number, target: never, args: never, options?: never) => Promise<string>;
 }
@@ -267,7 +357,7 @@ const deferredWhen = (method: "runAfter" | "runAt", when: number, deferredTo: nu
  * is a job the caller was told it had and the scheduler does not, which the retry loop is for.
  * An outbox with `handOff` runs the call itself so a concurrent drop is seen.
  */
-const handOffDeferred = async (outbox: ScheduleOutbox | undefined, { id, run, token }: PendingSchedule): Promise<void> => {
+const handOffDeferred = async (outbox: ScheduleOutbox | undefined, { id, run, token }: PendingCall): Promise<void> => {
     if (outbox?.handOff !== undefined) {
         await outbox.handOff(id, run, token);
 
@@ -282,13 +372,13 @@ const handOffDeferred = async (outbox: ScheduleOutbox | undefined, { id, run, to
  * Hand over every buffered call, in declaration order.
  * @returns the failures the caller has to see; an outbox that keeps the job absorbs its own
  */
-const handOffAll = async (outbox: ScheduleOutbox | undefined, draining: ReadonlyArray<PendingSchedule>): Promise<unknown[]> => {
+const handOffAll = async (outbox: ScheduleOutbox | undefined, draining: ReadonlyArray<PendingCall>): Promise<unknown[]> => {
     const failures: unknown[] = [];
 
-    for (const pendingSchedule of draining) {
+    for (const pendingCall of draining) {
         try {
             // eslint-disable-next-line no-await-in-loop -- declaration order is the contract: `runAfter(0, a)` then `runAfter(0, b)` must enqueue a before b
-            await handOffDeferred(outbox, pendingSchedule);
+            await handOffDeferred(outbox, pendingCall);
         } catch (error) {
             failures.push(error);
         }
@@ -339,13 +429,13 @@ const withScheduleShard = (label: string, options: Record<string, unknown> | und
 };
 
 /**
- * Wrap a scheduler so `runAfter`/`runAt` can be held for a transaction.
+ * Wrap a scheduler so `runAfter`/`runAt`/`cancel` can be held for a transaction.
  *
  * Call once per dispatch, OUTSIDE the read-stamping wrapper: the spread reads
  * through that proxy's `get` trap, so `get`/`list` stay stamped.
  *
  * Generic so the facade comes back as the SAME scheduler type it was handed:
- * every method but `runAfter`/`runAt` is spread through unchanged, and a caller
+ * every other method is spread through unchanged, and a caller
  * that had to widen to `unknown` and cast back — the generated shard among them
  * — could not be type-checked against the contract this docblock describes.
  * @param scheduler the `ctx.scheduler` implementation to wrap
@@ -354,12 +444,7 @@ const withScheduleShard = (label: string, options: Record<string, unknown> | und
  * the custody record, so a replay with no identity still lands in the same dedup scope
  * @param shardKey the shard this scheduler belongs to: where a job that names no `shardKey` runs
  */
-export const withDeferredSchedules = <S extends SchedulerLike>(
-    scheduler: S,
-    outbox?: ScheduleOutbox,
-    userId?: () => string | undefined,
-    shardKey?: string,
-): S => {
+const withDeferredSchedules = <S extends SchedulerLike>(scheduler: S, outbox?: ScheduleOutbox, userId?: () => string | undefined, shardKey?: string): S => {
     const inner = scheduler as unknown as Record<string, unknown>;
     const queue: ScheduleQueue = { decisions: new Map(), innermost: undefined, outbox };
 
@@ -416,7 +501,7 @@ export const withDeferredSchedules = <S extends SchedulerLike>(
         // doing it at settle time made that refusal land AFTER the commit, on a
         // mutation that had already succeeded. Encoded here it rolls the mutation
         // back, which is the answer a caller can act on.
-        const token = queue.outbox?.record(id, {
+        const envelope: HeldCallEnvelope = {
             // `?? {}`: an absent `args` would be dropped from the stored JSON, and the retry loop refuses a row without one.
             args: encodeArgsOrThrow(`ctx.scheduler.${method}`, scheduleTargetLabel(target), args ?? {}),
             options: custodied,
@@ -425,19 +510,79 @@ export const withDeferredSchedules = <S extends SchedulerLike>(
             // `runAt` stores, so the replay and the live call agree. `due` already
             // carries any schedule-rate deferral, so custody and the call agree on it.
             when: Math.ceil(method === "runAfter" ? Date.now() + due : due),
-        });
+        };
 
-        // Buffered against the window that is innermost RIGHT NOW, so it is
-        // dropped only if THAT transaction rolls back.
-        open.pending.push({ id, run: async () => call(method, due, target, args, { ...custodied, id }), token });
+        holdCall(queue, open, id, envelope, async () => call(method, due, target, args, { ...custodied, id }));
 
         return Promise.resolve(id);
+    };
+
+    const cancel = async (id: string): Promise<unknown> => {
+        const cancelNow = async (): Promise<unknown> => (inner["cancel"] as (jobId: string) => Promise<unknown>).call(inner, id);
+        const open = queue.innermost;
+
+        if (open === undefined) {
+            return cancelNow();
+        }
+
+        // Scheduled by this transaction and not handed over yet, so there is nothing to ask the scheduler.
+        const scheduled = findHeldCall(open, id);
+
+        if (scheduled !== undefined) {
+            const { call: held, owner } = scheduled;
+            const index = dropHeldCall(queue, owner, held);
+
+            if (owner !== open) {
+                open.restores.push(() => {
+                    // Where the owner's calls are now: with itself, or with the window it settled into.
+                    const heir = enclosingWindow(owner);
+
+                    if (heir !== undefined) {
+                        held.token = queue.outbox?.record(held.id, held.envelope);
+                        heir.pending.splice(heir === owner ? index : heir.pending.length, 0, held);
+                    }
+                });
+            }
+
+            return { cancelled: true };
+        }
+
+        const cancelId = heldCancelId(id);
+
+        if (findHeldCall(open, cancelId) !== undefined) {
+            return { cancelled: false };
+        }
+
+        // Held before the scheduler is asked, so a schedule under the same id that follows without
+        // awaiting this one still goes out behind it.
+        const held = holdCall(queue, open, cancelId, { args: {}, options: undefined, target: id, when: Date.now() }, cancelNow);
+        let live = false;
+
+        try {
+            // The real cancel answers after the commit, when the handler is gone, so the handler gets
+            // what it would have been told now: a job that is waiting or running can be cancelled.
+            const job = (await (inner["get"] as (jobId: string) => Promise<unknown>).call(inner, id)) as { state?: unknown } | null | undefined;
+
+            live = job?.state === "pending" || job?.state === "running";
+        } finally {
+            if (!live) {
+                const stillHeld = findHeldCall(open, cancelId);
+
+                if (stillHeld?.call === held) {
+                    dropHeldCall(queue, stillHeld.owner, held);
+                }
+            }
+        }
+
+        return { cancelled: live };
     };
 
     // Spread rather than a Proxy — same trade as the deferred-delete facade: the
     // scheduler is built once per dispatch and read on a hot path.
     const facade: Record<string, unknown> = {
         ...inner,
+        // Without a `get` there is no answer to give before the commit, so the cancel stays as it is.
+        ...(typeof inner["cancel"] === "function" && typeof inner["get"] === "function" ? { cancel } : {}),
         runAfter: (delayMs: number, target: unknown, args?: unknown, options?: Record<string, unknown>): Promise<string> => {
             // Run here rather than left to the underlying scheduler: buffered, the
             // guard would not fire until the flush — which runs AFTER the commit,
@@ -461,7 +606,7 @@ export const withDeferredSchedules = <S extends SchedulerLike>(
 
     queues.set(facade, queue);
 
-    // The facade is `inner` plus two overrides on the same prototype, so it is
+    // The facade is `inner` plus its overrides on the same prototype, so it is
     // the same scheduler by every structural measure the caller can apply.
     return facade as unknown as S;
 };
@@ -497,7 +642,7 @@ export const withDeferredSchedules = <S extends SchedulerLike>(
  * excuse skipping the deferred-delete flush behind it.
  * @param context the dispatch context whose `scheduler` carries the queue
  */
-export const beginDeferredSchedules = (context: DeferredScheduleContext): ((committed: boolean) => Promise<void>) => {
+const beginDeferredSchedules = (context: DeferredScheduleContext): ((committed: boolean) => Promise<void>) => {
     const { scheduler } = context;
     const queue = typeof scheduler === "object" && scheduler !== null ? queues.get(scheduler) : undefined;
 
@@ -505,7 +650,7 @@ export const beginDeferredSchedules = (context: DeferredScheduleContext): ((comm
         return async (): Promise<void> => {};
     }
 
-    const opened: ScheduleWindow = { open: true, parent: queue.innermost, pending: [] };
+    const opened: ScheduleWindow = { open: true, parent: queue.innermost, pending: [], restores: [] };
 
     queue.innermost = opened;
 
@@ -524,10 +669,7 @@ export const beginDeferredSchedules = (context: DeferredScheduleContext): ((comm
         }
 
         const draining = opened.pending.splice(0);
-
-        if (draining.length === 0) {
-            return;
-        }
+        const restores = opened.restores.splice(0);
 
         if (!committed) {
             // Dropped, so the outbox must let go too — otherwise the retry loop
@@ -539,6 +681,10 @@ export const beginDeferredSchedules = (context: DeferredScheduleContext): ((comm
                 queue.outbox?.forget(id);
             }
 
+            for (const restore of restores.toReversed()) {
+                restore();
+            }
+
             return;
         }
 
@@ -548,6 +694,7 @@ export const beginDeferredSchedules = (context: DeferredScheduleContext): ((comm
             // SQLite-in-DO has no savepoints: a nested dispatch shares the enclosing
             // BEGIN/COMMIT span, so it cannot commit — and must not schedule — alone.
             enclosing.pending.push(...draining);
+            enclosing.restores.push(...restores);
 
             return;
         }
@@ -566,9 +713,11 @@ export const beginDeferredSchedules = (context: DeferredScheduleContext): ((comm
                     ? first
                     : new AggregateError(
                           failures,
-                          `ctx.scheduler: ${String(failures.length)} of ${String(draining.length)} deferred jobs failed to reach the scheduler after the commit`,
+                          `ctx.scheduler: ${String(failures.length)} of ${String(draining.length)} deferred calls failed after the commit`,
                       ),
             );
         }
     };
 };
+
+export { beginDeferredSchedules, holdUntilCommit, isHoldingCalls, withDeferredSchedules };
