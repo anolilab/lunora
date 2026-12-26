@@ -1,3 +1,4 @@
+import { resolveHint } from "@lunora/errors";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import type { HttpActionCtx as HttpActionContext, LunoraRouteHandler } from "../src/index";
@@ -26,9 +27,15 @@ describe("httpRoute error response", () => {
         const response = await dispatch(route, "GET", "/api/fail", new Request("https://x/api/fail"));
         const text = await response.text();
 
-        // This envelope is `{ code, error, why }`: the client-visible explanation reaches the caller.
+        // The client-visible fields reach the caller: the explanation (`why`) and the resolved fix (`hint`).
         expect(response.status).toBe(409);
-        expect(JSON.parse(text)).toStrictEqual({ code: "CONFLICT", docsUrl: "https://lunora.sh/docs/errors#conflict", error: "stale", why: "row moved" });
+        expect(JSON.parse(text)).toStrictEqual({
+            code: "CONFLICT",
+            docsUrl: "https://lunora.sh/docs/errors#conflict",
+            error: "stale",
+            hint: resolveHint({ code: "CONFLICT" }),
+            why: "row moved",
+        });
         expect(text).not.toContain(SENTINEL);
         expect(JSON.stringify([...response.headers])).not.toContain(SENTINEL);
     });
