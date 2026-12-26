@@ -18,11 +18,13 @@ import {
     LIVE_RETENTION_SSE_ONLY_CODE,
     liveRetainBoundProblem,
     liveSubscriptionKey,
+    MAX_LIVE_CONTROL_BODY_BYTES,
     MAX_LIVE_CONTROL_KEY_LENGTH,
     MAX_LIVE_RETAIN_AGE_MS,
     MAX_LIVE_RETAIN_MESSAGES,
     parseLiveSubscriptionKey,
 } from "../../../shared/live-stream";
+import { readBodyTextCapped } from "../../../shared/read-body-text-capped";
 
 /** What one subscription id on an SSE connection holds. */
 interface LiveSubscription {
@@ -300,25 +302,39 @@ const tagLiveControl = (
 ): Exclude<LiveControlRead, { response: Response }> =>
     retention === undefined ? { ...fields, action, subscribe: false } : { ...fields, action: "subscribe", retention, subscribe: true };
 
+interface LiveControlBody {
+    action?: unknown;
+    connectionId?: unknown;
+    follow?: unknown;
+    retention?: unknown;
+    since?: unknown;
+    stream?: unknown;
+    subscriptionId?: unknown;
+    topic?: unknown;
+}
+
+/**
+ * The JSON body of a control call, or `undefined` when it is malformed or past the cap. A chunked body declares no length,
+ * so the cap is enforced while the bytes arrive.
+ */
+const readControlBody = async (request: Request): Promise<LiveControlBody | undefined> => {
+    try {
+        const text = await readBodyTextCapped(request, MAX_LIVE_CONTROL_BODY_BYTES);
+
+        return text === null ? undefined : (JSON.parse(text) as LiveControlBody);
+    } catch {
+        return undefined;
+    }
+};
+
 /**
  * Read and validate a live subscribe/unsubscribe body. The connection lookup is
  * left to the caller; an absent id comes back as `""`, which matches no connection.
  */
 const readLiveControl = async (request: Request, secret: string | undefined): Promise<LiveControlRead> => {
-    let body: {
-        action?: unknown;
-        connectionId?: unknown;
-        follow?: unknown;
-        retention?: unknown;
-        since?: unknown;
-        stream?: unknown;
-        subscriptionId?: unknown;
-        topic?: unknown;
-    };
+    const body = await readControlBody(request);
 
-    try {
-        body = await request.json();
-    } catch {
+    if (body === undefined) {
         return { response: jsonResponse({ error: { code: "BAD_REQUEST", message: "invalid JSON body" } }, 400) };
     }
 

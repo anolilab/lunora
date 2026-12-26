@@ -138,6 +138,7 @@ import {
     liveConnectPath,
     liveControlPath,
     liveRetainBoundProblem,
+    MAX_LIVE_CONTROL_BODY_BYTES,
     MAX_LIVE_RETAIN_AGE_MS,
     MAX_LIVE_RETAIN_MESSAGES,
     parseLiveTopic,
@@ -250,13 +251,10 @@ interface LiveStream<Topics extends LiveTopics = LiveTopics> {
     validatePublish: (topic: string, payload: unknown) => unknown;
 }
 
-/** A subscribe or unsubscribe control message is a topic name and a few options. */
-const MAX_CONTROL_BODY_BYTES = 65_536;
-
 /** Read and JSON-parse a request body, returning `undefined` on a malformed or oversized payload. */
 const readJsonBody = async (request: Request): Promise<Record<string, unknown> | undefined> => {
     try {
-        const text = await readBodyTextCapped(request, MAX_CONTROL_BODY_BYTES);
+        const text = await readBodyTextCapped(request, MAX_LIVE_CONTROL_BODY_BYTES);
 
         if (text === null) {
             return undefined;

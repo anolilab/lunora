@@ -185,6 +185,9 @@ export const SOCKET_TOPIC_PREFIX = "__lunora_socket__:";
  */
 export const MAX_LIVE_CONTROL_KEY_LENGTH = 256;
 
+/** Largest subscribe or unsubscribe control body read: a topic, a stream and a few options, never more than a few hundred bytes. */
+export const MAX_LIVE_CONTROL_BODY_BYTES = 65_536;
+
 /** `GET` path of a stream's SSE connection. The one place the route shape is spelled. */
 export const liveConnectPath = (id: string): string => `/live/${id}/connect`;
 
