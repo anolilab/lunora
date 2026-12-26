@@ -71,9 +71,9 @@ describe("cronScheduleAssistant", () => {
 
         describeSchedule("every 30 seconds");
 
-        const reason = await screen.findByTestId("cron-assistant-reason");
+        await screen.findByText(/Cron Triggers accept/);
 
-        expect(reason.textContent).toContain("Cron Triggers accept");
+        expect(screen.getByTestId("cron-assistant-reason").textContent).toContain("Cron Triggers accept");
         expect(screen.queryByTestId("cron-assistant-result")).toBeNull();
     });
 

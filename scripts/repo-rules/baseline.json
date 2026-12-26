@@ -164,21 +164,6 @@
         "packages/studio/src/lib/rest-dispatch.ts": 1,
         "packages/studio/src/lib/schema-edit.ts": 1
     },
-    "live-region-mounted-with-message": {
-        "apps/cloud/src/client/BoxDetail.tsx": 1,
-        "apps/cloud/src/client/BoxesSection.tsx": 1,
-        "apps/cloud/src/client/BuildSettingsCard.tsx": 1,
-        "apps/cloud/src/client/DomainsSection.tsx": 1,
-        "apps/cloud/src/client/InvitationsSection.tsx": 1,
-        "packages/studio/src/features/alerts/alerts-panel.tsx": 1,
-        "packages/studio/src/features/data/data-browser-page.tsx": 1,
-        "packages/studio/src/features/database/export-import.tsx": 1,
-        "packages/studio/src/features/logs/cron-schedule-assistant.tsx": 1,
-        "packages/studio/src/features/settings/admin-tokens-card.tsx": 1,
-        "packages/studio/src/features/sql/sql-assistant-bar.tsx": 1,
-        "packages/studio/src/features/sql/sql-inline-edit.tsx": 1,
-        "packages/studio/src/features/sql/sql-query-rename.tsx": 1
-    },
     "locale-sort-in-generated-output": {
         "packages/codegen/src/architecture.ts": 3,
         "packages/codegen/src/blocking.ts": 1,

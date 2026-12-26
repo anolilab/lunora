@@ -169,6 +169,12 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
         reread(shard);
     };
 
+    let requeueResult: string | undefined;
+
+    if (requeue.requeued !== undefined) {
+        requeueResult = requeue.requeued === 0 ? t("No parked deliveries") : t("Requeued {count} parked deliveries", { count: requeue.requeued });
+    }
+
     return (
         <div className="flex flex-col gap-6" data-testid="lunora-alerts-panel">
             {error !== null && (
@@ -358,11 +364,9 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
                             >
                                 {t("Requeue parked")}
                             </Button>
-                            {requeue.requeued !== undefined && (
-                                <span className="text-xs text-muted-foreground" data-testid="alerts-requeue-result" role="status">
-                                    {requeue.requeued === 0 ? t("No parked deliveries") : t("Requeued {count} parked deliveries", { count: requeue.requeued })}
-                                </span>
-                            )}
+                            <span className="text-xs text-muted-foreground" data-testid="alerts-requeue-result" role="status">
+                                {requeueResult}
+                            </span>
                             {requeue.error !== undefined && (
                                 <span className="text-xs text-destructive" data-testid="alerts-requeue-error" role="alert">
                                     {requeue.error}

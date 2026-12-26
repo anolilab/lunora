@@ -277,7 +277,7 @@ describe("alertsPanel", () => {
         // Offered whether or not a parked row is in the short recent list: the list shows only the newest firings.
         fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
 
-        const result = await screen.findByTestId("alerts-requeue-result");
+        const result = await screen.findByText("Requeued 3 parked deliveries");
 
         expect(result.textContent).toContain("3");
         expect(mock.query).toHaveBeenCalledWith(expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.requeueParkedAlerts }), {}, expect.anything());
@@ -299,7 +299,7 @@ describe("alertsPanel", () => {
         render(renderPanel(mock));
         await screen.findByTestId("alerts-ack-error-spike-*");
         fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
-        await screen.findByTestId("alerts-requeue-result");
+        await screen.findByText("Requeued 1 parked deliveries");
 
         expect(mock.query).toHaveBeenCalledWith(
             expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.requeueParkedAlerts }),
@@ -370,7 +370,7 @@ describe("alertsPanel", () => {
         });
         render(renderPanel(mock));
         fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
-        await screen.findByTestId("alerts-requeue-result");
+        await screen.findByText("Requeued 1 parked deliveries");
 
         expect(mock.query).toHaveBeenCalledWith(expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.requeueParkedAlerts }), {}, expect.anything());
     });
@@ -384,7 +384,7 @@ describe("alertsPanel", () => {
 
         render(renderPanel(mock));
         fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
-        await screen.findByTestId("alerts-requeue-result");
+        await screen.findByText("Requeued 2 parked deliveries");
 
         await waitFor(() => {
             expect(
@@ -403,7 +403,7 @@ describe("alertsPanel", () => {
         render(renderPanel(mock));
         fireEvent.click(await screen.findByTestId("alerts-requeue-parked"));
 
-        const result = await screen.findByTestId("alerts-requeue-result");
+        const result = await screen.findByText("No parked deliveries");
 
         expect(result.textContent).toContain("No parked");
     });

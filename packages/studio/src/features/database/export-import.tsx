@@ -1014,11 +1014,9 @@ const ImportCard = ({
                     </Button>
                 </div>
 
-                {progress !== null && (
-                    <p className="text-sm text-muted-foreground" data-testid="ei-progress" role="status">
-                        {progress}
-                    </p>
-                )}
+                <p className="text-sm text-muted-foreground" data-testid="ei-progress" role="status">
+                    {progress}
+                </p>
 
                 {plan !== null && (
                     <pre className="whitespace-pre-wrap text-xs text-muted-foreground" data-testid="ei-plan-result">
