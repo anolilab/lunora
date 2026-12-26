@@ -300,7 +300,8 @@ describe("createWorker — auth admin mutation endpoints", () => {
         ["LAST_ORGANIZATION_OWNER", "user is the last owner of an organization"],
         ["MEMBER_ALREADY_EXISTS", "user is already a member of the organization"],
         ["MEMBERSHIP_CHANGED", "member changed role during its removal"],
-    ])("maps %s to 409, a conflict with the organization's current state", async (code, message) => {
+        ["USER_DELETE_REFUSED", "a user.delete.before hook refused the delete"],
+    ])("maps %s to 409, a conflict with the current state", async (code, message) => {
         expect.assertions(1);
 
         const plane = authAdmin();
