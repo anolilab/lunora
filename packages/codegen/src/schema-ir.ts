@@ -84,7 +84,10 @@ const irReader: SchemaNodeReader<ValidatorIR> = {
     // `ValidatorIR.kind` is a loose `string` (build-time AST); narrow it to the
     // shared reader's `ValidatorKind`. Unknown kinds fall through the mapper's
     // `default` branch to an empty schema, exactly as before.
-    kind: (validator) => validator.kind as ReturnType<SchemaNodeReader<ValidatorIR>["kind"]>,
+    //
+    // An object whose field map was built at runtime is an object with unknown keys: a record with no value schema is the
+    // open object that says so, where `object` would describe it as having no properties at all.
+    kind: (validator) => (validator.unresolvedShape === true ? "record" : (validator.kind as ReturnType<SchemaNodeReader<ValidatorIR>["kind"]>)),
     literalSchema: (validator) => literalConst(validator.literalValue),
     members: (validator) => validator.members ?? [],
     sensitive: (validator) => validator.sensitive === true,

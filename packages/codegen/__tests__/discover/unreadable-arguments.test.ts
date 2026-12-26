@@ -102,6 +102,48 @@ describe("discoverUnreadableArguments", () => {
         expect(findings).toStrictEqual([]);
     });
 
+    it.each([
+        ["an argument", "{ patch: v.object(partial(itemFields)) }"],
+        ["an array element", "{ rows: v.array(v.object(partial(itemFields))) }"],
+        ["an optional argument", "{ patch: v.optional(v.object(partial(itemFields))) }"],
+        ["a union member", "{ patch: v.union(v.string(), v.object(partial(itemFields))) }"],
+        ["a record value", "{ patch: v.record(v.string(), v.object(partial(itemFields))) }"],
+        ["a nested object", "{ outer: v.object({ inner: v.object(partial(itemFields)) }) }"],
+        ["a spread record that holds one", "{ ...sharedArgs }"],
+        ["an object that spreads a call next to readable fields", "{ patch: v.object({ id: v.string(), ...partial(itemFields) }) }"],
+    ])("reports a `v.object(call())` as %s", (_name, args) => {
+        expect.assertions(2);
+
+        const findings = findingsFor(`
+    declare const partial: (fields: unknown) => Record<string, unknown>;
+    declare const itemFields: Record<string, unknown>;
+    const sharedArgs = { patch: v.object(partial(itemFields)) };
+
+    export const update = c.query.input(${args}).query(async () => []);
+`);
+
+        expect(findings).toHaveLength(1);
+        expect(findings[0]).toMatchObject({ level: "WARN", metadata: { exportName: "update" }, name: "procedure_arguments_unreadable" });
+    });
+
+    it.each([
+        ["an empty object written literally", "{ patch: v.object({}) }"],
+        ["a const field map", "{ patch: v.object(itemFields) }"],
+        ["an inline field map", "{ patch: v.object({ id: v.string() }) }"],
+        ["a field map that spreads a const", "{ patch: v.object({ ...itemFields, extra: v.number() }) }"],
+        ["an array of readable objects", "{ rows: v.array(v.object(itemFields)) }"],
+    ])("stays quiet for %s", (_name, args) => {
+        expect.assertions(1);
+
+        expect(
+            findingsFor(`
+    const itemFields = { id: v.string() };
+
+    export const update = c.query.input(${args}).query(async () => []);
+`),
+        ).toStrictEqual([]);
+    });
+
     it("stays quiet for a procedure that declares no arguments at all", () => {
         expect.assertions(1);
 
