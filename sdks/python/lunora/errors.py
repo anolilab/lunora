@@ -39,27 +39,51 @@ class LunoraError(Exception):
     ``INTERNAL`` this client synthesises for a body that never came from one.
     """
 
-    def __init__(self, code: str, message: str, data: Any = None, transient: bool = False) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        data: Any = None,
+        transient: bool = False,
+        hint: Optional[str] = None,
+        why: Optional[str] = None,
+        docs_url: Optional[str] = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.data = data
         self.transient = transient
+        self.hint = hint
+        self.why = why
+        self.docs_url = docs_url
 
 
 class SubscriptionError:
     """A subscription-scoped error frame the server pushed."""
 
-    def __init__(self, message: str, code: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        code: Optional[str] = None,
+        data: Any = None,
+        hint: Optional[str] = None,
+        why: Optional[str] = None,
+        docs_url: Optional[str] = None,
+    ) -> None:
         self.message = message
         self.code = code
+        self.data = data
+        self.hint = hint
+        self.why = why
+        self.docs_url = docs_url
 
     def __repr__(self) -> str:  # pragma: no cover - trivial
         return f"SubscriptionError(code={self.code!r}, message={self.message!r})"
 
 
-def envelope_error(envelope: dict) -> LunoraError:
-    """The :class:`LunoraError` an ``{ code, message, data }`` envelope carries.
+def envelope_data(envelope: dict) -> Any:
+    """The wire-decoded ``data`` of an error envelope or error frame.
 
     A ``data`` that does not decode is dropped rather than raised: the code is
     the server's verdict and still has to reach the caller as this SDK's error.
@@ -67,15 +91,47 @@ def envelope_error(envelope: dict) -> LunoraError:
     caller wrote, and out of a flush it lost every write already drained.
     """
 
+    try:
+        return decode_wire(envelope["data"]) if envelope.get("data") is not None else None
+    except WireFormatError:
+        return None
+
+
+def envelope_detail(envelope: dict) -> dict:
+    """The ``hint`` / ``why`` / ``docs_url`` keyword arguments an envelope carries.
+
+    ``hint`` is a string or a list of strings (joined by a newline); a field of
+    any other type is absent, not an error: these are advice for a reader, and a
+    malformed one must not hide the code.
+    """
+
+    hint = envelope.get("hint")
+
+    if isinstance(hint, list) and all(isinstance(line, str) for line in hint):
+        hint = "\n".join(hint)
+
+    why = envelope.get("why")
+    docs_url = envelope.get("docsUrl")
+
+    return {
+        "hint": hint if isinstance(hint, str) else None,
+        "why": why if isinstance(why, str) else None,
+        "docs_url": docs_url if isinstance(docs_url, str) else None,
+    }
+
+
+def envelope_error(envelope: dict) -> LunoraError:
+    """The :class:`LunoraError` an ``{ code, message, data, hint, why, docsUrl }`` envelope carries."""
+
     code = envelope.get("code")
     message = envelope.get("message")
 
-    try:
-        data = decode_wire(envelope["data"]) if envelope.get("data") is not None else None
-    except WireFormatError:
-        data = None
-
-    return LunoraError(code if isinstance(code, str) else "INTERNAL", message if isinstance(message, str) else "request failed", data)
+    return LunoraError(
+        code if isinstance(code, str) else "INTERNAL",
+        message if isinstance(message, str) else "request failed",
+        envelope_data(envelope),
+        **envelope_detail(envelope),
+    )
 
 
 def reply_error(body: Any, status: int) -> Optional[LunoraError]:

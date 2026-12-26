@@ -356,17 +356,39 @@ func TestRPCResponses(t *testing.T) {
 				t.Errorf("data = %#v, want it dropped", apiError.Data)
 			}
 
-			if wire, present := testCase["dataWire"]; present {
-				reEncoded, err := EncodeWire(apiError.Data)
-				if err != nil {
-					t.Fatalf("encode data: %v", err)
-				}
-
-				if got, want := canonical(t, reEncoded), canonical(t, wire); got != want {
-					t.Errorf("data mismatch\n got: %s\nwant: %s", got, want)
-				}
-			}
+			assertErrorDetail(t, testCase, apiError.Data, apiError.Hint, apiError.Why, apiError.DocsURL)
 		})
+	}
+}
+
+// assertErrorDetail checks the data, hint, why and docsUrl a fixture case
+// expects of an error: each given one equals, and `noDetail` means all absent.
+func assertErrorDetail(t *testing.T, expect map[string]any, data any, hint, why, docsURL string) {
+	t.Helper()
+
+	if expect["noDetail"] == true {
+		if hint != "" || why != "" || docsURL != "" {
+			t.Errorf("detail = %q/%q/%q, want it absent", hint, why, docsURL)
+		}
+	}
+
+	for _, field := range []struct{ key, got string }{{"hint", hint}, {"why", why}, {"docsUrl", docsURL}} {
+		if want, present := expect[field.key].(string); present && field.got != want {
+			t.Errorf("%s = %q, want %q", field.key, field.got, want)
+		}
+	}
+
+	if wire, present := expect["dataWire"]; present {
+		reEncoded, err := EncodeWire(data)
+		if err != nil {
+			t.Fatalf("encode data: %v", err)
+		}
+
+		if got, want := canonical(t, reEncoded), canonical(t, wire); got != want {
+			t.Errorf("data mismatch\n got: %s\nwant: %s", got, want)
+		}
+	} else if expect["noDetail"] == true && data != nil {
+		t.Errorf("data = %#v, want it dropped", data)
 	}
 }
 
@@ -521,6 +543,8 @@ func TestServerFrameConsumer(t *testing.T) {
 				if code, _ := expect["code"].(string); errors[0].Code != code {
 					t.Errorf("code = %q, want %q", errors[0].Code, code)
 				}
+
+				assertErrorDetail(t, expect, errors[0].Data, errors[0].Hint, errors[0].Why, errors[0].DocsURL)
 			}
 
 			// Cancelled AND kept. Deleting the entry takes it out of the map

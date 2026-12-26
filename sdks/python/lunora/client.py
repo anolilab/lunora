@@ -40,7 +40,7 @@ from functools import partial
 from typing import Any, Callable, Optional, Union
 
 from .delta import apply_delta, is_mutation_delta
-from .errors import REPLY_TOO_LARGE, WIRE_DECODE_FAILED, LunoraError, SubscriptionError, decode_failed, reply_error
+from .errors import REPLY_TOO_LARGE, WIRE_DECODE_FAILED, LunoraError, SubscriptionError, decode_failed, envelope_data, envelope_detail, reply_error
 from .offline import Identity, OfflineQueue, random_id
 from .optimistic import drop_confirmed_layers, fold_optimistic
 from .submit import (
@@ -2579,7 +2579,8 @@ class LunoraClient:
             deferred.extend(list(self._token_expired_listeners))
             return {"kind": "error", "id": _frame_key(frame.get("id")), "code": code}
         message = frame.get("message") or (env.get("message") if isinstance(env, dict) else None) or "subscription error"
-        error = SubscriptionError(message, code)
+        detail = env if isinstance(env, dict) else {}
+        error = SubscriptionError(message, code, envelope_data(detail), **envelope_detail(detail))
         sub_id = _frame_key(frame.get("id"))
         sub = self._subs.get(sub_id) if sub_id is not None else None
         if sub is not None:

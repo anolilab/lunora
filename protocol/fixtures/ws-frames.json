@@ -287,6 +287,49 @@
                 "error": { "code": "SUBSCRIPTION_REFRESH_FAILED", "message": "refresh failed", "retryAfterMs": 5000 }
             },
             "expect": { "kind": "error", "id": "sub_1", "code": "SUBSCRIPTION_REFRESH_FAILED", "message": "refresh failed" }
+        },
+        {
+            "name": "error-detail",
+            "$comment": "The client-visible detail of a subscription's error (protocol/README.md 5): `data` (wire-encoded, so a bigint or Date survives), `hint`, `why` and `docsUrl` reach the subscription's error callback beside `code` and `message`. A hint sent as a list of lines is ONE string, the lines joined by a newline.",
+            "frame": {
+                "id": "sub_1",
+                "type": "error",
+                "error": {
+                    "code": "CONFLICT",
+                    "message": "stale",
+                    "data": { "retryAfterMs": 1500, "attempts": ["$lunora.wire$", "bigint", "3"] },
+                    "hint": ["Re-read the row.", "Retry."],
+                    "why": "The row moved while the query ran.",
+                    "docsUrl": "https://lunora.sh/docs/errors#conflict"
+                }
+            },
+            "expect": {
+                "kind": "error",
+                "id": "sub_1",
+                "code": "CONFLICT",
+                "message": "stale",
+                "dataWire": { "retryAfterMs": 1500, "attempts": ["$lunora.wire$", "bigint", "3"] },
+                "hint": "Re-read the row.\nRetry.",
+                "why": "The row moved while the query ran.",
+                "docsUrl": "https://lunora.sh/docs/errors#conflict"
+            }
+        },
+        {
+            "name": "error-malformed-detail",
+            "$comment": "A `data` the codec refuses is dropped, and a detail field of the wrong type is absent: the error still reaches the callback with its code and message, and the subscription's frame handler does not raise.",
+            "frame": {
+                "id": "sub_1",
+                "type": "error",
+                "error": {
+                    "code": "CONFLICT",
+                    "message": "stale",
+                    "data": ["$lunora.wire$", "bigint", "not-a-number"],
+                    "hint": 7,
+                    "why": ["no"],
+                    "docsUrl": false
+                }
+            },
+            "expect": { "kind": "error", "id": "sub_1", "code": "CONFLICT", "message": "stale", "noDetail": true }
         }
     ],
     "pageDeltaFrames": [

@@ -819,15 +819,9 @@ func batchSlotError(envelope map[string]any, fallback string) APIError {
 		message = fallback
 	}
 
-	var data any
+	data, hint, why, docsURL := errorDetail(envelope)
 
-	if payload, present := envelope["data"]; present && payload != nil {
-		if decoded, err := DecodeWire(payload); err == nil {
-			data = decoded
-		}
-	}
-
-	return APIError{Code: code, Data: data, Message: message}
+	return APIError{Code: code, Data: data, Message: message, Hint: hint, Why: why, DocsURL: docsURL}
 }
 
 // dropStalePreconditions weeds out the writes whose assumptions died while the
