@@ -232,6 +232,22 @@ class TestSocketSession < Minitest::Test
     assert_empty rejoined_errors
   end
 
+  # The stored refusal is copied for each late listener; a wire `undefined` in its data (a
+  # sentinel with a singleton method) must survive the copy by identity, not raise out of the read loop.
+  def test_a_topic_refusal_with_undefined_data_reaches_a_later_listener_intact
+    client = Lunora::Client.new("https://app.example")
+    client.whisper_subscribe("cursors") { |_value| nil }
+
+    client.handle_frame(JSON.generate({ "type" => "error", "topic" => "cursors",
+                                        "error" => { "code" => "NOT_IMPLEMENTED", "message" => "unsupported",
+                                                     "data" => { "gone" => ["$lunora.wire$", "undefined"], "tags" => %w[a] } } }))
+    heard = []
+    client.whisper_subscribe("cursors", on_error: ->(error) { heard << error }) { |_value| nil }
+
+    assert_equal 1, heard.length
+    assert_same Lunora::UNDEFINED, heard.first.data["gone"]
+  end
+
   def test_a_join_that_raises_takes_its_listener_with_it
     client = Lunora::Client.new("https://app.example")
     failed_errors = []

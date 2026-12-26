@@ -113,7 +113,7 @@ module Lunora
     # A copy no other listener shares, so one that edits its error changes
     # nothing another hears.
     def copy
-      self.class.new(code&.dup, message.dup, Marshal.load(Marshal.dump(data)), hint&.dup, why&.dup, docs_url&.dup)
+      self.class.new(code&.dup, message.dup, Lunora.copy_wire(data), hint&.dup, why&.dup, docs_url&.dup)
     end
   end
 

@@ -216,6 +216,20 @@ module Lunora
     end
   end
 
+  # A copy of a decoded value that shares no mutable part with it. Not
+  # +Marshal+: +UNDEFINED+ carries a singleton method, which Marshal refuses
+  # (and a copy of it would no longer be +UNDEFINED+ by identity), so a frame
+  # holding one would raise out of the read loop.
+  def copy_wire(value)
+    case value
+    when ::Array then value.map { |item| copy_wire(item) }
+    when ::Hash then value.transform_values { |item| copy_wire(item) }
+    when ::String then value.dup
+    when ::Struct then value.class.new(*value.to_a.map { |item| copy_wire(item) })
+    else value
+    end
+  end
+
   # A JSON number off the wire is a float64 whatever its spelling, but Ruby's
   # JSON parser types an integer literal as an exact Integer. JSON.stringify
   # writes every double in [2**53, 1e21) as such a literal, so keeping it exact
