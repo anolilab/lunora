@@ -71,7 +71,8 @@ const scheduleFromAction = action.input(target).action(async ({ args, ctx }) => 
 const orders = query.query(async ({ ctx }) => {
     const rows = await ctx.db.query("orders").collect();
 
-    return rows.map((row) => row.note);
+    // Rows written in one millisecond come back in the order of their random ids, so sort by note.
+    return rows.map((row) => String(row.note)).toSorted((a, b) => a.localeCompare(b));
 });
 
 /** A `.global()` table is read with `findMany`: D1 has no fluent `query()` reader. The untyped builders do not declare it. */

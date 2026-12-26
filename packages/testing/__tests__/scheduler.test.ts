@@ -207,7 +207,8 @@ describe("fake scheduler", () => {
 
         const log = await t.query(readLog, {});
 
-        expect(log.map((entry) => entry.message)).toStrictEqual(["first", "other"]);
+        // Rows written in one millisecond come back in the order of their random ids.
+        expect(log.map((entry) => String(entry.message)).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["first", "other"]);
 
         // The shard keeps the key's replay row for a day; past it the key runs again.
         await t.mutation(scheduleKeyed, { key: "order-7", message: "a day later" });
