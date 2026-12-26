@@ -168,6 +168,15 @@ const joinWhisper = async (shard: LiveShard, socket: FakeSocket, topic: string):
 };
 
 describe("shardDO live streams", () => {
+    it("refuses a control body that is not JSON", async () => {
+        expect.assertions(2);
+
+        const response = await makeShard([]).fetch(new Request("https://x/_lunora/live/control", { body: "{not json", method: "POST" }));
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toMatchObject({ error: { code: "BAD_REQUEST", message: "invalid JSON body" } });
+    });
+
     it("refuses a chunked control body over the size cap without reading the rest of it", async () => {
         expect.assertions(2);
 
