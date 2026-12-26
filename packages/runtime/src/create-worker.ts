@@ -45,6 +45,7 @@ import type { TraceSamplingConfig } from "../../../shared/sampling";
 import { SAMPLE_ERRORS_HEADER } from "../../../shared/sampling";
 import { DEDUP_SCOPE_GRAMMAR_MESSAGE, dedupScopeOf, isDedupScope, scheduledMutationId } from "../../../shared/scheduled-mutation-id";
 import {
+    AGENT_RUN_FUNCTION_PATH,
     AGENT_RUN_OFF_DEFAULT_SHARD_MESSAGE,
     checkBearerToken,
     isAgentRunOffDefaultShard,
@@ -1090,9 +1091,12 @@ interface ShardCaller {
     functionPath?: string;
     /** The identity `resolveIdentity` produced for this request, or `null` when the caller is unauthenticated. */
     identity: ResolvedIdentity | null;
-    /** The shard the caller named (the default shard when the request named none). */
+    /** The shard the caller named (when the request named none, the one {@link WorkerOptions.shardForCaller} gives, else the default shard). */
     shardKey: string;
 }
+
+/** The caller {@link WorkerOptions.shardForCaller} picks a shard for: {@link ShardCaller} without the call itself. */
+type ShardOwner = Pick<ShardCaller, "caller" | "identity">;
 
 interface WorkerOptions {
     /**
@@ -1459,7 +1463,10 @@ interface WorkerOptions {
      */
     crons?: Record<string, CronHandler>;
 
-    /** Default shard key used when an envelope omits one. */
+    /**
+     * Default shard key used when an envelope omits one. For an app that keeps
+     * each caller's rows on a shard of their own, see {@link WorkerOptions.shardForCaller}.
+     */
     defaultShardKey?: string;
 
     /**
@@ -1948,6 +1955,24 @@ interface WorkerOptions {
 
     /** Namespace binding for the shard Durable Object (typically `env.SHARD`). */
     shardDO: ShardNamespaceLike;
+
+    /**
+     * The shard a client's call goes to when it names none. For an app that shards per user or tenant, where that is
+     * the caller's own shard for almost every call: without this each client has to name it every time, and one that
+     * forgets reads or writes {@link WorkerOptions.defaultShardKey} without an error.
+     *
+     * Called with the verified identity for the RPC, batch, REST, `serverQuery` and WebSocket paths. Return `undefined`
+     * for the default shard, for example for an anonymous caller. It gets no function name, because one socket carries
+     * every subscription of a client that names no shard: a function that lives on another shard is called with its
+     * `shardKey`. `authorizeShard` runs on the result; without one, a caller may use the shard chosen for them.
+     *
+     * Not used for the admin plane, for server-side dispatch (crons, scheduled jobs), or for an HTTP action's `ctx.run*`.
+     * @example
+     * ```ts
+     * shardForCaller: ({ identity }) => identity?.userId ?? undefined,
+     * ```
+     */
+    shardForCaller?: (owner: ShardOwner) => Promise<string | undefined> | string | undefined;
 
     /**
      * Where a shard should be created, by shard key — a per-tenant placement
@@ -4123,6 +4148,30 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         return context;
     };
 
+    /**
+     * The shard a client-originated call that names none goes to. The admin plane and the agent runs keep the fixed
+     * default: an operator's session is not the tenant they look at, and the agent threads live on that one shard.
+     */
+    const omittedShardFor = async (owner: ShardOwner, functionPath?: string): Promise<string> => {
+        if (options.shardForCaller === undefined || functionPath === AGENT_RUN_FUNCTION_PATH || functionPath?.startsWith("__lunora_admin__:") === true) {
+            return defaultShard;
+        }
+
+        const chosen = await options.shardForCaller(owner);
+
+        return chosen === undefined || chosen === "" ? defaultShard : chosen;
+    };
+
+    const shardOwner = (identity: ResolvedIdentity | null, caller: ServiceCaller | null): ShardOwner => (caller === null ? { identity } : { caller, identity });
+
+    /** The shard a socket lives on. An upgrade and a re-authentication resolve it alike, so the second finds the first. */
+    const socketShardFor = async (url: URL, identity: ResolvedIdentity | null, isAdmin: boolean): Promise<string> =>
+        url.searchParams.get("shard") ?? (isAdmin ? defaultShard : omittedShardFor({ identity }));
+
+    /** `envelope` with the shard it runs on filled in; a fan-out names none. */
+    const withResolvedShard = async (envelope: RpcEnvelope, owner: ShardOwner): Promise<RpcEnvelope> =>
+        envelope.fanOut || envelope.shardKey !== undefined ? envelope : { ...envelope, shardKey: await omittedShardFor(owner, envelope.functionPath) };
+
     // Fan-out and non-default shard routing are privileged: without an
     // `authorize*` callback a client-named non-default shard (potential
     // cross-tenant access) or a cross-shard fan-out is DEFAULT-DENIED. The
@@ -4191,6 +4240,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         },
         defaultShard,
         guardUnauthenticatedShardAccess,
+        omittedShardFor,
     };
 
     const assertShardAuthorized = (
@@ -6043,10 +6093,9 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // (no cookie), and `csrf.trustedOrigins` upgrades pass.
         // eslint-disable-next-line @typescript-eslint/no-use-before-define -- `resolvedSecurity` is a closure-captured `let` assigned at construction and re-resolved per request in `fetch()` before routing ever reaches this handler
         const blockedUpgrade = enforceWebSocketOrigin(request, resolvedSecurity);
-        const shardKey = url.searchParams.get("shard") ?? defaultShard;
 
         if (blockedUpgrade) {
-            logRefusal({ code: "FORBIDDEN_ORIGIN", shardKey, transport: "ws" });
+            logRefusal({ code: "FORBIDDEN_ORIGIN", shardKey: url.searchParams.get("shard") ?? defaultShard, transport: "ws" });
 
             return blockedUpgrade;
         }
@@ -6098,6 +6147,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         }
 
         const adminUpgrade = access.kind === "root" || access.kind === "named";
+        const shardKey = await socketShardFor(url, identity, adminUpgrade);
 
         try {
             await assertShardAuthorized(identity, shardKey, adminUpgrade);
@@ -6170,7 +6220,6 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             throw new LunoraError("connectionId is required", { code: "BAD_REQUEST", status: 400 });
         }
 
-        const shardKey = url.searchParams.get("shard") ?? defaultShard;
         // The admin credential an admin socket upgraded with, checked exactly as the upgrade checks it (the master
         // bearer, or the short-lived sub-token in `?token=`, whose verify is constant-time). A rotated one fails here.
         const adminReauth = requestIsAdmin(request) || (await checkAdminWsToken(request, effectiveAdminToken()));
@@ -6185,6 +6234,9 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         if (identity === null && !adminReauth) {
             throw new LunoraError("re-authenticating a socket requires a credential", { code: "UNAUTHENTICATED", status: 401 });
         }
+
+        // Another subject's shard does not know the socket and refuses it, as this one would.
+        const shardKey = await socketShardFor(url, identity, adminReauth);
 
         await assertShardAuthorized(identity, shardKey, adminReauth);
 
@@ -6644,8 +6696,10 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
         assertExpectedSubject(request, identity);
 
+        const routed = await withResolvedShard(envelope, shardOwner(identity, caller));
+
         if (!relationHop) {
-            await authorizeRpcEnvelope(envelope, identity, caller ?? undefined);
+            await authorizeRpcEnvelope(routed, identity, caller ?? undefined);
         }
 
         // After the gate, so a caller it refuses learns nothing about which paths are queries.
@@ -6718,7 +6772,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                 }
             }
 
-            const shardKey = envelope.shardKey ?? defaultShard;
+            const shardKey = routed.shardKey ?? defaultShard;
 
             const dispatch = (): Promise<Response> =>
                 dispatchSingleShard(request, envelope.functionPath, envelope.args ?? {}, shardKey, forwardedHeaders, sinkContext, call);
@@ -6770,7 +6824,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         assertExpectedSubject(request, identity);
 
         // Validate + group by target shard (throws on a malformed/reserved/oversized batch).
-        const groups = groupBatchCallsByShard(calls, defaultShard);
+        const omittedShard = await omittedShardFor(shardOwner(identity, caller));
+        const groups = groupBatchCallsByShard(calls, (functionPath) => (functionPath === AGENT_RUN_FUNCTION_PATH ? defaultShard : omittedShard));
 
         // Paid (`.x402`) procedures are not allowed in a batch: one POST carries
         // one `PAYMENT-SIGNATURE`, so a batch mixing free + paid (or several paid) calls
@@ -7144,14 +7199,13 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                 executionContext: callOptions.context,
             });
 
-            // Run the IDENTICAL per-shard authorization gate. A `shardKey` of
-            // `undefined` resolves to `defaultShard` for both the gate and the
-            // dispatch, mirroring `handleRpc` exactly.
-            const envelope: RpcEnvelope = { args, functionPath, shardKey: callOptions.shardKey };
+            // Run the IDENTICAL per-shard authorization gate, on the shard the
+            // dispatch goes to: a `shardKey` of `undefined` resolves as in `handleRpc`.
+            const shardKey = callOptions.shardKey ?? (await omittedShardFor({ identity }, functionPath));
+            const envelope: RpcEnvelope = { args, functionPath, shardKey };
 
             await authorizeRpcEnvelope(envelope, identity);
 
-            const shardKey = callOptions.shardKey ?? defaultShard;
             // Pass the caller's `waitUntil` when the SSR host has one: an OTLP body
             // past the gzip threshold is exported asynchronously, so without it an
             // error span can be dropped when the isolate tears down.
@@ -7439,12 +7493,12 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // check the RPC edge applies, so a REST-only bypass can't reappear.
         assertArgsObject(args, "REST");
 
-        const envelope: RpcEnvelope = { args, functionPath, ...(shardKey === undefined ? {} : { shardKey }) };
         const { caller, headers: forwardedHeaders, identity } = await forwardCallerContext(request, env, publicResolveIdentity, { callToken: "dispatch" });
+        const resolvedShardKey = shardKey ?? (await omittedShardFor(shardOwner(identity, caller), functionPath));
+        const envelope: RpcEnvelope = { args, functionPath, shardKey: resolvedShardKey };
 
         await authorizeRpcEnvelope(envelope, identity, caller ?? undefined);
 
-        const resolvedShardKey = shardKey ?? defaultShard;
         // See `serverQuery`: the public REST surface must keep its telemetry alive
         // past the response too, or gzipped error spans are lost.
         const restSinkContext = buildSinkContext(env, request, waitUntil);

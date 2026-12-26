@@ -12,6 +12,7 @@ const buildContext = (overrides: Partial<WorkerRuntimeContext> = {}): WorkerRunt
         guardUnauthenticatedShardAccess: (kind) => {
             throw new LunoraError(`${kind} access is default-denied`, { code: kind === "fan-out" ? "FORBIDDEN_FANOUT" : "FORBIDDEN_SHARD", status: 403 });
         },
+        omittedShardFor: () => Promise.resolve("__root__"),
         ...overrides,
     };
 };

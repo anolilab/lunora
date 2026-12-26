@@ -339,6 +339,31 @@ prune it.
     served the write.
 </Callout>
 
+## Send each caller to their own shard
+
+In an app sharded per user or per tenant, almost every call belongs on the caller's own
+shard. Set `shardForCaller` on the worker and clients no longer have to name it:
+
+```ts
+createWorker({
+    shardDO: env.SHARD,
+    resolveIdentity,
+    shardForCaller: ({ identity }) => identity?.userId ?? undefined,
+});
+```
+
+It runs with the verified identity for every RPC, batch entry, REST call, `serverQuery` and
+WebSocket that names no shard. Return `undefined` for the default shard, as this does for an
+anonymous caller. A call that names a `shardKey` goes there as before.
+
+- **It decides by caller, not by function.** One WebSocket carries all of a client's
+  subscriptions that name no shard. A function whose rows live on another shard, such as one
+  over an unsharded table on `__root__`, needs its `shardKey` in the call.
+- **Server-side calls do not use it.** Crons, scheduled jobs, the admin API and an
+  [HTTP action](/docs/concepts/http-endpoints)'s `ctx.run*` keep their own rules.
+- **Turn it on before you have data.** On a running app it moves the unnamed calls of
+  signed-in users from the default shard to their own, and leaves the rows where they were.
+
 ## Securing shard access
 
 Once you shard, the shard key is a client-supplied address, so one tenant could
@@ -347,6 +372,8 @@ request that names a shard other than the default (`shardKey !== defaultShard`,
 default `__root__`), or a fan-out, is rejected with `403`
 (`FORBIDDEN_SHARD` / `FORBIDDEN_FANOUT`) unless the worker opts in. A
 single-DO app never names a non-default shard, so it is unaffected.
+
+The shard `shardForCaller` picks for a caller is theirs to use, so it needs no gate.
 
 Configure `authorizeShard({ identity, shardKey })` on `createWorker` to gate it:
 return `true` to allow, `false` to reject. Derive the decision from the

@@ -2651,6 +2651,7 @@ interface WorkerOptions {
     schedulerInstanceName?: string;
     security?: SecurityOptions;
     shardDO: ShardNamespaceLike;
+    shardForCaller?: (owner: ShardOwner) => Promise<string | undefined> | string | undefined;
     shardRegion?: (shardKey: string) => RegionHint | undefined;
     spaAssets?: AssetsFetcherLike;
     storage?: (env: unknown, origin?: string) => unknown;
@@ -3744,6 +3745,12 @@ interface ShardCdcOutcome {
 interface ShardGetOptions {
     locationHint?: RegionHint;
 }
+```
+
+### `ShardOwner` (type)
+
+```ts
+type ShardOwner = Pick<ShardCaller, "caller" | "identity">;
 ```
 
 ### `SpanEventPoint` (interface)

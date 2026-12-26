@@ -19,7 +19,7 @@ import { LunoraError } from "./errors";
  * client demuxes BY id, so a string id silently renumbered to the index answers
  * one call under another call's identity.
  */
-const normalizeBatchCall = (raw: unknown, index: number, defaultShard: string): { entry: BatchEntry; shardKey: string } => {
+const normalizeBatchCall = (raw: unknown, index: number, omittedShard: (functionPath: string) => string): { entry: BatchEntry; shardKey: string } => {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
         throw new LunoraError("each batch call must be an object", { code: "BAD_REQUEST", status: 400 });
     }
@@ -69,12 +69,13 @@ const normalizeBatchCall = (raw: unknown, index: number, defaultShard: string): 
             id: typeof call.id === "number" ? call.id : index,
             mutationId: typeof call.mutationId === "string" ? call.mutationId : undefined,
         },
-        shardKey: typeof call.shardKey === "string" ? call.shardKey : defaultShard,
+        shardKey: typeof call.shardKey === "string" ? call.shardKey : omittedShard(call.functionPath),
     };
 };
 
 /**
- * Validate a batch's `calls[]` and group them by target shard. Throws when the
+ * Validate a batch's `calls[]` and group them by target shard; `omittedShard`
+ * says where a call that names none goes. Throws when the
  * batch exceeds {@link MAX_BATCH_ENTRIES} (a single-threaded DO replays entries
  * sequentially, so an unbounded batch is a DoS lever), carries a malformed /
  * reserved entry (see {@link normalizeBatchCall}), or reuses an `id`.
@@ -85,7 +86,7 @@ const normalizeBatchCall = (raw: unknown, index: number, defaultShard: string): 
  * beside an id-less entry at index 1) as through two explicit duplicates.
  */
 // eslint-disable-next-line import/prefer-default-export -- named export: import sites stay uniform (`import { groupBatchCallsByShard }`), per the repo's no-default-mixing convention
-export const groupBatchCallsByShard = (calls: unknown[], defaultShard: string): Map<string, BatchEntry[]> => {
+export const groupBatchCallsByShard = (calls: unknown[], omittedShard: (functionPath: string) => string): Map<string, BatchEntry[]> => {
     if (calls.length > MAX_BATCH_ENTRIES) {
         throw new LunoraError(`RPC batch exceeds the ${String(MAX_BATCH_ENTRIES)}-call limit`, { code: "BAD_REQUEST", status: 400 });
     }
@@ -94,7 +95,7 @@ export const groupBatchCallsByShard = (calls: unknown[], defaultShard: string): 
     const seenIds = new Set<number>();
 
     for (const [index, raw] of calls.entries()) {
-        const { entry, shardKey } = normalizeBatchCall(raw, index, defaultShard);
+        const { entry, shardKey } = normalizeBatchCall(raw, index, omittedShard);
 
         if (seenIds.has(entry.id)) {
             throw new LunoraError(`batch call id ${String(entry.id)} is used twice; ids must be distinct`, { code: "BAD_REQUEST", status: 400 });
