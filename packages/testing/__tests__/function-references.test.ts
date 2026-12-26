@@ -15,7 +15,8 @@ const ref = (name: string): never => ({ __lunoraRef: `orders:${name}` }) as neve
 const list = internalQuery.query(async ({ ctx }) => {
     const orders = await ctx.db.query("orders").collect();
 
-    return orders.map((order) => order.item);
+    // Two orders placed in one millisecond come back in the order of their random ids, so sort by name.
+    return orders.map((order) => String(order.item)).toSorted((a, b) => a.localeCompare(b));
 });
 const place = internalMutation.input({ item: v.string() }).mutation(async ({ args, ctx }) => {
     await ctx.db.insert("orders", args);
@@ -29,7 +30,7 @@ const readThrough = query.query(({ ctx }) => ctx.runQuery(ref("list"), {}));
 const placeThrough = mutation.input({ item: v.string() }).mutation(({ args, ctx }) => ctx.runMutation(ref("place"), args));
 const placeAll = action.input({ items: v.array(v.string()) }).action(async ({ args, ctx }) => {
     for (const item of args.items) {
-        // eslint-disable-next-line no-await-in-loop -- one order after another, as the test asserts their order
+        // eslint-disable-next-line no-await-in-loop -- one order after another, so a refused one stops the rest
         await ctx.runMutation(ref("place"), { item });
     }
 
@@ -58,7 +59,7 @@ describe("ctx.run* with a generated reference", () => {
         await t.mutation(placeThrough, { item: "lamp" });
 
         await expect(t.query(readThrough, {})).resolves.toStrictEqual(["lamp"]);
-        await expect(t.action(placeAll, { items: ["desk", "chair"] })).resolves.toStrictEqual(["lamp", "desk", "chair"]);
+        await expect(t.action(placeAll, { items: ["desk", "chair"] })).resolves.toStrictEqual(["chair", "desk", "lamp"]);
         // A composed mutation called by reference still rolls back whole.
         await expect(t.action(placeAll, { items: ["broken"] })).rejects.toThrow("out of stock");
     });
