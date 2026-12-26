@@ -173,5 +173,7 @@ lunora prepare    # the same pre-deploy pipeline, without the network
 ```
 
 `verify` writes nothing and exits non-zero on any error, including breaking
-schema drift, so it gates a merge. Without a gate like it, a stale `_generated/`
+schema drift, so it gates a merge. It also warns when `lunora/.lunora-schema.json`
+is behind `schema.ts` (`lunora prepare` writes it, and it is committed); pass
+`--check-baseline` to make that an error. Without a gate like it, a stale `_generated/`
 deploys against old types and the type system silently stops describing reality.

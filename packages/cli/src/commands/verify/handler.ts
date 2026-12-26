@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import type { CodegenResult } from "@lunora/codegen";
 import { runCodegen } from "@lunora/codegen";
@@ -22,6 +22,7 @@ import { probeHealth } from "../../util/health-probe";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
 import reportPlatformDiagnostics from "../../util/platform-diagnostics";
+import type { SchemaDriftGateResult } from "../../util/schema-drift-gate";
 import { runSchemaDriftGate } from "../../util/schema-drift-gate";
 import type { Spawner } from "../../util/spawn";
 import { defaultSpawner } from "../../util/spawn";
@@ -33,6 +34,12 @@ interface VerifyCommandOptions {
     allowSchemaDrift?: boolean;
     /** Which API spec(s) codegen would emit. Defaults to codegen's `"openapi"` when omitted. */
     apiSpec?: ApiSpec;
+
+    /**
+     * Fail when the committed schema baseline is behind `schema.ts` (safe drift `lunora prepare` would write into it), instead of
+     * reporting it as a warning.
+     */
+    checkBaseline?: boolean;
     cwd?: string;
 
     /**
@@ -77,9 +84,19 @@ interface VerifyCommandOptions {
     typecheck?: boolean;
 }
 
+/** Whether the committed schema baseline matches `schema.ts`, and the changes it lacks when it does not. */
+interface SchemaBaselineReport {
+    /** True when `lunora prepare` would change the baseline file. */
+    behind: boolean;
+    /** The drift the baseline does not hold yet, in the gate's own classification. */
+    changes: ReadonlyArray<{ severity: "breaking" | "safe"; summary: string; table?: string; type: string }>;
+}
+
 /** The `--format json` payload: everything the gate found, and where it looked. */
 interface VerifyCommandData {
     errors: ReadonlyArray<string>;
+    /** Absent when the run stopped before the drift gate ran. */
+    schemaBaseline?: SchemaBaselineReport;
     warnings: ReadonlyArray<string>;
     wranglerPath: string | undefined;
 }
@@ -161,12 +178,46 @@ const blockingAdvisoryError = (advisories: CodegenResult["advisories"], options:
     );
 };
 
+/** What the gate found about the committed baseline, in the shape the `--format json` result carries. */
+const baselineReportOf = (gate: SchemaDriftGateResult): SchemaBaselineReport => {
+    if (gate.baselineBehind !== true) {
+        return { behind: false, changes: [] };
+    }
+
+    return {
+        behind: true,
+        changes: gate.changes.map(({ severity, summary, table, type }) => {
+            return { severity, summary, ...(table === undefined ? {} : { table }), type };
+        }),
+    };
+};
+
+/** How many changed fields the message lists before it counts the rest. */
+const BASELINE_CHANGES_SHOWN = 10;
+
+/**
+ * The message for a baseline that is behind `schema.ts`: what is missing from it and the one command that fixes it.
+ * `lunora prepare` writes the baseline, and the file is committed, so a pull request that changes the schema has to carry it.
+ */
+const staleBaselineMessage = (gate: SchemaDriftGateResult, baselinePath: string): string => {
+    const shown = gate.changes.slice(0, BASELINE_CHANGES_SHOWN).map((change) => `\n  - ${change.summary}`);
+    const more = gate.changes.length > BASELINE_CHANGES_SHOWN ? `\n  - and ${String(gate.changes.length - BASELINE_CHANGES_SHOWN)} more` : "";
+
+    return `schema baseline ${baselinePath} is behind schema.ts: ${String(gate.changes.length)} change(s) are not in it. Run \`lunora prepare\` and commit the file.${shown.join("")}${more}`;
+};
+
 /** Log the collected errors/warnings and build the command result. */
-const reportVerifyResult = (logger: Logger, errors: string[], warnings: string[], wranglerPath: string | undefined): VerifyCommandResult => {
+const reportVerifyResult = (
+    logger: Logger,
+    errors: string[],
+    warnings: string[],
+    wranglerPath: string | undefined,
+    schemaBaseline: SchemaBaselineReport | undefined,
+): VerifyCommandResult => {
     if (errors.length === 0 && warnings.length === 0) {
         logger.success("verify: project is valid");
 
-        return { code: 0, errors: [], warnings: [], wranglerPath };
+        return { code: 0, errors: [], schemaBaseline, warnings: [], wranglerPath };
     }
 
     if (warnings.length > 0) {
@@ -194,12 +245,12 @@ const reportVerifyResult = (logger: Logger, errors: string[], warnings: string[]
 
         // The first error is the reason the envelope carries; the rest are in
         // `data.errors`, so a consumer never has to scrape the prose above.
-        return { code: 1, error: errors[0], errors, warnings, wranglerPath };
+        return { code: 1, error: errors[0], errors, schemaBaseline, warnings, wranglerPath };
     }
 
     logger.success("verify: project is valid (with warnings)");
 
-    return { code: 0, errors: [], warnings, wranglerPath };
+    return { code: 0, errors: [], schemaBaseline, warnings, wranglerPath };
 };
 
 /**
@@ -219,6 +270,7 @@ const runVerifyCommand = async (options: VerifyCommandOptions): Promise<VerifyCo
     const validation = validateWrangler({ environment: options.env, projectRoot: cwd, schemaDir: schemaDirectory });
     const errors: string[] = [...validation.report.errors];
     const warnings: string[] = [...validation.report.warnings];
+    let schemaBaseline: SchemaBaselineReport | undefined;
 
     try {
         // `dryRun` keeps `lunora/_generated/` untouched but still returns the
@@ -271,6 +323,14 @@ const runVerifyCommand = async (options: VerifyCommandOptions): Promise<VerifyCo
         if (gate.blocked) {
             errors.push(gate.reason);
         }
+
+        schemaBaseline = baselineReportOf(gate);
+
+        if (schemaBaseline.behind) {
+            // A read-only check cannot write the baseline, so it says what `prepare` would: nothing else tells a pull request that
+            // adds a column without the file that the next `prepare` will put someone else's change in its diff.
+            (options.checkBaseline === true ? errors : warnings).push(staleBaselineMessage(gate, relative(cwd, codegen.schemaSnapshotPath)));
+        }
     } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
 
@@ -297,7 +357,7 @@ const runVerifyCommand = async (options: VerifyCommandOptions): Promise<VerifyCo
         errors.push(healthError);
     }
 
-    return reportVerifyResult(logger, errors, warnings, validation.wranglerPath);
+    return reportVerifyResult(logger, errors, warnings, validation.wranglerPath, schemaBaseline);
 };
 
 /** `lunora verify` handler (lazy-loaded via the command's `loader`). */
@@ -305,6 +365,7 @@ const execute: CommandHandler<VerifyOptions> = defineHandler<VerifyOptions, Veri
     const result = await runVerifyCommand({
         allowSchemaDrift: options.allowSchemaDrift === true,
         apiSpec: parseApiSpec(options.apiSpec),
+        checkBaseline: options.checkBaseline === true,
         lazyFunctions: resolveLazyFunctions(options.lazyFunctions),
         cwd,
         env: effectiveEnvironment(options.env, cwd),
@@ -320,11 +381,11 @@ const execute: CommandHandler<VerifyOptions> = defineHandler<VerifyOptions, Veri
 
     return {
         code: result.code,
-        data: { errors: result.errors, warnings: result.warnings, wranglerPath: result.wranglerPath },
+        data: { errors: result.errors, schemaBaseline: result.schemaBaseline, warnings: result.warnings, wranglerPath: result.wranglerPath },
         error: result.error,
     };
 });
 
 export { execute };
-export type { VerifyCommandData, VerifyCommandOptions, VerifyCommandResult };
+export type { SchemaBaselineReport, VerifyCommandData, VerifyCommandOptions, VerifyCommandResult };
 export { runVerifyCommand };

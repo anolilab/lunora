@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { runCodegen, serializeSchemaSnapshot } from "@lunora/codegen";
+import { wranglerCodegenInputs } from "@lunora/config/cloudflare";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { VerifyCommandData } from "../../src/commands/verify/handler";
@@ -475,6 +477,170 @@ describe("lunora verify", () => {
 
                 expect(result.code).toBe(1);
                 expect(result.errors.some((error) => error.includes("could not reach"))).toBe(true);
+            });
+        });
+
+        describe("a schema baseline that is behind schema.ts", () => {
+            const BASELINE = "lunora/.lunora-schema.json";
+
+            /** Capture the committed baseline from the schema as it is, the way the first `prepare` does. */
+            const commitBaseline = (): void => {
+                writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
+                runCodegen({ projectRoot: workdir, ...wranglerCodegenInputs(workdir) });
+            };
+
+            const editSchema = (from: string, to: string): void => {
+                const schemaPath = join(workdir, "lunora", "schema.ts");
+                const schema = readFileSync(schemaPath, "utf8");
+
+                if (!schema.includes(from)) {
+                    throw new Error(`the fixture schema no longer contains ${from}`);
+                }
+
+                writeFileSync(schemaPath, schema.replace(from, to), "utf8");
+            };
+
+            /** A change nothing stored can contradict: a new optional column. */
+            const addOptionalColumn = (): void => {
+                editSchema(
+                    "        email: v.string(),\n        name: v.string(),",
+                    "        email: v.string(),\n        name: v.string(),\n        nickname: v.optional(v.string()),",
+                );
+            };
+
+            /** A change that needs a backfill: the column changes type. */
+            const retypeColumn = (): void => {
+                editSchema("        email: v.string(),\n        name: v.string(),", "        email: v.string(),\n        name: v.number(),");
+            };
+
+            it("says nothing when the baseline matches the schema", async () => {
+                expect.assertions(4);
+
+                commitBaseline();
+
+                const { logger, recorded } = recordingLogger();
+                const result = await runVerifyCommand({ checkBaseline: true, cwd: workdir, logger, strictAdvisories: false, typecheck: false });
+
+                expect(result.code).toBe(0);
+                expect(result.warnings.filter((warning) => warning.includes("baseline"))).toStrictEqual([]);
+                expect(result.schemaBaseline).toStrictEqual({ behind: false, changes: [] });
+                expect(recorded.successes.join("\n")).toContain("valid");
+            });
+
+            it("warns by default, names `lunora prepare` and the file, and writes nothing", async () => {
+                expect.assertions(6);
+
+                commitBaseline();
+                addOptionalColumn();
+
+                const before = readFileSync(join(workdir, BASELINE), "utf8");
+                const { logger, recorded } = recordingLogger();
+                const result = await runVerifyCommand({ cwd: workdir, logger, strictAdvisories: false, typecheck: false });
+
+                expect(result.code).toBe(0);
+                expect(result.errors).toStrictEqual([]);
+                expect(result.warnings.join("\n")).toContain("lunora/.lunora-schema.json is behind schema.ts");
+                expect(result.warnings.join("\n")).toContain("lunora prepare");
+                expect(recorded.warnings.join("\n")).toContain("users.nickname");
+                // Verify is read-only: the baseline stays as committed.
+                expect(readFileSync(join(workdir, BASELINE), "utf8")).toBe(before);
+            });
+
+            it("fails under --check-baseline", async () => {
+                expect.assertions(3);
+
+                commitBaseline();
+                addOptionalColumn();
+
+                const { logger } = recordingLogger();
+                const result = await runVerifyCommand({ checkBaseline: true, cwd: workdir, logger, strictAdvisories: false, typecheck: false });
+
+                expect(result.code).toBe(1);
+                expect(result.errors.join("\n")).toContain("lunora prepare");
+                expect(result.warnings.join("\n")).not.toContain("behind schema.ts");
+            });
+
+            it("is clean again once the baseline carries the change, which is what `prepare` writes", async () => {
+                expect.assertions(2);
+
+                commitBaseline();
+                addOptionalColumn();
+
+                const advanced = runCodegen({ dryRun: true, projectRoot: workdir, ...wranglerCodegenInputs(workdir) });
+
+                writeFileSync(join(workdir, BASELINE), serializeSchemaSnapshot(advanced.schemaSnapshot), "utf8");
+
+                const { logger } = recordingLogger();
+                const result = await runVerifyCommand({ checkBaseline: true, cwd: workdir, logger, strictAdvisories: false, typecheck: false });
+
+                expect(result.code).toBe(0);
+                expect(result.schemaBaseline?.behind).toBe(false);
+            });
+
+            it("leaves a blocked change to the drift gate's own error, not a second report", async () => {
+                expect.assertions(3);
+
+                commitBaseline();
+                retypeColumn();
+
+                const { logger } = recordingLogger();
+                const result = await runVerifyCommand({ checkBaseline: true, cwd: workdir, logger, strictAdvisories: false, typecheck: false });
+
+                expect(result.code).toBe(1);
+                expect(result.errors.join("\n")).toContain("breaking schema change");
+                expect(result.schemaBaseline?.behind).toBe(false);
+            });
+
+            it("does not report what --allow-schema-drift let through, since that leaves the baseline alone on purpose", async () => {
+                expect.assertions(3);
+
+                commitBaseline();
+                retypeColumn();
+
+                const { logger } = recordingLogger();
+                const result = await runVerifyCommand({
+                    allowSchemaDrift: true,
+                    checkBaseline: true,
+                    cwd: workdir,
+                    logger,
+                    strictAdvisories: false,
+                    typecheck: false,
+                });
+
+                expect(result.code).toBe(0);
+                expect(result.warnings.join("\n")).not.toContain("behind schema.ts");
+                expect(result.schemaBaseline?.behind).toBe(false);
+            });
+
+            it("reports no baseline at all as no drift, as before", async () => {
+                expect.assertions(2);
+
+                writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
+
+                const { logger } = recordingLogger();
+                const result = await runVerifyCommand({ checkBaseline: true, cwd: workdir, logger, strictAdvisories: false, typecheck: false });
+
+                expect(result.errors).toStrictEqual([]);
+                expect(result.schemaBaseline?.behind).toBe(false);
+            });
+
+            it("carries the missing changes in the --format json result, and --check-baseline reaches it from the command line", async () => {
+                expect.assertions(5);
+
+                commitBaseline();
+                addOptionalColumn();
+
+                const { code, document } = await runExecute<VerifyOptions, VerifyCommandData>(execute, {
+                    commandName: "verify",
+                    cwd: workdir,
+                    options: { checkBaseline: true, format: "json", strictAdvisories: false, typecheck: false },
+                });
+
+                expect(code).toBe(1);
+                expect(document?.data?.schemaBaseline?.behind).toBe(true);
+                expect(document?.data?.schemaBaseline?.changes).toMatchObject([{ severity: "safe", table: "users", type: "addedOptionalField" }]);
+                expect(document?.data?.errors.join("\n")).toContain("lunora prepare");
+                expect(document?.error).toContain("lunora prepare");
             });
         });
 
