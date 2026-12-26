@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { devTools, MAX_LOG_LINES } from "../../src/commands/mcp/dev-tools";
 import type { ClosableServer } from "../../src/commands/mcp/serve";
 import { resolveDeployment, runMcpServe } from "../../src/commands/mcp/serve";
+import editUntil from "../helpers/edit-until";
 
 let workdir: string;
 
@@ -23,32 +24,6 @@ const recordDevServer = (state: Record<string, unknown> = {}): void => {
         JSON.stringify({ mode: "cli", pid: process.pid, startedAt: processStartedAt(), url: "http://localhost:8787", ...state }),
         "utf8",
     );
-};
-
-/**
- * Applies `edit` until `milestone` is reached. A watcher opened a moment ago can miss a write made right after it: macOS starts
- * its file-system event stream asynchronously, so one write may land before the stream is live.
- */
-const editUntil = async (milestone: Promise<void>, edit: () => void): Promise<void> => {
-    let reached = false;
-
-    const seen = milestone.then(() => {
-        reached = true;
-
-        return true;
-    });
-
-    await vi.waitFor(
-        () => {
-            if (!reached) {
-                edit();
-
-                throw new Error("the edit has not been seen yet");
-            }
-        },
-        { interval: 250, timeout: 25_000 },
-    );
-    await seen;
 };
 
 const textOf = (result: { content: { text: string }[] }): string => result.content.map((part) => part.text).join("");
