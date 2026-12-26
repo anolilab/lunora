@@ -3,6 +3,7 @@ import type { CallExpression, Node as TsNode, Project, SourceFile, VariableDecla
 import { Node } from "ts-morph";
 
 import { compareCodeUnits } from "../../../../shared/compare-code-units";
+import type { SchemaIR } from "../ir";
 import { holdsUnresolvedShape, parseObjectShape } from "../parse-validator";
 import { procedureArgumentObjects } from "../procedure-argument-objects";
 import { findObjectProperty, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
@@ -41,6 +42,36 @@ const findingFor = (relativePath: string, exportName: string, line: number): Fin
         title: "Procedure arguments are missing from the generated type",
     };
 };
+
+/**
+ * The same finding for a column. No advisory names a schema column whose type codegen could not read, and this one is the
+ * closest: the cause is the same (a field map built by a call), and so is the effect, a generated type that says `unknown`
+ * where the runtime enforces a shape.
+ */
+const columnFindingFor = (table: string, column: string): Finding => {
+    return {
+        cacheKey: `procedure_arguments_unreadable:column:${table}.${column}`,
+        categories: ["SCHEMA"],
+        description:
+            "Codegen reads a `v.object(...)` field map statically. One built at runtime — a factory call, or a property off a value it cannot follow — has no literal to read, so the generated `Doc_*` type of the column is `unknown` while the runtime validator still enforces every field.",
+        detail: `Column \`${table}.${column}\` holds a \`v.object(...)\` whose field map codegen could not read, so its generated type is \`unknown\`.`,
+        facing: "INTERNAL",
+        level: "WARN",
+        metadata: { column, table },
+        name: "procedure_arguments_unreadable",
+        remediation:
+            "Declare the object's fields as an object literal, or as a `const` object literal the call names: `v.object({ … })`, or `const fields = { … };` then `v.object(fields)`. Both resolve; a record returned by a call does not.",
+        title: "Column object fields are missing from the generated type",
+    };
+};
+
+/** One finding per schema column that holds a `v.object(...)` whose fields could not be read, at any depth. */
+const columnFindings = (schema: SchemaIR): Finding[] =>
+    schema.tables.flatMap((table) =>
+        Object.entries(table.shape)
+            .filter(([, validator]) => holdsUnresolvedShape(validator))
+            .map(([column]) => columnFindingFor(table.name, column)),
+    );
 
 /**
  * Whether this registration DECLARES an argument record that could not be read, or one with a nested object whose fields could not.
@@ -96,10 +127,10 @@ const fileFindings = (source: SourceFile, relativePath: string): Finding[] => {
 
 /**
  * Every procedure in the `lunora/` source set whose argument declarations codegen
- * could not fully read.
+ * could not fully read, and every column of `schema` holding an object whose fields it could not.
  */
-const discoverUnreadableArguments = (project: Project, lunoraDirectory: string): Finding[] => {
-    const findings: Finding[] = [];
+const discoverUnreadableArguments = (project: Project, lunoraDirectory: string, schema?: SchemaIR): Finding[] => {
+    const findings: Finding[] = schema === undefined ? [] : columnFindings(schema);
 
     for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
         // Only files the discovery pass already loaded — never add one here, so
