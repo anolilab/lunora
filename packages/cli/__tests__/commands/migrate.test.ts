@@ -1026,6 +1026,63 @@ export const backfillReadBy = defineMigration({
             expect(calls[0]?.body.args.direction).toBe("down");
         });
 
+        /** Answers each call with the next roll-up, and the last one from then on. */
+        const answering =
+            (calls: CapturedCall[], ...bodies: unknown[]): FetchLike =>
+            async (url, init) =>
+                captureFetch(calls, okResponse(bodies[Math.min(calls.length, bodies.length - 1)]))(url, init);
+        const running = (processed: number): unknown => {
+            return { changed: processed, failed: 0, ok: 1, processed, shards: [], status: "in_progress" };
+        };
+        const finished = { changed: 160, failed: 0, ok: 1, processed: 160, shards: [], status: "completed" };
+        const up = { id: "backfill-read-by", subcommand: "up", token: "s3cret" } as const;
+
+        it("keeps asking until a run that stops part-way is done", async () => {
+            expect.assertions(2);
+
+            const calls: CapturedCall[] = [];
+            const result = await runMigrateDataCommand({
+                ...up,
+                cwd: workdir,
+                fetchImpl: answering(calls, running(50), running(100), finished),
+                logger: silentLogger(),
+            });
+
+            expect(result.code).toBe(0);
+            expect(calls).toHaveLength(3);
+        });
+
+        it("asks once when --steps wanted a pause", async () => {
+            expect.assertions(2);
+
+            const calls: CapturedCall[] = [];
+            const result = await runMigrateDataCommand({
+                ...up,
+                cwd: workdir,
+                fetchImpl: answering(calls, running(50)),
+                logger: silentLogger(),
+                maxBatches: 1,
+            });
+
+            expect(result.code).toBe(0);
+            expect(calls).toHaveLength(1);
+        });
+
+        it("fails instead of asking forever when an unfinished run makes no progress", async () => {
+            expect.assertions(2);
+
+            const calls: CapturedCall[] = [];
+            const result = await runMigrateDataCommand({
+                ...up,
+                cwd: workdir,
+                fetchImpl: answering(calls, running(50)),
+                logger: silentLogger(),
+            });
+
+            expect(result.code).toBe(1);
+            expect(calls).toHaveLength(2);
+        });
+
         it("status sends migrationStatus with no direction", async () => {
             expect.assertions(2);
 

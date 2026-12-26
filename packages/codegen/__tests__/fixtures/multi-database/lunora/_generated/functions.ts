@@ -2,6 +2,7 @@
 // Run `lunora codegen` to regenerate.
 
 import * as lunora_notes_0 from "../notes.js";
+import * as lunora_migrations_1 from "../migrations.js";
 
 import { DEFER_VALIDATION as DEFER, installCompiledValidatorMap } from "@lunora/values";
 import { LunoraError } from "@lunora/server";
@@ -217,4 +218,7 @@ export interface RegisteredDataMigration {
  * Registry of online data migrations keyed by `defineMigration`'s `id`. The
  * shard DO's admin RPC and the CLI resolve migrations to run through this map.
  */
-export const LUNORA_MIGRATIONS: Record<string, RegisteredDataMigration> = {};
+export const LUNORA_MIGRATIONS: Record<string, RegisteredDataMigration> = {
+    "shout-boards": lunora_migrations_1.shoutBoards as unknown as RegisteredDataMigration,
+    "tag-audit": lunora_migrations_1.tagAudit as unknown as RegisteredDataMigration,
+};

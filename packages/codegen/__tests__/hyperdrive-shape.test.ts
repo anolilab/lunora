@@ -78,10 +78,10 @@ describe("hyperdrive-shape fixture", () => {
         const { shard } = generated;
 
         // The Hyperdrive thunk's declared request type has no `bookmark`, so an
-        // INLINE literal carrying one is an excess-property error. All three call
-        // sites (the dispatch path plus both shape overrides) therefore go through
-        // a named local, which widens to the literal's own type and is assignable.
-        expect([...shard.matchAll(/const globalRequest = \{/gu)]).toHaveLength(3);
+        // INLINE literal carrying one is an excess-property error. All four call
+        // sites (the dispatch path, the data migration and both shape overrides)
+        // therefore go through a named local, which widens to the literal's own type and is assignable.
+        expect([...shard.matchAll(/const globalRequest = \{/gu)]).toHaveLength(4);
         expect(shard).not.toMatch(/hyperdriveGlobal\?\.\(env, \{/u);
     });
 

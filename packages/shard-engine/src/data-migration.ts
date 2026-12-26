@@ -140,6 +140,13 @@ interface RunDataMigrationOptions {
     dryRun?: boolean;
     /** Stop after this many batches, leaving the run resumable; defaults to no limit. */
     maxBatches?: number;
+
+    /**
+     * Stop after this many rows, leaving the run resumable; defaults to no limit. For a table outside this shard's own
+     * SQLite, where every row costs subrequests and one invocation has only so many. Ignored by a dry run, which
+     * persists nothing to resume from and writes nothing.
+     */
+    maxRows?: number;
     migration: DataMigrationLike;
 
     /**
@@ -637,7 +644,7 @@ const applyTransformToRow = async (options: {
 /**
  * Run one migration over its table within the current shard. Returns the
  * post-run counts and status; `status` is `"in_progress"` only when a
- * `maxBatches` limit cut the run short (it stays resumable).
+ * `maxBatches` or `maxRows` limit cut the run short (it stays resumable).
  */
 // eslint-disable-next-line sonarjs/cognitive-complexity -- the resume/loop/persist phases read more clearly inline than split across helpers that would each need the same closured state
 const runDataMigration = async (options: RunDataMigrationOptions): Promise<MigrationRunResult> => {
@@ -646,6 +653,7 @@ const runDataMigration = async (options: RunDataMigrationOptions): Promise<Migra
     const dryRun = options.dryRun ?? false;
     const clock = options.clock ?? (() => Date.now());
     const maxBatches = options.maxBatches ?? Number.POSITIVE_INFINITY;
+    const maxRows = dryRun ? Number.POSITIVE_INFINITY : (options.maxRows ?? Number.POSITIVE_INFINITY);
     const batchSize = options.batchSize ?? migration.batchSize ?? DEFAULT_BATCH_SIZE;
 
     const transform = direction === "up" ? migration.up : migration.down;
@@ -735,12 +743,13 @@ const runDataMigration = async (options: RunDataMigrationOptions): Promise<Migra
 
     let isDone = false;
     let batches = 0;
+    let visited = 0;
     // Last time we refreshed the claim's `updated_at`. Seeded at the claim time
     // so the first heartbeat lands one interval into a long batch.
     let lastHeartbeatAt = startedAt;
 
     try {
-        while (!isDone && batches < maxBatches) {
+        while (!isDone && batches < maxBatches && visited < maxRows) {
             // `includeDeleted` because a soft-deleted row is still a row: the
             // tombstone keeps its document, `restore(id)` hands it back to the
             // application, and a migration that skipped it resurrects a
@@ -749,7 +758,7 @@ const runDataMigration = async (options: RunDataMigrationOptions): Promise<Migra
             // which counts tombstones, being raw SQL — never reaches zero.
             //
             // eslint-disable-next-line no-await-in-loop -- batches must run sequentially: each page's cursor depends on the prior page, and all rewrites share one SQLite handle.
-            const batch = await writer.findMany(migration.table, { cursor, includeDeleted: true, limit: batchSize });
+            const batch = await writer.findMany(migration.table, { cursor, includeDeleted: true, limit: Math.min(batchSize, maxRows - visited) });
 
             for (const document of batch.page) {
                 // Counted and cursor-advanced only once the row is fully handled,
@@ -796,6 +805,7 @@ const runDataMigration = async (options: RunDataMigrationOptions): Promise<Migra
             cursor = batch.continueCursor;
             isDone = batch.isDone;
             batches += 1;
+            visited += batch.page.length;
 
             if (!dryRun) {
                 const batchEndedAt = clock();
@@ -849,7 +859,7 @@ const runDataMigration = async (options: RunDataMigrationOptions): Promise<Migra
     }
 
     if (!dryRun && !isDone) {
-        // Paused on the `maxBatches` limit, not finished. Drop our claim so the
+        // Paused on the `maxBatches` or `maxRows` limit, not finished. Drop our claim so the
         // next invocation can resume immediately rather than waiting out the
         // stale-claim timeout (see releaseClaim). A failure here is non-fatal:
         // the batch succeeded, and the stale-claim timeout still lets a later

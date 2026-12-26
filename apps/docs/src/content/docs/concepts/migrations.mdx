@@ -563,7 +563,7 @@ every index the schema declares on its next request.
     backfilled one, and the deploy stays green.
 </Callout>
 
-## Data migrations (sharded tables)
+## Data migrations
 
 A data migration is a per-document transform over one table. Declare it with
 `defineMigration` from `@lunora/server` anywhere under `lunora/`; codegen
@@ -599,16 +599,26 @@ a transform should not change row identity.
     duplicate ids across the project.
 </Callout>
 
+### On a `.global()` table
+
+The same `defineMigration` works for a `.global()` table. It runs once, from the
+default shard, over the rows in the global database, and `migrate status` shows it
+there. Start it with `lunora migrate`: Studio runs a migration on the one shard you
+picked, and refuses this kind. Each row costs several database calls, so one request rewrites at most 150
+rows; `lunora migrate up` and `down` keep asking until the table is done. A caller of
+the admin RPC sees `status: "in_progress"` and has to call again.
+
 ### What a data migration cannot do
 
-The runner executes **inside one shard's Durable Object**, and the only write it
+The runner executes **inside one Durable Object**, and the only write it
 performs is a `replace` of the row it was handed. Two consequences are worth
 knowing before you plan a change around it:
 
 - **It cannot delete a row.** Returning `undefined` means "leave this one
   alone", not "drop it". Removing rows is a job for an ordinary mutation.
 - **It cannot move a row to another DO.** The orchestrator runs the transform
-  once per shard, but each run only ever rewrites its own shard's rows.
+  once per shard, but each run only ever rewrites its own shard's rows (or, for a
+  `.global()` table, the rows of that table).
 
 That second one rules it out for adopting `.shardBy()` on a table that already
 has rows — re-homing them is an export/import round trip, not a transform. See

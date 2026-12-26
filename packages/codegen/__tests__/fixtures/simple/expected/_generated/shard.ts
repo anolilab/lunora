@@ -876,7 +876,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
          * replica / `--remote-data` follower: the rows it copies already hold what the
          * source's triggers wrote, so its writer skips them.
          */
-        protected override adminWriter(headroom?: TransactionHeadroomTracker, auth?: { readonly identity: Record<string, unknown> | null; readonly userId: null | string }, options?: { replay?: boolean; vectorSync?: false }): DatabaseWriterLike {
+        protected override adminWriter(headroom?: TransactionHeadroomTracker, auth?: { readonly identity: Record<string, unknown> | null; readonly userId: null | string }, options?: { globalTables?: boolean; replay?: boolean; vectorSync?: false }): DatabaseWriterLike {
             const env = (this.env ?? {}) as Record<string, unknown>;
             const scheduler = withDeferredSchedules((config.scheduler?.(env, this.schedulerShardKey()) ?? schedulerStub) as SchedulerLike, undefined, undefined, this.currentShardKey());
 
@@ -888,12 +888,30 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 ...(auth === undefined ? {} : { auth }),
                 cdc: config.cdc ?? false,
                 ...(headroom === undefined ? {} : { headroom }),
+                ...(options?.globalTables === true ? { globalDb: this.migrationGlobalDatabases() } : {}),
                 // Live predicate, same as the user-facing ctx — see `databaseOptions`.
                 inTransaction: () => this.isInTransaction(),
                 scheduler,
                 schema: schema as unknown as SchemaLike,
                 skipTriggers: options?.replay === true,
                 sql: this.sql as SqlExec,
+            });
+        }
+
+        private migrationGlobalDatabases(): ReturnType<typeof createGlobalDatabaseRouter> {
+            const env = (this.env ?? {}) as Record<string, unknown>;
+            const writeSession = {};
+            const onWrite = (table: string, settledLate?: boolean) => { if (settledLate === true) { this.recordLateGlobalWrite(table); } else { this.recordGlobalWrite(table, undefined, writeSession); } };
+            // A rewrite must start from the row as stored, so every read goes to the primary.
+            const globalRequest = {
+                ...this.globalCdcOptions(config.cdc ?? false),
+                bookmark: "first-primary",
+                onWrite,
+                shardKey: this.currentShardKey(),
+            };
+
+            return createGlobalDatabaseRouter(schema as unknown as SchemaLike, {
+                default: this.handlerGlobalDb(config.d1?.(env, globalRequest) ?? globalDbStub),
             });
         }
 
@@ -912,13 +930,23 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 throw new LunoraError("MIGRATION_NOT_FOUND", `data migration "${args.id}" is not registered`, { status: 404 });
             }
 
-            const writer = this.adminWriter();
+            const isGlobal = (schema as unknown as SchemaLike).tables[migration.table]?.shardMode?.kind === "global";
+
+            // Its rows are the same from every shard and its run-state is this shard's own, so only the fan-out, which
+            // sends it to one shard, may start it: from a second shard it would rewrite every row again.
+            if (isGlobal && args.table !== migration.table) {
+                throw new LunoraError("BAD_REQUEST", `data migration "${args.id}" is on the .global() table "${migration.table}", so it runs once and not per shard: use \`lunora migrate ${args.direction ?? "up"} ${args.id}\``);
+            }
+
+            const writer = this.adminWriter(undefined, undefined, { globalTables: isGlobal });
 
             try {
                 return await runDataMigration({
                     ...(args.batchSize === undefined ? {} : { batchSize: args.batchSize }),
                     ...(args.direction === undefined ? {} : { direction: args.direction }),
                     ...(args.dryRun === undefined ? {} : { dryRun: args.dryRun }),
+                    // Every row is several D1 calls, and one invocation may make only so many. The caller asks again until it is done.
+                    ...(isGlobal ? { maxRows: 150 } : {}),
                     ...(args.maxBatches === undefined ? {} : { maxBatches: args.maxBatches }),
                     migration: migration as unknown as DataMigrationLike,
                     // Flush after each batch so live migrationStatus subscribers see

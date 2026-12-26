@@ -110,10 +110,10 @@ describe("delta-sync fixture", () => {
 
         const { app, shard } = generated;
 
-        // All three shard-side builds of the global writer — the ctx-db one and
-        // the two shape overrides. Miss any one and that path writes/reads a
+        // All four shard-side builds of the global writer — the ctx-db one, the
+        // data migration's and the two shape overrides. Miss any one and that path writes/reads a
         // `__cdc_log` the others never see.
-        expect([...shard.matchAll(/this\.globalCdcOptions\(config\.cdc \?\? false\)/gu)]).toHaveLength(3);
+        expect([...shard.matchAll(/this\.globalCdcOptions\(config\.cdc \?\? false\)/gu)]).toHaveLength(4);
         // …and the app-side factory has to forward what the shard sent. Without
         // this the global `__cdc_log` is never written at all and the shape
         // poll's changed-tables fast path is unreachable.
