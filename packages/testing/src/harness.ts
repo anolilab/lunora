@@ -11,7 +11,6 @@ import type {
     MutationCtx,
     QueryCtx,
     RegisteredAction,
-    RegisteredFunction,
     RegisteredMutation,
     RegisteredQuery,
     Schema,
@@ -32,7 +31,7 @@ import { createFakeScheduler, DEFAULT_SHARD_KEY } from "./fake-scheduler";
 import type { FakeTopicControls, TopicSurface } from "./fake-topics";
 import { createFakeTopics } from "./fake-topics";
 import type { TestHttpRouter } from "./http-routes";
-import { serveHttpRoute } from "./http-routes";
+import { referencePath, serveHttpRoute, unknownFunction } from "./http-routes";
 import { createShards } from "./shards";
 
 /** The schema value produced by `@lunora/server`'s `defineSchema`. */
@@ -63,21 +62,14 @@ type InlineMutationFunction<R> = (context: CallerSurface & MutationCtx) => Promi
 type InlineActionFunction<R> = (context: ActionCtx & CallerSurface) => Promise<R> | R;
 
 /**
- * A map from function path strings (e.g. `"messages:send"`) to their
- * registered function objects. Used by the fake scheduler to resolve
- * `ctx.scheduler.runAfter(delay, "messages:send", args)` → handler invocation.
+ * A map from function path strings (e.g. `"messages:send"`) to their registered
+ * function objects: what a generated reference or a scheduled job names by path.
  *
- * Only mutations and actions can be scheduled in production; queries passed
- * here will be accepted but produce a console.warn at dispatch time.
- *
- * The value type uses `any` because `RegisteredFunction` is contravariant in its
- * args type parameter — a `RegisteredMutation` with concrete args is not assignable
- * to `RegisteredMutation` with `ArgsValidator` at the type level even though at
- * runtime it is sound (the fake scheduler passes `Record<string, unknown>` to
- * `handler` and ignores the return value).
+ * Structural, so an app's generated `LUNORA_FUNCTIONS` fits as well as a map of
+ * imported functions, whatever their argument types. Only mutations and actions can
+ * be scheduled in production; a job that points at a query fails.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- structural erasure at registry boundary; see comment above
-type FunctionRegistry = Record<string, RegisteredFunction<any, any, "action" | "mutation" | "query">>;
+type FunctionRegistry = Record<string, { handler: (...parameters: never[]) => unknown; kind: "action" | "mutation" | "query" | "stream" }>;
 
 /**
  * Options accepted by {@link lunoraTest}.
@@ -173,11 +165,12 @@ interface LunoraTestOptions {
      * Function registry. Maps a `functionPath` string (the value passed as the
      * second argument to `ctx.scheduler.runAfter` / `ctx.scheduler.runAt`, or the
      * one a generated `api` / `internal` reference carries) to the corresponding
-     * registered function object.
+     * registered function object. Pass the generated `LUNORA_FUNCTIONS` to register
+     * every function of the app at once.
      *
-     * Only required if your handlers schedule work, or an HTTP route under
-     * `t.http` calls `ctx.run*`: a route's reference to a path not listed here
-     * makes `t.http` reject with `FUNCTION_NOT_FOUND`. A scheduled job whose path
+     * Only required if your handlers schedule work, or pass a generated reference
+     * to `ctx.run*`: a reference to a path not listed here rejects with
+     * `FUNCTION_NOT_FOUND`. A scheduled job whose path
      * is NOT listed here fails with `FUNCTION_NOT_FOUND` when it comes due, as
      * in production. It is retried with backoff on the virtual clock, and once
      * the retry budget is spent the error is recorded on `t.scheduler.failures()`
@@ -1004,8 +997,21 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
 
         // Internal (server-to-server) dispatch surface used by ctx.run*. Mirrors
         // prod's `isSystemDispatch()` branch: internal functions are reachable here.
-        const runInternal = (expected: "action" | "mutation" | "query", reference: unknown, context: unknown, args: unknown): Promise<unknown> =>
-            runRegisteredFunction(expected, reference as never, context, args, true);
+        const runInternal = (expected: "action" | "mutation" | "query", reference: unknown, context: unknown, args: unknown): Promise<unknown> => {
+            const path = registeredFunctionKind(reference) === undefined ? referencePath(reference) : undefined;
+
+            if (path === undefined) {
+                return runRegisteredFunction(expected, reference as never, context, args, true);
+            }
+
+            const registered = functionRegistryMap.get(path);
+
+            if (registered === undefined) {
+                throw unknownFunction(path);
+            }
+
+            return runRegisteredFunction(expected, registered as never, context, args, true);
+        };
 
         // Internal functions are reachable: the Worker and the scheduler are server-to-server surfaces.
         const dispatch: HarnessView["dispatch"] = (kind, reference, args) => {
