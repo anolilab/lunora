@@ -418,7 +418,7 @@ const warnSharedNamespace = (indexName: string): void => {
 
     sharedNamespaceWarned.add(indexName);
 
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- a one-time warning for the developer; this package takes no logger
     console.warn(
         `[@lunora/ai/rag] index "${indexName}" is used without a namespace — in a multi-tenant/sharded\n` +
             "app this shares one tenant's chunks (text included) with every other tenant, since\n" +

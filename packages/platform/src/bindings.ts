@@ -119,12 +119,12 @@ export interface D1PreparedStatementLike {
     // rows, so the result-set size says 3 while the cost says 200k. Projected
     // here (the real `D1Result` has always carried it) so the exec layer can
     // record it instead of discarding it.
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- the caller names the row type, as the D1 binding's own signature lets it
     all: <T = unknown>() => Promise<{ meta?: Record<string, unknown>; results: T[]; success: boolean }>;
     bind: (...values: unknown[]) => D1PreparedStatementLike;
     first: <T = unknown>(column?: string) => Promise<T | null>;
     raw: <T = unknown>() => Promise<T[][]>;
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- the caller names the row type, as the D1 binding's own signature lets it
     run: <T = unknown>() => Promise<{ meta?: Record<string, unknown>; results?: T[]; success: boolean }>;
 }
 

@@ -480,7 +480,7 @@ const reportOtlpRejection = (url: string, status: number): void => {
 
     const silencing = otlpRejectionReports === MAX_OTLP_REJECTION_REPORTS ? " Further OTLP rejections are silenced until the isolate restarts." : "";
 
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- the observability pipeline has no sink to report its own failure to
     console.error(`[lunora:otlp] collector ${host} rejected the export with HTTP ${String(status)}; the batch is DROPPED (there is no retry).${silencing}`);
 };
 

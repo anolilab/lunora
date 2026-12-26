@@ -8,7 +8,7 @@ import { createAuthClient } from "better-auth/react";
  * nested zod internals that this package does not declare. The runtime shape is
  * unchanged.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the inferred client type reaches into zod internals this package does not declare
 export const authClient: any = createAuthClient({
     baseURL: (import.meta.env.VITE_LUNORA_URL as string | undefined) ?? globalThis.location.origin,
 });

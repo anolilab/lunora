@@ -179,11 +179,9 @@ const BoxFindings = ({ box }: Pick<BoxDetailProps, "box">): ReactElement | null 
         <section className="grid gap-2 rounded-xl border border-border bg-muted/20 p-4">
             {box.outdated ? <p className="m-0 text-[13px] text-warning">{OUTDATED_EXPLANATION}</p> : null}
             {box.singleTrust ? <p className="m-0 text-[13px] text-muted-foreground">{SINGLE_TRUST_EXPLANATION}</p> : null}
-            {box.dnsError ? (
-                <p className="m-0 text-[13px] text-destructive" role="status">
-                    DNS: {box.dnsError}
-                </p>
-            ) : null}
+            <p className="m-0 text-[13px] text-destructive" role="status">
+                {box.dnsError ? `DNS: ${box.dnsError}` : null}
+            </p>
         </section>
     ) : null;
 

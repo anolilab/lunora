@@ -37,6 +37,6 @@ for (const [fixture, goldenDirectory, only] of GOLDEN_FIXTURES) {
     // leaving it behind would show up as an untracked tree in the repo.
     rmSync(workdir, { force: true, recursive: true });
 
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- the test captures what the plugin writes to the console
     console.log("Wrote expected fixtures to", expectedDirectory);
 }

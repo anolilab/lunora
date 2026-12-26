@@ -114,6 +114,7 @@ const restDispatch = async (operation: { httpPath: string; method: string }, arg
     const hasBody = operation.method !== "GET" && operation.method !== "HEAD";
     const url = resolveTarget(operation.httpPath, origin);
 
+    // repo-rule-disable-next-line fetch-without-deadline -- the try-it console runs the user's own function, which may legitimately run for a long time, and the user is watching it
     const fetchResponse = await fetch(url, {
         body: hasBody ? JSON.stringify(args) : undefined,
         headers: {

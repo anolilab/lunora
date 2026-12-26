@@ -88,8 +88,7 @@ const rawUpgrade = async (server: NodeHttpServer, path: string): Promise<string>
     return new Promise<string>((resolve, reject) => {
         const socket = createConnection({ host: "127.0.0.1", port: Number(port) }, () => {
             socket.write(
-                // The RFC 6455 example key: a fixed value, not a credential.
-                // eslint-disable-next-line no-secrets/no-secrets
+                // eslint-disable-next-line no-secrets/no-secrets -- the RFC 6455 example key is a fixed value, not a credential
                 `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`, // secret-scanner:allow -- RFC 6455 example key, not a credential
             );
         });
@@ -431,8 +430,7 @@ describe("node upgrade lifecycle", () => {
         return new Promise((resolve) => {
             const socket = createConnection({ host: "127.0.0.1", port: Number(port) }, () => {
                 socket.write(
-                    // The RFC 6455 example key: a fixed value, not a credential.
-                    // eslint-disable-next-line no-secrets/no-secrets
+                    // eslint-disable-next-line no-secrets/no-secrets -- the RFC 6455 example key is a fixed value, not a credential
                     `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`, // secret-scanner:allow -- RFC 6455 example key, not a credential
                 );
                 resolve(socket);

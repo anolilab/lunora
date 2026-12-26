@@ -45,7 +45,7 @@ const warnIfDomainVerificationOff = (options: SSOOptions | undefined): void => {
         return;
     }
 
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- a one-time warning for the developer; this package takes no logger
     console.warn(
         "@lunora/auth: sso() is installed without `domainVerification: { enabled: true }` — an unverified " +
             "`domain` still routes sign-in, so any signed-in user can register an identity provider for a " +

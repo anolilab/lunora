@@ -144,7 +144,7 @@ const warnDuplicateTable = (client: LunoraClient, name: string): void => {
         return;
     }
 
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- a one-time warning for the developer; this package takes no logger
     console.warn(
         `[@lunora/db] table "${name}" is bound by more than one defineCollections call on this client. Each call creates its ` +
             `own live collection and outbox for the table, so the two can drift and derived indexes built from one can silently ` +

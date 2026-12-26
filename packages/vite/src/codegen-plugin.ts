@@ -351,15 +351,15 @@ const notifyEnvironmentsAfterCodegen = (server: ViteDevServer, changedFile: stri
  */
 const consoleLogger = {
     error: (message: string): void => {
-        // eslint-disable-next-line no-console
+        // eslint-disable-next-line no-console -- the plugin's default logger is the console
         console.error(message);
     },
     info: (message: string): void => {
-        // eslint-disable-next-line no-console
+        // eslint-disable-next-line no-console -- the plugin's default logger is the console
         console.info(message);
     },
     warn: (message: string): void => {
-        // eslint-disable-next-line no-console
+        // eslint-disable-next-line no-console -- the plugin's default logger is the console
         console.warn(message);
     },
 };

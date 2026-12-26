@@ -928,7 +928,7 @@ const createNodeR2Bucket = (options: NodeR2BucketOptions): R2BucketLike => {
             const opened = await openObject(join(directory, encodeKey(key)), directory);
 
             if (opened === undefined) {
-                return null; // eslint-disable-line unicorn/no-null
+                return null; // eslint-disable-line unicorn/no-null -- the R2 binding answers `null` for a missing object
             }
 
             // The body is read through the handle the trailer came from, never by
@@ -1007,7 +1007,7 @@ const createNodeR2Bucket = (options: NodeR2BucketOptions): R2BucketLike => {
 
             const stored = await readTrailer(join(directory, encodeKey(key)), directory);
 
-            return stored === undefined ? null : toObject(key, stored.meta); // eslint-disable-line unicorn/no-null
+            return stored === undefined ? null : toObject(key, stored.meta); // eslint-disable-line unicorn/no-null -- the R2 binding answers `null` for a missing object
         },
 
         list: async (listOptions: { cursor?: string; delimiter?: string; limit?: number; prefix?: string; startAfter?: string } = {}) => {
@@ -1142,7 +1142,7 @@ const createNodeR2Bucket = (options: NodeR2BucketOptions): R2BucketLike => {
                     if (!(await meetsCondition(filePath, directory, onlyIf))) {
                         await unlinkIfPresent(temporaryPath);
 
-                        return null; // eslint-disable-line unicorn/no-null
+                        return null; // eslint-disable-line unicorn/no-null -- the R2 binding answers `null` for a missing object
                     }
 
                     await publish(temporaryPath, filePath, key);

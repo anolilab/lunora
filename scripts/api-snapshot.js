@@ -367,7 +367,7 @@ const KIND_BY_SYNTAX = new Map([
 
 const kindOfDeclaration = (decl) => {
     if (ts.isVariableDeclaration(decl)) {
-        // eslint-disable-next-line no-bitwise
+        // eslint-disable-next-line no-bitwise -- TypeScript's compiler flags are bit masks
         return ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const ? "const" : "let";
     }
 
@@ -574,7 +574,7 @@ const collectInternalReferences = (checker, ownPrefix, roots, exportedKeys) => {
             visitType(argument, seen);
         }
 
-        // eslint-disable-next-line no-bitwise
+        // eslint-disable-next-line no-bitwise -- TypeScript's compiler flags are bit masks
         if (type.flags & ts.TypeFlags.Object) {
             for (const argument of checker.getTypeArguments(type)) {
                 visitType(argument, seen);
@@ -619,7 +619,7 @@ const collectInternalReferences = (checker, ownPrefix, roots, exportedKeys) => {
             if (nameNode) {
                 let symbol = checker.getSymbolAtLocation(nameNode);
 
-                // eslint-disable-next-line no-bitwise
+                // eslint-disable-next-line no-bitwise -- TypeScript's compiler flags are bit masks
                 if (symbol && symbol.flags & ts.SymbolFlags.Alias) {
                     try {
                         symbol = checker.getAliasedSymbol(symbol);
@@ -667,7 +667,7 @@ const resolveExport = (checker, pkgPath, symbol) => {
     const name = symbol.getName();
     let resolved = symbol;
 
-    // eslint-disable-next-line no-bitwise
+    // eslint-disable-next-line no-bitwise -- TypeScript's compiler flags are bit masks
     if (symbol.flags & ts.SymbolFlags.Alias) {
         try {
             resolved = checker.getAliasedSymbol(symbol);

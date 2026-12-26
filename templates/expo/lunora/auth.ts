@@ -38,7 +38,7 @@ const options = (env: { AUTH_SECRET: string; AUTH_URL?: string }): LunoraAuthOpt
         sendResetPassword: async ({ user }) => {
             // Log only a non-sensitive identifier — never the reset URL (a
             // credential) or the user's email (PII).
-            // eslint-disable-next-line no-console
+            // eslint-disable-next-line no-console -- a stand-in for the reset mail, so the template runs without a mail provider
             console.log(`[auth] password reset requested for user ${user.id}`);
         },
     },

@@ -307,7 +307,7 @@ const hardenAuthOptions = (options: BetterAuthOptions): BetterAuthOptions => {
             throw new LunoraError("INTERNAL", message);
         }
 
-        // eslint-disable-next-line no-console
+        // eslint-disable-next-line no-console -- a one-time warning for the developer; this package takes no logger
         console.warn(message);
     }
 

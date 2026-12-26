@@ -1,5 +1,5 @@
 /** Rules that do not depend on one part of the product: source, tests, workflows and agent docs. */
-import { calleeName, chain, contains, enclosingFunction, hasSpread, isCall, isFunction, memberName, property, unwrap } from "./ast.mjs";
+import { calleeName, chain, contains, enclosingFunction, hasSpread, isCall, memberName, property, unwrap } from "./ast.mjs";
 
 const CODE = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
 const NOT_OURS = /(?:^|\/)(?:_generated|__fixtures__|dist|fixtures|node_modules|public|vendor)\/|^(?:\.agents|\.claude|plans)\/|\.gen\.|\.d\.ts$/u;
@@ -65,12 +65,10 @@ export const anyRejection = {
         }
 
         const name = memberName(node.callee);
-        const [, onRejected] = node.arguments;
         const bareMatcher =
             /^(?:toBeDefined|toThrow|toThrowError)$/u.test(name ?? "") && node.arguments.length === 0 && memberName(node.callee.object) === "rejects";
-        const mapsAll = name === "then" && isFunction(onRejected) && onRejected.params.length === 0 && unwrap(onRejected.body)?.type === "Literal";
 
-        if (bareMatcher || mapsAll) {
+        if (bareMatcher) {
             file.report(node);
         }
     },

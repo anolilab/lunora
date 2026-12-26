@@ -48,7 +48,7 @@ const warnWhenDockerMissing = (wranglerPath: string, environment: string | undef
         return;
     }
 
-    // eslint-disable-next-line no-console
+    // eslint-disable-next-line no-console -- a one-time warning for the developer; this package takes no logger
     console.warn(
         lunoraLine(
             `${basename(wranglerPath)} declares containers built from a local Dockerfile, but no Docker-compatible engine is running. Start Docker (or Colima) before \`vite dev\`, or the container instances will fail to start.`,
