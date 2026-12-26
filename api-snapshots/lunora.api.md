@@ -5087,6 +5087,10 @@ Re-exported from `@lunora/ratelimit` — signature tracked at its source.
 
 Re-exported from `@lunora/ratelimit` — signature tracked at its source.
 
+### `RateLimitRefundArgs` (interface)
+
+Re-exported from `@lunora/ratelimit` — signature tracked at its source.
+
 ### `RateLimitStatus` (interface)
 
 Re-exported from `@lunora/ratelimit` — signature tracked at its source.

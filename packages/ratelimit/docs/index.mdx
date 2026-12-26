@@ -164,16 +164,17 @@ integer, `1` by default. It undoes up to `count` units of what the stored state
 still holds, and writes nothing when there is nothing to undo:
 
 - **Token bucket:** the balance rises by `count` after being refilled to now, never above `capacity`.
-- **Fixed window:** the current window's balance rises by `count`, never above `capacity`. Units charged in an earlier window are not returned.
-- **Sliding window:** the current window's count falls by `count`, to zero at the lowest. A charge from the previous window is not returned.
+- **Fixed window:** the balance of the window the stored state belongs to rises by `count`, never above `capacity`. Once the window has rolled over and nothing has been charged since, nothing is returned.
+- **Sliding window:** the current window's count falls by `count`, to zero at the lowest. Once the window has rolled over and nothing has been charged since, nothing is returned.
 
 A key that was never charged, a charge that has aged out, and a key on the deny
 list all leave the store untouched, and a refund never creates a row. Unlike
 `reset`, it leaves every other caller's charges in place. It writes through the
 same compare-and-set as `limit`, so a refund racing a consume re-reads and
 decides again; if every attempt loses it throws rather than keep units the
-caller is owed. Refund no more than you charged: it is not a way to top a limit
-up, and units from a different `name` or `key` are not tracked.
+caller is owed. Refund no more than you charged, and soon after: the limiter does
+not remember which charge a refund belongs to, so a late refund after a newer
+charge in the next window credits that window's balance instead.
 
 On a database store inside a mutation the refund commits with the handler, like
 the charge; consume from an action when a failed attempt must still count.

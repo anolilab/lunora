@@ -365,10 +365,11 @@ const availableAt = (config: RateLimitConfig, prior: RateLimitValue | undefined,
  * bucket's balance rises by `count` after being refilled to `now`, capped at
  * `capacity`; a full bucket, or a key never charged, has nothing to give back. A
  * fixed window's balance rises by `count`, capped at `capacity`, but only in the
- * window the stored state belongs to: units charged in an earlier window are not
- * returned, because that window's grant is already spent or gone. A sliding
+ * window the stored state belongs to: once it has rolled over and nothing was
+ * charged since, the old window's grant is already spent or gone. A sliding
  * window's current count falls by `count` to a floor of zero, and a charge made
- * in the previous window is not returned, for the same reason.
+ * in the previous window is not returned, for the same reason. A refund cannot
+ * tell which window a charge was made in, so a late one credits the current window.
  *
  * A token bucket's stamp never moves back to an earlier `now`: a refill the
  * stored stamp already accounts for would otherwise be credited twice.

@@ -126,7 +126,7 @@ describe.each(["memory store", "sql store"])("refund over the %s", (storeKind) =
             await limiter.refund(name, { count: 2, key: "never" });
 
             expect(writes).not.toHaveBeenCalled();
-            expect(store.get("never")).toBeUndefined();
+            expect(store.get(`${name}:never`)).toBeUndefined();
         });
 
         it("writes nothing when nothing is left to give back", async () => {
