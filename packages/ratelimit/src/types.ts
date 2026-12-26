@@ -80,6 +80,14 @@ export interface RateLimitArgs {
     throws?: boolean;
 }
 
+/** Per-call options for `RateLimiter.refund`. */
+export interface RateLimitRefundArgs {
+    /** Units to give back. Defaults to `1`. */
+    count?: number;
+    /** The sub-key the units were charged to. Omit for a global limit. */
+    key?: string;
+}
+
 /**
  * Pluggable persistence. Reads and writes are keyed by an opaque storage key
  * the limiter derives from the limit name and `key`. Implementations may be

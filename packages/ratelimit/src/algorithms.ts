@@ -357,6 +357,48 @@ const availableAt = (config: RateLimitConfig, prior: RateLimitValue | undefined,
 };
 
 /**
+ * The state to persist after giving up to `count` units back, or `undefined` when
+ * the refund changes nothing and must not write. Pure, like {@link evaluate}.
+ *
+ * Only what the stored state still holds can be given back, so a refund never
+ * moves the balance past what a limit allows and never creates a row. A token
+ * bucket's balance rises by `count` after being refilled to `now`, capped at
+ * `capacity`; a full bucket, or a key never charged, has nothing to give back. A
+ * fixed window's balance rises by `count`, capped at `capacity`, but only in the
+ * window the stored state belongs to: units charged in an earlier window are not
+ * returned, because that window's grant is already spent or gone. A sliding
+ * window's current count falls by `count` to a floor of zero, and a charge made
+ * in the previous window is not returned, for the same reason.
+ *
+ * A token bucket's stamp never moves back to an earlier `now`: a refill the
+ * stored stamp already accounts for would otherwise be credited twice.
+ */
+const refundAt = (config: RateLimitConfig, prior: RateLimitValue | undefined, options: { count: number; now: number }): RateLimitValue | undefined => {
+    if (prior === undefined) {
+        return undefined;
+    }
+
+    if (config.kind === "token bucket") {
+        const { available, capacity } = projectTokenBucket(config, prior, options.now);
+        const value = Math.min(capacity, available + options.count);
+
+        return value > available ? { ts: Math.max(prior.ts, options.now), value } : undefined;
+    }
+
+    if (config.kind === "sliding window") {
+        const { currentCount, previousCount, windowStart } = projectSlidingWindow(config, prior, options.now);
+
+        // `currentCount` is zero unless the stored window is this one, so a rolled-over charge falls out here.
+        return currentCount > 0 ? { prev: previousCount, ts: windowStart, value: Math.max(0, currentCount - options.count) } : undefined;
+    }
+
+    const { ts } = projectFixedWindow(config, prior, options.now);
+    const value = Math.min(capacityOf(config), prior.value + options.count);
+
+    return ts === prior.ts && value > prior.value ? { ts, value } : undefined;
+};
+
+/**
  * Milliseconds after a stored state's `ts` beyond which projecting that state
  * gives what a fresh key would. Derived from config, so the caller needs no
  * per-entry expiry. The bound assumes a non-negative stored value: a reserved
@@ -384,4 +426,4 @@ const evaluate = (config: RateLimitConfig, prior: RateLimitValue | undefined, op
 };
 
 export type { EvaluateOptions, EvaluateResult };
-export { availableAt, enforcedCapacity, evaluate, retentionMs };
+export { availableAt, enforcedCapacity, evaluate, refundAt, retentionMs };

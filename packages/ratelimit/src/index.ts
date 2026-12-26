@@ -18,6 +18,7 @@ export type {
     RateLimitConfigMap,
     RateLimitKind,
     RateLimitReason,
+    RateLimitRefundArgs,
     RateLimitStatus,
     RateLimitStore,
     RateLimitValue,
