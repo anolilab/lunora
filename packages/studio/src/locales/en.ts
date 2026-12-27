@@ -1646,6 +1646,13 @@ const MESSAGE_IDS = [
     "No durable history yet — these totals come from the live trace ring and reset when the shard hibernates.",
     "Totals cover the retained metric history (up to the last 24 hours).",
     "No recent calls in the live trace ring — it empties when the shard hibernates.",
+    // Observability — MCP usage (recordToolCall)
+    "MCP usage",
+    "The tools assistants call on your MCP server — how often, how many fail, and how long they take.",
+    "No tool calls recorded",
+    "Pass onToolCall to your MCP server, record each call with recordToolCall, and turn on metricHistory.",
+    "Calls per minute",
+    "By tool",
     "Search traces",
     "search trace, span, or function",
     "Errors only",
