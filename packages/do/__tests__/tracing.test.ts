@@ -604,6 +604,33 @@ describe("ctx.metrics", () => {
         expect(placed?.sum).toBe(5);
     });
 
+    it("narrows the getMetricHistory admin RPC to the metric it names", async () => {
+        expect.assertions(1);
+
+        const database = createSqliteExec();
+
+        try {
+            const shard = new TracingShard(sqliteStateDouble(database), { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
+            const metrics = shard.metricRecorder("orders:checkout");
+
+            metrics.count("orders.placed", 2);
+            metrics.count("orders.cancelled", 1);
+
+            const response = await shard.fetch(
+                new Request("https://shard.internal/rpc", {
+                    body: JSON.stringify({ args: { name: "orders.placed" }, functionPath: ADMIN_FUNCTIONS.getMetricHistory }),
+                    headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
+                    method: "POST",
+                }),
+            );
+            const body = await response.json<{ result: { series: { name: string }[] } }>();
+
+            expect(body.result.series.map((entry) => entry.name)).toStrictEqual(["orders.placed"]);
+        } finally {
+            database.close();
+        }
+    });
+
     it("serves durable rollups over the getMetricHistory admin RPC", async () => {
         expect.assertions(4);
 
