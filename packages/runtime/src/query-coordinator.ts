@@ -34,7 +34,7 @@ import { resolveShard } from "./resolve-shard";
  * strategy's identity (empty array for `concat`, `0` for `sum`, etc.).
  */
 interface ShardRegistry {
-    /** Drop any cached listing for `table` (every table when omitted) — a registry that caches implements it, so a prune shows up at once in this isolate. */
+    /** Drop any cached listing for `table` (every table when omitted) — a registry that caches implements it, so a prune shows up at once in this isolate and an export or migration reads the live list. */
     invalidate?: (table?: string) => void;
     listShardKeys: (table: string) => Promise<ReadonlyArray<string>> | ReadonlyArray<string>;
 }
@@ -1537,6 +1537,19 @@ const unionShardKeys = async (registry: ShardRegistry, tables: ReadonlyArray<str
     return [...new Set(perTableKeys.flat())];
 };
 
+/**
+ * Drop the registry's cached listing of `tables`, so the discovery after it asks the registry.
+ *
+ * For a fan-out that reports a finished whole: a cached list misses the shards that
+ * registered since, and an export or a migration that skips one still answers "done".
+ * A shard registers itself, so nothing tells this worker's cache about it.
+ */
+const forgetShardKeys = (registry: ShardRegistry, tables: ReadonlyArray<string>): void => {
+    for (const table of tables) {
+        registry.invalidate?.(table);
+    }
+};
+
 const runBoundedFanOut = async (
     namespace: ShardNamespaceInput,
     keys: ReadonlyArray<string>,
@@ -2015,6 +2028,8 @@ const createQueryCoordinator = (options: QueryCoordinatorOptions): QueryCoordina
             };
         },
         async orchestrateExport(namespace: ShardNamespaceInput, request: ExportFanOutRequest): Promise<ExportFanOutResult> {
+            forgetShardKeys(options.registry, request.tables);
+
             // Union the shard keys across all requested shard-local tables so
             // an export of `["users","messages"]` reaches every shard that
             // holds either table. Skip globals — they live in D1, not a DO.
@@ -2153,6 +2168,8 @@ const createQueryCoordinator = (options: QueryCoordinatorOptions): QueryCoordina
             return rollUpApplyCdc(outcomes);
         },
         async orchestrateMigration(namespace: ShardNamespaceInput, request: MigrationFanOutRequest): Promise<MigrationFanOutResult> {
+            forgetShardKeys(options.registry, [request.table]);
+
             // Without the fallback a migration on a root table fans out to nothing
             // and rolls up as `completed` with `processed: 0` — a backfill the
             // operator is told succeeded and that never ran.
