@@ -38,6 +38,7 @@ const McpUsagePanel = ({ initialShardKey }: McpUsagePanelProps): ReactElement =>
         { name: TOOL_CALL_METRIC },
         { live: true, shardKey: queryShardKey },
     );
+    // react-doctor-disable-next-line react-hooks-js/purity -- the 24 hour window ends now, so it has to read the wall clock and is meant to move on every render
     const { tools, totals, trend } = buildMcpUsage(data, Date.now());
 
     return (
