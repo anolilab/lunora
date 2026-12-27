@@ -1170,7 +1170,7 @@ interface StudioRemoteData {
 ### `StudioTab` (type)
 
 ```ts
-type StudioTab = "agents" | "alerts" | "analytics" | "api" | "architecture" | "audit" | "authAudit" | "authConfig" | "authSessions" | "containers" | "dashboards" | "data" | "deploymentHealth" | "drains" | "export" | "fanout" | "files" | "flags" | "functions" | "health" | "home" | "insights" | "issues" | "kv" | "logs" | "mail" | "metrics" | "migrations" | "notifications" | "organizations" | "payments" | "permissions" | "pitr" | "privacyRequests" | "queues" | "reactors" | "realtime" | "rls" | "schedule" | "schema" | "advisorHealth" | "evals" | "aiUsage" | "mcpUsage" | "security" | "settings" | "sql" | "storageRules" | "traces" | "users" | "vectors" | "workflows";
+type StudioTab = "agents" | "alerts" | "analytics" | "api" | "architecture" | "audit" | "authAudit" | "authConfig" | "authConsents" | "authSessions" | "containers" | "dashboards" | "data" | "deploymentHealth" | "drains" | "export" | "fanout" | "files" | "flags" | "functions" | "health" | "home" | "insights" | "issues" | "kv" | "logs" | "mail" | "metrics" | "migrations" | "notifications" | "organizations" | "payments" | "permissions" | "pitr" | "privacyRequests" | "queues" | "reactors" | "realtime" | "rls" | "schedule" | "schema" | "advisorHealth" | "evals" | "aiUsage" | "mcpUsage" | "security" | "settings" | "sql" | "storageRules" | "traces" | "users" | "vectors" | "workflows";
 ```
 
 ### `TFunction` (type)
@@ -2580,6 +2580,17 @@ const MESSAGE_IDS: readonly [
     "OAuth providers, email templates, and rate limits are configured at deploy time in the better-auth setup and aren't editable here. See the Mail tab for email output.",
     "Sessions",
     "Browse and revoke active sessions across all users.",
+    "Connected apps",
+    "The apps people have connected through your OAuth provider — see who connected what, and disconnect an app.",
+    "The OAuth provider is not enabled",
+    "Add an OAuth provider plugin to let people connect other apps to their account.",
+    "No connected apps.",
+    "App",
+    "Person",
+    "Last token",
+    "Disconnect",
+    "Disconnect {app} from {person}?",
+    "Its refresh tokens stop working at once. An access token it already holds may work until it expires.",
     "user",
     "impersonated by",
     "Log drains",

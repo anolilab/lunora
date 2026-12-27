@@ -131,6 +131,7 @@ const authAdmin = (): AuthAdmin => {
         }),
         createUser: vi.fn<NonNullable<AuthAdmin["createUser"]>>(async () => USER),
         deleteApiKey: vi.fn<NonNullable<AuthAdmin["deleteApiKey"]>>(async () => undefined),
+        revokeOAuthConsent: vi.fn<NonNullable<AuthAdmin["revokeOAuthConsent"]>>(async () => undefined),
         impersonateUser: vi.fn<NonNullable<AuthAdmin["impersonateUser"]>>(async () => {
             return { expiresAt: 1, token: "tok_u1", user: USER };
         }),
@@ -147,7 +148,16 @@ const authAdmin = (): AuthAdmin => {
         unbanUser: vi.fn<NonNullable<AuthAdmin["unbanUser"]>>(async () => USER),
 
         capabilities: vi.fn<NonNullable<AuthAdmin["capabilities"]>>(async () => {
-            return { accounts: true, apiKey: false, admin: true, inviteOnly: false, organization: false, passkey: false, twoFactor: false };
+            return {
+                accounts: true,
+                apiKey: false,
+                admin: true,
+                inviteOnly: false,
+                oauthProvider: false,
+                organization: false,
+                passkey: false,
+                twoFactor: false,
+            };
         }),
     };
 };
@@ -469,6 +479,7 @@ describe("createWorker — auth admin audit trail", () => {
         ],
         ["two-factor", "two-factor/disable", { userId: "u1" }, "mfa-disable", { targetUserId: "u1" }],
         ["api key", "api-keys/delete", { apiKeyId: "k1" }, "api-key-delete", { keyId: "k1" }],
+        ["connected app", "oauth-consents/revoke", { consentId: "c1" }, "oauth-consent-revoke", { consentId: "c1" }],
     ])("records one %s mutation with its event, target and actor", async (_class, route, body, event, ids, columns?: Partial<AuthAuditWrite>) => {
         expect.assertions(2);
 

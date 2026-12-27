@@ -58,6 +58,7 @@ interface AuthCapabilities {
     admin: boolean;
     apiKey: boolean;
     inviteOnly: boolean;
+    oauthProvider: boolean;
     organization: boolean;
     passkey: boolean;
     twoFactor: boolean;
@@ -150,6 +151,7 @@ interface AuthAdmin {
     listApiKeys?: (input: { userId: string }) => Promise<Record<string, unknown>[]>;
     listInvitations?: (options: { limit?: number; offset?: number; organizationId: string }) => Promise<AuthPage<Record<string, unknown>>>;
     listMembers?: (options: { limit?: number; offset?: number; organizationId: string }) => Promise<AuthPage<Record<string, unknown>>>;
+    listOAuthConsents?: (options: { limit?: number; offset?: number }) => Promise<AuthPage<Record<string, unknown>>>;
     listOrganizations?: (options: { limit?: number; offset?: number }) => Promise<AuthPage<Record<string, unknown>>>;
     listOrgRoles?: (options: { limit?: number; offset?: number; organizationId: string }) => Promise<AuthPage<Record<string, unknown>>>;
     listPasskeys?: (input: { userId: string }) => Promise<Record<string, unknown>[]>;
@@ -165,6 +167,7 @@ interface AuthAdmin {
     removeTeam?: (input: { teamId: string }) => Promise<void>;
     removeTeamMember?: (input: { teamMemberId: string }) => Promise<void>;
     removeUser?: (input: { userId: string }) => Promise<void>;
+    revokeOAuthConsent?: (input: { consentId: string }) => Promise<void>;
     revokeSignUpInvitation?: (input: { email: string }) => Promise<void>;
     revokeUserSession?: (input: { sessionId: string }) => Promise<void>;
     revokeUserSessions?: (input: { userId: string }) => Promise<void>;
@@ -241,6 +244,7 @@ const AUTH_BASE = "/_lunora/admin/auth";
 const AUDIT_INPUT_IDS: ReadonlyArray<readonly [input: string, detail: string]> = [
     ["accountId", "accountId"],
     ["apiKeyId", "keyId"],
+    ["consentId", "consentId"],
     ["invitationId", "invitationId"],
     ["memberId", "memberId"],
     ["organizationId", "organizationId"],
@@ -418,6 +422,7 @@ const NAMED_TOKEN_AUTH_METHODS: ReadonlySet<keyof AuthAdmin> = new Set<keyof Aut
     "listApiKeys",
     "listInvitations",
     "listMembers",
+    "listOAuthConsents",
     "listOrganizations",
     "listOrgRoles",
     "listPasskeys",
@@ -426,6 +431,7 @@ const NAMED_TOKEN_AUTH_METHODS: ReadonlySet<keyof AuthAdmin> = new Set<keyof Aut
     "listTeamMembers",
     "listTeams",
     "listUsers",
+    "revokeOAuthConsent",
     "revokeSignUpInvitation",
     "revokeUserSession",
     "revokeUserSessions",
@@ -443,6 +449,7 @@ const AUTH_ADMIN_ERROR_STATUS: Record<string, number> = {
     MEMBER_ALREADY_EXISTS: 409,
     MEMBER_NOT_FOUND: 404,
     MEMBERSHIP_CHANGED: 409,
+    OAUTH_CONSENT_NOT_FOUND: 404,
     ORG_ROLE_NOT_FOUND: 404,
     ORG_SLUG_INVALID: 400,
     ORG_SLUG_TAKEN: 409,
@@ -609,6 +616,22 @@ const AUTH_ROUTES: Record<string, AuthRouteDescriptor> = {
         },
         http: "POST",
         method: "deleteApiKey",
+        returns: "void",
+    },
+    [`${AUTH_BASE}/oauth-consents`]: {
+        build: ({ paging }) => {
+            return { ...paging };
+        },
+        http: "GET",
+        method: "listOAuthConsents",
+    },
+    [`${AUTH_BASE}/oauth-consents/revoke`]: {
+        audit: { event: "oauth-consent-revoke" },
+        build: ({ body }) => {
+            return { consentId: requireBodyString(body, "consentId") };
+        },
+        http: "POST",
+        method: "revokeOAuthConsent",
         returns: "void",
     },
     [`${AUTH_BASE}/organizations`]: {

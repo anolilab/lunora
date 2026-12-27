@@ -2205,6 +2205,13 @@ class LunoraAdminClient extends LunoraClient {
     deleteAuthApiKey(input: {
         apiKeyId: string;
     }): Promise<void>;
+    listAuthOAuthConsents(options?: {
+        limit?: number;
+        offset?: number;
+    }): Promise<AuthPage<Record<string, unknown>>>;
+    revokeAuthOAuthConsent(input: {
+        consentId: string;
+    }): Promise<void>;
     listAuthPasskeys(input: {
         userId: string;
     }): Promise<Record<string, unknown>[]>;

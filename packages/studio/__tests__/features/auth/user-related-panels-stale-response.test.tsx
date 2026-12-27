@@ -7,7 +7,16 @@ import { describe, expect, it, vi } from "vitest";
 import { UserAccountsPanel, UserSecurityPanel, UserSessionsPanel } from "../../../src/features/auth/user-related-panels";
 import { createMockClient } from "../../mock-client";
 
-const CAPABILITIES: AuthCapabilities = { accounts: true, apiKey: false, admin: true, inviteOnly: false, organization: false, passkey: true, twoFactor: false };
+const CAPABILITIES: AuthCapabilities = {
+    accounts: true,
+    apiKey: false,
+    admin: true,
+    inviteOnly: false,
+    oauthProvider: false,
+    organization: false,
+    passkey: true,
+    twoFactor: false,
+};
 
 const session = (id: string, userId: string): AuthSession => {
     return { createdAt: 1, expiresAt: 2, id, ipAddress: null, token: `t-${id}`, updatedAt: 1, userAgent: null, userId };

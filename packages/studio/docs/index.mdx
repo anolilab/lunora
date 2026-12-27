@@ -142,7 +142,7 @@ bottom. Each owns a set of pages:
 | **Overview**      | Home · Dashboards                                                                                                                                                      |
 | **Database**      | Data · SQL editor · Schema · Migrations · Vectors · Time Travel · Export / Import                                                                                      |
 | **Functions**     | Functions · API · Architecture · Workflows · Agents · Queues                                                                                                           |
-| **Auth**          | Users · Organizations · Sessions · Auth audit · Configuration                                                                                                          |
+| **Auth**          | Users · Organizations · Sessions · Connected apps · Auth audit · Configuration                                                                                         |
 | **Storage**       | Files · Access Rules · KV                                                                                                                                              |
 | **Observability** | Issues · Alerts · Logs · Traces · Evals · AI usage · MCP usage · Audit · Realtime · Reactors · Fan-out · Containers · Metrics · Analytics · Health · Deployment health |
 | **Advisors**      | Health score · Security · RLS Policies · Permissions · Performance                                                                                                     |
@@ -234,6 +234,11 @@ each page shows only when its better-auth plugin is enabled.
 - **Organizations**: _Browse and manage organizations, members, and
   invitations._
 - **Sessions**: _Browse and revoke active sessions across all users._
+- **Connected apps**: _The apps people have connected through your OAuth
+  provider_ (`oauthProvider()` or `mcp()`): the app's name and return address,
+  the person, the permissions and the last token. **Disconnect** deletes the
+  consent and the tokens stored under it. A signed (JWT) access token is not
+  stored, so one already issued works until it expires.
 - **Auth audit**: _Authentication and security events_, filterable by event,
   actor, target, or IP.
 - **Configuration**: _Enabled plugins and session config_ (read-only).

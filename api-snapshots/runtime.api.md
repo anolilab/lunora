@@ -230,6 +230,10 @@ interface AuthAdmin {
         offset?: number;
         organizationId: string;
     }) => Promise<AuthPage<Record<string, unknown>>>;
+    listOAuthConsents?: (options: {
+        limit?: number;
+        offset?: number;
+    }) => Promise<AuthPage<Record<string, unknown>>>;
     listOrganizations?: (options: {
         limit?: number;
         offset?: number;
@@ -273,6 +277,9 @@ interface AuthAdmin {
     }) => Promise<void>;
     removeUser?: (input: {
         userId: string;
+    }) => Promise<void>;
+    revokeOAuthConsent?: (input: {
+        consentId: string;
     }) => Promise<void>;
     revokeSignUpInvitation?: (input: {
         email: string;
@@ -332,6 +339,7 @@ interface AuthCapabilities {
     admin: boolean;
     apiKey: boolean;
     inviteOnly: boolean;
+    oauthProvider: boolean;
     organization: boolean;
     passkey: boolean;
     twoFactor: boolean;

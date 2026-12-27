@@ -160,6 +160,7 @@ const FileBrowser = lazyNamed(() => import("../features/storage/file-browser"), 
 const StorageRulesPanel = lazy(() => import("../features/storage/storage-rules-panel"));
 const TracesPanel = lazy(() => import("../features/traces/traces-panel"));
 const EvalsPanel = lazy(() => import("../features/evals/evals-panel"));
+const ConnectedAppsPanel = lazy(() => import("../features/auth/connected-apps-panel"));
 const AiUsagePanel = lazy(() => import("../features/ai-usage/ai-usage-panel"));
 const McpUsagePanel = lazy(() => import("../features/mcp-usage/mcp-usage-panel"));
 const VectorBrowser = lazyNamed(() => import("../features/vectors/vector-browser"), "VectorBrowser");
@@ -368,6 +369,7 @@ const TAB_ICONS: Record<StudioTab, ReactNode> = {
     agents: (
         <path d="M12 8V5m0 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM6 8h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2Zm3 5h.01M15 13h.01M9 21h6" />
     ),
+    authConsents: <path d="M9 15 15 9m-4-2 1.5-1.5a4 4 0 0 1 6 6L17 13m-4 4-1.5 1.5a4 4 0 0 1-6-6L7 11" />,
     authSessions: <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13.5V12l4 2" />,
     containers: <path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5v-9Zm0 0 9 4.5m0 0 9-4.5m-9 4.5V21" />,
     dashboards: <path d="M4 5h7v6H4V5Zm9 0h7v4h-7V5ZM4 14h7v5H4v-5Zm9-1h7v6h-7v-6Z" />,
@@ -437,7 +439,7 @@ const NAV_GROUPS: readonly [NavGroup, ...NavGroup[]] = [
     { key: "overview", tabs: ["home", "dashboards"] },
     { key: "database", tabs: ["data", "sql", "schema", "migrations", "vectors", "pitr", "export"] },
     { key: "functions", tabs: ["functions", "api", "architecture", "workflows", "agents", "queues"] },
-    { key: "auth", tabs: ["users", "organizations", "authSessions", "authAudit", "authConfig"] },
+    { key: "auth", tabs: ["users", "organizations", "authSessions", "authConsents", "authAudit", "authConfig"] },
     { key: "storage", tabs: ["files", "storageRules", "kv"] },
     {
         key: "observability",
@@ -510,6 +512,7 @@ const TABS = exhaustiveRouteTabs([
     "users",
     "organizations",
     "authSessions",
+    "authConsents",
     "authAudit",
     "authConfig",
     "files",
@@ -1059,6 +1062,7 @@ const buildRouter = ({
         audit: <AuditPanel initialShardKey={initialShardKey} />,
         authAudit: <AuthAuditPanel />,
         authConfig: <AuthConfigPanel />,
+        authConsents: <ConnectedAppsPanel />,
         authSessions: <AuthSessionsPanel />,
         containers: <ContainersPanel />,
         dashboards: <DashboardsPanel initialShardKey={initialShardKey} />,

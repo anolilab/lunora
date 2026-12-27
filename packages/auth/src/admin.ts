@@ -122,6 +122,28 @@ interface AuthSignUpInvitation {
     token?: string;
 }
 
+/**
+ * One app a person has connected: their consent for an OAuth client, joined with what a reader needs
+ * to recognise both. No token, secret or hash is on it.
+ */
+interface AuthOAuthConsent {
+    [key: string]: unknown;
+    clientId: string;
+    /** The name the client registered with. A client picks its own, so check it against `redirectUris`. */
+    clientName: null | string;
+    createdAt: AuthTimestamp;
+    id: string;
+    /** When the client last got a refresh token under this consent, or `null` when none is stored. */
+    lastTokenAt: AuthTimestamp;
+    /** Where the client receives its sign-in answer. */
+    redirectUris: string[];
+    /** What the consent was given for, such as an organization. `null` when the app sets none. */
+    referenceId: null | string;
+    scopes: string[];
+    userEmail: null | string;
+    userId: null | string;
+}
+
 /** One team row (from the `organization` plugin with `teams.enabled`). */
 interface AuthTeam {
     [key: string]: unknown;
@@ -203,6 +225,8 @@ interface AuthCapabilities {
     apiKey: boolean;
     /** The `inviteOnly` plugin: sign-up invitations. */
     inviteOnly: boolean;
+    /** An OAuth provider plugin (`oauthProvider()`, `mcp()`): the apps people have connected. */
+    oauthProvider: boolean;
     /** The `organization` plugin: orgs, members, invitations. */
     organization: boolean;
     /** The `@better-auth/passkey` plugin: per-user passkeys. */
@@ -382,6 +406,13 @@ interface AuthAdmin {
     listApiKeys: (input: { userId: string }) => Promise<AuthApiKey[]>;
     listInvitations: (options: { limit?: number; offset?: number; organizationId: string }) => Promise<AuthPage<AuthInvitation>>;
     listMembers: (options: { limit?: number; offset?: number; organizationId: string }) => Promise<AuthPage<AuthMember>>;
+
+    /**
+     * The apps people have connected, newest consent first. Needs an OAuth provider plugin. A client
+     * that skips consent leaves no row, so it is not listed.
+     */
+    listOAuthConsents: (options: { limit?: number; offset?: number }) => Promise<AuthPage<AuthOAuthConsent>>;
+
     listOrganizations: (options: { limit?: number; offset?: number }) => Promise<AuthPage<AuthOrganization>>;
     /** List an org's custom roles. */
     listOrgRoles: (options: { limit?: number; offset?: number; organizationId: string }) => Promise<AuthPage<AuthOrgRole>>;
@@ -414,6 +445,15 @@ interface AuthAdmin {
      * after the user row is gone is finished by calling this again.
      */
     removeUser: (input: { userId: string }) => Promise<void>;
+
+    /**
+     * Disconnect an app from the person who connected it: delete the consent, the codes not exchanged
+     * yet and the refresh and access tokens stored under it. A signed (JWT) access token is not
+     * stored, so one already issued works until it expires, unless the resource checks the consent
+     * itself. Codes kept only in `secondaryStorage` cannot be listed: one stays usable until it
+     * expires, 10 minutes by default.
+     */
+    revokeOAuthConsent: (input: { consentId: string }) => Promise<void>;
     /** Withdraw a sign-up invitation. Not retroactive — an account already created keeps existing; use {@link AuthAdmin.removeUser} for that. */
     revokeSignUpInvitation: (input: { email: string }) => Promise<void>;
     revokeUserSession: (input: { sessionId: string }) => Promise<void>;
@@ -737,6 +777,151 @@ const deleteExisting = async (
     }
 };
 
+/** What ties a consent and its tokens together: one person's grant to one client, for one reference. */
+interface OAuthGrantRow {
+    clientId: string;
+    id: string;
+    referenceId?: null | string;
+    userId?: null | string;
+}
+
+/** A list column: an array, or the JSON text some adapters hand back for one. */
+const storedList = (stored: unknown): string[] => {
+    let list = stored;
+
+    if (typeof stored === "string") {
+        try {
+            list = JSON.parse(stored);
+        } catch {
+            return [];
+        }
+    }
+
+    return Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === "string") : [];
+};
+
+/** Values per `in` query. D1 binds at most 100 parameters to one statement. */
+const IN_CHUNK = 50;
+
+/** The rows of `model` whose `field` is one of `values`. */
+const findByField = async <T>(context_: AuthContext, model: string, field: string, values: ReadonlyArray<null | string | undefined>): Promise<T[]> => {
+    const wanted = [...new Set(values.filter((value): value is string => typeof value === "string"))];
+
+    const chunks = Array.from({ length: Math.ceil(wanted.length / IN_CHUNK) }, (_, index) => wanted.slice(index * IN_CHUNK, (index + 1) * IN_CHUNK));
+
+    const rows = await Promise.all(chunks.map(async (value) => findAll<T>(context_.adapter, { model, where: [{ field, operator: "in", value }] })));
+
+    return rows.flat();
+};
+
+/**
+ * Whether two rows belong to the same grant. A grant without a reference is not the same person's grant for an organization.
+ * The provider takes an empty reference for none, so this does too.
+ */
+const isSameGrant = (a: Omit<OAuthGrantRow, "id">, b: Omit<OAuthGrantRow, "id">): boolean =>
+    a.clientId === b.clientId && a.userId === b.userId && (a.referenceId ?? "") === (b.referenceId ?? "");
+
+/** The grant an authorization code was issued for, or `undefined` for a verification value of another kind. */
+const grantOfCode = (value: string): Omit<OAuthGrantRow, "id"> | undefined => {
+    try {
+        const { query, referenceId, type, userId } = JSON.parse(value) as {
+            query?: { client_id?: string };
+            referenceId?: string;
+            type?: string;
+            userId?: string;
+        };
+
+        return type === "authorization_code" && query?.client_id !== undefined ? { clientId: query.client_id, referenceId, userId } : undefined;
+    } catch {
+        return undefined;
+    }
+};
+
+/**
+ * Delete what lets a client act under `consent`: codes it has not exchanged yet, and its access and refresh tokens. The provider
+ * looks at the consent for neither an exchange nor a refresh, so anything left behind keeps the app connected.
+ */
+const deleteGrantCredentials = async (context_: AuthContext, consent: OAuthGrantRow): Promise<void> => {
+    // Tokens without a user are a client's own, not part of anyone's grant.
+    if (!consent.userId) {
+        return;
+    }
+
+    // Codes first: an exchange makes tokens, which the deletes below then find.
+    const codes = await findAll<{ id: string; value: string }>(context_.adapter, {
+        model: "verification",
+        where: [{ field: "value", operator: "contains", value: '"type":"authorization_code"' }],
+    });
+
+    for (const { id, value } of codes) {
+        const grant = grantOfCode(value);
+
+        if (grant !== undefined && isSameGrant(grant, consent)) {
+            // eslint-disable-next-line no-await-in-loop -- a person has at most a few open codes for one client
+            await context_.adapter.deleteMany({ model: "verification", where: [{ field: "id", value: id }] });
+        }
+    }
+
+    // eslint-disable-next-line unicorn/no-null -- a nullable column: "no reference" is stored as NULL or as an empty string
+    const references = consent.referenceId ? [consent.referenceId] : [null, ""];
+
+    // Access tokens reference refresh tokens, so they go first.
+    for (const model of ["oauthAccessToken", "oauthRefreshToken"]) {
+        for (const referenceId of references) {
+            // By what they belong to and not by id: a refresh replaces the row a read would have named.
+            // eslint-disable-next-line no-await-in-loop -- in order: see above
+            await context_.adapter.deleteMany({
+                model,
+                where: [
+                    { field: "clientId", value: consent.clientId },
+                    { connector: "AND", field: "userId", value: consent.userId },
+                    { connector: "AND", field: "referenceId", value: referenceId },
+                ],
+            });
+        }
+    }
+};
+
+interface OAuthClientRow {
+    clientId: string;
+    name?: null | string;
+    redirectUris?: unknown;
+}
+
+interface OAuthConsentRow extends OAuthGrantRow {
+    createdAt?: AuthTimestamp;
+    scopes?: unknown;
+}
+
+interface OAuthTokenRow extends OAuthGrantRow {
+    createdAt?: Date | number | string;
+}
+
+/** Join a consent with its client, its person's address and, out of `tokens`, the last one issued under it. */
+const toConnectedApp = (
+    consent: OAuthConsentRow,
+    client: OAuthClientRow | undefined,
+    userEmail: string | undefined,
+    tokens: ReadonlyArray<OAuthTokenRow>,
+): AuthOAuthConsent => {
+    const issued = tokens.filter((token) => isSameGrant(token, consent)).map((token) => new Date(token.createdAt ?? 0).getTime());
+
+    /* eslint-disable unicorn/no-null -- a wire response: JSON drops `undefined` keys */
+    return {
+        clientId: consent.clientId,
+        clientName: client?.name ?? null,
+        createdAt: consent.createdAt ?? null,
+        id: consent.id,
+        lastTokenAt: issued.length === 0 ? null : Math.max(...issued),
+        redirectUris: storedList(client?.redirectUris),
+        referenceId: consent.referenceId ?? null,
+        scopes: storedList(consent.scopes),
+        userEmail: userEmail ?? null,
+        userId: consent.userId ?? null,
+    };
+    /* eslint-enable unicorn/no-null */
+};
+
 /** What {@link demoteUserOwnerships} leaves for the caller: a re-check of the demotions, and the way back. */
 interface OwnershipDemotions {
     /** Refuse (`MEMBERSHIP_CHANGED`) when another admin changed a demoted row's role since it was demoted. */
@@ -949,6 +1134,8 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
             apiKey: features.apiKey ?? has("api-key"),
             admin: features.admin ?? has("admin"),
             inviteOnly: features.inviteOnly ?? has("lunora-invite-only"),
+            // By its table: the provider is mounted by more than one plugin.
+            oauthProvider: features.oauthProvider ?? getAuthTables(authOptions)["oauthConsent"] !== undefined,
             organization: features.organization ?? has("organization"),
             passkey: features.passkey ?? has("passkey"),
             twoFactor: features.twoFactor ?? has("two-factor"),
@@ -1717,6 +1904,22 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
             ),
 
         // Addresses are stored in canonical form, so the delete matches on the same form.
+        revokeOAuthConsent: ({ consentId }) =>
+            withContext(async (context_) => {
+                const consent = await context_.adapter.findOne<OAuthGrantRow>({ model: "oauthConsent", where: [{ field: "id", value: consentId }] });
+
+                if (consent === null) {
+                    throw new LunoraAuthAdminError("oauth consent not found", "OAUTH_CONSENT_NOT_FOUND");
+                }
+
+                // Before the consent, so a failure here can be tried again. And after it, for what the client got in
+                // the meantime. Without the consent it gets no new code; only a token request answered during the
+                // second pass itself can still slip through, as the adapter has no lock across these tables.
+                await deleteGrantCredentials(context_, consent);
+                await deleteExisting(context_, "oauthConsent", [{ field: "id", value: consentId }], ["oauth consent not found", "OAUTH_CONSENT_NOT_FOUND"]);
+                await deleteGrantCredentials(context_, consent);
+            }),
+
         revokeSignUpInvitation: ({ email }) =>
             withContext(async (context_) => {
                 await deleteExisting(
@@ -1752,6 +1955,33 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
 
                     return safe as AuthApiKey;
                 });
+            }),
+
+        listOAuthConsents: ({ limit, offset }) =>
+            withContext(async (context_) => {
+                const consents = await page<OAuthConsentRow>(context_, "oauthConsent", {
+                    limit,
+                    offset,
+                    sortBy: { direction: "desc", field: "createdAt" },
+                });
+                const userIds = consents.rows.map((row) => row.userId);
+                const [clients, users, tokens] = await Promise.all([
+                    findByField<OAuthClientRow>(
+                        context_,
+                        "oauthClient",
+                        "clientId",
+                        consents.rows.map((row) => row.clientId),
+                    ),
+                    findByField<{ email?: string; id: string }>(context_, "user", "id", userIds),
+                    findByField<OAuthTokenRow>(context_, "oauthRefreshToken", "userId", userIds),
+                ]);
+                const clientById = new Map(clients.map((client) => [client.clientId, client]));
+                const emailById = new Map(users.map((user) => [user.id, user.email]));
+                const rows = consents.rows.map((consent) =>
+                    toConnectedApp(consent, clientById.get(consent.clientId), emailById.get(consent.userId ?? ""), tokens),
+                );
+
+                return { rows, total: consents.total };
             }),
 
         listPasskeys: ({ userId }) =>
@@ -2014,6 +2244,7 @@ export type {
     AuthConfigInfo,
     AuthInvitation,
     AuthMember,
+    AuthOAuthConsent,
     AuthOrganization,
     AuthOrgRole,
     AuthPage,

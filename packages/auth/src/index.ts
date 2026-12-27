@@ -10,6 +10,7 @@ export type {
     AuthConfigInfo,
     AuthInvitation,
     AuthMember,
+    AuthOAuthConsent,
     AuthOrganization,
     AuthOrgRole,
     AuthPage,

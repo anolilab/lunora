@@ -647,6 +647,25 @@ const createDevMockClient = (): LunoraAdminClient =>
                 user: { id: input.userId },
             };
         },
+        listAuthOAuthConsents: async (): Promise<unknown> => {
+            return {
+                rows: [
+                    {
+                        clientId: "client_1",
+                        clientName: "Order Assistant",
+                        createdAt: now - 6 * 86_400_000,
+                        id: "con_1",
+                        lastTokenAt: now - 1_800_000,
+                        redirectUris: ["https://assistant.example.com/callback"],
+                        referenceId: "org_acme",
+                        scopes: ["orders:read", "orders:write"],
+                        userEmail: "ada@example.com",
+                        userId: "usr_ada",
+                    },
+                ],
+                total: 1,
+            };
+        },
         listAuthSessions: async (): Promise<unknown> => {
             return {
                 rows: [
@@ -881,6 +900,27 @@ const createDevMockClient = (): LunoraAdminClient =>
             { accountId: "ada@example.com", createdAt: 1_749_100_000_000, id: "acc_cred", providerId: "credential", userId: "usr_ada" },
             { accountId: "12345", createdAt: 1_749_100_000_000, id: "acc_gh", providerId: "github", userId: "usr_ada" },
         ],
+        getAuthConfig: async (): Promise<unknown> => {
+            return {
+                capabilities: {
+                    accounts: true,
+                    admin: true,
+                    apiKey: true,
+                    inviteOnly: false,
+                    oauthProvider: true,
+                    organization: true,
+                    passkey: true,
+                    twoFactor: true,
+                },
+                emailAndPassword: true,
+                organization: { enabled: true, roles: false, teams: false },
+                plugins: ["admin", "oauth-provider", "organization"],
+                rateLimit: { enabled: true, max: 100, window: 60 },
+                session: { expiresIn: 604_800, updateAge: 86_400 },
+                socialProviders: ["github"],
+                userFields: [],
+            };
+        },
         listAuthOrganizations: async (): Promise<unknown> => {
             return {
                 rows: [{ createdAt: 1_749_000_000_000, id: "org_acme", name: "Acme Inc", slug: "acme" }],

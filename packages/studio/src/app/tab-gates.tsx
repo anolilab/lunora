@@ -36,7 +36,7 @@ type FeatureFlag = Exclude<keyof StudioFeaturesResult, "platform">;
  * `feature` asks whether the APP wires the backing package: a usage flag codegen
  * discovers statically (`__lunora_admin__:studioFeatures`). Off ⇒ the page is
  * hidden outright and its URL bounces to Home, so an app with no
- * `@lunora/payment` never shows Payments. `auth` gates all five auth pages,
+ * `@lunora/payment` never shows Payments. `auth` gates every auth page,
  * including the audit trail, whose RPC answers `AUTH_AUDIT_NOT_CONFIGURED`
  * without `@lunora/auth`'s reader.
  *
@@ -59,6 +59,7 @@ const TAB_GATES: Partial<Record<StudioTab, TabGate>> = {
     analytics: { capability: "analytics", feature: "analytics" },
     authAudit: { feature: "auth" },
     authConfig: { feature: "auth" },
+    authConsents: { feature: "auth" },
     authSessions: { feature: "auth" },
     containers: { capability: "containers", feature: "containers" },
     fanout: { capability: "crossShardFanout" },
