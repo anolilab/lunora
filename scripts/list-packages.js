@@ -15,7 +15,12 @@ const rootDir = join(__dirname, "..");
 const packagesDir = join(rootDir, "packages");
 const readmePath = join(rootDir, "README.md");
 
-/** Code-unit order: `localeCompare` follows the machine's locale and ICU data, so a generated file would differ between machines. */
+/**
+ * Code-unit order: `localeCompare` follows the machine's locale and ICU data, so a generated file would differ between machines.
+ * @param {string} left
+ * @param {string} right
+ * @returns {number}
+ */
 const compareCodeUnits = (left, right) => (left === right ? 0 : left < right ? -1 : 1);
 
 /**
