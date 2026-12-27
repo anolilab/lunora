@@ -17,6 +17,8 @@ import type { CallToolResult, ListResourcesResult, ReadResourceResult } from "@m
 
 import { humanApprovalFor } from "./elicitation";
 import loadMcpSdk from "./sdk";
+import type { OnToolCall } from "./tool-metrics";
+import { reportToolCall } from "./tool-metrics";
 import { errorFromThrown, errorResult, withErrorShape } from "./tool-result";
 import type { ToolDefinition, ToolResult } from "./tool-types";
 import type { HumanApproval } from "./write-confirmation";
@@ -75,13 +77,14 @@ interface McpResourceProvider {
  * module that only defines tools stays free of the SDK until the first server is built.
  *
  * `options.elicitWrites` hands each tool a `context.approve` when the connected client can be
- * asked to approve a write; leave it off on a transport with no session.
+ * asked to approve a write; leave it off on a transport with no session. `options.onToolCall` is
+ * told about every finished call (see `./tool-metrics`).
  */
 const createToolServer = async (
     info: McpServerInfo,
     tools: ReadonlyArray<McpTool>,
     resources?: McpResourceProvider,
-    options: { elicitWrites?: boolean } = {},
+    options: { elicitWrites?: boolean; onToolCall?: OnToolCall } = {},
     // eslint-disable-next-line sonarjs/deprecation -- the SDK deprecates the low-level `Server` but sanctions it for advanced use; it serves our plain-JSON-Schema tools without McpServer's per-tool zod dependency
 ): Promise<Server> => {
     const { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema, Server } = await loadMcpSdk();
@@ -111,20 +114,22 @@ const createToolServer = async (
         const { arguments: rawArguments, name } = request.params;
         const tool = dispatch.get(name);
 
-        if (tool === undefined) {
-            return errorResult("NOT_FOUND", `unknown tool: ${name}`);
-        }
+        return reportToolCall(options.onToolCall, tool?.definition.name, async (): Promise<CallToolResult> => {
+            if (tool === undefined) {
+                return errorResult("NOT_FOUND", `unknown tool: ${name}`);
+            }
 
-        try {
-            // ToolResult is structurally a CallToolResult; the assertion bridges
-            // the SDK's open-ended index signature (passthrough zod schema),
-            // which a closed interface can't satisfy by inference alone.
-            const approve = humanApprovalFor(server, extra, options.elicitWrites === true);
+            try {
+                // ToolResult is structurally a CallToolResult; the assertion bridges
+                // the SDK's open-ended index signature (passthrough zod schema),
+                // which a closed interface can't satisfy by inference alone.
+                const approve = humanApprovalFor(server, extra, options.elicitWrites === true);
 
-            return await (approve === undefined ? tool.handle(rawArguments ?? {}) : tool.handle(rawArguments ?? {}, { approve }));
-        } catch (error: unknown) {
-            return errorFromThrown(error);
-        }
+                return await (approve === undefined ? tool.handle(rawArguments ?? {}) : tool.handle(rawArguments ?? {}, { approve }));
+            } catch (error: unknown) {
+                return errorFromThrown(error);
+            }
+        });
     });
 
     if (resources !== undefined) {

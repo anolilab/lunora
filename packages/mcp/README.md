@@ -334,6 +334,35 @@ Requirements and behaviour:
 - **Stream progress** is one `notifications/progress` per chunk (the progress value is the chunk's index, with no total), sent only when the request carries a `progressToken`. It reaches the caller only over a transport that delivers notifications during the call. `serveStateless` answers each request as a single JSON body, so there the chunks still arrive in the result, but no progress does.
 - **Not yet supported:** `shardKey` is always accepted even for an unsharded function.
 
+## Count tool calls
+
+Every server factory takes `onToolCall`: `createToolServer` in its last argument, the others in their options. It is told about each finished `tools/call`: the tool, whether the call failed, and how long it took. It gets no arguments and nothing about the caller.
+
+An MCP endpoint is an HTTP route, and an HTTP route has no `ctx.metrics`. Pass the call to a mutation and record it there with `recordToolCall`:
+
+```ts
+// lunora/usage.ts
+import { recordToolCall } from "@lunora/mcp/worker";
+
+import { internalMutation, v } from "./_generated/server";
+
+export const toolCalled = internalMutation.input({ durationMs: v.number(), ok: v.boolean(), tool: v.string() }).mutation(async ({ args, ctx }) => {
+    recordToolCall(ctx.metrics, args);
+});
+```
+
+```ts
+// in the route
+const server = await createToolServer(info, tools, undefined, {
+    onToolCall: (call) => ctx.waitUntil?.(ctx.runMutation(internal.usage.toolCalled, call)),
+});
+```
+
+- `recordToolCall` writes `mcp.server.operation.duration`, a histogram in seconds, with the tool in `gen_ai.tool.name`.
+- A call that names a tool the server does not have is reported as `unknown`. The caller chose that text, and each one would start a series of its own.
+- The answer never waits for the callback, and an error from it is dropped. On Workers, hold its work with `ctx.waitUntil`, or it is cancelled once the response is sent.
+- The Studio can chart the last 24 hours when the shard keeps a metric history (`metricHistory: true`). For longer periods, write a counter of your own in the same mutation.
+
 ## Expose an agent
 
 A deployment's durable [`@lunora/agent`](https://www.npmjs.com/package/@lunora/agent) agents can be fronted as MCP tools. This is **opt-in and fail-closed**, mirroring `allowWrites`: starting an agent run is a side effect, so the agent tools are omitted from the advertised list _and_ refused at dispatch unless you explicitly enable them. `@lunora/mcp` takes no dependency on `@lunora/agent` — it reaches the agent's public `agents:agentRun` mutation over RPC like any other function.

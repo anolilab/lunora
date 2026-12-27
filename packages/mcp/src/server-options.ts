@@ -8,6 +8,7 @@ import type { LunoraAdminClient } from "@lunora/client/admin";
 import { LunoraError } from "@lunora/errors";
 
 import type { McpAgentExposure } from "./agent-tools";
+import type { OnToolCall } from "./tool-metrics";
 
 interface LunoraMcpServerOptions {
     /** Wall-clock budget a single agent tool call awaits before returning a pending result. */
@@ -91,6 +92,8 @@ interface LunoraMcpServerOptions {
     elicitWrites?: boolean;
     /** `fetch` implementation; defaults to the ambient global. */
     fetch?: typeof fetch;
+    /** Told about every finished `tools/call`: the tool, whether it failed and how long it took. See `recordToolCall`. */
+    onToolCall?: OnToolCall;
 
     /**
      * Bearer token sent on every RPC. **Required** alongside `url`, and it must
