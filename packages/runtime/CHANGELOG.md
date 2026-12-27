@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.348](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.347...@lunora/runtime@1.0.0-alpha.348) (2026-12-27)
+
+- fix(runtime): read the live shard list before an export or a migration (#2349)
+
 ## @lunora/runtime [1.0.0-alpha.347](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.346...@lunora/runtime@1.0.0-alpha.347) (2026-12-27)
 
 - feat(studio): list the apps people have connected and disconnect one (#2347)
