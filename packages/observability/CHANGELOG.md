@@ -1,3 +1,7 @@
+## @lunora/observability [1.0.0-alpha.222](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.221...@lunora/observability@1.0.0-alpha.222) (2026-12-27)
+
+- feat(studio): show how an app's MCP tools are used (#2346)
+
 ## @lunora/observability [1.0.0-alpha.221](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.220...@lunora/observability@1.0.0-alpha.221) (2026-12-24)
 
 - fix(observability): stop ctx.fetch spans exporting tokens in the URL path (#2203)

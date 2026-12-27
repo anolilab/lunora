@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.363](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.362...@lunora/do@1.0.0-alpha.363) (2026-12-27)
+
+- feat(studio): show how an app's MCP tools are used (#2346)
+
 ## @lunora/do [1.0.0-alpha.362](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.361...@lunora/do@1.0.0-alpha.362) (2026-12-26)
 
 - fix(do,client,shard-engine): carry an error's data on a refused subscription (#2338)

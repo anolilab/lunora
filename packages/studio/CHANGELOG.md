@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.422](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.421...@lunora/studio@1.0.0-alpha.422) (2026-12-27)
+
+- feat(studio): show how an app's MCP tools are used (#2346)
+
 ## @lunora/studio [1.0.0-alpha.421](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.420...@lunora/studio@1.0.0-alpha.421) (2026-12-26)
 
 - fix(studio,cloud): take every empty status region out of the layout flow (#2312)

@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.314](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.313...@lunora/mcp@1.0.0-alpha.314) (2026-12-27)
+
+- feat(mcp): report every tool call to the app (#2345)
+
 ## @lunora/mcp [1.0.0-alpha.313](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.312...@lunora/mcp@1.0.0-alpha.313) (2026-12-24)
 
 - fix(mcp)!: refuse unlisted browser origins on the HTTP handler (#2215)
