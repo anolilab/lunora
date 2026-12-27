@@ -15,8 +15,8 @@ const ERROR_ATTRIBUTE = "error.type";
 /** Width of one metric-history bucket. */
 const BUCKET_MS = 60_000;
 
-/** Upper bound on trend points: the history's own 24h retention. */
-const MAX_TREND_BUCKETS = 1440;
+/** What the page covers. The history drops a series' old buckets only when that series records again, so older ones can still be there. */
+const WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** Calls, failures and time of one tool, or of all of them. */
 interface ToolTotals {
@@ -53,7 +53,7 @@ const buildTrend = (callsPerBucket: ReadonlyMap<number, number>): number[] => {
 
     const buckets = [...callsPerBucket.keys()].toSorted((a, b) => a - b);
     const last = buckets.at(-1) ?? 0;
-    const start = Math.max(buckets[0] ?? 0, last - (MAX_TREND_BUCKETS - 1) * BUCKET_MS);
+    const start = buckets[0] ?? 0;
     const trend: number[] = [];
 
     for (let bucketMs = start; bucketMs <= last; bucketMs += BUCKET_MS) {
@@ -63,7 +63,7 @@ const buildTrend = (callsPerBucket: ReadonlyMap<number, number>): number[] => {
     return trend;
 };
 
-const buildMcpUsage = (history: MetricHistoryResult | undefined): McpUsage => {
+const buildMcpUsage = (history: MetricHistoryResult | undefined, now: number): McpUsage => {
     const rows = new Map<string, ToolRow>();
     const callsPerBucket = new Map<number, number>();
     let totals = emptyTotals();
@@ -79,6 +79,10 @@ const buildMcpUsage = (history: MetricHistoryResult | undefined): McpUsage => {
         const failed = attributes?.[ERROR_ATTRIBUTE] !== undefined;
 
         for (const { bucketMs, count, max, sum } of points) {
+            if (bucketMs <= now - WINDOW_MS) {
+                continue;
+            }
+
             const bucket: ToolTotals = { calls: count, errors: failed ? count : 0, slowestMs: max * 1000, totalMs: sum * 1000 };
 
             rows.set(tool, { tool, ...addTotals(rows.get(tool) ?? emptyTotals(), bucket) });
@@ -95,4 +99,4 @@ const buildMcpUsage = (history: MetricHistoryResult | undefined): McpUsage => {
 };
 
 export type { McpUsage, ToolRow, ToolTotals };
-export { buildMcpUsage };
+export { buildMcpUsage, TOOL_CALL_METRIC };

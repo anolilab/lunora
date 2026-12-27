@@ -15305,7 +15305,7 @@ abstract class ShardDO {
         // so they share one branch and the {@link ADMIN_WILDCARD} sentinel; a
         // live subscription on any of them re-runs on every write-flush (the
         // per-socket JSON memo still suppresses byte-identical pushes).
-        const wildcardRead = this.readAdminWildcardOp(functionPath);
+        const wildcardRead = this.readAdminWildcardOp(functionPath, args);
 
         if (wildcardRead !== undefined) {
             return { result: wildcardRead, tables: new Set([ADMIN_WILDCARD]) };
@@ -15457,7 +15457,7 @@ abstract class ShardDO {
      * a single place and `readAdminOp` under its complexity budget.
      */
     // eslint-disable-next-line sonarjs/cognitive-complexity -- a flat admin-RPC dispatch chain (one trivial branch per function); #149 added the getTraces/getMetrics branches. A lookup table would obscure the 1:1 path→reader mapping this deliberately keeps.
-    private readAdminWildcardOp(functionPath: string): unknown {
+    private readAdminWildcardOp(functionPath: string, args: Record<string, unknown>): unknown {
         if (functionPath === ADMIN_FUNCTIONS.listTables) {
             return listTables(this.shardHost.sql);
         }
@@ -15519,8 +15519,9 @@ abstract class ShardDO {
             // getMetricSeries' live snapshot. Survives hibernation; each bucket carries
             // an exemplar traceId so the panel can link a point to a trace. Read whole
             // (clamped by the module's row limit) and windowed client-side, like the
-            // getMetrics history the metrics panel already charts.
-            return readMetricHistory(this.sql as SqlExec);
+            // getMetrics history the metrics panel already charts. `name` narrows it to
+            // one metric, for a page whose totals must not be cut short by the others.
+            return readMetricHistory(this.sql as SqlExec, typeof args["name"] === "string" ? { name: args["name"] } : {});
         }
 
         if (functionPath === ADMIN_FUNCTIONS.getSettings) {

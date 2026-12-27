@@ -1652,6 +1652,7 @@ const MESSAGE_IDS = [
     "No tool calls recorded",
     "Pass onToolCall to your MCP server, record each call with recordToolCall, and turn on metricHistory.",
     "Calls per minute",
+    "There are more entries than this page reads, so the oldest hours are missing from the totals.",
     "By tool",
     "Search traces",
     "search trace, span, or function",

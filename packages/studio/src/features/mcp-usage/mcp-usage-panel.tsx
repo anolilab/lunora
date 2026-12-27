@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 
 import ErrorAlert from "../../components/error-alert";
+import { LiveError } from "../../components/live-status";
 import { ShardInput } from "../../components/shard-input";
 import StatCard from "../../components/stat-card";
 import { Card, CardHeader, CardTitle } from "../../components/ui/card";
@@ -14,7 +15,7 @@ import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { formatLatency, formatTokens } from "../reports/metrics-format";
 import { Sparkline } from "../reports/sparkline";
 import type { ToolTotals } from "./mcp-usage";
-import { buildMcpUsage } from "./mcp-usage";
+import { buildMcpUsage, TOOL_CALL_METRIC } from "./mcp-usage";
 
 const averageMs = ({ calls, totalMs }: ToolTotals): number => (calls === 0 ? 0 : totalMs / calls);
 
@@ -32,24 +33,35 @@ interface McpUsagePanelProps {
 const McpUsagePanel = ({ initialShardKey }: McpUsagePanelProps): ReactElement => {
     const t = useT();
     const { queryShardKey, setShardKey, shardKey } = useShardKey(initialShardKey);
-    const { data, error } = useAdminQuery<MetricHistoryResult>(ADMIN_FUNCTIONS.getMetricHistory, {}, { live: true, shardKey: queryShardKey });
-    const { tools, totals, trend } = buildMcpUsage(data);
+    const { data, error, liveError } = useAdminQuery<MetricHistoryResult>(
+        ADMIN_FUNCTIONS.getMetricHistory,
+        { name: TOOL_CALL_METRIC },
+        { live: true, shardKey: queryShardKey },
+    );
+    const { tools, totals, trend } = buildMcpUsage(data, Date.now());
 
     return (
         <section className="flex flex-col gap-4" data-testid="mcp-usage-panel">
             <ShardInput onChange={setShardKey} testId="mcp-usage-shard-input" value={shardKey} />
 
             {error === null ? null : <ErrorAlert error={error} shardKey={queryShardKey} testId="mcp-usage-error" />}
+            <LiveError message={liveError} prefix="mcp-usage" />
 
-            {tools.length === 0 ? (
+            {data !== undefined && tools.length === 0 && (
                 <EmptyState
                     description={t("Pass onToolCall to your MCP server, record each call with recordToolCall, and turn on metricHistory.")}
                     testId="mcp-usage-empty"
                     title={t("No tool calls recorded")}
                 />
-            ) : (
+            )}
+
+            {tools.length > 0 && (
                 <>
-                    <p className="text-xs text-muted-foreground">{t("Totals cover the retained metric history (up to the last 24 hours).")}</p>
+                    <p className="text-xs text-muted-foreground" data-testid="mcp-usage-window">
+                        {data?.truncated === true
+                            ? t("There are more entries than this page reads, so the oldest hours are missing from the totals.")
+                            : t("Totals cover the retained metric history (up to the last 24 hours).")}
+                    </p>
 
                     <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                         <StatCard
