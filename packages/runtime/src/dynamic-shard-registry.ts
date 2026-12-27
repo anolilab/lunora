@@ -35,7 +35,8 @@
  * in process memory, and concurrent misses on one table share a single
  * registry request. The TTL is the eventual-consistency bound: a newly
  * registered shard key takes up to `cacheTtlMs` to participate in a
- * fan-out. Calling `register`/`unregister` busts the local cache eagerly,
+ * fan-out. An export and a migration do not wait for it: they drop the
+ * cached lists of their tables first. Calling `register`/`unregister` busts the local cache eagerly,
  * but only on the worker that made the call — other worker isolates will
  * see the change after their cache TTL elapses (which is fine, because
  * Cloudflare distributes worker instances and there is no in-process

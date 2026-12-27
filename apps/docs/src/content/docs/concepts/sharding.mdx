@@ -336,7 +336,7 @@ prune it.
 <Callout type="warn">
     Shards register when they write, so a shard whose rows were written **before** the registry was bound is not listed until it is written again. Bind the
     registry before you shard a populated table. A newly registered shard can take up to 30 seconds to appear in a worker's fan-out, including the worker that
-    served the write.
+    served the write. Exports, backups and migrations do not wait for that: they read the registry afresh each time.
 </Callout>
 
 ## Send each caller to their own shard

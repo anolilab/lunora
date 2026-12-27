@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { shardRegistryFrame } from "../../../shared/shard-registry-frame";
 import { createDynamicShardRegistry, DEFAULT_REGISTRY_CACHE_TTL_MS, SHARD_REGISTRY_DO_NAME } from "../src/dynamic-shard-registry";
+import { createQueryCoordinator } from "../src/query-coordinator";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
 
 const SECRET = "test-relay-secret";
@@ -549,5 +550,63 @@ describe("createDynamicShardRegistry", () => {
 
             await expect(registry.register("messages", "a")).rejects.toThrow("403");
         });
+    });
+});
+
+describe("a fan-out that must reach every shard", () => {
+    /** A coordinator over a registry nothing is registered in yet, and the shard keys its fan-outs called. */
+    const setup = () => {
+        const registryDO = createFakeRegistryDO();
+        const registry = createDynamicShardRegistry({ env, namespace: createFakeNamespace(registryDO) });
+        const reached: string[] = [];
+        const shards: ShardNamespaceLike = {
+            get: (id) => {
+                return {
+                    fetch: async () => {
+                        reached.push((id as { __name: string }).__name);
+
+                        return Response.json({ ok: true, result: { changed: 0, processed: 0, status: "completed" }, rows: [] });
+                    },
+                };
+            },
+            idFromName: (name) => {
+                return { __name: name };
+            },
+        };
+
+        return { coordinator: createQueryCoordinator({ registry }), reached, registryDO, shards };
+    };
+
+    // A shard registers itself with the registry object, so this worker's cached list never hears of it.
+    it("exports a shard that registered itself after the list was cached", async () => {
+        expect.assertions(2);
+
+        const { coordinator, reached, registryDO, shards } = setup();
+        const request = { args: {}, defaultShardKey: "__root__", headers: {}, tables: ["messages"] };
+
+        await coordinator.orchestrateExport(shards, request);
+
+        expect(reached.splice(0)).toStrictEqual(["__root__"]);
+
+        registryDO.tables.set("messages", new Set(["tenant-a"]));
+        await coordinator.orchestrateExport(shards, request);
+
+        expect(reached).toStrictEqual(["tenant-a"]);
+    });
+
+    it("migrates a shard that registered itself after the list was cached", async () => {
+        expect.assertions(2);
+
+        const { coordinator, reached, registryDO, shards } = setup();
+        const request = { args: {}, defaultShardKey: "__root__", functionPath: "__lunora_admin__:runMigration", headers: {}, table: "messages" };
+
+        await coordinator.orchestrateMigration(shards, request);
+
+        expect(reached.splice(0)).toStrictEqual(["__root__"]);
+
+        registryDO.tables.set("messages", new Set(["tenant-a"]));
+        await coordinator.orchestrateMigration(shards, request);
+
+        expect(reached).toStrictEqual(["tenant-a"]);
     });
 });
