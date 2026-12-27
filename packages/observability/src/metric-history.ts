@@ -98,6 +98,8 @@ interface MetricHistoryResult {
      */
     capped: boolean;
     series: MetricHistorySeries[];
+    /** True when the read stopped at its row limit, so the oldest buckets of the window are missing. */
+    truncated: boolean;
 }
 
 /** Row shape of the reserved table, as SQLite hands it back. */
@@ -369,24 +371,25 @@ const parseAttributes = (raw: string): LogFields | undefined => {
  * trend line reads oldest→newest.
  *
  * `options.sinceMs`, when set, returns only buckets at or after this epoch-ms —
- * the studio's time-window selector. `options.maxSeries`, mirroring the write
+ * the studio's time-window selector. `options.name` returns only the series of that
+ * metric, so its rows do not share the row cap with every other one. `options.maxSeries`, mirroring the write
  * side's tunable, is only used to compute `capped` — it does not affect which
  * rows are read.
  */
-const readMetricHistory = (sql: SqlExec, options: { maxSeries?: number; sinceMs?: number } = {}): MetricHistoryResult => {
+const readMetricHistory = (sql: SqlExec, options: { maxSeries?: number; name?: string; sinceMs?: number } = {}): MetricHistoryResult => {
     ensureMetricHistoryTable(sql);
 
     const maxSeries = options.maxSeries ?? METRIC_HISTORY_MAX_SERIES;
 
-    const rows =
-        options.sinceMs === undefined
-            ? runSql<MetricHistoryRow>(sql, `SELECT * FROM "${METRIC_HISTORY_TABLE}" ORDER BY bucket_ms DESC LIMIT ?`, METRIC_HISTORY_READ_LIMIT).toArray()
-            : runSql<MetricHistoryRow>(
-                  sql,
-                  `SELECT * FROM "${METRIC_HISTORY_TABLE}" WHERE bucket_ms >= ? ORDER BY bucket_ms DESC LIMIT ?`,
-                  options.sinceMs,
-                  METRIC_HISTORY_READ_LIMIT,
-              ).toArray();
+    // A bound that admits every row stands in for an option that is not set.
+    const rows = runSql<MetricHistoryRow>(
+        sql,
+        `SELECT * FROM "${METRIC_HISTORY_TABLE}" WHERE bucket_ms >= ? AND (? = '' OR name = ?) ORDER BY bucket_ms DESC LIMIT ?`,
+        options.sinceMs ?? 0,
+        options.name ?? "",
+        options.name ?? "",
+        METRIC_HISTORY_READ_LIMIT,
+    ).toArray();
 
     const bySeries = new Map<string, MetricHistorySeries>();
 
@@ -425,7 +428,7 @@ const readMetricHistory = (sql: SqlExec, options: { maxSeries?: number; sinceMs?
 
     const seriesCountRow = runSql<{ n: number }>(sql, `SELECT COUNT(DISTINCT series_key) AS n FROM "${METRIC_HISTORY_TABLE}"`).one();
 
-    return { capped: seriesCountRow.n >= maxSeries, series: [...bySeries.values()] };
+    return { capped: seriesCountRow.n >= maxSeries, series: [...bySeries.values()], truncated: rows.length === METRIC_HISTORY_READ_LIMIT };
 };
 
 export { readMetricHistory, recordMetricHistory };

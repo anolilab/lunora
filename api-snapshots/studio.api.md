@@ -1170,7 +1170,7 @@ interface StudioRemoteData {
 ### `StudioTab` (type)
 
 ```ts
-type StudioTab = "agents" | "alerts" | "analytics" | "api" | "architecture" | "audit" | "authAudit" | "authConfig" | "authSessions" | "containers" | "dashboards" | "data" | "deploymentHealth" | "drains" | "export" | "fanout" | "files" | "flags" | "functions" | "health" | "home" | "insights" | "issues" | "kv" | "logs" | "mail" | "metrics" | "migrations" | "notifications" | "organizations" | "payments" | "permissions" | "pitr" | "privacyRequests" | "queues" | "reactors" | "realtime" | "rls" | "schedule" | "schema" | "advisorHealth" | "evals" | "aiUsage" | "security" | "settings" | "sql" | "storageRules" | "traces" | "users" | "vectors" | "workflows";
+type StudioTab = "agents" | "alerts" | "analytics" | "api" | "architecture" | "audit" | "authAudit" | "authConfig" | "authSessions" | "containers" | "dashboards" | "data" | "deploymentHealth" | "drains" | "export" | "fanout" | "files" | "flags" | "functions" | "health" | "home" | "insights" | "issues" | "kv" | "logs" | "mail" | "metrics" | "migrations" | "notifications" | "organizations" | "payments" | "permissions" | "pitr" | "privacyRequests" | "queues" | "reactors" | "realtime" | "rls" | "schedule" | "schema" | "advisorHealth" | "evals" | "aiUsage" | "mcpUsage" | "security" | "settings" | "sql" | "storageRules" | "traces" | "users" | "vectors" | "workflows";
 ```
 
 ### `TFunction` (type)
@@ -3039,6 +3039,13 @@ const MESSAGE_IDS: readonly [
     "No durable history yet — these totals come from the live trace ring and reset when the shard hibernates.",
     "Totals cover the retained metric history (up to the last 24 hours).",
     "No recent calls in the live trace ring — it empties when the shard hibernates.",
+    "MCP usage",
+    "The tools assistants call on your MCP server — how often, how many fail, and how long they take.",
+    "No tool calls recorded",
+    "Pass onToolCall to your MCP server, record each call with recordToolCall, and turn on metricHistory.",
+    "Calls per minute",
+    "There are more entries than this page reads, so the oldest hours are missing from the totals.",
+    "By tool",
     "Search traces",
     "search trace, span, or function",
     "Errors only",

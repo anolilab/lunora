@@ -137,17 +137,17 @@ forwards the call. Leave it out to use the origin itself. With `connections` set
 The icon rail has **nine domains**, top to bottom, with Settings pinned to the
 bottom. Each owns a set of pages:
 
-| Domain            | Pages                                                                                                                                                      |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Overview**      | Home · Dashboards                                                                                                                                          |
-| **Database**      | Data · SQL editor · Schema · Migrations · Vectors · Time Travel · Export / Import                                                                          |
-| **Functions**     | Functions · API · Architecture · Workflows · Agents · Queues                                                                                               |
-| **Auth**          | Users · Organizations · Sessions · Auth audit · Configuration                                                                                              |
-| **Storage**       | Files · Access Rules · KV                                                                                                                                  |
-| **Observability** | Issues · Alerts · Logs · Traces · Evals · AI usage · Audit · Realtime · Reactors · Fan-out · Containers · Metrics · Analytics · Health · Deployment health |
-| **Advisors**      | Health score · Security · RLS Policies · Permissions · Performance                                                                                         |
-| **Operations**    | Scheduled · Mail · Log drains · Notifications · Payments · Flags · Privacy requests                                                                        |
-| **Settings**      | Settings                                                                                                                                                   |
+| Domain            | Pages                                                                                                                                                                  |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Overview**      | Home · Dashboards                                                                                                                                                      |
+| **Database**      | Data · SQL editor · Schema · Migrations · Vectors · Time Travel · Export / Import                                                                                      |
+| **Functions**     | Functions · API · Architecture · Workflows · Agents · Queues                                                                                                           |
+| **Auth**          | Users · Organizations · Sessions · Auth audit · Configuration                                                                                                          |
+| **Storage**       | Files · Access Rules · KV                                                                                                                                              |
+| **Observability** | Issues · Alerts · Logs · Traces · Evals · AI usage · MCP usage · Audit · Realtime · Reactors · Fan-out · Containers · Metrics · Analytics · Health · Deployment health |
+| **Advisors**      | Health score · Security · RLS Policies · Permissions · Performance                                                                                                     |
+| **Operations**    | Scheduled · Mail · Log drains · Notifications · Payments · Flags · Privacy requests                                                                                    |
+| **Settings**      | Settings                                                                                                                                                               |
 
 Most shard-scoped pages share a **shard-key input**: Durable Objects aren't
 enumerable server-side, so you target a shard by key. The data and SQL pages
@@ -279,6 +279,9 @@ Operational streams and per-shard signal from a running deployment.
 - **AI usage**: _Calls, input and output tokens, and cost per model, plus the
   recent calls._ A cost derived from a price table rather than reported by the
   provider is badged as estimated.
+- **MCP usage**: _Calls, errors, and time per tool of the app's own MCP server._
+  Needs `onToolCall`, `recordToolCall` and `metricHistory`
+  ([`@lunora/mcp`](/docs/packages/mcp#count-tool-calls)).
 - **Audit**: _A durable log of admin state-changing operations._
 - **Realtime**: _Active WebSocket subscriptions on this shard._
 - **Reactors**: _Declared reactors with their state (active, idle, or failing),

@@ -762,6 +762,7 @@ interface MetricHistoryPoint {
 interface MetricHistoryResult {
     capped: boolean;
     series: MetricHistorySeries[];
+    truncated: boolean;
 }
 ```
 
@@ -1569,6 +1570,7 @@ const readFunctionMetricsTotals: (sql: SqlExec) => {
 ```ts
 const readMetricHistory: (sql: SqlExec, options?: {
     maxSeries?: number;
+    name?: string;
     sinceMs?: number;
 }) => MetricHistoryResult;
 ```

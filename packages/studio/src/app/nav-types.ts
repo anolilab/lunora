@@ -51,6 +51,7 @@ type StudioTab =
     | "advisorHealth"
     | "evals"
     | "aiUsage"
+    | "mcpUsage"
     | "security"
     | "settings"
     | "sql"

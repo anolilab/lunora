@@ -1524,6 +1524,8 @@ export interface MetricHistorySeries {
 /** Payload of a `__lunora_admin__:getMetricHistory` call: every tracked series with its time-ordered buckets. */
 export interface MetricHistoryResult {
     series: MetricHistorySeries[];
+    /** The read stopped at its row limit: the oldest buckets are missing. Absent from a worker that predates it. */
+    truncated?: boolean;
 }
 
 /**

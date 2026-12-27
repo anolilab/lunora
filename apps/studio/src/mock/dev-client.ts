@@ -330,6 +330,19 @@ const historyPoints = (n: number, amplitude: number, base: number, kind: "counte
         };
     });
 
+/** One tool's calls as `recordToolCall` writes them: in seconds, with failed calls in a series of their own. */
+const toolCallSeries = (tool: string, amplitudeMs: number, baseMs: number, attributes: Record<string, string> = {}) => {
+    return {
+        attributes: { "gen_ai.tool.name": tool, "mcp.method.name": "tools/call", ...attributes },
+        functionPath: "usage:toolCalled",
+        kind: "histogram",
+        name: "mcp.server.operation.duration",
+        points: historyPoints(30, amplitudeMs, baseMs, "histogram").map((point) => {
+            return { ...point, max: Number(point["max"]) / 1000, sum: Number(point["sum"]) / 1000 };
+        }),
+    };
+};
+
 const METRIC_HISTORY = [
     { functionPath: "orders:checkout", kind: "counter", name: "orders.placed", points: historyPoints(30, 6, 8, "counter", "trace-checkout") },
     {
@@ -341,6 +354,9 @@ const METRIC_HISTORY = [
     },
     { functionPath: "orders:checkout", kind: "gauge", name: "cart.items", points: historyPoints(30, 3, 3, "gauge") },
     { functionPath: "orders:checkout", kind: "histogram", name: "checkout.ms", points: historyPoints(30, 120, 160, "histogram") },
+    toolCallSeries("list_orders", 80, 320),
+    toolCallSeries("get_order", 40, 120),
+    toolCallSeries("get_order", 5, 15, { "error.type": "_OTHER" }),
 ];
 
 const minuteBuckets = (n: number, base: number, jitter: number): { bucketMs: number; calls: number; errors: number; path: string }[] =>

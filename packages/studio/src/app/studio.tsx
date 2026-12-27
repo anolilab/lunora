@@ -161,6 +161,7 @@ const StorageRulesPanel = lazy(() => import("../features/storage/storage-rules-p
 const TracesPanel = lazy(() => import("../features/traces/traces-panel"));
 const EvalsPanel = lazy(() => import("../features/evals/evals-panel"));
 const AiUsagePanel = lazy(() => import("../features/ai-usage/ai-usage-panel"));
+const McpUsagePanel = lazy(() => import("../features/mcp-usage/mcp-usage-panel"));
 const VectorBrowser = lazyNamed(() => import("../features/vectors/vector-browser"), "VectorBrowser");
 const WorkflowsPanel = lazy(() => import("../features/workflows/workflows-panel"));
 
@@ -384,6 +385,7 @@ const TAB_ICONS: Record<StudioTab, ReactNode> = {
     functions: <path d="m9 8-4 4 4 4m6-8 4 4-4 4" />,
     evals: <path d="M4 19V5m0 14h16M8 15l3-4 3 3 4-6M8 15v.01" />,
     aiUsage: <path d="M12 3v3m0 12v3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1M3 12h3m12 0h3M5.6 18.4l2.1-2.1m8.6-8.6 2.1-2.1M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z" />,
+    mcpUsage: <path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0V8Zm6 9v4" />,
     health: <path d="M3 12h4l2 6 4-14 2 8h6" />,
     home: <path d="M3 11.5 12 4l9 7.5M5 10v9a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1v-9" />,
     insights: <path d="M12 3a6 6 0 0 0-3.6 10.8c.5.4.8.9.9 1.5l.2 1.2h5l.2-1.2c.1-.6.4-1.1.9-1.5A6 6 0 0 0 12 3ZM9.5 20.5h5M10 18h4" />,
@@ -446,6 +448,7 @@ const NAV_GROUPS: readonly [NavGroup, ...NavGroup[]] = [
             "traces",
             "evals",
             "aiUsage",
+            "mcpUsage",
             "audit",
             "realtime",
             "reactors",
@@ -528,6 +531,7 @@ const TABS = exhaustiveRouteTabs([
     "traces",
     "evals",
     "aiUsage",
+    "mcpUsage",
     "reactors",
     "realtime",
     "fanout",
@@ -1086,6 +1090,7 @@ const buildRouter = ({
         traces: <TracesPanel initialShardKey={initialShardKey} />,
         evals: <EvalsPanel initialShardKey={initialShardKey} />,
         aiUsage: <AiUsagePanel initialShardKey={initialShardKey} />,
+        mcpUsage: <McpUsagePanel initialShardKey={initialShardKey} />,
         metrics: <MetricsPanel initialShardKey={initialShardKey} />,
         migrations: <MigrationsRoutePanel initialShardKey={initialShardKey} />,
         notifications: <NotificationsPanel />,

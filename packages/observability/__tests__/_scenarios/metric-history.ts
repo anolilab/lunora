@@ -183,6 +183,26 @@ const runMetricHistoryScenarios = (factory: () => SqlHarness): void => {
                 expect(points[0]?.bucketMs).toBe(base + 2000 * MINUTE);
             });
 
+            it("reads one metric in full where all of them together are cut at the row limit", () => {
+                expect.assertions(3);
+
+                const sql = makeSql();
+                const base = 1_749_300_000_000;
+
+                // Five series over 1200 minutes are 6000 buckets; the read stops at 5000.
+                for (let minute = 0; minute < 1200; minute += 1) {
+                    for (const name of ["a", "b", "c", "d", "wanted"]) {
+                        recordMetricHistory(sql, event({ kind: "counter", name, ts: base + minute * MINUTE, value: 1 }));
+                    }
+                }
+
+                const { series, truncated } = readMetricHistory(sql, { name: "wanted" });
+
+                expect(series.map((entry) => [entry.name, entry.points.length])).toStrictEqual([["wanted", 1200]]);
+                expect(truncated).toBe(false);
+                expect(readMetricHistory(sql).truncated).toBe(true);
+            });
+
             it("windows the read to buckets at or after sinceMs", () => {
                 expect.assertions(1);
 
