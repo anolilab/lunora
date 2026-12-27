@@ -1,3 +1,7 @@
+## @lunora/auth [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.307...@lunora/auth@1.0.0-alpha.308) (2026-12-27)
+
+- feat(studio): list the apps people have connected and disconnect one (#2347)
+
 ## @lunora/auth [1.0.0-alpha.307](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.306...@lunora/auth@1.0.0-alpha.307) (2026-12-26)
 
 - perf(auth): keep the canonical-email backfill's UPDATE on a rowid lookup (#2319)

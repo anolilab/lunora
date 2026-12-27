@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.423](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.422...@lunora/studio@1.0.0-alpha.423) (2026-12-27)
+
+- feat(studio): list the apps people have connected and disconnect one (#2347)
+
 ## @lunora/studio [1.0.0-alpha.422](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.421...@lunora/studio@1.0.0-alpha.422) (2026-12-27)
 
 - feat(studio): show how an app's MCP tools are used (#2346)
