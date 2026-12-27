@@ -447,9 +447,11 @@ interface AuthAdmin {
     removeUser: (input: { userId: string }) => Promise<void>;
 
     /**
-     * Disconnect an app from the person who connected it: delete the consent and the refresh and
-     * access tokens stored under it. A signed (JWT) access token is not stored, so one already issued
-     * works until it expires, unless the resource checks the consent itself.
+     * Disconnect an app from the person who connected it: delete the consent, the codes not exchanged
+     * yet and the refresh and access tokens stored under it. A signed (JWT) access token is not
+     * stored, so one already issued works until it expires, unless the resource checks the consent
+     * itself. Codes kept only in `secondaryStorage` cannot be listed: one stays usable until it
+     * expires, 10 minutes by default.
      */
     revokeOAuthConsent: (input: { consentId: string }) => Promise<void>;
     /** Withdraw a sign-up invitation. Not retroactive — an account already created keeps existing; use {@link AuthAdmin.removeUser} for that. */
@@ -812,9 +814,73 @@ const findByField = async <T>(context_: AuthContext, model: string, field: strin
     return rows.flat();
 };
 
-/** Whether two rows belong to the same grant. A grant without a reference is not the same person's grant for an organization. */
-const isSameGrant = (a: OAuthGrantRow, b: OAuthGrantRow): boolean =>
-    a.clientId === b.clientId && a.userId === b.userId && (a.referenceId ?? undefined) === (b.referenceId ?? undefined);
+/**
+ * Whether two rows belong to the same grant. A grant without a reference is not the same person's grant for an organization.
+ * The provider takes an empty reference for none, so this does too.
+ */
+const isSameGrant = (a: Omit<OAuthGrantRow, "id">, b: Omit<OAuthGrantRow, "id">): boolean =>
+    a.clientId === b.clientId && a.userId === b.userId && (a.referenceId ?? "") === (b.referenceId ?? "");
+
+/** The grant an authorization code was issued for, or `undefined` for a verification value of another kind. */
+const grantOfCode = (value: string): Omit<OAuthGrantRow, "id"> | undefined => {
+    try {
+        const { query, referenceId, type, userId } = JSON.parse(value) as {
+            query?: { client_id?: string };
+            referenceId?: string;
+            type?: string;
+            userId?: string;
+        };
+
+        return type === "authorization_code" && query?.client_id !== undefined ? { clientId: query.client_id, referenceId, userId } : undefined;
+    } catch {
+        return undefined;
+    }
+};
+
+/**
+ * Delete what lets a client act under `consent`: codes it has not exchanged yet, and its access and refresh tokens. The provider
+ * looks at the consent for neither an exchange nor a refresh, so anything left behind keeps the app connected.
+ */
+const deleteGrantCredentials = async (context_: AuthContext, consent: OAuthGrantRow): Promise<void> => {
+    // Tokens without a user are a client's own, not part of anyone's grant.
+    if (!consent.userId) {
+        return;
+    }
+
+    // Codes first: an exchange makes tokens, which the deletes below then find.
+    const codes = await findAll<{ id: string; value: string }>(context_.adapter, {
+        model: "verification",
+        where: [{ field: "value", operator: "contains", value: '"type":"authorization_code"' }],
+    });
+
+    for (const { id, value } of codes) {
+        const grant = grantOfCode(value);
+
+        if (grant !== undefined && isSameGrant(grant, consent)) {
+            // eslint-disable-next-line no-await-in-loop -- a person has at most a few open codes for one client
+            await context_.adapter.deleteMany({ model: "verification", where: [{ field: "id", value: id }] });
+        }
+    }
+
+    // eslint-disable-next-line unicorn/no-null -- a nullable column: "no reference" is stored as NULL or as an empty string
+    const references = consent.referenceId ? [consent.referenceId] : [null, ""];
+
+    // Access tokens reference refresh tokens, so they go first.
+    for (const model of ["oauthAccessToken", "oauthRefreshToken"]) {
+        for (const referenceId of references) {
+            // By what they belong to and not by id: a refresh replaces the row a read would have named.
+            // eslint-disable-next-line no-await-in-loop -- in order: see above
+            await context_.adapter.deleteMany({
+                model,
+                where: [
+                    { field: "clientId", value: consent.clientId },
+                    { connector: "AND", field: "userId", value: consent.userId },
+                    { connector: "AND", field: "referenceId", value: referenceId },
+                ],
+            });
+        }
+    }
+};
 
 interface OAuthClientRow {
     clientId: string;
@@ -1846,20 +1912,12 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                     throw new LunoraAuthAdminError("oauth consent not found", "OAUTH_CONSENT_NOT_FOUND");
                 }
 
-                // The refresh grant does not look at the consent, so a token left behind would keep
-                // the app connected. The consent goes last: a failure before it can be tried again.
-                // Access tokens reference refresh tokens, so they go first.
-                for (const model of ["oauthAccessToken", "oauthRefreshToken"]) {
-                    // eslint-disable-next-line no-await-in-loop -- in order: see above
-                    const tokens = await findByField<OAuthGrantRow>(context_, model, "userId", [consent.userId]);
-
-                    for (const { id } of tokens.filter((token) => isSameGrant(token, consent))) {
-                        // eslint-disable-next-line no-await-in-loop -- in order: see above
-                        await context_.adapter.deleteMany({ model, where: [{ field: "id", value: id }] });
-                    }
-                }
-
+                // Before the consent, so a failure here can be tried again. And after it, for what the client got in
+                // the meantime. Without the consent it gets no new code; only a token request answered during the
+                // second pass itself can still slip through, as the adapter has no lock across these tables.
+                await deleteGrantCredentials(context_, consent);
                 await deleteExisting(context_, "oauthConsent", [{ field: "id", value: consentId }], ["oauth consent not found", "OAUTH_CONSENT_NOT_FOUND"]);
+                await deleteGrantCredentials(context_, consent);
             }),
 
         revokeSignUpInvitation: ({ email }) =>

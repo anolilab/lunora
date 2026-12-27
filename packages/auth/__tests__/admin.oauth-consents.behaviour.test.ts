@@ -54,6 +54,18 @@ const seed = (): Record<string, Row[]> => {
     };
 };
 
+/** A code the client has not exchanged yet, as the provider stores one. */
+const code = (id: string, clientId: string, userId: string, referenceId?: string): Row => {
+    return {
+        createdAt: AT,
+        expiresAt: new Date("2100-01-01T00:00:00Z"),
+        id,
+        identifier: `hash-${id}`,
+        updatedAt: AT,
+        value: JSON.stringify({ query: { client_id: clientId }, referenceId, type: "authorization_code", userId }),
+    };
+};
+
 const ids = (rows: Row[] | undefined): unknown[] => (rows ?? []).map((row) => row["id"]);
 
 describe("createAuthAdmin connected apps", () => {
@@ -101,6 +113,66 @@ describe("createAuthAdmin connected apps", () => {
         expect(ids(database["oauthAccessToken"])).toStrictEqual(accessTokens);
         expect(ids(database["oauthRefreshToken"])).toStrictEqual(refreshTokens);
         expect(ids(database["oauthConsent"])).toStrictEqual(consents);
+    });
+
+    it("revokes the codes the client has not exchanged yet, and no other verification value", async () => {
+        expect.assertions(1);
+
+        const other = { ...code("v5", "c1", "ada", "org1"), value: JSON.stringify({ type: "authorization_code_note" }) };
+        const plain = { ...code("v6", "c1", "ada", "org1"), value: 'not json "type":"authorization_code"' };
+        const database = {
+            ...seed(),
+            verification: [
+                code("v1", "c1", "ada", "org1"),
+                code("v2", "c1", "ada", "org2"),
+                code("v3", "c1", "bob", "org1"),
+                code("v4", "c2", "ada", "org1"),
+                other,
+                plain,
+            ],
+        };
+
+        await buildAdmin(database).revokeOAuthConsent({ consentId: "g1" });
+
+        expect(ids(database["verification"])).toStrictEqual(["v2", "v3", "v4", "v5", "v6"]);
+    });
+
+    it("takes an empty reference for none, as the provider does", async () => {
+        expect.assertions(2);
+
+        const database: Record<string, Row[]> = { ...seed(), oauthConsent: [grant("g5", "c1", "ada", "")] };
+
+        await buildAdmin(database).revokeOAuthConsent({ consentId: "g5" });
+
+        expect(ids(database["oauthAccessToken"])).toStrictEqual(["a1", "a2"]);
+        expect(ids(database["oauthRefreshToken"])).toStrictEqual(["r1", "r2", "r3", "r4"]);
+    });
+
+    it("revokes a token the client got while the consent was being deleted", async () => {
+        expect.assertions(2);
+
+        const database = seed();
+        const memory = memoryAdapter(database);
+        const racing: typeof memory = (options) => {
+            const adapter = memory(options);
+
+            return {
+                ...adapter,
+                deleteMany: async (query) => {
+                    if (query.model === "oauthConsent") {
+                        database["oauthRefreshToken"]?.push(token("late", "c1", "ada", "org1"));
+                    }
+
+                    return adapter.deleteMany(query);
+                },
+            };
+        };
+        const admin = createAuthAdmin(createAuth({ baseURL: "http://localhost", database: racing, plugins: PROVIDER, secret: "x".repeat(32) }));
+
+        await admin.revokeOAuthConsent({ consentId: "g1" });
+
+        expect(ids(database["oauthRefreshToken"])).toStrictEqual(["r3", "r4", "r5"]);
+        expect(ids(database["oauthConsent"])).toStrictEqual(["g2", "g3", "g4"]);
     });
 
     it("refuses an unknown consent and deletes nothing", async () => {
