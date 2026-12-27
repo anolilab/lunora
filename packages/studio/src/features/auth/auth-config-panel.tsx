@@ -17,6 +17,7 @@ const CAPABILITY_ROWS: ReadonlyArray<{ key: keyof AuthCapabilities; label: Messa
     { key: "accounts", label: "Accounts" },
     { key: "apiKey", label: "API keys" },
     { key: "admin", label: "Admin" },
+    { key: "oauthProvider", label: "Connected apps" },
     { key: "organization", label: "Organizations" },
     { key: "passkey", label: "Passkeys" },
     { key: "twoFactor", label: "Two-factor" },

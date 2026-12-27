@@ -120,6 +120,10 @@ const AUTH_API_KEYS_PATH = "/_lunora/admin/auth/api-keys";
 
 const AUTH_DELETE_API_KEY_PATH = "/_lunora/admin/auth/api-keys/delete";
 
+const AUTH_OAUTH_CONSENTS_PATH = "/_lunora/admin/auth/oauth-consents";
+
+const AUTH_REVOKE_OAUTH_CONSENT_PATH = "/_lunora/admin/auth/oauth-consents/revoke";
+
 const AUTH_DISABLE_2FA_PATH = "/_lunora/admin/auth/two-factor/disable";
 
 const AUTH_ORGS_PATH = "/_lunora/admin/auth/organizations";
@@ -217,6 +221,7 @@ export {
     AUTH_IMPERSONATE_PATH,
     AUTH_INVITE_MEMBER_PATH,
     AUTH_MEMBER_ROLE_PATH,
+    AUTH_OAUTH_CONSENTS_PATH,
     AUTH_ORG_INVITATIONS_PATH,
     AUTH_ORG_MEMBERS_PATH,
     AUTH_ORG_ROLES_PATH,
@@ -230,6 +235,7 @@ export {
     AUTH_REMOVE_TEAM_MEMBER_PATH,
     AUTH_REMOVE_TEAM_PATH,
     AUTH_REMOVE_USER_PATH,
+    AUTH_REVOKE_OAUTH_CONSENT_PATH,
     AUTH_REVOKE_SESSION_PATH,
     AUTH_REVOKE_SESSIONS_PATH,
     AUTH_REVOKE_SIGN_UP_INVITATION_PATH,

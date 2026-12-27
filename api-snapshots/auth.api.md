@@ -175,6 +175,10 @@ interface AuthAdmin {
         offset?: number;
         organizationId: string;
     }) => Promise<AuthPage<AuthMember>>;
+    listOAuthConsents: (options: {
+        limit?: number;
+        offset?: number;
+    }) => Promise<AuthPage<AuthOAuthConsent>>;
     listOrganizations: (options: {
         limit?: number;
         offset?: number;
@@ -218,6 +222,9 @@ interface AuthAdmin {
     }) => Promise<void>;
     removeUser: (input: {
         userId: string;
+    }) => Promise<void>;
+    revokeOAuthConsent: (input: {
+        consentId: string;
     }) => Promise<void>;
     revokeSignUpInvitation: (input: {
         email: string;
@@ -411,6 +418,7 @@ interface AuthCapabilities {
     admin: boolean;
     apiKey: boolean;
     inviteOnly: boolean;
+    oauthProvider: boolean;
     organization: boolean;
     passkey: boolean;
     twoFactor: boolean;
@@ -594,6 +602,24 @@ interface AuthNamespaceLike {
     };
     idFromName(this: void, name: string): unknown;
     jurisdiction?(this: void, jurisdiction: AuthJurisdiction): AuthNamespaceLike;
+}
+```
+
+### `AuthOAuthConsent` (interface)
+
+```ts
+interface AuthOAuthConsent {
+    [key: string]: unknown;
+    clientId: string;
+    clientName: null | string;
+    createdAt: AuthTimestamp;
+    id: string;
+    lastTokenAt: AuthTimestamp;
+    redirectUris: string[];
+    referenceId: null | string;
+    scopes: string[];
+    userEmail: null | string;
+    userId: null | string;
 }
 ```
 

@@ -541,12 +541,13 @@ const RoleFormDialog = ({
     );
 };
 
-/** Confirm a destructive action (org / team / role deletion) before it runs. */
+/** Confirm a destructive action (an org, team or role deletion, a disconnected app) before it runs. */
 const ConfirmDialog = ({
     action,
     message,
     onClose,
     onDone,
+    submitLabel,
     testId,
     title,
 }: {
@@ -554,6 +555,8 @@ const ConfirmDialog = ({
     message: string;
     onClose: () => void;
     onDone: () => void;
+    /** Defaults to a localised `Delete`. */
+    submitLabel?: string;
     testId: string;
     title: string;
 }): ReactElement => {
@@ -576,7 +579,7 @@ const ConfirmDialog = ({
             error={error}
             onClose={onClose}
             onSubmit={onSubmit}
-            submitLabel={t("Delete")}
+            submitLabel={submitLabel ?? t("Delete")}
             testId={testId}
             title={title}
         >

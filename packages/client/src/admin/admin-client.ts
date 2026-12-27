@@ -21,6 +21,7 @@ import {
     AUTH_IMPERSONATE_PATH,
     AUTH_INVITE_MEMBER_PATH,
     AUTH_MEMBER_ROLE_PATH,
+    AUTH_OAUTH_CONSENTS_PATH,
     AUTH_ORG_INVITATIONS_PATH,
     AUTH_ORG_MEMBERS_PATH,
     AUTH_ORG_ROLES_PATH,
@@ -34,6 +35,7 @@ import {
     AUTH_REMOVE_TEAM_MEMBER_PATH,
     AUTH_REMOVE_TEAM_PATH,
     AUTH_REMOVE_USER_PATH,
+    AUTH_REVOKE_OAUTH_CONSENT_PATH,
     AUTH_REVOKE_SESSION_PATH,
     AUTH_REVOKE_SESSIONS_PATH,
     AUTH_REVOKE_SIGN_UP_INVITATION_PATH,
@@ -789,6 +791,20 @@ class LunoraAdminClient extends LunoraClient {
     public async deleteAuthApiKey(input: { apiKeyId: string }): Promise<void> {
         this.adminHost.assertOpen();
         await this.adminHost.adminFetch(AUTH_DELETE_API_KEY_PATH, "POST", input);
+    }
+
+    /** List the apps people have connected, newest consent first (requires an OAuth provider plugin). No token or secret is returned. */
+    public async listAuthOAuthConsents(options: { limit?: number; offset?: number } = {}): Promise<AuthPage<Record<string, unknown>>> {
+        this.adminHost.assertOpen();
+        const path = withQuery(AUTH_OAUTH_CONSENTS_PATH, { limit: options.limit, offset: options.offset });
+
+        return (await this.adminHost.adminFetch(path, "GET")) as AuthPage<Record<string, unknown>>;
+    }
+
+    /** Disconnect an app: delete the consent and the tokens stored under it (requires an OAuth provider plugin). */
+    public async revokeAuthOAuthConsent(input: { consentId: string }): Promise<void> {
+        this.adminHost.assertOpen();
+        await this.adminHost.adminFetch(AUTH_REVOKE_OAUTH_CONSENT_PATH, "POST", input);
     }
 
     /** List a user's registered passkeys (requires the passkey plugin). */

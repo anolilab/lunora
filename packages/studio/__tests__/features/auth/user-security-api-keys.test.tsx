@@ -7,7 +7,16 @@ import { UserSecurityPanel } from "../../../src/features/auth/user-related-panel
 import { fireAndForget } from "../../../src/lib/internal";
 import { createMockClient } from "../../mock-client";
 
-const CAPABILITIES: AuthCapabilities = { accounts: true, apiKey: true, admin: true, inviteOnly: false, organization: false, passkey: false, twoFactor: false };
+const CAPABILITIES: AuthCapabilities = {
+    accounts: true,
+    apiKey: true,
+    admin: true,
+    inviteOnly: false,
+    oauthProvider: false,
+    organization: false,
+    passkey: false,
+    twoFactor: false,
+};
 
 const KEYS = [
     { createdAt: 1_700_000_000_000, enabled: true, expiresAt: null, id: "k1", name: "ci", referenceId: "u1", start: "lnr_k1" },

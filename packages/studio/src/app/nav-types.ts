@@ -16,6 +16,7 @@ type StudioTab =
     | "audit"
     | "authAudit"
     | "authConfig"
+    | "authConsents"
     | "authSessions"
     | "containers"
     | "dashboards"

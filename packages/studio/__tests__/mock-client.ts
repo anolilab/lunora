@@ -69,6 +69,7 @@ interface MockClientHooks {
     listAdminTokens: Mock<() => Promise<AdminTokenSummary[]>>;
     listAuthAccounts: ReturnType<typeof vi.fn>;
     listAuthApiKeys: ReturnType<typeof vi.fn>;
+    listAuthOAuthConsents: ReturnType<typeof vi.fn>;
     listAuthOrganizations: ReturnType<typeof vi.fn>;
     listAuthOrgInvitations: ReturnType<typeof vi.fn>;
     listAuthOrgMembers: ReturnType<typeof vi.fn>;
@@ -100,6 +101,7 @@ interface MockClientHooks {
     removeAuthOrgTeamMember: ReturnType<typeof vi.fn>;
     removeAuthUser: ReturnType<typeof vi.fn>;
     revokeAdminToken: Mock<(name: string) => Promise<void>>;
+    revokeAuthOAuthConsent: ReturnType<typeof vi.fn>;
     revokeAuthSession: ReturnType<typeof vi.fn>;
     revokeAuthSignUpInvitation: ReturnType<typeof vi.fn>;
     revokeAuthUserSessions: ReturnType<typeof vi.fn>;
@@ -352,6 +354,10 @@ export const createMockClient = (impls: MockClientImpls = {}): MockClientHooks =
     const listAuthOrgInvitations = vi.fn<() => Promise<{ rows: Record<string, unknown>[]; total: number }>>(async () => {
         return { rows: [] as Record<string, unknown>[], total: 0 };
     });
+    const listAuthOAuthConsents = vi.fn<() => Promise<{ rows: Record<string, unknown>[]; total: number }>>(async () => {
+        return { rows: [] as Record<string, unknown>[], total: 0 };
+    });
+    const revokeAuthOAuthConsent = vi.fn<() => Promise<undefined>>(async () => undefined);
     const listAuthSignUpInvitations = vi.fn<() => Promise<{ rows: Record<string, unknown>[]; total: number }>>(async () => {
         return { rows: [] as Record<string, unknown>[], total: 0 };
     });
@@ -363,7 +369,16 @@ export const createMockClient = (impls: MockClientImpls = {}): MockClientHooks =
     const cancelAuthOrgInvitation = vi.fn<() => Promise<undefined>>(async () => undefined);
     const getAuthConfig = vi.fn<() => Promise<Record<string, unknown>>>(async () => {
         return {
-            capabilities: { accounts: true, apiKey: false, admin: true, inviteOnly: false, organization: false, passkey: false, twoFactor: false },
+            capabilities: {
+                accounts: true,
+                apiKey: false,
+                admin: true,
+                inviteOnly: false,
+                oauthProvider: false,
+                organization: false,
+                passkey: false,
+                twoFactor: false,
+            },
             emailAndPassword: true,
             organization: { enabled: false, roles: false, teams: false },
             plugins: [] as string[],
@@ -501,7 +516,9 @@ export const createMockClient = (impls: MockClientImpls = {}): MockClientHooks =
         listAuthAccounts,
         createAuthSignUpInvitation,
         listAuthOrgInvitations,
+        listAuthOAuthConsents,
         listAuthSignUpInvitations,
+        revokeAuthOAuthConsent,
         revokeAuthSignUpInvitation,
         listAuthOrgMembers,
         listAuthOrgRoles,
