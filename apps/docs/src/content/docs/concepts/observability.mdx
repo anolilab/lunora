@@ -981,6 +981,20 @@ subscription and user ids, trace-correlated to the enclosing action and durably
 archived by the log sink. Successful sends and prunes stay off the log; they live
 on the metric.
 
+### Tool call metrics (MCP)
+
+[`@lunora/mcp`](/docs/packages/mcp#count-tool-calls) reports every tool call to an
+`onToolCall` callback. `recordToolCall(ctx.metrics, call)` records it under
+OpenTelemetry's name for it, so one series answers how often a tool is called, how
+long it takes and how often it fails:
+
+| Metric                          | Dimensions                                          | Meaning                                                                                        |
+| ------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `mcp.server.operation.duration` | `gen_ai.tool.name`, `mcp.method.name`, `error.type` | one call, in seconds. `error.type` is `_OTHER` on a call that failed and absent on the others. |
+
+An MCP endpoint is an HTTP route, which has no `ctx.metrics`, so the callback passes
+the call to a mutation. The package docs show the wiring.
+
 ## Alerts
 
 The Studio shows a failing function, but nobody is watching it at 3 a.m. An alert rule tells the team:

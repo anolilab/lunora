@@ -60,6 +60,7 @@ interface FunctionMcpServerOptions {
     fetch?: typeof fetch;
     name?: string;
     onReloadError?: (error: unknown) => void;
+    onToolCall?: OnToolCall;
     openRpcSpec: unknown;
     token?: string;
     url: string | (() => string | undefined);
@@ -105,6 +106,7 @@ interface LunoraMcpServerOptions {
     client?: LunoraAdminClient;
     elicitWrites?: boolean;
     fetch?: typeof fetch;
+    onToolCall?: OnToolCall;
     token?: string;
     url?: string;
     version?: string;
@@ -139,6 +141,14 @@ type McpFetchHandler = (request: Request) => Promise<Response>;
 
 Re-exported from `@lunora/mcp/worker` — signature tracked in that section.
 
+### `McpMetrics` (interface)
+
+```ts
+interface McpMetrics {
+    record: (name: string, value: number, attributes?: Record<string, string>) => void;
+}
+```
+
 ### `McpServerInfo` (interface)
 
 ```ts
@@ -157,6 +167,16 @@ interface McpTool {
 }
 ```
 
+### `McpToolCall` (interface)
+
+```ts
+interface McpToolCall {
+    durationMs: number;
+    ok: boolean;
+    tool: string;
+}
+```
+
 ### `McpToolContext` (interface)
 
 ```ts
@@ -172,6 +192,12 @@ Re-exported from `@lunora/mcp/node` — signature tracked in that section.
 ### `OBSERVABILITY_TOOL_DEFINITIONS` (const)
 
 Re-exported from `@lunora/mcp/worker` — signature tracked in that section.
+
+### `OnToolCall` (type)
+
+```ts
+type OnToolCall = (call: McpToolCall) => Promise<void> | void;
+```
 
 ### `PaidMcpChargeConfig` (type)
 
@@ -333,6 +359,7 @@ Re-exported from `@lunora/mcp/worker` — signature tracked in that section.
 ```ts
 const createToolServer: (info: McpServerInfo, tools: ReadonlyArray<McpTool>, resources?: McpResourceProvider, options?: {
     elicitWrites?: boolean;
+    onToolCall?: OnToolCall;
 }) => Promise<Server>;
 ```
 
@@ -348,6 +375,12 @@ Re-exported from `@lunora/mcp/worker` — signature tracked in that section.
 
 ```ts
 const parseAgentsEnv: (raw: string | undefined) => McpAgentExposure[];
+```
+
+### `recordToolCall` (const)
+
+```ts
+const recordToolCall: (metrics: McpMetrics, call: McpToolCall) => void;
 ```
 
 ### `serveStateless` (const)
@@ -741,11 +774,19 @@ interface McpFetchHandlerOptions extends Omit<LunoraMcpServerOptions, "elicitWri
 }
 ```
 
+### `McpMetrics` (interface)
+
+Re-exported from `@lunora/mcp` — signature tracked in that section.
+
 ### `McpServerInfo` (interface)
 
 Re-exported from `@lunora/mcp` — signature tracked in that section.
 
 ### `McpTool` (interface)
+
+Re-exported from `@lunora/mcp` — signature tracked in that section.
+
+### `McpToolCall` (interface)
 
 Re-exported from `@lunora/mcp` — signature tracked in that section.
 
@@ -758,6 +799,10 @@ Re-exported from `@lunora/mcp` — signature tracked in that section.
 ```ts
 const OBSERVABILITY_TOOL_DEFINITIONS: ReadonlyArray<ToolDefinition>;
 ```
+
+### `OnToolCall` (type)
+
+Re-exported from `@lunora/mcp` — signature tracked in that section.
 
 ### `PaidMcpChargeConfig` (type)
 
@@ -795,6 +840,7 @@ interface PaidMcpServer {
 interface PaidMcpServerConfig {
     charge: PaidMcpChargeConfig;
     maxRequestBytes?: number;
+    onToolCall?: OnToolCall;
     serverInfo?: {
         name: string;
         version: string;
@@ -908,6 +954,10 @@ const mcpTokenScopes: (claims: McpAccessTokenClaims) => ReadonlySet<string>;
 ```
 
 ### `parseAgentsEnv` (const)
+
+Re-exported from `@lunora/mcp` — signature tracked in that section.
+
+### `recordToolCall` (const)
 
 Re-exported from `@lunora/mcp` — signature tracked in that section.
 

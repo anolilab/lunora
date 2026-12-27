@@ -11,6 +11,8 @@ import type { FunctionKind, FunctionRoute, FunctionTools } from "./function-tool
 import { functionToolsFromOpenRpc, isWrite } from "./function-tools";
 import loadMcpSdk from "./sdk";
 import readShardKey from "./shard-key";
+import type { OnToolCall } from "./tool-metrics";
+import { reportToolCall } from "./tool-metrics";
 import { errorFromThrown, errorResult, jsonResultReplacer, ok, okStructured } from "./tool-result";
 import type { ToolResult } from "./tool-types";
 import { readArgumentsBag } from "./tools";
@@ -57,6 +59,9 @@ interface FunctionMcpServerOptions {
      * last built, so the error is reported here rather than failing the request.
      */
     onReloadError?: (error: unknown) => void;
+
+    /** Told about every finished `tools/call`: the tool, whether it failed and how long it took. See `recordToolCall`. */
+    onToolCall?: OnToolCall;
 
     /**
      * The `openRpcSpec` export of `_generated/openrpc`, or a function returning it. A
@@ -512,45 +517,49 @@ const createFunctionMcpServer = async (options: FunctionMcpServerOptions): Promi
     });
 
     server.setRequestHandler(CallToolRequestSchema, async (request, extra): Promise<CallToolResult> => {
-        let lease: ClientLease | undefined;
+        const tool = toolsNow().routes.has(request.params.name) ? request.params.name : undefined;
 
-        try {
-            lease = await acquire();
-        } catch (error: unknown) {
-            // A URL resolver that throws is a failed call, not a failed request.
-            return errorFromThrown(error);
-        }
+        return reportToolCall(options.onToolCall, tool, async (): Promise<CallToolResult> => {
+            let lease: ClientLease | undefined;
 
-        if (lease === undefined) {
-            return errorResult(
-                "SERVICE_UNAVAILABLE",
-                "no Lunora deployment URL is available yet. Start `lunora dev` or set the deployment URL, then call the tool again.",
-            );
-        }
+            try {
+                lease = await acquire();
+            } catch (error: unknown) {
+                // A URL resolver that throws is a failed call, not a failed request.
+                return errorFromThrown(error);
+            }
 
-        const { progressToken } = extra._meta ?? {};
-        const approve = humanApprovalFor(server, extra, options.elicitWrites === true);
-        const context: StreamCallContext = {
-            signal: extra.signal,
-            ...(approve === undefined ? {} : { approve }),
-            ...(progressToken === undefined
-                ? {}
-                : {
-                      progress: async (chunkIndex: number, chunkJson: string): Promise<void> => {
-                          await extra.sendNotification({
-                              method: "notifications/progress",
-                              params: { message: chunkJson, progress: chunkIndex, progressToken },
-                          });
-                      },
-                  }),
-        };
+            if (lease === undefined) {
+                return errorResult(
+                    "SERVICE_UNAVAILABLE",
+                    "no Lunora deployment URL is available yet. Start `lunora dev` or set the deployment URL, then call the tool again.",
+                );
+            }
 
-        // The lease keeps the client open until this call ends, even if the URL moves on meanwhile.
-        try {
-            return await callFunctionTool(lease.client, toolsNow().routes, request.params.name, request.params.arguments ?? {}, allowWrites, context);
-        } finally {
-            lease.done();
-        }
+            const { progressToken } = extra._meta ?? {};
+            const approve = humanApprovalFor(server, extra, options.elicitWrites === true);
+            const context: StreamCallContext = {
+                signal: extra.signal,
+                ...(approve === undefined ? {} : { approve }),
+                ...(progressToken === undefined
+                    ? {}
+                    : {
+                          progress: async (chunkIndex: number, chunkJson: string): Promise<void> => {
+                              await extra.sendNotification({
+                                  method: "notifications/progress",
+                                  params: { message: chunkJson, progress: chunkIndex, progressToken },
+                              });
+                          },
+                      }),
+            };
+
+            // The lease keeps the client open until this call ends, even if the URL moves on meanwhile.
+            try {
+                return await callFunctionTool(lease.client, toolsNow().routes, request.params.name, request.params.arguments ?? {}, allowWrites, context);
+            } finally {
+                lease.done();
+            }
+        });
     });
 
     return server;

@@ -55,6 +55,8 @@ import { memoizePromise } from "../../../shared/promise-memo";
 import loadMcpSdk from "./sdk";
 import { readScreenedBody, serveStateless } from "./serve-stateless";
 import callToolName from "./tool-call";
+import type { OnToolCall } from "./tool-metrics";
+import { reportToolCall } from "./tool-metrics";
 import { errorFromThrown, errorResult } from "./tool-result";
 import type { ToolAnnotations, ToolInputSchema, ToolResult } from "./tool-types";
 
@@ -140,6 +142,12 @@ interface PaidMcpServerConfig {
      * falls back to.
      */
     maxRequestBytes?: number;
+
+    /**
+     * Told about every finished `tools/call`: the tool, whether it failed and how long it took. A
+     * call refused before dispatch, such as an unpaid one, is not reported. See `recordToolCall`.
+     */
+    onToolCall?: OnToolCall;
     /** Name/version advertised in the MCP `initialize` handshake. Defaults to `lunora-paid-mcp`. */
     serverInfo?: { name: string; version: string };
 }
@@ -362,32 +370,34 @@ const createPaidMcpServer = (config: PaidMcpServerConfig): PaidMcpServer => {
         server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
             const entry = tools.get(request.params.name);
 
-            // Unknown tools surface as an `isError` result (not a rejection), per
-            // the MCP convention `callTool` follows in `tools.ts`.
-            if (entry === undefined) {
-                return errorResult("NOT_FOUND", `unknown tool: ${request.params.name}`);
-            }
-
-            const callArguments = request.params.arguments ?? {};
-
-            try {
-                // Inside the `try`: a schema the validator cannot compile or run is a tool error, not a protocol error.
-                const rejection = await argumentsRejection(entry, request.params.name, callArguments);
-
-                if (rejection !== undefined) {
-                    return rejection;
+            return reportToolCall(config.onToolCall, entry?.definition.name, async (): Promise<CallToolResult> => {
+                // Unknown tools surface as an `isError` result (not a rejection), per
+                // the MCP convention `callTool` follows in `tools.ts`.
+                if (entry === undefined) {
+                    return errorResult("NOT_FOUND", `unknown tool: ${request.params.name}`);
                 }
 
-                return await entry.handler(callArguments);
-            } catch (error: unknown) {
-                // An `isError` result, not a rejection — the SDK turns a handler
-                // rejection into a JSON-RPC protocol `error`, which a client that
-                // renders only tool results shows the model as nothing at all. On
-                // this transport the payment has ALREADY settled by the time
-                // dispatch runs, so "paid, and the model saw no answer" is the
-                // failure to avoid. Matches `compose.ts` / `tools.ts`.
-                return errorFromThrown(error);
-            }
+                const callArguments = request.params.arguments ?? {};
+
+                try {
+                    // Inside the `try`: a schema the validator cannot compile or run is a tool error, not a protocol error.
+                    const rejection = await argumentsRejection(entry, request.params.name, callArguments);
+
+                    if (rejection !== undefined) {
+                        return rejection;
+                    }
+
+                    return await entry.handler(callArguments);
+                } catch (error: unknown) {
+                    // An `isError` result, not a rejection — the SDK turns a handler
+                    // rejection into a JSON-RPC protocol `error`, which a client that
+                    // renders only tool results shows the model as nothing at all. On
+                    // this transport the payment has ALREADY settled by the time
+                    // dispatch runs, so "paid, and the model saw no answer" is the
+                    // failure to avoid. Matches `compose.ts` / `tools.ts`.
+                    return errorFromThrown(error);
+                }
+            });
         });
 
         return server;

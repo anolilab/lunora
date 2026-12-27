@@ -9,6 +9,7 @@ import { agentToolDefinitions, callAgentTool, isAgentToolName, userAgentClient }
 import { humanApprovalFor } from "./elicitation";
 import type { LunoraMcpServerOptions } from "./server-options";
 import { resolveClient } from "./server-options";
+import { reportToolCall } from "./tool-metrics";
 import { callTool, toolDefinitions } from "./tools";
 
 /**
@@ -61,26 +62,35 @@ const createLunoraMcpServer = async (options: LunoraMcpServerOptions): Promise<S
     // eslint-disable-next-line sonarjs/deprecation -- the SDK deprecates the low-level `Server` but sanctions it for advanced use; it serves our plain-JSON-Schema tools without McpServer's per-tool zod dependency
     const server = new Server({ name: SERVER_NAME, version: options.version ?? pkg.version }, { capabilities: { tools: {} } });
 
+    const definitions = [...toolDefinitions({ allowDataReads, allowObservability, allowWrites }), ...agentToolDefinitions(agents, allowAgents)];
+
     server.setRequestHandler(ListToolsRequestSchema, () => {
-        return { tools: [...toolDefinitions({ allowDataReads, allowObservability, allowWrites }), ...agentToolDefinitions(agents, allowAgents)] };
+        return { tools: definitions };
     });
 
     server.setRequestHandler(CallToolRequestSchema, async (request, extra): Promise<CallToolResult> => {
         const { arguments: rawArguments, name } = request.params;
         const input = rawArguments ?? {};
+        const tool = definitions.find((definition) => definition.name === name)?.name;
+
         // ToolResult is structurally a CallToolResult; the assertion bridges the
         // SDK's open-ended index signature (passthrough zod schema) which a
         // closed interface can't satisfy by inference alone.
-        const result = isAgentToolName(name, agents)
-            ? await callAgentTool(agentClient(), name, input, {
-                  allowAgents,
-                  exposures: agents,
-                  ...(options.agentMaxWaitMs === undefined ? {} : { maxWaitMs: options.agentMaxWaitMs }),
-                  ...(options.agentPollIntervalMs === undefined ? {} : { pollIntervalMs: options.agentPollIntervalMs }),
-              })
-            : await callTool(client, name, input, { allowWrites, allowObservability, allowDataReads, approve: humanApprovalFor(server, extra, elicitWrites) });
-
-        return result;
+        return reportToolCall(options.onToolCall, tool, async (): Promise<CallToolResult> =>
+            isAgentToolName(name, agents)
+                ? await callAgentTool(agentClient(), name, input, {
+                      allowAgents,
+                      exposures: agents,
+                      ...(options.agentMaxWaitMs === undefined ? {} : { maxWaitMs: options.agentMaxWaitMs }),
+                      ...(options.agentPollIntervalMs === undefined ? {} : { pollIntervalMs: options.agentPollIntervalMs }),
+                  })
+                : await callTool(client, name, input, {
+                      allowWrites,
+                      allowObservability,
+                      allowDataReads,
+                      approve: humanApprovalFor(server, extra, elicitWrites),
+                  }),
+        );
     });
 
     return server;
