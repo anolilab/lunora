@@ -64,7 +64,8 @@ const reportToolCall = async <T extends { isError?: boolean }>(
 
         return result;
     } finally {
-        const call: McpToolCall = { durationMs: Date.now() - startedAt, ok, tool: tool ?? UNKNOWN_TOOL };
+        // The wall clock can step back during a call.
+        const call: McpToolCall = { durationMs: Math.max(0, Date.now() - startedAt), ok, tool: tool ?? UNKNOWN_TOOL };
 
         // Inside an async function, so a callback that throws at once is dropped like one that rejects.
         (async () => {

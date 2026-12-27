@@ -517,9 +517,9 @@ const createFunctionMcpServer = async (options: FunctionMcpServerOptions): Promi
     });
 
     server.setRequestHandler(CallToolRequestSchema, async (request, extra): Promise<CallToolResult> => {
-        const { routes } = toolsNow();
+        const tool = toolsNow().routes.has(request.params.name) ? request.params.name : undefined;
 
-        return reportToolCall(options.onToolCall, routes.has(request.params.name) ? request.params.name : undefined, async (): Promise<CallToolResult> => {
+        return reportToolCall(options.onToolCall, tool, async (): Promise<CallToolResult> => {
             let lease: ClientLease | undefined;
 
             try {
@@ -555,7 +555,7 @@ const createFunctionMcpServer = async (options: FunctionMcpServerOptions): Promi
 
             // The lease keeps the client open until this call ends, even if the URL moves on meanwhile.
             try {
-                return await callFunctionTool(lease.client, routes, request.params.name, request.params.arguments ?? {}, allowWrites, context);
+                return await callFunctionTool(lease.client, toolsNow().routes, request.params.name, request.params.arguments ?? {}, allowWrites, context);
             } finally {
                 lease.done();
             }

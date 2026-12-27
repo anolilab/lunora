@@ -354,7 +354,12 @@ export const toolCalled = internalMutation.input({ durationMs: v.number(), ok: v
 ```ts
 // in the route
 const server = await createToolServer(info, tools, undefined, {
-    onToolCall: (call) => ctx.waitUntil?.(ctx.runMutation(internal.usage.toolCalled, call)),
+    onToolCall: async (call) => {
+        const recorded = ctx.runMutation(internal.usage.toolCalled, call);
+
+        ctx.waitUntil?.(recorded);
+        await recorded;
+    },
 });
 ```
 

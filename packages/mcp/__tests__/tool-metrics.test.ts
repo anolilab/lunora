@@ -83,6 +83,25 @@ describe("onToolCall", () => {
         await expect(callComposed("answers", async () => new Promise<void>(() => {}))).resolves.toStrictEqual(expected);
     });
 
+    it("never reports a negative time when the clock steps back during a call", async () => {
+        expect.assertions(1);
+
+        const report = vi.fn<OnToolCall>();
+        const server = await createToolServer({ name: "test", version: "1.0.0" }, tools, undefined, { onToolCall: report });
+        let now = 1_000_000;
+        // Each read of the clock is earlier than the one before.
+        const clock = vi.spyOn(Date, "now").mockImplementation(() => {
+            now -= 1000;
+
+            return now;
+        });
+
+        await serveStateless(server, callRequest("answers"));
+        clock.mockRestore();
+
+        expect(report).toHaveBeenCalledWith({ durationMs: 0, ok: true, tool: "answers" });
+    });
+
     it("is told by the function server, which names a closed write and no made-up tool", async () => {
         expect.assertions(1);
 
