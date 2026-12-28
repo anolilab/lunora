@@ -12,6 +12,7 @@ import { ChevronRight } from "lucide-react";
 import type { CSSProperties, FC } from "react";
 import { use, useMemo } from "react";
 
+import { MobileDocsNav } from "@/components/docs/mobile-docs-nav";
 import JsonLd from "@/components/seo/json-ld";
 import { ArticleHeader } from "@/kit/page-header";
 import { docsClient } from "@/lib/docs-collections";
@@ -287,7 +288,10 @@ const Page = () => {
                     // Page gutters: 20 / 34 / 40 / 70px as the viewport grows. Stepped rather
                     // than a clamp so the widths are the ones asked for exactly.
                     className: "bg-background px-5 sm:px-[34px] md:px-10 xl:px-[70px]",
-                    style: { "--fd-header-height": "var(--site-nav-height)", "--fd-layout-width": "100%" } as CSSProperties,
+                    style: {
+                        "--fd-header-height": "calc(var(--site-nav-height) + var(--fd-mobile-docs-nav-height))",
+                        "--fd-layout-width": "100%",
+                    } as CSSProperties,
                 }}
                 nav={{
                     enabled: false,
@@ -308,6 +312,7 @@ const Page = () => {
                 }}
                 tree={tree}
             >
+                <MobileDocsNav />
                 <DocsContent lastModified={data.lastModified} path={data.path} />
             </DocsLayout>
 

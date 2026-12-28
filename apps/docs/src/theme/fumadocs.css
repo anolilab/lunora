@@ -11,6 +11,18 @@
  * expressed as a variable — square corners, and the fixed-navbar offsets.
  */
 
+/* The docs menu bar only exists below md; its height is folded into the
+   header offset so the TOC popover docks below it instead of underneath it. */
+:root {
+    --fd-mobile-docs-nav-height: 0px;
+}
+
+@media (width < 48rem) {
+    :root {
+        --fd-mobile-docs-nav-height: 3rem;
+    }
+}
+
 /* `.dark` (from fumadocs' neutral theme) also sets these, so the site mapping
    is written at equal specificity and later in the cascade to win. */
 :root,
@@ -38,6 +50,7 @@
    into its markup, so there is no variable to turn down — but pills and status
    dots (`rounded-full`) must stay round, hence the exclusion. */
 #nd-sidebar [class*="rounded-"]:not([class*="rounded-full"]),
+#nd-sidebar-mobile [class*="rounded-"]:not([class*="rounded-full"]),
 #nd-page [class*="rounded-"]:not([class*="rounded-full"]),
 #nd-toc [class*="rounded-"]:not([class*="rounded-full"]),
 #nd-subnav [class*="rounded-"]:not([class*="rounded-full"]) {
@@ -58,11 +71,24 @@
     height: calc(100dvh - var(--fd-header-height, var(--site-nav-height)));
 }
 
+/* Mobile drawer: the same canvas, hairline and square corners as the desktop
+   sidebar, docked below the fixed site navbar so its close button is reachable. */
+#nd-sidebar-mobile {
+    background-color: var(--site-canvas);
+    border-left: 1px solid var(--site-hairline);
+    top: var(--site-nav-height);
+}
+
+#nd-sidebar-mobile > div:first-child {
+    border-bottom: 1px solid var(--site-hairline);
+}
+
 /* Sidebar section labels read as the same mono micro-label used everywhere
    else on the site. Matched on the element rather than a class: nav entries
    are anchors and buttons, so a bare `p` in the sidebar is a section label —
    a selector that survives their utility-class churn. */
-#nd-sidebar p {
+#nd-sidebar p,
+#nd-sidebar-mobile p {
     font-family: var(--font-mono);
     font-size: var(--site-text-kicker);
     letter-spacing: 0.12em;
