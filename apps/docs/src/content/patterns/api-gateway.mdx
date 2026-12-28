@@ -1,21 +1,12 @@
-A Worker's bundle has a size limit, and a growing API that pulls in every
-partner SDK eventually reaches it. Split the API into sibling Workers, keep one
-public Lunora app as the gateway, and let it route `/v1/*` by prefix over
-service bindings. Clients see one hostname; each service deploys on its own.
+A Worker has a bundle size limit. When one API pulls in every partner SDK and still has to fit, split it into sibling Workers and keep one public Lunora app as the gateway. Clients keep one hostname, and each service deploys on its own.
 
 ## When to use it
 
-Use a gateway when the API no longer fits one Worker or when teams need
-independent deploy schedules and CPU budgets. Keep the API in one Lunora app
-while it fits: a Lunora app already groups code into [modules](/docs/concepts/modules)
-without splitting Workers, and functions that share tables must stay in one
-Worker to keep transactions and live queries.
+Reach for a gateway when the API no longer fits one Worker, or when teams need separate deploy schedules and CPU budgets. While the API still fits, keep it in one Lunora app. [Modules](/docs/concepts/modules) organize the code without splitting Workers, and functions that share tables need one Worker for transactions and live queries.
 
 ## How it works
 
-The gateway is a Lunora app. Every sibling Worker is declared under `services`
-in `lunora.config.ts`, which writes the service bindings and deploys each
-service before the app:
+The gateway is a Lunora app. Declare each sibling Worker as a service in `lunora.config.ts`. Codegen writes the service bindings and `lunora deploy` deploys every service before the gateway.
 
 ```ts title="lunora.config.ts"
 export default {
@@ -23,167 +14,58 @@ export default {
         // RPC services expose typed methods on `ctx.services.<key>`.
         users: { dir: "./services/users", entrypoint: "UsersService" },
         orders: { dir: "./services/orders", entrypoint: "OrdersService" },
-        billing: { dir: "./services/billing", entrypoint: "BillingService" },
-        search: { dir: "./services/search" },
     },
 };
 ```
 
-Keep the route table in one module and match whole segments, longest prefix
-first. A plain `startsWith` lets `/v1/feed` swallow `/v1/feedbacks`.
+Match routes by whole segment, longest prefix first. A plain `startsWith` lets `/v1/feed` catch `/v1/feedbacks`.
 
 ```ts title="lunora/routes.ts"
-export type ServiceName = "users" | "orders" | "billing" | "search";
-
-const TABLE: ReadonlyArray<readonly [prefix: string, service: ServiceName]> = [
+const TABLE = [
     ["/v1/users", "users"],
-    ["/v1/sessions", "users"],
     ["/v1/orders", "orders"],
-    ["/v1/refunds", "orders"],
-    ["/v1/billing", "billing"],
-    ["/v1/search", "search"],
-];
+] as const;
 
-export const matchRoute = (pathname: string): { prefix: string; service: ServiceName } | null => {
-    for (const [prefix, service] of [...TABLE].sort((a, b) => b[0].length - a[0].length)) {
-        if (pathname === prefix || pathname.startsWith(`${prefix}/`)) {
-            return { prefix, service };
-        }
-    }
+export const matchRoute = (pathname: string) => {
+    const sorted = [...TABLE].sort((a, b) => b[0].length - a[0].length);
 
-    return null;
+    return sorted.find(([prefix]) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 };
 ```
 
-An HTTP route cannot call `ctx.services` directly: a service call is external
-I/O, so it belongs in an action. The gateway's `lunora/http.ts` matches the
-path, forwards through one action, and returns the service's status and body.
+An HTTP route cannot call `ctx.services` directly. Put the service call in an action and call it from `lunora/http.ts`; the action returns the status and body the route sends back.
 
 ```ts title="lunora/gateway.ts"
 import { action, v } from "@/lunora/_generated/server";
 
 export const proxy = action
     .input({
-        service: v.union(v.literal("users"), v.literal("orders"), v.literal("billing"), v.literal("search")),
+        body: v.optional(v.string()),
         method: v.string(),
         path: v.string(),
-        body: v.optional(v.string()),
-        requestId: v.optional(v.string()),
+        service: v.union(v.literal("users"), v.literal("orders")),
     })
     .action(async ({ ctx, args }) => {
-        const requestId = args.requestId ?? ctx.newId();
-        const headers: Record<string, string> = { "x-request-id": requestId };
-        const sendsBody = args.body !== undefined && args.method !== "GET" && args.method !== "HEAD";
+        const target = args.service === "users" ? ctx.services.users : ctx.services.orders;
+        const response = await target.fetch(`https://${args.service}${args.path}`, {
+            method: args.method,
+            ...(args.body === undefined ? {} : { body: args.body }),
+        });
 
-        if (sendsBody) {
-            headers["content-type"] = "application/json";
-        }
-
-        const init: RequestInit = { headers, method: args.method, ...(sendsBody ? { body: args.body } : {}) };
-        const target =
-            args.service === "users"
-                ? ctx.services.users
-                : args.service === "orders"
-                  ? ctx.services.orders
-                  : args.service === "billing"
-                    ? ctx.services.billing
-                    : ctx.services.search;
-        const response = await target.fetch(`https://${args.service}${args.path}`, init);
-
-        return {
-            body: await response.text(),
-            contentType: response.headers.get("content-type") ?? "application/json",
-            requestId,
-            status: response.status,
-        };
+        return { body: await response.text(), status: response.status };
     });
 ```
 
-```ts title="lunora/http.ts"
-import { httpAction, httpRouter } from "lunorash/server";
-
-import { api } from "@/lunora/_generated/api";
-import { matchRoute } from "./routes";
-
-const FORWARDED = new Set(["DELETE", "GET", "HEAD", "PATCH", "POST", "PUT"]);
-
-export const app = httpRouter();
-
-app.all(
-    "/v1/*",
-    httpAction(async (ctx, request) => {
-        const url = new URL(request.url);
-        const match = matchRoute(url.pathname);
-
-        if (!match) {
-            return Response.json({ error: "not_found" }, { status: 404 });
-        }
-
-        if (!FORWARDED.has(request.method)) {
-            return Response.json({ error: "method_not_allowed" }, { status: 405 });
-        }
-
-        const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.text();
-        const result = await ctx.runAction(api.gateway.proxy, {
-            body,
-            method: request.method,
-            path: `${url.pathname}${url.search}`,
-            requestId: request.headers.get("x-request-id") ?? undefined,
-            service: match.service,
-        });
-
-        return new Response(result.body, {
-            headers: { "content-type": result.contentType, "x-request-id": result.requestId },
-            status: result.status,
-        });
-    }),
-);
-```
-
-For a byte stream or a WebSocket upgrade, skip the action and hand the raw
-request to the binding in a Hono handler registered before the `/v1/*` route:
-
-```ts title="lunora/http.ts"
-app.all("/v1/orders/live", (c) => {
-    const bindings = c.env as { SERVICE_ORDERS: { fetch: (request: Request) => Promise<Response> } };
-
-    return bindings.SERVICE_ORDERS.fetch(c.req.raw);
-});
-```
-
-Each service keeps its own public surface. Publish selected procedures with
-`.expose({ rest: true })` so they also have a REST URL and appear in that app's
-generated OpenAPI document; `lunora codegen` emits it as
-`_generated/openapi.ts`. Lunora does not merge several services' documents for
-you.
-
-Mount the exported router on the Worker entry with `.httpRouter(app)` (or `createWorker({ httpRouter: app })`).
+Keep `x-request-id` on the request when the caller sends one, and return it on the response so logs across services line up. For a byte stream or a WebSocket upgrade, skip the action and hand the raw request to the binding from a Hono route in `lunora/http.ts`. Mount the exported router with `.httpRouter(app)`.
 
 ## Common pitfalls
 
-**A short prefix swallows a longer one.** Match whole segments and sort by
-prefix length descending, as `matchRoute` does. Otherwise `/v1/feed` catches
-`/v1/feedbacks` and the request reaches the wrong Worker.
+**A short prefix swallows a longer one.** Match whole segments and try the longest prefix first. Otherwise `/v1/feed` catches `/v1/feedbacks` and the request lands on the wrong Worker.
 
-**A `GET` with a body fails downstream.** `new Request(url, { method: "GET",
-body })` throws. The gateway's action drops the body for `GET` and `HEAD`, and
-keeps the client's request id on both the action call and the response.
+**A `GET` with a body breaks the proxy.** Drop the body for `GET` and `HEAD` before building the outgoing request. Otherwise the `Request` constructor throws and the gateway answers 500.
 
-**Services deploy before the gateway.** `lunora deploy` deploys every declared
-service first, then the app. A binding to a Worker that does not exist yet fails
-validation with error 10143. Remove a deleted service from `lunora.config.ts`
-before deploying the gateway.
+**Deploy the services first.** `lunora deploy` deploys declared services before the app. A binding to a Worker that does not exist fails with error 10143. Remove the binding before deleting a service.
 
-**A new route 404s until the gateway knows about it.** A route that works in a
-service still needs its prefix in `TABLE`. Add the prefix in the same change as
-the route, and keep the table tested.
+**Services are public by default.** Set `"workers_dev": false` and `"preview_urls": false` in each service's `wrangler.jsonc`, or callers can skip the gateway's auth and rate limits.
 
-**Services are reachable on `workers.dev` by default.** Set `"workers_dev":
-false` and `"preview_urls": false` in each service's `wrangler.jsonc` unless it
-also has a deliberate public route, or callers can skip the gateway's auth and
-rate limits.
-
-**The action buffers the body.** The action-based proxy forwards JSON as text.
-Requests larger than an action argument should allow, or responses that stream,
-belong on the raw Hono route over the binding. If services call each other with
-signed `identity: true`, keep the chain inside the four-hop service depth limit.
+**The action path buffers.** Use it for JSON. Streams and WebSocket upgrades belong on a raw Hono route over the service binding, and keep the action small: a service call is a separate Worker invocation.

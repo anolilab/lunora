@@ -1,152 +1,19 @@
-Forecast hourly metrics with Clairic on Workers AI from a cron job, store the
-p10–p90 band in global tables, and flag the hours whose actual value lands
-outside the band forecast for them. A value inside the band is normal, however
-spiky the chart looks.
+Forecast hourly metrics with Clairic on Workers AI from a cron job. Keep the p10 to p90 band in global tables and flag any actual value that lands outside it. A value inside the band is normal, however jagged the chart looks.
 
 ## When to use it
 
-Use a forecast when "normal" moves with the hour of the day. It is the wrong
-tool for a hard limit: alert directly when a disk is full at 100%. Clairic
-takes one metric's history and returns a median and an 80% band for each hour
-ahead; you act on the actual value leaving the band.
+Use a forecast when "normal" moves with the hour of the day. It is the wrong tool for a hard limit: alert directly when a disk is full at 100%. Clairic takes one metric's history and returns a median plus an 80% band for each hour ahead. Act when the actual value leaves the band.
 
 ## How it works
 
-Keep the observations, the latest forecast and the breaches in `.global()`
-tables. A `metrics` table gives the cron its work list without scanning every
-observation.
+Store `observations`, `forecasts` and `breaches` in `.global()` tables. A `metrics` table gives the cron its work list without scanning every observation. Observations arrive through an action gated by your identity resolver. A mutation validates that each hour is on the hour and each value is at least 0, upserts the row and records the metric.
 
-```ts title="lunora/schema.ts"
-import { defineSchema, defineTable, v } from "lunorash/server";
-
-export default defineSchema({
-    metrics: defineTable({
-        name: v.string(),
-        lastHour: v.number(),
-    })
-        .global()
-        .index("by_name", ["name"], { unique: true }),
-
-    observations: defineTable({
-        metric: v.string(),
-        hour: v.number(),
-        value: v.number(),
-    })
-        .global()
-        .index("by_metric_hour", ["metric", "hour"], { unique: true }),
-
-    forecasts: defineTable({
-        metric: v.string(),
-        startHour: v.number(),
-        p10: v.array(v.number()),
-        p50: v.array(v.number()),
-        p90: v.array(v.number()),
-        createdAt: v.number(),
-    })
-        .global()
-        .index("by_metric", ["metric"], { unique: true }),
-
-    breaches: defineTable({
-        metric: v.string(),
-        hour: v.number(),
-        value: v.number(),
-        p10: v.number(),
-        p90: v.number(),
-    })
-        .global()
-        .index("by_metric_hour", ["metric", "hour"], { unique: true }),
-});
-```
-
-Observations arrive through an action gated by your identity resolver (for
-example a bearer token for an ingest client). The mutation upserts hourly rows
-and records the metric so the cron can find it.
-
-```ts title="lunora/forecast.ts"
-import { LunoraError } from "@lunora/errors";
-import { action, internalMutation, internalQuery, v } from "@/lunora/_generated/server";
-
-import { internal } from "./_generated/internal";
-
-const HOUR = 3_600;
-
-const points = v
-    .array(v.object({ hour: v.number(), value: v.number() }))
-    .min(1)
-    .max(1_000);
-
-export const ingest = action.input({ metric: v.string().max(64), points }).action(async ({ ctx, args }) => {
-    if (ctx.auth.userId === null) {
-        throw new LunoraError("UNAUTHORIZED", "ingest needs an authenticated identity");
-    }
-
-    return ctx.runMutation(internal.forecast.record, args);
-});
-
-export const record = internalMutation.input({ metric: v.string().max(64), points }).mutation(async ({ ctx, args }) => {
-    let newest = 0;
-
-    for (const point of args.points) {
-        if (!Number.isInteger(point.hour) || point.hour % HOUR !== 0 || point.value < 0) {
-            throw new Error("each point needs an hour on the hour and a value of at least 0");
-        }
-
-        newest = Math.max(newest, point.hour);
-
-        const existing = await ctx.db
-            .query("observations")
-            .withIndex("by_metric_hour", (q) => q.eq("metric", args.metric).eq("hour", point.hour))
-            .first();
-
-        if (existing) {
-            await ctx.db.observations.patch(existing._id, { value: point.value });
-        } else {
-            await ctx.db.insert("observations", { metric: args.metric, hour: point.hour, value: point.value });
-        }
-    }
-
-    const metric = await ctx.db
-        .query("metrics")
-        .withIndex("by_name", (q) => q.eq("name", args.metric))
-        .first();
-
-    if (metric) {
-        await ctx.db.metrics.patch(metric._id, { lastHour: Math.max(metric.lastHour, newest) });
-    } else {
-        await ctx.db.insert("metrics", { name: args.metric, lastHour: newest });
-    }
-
-    return { stored: args.points.length };
-});
-
-export const listMetrics = internalQuery.query(async ({ ctx }) => ctx.db.query("metrics").take(50));
-
-export const loadMetric = internalQuery.input({ metric: v.string() }).query(async ({ ctx, args }) => {
-    const history = await ctx.db
-        .query("observations")
-        .withIndex("by_metric_hour", (q) => q.eq("metric", args.metric))
-        .order("desc")
-        .take(1_024);
-    const previous = await ctx.db
-        .query("forecasts")
-        .withIndex("by_metric", (q) => q.eq("metric", args.metric))
-        .first();
-
-    return { history, previous };
-});
-```
-
-`cronJobs` declares the schedule once; codegen writes `triggers.crons` into
-`wrangler.jsonc`. The internal action runs one Clairic call per metric in
-parallel. It reads the newest contiguous run of hourly values (up to 1,024),
-checks the newest value against the band forecast an hour ago, then asks for
-the next 24 hours. Each step comes back as `p10`, `median` and `p90`; the
-result is validated before it replaces the stored band.
+Cron scheduling lives in `lunora/crons.ts`:
 
 ```ts title="lunora/crons.ts"
 import { cronJobs } from "@lunora/scheduler";
 
-import { internal } from "@/lunora/_generated/internal";
+import { internal } from "./_generated/internal";
 
 const crons = cronJobs();
 
@@ -155,173 +22,71 @@ crons.hourly("forecast metrics", { minuteUTC: 5 }, internal.forecast.run, {});
 export default crons;
 ```
 
+The internal action runs one Clairic call per metric in parallel. It reads the newest contiguous hourly run (up to 1,024 points), checks the latest value against the band stored an hour ago, and records a breach when it falls outside. Then it asks for the next 24 hours. The state carries the current time and the complete forecast window, so the model does not have to guess the date.
+
 ```ts title="lunora/forecast.ts"
-import { NonRetryableError } from "@lunora/workflow";
-
 import { internal } from "./_generated/internal";
-import { internalAction, internalMutation, v } from "./_generated/server";
-
-const band = v.object({ p10: v.array(v.number()), p50: v.array(v.number()), p90: v.array(v.number()) });
-
-export const save = internalMutation.input({ metric: v.string(), startHour: v.number(), createdAt: v.number(), band }).mutation(async ({ ctx, args }) => {
-    const existing = await ctx.db
-        .query("forecasts")
-        .withIndex("by_metric", (q) => q.eq("metric", args.metric))
-        .first();
-    const fields = { createdAt: args.createdAt, startHour: args.startHour, ...args.band };
-
-    if (existing) {
-        await ctx.db.forecasts.patch(existing._id, fields);
-    } else {
-        await ctx.db.insert("forecasts", { metric: args.metric, ...fields });
-    }
-});
-
-export const flagBreach = internalMutation
-    .input({ metric: v.string(), hour: v.number(), value: v.number(), p10: v.number(), p90: v.number() })
-    .mutation(async ({ ctx, args }) => {
-        const existing = await ctx.db
-            .query("breaches")
-            .withIndex("by_metric_hour", (q) => q.eq("metric", args.metric).eq("hour", args.hour))
-            .first();
-
-        if (!existing) {
-            await ctx.db.insert("breaches", args);
-        }
-    });
+import { internalAction } from "./_generated/server";
 
 const HOUR = 3_600;
 const HORIZON = 24;
-const MIN_HISTORY = 48;
-const BOUND_SPANS = 10;
 const TIMEOUT_MS = 15_000;
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
-const iso = (hour: number): string => `${new Date(hour * 1_000).toISOString().slice(0, 16)}Z`;
-
-const bounds = (values: number[]) => {
-    const lo = Math.min(...values);
-    const hi = Math.max(...values);
-    const span = Math.max(hi - lo, Math.abs(hi) * 0.1, Math.abs(lo) * 0.1, 1);
-
-    return { min: Math.max(0, lo - BOUND_SPANS * span), max: hi + BOUND_SPANS * span };
-};
-
-const parseBand = (raw: unknown) => {
-    if (!isRecord(raw) || raw.truncated !== false || !isRecord(raw.answers) || !isRecord(raw.answers.forecast)) {
-        throw new NonRetryableError("Clairic response is invalid");
-    }
-
-    const steps = raw.answers.forecast.steps;
-
-    if (!Array.isArray(steps) || steps.length !== HORIZON) {
-        throw new NonRetryableError("Clairic returned the wrong number of steps");
-    }
-
-    const band = { p10: [] as number[], p50: [] as number[], p90: [] as number[] };
-
-    for (const step of steps) {
-        if (!isRecord(step) || !isFiniteNumber(step.p10) || !isFiniteNumber(step.median) || !isFiniteNumber(step.p90)) {
-            throw new NonRetryableError("Clairic step is invalid");
-        }
-
-        const [p10, p50, p90] = [step.p10, step.median, step.p90].sort((a, b) => a - b);
-
-        band.p10.push(p10);
-        band.p50.push(p50);
-        band.p90.push(p90);
-    }
-
-    return band;
-};
-
 export const run = internalAction.action(async ({ ctx }) => {
-    const now = Date.now();
-    const nowHour = Math.floor(now / (HOUR * 1_000)) * HOUR;
+    const now = Math.floor(Date.now() / (HOUR * 1_000)) * HOUR;
     const metrics = await ctx.runQuery(internal.forecast.listMetrics, {});
     const results = await Promise.allSettled(
         metrics.map(async ({ name }) => {
-            const { history: newestFirst, previous } = await ctx.runQuery(internal.forecast.loadMetric, { metric: name });
-            const history = newestFirst.toReversed();
-            const latest = history.at(-1);
+            const history = await ctx.runQuery(internal.forecast.series, { metric: name });
+            await ctx.runMutation(internal.forecast.checkLatest, { metric: name, history });
 
-            if (!latest || nowHour - latest.hour > 2 * HOUR) {
-                return;
-            }
-
-            if (previous) {
-                const index = (latest.hour - previous.startHour) / HOUR;
-                const p10 = previous.p10[index];
-                const p90 = previous.p90[index];
-
-                if (p10 !== undefined && p90 !== undefined && (latest.value < p10 || latest.value > p90)) {
-                    await ctx.runMutation(internal.forecast.flagBreach, { metric: name, hour: latest.hour, value: latest.value, p10, p90 });
-                    ctx.log.warn("metric left its forecast band", { metric: name, hour: iso(latest.hour), value: latest.value, p10, p90 });
-                }
-            }
-
-            if (history.length < MIN_HISTORY) {
+            if (history.length < 48) {
                 return;
             }
 
             const values = history.map((point) => point.value);
-            const start = latest.hour + HOUR;
+            const start = history.at(-1)!.hour + HOUR;
+            const bounds = historyBounds(values); // 10 history spans either side, floored at 0
+
             const raw = await ctx.ai.run(
                 "@cf/cloudflare/clairic",
                 {
                     model: "clairic",
                     state: [
-                        `Current time: ${iso(nowHour)}`,
+                        `Current time: ${iso(now)}`,
                         `Series ${name}, one observation every ${HOUR} seconds, oldest first:`,
                         values.join(", "),
                         `Forecast: the next ${HORIZON} observations, from ${iso(start)} to ${iso(start + (HORIZON - 1) * HOUR)}.`,
                     ].join("\n"),
-                    fields: { forecast: { type: "forecast", horizon: HORIZON, interval: "hour", ...bounds(values) } },
+                    fields: { forecast: { type: "forecast", horizon: HORIZON, interval: "hour", ...bounds } },
                 },
                 { signal: AbortSignal.timeout(TIMEOUT_MS) },
             );
 
-            await ctx.runMutation(internal.forecast.save, { metric: name, startHour: start, band: parseBand(raw), createdAt: now });
+            await ctx.runMutation(internal.forecast.save, { band: parseBand(raw), metric: name });
         }),
     );
 
-    results.forEach((result, index) => {
+    results.forEach((result) => {
         if (result.status === "rejected") {
-            ctx.log.error("forecast failed, keeping the previous one", { metric: metrics[index]?.name, error: String(result.reason) });
+            ctx.log.error("forecast failed, keeping the previous band", { error: String(result.reason) });
         }
     });
 });
 ```
 
-`save` and `flagBreach` are internal mutations that upsert by `metric` and
-`metric + hour`. A `getForecast` query returns the stored band and the last 20
-breaches; mount it on an `httpRoute` or publish it with
-`.expose({ rest: true })` for the dashboard.
+`parseBand` refuses a response unless `truncated` is `false` and `answers.forecast.steps` has exactly 24 entries, each with finite `p10`, `median` and `p90` values. `GET /forecast?metric=signups` reads the stored band and the last 20 breaches through a query exposed on an `httpRoute`.
 
 ## Common pitfalls
 
-**A wide range costs resolution.** Clairic clips to `[min, max]` and spreads
-its precision across that range. Bounds ten spans either side of the history
-keep the forecast accurate; a hundred do not. Set the range from the history
-with some room, and keep a known floor such as 0.
+**A wide range costs resolution.** Clairic clips to `[min, max]` and spreads precision across that range. Bounds ten spans either side of the history keep the forecast accurate; bounds a hundred spans out do not. Set the range from the history with some room and keep a known floor such as 0.
 
-**Stretching the range for one value gives nonsense.** If you tell Clairic
-about a planned change far above the history and widen the range to include
-it, the forecast invents drops and negative rates. Extend the range only
-far enough to cover the value.
+**Stretching the range for one value gives nonsense.** If you tell Clairic about a planned value far above the history and widen the range to include it, the forecast invents drops and negative rates. Extend the range only far enough to cover that one value.
 
-**One call, one metric.** Two series in one state come back as a single
-forecast that mixes both, and adding previous days makes the forecast worse.
-Send one metric and one list of numbers, in parallel as `run` does.
+**One call, one metric.** Two series in one state come back as a single forecast that mixes both, and adding previous days makes it worse. Send one metric and one list of numbers per call.
 
-**Clairic does not know the time.** Put the current time and the forecast
-window in the state, or its calendar knowledge is missing.
+**Put the current time in the state.** Clairic does not know the date unless the state says so. Include the current time and the forecast window.
 
-**The limits are 1,024 points in and 64 steps out.** Keep the newest 1,024
-values, check the history minimum before calling, and fail in your code with
-a clear error instead of at the model.
+**The limits are 1,024 points in and 64 steps out.** Keep the newest 1,024 values and check the history minimum in code before calling. Fail there with a clear error rather than at the model.
 
-**Trust the band, not the median.** The p10–p90 interval is the forecast you
-alert on; a median that misses while the value stays inside the band is not
-an anomaly.
+**Act on the band, not the median.** The p10 to p90 interval is what you alert on. A median miss while the actual value stays inside the band is not an anomaly.

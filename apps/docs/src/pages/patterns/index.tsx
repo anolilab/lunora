@@ -88,7 +88,7 @@ const Patterns: FC = () => {
                     </>
                 }
                 breadcrumb={[{ label: "Lunora", to: "/" }, { label: "Patterns" }]}
-                lead="Twenty-one production architectures, rebuilt the Lunora way. Each page maps a Cloudflare building block to the Lunora primitive that replaces it, with the code to run it and the pitfalls that bite in production."
+                lead="Twenty-one production architectures, rebuilt the Lunora way. Each page shows how the pieces connect, maps every Cloudflare building block to the Lunora primitive that replaces it, and ends with the pitfalls that bite in production."
                 meta={`${String(patterns.length)} patterns`}
                 title="Patterns, not boilerplate."
             />

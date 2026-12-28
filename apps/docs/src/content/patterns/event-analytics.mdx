@@ -1,87 +1,30 @@
-Keep every event in an Iceberg table on R2 through Pipelines, and send a
-weighted sample to Analytics Engine so dashboards answer in under a second.
-Both stores are written from the same action: the lake is the complete record,
-Analytics Engine is the fast aggregate.
+Store every event in an Iceberg table on R2 through Pipelines, and send a weighted sample to Analytics Engine for fast charts. The lake holds the complete record; Analytics Engine answers the dashboard in under a second.
 
 ## When to use it
 
-Use this when you want product analytics — every click stored, a fast chart on
-top, and raw rows readable later by Spark, DuckDB or Snowflake. If you only
-need counts, Analytics Engine alone is simpler. If every answer must be exact,
-read the lake through [R2 SQL](/patterns/r2-sql) and accept seconds per query.
+Use this when you need raw rows for later analysis and a fast aggregate over the last few weeks. If you only need counts, Analytics Engine alone is simpler. If every answer must be exact, query the lake with [R2 SQL](/patterns/r2-sql) and accept seconds per query.
 
 ## How it works
 
-`ctx.pipelines.send()` and `ctx.analytics.writeDataPoint()` are both available
-on an action. Send the full batch to Pipelines first, in chunks measured below
-4 MB, then write at most 200 Analytics Engine points spread evenly across the
-batch. A failed Pipelines send returns an error so the app retries the batch;
-Analytics Engine is fire-and-forget and never blocks the event.
+An action sends the full batch to Pipelines first, in chunks measured below 4 MB. Only after that succeeds does it write Analytics Engine points. A failed Pipelines send returns an error so the app retries the batch. Analytics Engine is fire-and-forget and never blocks an event.
+
+Write at most 200 Analytics Engine points per invocation and give each point a weight, so a sampled batch can be scaled back to the full total. Keep the blobs to fixed values and short labels; Analytics Engine has no null, so a missing duration becomes `-1` and averages skip that value.
 
 ```ts title="lunora/events.ts"
 import { action, v } from "@/lunora/_generated/server";
 
-const MAX_CHUNK_BYTES = 4 * 1024 * 1024;
 const MAX_POINTS = 200;
-const encoder = new TextEncoder();
 
-const eventValidator = v.object({
-    type: v.string().max(128),
-    path: v.optional(v.string().max(512)),
-    country: v.optional(v.string().max(2)),
-    durationMs: v.optional(v.number()),
-    properties: v.optional(v.record(v.string(), v.string())),
-});
-
-type EventInput = {
-    type: string;
-    path?: string;
-    country?: string;
-    durationMs?: number;
-    properties?: Record<string, string>;
-};
-
-const toRow = (event: EventInput) => {
-    const entries = Object.entries(event.properties ?? {}).slice(0, 64);
-    const split = (value: string) => value.slice(0, 1_024);
-
-    return {
-        timestamp: new Date().toISOString(),
-        type: event.type,
-        path: event.path ?? "",
-        country: event.country ?? "",
-        durationMs: event.durationMs ?? -1,
-        propNames: entries.map(([name]) => split(name)),
-        propValues: entries.map(([, value]) => split(value)),
-    };
-};
-
-export const ingest = action.input({ events: v.array(eventValidator).min(1).max(1000) }).action(async ({ ctx, args }) => {
+export const ingest = action.input({ events: v.array(eventValidator).min(1).max(1_000) }).action(async ({ ctx, args }) => {
     const rows = args.events.map(toRow);
 
-    for (let index = 0; index < rows.length;) {
-        const chunk: typeof rows = [];
-        let bytes = 0;
-
-        while (index < rows.length) {
-            const size = encoder.encode(JSON.stringify(rows[index])).length;
-
-            if (bytes + size > MAX_CHUNK_BYTES && chunk.length > 0) {
-                break;
-            }
-
-            chunk.push(rows[index]);
-            bytes += size;
-            index += 1;
-        }
-
+    for (const chunk of chunkByBytes(rows, 4 * 1024 * 1024)) {
         await ctx.pipelines.send(chunk);
     }
 
-    // Weighted sample: one point per `step` events, carrying the weight in double2.
     const step = Math.max(1, Math.ceil(args.events.length / MAX_POINTS));
     const kept = args.events.filter((_, index) => index % step === 0).slice(0, MAX_POINTS);
-    const weight = kept.length === 0 ? 1 : args.events.length / kept.length;
+    const weight = args.events.length / Math.max(kept.length, 1);
 
     for (const event of kept) {
         ctx.analytics.writeDataPoint({
@@ -95,92 +38,18 @@ export const ingest = action.input({ events: v.array(eventValidator).min(1).max(
 });
 ```
 
-Two reads sit behind the two stores. `/stats` queries Analytics Engine through
-`ctx.analyticsSql.query()` and multiplies your weight by Analytics Engine's own
-sampling interval. `/events` reads exact rows from the lake with `ctx.r2sql`
-and bounds both `__ingest_ts` (the partition column Pipelines adds) and the
-event's `timestamp`.
-
-```ts title="lunora/events.ts"
-import { desc, sql } from "@lunora/bindings/r2sql";
-import { LunoraError } from "@lunora/errors";
-import { action, v } from "@/lunora/_generated/server";
-
-const GROUP_COLUMN = { type: "blob2", path: "blob3", country: "blob4" } as const;
-
-export const stats = action
-    .input({ groupBy: v.optional(v.union(v.literal("type"), v.literal("path"), v.literal("country"))), hours: v.optional(v.number()) })
-    .action(async ({ ctx, args }) => {
-        const hours = Math.min(Math.max(args.hours ?? 24, 1), 24 * 90);
-        const since = new Date(Date.now() - hours * 3_600_000).toISOString();
-        const column = GROUP_COLUMN[args.groupBy ?? "type"];
-
-        // The column comes from a literal map; only the time bound is a parameter.
-        const { rows } = await ctx.analyticsSql.query<{ bucket: string; events: number }>(
-            `SELECT ${column} AS bucket, SUM(double2 * _sample_interval) AS events
-             FROM events.analyticsEngine."ANALYTICS"
-             WHERE timestamp >= $since AND blob1 = 'event'
-             GROUP BY bucket ORDER BY events DESC LIMIT 50`,
-            { since },
-        );
-
-        return rows;
-    });
-
-export const events = action
-    .input({ type: v.optional(v.string().max(128)), hours: v.optional(v.number()), limit: v.optional(v.number()) })
-    .action(async ({ ctx, args }) => {
-        const hours = Math.min(Math.max(args.hours ?? 24, 1), 24 * 31);
-        const since = new Date(Date.now() - hours * 3_600_000);
-        const limit = Math.min(Math.max(args.limit ?? 100, 1), 500);
-        let query = ctx.r2sql
-            .from("analytics.events")
-            .select("timestamp", "type", "path", "country", "durationMs")
-            .where(sql`__ingest_ts >= ${since}`)
-            .where(sql`timestamp >= ${since}`);
-
-        if (args.type !== undefined) {
-            query = query.where(sql`type = ${args.type}`);
-        }
-
-        try {
-            return (await query.orderBy(desc("timestamp")).limit(limit).run()).rows;
-        } catch (error) {
-            // The table is created by the first committed file.
-            if (error instanceof LunoraError && error.status === 404) {
-                return [];
-            }
-
-            throw error;
-        }
-    });
-```
-
-Slice the aggregate window to 90 days at most: Analytics Engine keeps 90 days
-and ages data out on its own. Send longer questions to the lake.
+Read the two stores back in actions. `/stats` runs `ctx.analyticsSql.query()` against `events.analyticsEngine."ANALYTICS"` and returns `SUM(double2 * _sample_interval)`, because `double2` is your weight and `_sample_interval` is Analytics Engine's own sampling. Refuse a window older than 90 days. `/events` uses `ctx.r2sql.from("analytics.events")` with `sql` tagged conditions on `__ingest_ts` and `timestamp`, and treats a missing table as no rows.
 
 ## Common pitfalls
 
-**A JSON column breaks R2 SQL queries.** `json_get_*` refuses documents over
-2,000 bytes, and one such row fails the whole scan. Store properties as
-parallel lists (`propNames` / `propValues`) or flat columns, as this ingest
-does.
+**A JSON column breaks R2 SQL queries.** `json_get_*` refuses documents over 2,000 bytes, and one such row fails the whole scan. Store properties as parallel lists (`propNames` and `propValues`) or flat columns.
 
-**A Pipelines send is capped at 5 MB.** Size chunks by the serialized stored
-row, not the incoming request; an expanded attribute list can make one row
-several times its input size. The loop above measures every row.
+**A Pipelines send is capped at 5 MB.** Size chunks by serialized stored rows, not by the incoming request. An expanded attribute list can make one row several times its input size.
 
-**Sampling hides rare events.** One event among thousands can get no point.
-Uniform sampling is fine for totals; for rare errors sample per group or read
-small answers from the lake.
+**Sampling hides rare events.** One event among thousands can get no point. Uniform sampling is fine for totals. Sample per group when rare errors matter, or read those from the lake.
 
-**Analytics Engine cannot delete.** Keep personal data and free text out of the
-blob columns. `/stats` refuses windows older than 90 days; use `/events` for
-those.
+**Analytics Engine cannot delete.** Keep personal data and free text out of blob columns. Data ages out after 90 days; send older questions to the lake.
 
-**The lake is about a minute behind.** The sink commits every 60 seconds while
-Analytics Engine sees a point within seconds. For that minute a chart and a row
-list disagree; show the lake's freshness if both appear on one page.
+**The lake is about a minute behind.** The sink commits every 60 seconds while Analytics Engine sees a point within seconds. Charts and row lists disagree during that minute.
 
-**An empty lake answers 404, not zero rows.** Treat the missing table as an
-empty result, not a failure.
+**An empty lake answers 404.** Pipelines creates the table with its first committed file. Return an empty result until then, not an error.

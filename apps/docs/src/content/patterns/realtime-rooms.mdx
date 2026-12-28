@@ -1,19 +1,12 @@
-Build chat rooms where every agent in a room sees every message in real time,
-without polling and without a WebSocket server to run. A sharded table puts one
-Durable Object in charge of each room; Lunora's live queries keep the clients
-in sync and hibernate the idle sockets.
+Build chat rooms where every member sees new messages without polling. A sharded table puts one Durable Object in charge of each room, and live queries keep the clients in sync. Idle sockets hibernate on their own.
 
 ## When to use it
 
-Use a room per natural key — room, document, game, board — when a group of
-clients shares mutable state and needs to see each other's writes. For one-way
-updates from the server, a [live topic stream](/docs/concepts/live-streams) or a
-live query is enough; you do not need a room at all.
+Use a room per natural key: a chat room, document, game or board. Clients share mutable state there and need to see each other's writes. For one-way updates from the server, a [live topic stream](/docs/concepts/live-streams) or a plain live query is enough.
 
 ## How it works
 
-Declare a `.shardBy("roomId")` table. Every query and mutation for a room runs
-on that room's Durable Object, so the shard sees every connection's writes.
+Declare `messages` with `.shardBy("roomId")`. Every query and mutation for a room runs on that room's Durable Object, so the shard sees every write. A room membership table gives you a place to check access.
 
 ```ts title="lunora/schema.ts"
 import { defineSchema, defineTable, v } from "lunorash/server";
@@ -22,7 +15,6 @@ export default defineSchema({
     messages: defineTable({
         roomId: v.string(),
         userId: v.string(),
-        name: v.string(),
         text: v.string().max(2_000),
     })
         .shardBy("roomId")
@@ -37,20 +29,17 @@ export default defineSchema({
 });
 ```
 
-`messages.list` is a normal query: it reads the last 50 messages in the room.
-`messages.send` inserts one row. A query doubles as a subscription, so a
-component calling `useQuery` re-renders when `send` commits — no custom
-broadcast code, no connection map in memory.
+`messages.list` reads the last 50 messages in the room. `messages.send` inserts one row after checking `ctx.auth.userId`. A query doubles as a subscription, so a React component calling `useQuery(api.messages.list, { roomId })` re-renders when `send` commits. No connection map lives in memory, and no custom broadcast code is needed.
 
 ```ts title="lunora/messages.ts"
 import { mutation, query, v } from "@/lunora/_generated/server";
 
-export const list = query.input({ roomId: v.string(), limit: v.optional(v.number()) }).query(async ({ ctx, args }) => {
+export const list = query.input({ roomId: v.string() }).query(async ({ ctx, args }) => {
     const rows = await ctx.db
         .query("messages")
         .withIndex("by_room", (q) => q.eq("roomId", args.roomId))
         .order("desc")
-        .take(Math.min(args.limit ?? 50, 100));
+        .take(50);
 
     return rows.toReversed();
 });
@@ -60,100 +49,22 @@ export const send = mutation.input({ roomId: v.string(), text: v.string().min(1)
         throw new Error("must be signed in");
     }
 
-    const identity = await ctx.auth.getIdentity();
-
-    await ctx.db.insert("messages", {
-        roomId: args.roomId,
-        userId: ctx.auth.userId,
-        name: (identity?.name as string | undefined) ?? "Guest",
-        text: args.text,
-    });
+    await ctx.db.insert("messages", { roomId: args.roomId, userId: ctx.auth.userId, text: args.text });
 });
 ```
 
-The React client passes the room as `shardKey` through the query args:
-
-```tsx title="src/Room.tsx"
-import { api } from "@/lunora/_generated/api";
-import { useMutation, useQuery } from "@lunora/react";
-
-export const Room = ({ roomId }: { roomId: string }) => {
-    const messages = useQuery(api.messages.list, { roomId });
-    const { mutate: send, pending } = useMutation(api.messages.send);
-
-    return (
-        <section>
-            {messages?.map((message) => (
-                <p key={message._id}>
-                    <strong>{message.name}:</strong> {message.text}
-                </p>
-            ))}
-            <button disabled={pending} onClick={() => send({ roomId, text: "hello" })} type="button">
-                Send
-            </button>
-        </section>
-    );
-};
-```
-
-Presence and cursors are ephemeral: nothing is stored and nothing re-runs a
-query. Use a whisper topic for them and declare an authorizer if the topic is
-per-room.
-
-```ts title="lunora/whisper.ts"
-import { onWhisper } from "@lunora/server";
-
-export const authorize = onWhisper(async (ctx, event) => {
-    const [kind, roomId] = event.topic.split(":");
-
-    if (kind !== "room" || roomId === undefined) {
-        return true;
-    }
-
-    if (ctx.auth.userId === null) {
-        return false;
-    }
-
-    const member = await ctx.db
-        .query("roomMembers")
-        .withIndex("by_room_user", (q) => q.eq("roomId", roomId).eq("userId", ctx.auth.userId))
-        .first();
-
-    return member !== null;
-});
-```
-
-The client sends a cursor with `client.whisper("room:cursors", { x, y })` and
-receives it with `client.whisperSubscribe(...)`; the server stamps the sender's
-user id on each message and never stores it.
+Presence and cursors are ephemeral. Send them with `client.whisper("room:cursors", { x, y })` and read them with `client.whisperSubscribe(...)`. Nothing is stored and no query re-runs. Declare an `onWhisper` authorizer in `lunora/whisper.ts` to check `roomMembers` before a socket joins a room topic.
 
 ## Common pitfalls
 
-**A room is one thread.** A Durable Object handles one event at a time, so a
-room with thousands of chatty clients hits that ceiling no matter how many
-servers you add. Shard hot rooms further (for example by room and time bucket)
-or move high-frequency signals to whispers.
+**A room is one thread.** A Durable Object handles one event at a time, so a busy room hits that ceiling no matter how many servers you add. Shard hot rooms further, or move high-frequency signals to whispers.
 
-**Do not keep room state in memory.** The Durable Object can be evicted at any
-moment. History is the `messages` table and membership is a table; an in-memory
-`Map` of users works in dev and is empty after the next wake.
+**Never keep room state in memory.** The Durable Object can be evicted at any moment. History lives in `messages`, membership in `roomMembers`, and an in-memory `Map` comes back empty after the next wake.
 
-**Every deploy reconnects every client.** A new Worker version restarts the
-objects and closes sockets. `@lunora/client` reconnects with exponential
-backoff and resumes from its bookmark, so do not write a second reconnect loop;
-make sure your client uses the default reconnect and persistence rather than
-disabling them.
+**Every deploy reconnects every client.** A new Worker version restarts the objects and closes sockets. `@lunora/client` reconnects with backoff and resumes from its bookmark, so do not add a second reconnect loop.
 
-**A query that reads a hot table re-runs on every write.** The `.take(50)` and
-`by_room` index are load-bearing: an unbounded `collect()` would re-run and
-re-send the whole room on every message. Cap the page and paginate older
-history.
+**A hot table re-runs every query on every write.** The `by_room` index and `.take(50)` are load-bearing. An unbounded `collect()` would re-run and resend the whole room on each message.
 
-**Broadcast cost grows with the room.** Each write re-runs every subscriber's
-query in that room. Throttle cursor updates, batch presence into ticks, and
-prefer whispers for high-frequency ephemeral data.
+**Broadcast cost grows with the room.** Each write re-runs every subscriber's query in that room. Batch presence into ticks, and use whispers for cursors.
 
-**Client-named shards are denied by default.** A sharded query is rejected with
-`FORBIDDEN_SHARD` until the app configures `authorizeShard` or opts into open
-access. Read [Securing shard access](/docs/concepts/sharding#securing-shard-access)
-before shipping a room key chosen by the client.
+**Client-named shards are denied by default.** A sharded query fails with `FORBIDDEN_SHARD` until the app configures `authorizeShard` or opts into open access. Read [Securing shard access](/docs/concepts/sharding#securing-shard-access) before shipping a room key the client chooses.

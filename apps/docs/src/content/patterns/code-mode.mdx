@@ -1,50 +1,14 @@
-Give an MCP client your app's own functions as typed tools — one tool per
-function rather than a hand-written schema per route — and let an agent compose
-several calls in one turn with code mode. The OpenRPC document codegen already
-generates is the source of the tools.
+Give an MCP client your app's own functions as typed tools, then let an agent compose several calls in one turn. The tools come from the OpenRPC document codegen already generates. No second list of routes is needed.
 
 ## When to use it
 
-Use this when a model should answer questions from your app: list and search
-functions make a small, complete tool surface from the functions you already
-have. Use the [remote MCP server pattern](/patterns/mcp-server) when you want a
-hand-curated read-only tool set with its own copy. If the model needs to run
-arbitrary Python, use a [sandbox](/patterns/sandbox); `jsCodeTool` runs
-JavaScript only, with no network.
+Use this when a model should answer questions from your app. A read-only set of queries is the safest surface, and writes can stay disabled until the client is trusted to confirm them. For a hand-picked public help-center server, see the [remote MCP server pattern](/patterns/mcp-server). If the model needs Python or a shell, use a [sandbox](/patterns/sandbox).
 
 ## How it works
 
-Generate an OpenRPC document for the app. Pass `apiSpec: "openrpc"` to the Vite
-plugin (or run `lunora codegen --api-spec openrpc`); codegen writes
-`lunora/_generated/openrpc.ts`.
+Ask codegen for an OpenRPC document by passing `apiSpec: "openrpc"` to the Vite plugin or running `lunora codegen --api-spec openrpc`. The output is `lunora/_generated/openrpc.ts`.
 
-```ts title="lunora/docs.ts"
-import { query, v } from "@/lunora/_generated/server";
-
-export const searchDocs = query.input({ query: v.string().min(1).max(200), limit: v.optional(v.number()) }).query(async ({ ctx, args }) => {
-    const limit = Math.min(Math.max(args.limit ?? 5, 1), 20);
-
-    return ctx.db
-        .query("docs")
-        .withSearchIndex("search_body", (q) => q.search("body", args.query))
-        .take(limit);
-});
-
-export const getDoc = query.input({ slug: v.string().max(120) }).query(async ({ ctx, args }) => {
-    const doc = await ctx.db
-        .query("docs")
-        .withIndex("by_slug", (q) => q.eq("slug", args.slug))
-        .first();
-
-    return doc ? { slug: doc.slug, title: doc.title, body: doc.body } : null;
-});
-```
-
-A small Worker at `/mcp` serves the tools over stateless Streamable HTTP. It
-gives the MCP server the caller's bearer so each tool dispatches over the
-public RPC path with the caller's identity and row-level security (RLS), not
-an admin token. Writes are off unless you pass `allowWrites: true`; a write in
-this server uses the digest confirmation handshake.
+A small Worker serves the tools over stateless Streamable HTTP. Pass the caller's bearer to `createFunctionMcpServer`, and leave `allowWrites` off for a read-only server.
 
 ```ts title="src/mcp.ts"
 import { createFunctionMcpServer, serveStateless } from "@lunora/mcp/worker";
@@ -60,7 +24,7 @@ export default {
     async fetch(request: Request, env: Env): Promise<Response> {
         const server = await createFunctionMcpServer({
             url: env.LUNORA_URL,
-            token: env.READ_TOKEN, // the caller's bearer; the digest for writes is keyed by it
+            token: env.READ_TOKEN,
             openRpcSpec,
             allowWrites: false,
         });
@@ -70,10 +34,7 @@ export default {
 };
 ```
 
-Inside a Lunora agent, `codeTool` is the code-mode step: the model writes one
-script of `{ id, tool, input }` steps, later steps can read earlier outputs
-with `{ "$from": stepId, "$path": "dot.path" }`, and the whole script runs in
-one turn through the same durable context as a normal tool call.
+Inside an agent, `codeTool` lets the model write one script of `{ id, tool, input }` steps and reference earlier results with `{ "$from": "stepId", "$path": "dot.path" }`. The whole script runs in one turn through the same durable context as a normal tool call.
 
 ```ts title="lunora/agents.ts"
 import { codeTool, defineAgent, functionTool, jsCodeTool } from "@lunora/agent";
@@ -84,59 +45,31 @@ const searchSchema = jsonSchema({
     required: ["query"],
     type: "object",
 });
-
-const getSchema = jsonSchema({
-    properties: { slug: { type: "string" } },
-    required: ["slug"],
-    type: "object",
-});
+const slugSchema = jsonSchema({ properties: { slug: { type: "string" } }, required: ["slug"], type: "object" });
 
 export const support = defineAgent({
-    instructions: "Answer from the help center. Search and read in one code-mode script when you need several sources.",
+    instructions: "Answer help-center questions from the docs.",
     model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     tools: {
         lookup: codeTool({
             searchDocs: functionTool("docs:searchDocs", { description: "Search help-center articles.", inputSchema: searchSchema }),
-            getDoc: functionTool("docs:getDoc", { description: "Read one article by slug.", inputSchema: getSchema }),
+            getDoc: functionTool("docs:getDoc", { description: "Read one article by slug.", inputSchema: slugSchema }),
         }),
         compute: jsCodeTool({ cpuMs: 1_000 }),
     },
 });
 ```
 
-`jsCodeTool` runs the body of an `async` function in a Worker Loader isolate:
-no network (`globalOutbound: null`), no bindings and no tools. It fits parsing
-and arithmetic over data already in the prompt; it cannot call your API. Use
-`codeTool` to chain tool calls, and a [container](/patterns/containers) when
-code needs a kernel boundary, packages or a shell.
+Every public function becomes a tool. The name is the function path with non-identifier characters replaced by `_` (`docs:searchDocs` becomes `docs_searchDocs`), and construction rejects duplicates or names over 64 characters. Internal functions are not listed. Give each query a small output: project fields and use `.take(...)` instead of returning every row.
 
 ## Common pitfalls
 
-**Exposing every function exposes every side effect.** `createFunctionMcpServer`
-lists public functions only, but that still includes mutations and actions once
-writes are enabled. Leave `allowWrites: false` for a read-only agent, or put
-write-capable functions behind names the client should see.
+**Writes need an explicit decision.** `allowWrites: false` omits mutations and actions from `tools/list` and refuses direct calls. On the stateless server a write uses the digest handshake: the first call proposes, and a second call with the digest executes. The digest binds the intent, not a human's presence, so the client must show the proposal to someone before confirming. Keep writes off for public agents.
 
-**The digest is intent, not human presence.** On a stateless HTTP server there
-is no session to ask a person through, so a client that never shows the
-proposal can confirm its own digest. Treat `allowWrites` as the operator's
-statement that the client on the other end performs approval, and make writes
-idempotent on a caller key if a retry must not apply twice.
+**`jsCodeTool` cannot call your API.** It runs JavaScript in a Worker Loader isolate with no network, bindings or tools. Each run starts fresh, has a default 1,000 ms CPU budget and a 30 second wall clock, and fails if the result is over 256 KiB. Use `codeTool` for chaining tools and a container for anything needing a kernel.
 
-**`jsCodeTool` cannot phone home.** It has no network, bindings or tools, and
-each run gets a fresh isolate. A script that tries to `fetch` fails; if it needs
-data, the model has to pass the data in, or you reach for `codeTool`.
+**`codeTool` scripts are bounded.** The default step cap is 16, and the whole script runs or is rejected. A composed tool with `needsApproval` cannot be used inside a script, because the script cannot pause mid-way for a person. Expose that tool at the top level instead.
 
-**A script is capped.** `codeTool` allows at most `maxSteps` (16 by default) and
-rejects a longer script instead of running its prefix. `jsCodeTool` caps the
-result at 256 KiB and console output at 100 entries, and fails the run on a
-`bigint` or cycle.
+**Function results reach the model verbatim.** Keep them small in the query itself. Streams exposed as tools run to completion and are capped at 10,000 chunks or 16 MiB of collected JSON.
 
-**Streams and results are bounded.** A function exposed as a tool runs to
-completion and is capped (10,000 chunks or 16 MiB of collected JSON). Keep the
-return small: project columns and use `.take(...)` in the query, as the two
-queries above do.
-
-**Missing OpenRPC fails the import.** `_generated/openrpc.ts` exists only when
-codegen is asked for it. Add `apiSpec: "openrpc"` to the Vite plugin before
-importing it, or the build stops on a missing module.
+**Missing OpenRPC fails the import.** `_generated/openrpc.ts` exists only when codegen was asked for it. Add `apiSpec: "openrpc"` to the Vite plugin before importing it.
