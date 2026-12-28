@@ -1,51 +1,32 @@
-Query Iceberg tables on R2 from a Lunora action with a timeout, a retry for
-shed scans and a bounded result. The R2 SQL endpoint is one fetch away; this
-pattern turns its slow and failure modes into clean errors instead of a hung
-request or a dead isolate.
+Query Iceberg tables on R2 from a Lunora action with a timeout, a retry for shed scans and a bounded result. The R2 SQL endpoint is one fetch away. These three guards keep a slow scan from turning into a hung request or a dead isolate.
 
 ## When to use it
 
-Use this for admin pages, exports and scheduled reports. Do not put it behind
-every page view: a query takes seconds. Put a fast aggregate, D1 or a cache in
-front for interactive views (see [event analytics](/patterns/event-analytics)).
+Use this for admin pages, exports and scheduled reports. Do not put it behind every page view: a query takes seconds. Put a fast aggregate, D1 or a cache in front for interactive views, as in the [event analytics pattern](/patterns/event-analytics).
 
 ## How it works
 
-`ctx.r2sql` runs on actions only. Its query builder composes SQL and the `sql`
-tagged template escapes every value, because R2 SQL has no parameter binding.
-Every query is bounded on `__ingest_ts` — the partition column Pipelines adds —
-so the engine reads only the files for your window.
+`ctx.r2sql` runs on actions only. Its query builder composes SQL, and the `sql` tagged template escapes every value because R2 SQL has no parameter binding. Bound every query on `__ingest_ts`, the partition column Pipelines adds, so the engine reads only the files for your window.
 
 ```ts title="lunora/events.ts"
 import { R2SqlError, desc, sql } from "@lunora/bindings/r2sql";
 import { action, v } from "@/lunora/_generated/server";
 
-const HOUR = 3_600_000;
-const MAX_WINDOW_MS = 31 * 24 * HOUR;
+const DAY = 86_400_000;
 
 export const listEvents = action
     .input({
-        type: v.optional(v.string().pattern(/^[a-z0-9_.:-]{1,64}$/)),
-        from: v.optional(v.string()),
-        to: v.optional(v.string()),
         limit: v.optional(v.number()),
+        type: v.optional(v.string().pattern(/^[a-z0-9_.:-]{1,64}$/)),
     })
     .action(async ({ ctx, args }) => {
-        const now = Date.now();
-        const to = args.to !== undefined ? Date.parse(args.to) : now;
-        const from = args.from !== undefined ? Date.parse(args.from) : to - 24 * HOUR;
-
-        if (Number.isNaN(from) || Number.isNaN(to) || from >= to || to - from > MAX_WINDOW_MS) {
-            throw new Error("send a window of at most 31 days with from < to");
-        }
-
+        const since = new Date(Date.now() - DAY);
         const limit = Math.min(Math.max(args.limit ?? 100, 1), 200);
         let query = ctx.r2sql
             .from("analytics.events")
             .select("timestamp", "type", "path", "durationMs")
-            .where(sql`__ingest_ts >= ${new Date(from)}`)
-            .where(sql`timestamp >= ${new Date(from)}`)
-            .where(sql`timestamp < ${new Date(to)}`);
+            .where(sql`__ingest_ts >= ${since}`)
+            .where(sql`timestamp >= ${since}`);
 
         if (args.type !== undefined) {
             query = query.where(sql`type = ${args.type}`);
@@ -54,7 +35,6 @@ export const listEvents = action
         try {
             return (await query.orderBy(desc("timestamp")).limit(limit).run()).rows;
         } catch (error) {
-            // The table is created with the first committed Pipelines file.
             if (error instanceof R2SqlError && error.status === 404) {
                 return [];
             }
@@ -64,9 +44,7 @@ export const listEvents = action
     });
 ```
 
-The default timeout is generous (60 seconds) and bounds the fetch and body
-read together. Give `ctx.r2sql` a shorter deadline by building the client in
-the generated app builder:
+The client's default timeout is 60 seconds and bounds the fetch and the body read together. For a shorter deadline, build the client in `defineApp()`:
 
 ```ts title="lunora/app.ts"
 import { createR2Sql } from "@lunora/bindings/r2sql";
@@ -91,61 +69,20 @@ export default defineApp<Env>()
     .build();
 ```
 
-R2 SQL sheds a busy scan with HTTP 422. Only that status is retried, with a
-backoff near a typical scan time, and at most three tries; a 400, 401, 403 or a
-timeout is never retried. The helper wraps the action's query:
+R2 SQL sheds a busy scan with HTTP 422. Wrap summary queries in a retry that catches only `R2SqlError` with `status === 422`, waits 17 seconds plus up to 5 seconds of jitter, and stops after three attempts. Never retry a 400, 401, 403 or timeout: the query may have scanned and billed the bytes. Keep a user-facing `/events` request at one attempt so nobody waits through 40 seconds of retries.
 
-```ts title="lunora/events.ts"
-import { R2SqlError } from "@lunora/bindings/r2sql";
-
-const ATTEMPTS = 3;
-
-const withShedRetry = async <T>(run: () => Promise<T>): Promise<T> => {
-    for (let attempt = 1; ; attempt += 1) {
-        try {
-            return await run();
-        } catch (error) {
-            if (!(error instanceof R2SqlError) || error.status !== 422 || attempt >= ATTEMPTS) {
-                throw error;
-            }
-
-            await new Promise((resolve) => {
-                setTimeout(resolve, 17_000 + Math.random() * 5_000);
-            });
-        }
-    }
-};
-```
-
-Call `withShedRetry(() => query.orderBy(desc(\"timestamp\")).limit(limit).run())`
-for summary panels that can wait; keep the user-facing `/events` request to one
-attempt so a person does not sit through 40 seconds of retries. Map a failure
-to a status and a fixed message by inspecting `error.status`; never return or
-log the engine's text, since a failed cast can quote row data.
+Map a failure to a fixed status and message using `error.status`. Do not copy the engine's text into the response or the log; a failed cast can quote row data. If tenants share a table, project each column through a tenant filter in a CTE.
 
 ## Common pitfalls
 
-**A big result can crash the isolate.** `ctx.r2sql` reads the response as JSON,
-so a wide `SELECT *` with a high limit becomes several times its size in
-memory. Cap `limit`, project only needed columns, and paginate.
+**A large result can take down the isolate.** `ctx.r2sql` reads the response as JSON, which takes several times its wire size in memory. Cap `limit`, project only needed columns and paginate. One wide `SELECT *` is enough to hit the 128 MB ceiling.
 
-**Retrying a timeout can bill you twice.** R2 SQL bills bytes scanned, and a
-query that timed out on your side may have scanned everything. Only the 422
-shed is safe to retry: the engine rejected it without scanning.
+**A timeout may still bill you.** R2 SQL bills the bytes it scans, and a query that timed out on your side may have scanned everything. Only the 422 shed is safe to retry, because the engine rejected it without scanning.
 
-**A missing table is a 404, not zero rows.** Pipelines creates a table with its
-first committed file. Catch `R2SqlError` with `status === 404` and return an
-empty result until then.
+**A missing table answers 404.** Pipelines creates a table with its first committed file. Catch the 404 and return no rows until then.
 
-**Latency swings and busy scans are shed.** The same query can take 3 seconds or
-16, and concurrent queries cause 422s. Back off for about a scan duration with
-jitter, keep dashboard panels to a few concurrent queries, and put a cache or
-aggregate in front.
+**Latency swings and busy scans are shed.** The same query can take 3 seconds or 16. Back off for about a scan duration with jitter, keep dashboard panels to a few concurrent queries and cache the result.
 
-**The engine can quote row data in errors.** A failed cast may include values
-from rows it read. Return a fixed message per failure kind, and if tenants share
-a table, project each column through a tenant filter in a CTE.
+**The engine can quote row data in errors.** A failed cast can include values from rows it read. Return a fixed message per failure kind and keep the engine text out of logs.
 
-**Leave long windows to the lake, not `/events`.** `MAX_WINDOW_MS` is 31 days
-here because R2 SQL scans by `__ingest_ts` day; a longer range reads too many
-files for a request. Use a scheduled report for those.
+**Keep the window short.** `listEvents` reads one day. R2 SQL prunes files by `__ingest_ts` day, so a 31-day window already reads many files for one request. Move longer ranges to a scheduled report.

@@ -1,34 +1,14 @@
-Keep every event in an Apache Iceberg table on R2, so product, data and audit
-questions can be answered later with SQL, DuckDB or Spark. Lunora sends records
-through `ctx.pipelines`, runs the freshness heartbeat from `cronJobs`, and reads
-the lake back through `ctx.r2sql`.
+Keep every event in an Apache Iceberg table on R2, so product, data and audit questions can be answered later with SQL, DuckDB or Spark. Lunora sends records through `ctx.pipelines`, runs the freshness heartbeat from `cronJobs`, and reads the lake back through `ctx.r2sql`.
 
 ## When to use it
 
-Use this when you need the raw rows in open tables and can wait a minute for
-them. It is not a dashboard store: events become queryable at the sink's roll
-interval (60 seconds at minimum), and each R2 SQL query takes seconds. For a
-fast chart, pair the lake with [Analytics Engine](/patterns/event-analytics);
-for row queries from your own API with timeouts and retries, use the
-[R2 SQL pattern](/patterns/r2-sql).
+Use this when you need the raw rows in open tables and can wait a minute for them. Events become queryable at the sink's roll interval (60 seconds at minimum), and each R2 SQL query takes seconds. Pair the lake with [Analytics Engine](/patterns/event-analytics) for fast charts, and use the [R2 SQL pattern](/patterns/r2-sql) for row queries from your API.
 
 ## How it works
 
-**The envelope.** Give every row the same flat shape: required `id`,
-`timestamp`, `version`, `type` and `tenantId`; typed top-level columns for what
-you filter or group by (`source`, `status`, `durationMs`); and long-tail
-attributes as two parallel lists (`attrNames` / `attrValues` for text,
-`numNames` / `numValues` for numbers). Do not store properties in one JSON
-column: R2 SQL's JSON functions fail a whole query on a large document, and a
-`WHERE` on a nested struct has matched every row. Parallel lists let you add an
-attribute without changing a schema you cannot alter in place.
+Give every row the same flat envelope: required `id`, `timestamp`, `version`, `type` and `tenantId`; typed top-level columns for what you filter or group by; and long-tail attributes as parallel lists (`attrNames` and `attrValues` for text, `numNames` and `numValues` for numbers). Flat columns let R2 SQL prune and filter. One JSON column does not: R2 SQL's JSON functions fail a whole query on a large document, and a filter on a nested struct has matched every row. Parallel lists also let you add an attribute without altering a schema you cannot change in place.
 
-**Ingest and batching.** Validate each event in an action, then send rows in
-chunks of at most 4 MB — below the 5 MB send limit — through
-`ctx.pipelines.send(rows)`. Measure the stored rows, not the incoming request:
-one row can grow when attributes expand. A failed chunk returns an error to the
-caller; the caller retries with the same `id`s so the lake can deduplicate on
-read.
+Validate each event before it reaches the lake. Reject a bad type, a timestamp outside the seven-day window, more than 64 attributes, or a stored row over 16 KB, and return the index and reason to the caller. Then send rows in chunks measured by serialized size, not by input count.
 
 ```ts title="lunora/lake.ts"
 import { action, v } from "@/lunora/_generated/server";
@@ -36,203 +16,50 @@ import { action, v } from "@/lunora/_generated/server";
 const MAX_CHUNK_BYTES = 4 * 1024 * 1024;
 const encoder = new TextEncoder();
 
-const rowBytes = (row: Record<string, unknown>): number => encoder.encode(JSON.stringify(row)).length;
+export const ingest = action.input({ events: v.array(eventValidator).min(1).max(1_000) }).action(async ({ ctx, args }) => {
+    const rows = args.events.flatMap((event) => {
+        const checked = toRow(event); // validates fields, timestamp and attribute caps
 
-/** Split rows so the serialized JSON of every send stays under the 4 MB budget. */
-const chunkRows = (rows: Record<string, unknown>[]): Record<string, unknown>[][] => {
-    const chunks: Record<string, unknown>[][] = [];
-    let current: Record<string, unknown>[] = [];
+        return "row" in checked ? [checked.row] : [];
+    });
+    let chunk: typeof rows = [];
     let bytes = 0;
 
     for (const row of rows) {
-        const size = rowBytes(row);
+        const size = encoder.encode(JSON.stringify(row)).length;
 
-        if (bytes + size > MAX_CHUNK_BYTES && current.length > 0) {
-            chunks.push(current);
-            current = [];
+        if (bytes + size > MAX_CHUNK_BYTES && chunk.length > 0) {
+            await ctx.pipelines.send(chunk);
+            chunk = [];
             bytes = 0;
         }
 
-        current.push(row);
+        chunk.push(row);
         bytes += size;
     }
 
-    if (current.length > 0) {
-        chunks.push(current);
-    }
-
-    return chunks;
-};
-
-const eventValidator = v.object({
-    id: v.string().max(64),
-    type: v.string().max(128),
-    tenantId: v.string().max(64),
-    timestamp: v.string(),
-    source: v.optional(v.string()),
-    status: v.optional(v.string()),
-    durationMs: v.optional(v.number()),
-    attributes: v.optional(v.record(v.string(), v.union(v.string(), v.number()))),
-});
-
-type LakeEvent = {
-    id: string;
-    type: string;
-    tenantId: string;
-    timestamp: string;
-    source?: string;
-    status?: string;
-    durationMs?: number;
-    attributes?: Record<string, string | number>;
-};
-
-const NAME = /^[a-z0-9_.:-]{1,64}$/;
-const MAX_ATTRIBUTES = 64;
-const MAX_ROW_BYTES = 16 * 1024;
-const MAX_AGE_MS = 7 * 86_400_000;
-
-/** Validate one event and flatten it into the lake's row shape. */
-const toRow = (event: LakeEvent): { row: Record<string, unknown> } | { refused: { reason: string } } => {
-    if (!NAME.test(event.type) || !NAME.test(event.tenantId)) {
-        return { refused: { reason: "type and tenantId must match [a-z0-9_.:-]{1,64}" } };
-    }
-
-    const at = Date.parse(event.timestamp);
-
-    if (Number.isNaN(at) || Math.abs(Date.now() - at) > MAX_AGE_MS) {
-        return { refused: { reason: "timestamp must be within 7 days" } };
-    }
-
-    const entries = Object.entries(event.attributes ?? {});
-
-    if (entries.length > MAX_ATTRIBUTES) {
-        return { refused: { reason: `at most ${String(MAX_ATTRIBUTES)} attributes` } };
-    }
-
-    const row = {
-        id: event.id,
-        version: 1,
-        timestamp: event.timestamp,
-        type: event.type,
-        tenantId: event.tenantId,
-        source: event.source,
-        status: event.status,
-        durationMs: event.durationMs,
-        attrNames: entries.map(([name]) => name.slice(0, 64)),
-        attrValues: entries.map(([, value]) => String(value).slice(0, 1_024)),
-    };
-
-    if (rowBytes(row) > MAX_ROW_BYTES) {
-        return { refused: { reason: `stored row exceeds ${String(MAX_ROW_BYTES)} bytes` } };
-    }
-
-    return { row };
-};
-
-export const ingest = action.input({ events: v.array(eventValidator).min(1).max(1_000) }).action(async ({ ctx, args }) => {
-    const accepted: Record<string, unknown>[] = [];
-    const refused: { index: number; reason: string }[] = [];
-
-    args.events.forEach((candidate, index) => {
-        const checked = toRow(candidate);
-
-        if ("refused" in checked) {
-            refused.push({ index, ...checked.refused });
-        } else {
-            accepted.push(checked.row);
-        }
-    });
-
-    for (const chunk of chunkRows(accepted)) {
+    if (chunk.length > 0) {
         await ctx.pipelines.send(chunk);
     }
 
-    return { accepted: accepted.length, refused };
+    return { stored: rows.length };
 });
 ```
 
-**Heartbeat and freshness.** A cron every five minutes writes a
-`lake.heartbeat` row, then asks R2 SQL for the newest one. The gap between the
-current time and the newest `__ingest_ts` is the real emit-to-queryable delay.
-Log when it crosses ten minutes and expose the number on `GET /freshness`.
+A failed chunk returns an error, and the caller retries with the same `id`s so reads can deduplicate. The stream, sink and pipeline are account resources created once; set the stream's schema from `schema.json`, turn off HTTP ingest, and add the `PIPELINES` binding in `wrangler.jsonc`. Give the Worker `R2_SQL_TOKEN`, `R2_SQL_ACCOUNT_ID` (or `CLOUDFLARE_ACCOUNT_ID`) and `R2_SQL_BUCKET` for `ctx.r2sql`. The [Bindings reference](/docs/packages/bindings#pipelines--lunorabindingspipelines) has the binding shape.
 
-```ts title="lunora/crons.ts"
-import { cronJobs } from "@lunora/scheduler";
-
-import { internal } from "@/lunora/_generated/internal";
-
-const crons = cronJobs();
-
-crons.interval("lake heartbeat", { minutes: 5 }, internal.lake.heartbeat, {});
-
-export default crons;
-```
-
-```ts title="lunora/lake.ts"
-import { sql } from "@lunora/bindings/r2sql";
-
-import { internalAction } from "@/lunora/_generated/server";
-
-const MAX_LAG_MINUTES = 10;
-
-export const heartbeat = internalAction.action(async ({ ctx }) => {
-    const id = ctx.newId();
-
-    await ctx.pipelines.send({ id, type: "lake.heartbeat", tenantId: "ops", timestamp: new Date().toISOString(), version: 1 });
-    await ctx.scheduler.runAfter(5 * 60_000, internal.lake.checkFreshness, {});
-});
-
-export const checkFreshness = internalAction.action(async ({ ctx }) => {
-    const result = await ctx.r2sql.query<{ newest: string }>(
-        sql`SELECT max(__ingest_ts) AS newest FROM lake.events WHERE type = 'lake.heartbeat' AND __ingest_ts >= NOW() - INTERVAL '1' HOUR`,
-    );
-    const newest = result.rows[0]?.newest;
-
-    if (!newest) {
-        return;
-    }
-
-    const lagMinutes = (Date.now() - Date.parse(newest)) / 60_000;
-
-    if (lagMinutes > MAX_LAG_MINUTES) {
-        ctx.log.warn("lake is behind", { lagMinutes });
-    }
-});
-```
-
-**Pipeline setup.** The stream, sink and pipeline are Cloudflare resources
-created once per account; set the stream's schema from `schema.json`, disable
-HTTP ingest on the stream, add the `PIPELINES` binding in `wrangler.jsonc`, and
-give the Worker `R2_SQL_TOKEN`, `R2_SQL_ACCOUNT_ID` (or
-`CLOUDFLARE_ACCOUNT_ID`) and `R2_SQL_BUCKET` for `ctx.r2sql`. See the
-[Bindings reference](/docs/packages/bindings#pipelines--lunorabindingspipelines)
-for the binding shape.
+A cron every five minutes writes a `lake.heartbeat` row with `ctx.pipelines.send(...)`. A second action reads the newest heartbeat with `ctx.r2sql.query(sql\`SELECT max(\_\_ingest_ts) ...\`)` and logs when the gap exceeds ten minutes. That gap is the real emit-to-queryable delay.
 
 ## Common pitfalls
 
-**A schema change loses events.** You cannot alter a stream's schema or a
-pipeline's SQL in place; you create a new stream, sink and catalog table beside
-the old ones and point the binding at the new one. The attribute lists and the
-`version` column are how you avoid most changes.
+**A schema change loses events.** You cannot alter a stream's schema or a pipeline's SQL in place. Create a new stream, sink and catalog table beside the old ones, point the binding at the new stream, and query both until the old one ages out. Carry a `version` column and the attribute lists so most changes need no new stream.
 
-**Compaction and snapshot expiration are not automatic wins.** Enabling
-compaction without a stored catalog credential leaves it `enabled` with
-`credential_status: "absent"`; verify both. Snapshot expiration drops old
-snapshots and unreferenced files, not rows in the current snapshot — run a
-scheduled partition delete for retention.
+**Compaction can be enabled and never run.** Enabling it without a stored catalog credential leaves `credential_status: "absent"`, and every maintenance job is skipped. Check the catalog API after setup, not only the toggle.
 
-**Events that miss the schema are dropped at the sink.** A stream answers 200
-for a record that does not match its schema and the sink discards it. Refuse
-bad events in `toRow()` and return the reasons in `refused`.
+**Old rows do not expire on their own.** Snapshot expiration drops old snapshots and files no kept snapshot references. Rows in the current snapshot stay until a scheduled partition delete removes them by `__ingest_ts` day.
 
-**One send per event burns subrequests.** A workflow or queue batch that sends
-one record per iteration exhausts its subrequest budget. Batch with a writer
-that chunks by measured bytes.
+**Events that miss the schema are dropped at the sink.** A structured stream answers 200 for a record that does not fit and the sink discards it. Refuse bad events in your validator and return the reasons.
 
-**R2 SQL returns 404 before the first write.** The table is created with the
-first committed file. Treat a missing table as empty rows instead of failed
-writes, and bound every query on `__ingest_ts` to avoid scanning the whole lake.
+**One send per event burns subrequests.** A workflow or queue batch that sends one record per iteration runs out of subrequests. Batch by measured bytes, as `ingest` does.
 
-**The lake is about a minute behind.** Do not compare a chart from Analytics
-Engine with a lake row query over the last minute; they will disagree until the
-sink commits.
+**The lake is about a minute behind.** Do not compare an Analytics Engine chart with a lake query over the last minute. They disagree until the sink commits.

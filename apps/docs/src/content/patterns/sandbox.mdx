@@ -1,22 +1,12 @@
-Run untrusted Python in a container that one Durable Object owns: one sandbox
-per user, no internet, a hard deadline, capped output, and a new container when
-one breaks. Files written in one run are still there in the next while the
-container stays up.
+Run untrusted Python in a container that one Durable Object owns. One sandbox per user gets no internet, a hard deadline, capped output and a new container when one breaks. Files written in one run are still there in the next while the container stays up.
 
 ## When to use it
 
-Use a sandbox when the code is not JavaScript you control or needs a real Linux
-box — Python, installed packages, a shell, a compiler. For JavaScript you
-control, a Worker or a dynamic isolate is cheaper and starts in milliseconds.
-Derive the sandbox name from the signed-in user or chat, never from the request
-body.
+Use a sandbox when the code is not JavaScript you control or needs a real Linux box, such as Python, installed packages, a shell or a compiler. For JavaScript you control, a Worker or a dynamic isolate is cheaper and starts in milliseconds. Derive the sandbox name from the signed-in user or chat, never from the request body.
 
 ## How it works
 
-Declare a container with `sandbox: true`. Codegen makes the generated Durable
-Object class extend the sandbox base, so `files`, `backup()`/`restore()` and
-`mount()` are available on the named instance handle. The image needs
-`cloudflare/sandbox`'s `sandbox-shim` binary.
+Declare a container with `sandbox: true`. Codegen makes the generated Durable Object class extend the sandbox base, so `files`, `backup()`, `restore()` and `mount()` are available on the named instance handle. The image needs `cloudflare/sandbox`'s `sandbox-shim` binary.
 
 ```dockerfile title="containers/sandbox/Dockerfile"
 FROM --platform=linux/amd64 python:3.12-slim
@@ -42,11 +32,7 @@ export const codeRunner = defineContainer({
 });
 ```
 
-The runner action writes the code into the sandbox's disk, then runs `timeout`
-directly — no shell — so the timeout waits on Python itself. `exec` is capped at
-64 KiB per output stream and gets its own Worker-side deadline. If the container
-turns out to be broken (fork bomb, out of memory, or the deadline fired),
-destroy it so the next run starts clean.
+The runner action writes the code into the sandbox's disk, then runs `timeout` directly. No shell sits in between, so the timeout waits on Python itself. `exec` is capped at 64 KiB per output stream and gets its own Worker-side deadline. If the container turns out to be broken by a fork bomb, out-of-memory exit or the deadline, destroy it so the next run starts clean.
 
 ```ts title="lunora/sandbox.ts"
 import { action, v } from "@/lunora/_generated/server";
@@ -54,96 +40,68 @@ import { LunoraError } from "@lunora/errors";
 
 const KILL_WINDOW_SECONDS = 2;
 const MAX_OUTPUT_BYTES = 64 * 1024;
-const MAX_CODE = 256 * 1024;
 const encoder = new TextEncoder();
-const byteLength = (value: string): number => encoder.encode(value).length;
 
-export const run = action.input({ code: v.string().min(1).max(MAX_CODE), timeoutSeconds: v.optional(v.number()) }).action(async ({ ctx, args }) => {
-    if (ctx.auth.userId === null) {
-        throw new LunoraError("UNAUTHORIZED", "sign in first");
-    }
-
-    const seconds = Math.min(Math.max(Math.floor(args.timeoutSeconds ?? 10), 1), 60);
-    // One sandbox per signed-in user; never trust a name from the body.
-    const box = ctx.containers.codeRunner.get(ctx.auth.userId);
-
-    // Fresh instances start without inherited credentials; the override
-    // persists for this instance until destroy().
-    await box.start({ envVars: {} });
-    await box.files.mkdir("/workspace", { recursive: true });
-    await box.files.writeFile("/workspace/main.py", args.code);
-
-    try {
-        const result = await box.exec("timeout", {
-            args: ["-k", String(KILL_WINDOW_SECONDS), String(seconds), "python3", "/workspace/main.py"],
-            cwd: "/workspace",
-            maxOutputBytes: MAX_OUTPUT_BYTES,
-            timeoutMs: (seconds + KILL_WINDOW_SECONDS + 10) * 1_000,
-        });
-
-        const truncated = byteLength(result.stdout) >= MAX_OUTPUT_BYTES || byteLength(result.stderr) >= MAX_OUTPUT_BYTES;
-        const forkBomb = result.stderr.includes("fork: Resource temporarily unavailable");
-        const outOfMemory = result.code === 137;
-
-        if (forkBomb || outOfMemory) {
-            await box.destroy();
+export const run = action
+    .input({
+        code: v
+            .string()
+            .min(1)
+            .max(256 * 1024),
+        timeoutSeconds: v.optional(v.number()),
+    })
+    .action(async ({ ctx, args }) => {
+        if (ctx.auth.userId === null) {
+            throw new LunoraError("UNAUTHORIZED", "sign in first");
         }
 
-        return { code: result.code, destroyed: forkBomb || outOfMemory, stderr: result.stderr, stdout: result.stdout, truncated };
-    } catch (error) {
-        // A timeout or transport failure means the container is unusable.
-        await box.destroy();
-        throw new LunoraError("INTERNAL", "sandbox failed and was reset", { cause: error });
-    }
-});
+        const seconds = Math.min(Math.max(Math.floor(args.timeoutSeconds ?? 10), 1), 60);
+        // One sandbox per signed-in user; never trust a name from the body.
+        const box = ctx.containers.codeRunner.get(ctx.auth.userId);
 
-export const destroy = action.action(async ({ ctx }) => {
-    if (ctx.auth.userId === null) {
-        throw new LunoraError("UNAUTHORIZED", "sign in first");
-    }
+        // Fresh instances start without inherited credentials; the override persists until destroy().
+        await box.start({ envVars: {} });
+        await box.files.mkdir("/workspace", { recursive: true });
+        await box.files.writeFile("/workspace/main.py", args.code);
 
-    await ctx.containers.codeRunner.get(ctx.auth.userId).destroy();
+        try {
+            const result = await box.exec("timeout", {
+                args: ["-k", String(KILL_WINDOW_SECONDS), String(seconds), "python3", "/workspace/main.py"],
+                cwd: "/workspace",
+                maxOutputBytes: MAX_OUTPUT_BYTES,
+                timeoutMs: (seconds + KILL_WINDOW_SECONDS + 10) * 1_000,
+            });
+            const truncated = encoder.encode(result.stdout).length >= MAX_OUTPUT_BYTES || encoder.encode(result.stderr).length >= MAX_OUTPUT_BYTES;
+            const forkBomb = result.stderr.includes("fork: Resource temporarily unavailable");
+            const outOfMemory = result.code === 137;
 
-    return { destroyed: true };
-});
+            if (forkBomb || outOfMemory) {
+                await box.destroy();
+            }
+
+            return { code: result.code, destroyed: forkBomb || outOfMemory, stderr: result.stderr, stdout: result.stdout, truncated };
+        } catch (error) {
+            // A timeout or transport failure means the container is unusable.
+            await box.destroy();
+            throw new LunoraError("INTERNAL", "sandbox failed and was reset", { cause: error });
+        }
+    });
 ```
 
-`DELETE /sandboxes/me` (or your app's route) calls `destroy` when a chat or agent
-run ends, and the 10-minute idle timeout reaps abandoned sandboxes on its own.
-`box.files.readFile("/workspace/out.csv")` returns a stream if the next step
-should read a file.
+`DELETE /sandboxes/me` or your app's route calls `destroy` when a chat or agent run ends, and the 10-minute idle timeout reaps abandoned sandboxes on its own. `box.files.readFile("/workspace/out.csv")` returns a stream when the next step should read a file.
 
 ## Common pitfalls
 
-**A command can outlive its timeout.** A frozen container holds `exec()` open
-long after `timeout` should have killed the process, and on Cloudflare `exec`
-does not cancel the command when its deadline fires — it only frees your
-handler. Treat a caught deadline as a broken container: destroy it, as `run`
-does, and let the next request start a fresh one.
+**A command can outlive its timeout.** A frozen container holds `exec()` open long after `timeout` should have killed the process. Cloudflare's `exec` does not cancel the command when its deadline fires. It only frees your handler. Treat a caught deadline as a broken container, destroy it as `run` does, and let the next request start a fresh one.
 
-**`timeout -k` behind a shell never sends SIGKILL.** With `bash -c`, `timeout`
-signals the process group, bash dies, and `timeout` exits because its child is
-gone while a grandchild keeps burning CPU. Run `timeout` directly, unshelled, as
-the `exec` call above does.
+**`timeout -k` behind a shell never sends SIGKILL.** With `bash -c`, `timeout` signals the process group, bash dies, and `timeout` exits because its child is gone while a grandchild keeps burning CPU. Run `timeout` directly, unshelled, as the `exec` call above does.
 
-**A fork bomb leaves the container unusable.** Match the fork error text
-specifically; a bare "Resource temporarily unavailable" also appears on healthy
-containers. Destroy the instance once matched.
+**A fork bomb leaves the container unusable.** Match the fork error text specifically. A bare "Resource temporarily unavailable" also appears on healthy containers. Destroy the instance once matched.
 
-**A full disk breaks the next run.** Code that writes forever fills
-`/workspace`, and then `writeFile` fails too. Destroy and start over; back up
-files that must survive with `box.backup("/workspace")` and `restore(record)` in
-the instance's R2 backup bucket.
+**A full disk breaks the next run.** Code that writes forever fills `/workspace`, and then `writeFile` fails too. Destroy and start over. Back up files that must survive with `box.backup("/workspace")` and `restore(record)` in the instance's R2 backup bucket.
 
-**Unbounded output costs memory even when capped.** `exec` keeps at most
-`maxOutputBytes` per stream, but a loop printing hundreds of megabytes still
-spends CPU. Keep the timeout short and pass `maxOutputBytes` explicitly rather
-than raising it by default.
+**Unbounded output costs memory even when capped.** `exec` keeps at most `maxOutputBytes` per stream, but a loop printing hundreds of megabytes still spends CPU. Keep the timeout short and pass `maxOutputBytes` explicitly rather than raising it by default.
 
-**A running sandbox keeps the old image.** Deploys do not replace a running
-container, so new packages or a fixed interpreter wait until it sleeps. Destroy
-the sandboxes you care about after a deploy that must land immediately.
+**A running sandbox keeps the old image.** Deploys do not replace a running container, so new packages or a fixed interpreter wait until it sleeps. Destroy the sandboxes you care about after a deploy that must land immediately.
 
-**Without auth, anyone gets a Python interpreter.** Derive the sandbox name
-from the session, gate the route before it reaches the action, and do not pass
-secrets into the container's `env`.
+**Without auth, anyone gets a Python interpreter.** Derive the sandbox name from the session, gate the route before it reaches the action, and do not pass secrets into the container's `env`.

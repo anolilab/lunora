@@ -1,20 +1,12 @@
-Read most requests from a cache in front of the database: Workers Cache at the
-edge, Workers KV with a local cache TTL, then the source of truth in D1 or a
-shard. Writes update the database and invalidate every layer, so a change is
-visible to new requests as soon as the purge lands.
+Read most requests from a cache in front of the database. Workers Cache answers at the edge, Workers KV holds a local copy in each data centre, and D1 or a Durable Object owns the row. Writes update the database and clear every layer.
 
 ## When to use it
 
-Use this for values read far more often than written where a reader can see a
-value a minute or two old: product data, feature flags, settings, permissions.
-Do not use it when a change must apply on the next request everywhere; read the
-source of truth or keep the value in a single Durable Object. For small traffic,
-skip the edge layer and start with KV.
+Use this when values are read far more often than they change and a reader can see a value a minute or two old. Do not use it when a change must apply on the next request everywhere. Read the source of truth for that, or keep the value in one Durable Object. For light traffic, start with KV and skip the edge layer.
 
 ## How it works
 
-Keep the source of truth in a `.global()` table so every region reads one
-consistent dataset:
+Keep the source of truth in a `.global()` table so every region reads the same rows.
 
 ```ts title="lunora/schema.ts"
 import { defineSchema, defineTable, v } from "lunorash/server";
@@ -31,85 +23,16 @@ export default defineSchema({
 });
 ```
 
-An action performs the read-through: ask KV first with a 60-second local cache
-TTL, then a query for the database row, then fill KV so the next request in
-any region hits it.
+A `getCached` action checks KV first with `{ cacheTtl: 60 }`. On a miss it reads the row through a query, writes it back with `expirationTtl: 86_400`, and returns it. An `update` mutation patches the global row and deletes the KV key. If the mutation rolls back, the missing key only causes a cache miss; a stale entry would be worse.
 
-```ts title="lunora/products.ts"
-import { action, mutation, query, v } from "@/lunora/_generated/server";
-
-import { api } from "./_generated/api";
-
-export interface Product {
-    slug: string;
-    name: string;
-    priceCents: number;
-    updatedAt: number;
-}
-
-const keyFor = (slug: string): string => `product:${slug}`;
-const KV_TTL_SECONDS = 86_400;
-
-export const get = query.input({ slug: v.string() }).query(async ({ ctx, args }) => {
-    const row = await ctx.db
-        .query("products")
-        .withIndex("by_slug", (q) => q.eq("slug", args.slug))
-        .first();
-
-    return row ? { slug: row.slug, name: row.name, priceCents: row.priceCents, updatedAt: row.updatedAt } : null;
-});
-
-export const getCached = action.input({ slug: v.string() }).action(async ({ ctx, args }) => {
-    const cached = await ctx.kv.get<Product>(keyFor(args.slug), { cacheTtl: 60 });
-
-    if (cached) {
-        return cached;
-    }
-
-    const product = await ctx.runQuery(api.products.get, { slug: args.slug });
-
-    if (product) {
-        await ctx.kv.put(keyFor(args.slug), product, { expirationTtl: KV_TTL_SECONDS });
-    }
-
-    return product;
-});
-
-export const update = mutation.input({ slug: v.string(), name: v.string(), priceCents: v.number() }).mutation(async ({ ctx, args }) => {
-    const row = await ctx.db
-        .query("products")
-        .withIndex("by_slug", (q) => q.eq("slug", args.slug))
-        .first();
-
-    if (!row) {
-        throw new Error("unknown product");
-    }
-
-    await ctx.db.products.patch(row._id, {
-        name: args.name,
-        priceCents: args.priceCents,
-        updatedAt: ctx.now,
-    });
-
-    // A miss is harmless if the mutation rolls back; an entry would be stale.
-    await ctx.kv.delete(keyFor(args.slug));
-
-    return { slug: row.slug, name: args.name, priceCents: args.priceCents, updatedAt: ctx.now };
-});
-```
-
-The HTTP layer adds the edge cache with Workers Cache. Enable it in
-`wrangler.jsonc` with `"cache": { "enabled": true }`. Reads carry a
-`Cache-Control` header and a tag; a successful write purges that tag across
-every data centre. `ctx.cache` exists only in HTTP actions, so the write path is
-an HTTP route that calls the mutation and then purges.
+The HTTP layer adds Workers Cache. Enable it with `"cache": { "enabled": true }` in `wrangler.jsonc`. Reads carry a `Cache-Control` header and a `Cache-Tag`; a successful write purges that tag across every data centre. `ctx.cache` exists only in HTTP actions, so the write runs on an `httpRoute` that calls the mutation and then purges.
 
 ```ts title="lunora/http.ts"
 import { LunoraError, httpRoute, httpRouter, v } from "lunorash/server";
 
 import { api } from "@/lunora/_generated/api";
 
-export const app = httpRouter();
+const app = httpRouter();
 
 app.get(
     "/api/products/:slug",
@@ -153,42 +76,22 @@ app.put(
             return product;
         }),
 );
+
+export default app;
 ```
 
-A credentialed request gets `Cache-Control: private …` instead of the public
-policy, so a signed-in browser does not poison the shared edge cache. Anonymous
-requests keep the declared policy. `ctx.cache.purge` acts on Workers Cache for
-this Worker only; the KV local cache and browser copies expire with their own
-TTLs.
-
-Mount the exported router on the Worker entry with `.httpRouter(app)` (or `createWorker({ httpRouter: app })`).
+A request with `Authorization`, a cookie or Cloudflare Access gets `Cache-Control: private` instead of the public policy, so a signed-in browser never poisons the shared cache. Anonymous requests keep the declared policy. Mount the router with `.httpRouter(app)`.
 
 ## Common pitfalls
 
-**A cached miss is a refusal that never clears.** Never store "not found" in
-KV; it would keep refusing until someone deletes the key. KV holds only real
-rows here.
+**A cached miss is a refusal that never clears.** Never store "not found" in KV. Keep only real rows there, so the next reader hits the database again.
 
-**Purging clears one store, not every copy.** Workers Cache purge reaches every
-data centre for this Worker, but `ctx.kv.get(..., { cacheTtl: 60 })` can serve a
-local copy for up to 60 seconds and a browser honours `max-age` for 60 seconds.
-New readers see the change after the purge; return readers may wait one TTL.
+**Purge clears Workers Cache, not every copy.** A KV local copy lasts up to its `cacheTtl`, and a browser honours `max-age`. New readers see the change after the purge; returning readers may wait one TTL.
 
-**`ctx.cache` is undefined outside HTTP actions.** Queries, mutations and RPC
-actions run inside the shard Durable Object where the cache binding does not
-exist. Drive a write from an HTTP route when it has to purge, and always branch
-on `ctx.cache` so a host without cache degrades to headers-only.
+**`ctx.cache` is undefined outside HTTP actions.** Queries, mutations and RPC actions run inside the shard, where the cache binding does not exist. Drive a write from an HTTP route when it must purge, and branch on `ctx.cache` so a host without cache still works.
 
-**Workers Cache bills requests.** With `cache.enabled` every request to the
-Worker is billed at the standard request rate, including static assets that are
-otherwise free. Do not enable it for an asset-heavy site you do not intend to
-cache.
+**Workers Cache bills every request.** With `cache.enabled` on, static assets are billed at the normal request rate too. Do not turn it on for an asset-heavy site you do not intend to cache.
 
-**Credentialed responses are downgraded, not shared.** `Authorization`,
-cookies and Cloudflare Access are recognised automatically. If your app
-authenticates on another header, declare it with
-`.cacheControl(\"…\", { credentialHeaders: [\"x-api-key\"] })`; otherwise those
-callers look anonymous and can read each other's cached responses.
+**Credentialed responses are private by default.** If your app authenticates on another header, declare it with `.cacheControl("...", { credentialHeaders: ["x-api-key"] })`. Otherwise those callers look anonymous and can read each other's cached responses.
 
-**A database failure is a 503, not a 404.** If the source lookup throws, let
-the error surface so the caller knows the value is missing rather than absent.
+**A failed database read is a 503, not a 404.** Let the error surface. A caller who gets 404 thinks the product is gone.

@@ -1,39 +1,27 @@
-Send a welcome email when someone signs up, then a nudge three days later if
-they have not come back. A durable workflow holds the sequence across deploys
-and restarts, retries each email step, and sleeps for days without a cron job.
+Send a welcome email when someone signs up, then a nudge three days later if they have not come back. A durable workflow holds the sequence across deploys and Worker restarts. Each email step retries, and the sleep costs nothing while it waits.
 
 ## When to use it
 
-Use a workflow when a process has several steps that can each fail, or has to
-wait hours, days or an external event. For one fire-and-forget call, a
-[queue](/patterns/background-jobs) is simpler and cheaper. For a person's
-approval in the middle, see [human approval steps](/patterns/human-approval).
+Use a workflow when a process has several steps that can fail, or has to wait hours, days or an external event. A single fire-and-forget call belongs on a [queue](/patterns/background-jobs) instead. For an approval in the middle, see [human approval steps](/patterns/human-approval).
 
 ## How it works
 
-The workflow lives in `lunora/workflows.ts`. `defineWorkflow` compiles to a
-Cloudflare Workflows entrypoint; codegen wires `ctx.workflows` and re-exports
-the generated class from the Worker entry. Each `context.run()` is memoized and
-replays its stored result after a restart; a `step.sleep` hibernates for free.
+Workflows live in `lunora/workflows.ts`. `defineWorkflow` compiles to a Cloudflare Workflows entrypoint, and codegen wires the typed `ctx.workflows` handle. Each `context.run()` is memoized and replays its stored result after a wake. `step.sleep` hibernates the instance for free, and `defineStep` adds a shared retry policy.
 
 ```ts title="lunora/workflows.ts"
 import { NonRetryableError, defineStep, defineWorkflow } from "@lunora/workflow";
 import { v } from "@lunora/values";
 
 import { api } from "./_generated/api";
-import type { Id } from "./_generated/server";
 
 const sendEmail = defineStep("sendEmail", {
     args: {
-        userId: v.id("users"),
         email: v.string(),
         kind: v.union(v.literal("welcome"), v.literal("nudge")),
+        userId: v.id("users"),
     },
-    config: {
-        retries: { limit: 5, delay: "10 seconds", backoff: "exponential" },
-    },
+    config: { retries: { backoff: "exponential", delay: "10 seconds", limit: 5 } },
     handler: async (context, args) => {
-        // A stable key: a retried step must not send the same email twice.
         const result = await context.run(api.email.send, {
             ...args,
             idempotencyKey: `${args.userId}:${args.kind}`,
@@ -52,97 +40,41 @@ const sendEmail = defineStep("sendEmail", {
 });
 
 export const onboarding = defineWorkflow({
-    params: v.object({ userId: v.id("users"), email: v.string() }),
+    params: v.object({ email: v.string(), userId: v.id("users") }),
     handler: async (context) => {
-        const { userId, email } = context.params;
+        const { email, userId } = context.params;
 
         await context.run(api.users.markWelcomed, { userId });
-        await context.runStep(sendEmail, { userId, email, kind: "welcome" });
+        await context.runStep(sendEmail, { email, kind: "welcome", userId });
 
-        // The instance hibernates here; waking after three days is free.
+        // The instance hibernates here until the delay has passed.
         await context.step.sleep("wait three days", "3 days");
 
         const active = await context.step.do("check activity", () => context.run(api.users.wasActiveSinceWelcomed, { userId }));
 
         if (!active) {
-            await context.runStep(sendEmail, { userId, email, kind: "nudge" });
+            await context.runStep(sendEmail, { email, kind: "nudge", userId });
         }
 
-        return { userId, nudged: !active };
+        return { nudged: !active, userId };
     },
 });
 ```
 
-Start the instance from an action, after the mutation that writes the user has
-committed. `create()` is immediate and not part of the mutation's transaction,
-so calling it after `runMutation` commits keeps an instance from running
-against a row that never landed. Passing `id` makes a repeated signup a
-no-op instead of a second sequence.
+Start the instance from an action, after the user row has committed. `ctx.workflows.get("onboarding").create({ id, params })` resolves when the instance is queued; it is not part of the action's other writes. Pass a stable instance id such as `signup-${userId}` and check `handle.get(id).status()` first, because a second `create()` with the same id throws. `GET /signups/:userId` reads the same status.
 
-```ts title="lunora/onboarding.ts"
-import { action, v } from "@/lunora/_generated/server";
-
-import { api } from "./_generated/api";
-
-export const start = action.input({ email: v.string().email() }).action(async ({ ctx, args }) => {
-    const userId = await ctx.runMutation(api.users.create, { email: args.email });
-    const id = `signup-${userId}`;
-    const handle = ctx.workflows.get("onboarding");
-    const existing = await handle
-        .get(id)
-        .status()
-        .catch(() => null);
-
-    if (existing) {
-        return { instanceId: id, alreadyStarted: true };
-    }
-
-    const instance = await handle.create({ id, params: { userId, email: args.email } });
-
-    return { instanceId: instance.id, alreadyStarted: false };
-});
-
-export const status = action.input({ instanceId: v.string() }).action(async ({ ctx, args }) => {
-    const instance = await ctx.workflows.get("onboarding").get(args.instanceId);
-
-    return instance.status();
-});
-```
-
-`api.email.send` is an action that calls the provider with `ctx.fetch` and an
-`Idempotency-Key` header, returning `{ ok: true, id }` or `{ ok: false,
-retryable, status }`. A 4xx other than 429 sets `retryable: false`, which the
-step turns into `NonRetryableError`; a 429 or 5xx throws, so the step's own
-retry policy backs off.
-
-Mount `POST /signups` as an `httpRoute` that calls `ctx.runAction(api.onboarding.start,
-…)`, and `GET /signups/:userId` that returns `ctx.runAction(api.onboarding.status,
-…)`. The task stays alive while steps sleep and retry across deploys.
+`api.email.send` is an action that calls the provider with `ctx.fetch` and sends the idempotency key as a header. It returns `{ ok: true, id }` or `{ ok: false, retryable, status }`. A 429 or 5xx becomes a retry; any other 4xx sets `retryable: false`, and the step turns that into `NonRetryableError`.
 
 ## Common pitfalls
 
-**Code outside a step runs on every restart.** `run()` starts from the top
-after each wake, so a `Date.now()` or `ctx.fetch()` between steps runs again
-and can return something different. Put every side effect inside a step or in
-the workflow's pinned `context.run()` calls.
+**Code outside a step runs on every wake.** `run()` starts from the top after each sleep or restart. A `Date.now()` or `ctx.fetch()` between steps runs again and can return something different. Keep side effects inside `context.run()` or a step.
 
-**A step can run twice.** The email API may accept a request, the step then
-times out and retries. Pass an idempotency key that stays the same across
-attempts (`${userId}:${kind}` here). `defineStep` pins the `context.run` dedup
-id inside its handler; a raw `step.do` around `context.run` needs its own
-`dedupId`.
+**A step can run twice.** A provider may accept an email, then the step times out and retries. Pass an idempotency key built from the user id and the step name. `defineStep` also pins the `context.run` replay dedup id; a raw `step.do` around `context.run` needs its own `dedupId`.
 
-**Renaming a step reruns it.** Saved results are matched by step name, and an
-instance asleep during a deploy wakes on the new code. Keep old step names
-until old instances finish; add new steps at the end.
+**Renaming a step reruns it.** Saved results are keyed by step name, and instances asleep during a deploy wake on the new code. Keep names stable until old instances finish, and add new steps at the end.
 
-**Permanent errors get retried unless you throw `NonRetryableError`.** A 400
-from the provider will never succeed; the step throws `NonRetryableError` for
-it so the instance fails fast instead of burning five retries.
+**Permanent errors retry unless you throw `NonRetryableError`.** A 400 from the provider will fail the same way every time. Fail the instance on the first attempt instead of spending five retries.
 
-**Big step results are slow and fail.** Every result is stored. Return ids and
-flags, not whole API responses.
+**Step results are stored.** Returning whole API responses fills state and eventually hits the result size limit. Return ids and flags, as `sendEmail` does.
 
-**A double-submitted form hits the same id.** Two `create()` calls with the
-same id: the second throws. Check `status()` first as `start` does, and keep
-the id deterministic from the user id so duplicates collide on purpose.
+**A double-submitted form starts a second instance.** Check `status()` before `create()`, and derive the instance id from the user id so duplicates collide on purpose.

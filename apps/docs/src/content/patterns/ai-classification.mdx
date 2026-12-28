@@ -1,184 +1,78 @@
-Triage an inbound ticket with Clef on Workers AI: a route from a fixed set,
-a probability for each option, and a confidence value. Validate the answer
-strictly and fall back to a person when the model is unsure, slow or wrong in
-shape.
+Sort an inbound support ticket into a fixed set of routes with Clef on Workers AI. You get a choice, a probability for each option and a confidence score in tens of milliseconds, so there is no prose to parse. Validate the answer strictly and send anything unsure to a person.
 
 ## When to use it
 
-Use Clef when the answer is one of a fixed set: escalate, queue, dismiss; a
-label; a score on a rubric. It returns a choice with probabilities in tens of
-milliseconds rather than prose to parse. Use a text model when you need a
-summary or a reply. If "none of these" is common, give the model an explicit
-option and send that option to a person.
+Use Clef when the answer is one of a fixed set of labels, routes or scores. Use a text model when you need a summary or a reply. If "none of these" comes up often, give the model an explicit option and route that option to a person.
 
 ## How it works
 
-An action receives the ticket, calls `ctx.ai.run()` with `clef-flash`, and
-checks every field of the answer before trusting it. The action's `input`
-validator caps the subject and body before the call is made.
+An action sends the ticket as `state` with one `choice` question. Workers AI returns `answers.route.choice`, `answers.route.probabilities` and `answers.route.confidence`. `ctx.ai.run()` routes `@cf/...` models through AI Gateway when `LUNORA_AI_GATEWAY_ID` is set, or through the account's `default` gateway otherwise.
+
+The action accepts the answer only when the served model matches the requested one, the choice is one of your keys, every probability is between 0 and 1, and the confidence is at least 0.7. Anything else becomes `queue`, including a failed call or a timeout. Cap the subject and body with validators before the call.
 
 ```ts title="lunora/triage.ts"
 import { action, v } from "@/lunora/_generated/server";
 
-type Route = "escalate" | "queue" | "dismiss";
-
-const CRITERIA: Record<Route, string> = {
+const CRITERIA = {
     escalate: "The customer cannot use the product or is losing data or money now.",
     queue: "A real request a person must answer, but nothing is broken right now.",
     dismiss: "Spam, an auto-reply, a thank-you, or a duplicate already answered.",
-};
-
-const ROUTES = Object.keys(CRITERIA) as Route[];
-const CLEF_FLASH = "@cf/cloudflare/clef-flash";
-const CLEF_2 = "@cf/cloudflare/clef-2";
-const SELECTOR = { [CLEF_FLASH]: "clef-flash", [CLEF_2]: "clef-2" } as const;
-const ACCEPT_AT = 0.7;
-const TIMEOUT_MS = 8_000;
-const OVERFLOW = /Request requires (\d+) tokens; the maximum is (\d+)/;
-
-type ClefModel = keyof typeof SELECTOR;
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-
-const isProbability = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
-
-const readAnswer = (raw: unknown, model: ClefModel) => {
-    const result = isRecord(raw) && raw.state === "Completed" ? raw.result : raw;
-
-    if (!isRecord(result) || result.model !== SELECTOR[model] || !isRecord(result.answers)) {
-        throw new Error("Clef response is invalid");
-    }
-
-    const answer = result.answers.route;
-
-    if (!isRecord(answer) || answer.type !== "choice" || !ROUTES.includes(answer.choice as Route)) {
-        throw new Error("Clef answer is not one of the routes");
-    }
-
-    if (!isProbability(answer.confidence) || !isRecord(answer.probabilities)) {
-        throw new Error("Clef confidence or probabilities are invalid");
-    }
-
-    const probabilities: Record<string, number> = {};
-
-    for (const route of ROUTES) {
-        const probability = answer.probabilities[route];
-
-        if (!isProbability(probability)) {
-            throw new Error(`Clef probability for ${route} is invalid`);
-        }
-
-        probabilities[route] = probability;
-    }
-
-    return { choice: answer.choice as Route, confidence: answer.confidence, probabilities };
-};
-
-const overflowed = (error: unknown): boolean => {
-    const match = OVERFLOW.exec(error instanceof Error ? error.message : String(error));
-
-    return match !== null && Number(match[1]) > Number(match[2]);
-};
-
-const ask = async (
-    run: (model: ClefModel, state: string) => Promise<unknown>,
-    model: ClefModel,
-    state: string,
-): Promise<{ model: ClefModel } & ReturnType<typeof readAnswer>> => {
-    try {
-        return { model, ...readAnswer(await run(model, state), model) };
-    } catch (error) {
-        if (model === CLEF_FLASH && overflowed(error)) {
-            return ask(run, CLEF_2, state);
-        }
-
-        throw error;
-    }
-};
+} as const;
 
 export const triage = action
     .input({
-        id: v.string().max(64),
-        subject: v.string().min(1).max(300),
         body: v.string().min(1).max(20_000),
         plan: v.optional(v.string().max(40)),
+        subject: v.string().min(1).max(300),
     })
     .action(async ({ ctx, args }) => {
         const state = `Subject: ${args.subject}\nCustomer plan: ${args.plan ?? "unknown"}\n\n${args.body}`;
-        const timeoutMs = Number(ctx.env?.CLEF_TIMEOUT_MS ?? TIMEOUT_MS);
 
-        if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) {
-            throw new Error("CLEF_TIMEOUT_MS must be an integer from 1 to 30000");
-        }
-
-        const run = (model: ClefModel, input: string) =>
-            ctx.ai.run(
-                model,
+        try {
+            const raw = await ctx.ai.run(
+                "@cf/cloudflare/clef-flash",
                 {
-                    model: SELECTOR[model],
-                    state: input,
+                    model: "clef-flash",
+                    state,
                     questions: {
                         route: {
                             type: "choice",
-                            instructions: "You triage a support ticket for a software company. Where should this ticket go?",
+                            instructions: "Where should this support ticket go?",
                             criteria: CRITERIA,
                         },
                     },
                 },
-                { signal: AbortSignal.timeout(timeoutMs) },
+                { signal: AbortSignal.timeout(8_000) },
             );
+            const answer = readAnswer(raw, "clef-flash"); // checks model, choice, confidence and probabilities
 
-        try {
-            const answer = await ask(run, CLEF_FLASH, state);
-            const decision = { ticketId: args.id, model: answer.model, confidence: answer.confidence, probabilities: answer.probabilities };
-
-            if (answer.confidence < ACCEPT_AT) {
-                return { ...decision, route: "queue" as const, decidedBy: "low_confidence" as const };
+            if (answer.confidence < 0.7) {
+                return { route: "queue", decidedBy: "low_confidence", ...answer };
             }
 
-            return { ...decision, route: answer.choice, decidedBy: "clef" as const };
+            return { route: answer.choice, decidedBy: "clef", ...answer };
         } catch (error) {
-            ctx.log.warn("clef triage failed, queueing for a person", { ticketId: args.id, error: String(error) });
+            ctx.log.warn("clef triage failed, queueing for a person", { error: String(error) });
 
-            return { ticketId: args.id, route: "queue" as const, decidedBy: "fallback" as const, model: null, confidence: null, probabilities: null };
+            return { route: "queue", decidedBy: "fallback" };
         }
     });
 ```
 
-`ctx.ai.run()` routes Workers AI models through AI Gateway when
-`LUNORA_AI_GATEWAY_ID` is set (the account's `default` gateway otherwise), so
-each decision is logged with the function path and trace id as metadata. The
-model id in the request body must match the model id passed as the first
-argument; `readAnswer` refuses an answer from a model you did not request.
+`readAnswer` throws on a served model other than the one requested, a choice outside `CRITERIA`, a `NaN` confidence or a probability above 1. When the error message matches `Request requires N tokens; the maximum is M` with `N > M`, retry on `@cf/cloudflare/clef-2` once before falling back. `clef-flash` has a 24,576-token window and `clef-2` has 65,536.
 
-Use `POST /triage` from `lunora/http.ts` and call `ctx.runAction(api.triage.triage,
-…)`, or expose the action directly to a typed client. If the route is public,
-attach [rate limiting](/docs/packages/ratelimit) to the action and keep the
-input caps.
+Mount `POST /triage` in `lunora/http.ts` and call `ctx.runAction(api.triage.triage, ...)`, or expose the action to a typed client. If the route is public, attach [`@lunora/ratelimit`](/docs/packages/ratelimit) and keep an output cap.
 
 ## Common pitfalls
 
-**Clef sometimes answers a question you did not ask.** A served model other
-than the requested one, a choice outside your keys, a probability above 1 or a
-`NaN` confidence are all possible. Treat anything off as no answer and fall
-back to a person; never act on an unchecked value.
+**Clef sometimes answers a question you did not ask.** It can return a served model you did not request, a choice outside your keys, or a confidence of `NaN`. Check every field and treat an odd answer as no answer.
 
-**"None of these" is the weakest case.** Closed-set intent is strong, but an
-out-of-scope ticket is often forced into one of your routes. Give the model a
-route that means "a person decides", and make low confidence land there too.
+**"None of these" is where `clef-flash` is weakest.** It can force an out-of-scope ticket into the nearest route. Add an explicit `other` route that goes to a person, and send low confidence there too.
 
-**A threshold tuned on one model is wrong for the next.** This example accepts
-at `0.7` for `clef-flash`. Retune from real answers whenever you change the
-model, and log the confidence so you can.
+**A threshold tuned for one model is wrong for the next.** Retune the cut from real answers whenever you change models, and log the confidence so you can.
 
-**Long tickets do not fit.** `clef-flash` has a 24,576-token window; a pasted
-log overflows it. The `OVERFLOW` check retries on `clef-2` (65,536 tokens)
-once, and the `.max(20_000)` validator caps the body before either call.
+**Long tickets do not fit.** A pasted log overflows the `clef-flash` window. Retry on `clef-2` once and keep the body validator as the hard limit for both models.
 
-**A hung call holds the webhook open.** With no timeout the helpdesk retries
-and the ticket is triaged twice. Pass the `signal` timeout and keep it within
-1–30 seconds. The gateway's `requestTimeoutMs` option on `ctx.ai.run` is the
-other half of that budget.
+**A hung call holds the webhook open.** Without a timeout, the helpdesk retries and the ticket is triaged twice. Pass `signal: AbortSignal.timeout(...)` and keep the gateway timeout below `ctx.ai.run`'s budget.
 
-**A choice question has a ceiling.** It takes at most 255 options, and a score
-question 10 levels. Split a taxonomy larger than that into two questions.
+**Choice questions have a ceiling.** At most 255 options for a choice question, and 10 levels for a score question. Split a larger taxonomy into two questions.
