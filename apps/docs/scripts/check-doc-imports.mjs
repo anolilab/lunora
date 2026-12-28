@@ -31,9 +31,9 @@ import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PKGS = join(ROOT, "packages");
 
-// `blog/` is in scope for the same reason `docs/` is: its posts carry full
-// runnable snippets, and two of them taught `useMutation` as a callable.
-const DOC_DIRS = [join(ROOT, "apps/docs/src/content/docs"), join(ROOT, "apps/docs/src/content/blog")];
+// `blog/` and `patterns/` are in scope for the same reason `docs/` is: their
+// posts and pattern pages carry full runnable snippets.
+const DOC_DIRS = [join(ROOT, "apps/docs/src/content/docs"), join(ROOT, "apps/docs/src/content/blog"), join(ROOT, "apps/docs/src/content/patterns")];
 // Package doc sources (apps/docs/src/content/docs/packages is a generated copy).
 for (const pkg of readdirSync(PKGS)) {
     const d = join(PKGS, pkg, "docs");

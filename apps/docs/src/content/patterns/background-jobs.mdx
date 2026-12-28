@@ -1,0 +1,126 @@
+You have work that does not need to finish before the response: a partner
+webhook that takes three seconds, a welcome email, a sync with a third-party
+API. Answer immediately, put the job on a queue, and process it in the
+background with retries and a dead letter queue.
+
+## When to use it
+
+Use a queue when the caller does not need the result in the response. If the
+caller waits for the answer, keep it inline. If the work has several steps
+that must each survive a failure, use a [workflow](/docs/packages/workflow)
+instead.
+
+## How it works
+
+Declare the queue once in `lunora/queues.ts`. `defineQueue` generates both the
+`ctx.queues.jobs` producer and the Worker `queue()` consumer, and reconciles
+the consumer tuning into `wrangler.jsonc`.
+
+```ts title="lunora/queues.ts"
+import { defineQueue } from "@lunora/queue";
+
+import { api } from "./_generated/api";
+
+export interface Job {
+    event: string;
+    data: Record<string, unknown>;
+    id: string;
+}
+
+export const jobs = defineQueue<Job>({
+    // maxConcurrency caps how many consumers hit the target at once.
+    maxConcurrency: 5,
+    maxRetries: 5,
+    maxBatchSize: 10,
+    deadLetterQueue: "jobs-dead-letters",
+    handler: async (_ctx, batch) => {
+        for (const message of batch.messages) {
+            const result = await message.run(api.jobs.deliver, message.body);
+
+            if (result.outcome === "retry") {
+                // 10s, 20s, 40s … capped at 10 minutes.
+                message.retry({ delaySeconds: Math.min(600, 10 * 2 ** (message.attempts - 1)) });
+            } else {
+                // "delivered" and a permanent 4xx both ack; a 4xx will fail again.
+                message.ack();
+            }
+        }
+    },
+});
+```
+
+A mutation or action enqueues the job. A `send` from a mutation waits for the
+transaction to commit, so a rolled-back write never queues a job.
+`message.run(...)` dispatches the job through Lunora with a replay-dedup id, so
+a redelivery of the same message returns the first result instead of running
+the side effect twice.
+
+```ts title="lunora/jobs.ts"
+import { action, mutation, v } from "@/lunora/_generated/server";
+
+export const enqueue = mutation.input({ event: v.string().max(120), data: v.record(v.string(), v.any()) }).mutation(async ({ ctx, args }) => {
+    const id = ctx.newId();
+
+    await ctx.queues.jobs.send({ id, event: args.event, data: args.data });
+
+    return { id };
+});
+
+export const deliver = action.input({ id: v.string(), event: v.string(), data: v.record(v.string(), v.any()) }).action(async ({ ctx, args }) => {
+    const response = await ctx.fetch(ctx.env?.WEBHOOK_URL as string, {
+        body: JSON.stringify({ event: args.event, data: args.data }),
+        headers: { "content-type": "application/json", "idempotency-key": args.id },
+        method: "POST",
+        signal: AbortSignal.timeout(20_000),
+    });
+
+    if (response.status >= 200 && response.status < 300) {
+        return { outcome: "delivered" as const };
+    }
+
+    if (response.status === 429 || response.status >= 500) {
+        return { outcome: "retry" as const };
+    }
+
+    ctx.log.warn("webhook rejected the job", { status: response.status, jobId: args.id });
+
+    return { outcome: "rejected" as const };
+});
+```
+
+If you want an HTTP entry point, mount a `POST /jobs` route in `lunora/http.ts`
+that calls `ctx.runMutation(api.jobs.enqueue, …)` and answers `202` with the job
+id. Validation happens twice: in the route's input and again in the action's
+`input` validator.
+
+## Common pitfalls
+
+**Throwing from the handler retries the whole batch.** Cloudflare delivers up to
+100 messages per batch and redelivers all of them when the handler throws. Call
+`ack()` or `retry()` per message, and keep the loop free of `try`/`catch` around
+`message.run(...)`: a deterministic 400/403/404/422 from `message.run(...)` is
+attributed to that one message and acked out of the batch, while a transient
+failure is retried.
+
+**Jobs can run twice.** Delivery is at least once. `message.run(...)` dedups
+redeliveries for 24 hours, and the webhook should also receive a stable
+`idempotency-key` — the job id here — so a replay after that window is still
+harmless.
+
+**Retries with no delay are spent in seconds.** `maxRetries: 5` with immediate
+retries is gone before a two-minute outage ends. Return `outcome: "retry"` for
+429 and 5xx and set `message.retry({ delaySeconds })` with exponential backoff.
+
+**A permanent error should not retry.** A 400 from the target will fail
+identically next time. Ack it, log it, and let the job be inspected rather than
+burning the retry budget.
+
+**Nothing watches the dead letter queue.** Messages in `jobs-dead-letters`
+expire after the queue's retention. Alert when its backlog is above zero, and
+keep a replay path that re-enqueues a corrected message. Studio's **Queues**
+page shows declared queues and their tuning; the [Queues reference](/docs/packages/queue)
+covers capture and pull consumers.
+
+**A recovering target gets flooded.** Cloudflare scales consumers with the
+backlog. Set `maxConcurrency` on `defineQueue` so a backlog does not knock the
+target over again.

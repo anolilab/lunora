@@ -5,6 +5,7 @@ import GitHubLogoIcon from "@icons-pack/react-simple-icons/icons/SiGithub.mjs";
 import { Link, useLocation } from "@tanstack/react-router";
 import { useSearchContext } from "fumadocs-ui/contexts/search";
 import {
+    Blocks,
     Bot,
     Boxes,
     ChevronRight,
@@ -123,6 +124,7 @@ const menu: NavColumn[] = [
         ],
         navItems: [
             { description: "Thirteen runnable apps, five deploy in a click.", href: "/examples", icon: <Boxes />, title: "Examples" },
+            { description: "Cloudflare architectures, rebuilt on Lunora.", href: "/patterns", icon: <Blocks />, title: "Patterns" },
             { description: "Managed Lunora — join the waitlist.", href: "/cloud", icon: <Cloud />, title: "Lunora Cloud" },
             { description: "vs Convex, Supabase, Firebase, Appwrite.", href: "/compare", icon: <Scale />, title: "Compare" },
             { description: "Admin UI for schema, data, advisors.", href: "/studio", icon: <LayoutDashboard />, title: "Studio" },

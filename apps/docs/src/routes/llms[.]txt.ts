@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { llms } from "fumadocs-core/source";
 
+import { patterns } from "@/data/patterns";
 import { source } from "@/lib/docs-source";
 import { COMPARISONS } from "@/pages/compare/data";
 import { siteConfig } from "~/site.config";
@@ -47,6 +48,13 @@ const COMPARISON_SECTION = [
     ),
 ].join("\n");
 
+/** Architecture patterns are routes too, so the docs index never lists them. */
+const PATTERNS_SECTION = [
+    "## Patterns",
+    "",
+    ...patterns.map((pattern) => `- [${pattern.title}](${siteConfig.brand.url}/patterns/${pattern.slug}): ${pattern.description}`),
+].join("\n");
+
 /** The spec asks for a one or two sentence blockquote directly under the H1. */
 const SUMMARY = `> ${siteConfig.brand.description} Open source, and currently alpha.`;
 
@@ -78,7 +86,7 @@ export const Route = createFileRoute("/llms.txt")({
                 // fumadocs emits, so the file reads title → summary → sections.
                 const index = normalise(llms(source).index()).replace(LEADING_HEADING, `$1\n${SUMMARY}\n\n${MCP_NOTICE}\n\n${MARKDOWN_NOTICE}\n`);
 
-                return new Response(`${index.trimEnd()}\n\n${COMPARISON_SECTION}\n`, {
+                return new Response(`${index.trimEnd()}\n\n${PATTERNS_SECTION}\n\n${COMPARISON_SECTION}\n`, {
                     headers: { "Content-Type": "text/plain; charset=utf-8" },
                 });
             },

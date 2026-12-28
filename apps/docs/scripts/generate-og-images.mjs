@@ -21,6 +21,7 @@ import satori from "satori";
 
 import { examples } from "../src/data/examples.ts";
 import { packages } from "../src/data/packages.ts";
+import { patterns } from "../src/data/patterns.ts";
 import { isFallbackImage, ogImagePath } from "../src/lib/seo.ts";
 
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -111,6 +112,16 @@ const cards = [
     }),
     ...examples.map((example) => {
         return { accent: "royal-amethyst", description: example.what, eyebrow: "Example", page: `examples/${example.dir}`, title: example.dir };
+    }),
+    {
+        accent: "sky-sapphire",
+        description: "Production Cloudflare architectures rebuilt with Lunora.",
+        eyebrow: "Patterns",
+        page: "patterns",
+        title: "Patterns",
+    },
+    ...patterns.map((pattern) => {
+        return { accent: "sky-sapphire", description: pattern.description, eyebrow: "Pattern", page: `patterns/${pattern.slug}`, title: pattern.title };
     }),
 ];
 
