@@ -1,0 +1,129 @@
+Run a long-lived process that does not fit the Workers runtime — ffmpeg, a
+headless browser, a Python model — in a Cloudflare Container behind a Durable
+Object: one container per name, started on demand, kept warm while it is busy,
+and stopped for free when it sleeps.
+
+## When to use it
+
+Use a container for an existing binary, a process that needs a full filesystem
+or long-running memory, or outbound traffic that must originate from container
+IPs. If your code runs in a Worker, keep it in a Worker: a Worker is cheaper and
+starts in milliseconds. For one-off untrusted code, use the
+[sandbox pattern](/patterns/sandbox).
+
+## How it works
+
+Declare the container in `lunora/containers.ts`. Codegen emits the
+container-enabled Durable Object class and reconciles the `containers[]` entry,
+the Durable Object binding and its SQLite migration into `wrangler.jsonc`.
+Re-export the generated classes from the Worker entry.
+
+```ts title="lunora/containers.ts"
+import { defineContainer } from "@lunora/container";
+
+export const app = defineContainer({
+    image: "./containers/app", // a directory with a Dockerfile
+    defaultPort: 8080,
+    instanceType: "standard-1", // lite | basic | standard-1..4
+    maxInstances: 20,
+    sleepAfter: "10m", // idle timeout: instances scale to zero
+    hardTimeout: "1h", // total lifetime cap, busy or not
+    secrets: ["APP_SECRET"], // Worker secrets forwarded at start
+});
+```
+
+```ts title="src/server/index.ts"
+export * from "../../lunora/_generated/containers";
+```
+
+Actions reach the container through `ctx.containers`. `.get(name)` always
+routes the same name to the same instance, which is what makes a per-user or
+per-session container work. `.any()` picks a random instance from a fixed pool
+for stateless work, and `.pool()` retries another instance on a cold or unhealthy
+one. The first request to a sleeping or new instance waits for startup; the
+handle retries the same instance a few times for provisioning transients.
+
+```ts title="lunora/transcode.ts"
+import { action, v } from "@/lunora/_generated/server";
+
+export const transcode = action.input({ name: v.string().max(120), videoUrl: v.string().url() }).action(async ({ ctx, args }) => {
+    // One container per name; the same name reaches the same instance.
+    const response = await ctx.containers.app.get(args.name).fetch("/transcode", {
+        body: JSON.stringify({ videoUrl: args.videoUrl }),
+        headers: { "content-type": "application/json" },
+        method: "POST",
+    });
+
+    if (!response.ok) {
+        throw new Error(`container answered ${String(response.status)}`);
+    }
+
+    return response.json();
+});
+```
+
+An HTTP route that proxies a path to the named container uses `getContainer`
+from the Worker environment, because `ctx.containers` exists on actions only.
+The container-side path is rewritten and the container listens on `defaultPort`.
+
+```ts title="lunora/http.ts"
+import { getContainer } from "@lunora/container";
+import { httpRouter } from "lunorash/server";
+
+export const app = httpRouter();
+
+app.all("/:name/*", async (c) => {
+    const name = c.req.param("name");
+    const rest = c.req.path.slice(`/${name}`.length) || "/";
+    const url = new URL(rest + new URL(c.req.url).search, "http://container");
+
+    return getContainer(c.env, "app", name).fetch(new Request(url, c.req.raw));
+});
+```
+
+The `.get(name)` handle also exposes lifecycle control when you manage an
+instance yourself:
+
+```ts title="lunora/transcode.ts"
+const box = ctx.containers.app.get(args.name);
+
+await box.start({ envVars: { SESSION: args.name } });
+const state = await box.getState();
+await box.stop();
+await box.destroy(); // tear down and discard the ephemeral disk
+```
+
+Use `.pool()` from an action for stateless work where any instance can answer;
+use a [scheduler](/docs/packages/scheduler) cron or `runAfter` to drive batch
+work across the pool.
+
+Mount the exported router on the Worker entry with `.httpRouter(app)` (or `createWorker({ httpRouter: app })`).
+
+## Common pitfalls
+
+**A rotated secret does not reach a running container.** The container reads
+its environment at `start()`, and a deploy resumes a running container rather
+than starting a fresh one. The old secret keeps working for health checks while
+real calls fail. Put a hash of the config in the container environment and
+compare it on each request; on a mismatch, `destroy()` the instance so the next
+request starts it with the new values.
+
+**`sleepAfter` is idle time, not a deadline.** A busy container stays alive
+indefinitely under `sleepAfter`. Set `hardTimeout` as a runaway-cost backstop.
+
+**A streaming request body can drop over RPC.** Forwarding a request whose body
+is a stream through the Durable Object and into the container can close the
+connection. Read the body into an `ArrayBuffer` first when you proxy a raw
+request, and cap its size in the route.
+
+**Containers keep their image across a deploy.** A rollout replaces the image
+for instances started after it, not a container that is already running. If a
+fix must take effect now, destroy the affected instances.
+
+**Exit code 137 means out of memory.** Bound the batch inside the container and
+size the instance for the largest batch. Lifecycle logs show the exit code and
+whether the stop came from the idle timeout, the hard timeout, or an error.
+
+**The container disk is ephemeral.** Every start gives a fresh filesystem.
+Write anything that must survive to [`@lunora/storage`](/docs/packages/storage)
+(R2) or use a sandbox backup.

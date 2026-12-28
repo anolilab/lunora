@@ -1,0 +1,142 @@
+Give an MCP client your app's own functions as typed tools — one tool per
+function rather than a hand-written schema per route — and let an agent compose
+several calls in one turn with code mode. The OpenRPC document codegen already
+generates is the source of the tools.
+
+## When to use it
+
+Use this when a model should answer questions from your app: list and search
+functions make a small, complete tool surface from the functions you already
+have. Use the [remote MCP server pattern](/patterns/mcp-server) when you want a
+hand-curated read-only tool set with its own copy. If the model needs to run
+arbitrary Python, use a [sandbox](/patterns/sandbox); `jsCodeTool` runs
+JavaScript only, with no network.
+
+## How it works
+
+Generate an OpenRPC document for the app. Pass `apiSpec: "openrpc"` to the Vite
+plugin (or run `lunora codegen --api-spec openrpc`); codegen writes
+`lunora/_generated/openrpc.ts`.
+
+```ts title="lunora/docs.ts"
+import { query, v } from "@/lunora/_generated/server";
+
+export const searchDocs = query.input({ query: v.string().min(1).max(200), limit: v.optional(v.number()) }).query(async ({ ctx, args }) => {
+    const limit = Math.min(Math.max(args.limit ?? 5, 1), 20);
+
+    return ctx.db
+        .query("docs")
+        .withSearchIndex("search_body", (q) => q.search("body", args.query))
+        .take(limit);
+});
+
+export const getDoc = query.input({ slug: v.string().max(120) }).query(async ({ ctx, args }) => {
+    const doc = await ctx.db
+        .query("docs")
+        .withIndex("by_slug", (q) => q.eq("slug", args.slug))
+        .first();
+
+    return doc ? { slug: doc.slug, title: doc.title, body: doc.body } : null;
+});
+```
+
+A small Worker at `/mcp` serves the tools over stateless Streamable HTTP. It
+gives the MCP server the caller's bearer so each tool dispatches over the
+public RPC path with the caller's identity and row-level security (RLS), not
+an admin token. Writes are off unless you pass `allowWrites: true`; a write in
+this server uses the digest confirmation handshake.
+
+```ts title="src/mcp.ts"
+import { createFunctionMcpServer, serveStateless } from "@lunora/mcp/worker";
+
+import { openRpcSpec } from "./lunora/_generated/openrpc";
+
+interface Env {
+    LUNORA_URL: string;
+    READ_TOKEN: string;
+}
+
+export default {
+    async fetch(request: Request, env: Env): Promise<Response> {
+        const server = await createFunctionMcpServer({
+            url: env.LUNORA_URL,
+            token: env.READ_TOKEN, // the caller's bearer; the digest for writes is keyed by it
+            openRpcSpec,
+            allowWrites: false,
+        });
+
+        return serveStateless(server, request, { maxRequestBytes: 64 * 1024 });
+    },
+};
+```
+
+Inside a Lunora agent, `codeTool` is the code-mode step: the model writes one
+script of `{ id, tool, input }` steps, later steps can read earlier outputs
+with `{ "$from": stepId, "$path": "dot.path" }`, and the whole script runs in
+one turn through the same durable context as a normal tool call.
+
+```ts title="lunora/agents.ts"
+import { codeTool, defineAgent, functionTool, jsCodeTool } from "@lunora/agent";
+import { jsonSchema } from "@lunora/agent/core";
+
+const searchSchema = jsonSchema({
+    properties: { query: { type: "string" }, limit: { type: "number" } },
+    required: ["query"],
+    type: "object",
+});
+
+const getSchema = jsonSchema({
+    properties: { slug: { type: "string" } },
+    required: ["slug"],
+    type: "object",
+});
+
+export const support = defineAgent({
+    instructions: "Answer from the help center. Search and read in one code-mode script when you need several sources.",
+    model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    tools: {
+        lookup: codeTool({
+            searchDocs: functionTool("docs:searchDocs", { description: "Search help-center articles.", inputSchema: searchSchema }),
+            getDoc: functionTool("docs:getDoc", { description: "Read one article by slug.", inputSchema: getSchema }),
+        }),
+        compute: jsCodeTool({ cpuMs: 1_000 }),
+    },
+});
+```
+
+`jsCodeTool` runs the body of an `async` function in a Worker Loader isolate:
+no network (`globalOutbound: null`), no bindings and no tools. It fits parsing
+and arithmetic over data already in the prompt; it cannot call your API. Use
+`codeTool` to chain tool calls, and a [container](/patterns/containers) when
+code needs a kernel boundary, packages or a shell.
+
+## Common pitfalls
+
+**Exposing every function exposes every side effect.** `createFunctionMcpServer`
+lists public functions only, but that still includes mutations and actions once
+writes are enabled. Leave `allowWrites: false` for a read-only agent, or put
+write-capable functions behind names the client should see.
+
+**The digest is intent, not human presence.** On a stateless HTTP server there
+is no session to ask a person through, so a client that never shows the
+proposal can confirm its own digest. Treat `allowWrites` as the operator's
+statement that the client on the other end performs approval, and make writes
+idempotent on a caller key if a retry must not apply twice.
+
+**`jsCodeTool` cannot phone home.** It has no network, bindings or tools, and
+each run gets a fresh isolate. A script that tries to `fetch` fails; if it needs
+data, the model has to pass the data in, or you reach for `codeTool`.
+
+**A script is capped.** `codeTool` allows at most `maxSteps` (16 by default) and
+rejects a longer script instead of running its prefix. `jsCodeTool` caps the
+result at 256 KiB and console output at 100 entries, and fails the run on a
+`bigint` or cycle.
+
+**Streams and results are bounded.** A function exposed as a tool runs to
+completion and is capped (10,000 chunks or 16 MiB of collected JSON). Keep the
+return small: project columns and use `.take(...)` in the query, as the two
+queries above do.
+
+**Missing OpenRPC fails the import.** `_generated/openrpc.ts` exists only when
+codegen is asked for it. Add `apiSpec: "openrpc"` to the Vite plugin before
+importing it, or the build stops on a missing module.

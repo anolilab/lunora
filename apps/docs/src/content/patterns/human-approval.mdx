@@ -1,0 +1,170 @@
+A request needs a person's yes before it changes anything: a large refund, a
+production deploy, an access grant. A durable workflow pauses on a typed event
+for the decision, sends reminders and expires after a bound, then applies or
+rejects — and a route wakes it with the answer.
+
+## When to use it
+
+Use this when the answer can take minutes or days and must survive deploys. Do
+not use a workflow when the decision always comes back inside the same request;
+a form and one mutation are simpler. If the approval is one step inside a
+longer-lived chat thread or document, keep the state in a
+[sharded table](/docs/concepts/sharding) and send the workflow event from there.
+
+## How it works
+
+Declare the decision once with `defineWorkflowEvent`. The sender and the waiter
+share the validator, so a payload that changed shape fails where it is sent and
+again where it is received.
+
+```ts title="lunora/events.ts"
+import { defineWorkflowEvent } from "@lunora/workflow";
+import { v } from "@lunora/values";
+
+export const decision = defineWorkflowEvent(
+    "approval-decision",
+    v.object({
+        approved: v.boolean(),
+        by: v.string().max(80),
+        comment: v.optional(v.string().max(500)),
+    }),
+);
+```
+
+The workflow waits in a bounded loop: three eight-hour waits, a reminder
+between them, and a final expiry. `waitForEvent` throws an `Error` named
+`WorkflowTimeoutError` when its timeout elapses; any other rejection is a real
+failure and is rethrown. Every step name is stable and explicit, so a deploy
+during a wait resumes the same wait.
+
+```ts title="lunora/workflows.ts"
+import { defineWorkflow } from "@lunora/workflow";
+
+import { decision } from "./events";
+import { api } from "./_generated/api";
+
+const MAX_WAITS = 3;
+const WAIT_TIMEOUT = "8 hours";
+
+const isTimeout = (error: unknown): boolean => error instanceof Error && error.name === "WorkflowTimeoutError";
+
+export const approval = defineWorkflow<{ action: string; requestedBy: string; details: Record<string, unknown> }>({
+    handler: async (context) => {
+        const { action, requestedBy, details } = context.params;
+        const request = await context.run(api.approvals.prepare, { action, requestedBy, details });
+
+        await context.run(api.approvals.notify, { instanceId: context.event.instanceId, request, reminder: 0 });
+
+        for (let attempt = 0; attempt < MAX_WAITS; attempt += 1) {
+            try {
+                const answer = await context.waitForEvent(decision, { name: `await decision ${attempt}`, timeout: WAIT_TIMEOUT });
+
+                await context.run(api.approvals.record, { instanceId: context.event.instanceId, decision: answer });
+
+                if (!answer.approved) {
+                    return { outcome: "rejected" as const };
+                }
+
+                await context.run(api.approvals.apply, { instanceId: context.event.instanceId });
+
+                return { outcome: "approved" as const };
+            } catch (error) {
+                if (!isTimeout(error)) {
+                    throw error;
+                }
+
+                if (attempt < MAX_WAITS - 1) {
+                    await context.run(api.approvals.notify, { instanceId: context.event.instanceId, request, reminder: attempt + 1 });
+                } else {
+                    await context.run(api.approvals.expire, { instanceId: context.event.instanceId });
+                }
+            }
+        }
+
+        return { outcome: "expired" as const };
+    },
+});
+```
+
+The outbound calls (`prepare`, `notify`, `apply`) are actions with an
+`idempotency-key` built from the instance id and the step name. When a step is
+retried or the workflow replays, the target sees the same key. A 4xx other than
+429 returns a non-retryable failure; a step around it throws `NonRetryableError`
+so the engine stops instead of retrying a rejected request.
+
+Starting and deciding are actions. Start after the insert mutation has
+committed, and send the event with the same definition. A finished or expired
+instance cannot accept the event; check `status()` before sending.
+
+```ts title="lunora/approvals.ts"
+import { action, v } from "@/lunora/_generated/server";
+import { LunoraError } from "@lunora/errors";
+
+import { decision } from "./events";
+
+const OPEN = new Set(["queued", "running", "waiting"]);
+
+export const sendDecision = action
+    .input({
+        instanceId: v.string(),
+        approved: v.boolean(),
+        by: v.string().max(80),
+        comment: v.optional(v.string().max(500)),
+    })
+    .action(async ({ ctx, args }) => {
+        if (ctx.auth.userId === null) {
+            throw new LunoraError("UNAUTHORIZED", "sign in as an approver");
+        }
+
+        const instance = await ctx.workflows.get("approval").get(args.instanceId);
+        const status = await instance.status();
+
+        if (!OPEN.has(status.status)) {
+            throw new LunoraError("CONFLICT", `request is already ${status.status}`);
+        }
+
+        await ctx.workflows.get("approval").sendEvent(args.instanceId, decision, {
+            approved: args.approved,
+            by: args.by,
+            comment: args.comment,
+        });
+
+        return { accepted: true };
+    });
+```
+
+`GET /requests/:id` calls `status()` and returns the workflow's `status` plus
+the stored record, while `POST /requests` creates the instance. Both routes
+want a session or service identity, so put them behind your `resolveIdentity`
+and check `ctx.auth` (or require an approver role) before acting.
+
+## Common pitfalls
+
+**Renaming a step reruns its side effects.** Saved results match by step name,
+and an instance waiting during a deploy wakes on the new code. Keep `await
+decision 0..2` and every `context.run` argument stable while instances are open.
+`waitForEvent` takes an explicit `name` for this reason; the default
+`event:<type>` ties the step to the wire type.
+
+**Loops consume the step limit.** Each pass adds a step or two, and a workflow
+has a cap (10,000 by default, up to 25,000 through `limits.steps`). The three
+reminders here are bounded. If an instance truly runs for days, raise the limit
+and end the loop well before it.
+
+**A timed-out wait is a specific error.** Only `Error` named
+`WorkflowTimeoutError` means "expired". Treating every rejection as a timeout
+would turn a network or payload failure into an approval.
+
+**Engine calls can hang.** `create()`, `get()`, `status()` and `sendEvent()`
+are calls to Cloudflare's workflow engine and can stall for tens of seconds when
+it is degraded. Race a status or event call with an explicit timeout and answer
+`503` with "check status before retrying" rather than a 500. A decision that
+timed out while sending may already have been delivered.
+
+**A double-submitted decision conflicts.** Only a `queued`, `running` or
+`waiting` instance accepts the event; a second send gets `CONFLICT` (409), as
+the `OPEN` check above does. The approver sees "already decided", not an error.
+
+**Outbound calls need idempotency too.** A retried notification or refund can
+fire twice across a retry. Send an `idempotency-key` derived from the instance
+id and the step name from every action the workflow calls.

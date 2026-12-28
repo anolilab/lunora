@@ -35,6 +35,8 @@ import { Route as DocsIndexRouteImport } from './routes/docs/index'
 import { Route as DocsSplatRouteImport } from './routes/docs/$'
 import { Route as PackagesIndexRouteImport } from './routes/packages/index'
 import { Route as PackagesSlugRouteImport } from './routes/packages/$slug'
+import { Route as PatternsIndexRouteImport } from './routes/patterns/index'
+import { Route as PatternsSlugRouteImport } from './routes/patterns/$slug'
 import { Route as VsAppwriteRouteImport } from './routes/vs/appwrite'
 import { Route as VsConvexRouteImport } from './routes/vs/convex'
 import { Route as VsFirebaseRouteImport } from './routes/vs/firebase'
@@ -172,6 +174,16 @@ const PackagesSlugRoute = PackagesSlugRouteImport.update({
   path: '/packages/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PatternsIndexRoute = PatternsIndexRouteImport.update({
+  id: '/patterns/',
+  path: '/patterns/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PatternsSlugRoute = PatternsSlugRouteImport.update({
+  id: '/patterns/$slug',
+  path: '/patterns/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const VsAppwriteRoute = VsAppwriteRouteImport.update({
   id: '/vs/appwrite',
   path: '/vs/appwrite',
@@ -227,6 +239,7 @@ export interface FileRoutesByFullPath {
   '/blog/rss.xml': typeof BlogRssDotxmlRoute
   '/docs/$': typeof DocsSplatRoute
   '/packages/$slug': typeof PackagesSlugRoute
+  '/patterns/$slug': typeof PatternsSlugRoute
   '/vs/appwrite': typeof VsAppwriteRoute
   '/vs/convex': typeof VsConvexRoute
   '/vs/firebase': typeof VsFirebaseRoute
@@ -234,6 +247,7 @@ export interface FileRoutesByFullPath {
   '/blog/': typeof BlogIndexRoute
   '/docs/': typeof DocsIndexRoute
   '/packages/': typeof PackagesIndexRoute
+  '/patterns/': typeof PatternsIndexRoute
   '/llms.mdx/docs/$': typeof LlmsDotmdxDocsSplatRoute
   '/pr/posthog/$': typeof PrPosthogSplatRoute
 }
@@ -261,6 +275,7 @@ export interface FileRoutesByTo {
   '/blog/rss.xml': typeof BlogRssDotxmlRoute
   '/docs/$': typeof DocsSplatRoute
   '/packages/$slug': typeof PackagesSlugRoute
+  '/patterns/$slug': typeof PatternsSlugRoute
   '/vs/appwrite': typeof VsAppwriteRoute
   '/vs/convex': typeof VsConvexRoute
   '/vs/firebase': typeof VsFirebaseRoute
@@ -268,6 +283,7 @@ export interface FileRoutesByTo {
   '/blog': typeof BlogIndexRoute
   '/docs': typeof DocsIndexRoute
   '/packages': typeof PackagesIndexRoute
+  '/patterns': typeof PatternsIndexRoute
   '/llms.mdx/docs/$': typeof LlmsDotmdxDocsSplatRoute
   '/pr/posthog/$': typeof PrPosthogSplatRoute
 }
@@ -296,6 +312,7 @@ export interface FileRoutesById {
   '/blog/rss.xml': typeof BlogRssDotxmlRoute
   '/docs/$': typeof DocsSplatRoute
   '/packages/$slug': typeof PackagesSlugRoute
+  '/patterns/$slug': typeof PatternsSlugRoute
   '/vs/appwrite': typeof VsAppwriteRoute
   '/vs/convex': typeof VsConvexRoute
   '/vs/firebase': typeof VsFirebaseRoute
@@ -303,6 +320,7 @@ export interface FileRoutesById {
   '/blog/': typeof BlogIndexRoute
   '/docs/': typeof DocsIndexRoute
   '/packages/': typeof PackagesIndexRoute
+  '/patterns/': typeof PatternsIndexRoute
   '/llms.mdx/docs/$': typeof LlmsDotmdxDocsSplatRoute
   '/pr/posthog/$': typeof PrPosthogSplatRoute
 }
@@ -332,6 +350,7 @@ export interface FileRouteTypes {
     | '/blog/rss.xml'
     | '/docs/$'
     | '/packages/$slug'
+    | '/patterns/$slug'
     | '/vs/appwrite'
     | '/vs/convex'
     | '/vs/firebase'
@@ -339,6 +358,7 @@ export interface FileRouteTypes {
     | '/blog/'
     | '/docs/'
     | '/packages/'
+    | '/patterns/'
     | '/llms.mdx/docs/$'
     | '/pr/posthog/$'
   fileRoutesByTo: FileRoutesByTo
@@ -366,6 +386,7 @@ export interface FileRouteTypes {
     | '/blog/rss.xml'
     | '/docs/$'
     | '/packages/$slug'
+    | '/patterns/$slug'
     | '/vs/appwrite'
     | '/vs/convex'
     | '/vs/firebase'
@@ -373,6 +394,7 @@ export interface FileRouteTypes {
     | '/blog'
     | '/docs'
     | '/packages'
+    | '/patterns'
     | '/llms.mdx/docs/$'
     | '/pr/posthog/$'
   id:
@@ -400,6 +422,7 @@ export interface FileRouteTypes {
     | '/blog/rss.xml'
     | '/docs/$'
     | '/packages/$slug'
+    | '/patterns/$slug'
     | '/vs/appwrite'
     | '/vs/convex'
     | '/vs/firebase'
@@ -407,6 +430,7 @@ export interface FileRouteTypes {
     | '/blog/'
     | '/docs/'
     | '/packages/'
+    | '/patterns/'
     | '/llms.mdx/docs/$'
     | '/pr/posthog/$'
   fileRoutesById: FileRoutesById
@@ -435,6 +459,7 @@ export interface RootRouteChildren {
   BlogRssDotxmlRoute: typeof BlogRssDotxmlRoute
   DocsSplatRoute: typeof DocsSplatRoute
   PackagesSlugRoute: typeof PackagesSlugRoute
+  PatternsSlugRoute: typeof PatternsSlugRoute
   VsAppwriteRoute: typeof VsAppwriteRoute
   VsConvexRoute: typeof VsConvexRoute
   VsFirebaseRoute: typeof VsFirebaseRoute
@@ -442,6 +467,7 @@ export interface RootRouteChildren {
   BlogIndexRoute: typeof BlogIndexRoute
   DocsIndexRoute: typeof DocsIndexRoute
   PackagesIndexRoute: typeof PackagesIndexRoute
+  PatternsIndexRoute: typeof PatternsIndexRoute
   LlmsDotmdxDocsSplatRoute: typeof LlmsDotmdxDocsSplatRoute
   PrPosthogSplatRoute: typeof PrPosthogSplatRoute
 }
@@ -630,6 +656,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PackagesSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/patterns/': {
+      id: '/patterns/'
+      path: '/patterns'
+      fullPath: '/patterns/'
+      preLoaderRoute: typeof PatternsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/patterns/$slug': {
+      id: '/patterns/$slug'
+      path: '/patterns/$slug'
+      fullPath: '/patterns/$slug'
+      preLoaderRoute: typeof PatternsSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/vs/appwrite': {
       id: '/vs/appwrite'
       path: '/vs/appwrite'
@@ -699,6 +739,7 @@ const rootRouteChildren: RootRouteChildren = {
   BlogRssDotxmlRoute: BlogRssDotxmlRoute,
   DocsSplatRoute: DocsSplatRoute,
   PackagesSlugRoute: PackagesSlugRoute,
+  PatternsSlugRoute: PatternsSlugRoute,
   VsAppwriteRoute: VsAppwriteRoute,
   VsConvexRoute: VsConvexRoute,
   VsFirebaseRoute: VsFirebaseRoute,
@@ -706,6 +747,7 @@ const rootRouteChildren: RootRouteChildren = {
   BlogIndexRoute: BlogIndexRoute,
   DocsIndexRoute: DocsIndexRoute,
   PackagesIndexRoute: PackagesIndexRoute,
+  PatternsIndexRoute: PatternsIndexRoute,
   LlmsDotmdxDocsSplatRoute: LlmsDotmdxDocsSplatRoute,
   PrPosthogSplatRoute: PrPosthogSplatRoute,
 }

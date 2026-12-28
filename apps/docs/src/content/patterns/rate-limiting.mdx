@@ -1,0 +1,121 @@
+Limit an API to 60 requests a minute per key with a durable token bucket that
+is exact across every data centre. A rejected call carries a retry hint the
+client can read, and the key comes from the authenticated caller rather than a
+header the client chose.
+
+## When to use it
+
+Use an exact, durable limit for paid quotas, login attempts and per-tenant
+fairness. When an approximate per-data-centre limit is enough, a plain
+rate-limit or gateway rule costs less than a durable write per request.
+`@lunora/ratelimit` implements `"token bucket"`, `"fixed window"` and
+`"sliding window"` limits; this pattern uses a token bucket: 60 tokens,
+refilled at one per second, each call consuming one.
+
+## How it works
+
+The limiter stores its state in a `.global()` table, so the check is
+authoritative across every shard and region. `dbRateLimit` builds a per-call
+`RateLimiter` backed by `createDbStore` and attaches it to the procedure's
+`.use()` chain.
+
+```ts title="lunora/schema.ts"
+import { defineSchema, defineTable, v } from "lunorash/server";
+
+export default defineSchema({
+    rateLimits: defineTable({
+        key: v.string(),
+        ts: v.number(),
+        value: v.number(),
+        prev: v.optional(v.number()),
+    })
+        .global()
+        .index("by_key", ["key"])
+        .index("by_ts", ["ts"]),
+});
+```
+
+```ts title="lunora/api.ts"
+import type { RateLimitConfigMap } from "@lunora/ratelimit";
+import { dbRateLimit } from "@lunora/ratelimit";
+import { action, v } from "@/lunora/_generated/server";
+
+const config = {
+    api: { kind: "token bucket", period: 60_000, rate: 60, capacity: 60 },
+} satisfies RateLimitConfigMap;
+
+export const apiCall = action
+    .use(
+        dbRateLimit(config, "api", {
+            // Key on something the caller cannot invent: the verified API key's
+            // identity, else the client IP Cloudflare stamps on the request.
+            key: (ctx) => ctx.auth.userId ?? ctx.ip ?? "anonymous",
+            failOpen: false,
+        }),
+    )
+    .input({ input: v.string().max(2_000) })
+    .action(async ({ ctx, args }) => {
+        return { accepted: true, length: args.input.length };
+    });
+```
+
+The middleware rejects with a `RateLimitError` mapped to a `429`; its
+`data.retryAfterMs` tells the client when the bucket refills. A procedure with
+no `dbRateLimit` / `rateLimit(...)` step is never limited. For a check you
+drive yourself — for example, counting a failed login attempt — call
+`limiter.limit()` and throw `RateLimitError`, or return a value instead of
+throwing when a mutation must keep the charge.
+
+```ts title="lunora/api.ts"
+import { RateLimitError, RateLimiter, createDbStore } from "@lunora/ratelimit";
+
+export const charge = action.input({ key: v.string().max(128) }).action(async ({ ctx, args }) => {
+    const limiter = new RateLimiter({ config, store: createDbStore({ db: ctx.db }) });
+    const status = await limiter.limit("api", { key: args.key });
+
+    if (!status.ok) {
+        // status.retryAfter is milliseconds until the request would succeed.
+        throw new RateLimitError(status);
+    }
+
+    return { retryAfterMs: status.retryAfter };
+});
+```
+
+`createReadOnlyDbStore({ db: ctx.db })` gives a query a read-only view for a
+remaining-quota display (`check` / `getValue` only; `limit`, `refund` and
+`reset` throw).
+
+## Common pitfalls
+
+**A charge inside a mutation rolls back on throw.** A mutation's `ctx.db`
+writes are in its transaction; a handler that throws after consuming a token
+gives the token back, so an attacker gets unlimited wrong passwords. Use an
+**action** when failed attempts must still count. On an action's `ctx.db`, each
+write commits on its own, so the charge stays spent.
+
+**`ctx.db` on a `.global()` table is the durable choice, not the fastest.**
+Every check is a write to the D1 primary; a hot key is one row and one writer.
+A shard-local table (`rateLimits` without `.global()`) is faster but only
+counts on that shard; `createMemoryStore` is per Durable Object instance and is
+lost on eviction. Pick deliberately.
+
+**Fail closed or open explicitly.** The middleware fails closed by default: if
+the limiter throws (for example the store is unavailable), the request is
+rejected with `503`. Pass `failOpen: true` for a gateway where availability
+beats an exact count, and know that a broken store then admits everything.
+
+**Keys from headers can be forged.** Limit on the authenticated API key's
+identity (set by `resolveIdentity`) or `ctx.ip`, which Cloudflare stamps on the
+request. An `x-api-key` or `x-forwarded-for` read inside the handler is a fresh
+bucket per value.
+
+**A rate-limited query cannot be subscribed to.** A live query re-runs on every
+write to the tables it reads, charging the subscriber's bucket for other
+people's writes; the shard refuses the subscription with `BAD_REQUEST`. Put the
+limit on a mutation or call the query as a one-shot.
+
+**A model or token budget is not a request count.** One LLM call can cost a
+hundred or a hundred thousand tokens. `tokenBudget(limiter, "tokens")` spends a
+named limit in arrears, after the call returns its usage, instead of counting
+requests.

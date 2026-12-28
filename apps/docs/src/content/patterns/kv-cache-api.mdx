@@ -1,0 +1,155 @@
+Put a stale-while-revalidate cache in Workers KV in front of a slow, expensive
+or rate-limited API. Many callers asking the same question share one upstream
+call; a slightly old answer is served immediately while a refresh runs behind
+the response.
+
+## When to use it
+
+Use this when requests repeatedly ask the upstream the same thing and a few
+minutes of staleness is acceptable. Do not use it for balances, prices at
+checkout or anything that must be current, and never cache a per-user response
+under a shared key. If the data lives in your own database, the
+[layered cache](/patterns/layered-cache) is a better fit.
+
+## How it works
+
+Cache keys are a SHA-256 of the normalized path and sorted query string, so
+`?b=2&a=1` and `?a=1&b=2` share an entry and a long URL stays under KV's
+512-byte key limit. Store `{ body, contentType, storedAt, freshUntil }`: fresh
+for five minutes, present for 24 hours.
+
+```ts title="lunora/cache.ts"
+import { action, query, v } from "@/lunora/_generated/server";
+
+export interface CacheEntry {
+    body: string;
+    contentType: string;
+    freshUntil: number;
+    storedAt: number;
+}
+
+const FRESH_MS = 5 * 60_000;
+const KV_TTL_SECONDS = 86_400;
+
+export const cacheKey = async (path: string): Promise<string> => {
+    const url = new URL(path, "https://cache.internal");
+    const sorted = [...url.searchParams].sort(([a], [b]) => a.localeCompare(b));
+
+    url.search = "";
+    const canonical = `${url.pathname}?${new URLSearchParams(sorted).toString()}`;
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+
+    return `api:${[...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+};
+
+export const lookup = query.input({ key: v.string() }).query(async ({ ctx, args }) => {
+    const entry = await ctx.kv.get<CacheEntry>(args.key, { cacheTtl: 60 });
+
+    if (!entry) {
+        return null;
+    }
+
+    return { entry, fresh: ctx.now < entry.freshUntil };
+});
+
+export const refresh = action.input({ key: v.string(), path: v.string() }).action(async ({ ctx, args }) => {
+    try {
+        const response = await ctx.fetch(`${ctx.env?.UPSTREAM_URL as string}${args.path}`, {
+            headers: { authorization: `Bearer ${await ctx.secrets.get("UPSTREAM_TOKEN")}` },
+            signal: AbortSignal.timeout(10_000),
+        });
+
+        if (!response.ok) {
+            return { ok: false as const, status: response.status };
+        }
+
+        const entry: CacheEntry = {
+            body: await response.text(),
+            contentType: response.headers.get("content-type") ?? "application/json",
+            freshUntil: ctx.now + FRESH_MS,
+            storedAt: ctx.now,
+        };
+
+        await ctx.kv.put(args.key, entry, { expirationTtl: KV_TTL_SECONDS });
+
+        return { ok: true as const, entry };
+    } catch (error) {
+        ctx.log.warn("upstream cache refresh failed", { error: String(error), path: args.path });
+
+        return { ok: false as const, status: 502 };
+    }
+});
+```
+
+The HTTP route owns the four states: fresh, stale, miss and error. On a stale
+hit it answers immediately and schedules `refresh` with `ctx.waitUntil`; if the
+refresh fails, the stale value stays in KV for the next request to retry.
+Errors are never cached. On a miss that fails, answer a 5xx instead of an empty
+200, so charts do not draw a false zero.
+
+```ts title="lunora/http.ts"
+import { httpAction, httpRouter } from "lunorash/server";
+
+import { api } from "@/lunora/_generated/api";
+import { cacheKey } from "./cache";
+
+export const app = httpRouter();
+
+app.get(
+    "/api/*",
+    httpAction(async (ctx, request) => {
+        const url = new URL(request.url);
+        const key = await cacheKey(url.pathname + url.search);
+        const hit = await ctx.runQuery(api.cache.lookup, { key });
+        const headers = (contentType: string, cache: string) => ({ "content-type": contentType, "x-cache": cache });
+
+        if (hit?.fresh) {
+            return new Response(hit.entry.body, { headers: headers(hit.entry.contentType, "HIT") });
+        }
+
+        if (hit) {
+            ctx.waitUntil(ctx.runAction(api.cache.refresh, { key, path: url.pathname + url.search }));
+
+            return new Response(hit.entry.body, { headers: headers(hit.entry.contentType, "STALE") });
+        }
+
+        const fresh = await ctx.runAction(api.cache.refresh, { key, path: url.pathname + url.search });
+
+        if (!fresh.ok) {
+            return Response.json({ error: "upstream_unavailable" }, { status: fresh.status === 429 ? 503 : fresh.status });
+        }
+
+        return new Response(fresh.entry.body, { headers: headers(fresh.entry.contentType, "MISS") });
+    }),
+);
+```
+
+For a batch endpoint, create a `Map<string, Promise<…>>` inside the request
+handler to deduplicate identical paths, and await the unique refreshes. Never
+move that map to module scope: a promise created in one request may never
+settle for a waiter in another once the first request ends. Lunora's own edge
+cache on `httpRoute` or a REST query is the other option when the upstream
+response can be cached by URL; this pattern is for responses with a custom
+fresh/stale split.
+
+Mount the exported router on the Worker entry with `.httpRouter(app)` (or `createWorker({ httpRouter: app })`).
+
+## Common pitfalls
+
+**A throttled read looks like a real zero.** When the upstream answers 429 and
+nothing is cached, returning an empty result with a 200 makes callers believe
+the data is gone. Return an error status on a failed miss.
+
+**A `GET` body or an uncached error status can pollute the cache.** Only a 2xx
+response is stored here. Errors stay out of KV, and a stale entry is kept so
+the next request retries.
+
+**Negative results in KV are forever.** "Not found" expires only when its TTL
+does; keep negatives out of KV or use a short `expirationTtl` deliberately.
+
+**KV is eventually consistent.** A `put` in one data centre may take time to
+appear in another; `cacheTtl` also lets a colo serve a value up to its local
+cache TTL. Do not use this cache to enforce a security decision or a quota.
+
+**A shared per-request promise leaks between requests.** Keep in-flight
+coalescing inside the handler, never at module scope.

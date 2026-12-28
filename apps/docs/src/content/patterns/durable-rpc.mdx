@@ -1,0 +1,198 @@
+Keep a per-account ledger in one Lunora app and call it from another Worker
+over a service binding. The host owns the sharded data and the rules; the
+consumer gets the types the generated `api` already carries, and a thrown
+`LunoraError` arrives with its code and status intact.
+
+## When to use it
+
+Use this when more than one Worker needs the same state, or when one Worker
+should own the stateful domain and others should call a narrow API. If only one
+Worker ever touches the data, keep the table in that app — a service binding is
+extra moving parts for nothing. Lunora's default shard already gives you
+one Durable Object per account; there is no separate Durable Object class to
+duplicate into each consumer.
+
+## How it works
+
+Model the ledger as a `.shardBy("accountId")` table in the host app. The unique
+index on `(accountId, key)` makes a write idempotent: the same key posts once.
+Balance and entries are read inside the same shard, so a charge cannot race
+another charge on the same account.
+
+```ts title="lunora/schema.ts"
+import { defineSchema, defineTable, v } from "lunorash/server";
+
+export default defineSchema({
+    ledgerEntries: defineTable({
+        accountId: v.string(),
+        key: v.string(),
+        amount: v.number(),
+    })
+        .shardBy("accountId")
+        .index("by_account_key", ["accountId", "key"], { unique: true })
+        .index("by_account", ["accountId", "_creationTime"]),
+});
+```
+
+```ts title="lunora/ledger.ts"
+import { LunoraError } from "@lunora/errors";
+import { mutation, query, v } from "@/lunora/_generated/server";
+
+const sum = (entries: { amount: number }[]): number => entries.reduce((total, entry) => total + entry.amount, 0);
+
+export const charge = mutation
+    .input({ accountId: v.string().max(64), key: v.string().max(128), cents: v.number().int().positive() })
+    .mutation(async ({ ctx, args }) => {
+        const entries = await ctx.db
+            .query("ledgerEntries")
+            .withIndex("by_account", (q) => q.eq("accountId", args.accountId))
+            .collect();
+        const balance = sum(entries);
+        const existing = await ctx.db
+            .query("ledgerEntries")
+            .withIndex("by_account_key", (q) => q.eq("accountId", args.accountId).eq("key", args.key))
+            .first();
+
+        if (existing) {
+            return { balance, deduplicated: true };
+        }
+
+        if (balance < args.cents) {
+            // The code and status cross the binding; the consumer can branch on it.
+            throw new LunoraError("CONFLICT", "Insufficient funds");
+        }
+
+        await ctx.db.insert("ledgerEntries", { accountId: args.accountId, amount: -args.cents, key: args.key });
+
+        return { balance: balance - args.cents, deduplicated: false };
+    });
+
+export const topUp = mutation
+    .input({ accountId: v.string().max(64), key: v.string().max(128), cents: v.number().int().positive() })
+    .mutation(async ({ ctx, args }) => {
+        const existing = await ctx.db
+            .query("ledgerEntries")
+            .withIndex("by_account_key", (q) => q.eq("accountId", args.accountId).eq("key", args.key))
+            .first();
+
+        if (!existing) {
+            await ctx.db.insert("ledgerEntries", { accountId: args.accountId, amount: args.cents, key: args.key });
+        }
+
+        return { deduplicated: existing !== undefined };
+    });
+
+export const balance = query.input({ accountId: v.string().max(64) }).query(async ({ ctx, args }) => {
+    const entries = await ctx.db
+        .query("ledgerEntries")
+        .withIndex("by_account", (q) => q.eq("accountId", args.accountId))
+        .collect();
+
+    return { balance: sum(entries) };
+});
+
+const cursor = v.optional(v.union(v.string(), v.null()));
+
+export const entries = query
+    .input({
+        accountId: v.string().max(64),
+        paginationOpts: v.object({ cursor, endCursor: cursor, numItems: v.number() }),
+    })
+    .query(async ({ ctx, args }) => {
+        const numItems = Math.min(Math.max(args.paginationOpts.numItems, 1), 200);
+
+        return ctx.db
+            .query("ledgerEntries")
+            .withIndex("by_account", (q) => q.eq("accountId", args.accountId))
+            .order("desc")
+            .paginate({ ...args.paginationOpts, numItems });
+    });
+```
+
+Page results with a cursor rather than returning the whole account: the RPC
+wire has a size ceiling, and a ledger only grows. `entries` caps a page at 200
+rows and returns `{ page, isDone, continueCursor }`.
+
+The consumer is another Worker with a service binding to the host. Point the
+binding at the host Worker in the consumer's `wrangler.jsonc` (name it `BACKEND`
+below), then construct a typed client per request. The references come from the
+host's generated `api`; the calls run over the binding, not the public internet,
+and no admin token is involved.
+
+```ts title="consumer/src/index.ts"
+import { createServiceClient } from "@lunora/client/service";
+
+import { api } from "../../backend/lunora/_generated/api";
+
+interface Env {
+    BACKEND: { fetch: (request: Request) => Promise<Response> };
+}
+
+export default {
+    async fetch(request: Request, env: Env): Promise<Response> {
+        const url = new URL(request.url);
+        // /accounts/<accountId>/balance or /accounts/<accountId>/charges
+        const [, , accountId, action] = url.pathname.split("/");
+
+        if (accountId === undefined || action === undefined) {
+            return Response.json({ error: "not_found" }, { status: 404 });
+        }
+
+        const ledger = createServiceClient(env.BACKEND);
+
+        try {
+            if (action === "balance") {
+                return Response.json(await ledger.query(api.ledger.balance, { accountId }));
+            }
+
+            if (action === "charges" && request.method === "POST") {
+                const body = (await request.json()) as { key: string; cents: number };
+
+                return Response.json(await ledger.mutation(api.ledger.charge, { accountId, key: body.key, cents: body.cents }));
+            }
+
+            return Response.json({ error: "not_found" }, { status: 404 });
+        } catch (error) {
+            const status = typeof error === "object" && error !== null && "status" in error ? (error as { status: number }).status : 500;
+
+            return Response.json({ error: error instanceof Error ? error.message : "unknown" }, { status });
+        }
+    },
+};
+```
+
+Pass a user id or account id explicitly in the arguments: a service call carries
+no end-user identity, and the binding says who may reach the host, not who is
+calling. The consumer is trusted only as far as the host's own checks make it —
+add an authorization check in the host function (or a shared secret / signed
+service identity) before letting a caller name any account.
+
+## Common pitfalls
+
+**Deploy the host before the consumer.** A Worker whose service binding names a
+Worker that does not exist fails validation with error 10143, and retrying does
+not help. Deploy the host first, then ship the consumer that calls the new
+function; an old host has no function to answer a newly added call.
+
+**Errors need a `LunoraError`.** A plain `throw new Error("Insufficient funds")`
+arrives at the consumer as an internal error. Throw a `LunoraError` with a code
+and status so `createServiceClient` reconstructs the same code and status, as
+`charge` does. Return a result envelope (`{ ok: false, reason }`) if the failure
+is a normal outcome rather than an error.
+
+**Pages are capped, not unbounded.** The RPC envelope has a size limit; a
+function that returns every ledger entry works until an account grows large,
+then fails. Return one page and the cursor, as `entries` does.
+
+**A service call has no user.** `createServiceClient` sends no cookies or
+bearer, and the host resolves no identity for it. Anything the host must know
+about the caller — tenant, account, permissions — travels in the arguments and
+is checked on the host.
+
+**Do not retry a charge from the consumer without a key.** A timeout can hide a
+committed write. Send a stable `key` per logical charge; the host's unique index
+returns the original result on a retry instead of charging twice.
+
+**Preview deployments have separate data.** A preview host has its own Durable
+Objects and tables. Pointing a preview consumer at the production host calls
+production data; point both sides at the same environment deliberately.

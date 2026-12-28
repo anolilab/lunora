@@ -1,0 +1,155 @@
+Retrieval-augmented generation for many tenants on one Vectorize index: a
+namespace per tenant keeps customer A's documents out of customer B's answers,
+while one embedding model and one index serve everyone. Answers cite the
+sources they used.
+
+## When to use it
+
+Use this when many tenants each search their own documents with the same
+embedding model, and most tenants have thousands of documents rather than
+millions. If a tenant needs its own model, different dimensions or its own
+deletion lifecycle, give it a separate index. Never accept the tenant id from
+the request alone: derive it from the authenticated caller and check membership.
+
+## How it works
+
+`defineRag` composes embeddings and Vectorize into one index/retrieve pipeline.
+The index name (`docs`) is the key declared on the schema's vector index; the
+embedding model is declared once so indexing and querying cannot drift to
+different vectors.
+
+```ts title="lunora/schema.ts"
+import { defineSchema, defineTable, v } from "lunorash/server";
+
+import { embed } from "../app/embed";
+
+export default defineSchema({
+    knowledge: defineTable({
+        tenantId: v.string(),
+        title: v.string(),
+        body: v.string(),
+    })
+        .shardBy("tenantId")
+        .vectorize("body", {
+            index: "docs",
+            dimensions: 768,
+            metric: "cosine",
+            embed,
+            model: "@cf/baai/bge-base-en-v1.5",
+            metadata: ["tenantId", "title"],
+        }),
+});
+```
+
+`app/embed.ts` is your embedder that calls the same model
+(`@cf/baai/bge-base-en-v1.5`, 768 dimensions) and returns the vector array.
+The table declares the index so `ctx.vectors` is typed; the RAG actions below
+index and retrieve directly through `defineRag`, so the table's automatic
+write sync is not involved unless you also insert rows into `knowledge`.
+
+```ts title="lunora/rag.ts"
+import { defineRag, sentenceChunker } from "@lunora/ai/rag";
+
+export const docs = defineRag({
+    index: "docs",
+    embeddingModel: "@cf/baai/bge-base-en-v1.5",
+    requireNamespace: true,
+    chunk: sentenceChunker({ size: 1_000, overlap: 200 }),
+});
+```
+
+`requireNamespace: true` turns a forgotten namespace into a hard error instead
+of a dev warning. Both actions check membership from the session first; the
+tenant id in the arguments is only a claim until `requireMembership` returns.
+
+```ts title="lunora/documents.ts"
+import { generateText } from "@lunora/ai";
+import { action, v } from "@/lunora/_generated/server";
+
+import { docs } from "./rag";
+import { api } from "./_generated/api";
+
+export const ingest = action
+    .input({
+        tenantId: v.string().max(64),
+        documents: v
+            .array(v.object({ id: v.string().max(48), title: v.string().max(200), text: v.string().max(200_000) }))
+            .min(1)
+            .max(100),
+    })
+    .action(async ({ ctx, args }) => {
+        // `requireMembership` checks ctx.auth.userId against the tenant's members.
+        await ctx.runQuery(api.memberships.require, { tenantId: args.tenantId });
+
+        for (const document of args.documents) {
+            await docs(ctx).index({
+                id: document.id,
+                namespace: args.tenantId,
+                text: document.text,
+                metadata: { title: document.title, tenantId: args.tenantId },
+            });
+        }
+
+        return { indexed: args.documents.length };
+    });
+
+export const ask = action.input({ tenantId: v.string().max(64), question: v.string().min(1).max(2_000) }).action(async ({ ctx, args }) => {
+    await ctx.runQuery(api.memberships.require, { tenantId: args.tenantId });
+
+    const { context, sources } = await docs(ctx).retrieve(args.question, {
+        namespace: args.tenantId,
+        topK: 5,
+    });
+
+    const { text } = await generateText({
+        // A public, metered action needs a completion cap.
+        maxOutputTokens: 500,
+        model: ctx.ai.model("@cf/meta/llama-3.1-8b-instruct"),
+        prompt: `Answer only from these sources and cite them.\n\n${context}\n\nQuestion: ${args.question}`,
+    });
+
+    return { answer: text, sources };
+});
+```
+
+`docs(ctx).index` chunks long documents with the sentence chunker, embeds each
+chunk in a batch and upserts it under deterministic chunk ids, so re-indexing a
+document replaces its chunks and an unchanged document is skipped by its content
+hash. `retrieve` embeds the question, searches only the tenant's namespace and
+returns `context` (prompt-ready), `chunks` and deduplicated `sources` — the
+`knowledge` table is not read, so the citation list is what the model saw.
+
+The index itself is provisioned once with `wrangler vectorize create docs
+--dimensions=768 --metric=cosine`, and the `DOCS` binding in `wrangler.jsonc`
+must have `index_name: "docs"`. Deploying through `lunora deploy` checks that
+every schema-declared index has a matching binding.
+
+## Common pitfalls
+
+**An index per tenant does not scale.** Creating an index per signup through
+the REST API is fragile and runs into the account's index limit. Namespaces in
+one shared index need no setup.
+
+**A forgotten namespace searches everyone.** Vectorize indexes are
+account-global; a query without a namespace matches every tenant's vectors.
+`requireNamespace: true` refuses the call, and `ctx.vectors.query` on a
+`.shardBy()` table defaults to the shard's own namespace — an explicit
+namespace always overrides that default, so check membership before passing one.
+
+**Take the tenant from the session, not the body.** The actions above still
+receive `tenantId` from the caller; the `requireMembership` query is what makes
+the claim safe. Derive the tenant from `ctx.auth.getIdentity()` when your
+identity carries an organisation claim, or keep the membership check.
+
+**Vector ids are capped at 64 bytes.** Chunk ids include the source id and a
+suffix; keep source ids short (the input caps them at 48 characters) and surface
+the write error if a write is refused.
+
+**One index tops out.** Plan to shard to a second index before the current one
+is full if you expect millions of vectors. A tenant-to-index map in KV pins
+each tenant to one index, but bindings are fixed at deploy time, so indexes
+created at runtime need the Vectorize REST API.
+
+**Put a completion cap and rate limit on the public action.** `ask` is an
+action any member can call; `maxOutputTokens: 500` bounds generation spend, and
+[`@lunora/ratelimit`](/docs/packages/ratelimit) bounds request volume.

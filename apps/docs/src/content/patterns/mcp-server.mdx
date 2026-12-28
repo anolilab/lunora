@@ -1,0 +1,128 @@
+Serve a stateless Streamable HTTP MCP server from one Worker that exposes your
+app's own functions as tools. An MCP client lists the tools, calls one, and gets
+a JSON result — with input validation, a body cap and a small result surface
+that the model can actually use.
+
+## When to use it
+
+Use this when a model should search and read your own data — a help center, a
+catalogue, a status feed — and the functions already exist in your Lunora app.
+The tool set is generated from your public functions, so a new query appears as
+a tool without a second schema file. If the model needs to call several tools in
+one turn, add [code mode](/patterns/code-mode); if it needs the deployment's
+admin surface (tables, logs, function metadata), `@lunora/mcp`'s deployment
+server has those tools behind an admin token.
+
+## How it works
+
+Write the read procedures as normal typed queries. Input validators bound the
+arguments and the queries return small projections, not whole rows.
+
+```ts title="lunora/docs.ts"
+import { LunoraError } from "@lunora/errors";
+import { query, v } from "@/lunora/_generated/server";
+
+export const searchDocs = query.input({ query: v.string().min(1).max(200), limit: v.optional(v.number()) }).query(async ({ ctx, args }) => {
+    const limit = Math.min(Math.max(args.limit ?? 5, 1), 10);
+    const hits = await ctx.db
+        .query("docs")
+        .withSearchIndex("search_body", (q) => q.search("body", args.query))
+        .take(limit);
+
+    return hits.map((doc) => ({ slug: doc.slug, title: doc.title, snippet: doc.body.slice(0, 300) }));
+});
+
+export const getDoc = query.input({ slug: v.string().max(120) }).query(async ({ ctx, args }) => {
+    const doc = await ctx.db
+        .query("docs")
+        .withIndex("by_slug", (q) => q.eq("slug", args.slug))
+        .first();
+
+    if (!doc) {
+        throw new LunoraError("NOT_FOUND", `unknown doc slug "${args.slug}" — call searchDocs first`);
+    }
+
+    return { body: doc.body.slice(0, 12_000), slug: doc.slug, title: doc.title };
+});
+```
+
+Codegen can emit an OpenRPC document of the public functions; pass
+`apiSpec: "openrpc"` to the Vite plugin (or run `lunora codegen --api-spec
+openrpc`) so `_generated/openrpc.ts` exists. The server names each tool from
+the function path (`docs:searchDocs` becomes `docs_searchDocs`), refuses a
+duplicate or a name over 64 characters at construction, and lists only public
+functions.
+
+```ts title="src/mcp.ts"
+import { createFunctionMcpServer, serveStateless } from "@lunora/mcp/worker";
+
+import { openRpcSpec } from "./lunora/_generated/openrpc";
+
+interface Env {
+    LUNORA_URL: string;
+    MCP_READ_TOKEN: string;
+}
+
+export default {
+    async fetch(request: Request, env: Env): Promise<Response> {
+        const server = await createFunctionMcpServer({
+            url: env.LUNORA_URL,
+            token: env.MCP_READ_TOKEN, // omit for public queries; required once writes are on
+            openRpcSpec,
+            allowWrites: false,
+        });
+
+        // Bodies over 64 KiB are refused while streaming, not after buffering.
+        return serveStateless(server, request, { maxRequestBytes: 64 * 1024 });
+    },
+};
+```
+
+`serveStateless` builds a fresh server per request: no session, no
+`Mcp-Session-Id`, and any instance answers any request. It screens the request
+body as it streams and rejects anything over `maxRequestBytes` (128 KiB by
+default). A tool call runs as the bearer you pass to `createFunctionMcpServer`
+over the public RPC path, so the function's `v` validators, `ctx.auth` and
+row-level security (RLS) apply exactly as they do for a browser caller. A thrown
+`LunoraError` becomes an `isError` tool result the model can read; a bad
+argument is refused before the function runs.
+
+Add a client:
+
+```sh
+claude mcp add --transport http help-center https://help.example.com/mcp
+```
+
+## Common pitfalls
+
+**Writes are off by default.** `allowWrites: false` omits every mutation and
+action from `tools/list` and refuses a direct call. Turning writes on in this
+stateless server uses the digest confirmation handshake — the first call
+proposes, a second with the digest executes — and the digest binds the intent,
+not a human's approval. Leave writes off for a public help center; if you need
+them, make the mutation idempotent on a caller key.
+
+**Input the model can fix is not a crash.** A missing slug should be a
+`NOT_FOUND` tool error with a sentence that says what to change; an unexpected
+exception should surface as an error result too. The server maps thrown
+`LunoraError`s to `isError` results, so throw a message the model can act on
+instead of a bare `new Error("failed")`.
+
+**Keep the body and the result small.** The 64 KiB body cap protects the
+Worker from a large POST. The result side is your query's job: project the
+fields the model needs, cap snippets and page lengths (`.take(10)` here), and
+avoid returning a whole document body or every row.
+
+**A Worker cannot fetch its own hostname.** Do not call `https://docs.example.com`
+from a query on that same host; the request fails with a 522 or recurses. Read
+from `ctx.db`, R2 or KV inside the function instead.
+
+**The deployment server is not this server.** `@lunora/mcp`'s default server
+lists deployment functions, tables and logs and requires the admin bearer; it
+is a developer tool, not a public endpoint. Never expose the admin token in the
+MCP Worker. The function server here uses a caller-scoped token over the public
+RPC route.
+
+**The client caches `tools/list`.** A new function appears after codegen and a
+deploy; a client that saw the old list may need to reconnect or refresh its
+tools before calling a newly added one.

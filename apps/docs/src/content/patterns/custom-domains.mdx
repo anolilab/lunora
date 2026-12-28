@@ -1,0 +1,253 @@
+Let every customer serve your app on their own domain. Cloudflare for SaaS
+issues and renews the certificate for a custom hostname; one Lunora app maps
+each `Host` header to a tenant in a global table, caches the lookup in KV, and
+manages hostnames through the Cloudflare API.
+
+## When to use it
+
+Use this when customers bring their own domains, as a status page at
+`status.theircompany.com` instead of yours. For tenants on your own subdomains
+(`acme.yourapp.com`), a wildcard DNS record and a route do the job with no API
+calls. If every tenant runs its own code, use Workers for Platforms instead.
+
+## How it works
+
+Hostnames and tenants are cross-tenant data, so they live in `.global()` tables
+in D1. `hostname` is unique; `by_tenant` counts a tenant's cap.
+
+```ts title="lunora/schema.ts"
+import { defineSchema, defineTable, v } from "lunorash/server";
+
+export default defineSchema({
+    tenants: defineTable({
+        slug: v.string(),
+        name: v.string(),
+        ownerId: v.string(),
+    })
+        .global()
+        .index("by_slug", ["slug"], { unique: true }),
+
+    hostnames: defineTable({
+        hostname: v.string(),
+        tenantId: v.id("tenants"),
+        cloudflareId: v.string(),
+        status: v.optional(v.string()),
+        sslStatus: v.optional(v.string()),
+    })
+        .global()
+        .index("by_hostname", ["hostname"], { unique: true })
+        .index("by_tenant", ["tenantId"]),
+});
+```
+
+The resolve query checks KV first with a 60-second local cache TTL, then the
+global table. A miss is never cached; a hit is stored for five minutes.
+
+```ts title="lunora/hostnames.ts"
+import { action, mutation, query, v } from "@/lunora/_generated/server";
+import { LunoraError } from "@lunora/errors";
+
+const MAX_HOSTNAMES = 5;
+
+export const resolve = query.input({ hostname: v.string() }).query(async ({ ctx, args }) => {
+    const key = `host:${args.hostname}`;
+    const cached = await ctx.kv.get<{ slug: string; tenantId: string }>(key, { cacheTtl: 60 });
+
+    if (cached) {
+        return cached;
+    }
+
+    const row = await ctx.db
+        .query("hostnames")
+        .withIndex("by_hostname", (q) => q.eq("hostname", args.hostname))
+        .first();
+
+    if (!row) {
+        return null;
+    }
+
+    const tenant = await ctx.db.get("tenants", row.tenantId);
+
+    if (!tenant) {
+        return null;
+    }
+
+    const resolved = { slug: tenant.slug, tenantId: tenant._id };
+
+    await ctx.kv.put(key, resolved, { expirationTtl: 300 });
+
+    return resolved;
+});
+
+export const create = mutation.input({ tenantId: v.id("tenants"), hostname: v.string(), cloudflareId: v.string() }).mutation(async ({ ctx, args }) => {
+    const claimed = await ctx.db
+        .query("hostnames")
+        .withIndex("by_hostname", (q) => q.eq("hostname", args.hostname))
+        .first();
+
+    if (claimed) {
+        throw new LunoraError("CONFLICT", "another tenant already has this hostname");
+    }
+
+    const owned = await ctx.db
+        .query("hostnames")
+        .withIndex("by_tenant", (q) => q.eq("tenantId", args.tenantId))
+        .collect();
+
+    if (owned.length >= MAX_HOSTNAMES) {
+        throw new LunoraError("CONFLICT", `tenants may register at most ${String(MAX_HOSTNAMES)} hostnames`);
+    }
+
+    return ctx.db.insert("hostnames", { cloudflareId: args.cloudflareId, hostname: args.hostname, tenantId: args.tenantId, status: "pending" });
+});
+```
+
+The admin action talks to Cloudflare with `ctx.fetch` and reads secrets through
+`ctx.secrets.get()`. It checks the tenant belongs to the caller, calls
+`POST /zones/{zone}/custom_hostnames`, stores the returned id through a
+mutation, and returns the records the customer must set at their DNS provider.
+
+```ts title="lunora/hostnames.ts"
+import { api } from "./_generated/api";
+
+export const register = action.input({ tenantId: v.id("tenants"), hostname: v.string() }).action(async ({ ctx, args }) => {
+    if (ctx.auth.userId === null) {
+        throw new LunoraError("UNAUTHORIZED", "sign in first");
+    }
+
+    const tenant = await ctx.db.get("tenants", args.tenantId);
+
+    if (!tenant) {
+        throw new LunoraError("NOT_FOUND", "unknown tenant");
+    }
+
+    if (tenant.ownerId !== ctx.auth.userId) {
+        throw new LunoraError("FORBIDDEN", "not your tenant");
+    }
+
+    const token = await ctx.secrets.get("CLOUDFLARE_API_TOKEN");
+    const zoneId = ctx.env?.SAAS_ZONE_ID as string;
+    const response = await ctx.fetch(`https://api.cloudflare.com/client/v4/zones/${zoneId}/custom_hostnames`, {
+        body: JSON.stringify({ hostname: args.hostname, ssl: { method: "http", type: "dv" } }),
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        method: "POST",
+    });
+    const body = (await response.json()) as {
+        result?: { id: string; ownership_verification?: unknown; ssl?: { validation_records?: unknown } };
+        success: boolean;
+    };
+
+    if (!response.ok || !body.success || !body.result) {
+        throw new LunoraError(response.status === 409 ? "CONFLICT" : "BAD_GATEWAY", "Cloudflare rejected the hostname");
+    }
+
+    await ctx.runMutation(api.hostnames.create, { tenantId: args.tenantId, hostname: args.hostname, cloudflareId: body.result.id });
+
+    return {
+        ownershipVerification: body.result.ownership_verification,
+        validationRecords: body.result.ssl?.validation_records,
+    };
+});
+```
+
+`GET` and `DELETE` for a hostname follow the same shape: `GET
+/custom_hostnames/{id}` writes `status` and `ssl.status` back to the row; a
+`DELETE` treats a Cloudflare 404 as success and removes the row and its KV key.
+Use a `resolveIdentity` that recognises the dashboard's session or bearer, so
+`ctx.auth.userId` is real rather than a raw token check in each route.
+
+The HTTP layer mounts the admin routes on the app host and a catch-all for
+everything else. Certificate validation requests pass through before the
+tenant lookup, or a wildcard route swallows them.
+
+```ts title="lunora/http.ts"
+import { httpAction, httpRoute, httpRouter, v } from "lunorash/server";
+import { LunoraError } from "@lunora/errors";
+
+import { api } from "@/lunora/_generated/api";
+
+export const app = httpRouter();
+
+app.post(
+    "/api/tenants/:tenantId/hostnames",
+    httpRoute
+        .post("/api/tenants/:tenantId/hostnames")
+        .params({ tenantId: v.string() })
+        .body({ hostname: v.string() })
+        .handler(async ({ ctx, params, body }) => {
+            if (ctx.auth.userId === null) {
+                throw new LunoraError("UNAUTHORIZED", "sign in first");
+            }
+
+            return ctx.runAction(api.hostnames.register, { tenantId: params.tenantId, hostname: body.hostname });
+        }),
+);
+
+app.get(
+    "*",
+    httpAction(async (ctx, request) => {
+        const url = new URL(request.url);
+
+        if (url.pathname.startsWith("/.well-known/acme-challenge/") || url.pathname.startsWith("/.well-known/pki-validation/")) {
+            return ctx.fetch(request);
+        }
+
+        const tenant = await ctx.runQuery(api.hostnames.resolve, { hostname: url.hostname });
+
+        if (!tenant) {
+            return new Response("Unknown host", { status: 404 });
+        }
+
+        return new Response(`Tenant: ${tenant.slug}`, { headers: { "content-type": "text/plain" } });
+    }),
+);
+```
+
+The real catch-all renders the tenant's app or fetches its frontend assets.
+Attach the zone in `wrangler.jsonc` with your own host as a custom domain and
+the wildcard route that catches CNAME'd hostnames:
+
+```jsonc
+"routes": [
+    { "pattern": "app.example.com", "custom_domain": true },
+    { "pattern": "*/*", "zone_name": "example.com" }
+]
+```
+
+Set up the zone once: a proxied `AAAA` record for `customers.example.com`
+pointing at `100::`, set as the fallback origin for Cloudflare for SaaS, and an
+API token with **Zone → SSL and Certificates → Edit**. Store the token as
+`CLOUDFLARE_API_TOKEN` and set `SAAS_ZONE_ID` as a var.
+
+Mount the exported router on the Worker entry with `.httpRouter(app)` (or `createWorker({ httpRouter: app })`).
+
+## Common pitfalls
+
+**Two sources of truth drift.** A hostname can be deleted in Cloudflare while
+the database row remains. When `GET` returns 404, write `missing` to the row;
+when a `POST` names an existing hostname, re-create it in Cloudflare and store
+the new id, so the customer fixes it with one click.
+
+**A 404 on delete is success.** If Cloudflare no longer has the hostname, the
+customer asked for it to be gone. Treat `DELETE` 404 as removed; erroring would
+leave the row undeletable.
+
+**Two tenants will claim one hostname.** Check the unique `hostname` row first
+and return `CONFLICT`. Also refuse hostnames on your own zone: a custom hostname
+cannot match the zone itself.
+
+**Every hostname can cost money.** Cloudflare for SaaS includes a set number
+and bills each extra one. Keep the per-tenant cap in the mutation, not only in
+the admin UI.
+
+**A removed domain keeps serving for a few minutes.** KV's local cache lasts up
+to 60 seconds and the KV entry's TTL is five minutes, and the cache lives in
+every region. Lower the TTLs if a tenant must disappear instantly.
+
+**Deploy the migration before the lookup query.** A missing `hostnames` table
+turns every custom domain into a 500. Apply the schema change before the Worker
+that reads it.
+
+**ACME paths vanish under a catch-all.** Forward
+`/.well-known/acme-challenge/` and `/.well-known/pki-validation/` before the
+tenant lookup, or certificate validation fails.
