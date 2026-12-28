@@ -1,63 +1,16 @@
-Files land in R2 from a browser upload, a presigned URL or an S3 script. R2
-event notifications send every new or deleted object to a Queue; a consumer
-reads the object's current metadata and keeps a searchable index in D1, without
-slowing the upload.
+Files land in R2 from a browser upload, a presigned URL or an S3 script. R2 event notifications send every new or deleted object to a Queue. A consumer reads the object's current metadata and keeps an index in D1, without slowing the upload.
 
 ## When to use it
 
-Use this when files arrive from more than one place, or when processing them
-(thumbnails, scanning, text extraction) is slower than an upload should feel.
-If every upload comes through one action and processing takes milliseconds, do
-it inline and skip the queue.
+Use this when files arrive from more than one place, or when processing them (thumbnails, scanning, text extraction) takes longer than an upload should. If every upload comes through one action and processing takes milliseconds, do it inline and skip the queue.
 
 ## How it works
 
-The index lives in a `.global()` table keyed by object key, with `deletedAt`
-for deletes. The upload side only mints an upload URL; it does not write to the
-database.
+Keep the index in a `.global()` table keyed by object key, with `deletedAt` for deletes. The upload side only mints an upload URL.
 
-```ts title="lunora/schema.ts"
-import { defineSchema, defineTable, v } from "lunorash/server";
+For a browser upload that goes straight to R2, an action calls `ctx.storage.getPresignedUrl(key, { method: "PUT", expiresInSeconds: 300 })`. That needs R2 S3 credentials in the app's `.storage()` declaration. For an upload that goes through the Worker, use `ctx.storage.generateUploadUrl` with the `/storage/*` route from `lunora add storage`. R2 emits the notification for the object either way.
 
-export default defineSchema({
-    objects: defineTable({
-        key: v.string(),
-        size: v.number(),
-        contentType: v.optional(v.string()),
-        sha256: v.optional(v.string()),
-        uploadedAt: v.number(),
-        deletedAt: v.optional(v.number()),
-    })
-        .global()
-        .index("by_key", ["key"], { unique: true }),
-});
-```
-
-`requestUpload` is an action that mints a direct-to-R2 presigned PUT URL. The
-object goes straight to R2, so no bytes pass through the Worker, and R2 emits
-the event when the upload lands.
-
-```ts title="lunora/uploads.ts"
-import { action, v } from "@/lunora/_generated/server";
-
-export const requestUpload = action.input({ key: v.string().min(1).max(512), contentType: v.string().max(128) }).action(async ({ ctx, args }) => {
-    if (ctx.auth.userId === null) {
-        throw new Error("must be signed in");
-    }
-
-    const key = `incoming/${ctx.auth.userId}/${args.key}`;
-    const url = await ctx.storage.getPresignedUrl(key, { expiresInSeconds: 300, method: "PUT" });
-
-    return { key, url };
-});
-```
-
-`getPresignedUrl` needs R2 S3 credentials in the app's `.storage()` declaration
-(`s3: { accountId, accessKeyId, secretAccessKey, bucket }`). For an upload that
-should pass through your Worker instead, register the storage item
-(`lunora add storage`) and use `generateUploadUrl` with its `/storage/*` route;
-R2 still emits the notification for the object either way. Set the notification
-rule once per bucket, outside `wrangler.jsonc`:
+Connect the bucket to the queue once per bucket, outside `wrangler.jsonc`:
 
 ```sh
 npx wrangler r2 bucket notification create uploads \
@@ -65,26 +18,13 @@ npx wrangler r2 bucket notification create uploads \
   --prefix incoming/ --queue upload-events
 ```
 
-The consumer is a queue declared with the event shape. Each message calls a
-mutation pinned to that message; `message.run` keeps one bad message from
-retrying its whole batch, and deterministic failures are acked out.
+The consumer receives `{ action, object: { key } }`. Each message calls a mutation pinned to that message, so one bad message does not retry its batch.
 
 ```ts title="lunora/queues.ts"
-import { defineQueue } from "@lunora/queue";
-
-import { api } from "./_generated/api";
-
-interface R2Event {
-    action: string;
-    object: { key: string };
-}
-
-const isCreate = (action: string): boolean => action === "PutObject" || action === "CopyObject" || action === "CompleteMultipartUpload";
-
 export const uploadEvents = defineQueue<R2Event>({
+    deadLetterQueue: "upload-events-dlq",
     maxBatchSize: 25,
     maxRetries: 5,
-    deadLetterQueue: "upload-events-dlq",
     handler: async (_ctx, batch) => {
         for (const message of batch.messages) {
             if (!message.body.object.key.startsWith("incoming/")) {
@@ -93,24 +33,18 @@ export const uploadEvents = defineQueue<R2Event>({
             }
 
             await message.run(api.uploads.applyEvent, {
-                key: message.body.object.key,
                 delete: !isCreate(message.body.action),
+                key: message.body.object.key,
             });
-            message.ack();
         }
     },
 });
 ```
 
-`applyEvent` reads the object's current metadata with `ctx.storage.getMetadata`
-rather than trusting the event payload. That fixes out-of-order delivery: an
-overwrite takes the newer upload's size and timestamp, and a delete stamps
-`deletedAt` only if the row is still older than the delete.
+`applyEvent` reads the object's current metadata with `ctx.storage.getMetadata`, not the size or timestamp in the event. That makes out-of-order delivery safe: an overwrite takes the newer upload's values, and a delete stamps `deletedAt` on a row that still exists.
 
 ```ts title="lunora/uploads.ts"
-import { mutation, v } from "@/lunora/_generated/server";
-
-export const applyEvent = mutation.input({ key: v.string(), delete: v.boolean() }).mutation(async ({ ctx, args }) => {
+export const applyEvent = mutation.input({ delete: v.boolean(), key: v.string() }).mutation(async ({ ctx, args }) => {
     const existing = await ctx.db
         .query("objects")
         .withIndex("by_key", (q) => q.eq("key", args.key))
@@ -124,7 +58,6 @@ export const applyEvent = mutation.input({ key: v.string(), delete: v.boolean() 
         return;
     }
 
-    // A file may have been deleted between the event and this run.
     const meta = await ctx.storage.getMetadata(args.key);
 
     if (!meta) {
@@ -155,28 +88,16 @@ export const applyEvent = mutation.input({ key: v.string(), delete: v.boolean() 
 });
 ```
 
-Thumbnails, virus scans and text extraction belong in this mutation or in
-another queued action. Do not write derived files back under `incoming/`.
+Put thumbnails, virus scans and text extraction in the same mutation or another queued action. Write derived files under a different prefix such as `derived/`.
 
 ## Common pitfalls
 
-**Writing back to the watched prefix loops forever.** A thumbnail written under
-`incoming/` fires another event, which writes another thumbnail. Scope the rule
-to `incoming/` and write derived files under a different prefix such as
-`derived/`.
+**Writing back to the watched prefix loops forever.** A thumbnail under `incoming/` fires another event, which writes another thumbnail. Scope the rule to `incoming/` and keep derived files elsewhere.
 
-**Events arrive out of order and sometimes twice.** Do not trust the event's
-size or action time. Read the current object with `getMetadata()`, and let the
-newest upload win on a timestamp, as `applyEvent` does.
+**Events arrive out of order, and sometimes twice.** Do not trust the event payload. Read the current object with `getMetadata()` and let the newest upload win. `getMetadata()` returning `null` means the object is gone; ack the message instead of retrying.
 
-**The notification rule is not in `wrangler.jsonc`.** It is a bucket setting
-created with its own command. Add that command to your deploy script or a new
-environment quietly never fills its index.
+**The notification rule is not in `wrangler.jsonc`.** It is a bucket setting created by its own command. Put that command in your deploy script, or a new environment quietly never fills its index.
 
-**The object can be gone before the consumer runs.** A delete between the
-event and `getMetadata()` returns `null`. Ack the message; retrying cannot bring
-the object back.
+**A delete may arrive for a row that does not exist.** If the object was uploaded and deleted before the indexer ran, there is nothing to patch. If a row exists, stamp `deletedAt`; a later overwrite clears it with `deletedAt: null`.
 
-**An event for a deleted key still needs a row update.** A delete may arrive
-for an object that was uploaded and deleted before the indexer ran. If no row
-exists there is nothing to patch; if one exists, stamp `deletedAt`.
+**Check the upload size before writing.** An open upload route stores whatever it receives. Cap `content-length` before the write, and do not accept `text/html` or `image/svg+xml` for inline display.

@@ -10,7 +10,6 @@ import { ALL_USES, patterns, USE_LABEL } from "@/data/patterns";
 import { Action } from "@/kit/action";
 import { Kicker, Shell } from "@/kit/layout";
 import { ArticleHeader } from "@/kit/page-header";
-import { ogImagePath } from "@/lib/seo";
 import { cn } from "@/lib/utils";
 
 /**
@@ -35,12 +34,6 @@ const uses = ALL_USES.map((use) => {
 
 const Fillers: FC<{ count: number }> = ({ count }) => <div aria-hidden="true" className={cn("hidden bg-canvas", count % 2 === 1 && "sm:block")} />;
 
-const Preview: FC<{ pattern: Pattern }> = ({ pattern }) => (
-    <div className="aspect-1200/630 w-full overflow-hidden border-b border-hairline bg-wash">
-        <img alt="" className="size-full object-cover" decoding="async" loading="lazy" src={ogImagePath(`patterns/${pattern.slug}`)} />
-    </div>
-);
-
 const PatternCell: FC<{ index: number; pattern: Pattern }> = ({ index, pattern }) => (
     <Link
         className="group flex h-full flex-col bg-canvas transition-colors hover:bg-wash"
@@ -48,7 +41,6 @@ const PatternCell: FC<{ index: number; pattern: Pattern }> = ({ index, pattern }
         params={{ slug: pattern.slug }}
         to="/patterns/$slug"
     >
-        <Preview pattern={pattern} />
         <div className="flex flex-1 flex-col gap-4 p-6">
             <div className="flex items-baseline justify-between gap-3">
                 <Kicker size="micro">{`Pattern ${String(index + 1).padStart(2, "0")}`}</Kicker>
@@ -96,7 +88,7 @@ const Patterns: FC = () => {
                     </>
                 }
                 breadcrumb={[{ label: "Lunora", to: "/" }, { label: "Patterns" }]}
-                lead="Twenty-one production architectures, rebuilt the Lunora way. Each page maps a Cloudflare building block to the Lunora primitive that replaces it, with the code to run it and the pitfalls that bite in production."
+                lead="Twenty-one production architectures, rebuilt the Lunora way. Each page shows how the pieces connect, maps every Cloudflare building block to the Lunora primitive that replaces it, and ends with the pitfalls that bite in production."
                 meta={`${String(patterns.length)} patterns`}
                 title="Patterns, not boilerplate."
             />
