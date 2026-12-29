@@ -4805,6 +4805,10 @@ Re-exported from `@lunora/platform` — signature tracked at its source.
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
 
+### `FetchOwner` (interface)
+
+Re-exported from `@lunora/platform` — signature tracked at its source.
+
 ### `HttpCacheLike` (interface)
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
@@ -5017,6 +5021,10 @@ Re-exported from `@lunora/platform` — signature tracked at its source.
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
 
+### `ShardRequestInit` (interface)
+
+Re-exported from `@lunora/platform` — signature tracked at its source.
+
 ### `ShardSqlCursor` (interface)
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
@@ -5101,7 +5109,15 @@ Re-exported from `@lunora/platform` — signature tracked at its source.
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
 
+### `markTakesShardRequest` (const)
+
+Re-exported from `@lunora/platform` — signature tracked at its source.
+
 ### `resolveShard` (const)
+
+Re-exported from `@lunora/platform` — signature tracked at its source.
+
+### `takesShardRequest` (const)
 
 Re-exported from `@lunora/platform` — signature tracked at its source.
 

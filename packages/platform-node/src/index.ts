@@ -55,3 +55,4 @@ export { createNodeSocketHost } from "./node-socket-host";
 export type { NodeWorkflowHost, NodeWorkflowHostOptions } from "./node-workflow-host";
 export { createNodeWorkflowHost } from "./node-workflow-host";
 export { createNodeWorkflowStore } from "./node-workflow-store";
+export { createShardFetch } from "./shard-request";

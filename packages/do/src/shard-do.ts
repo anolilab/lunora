@@ -74,6 +74,7 @@ import {
     upsertIssueState,
 } from "@lunora/observability";
 import type { SecretValueHost, ShardHost, SocketHost } from "@lunora/platform";
+import { markTakesShardRequest } from "@lunora/platform";
 import { createSecretValueHost, createShardHost, createSocketHost } from "@lunora/platform-cloudflare";
 import type {
     AdvisoryFinding,
@@ -4047,6 +4048,11 @@ abstract class ShardDO {
         }
 
         return this.fetchWithDeliveryAuthorization(request);
+    }
+
+    static {
+        // Nothing on the way from here builds a new `Request` out of the one it is given.
+        markTakesShardRequest(this.prototype);
     }
 
     /**

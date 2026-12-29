@@ -1,5 +1,5 @@
 import { LunoraError } from "@lunora/errors";
-import { LUNORA_ROLE_PREFIX } from "@lunora/platform";
+import { LUNORA_ROLE_PREFIX, markTakesShardRequest, takesShardRequest } from "@lunora/platform";
 
 import { RELATION_HOP_KEY_INSTANCE } from "../../../shared/relation-hop";
 
@@ -63,7 +63,7 @@ const roleOf = (name: string | undefined): MergedRole | "shard" | undefined => {
  * every other name is a shard — and each instance keeps that role, with its own
  * storage, alarm and WebSockets, for life.
  */
-const mergeDurableObjects = <Env = unknown>(roles: MergedRoles): MergedDurableObject<Env> =>
+const mergeDurableObjects = <Env = unknown>(roles: MergedRoles): MergedDurableObject<Env> => {
     class LunoraDO implements Required<DurableObjectHandlers> {
         readonly #role: DurableObjectHandlers;
 
@@ -104,7 +104,15 @@ const mergeDurableObjects = <Env = unknown>(roles: MergedRoles): MergedDurableOb
         public async webSocketMessage(ws: WebSocket, message: ArrayBuffer | string): Promise<void> {
             await this.#role.webSocketMessage?.(ws, message);
         }
-    };
+    }
+
+    // It only passes the request on, so it takes a stand-in exactly when the shard class behind it does.
+    if (takesShardRequest(roles.shard.prototype as DurableObjectHandlers)) {
+        markTakesShardRequest(LunoraDO.prototype);
+    }
+
+    return LunoraDO;
+};
 
 /** The views {@link roleNamespace} already made, so a binding has one per role however often its selector runs. */
 const roleViews = new WeakMap<RoleNamespaceTarget, Map<MergedRole, RoleNamespaceTarget>>();

@@ -2,6 +2,8 @@ import { LunoraError } from "@lunora/errors";
 import type { DirectShardDirectory } from "@lunora/platform";
 import type { ShardNamespaceLike } from "@lunora/runtime";
 
+import { createShardRequest } from "./shard-request";
+
 /**
  * Present the node shard registry as the `ShardNamespaceLike` a worker is built
  * over (`createWorker({ shardDO })`).
@@ -12,6 +14,7 @@ import type { ShardNamespaceLike } from "@lunora/runtime";
  */
 export const createNodeShardNamespace = (directory: DirectShardDirectory): ShardNamespaceLike => {
     return {
+        createRequest: createShardRequest,
         get: (id) => {
             if (directory.get === undefined) {
                 throw new LunoraError("INTERNAL", "@lunora/platform-node: this shard directory has no id-based lookup");

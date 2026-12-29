@@ -738,6 +738,12 @@ const createNodeWorkflowHost: <Workflows extends Record<string, {
 const createNodeWorkflowStore: (database: Database.Database) => NodeWorkflowStore;
 ```
 
+### `createShardFetch` (const)
+
+```ts
+const createShardFetch: (instanceFor: (shard: NodeShard) => Promise<NodeDurableObjectInstance>) => NonNullable<NodeShardRegistryOptions["onFetch"]>;
+```
+
 ### `drainTogether` (const)
 
 ```ts

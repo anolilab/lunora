@@ -1,3 +1,4 @@
+import { markTakesShardRequest, takesShardRequest } from "@lunora/platform";
 import { describe, expect, it } from "vitest";
 
 import { mergeDurableObjects, roleNamespace } from "../src/merge-durable-objects";
@@ -61,6 +62,17 @@ describe(mergeDurableObjects, () => {
         expect.assertions(1);
 
         expect(mergeDurableObjects({ shard: recordingRole("shard"), shardRegistry: ShardRegistryDO })).toBeTypeOf("function");
+    });
+
+    it("takes an in-process request exactly when its shard class does", () => {
+        expect.assertions(2);
+
+        const Marked = recordingRole("shard");
+
+        markTakesShardRequest(Marked.prototype);
+
+        expect(takesShardRequest(mergeDurableObjects({ shard: Marked }).prototype)).toBe(true);
+        expect(takesShardRequest(mergeDurableObjects({ shard: recordingRole("shard") }).prototype)).toBe(false);
     });
 });
 

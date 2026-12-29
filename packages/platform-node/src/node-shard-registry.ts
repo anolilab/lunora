@@ -45,6 +45,7 @@ import { createNodeShardKvStore } from "./node-kv-store";
 import { createNodeShardHost } from "./node-shard-host";
 import type { NodeSocketHost } from "./node-socket-host";
 import { createNodeSocketHost } from "./node-socket-host";
+import { requestFor } from "./shard-request";
 
 /**
  * Extension used for a file-backed shard's database. Exported for `createNodePlatform`'s mail-path
@@ -749,7 +750,7 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
                     return new Response(key);
                 }
 
-                return track(key, () => onFetch(request, shard));
+                return track(key, () => onFetch(requestFor({ fetch: onFetch }, request), shard));
             },
         };
     };

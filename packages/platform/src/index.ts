@@ -99,6 +99,10 @@ export { LUNORA_ROLE_PREFIX, resolveShard } from "./shard-directory";
 // Shard host
 export type { ShardAlarms, ShardHost, ShardSqlCursor, ShardSqlExec, SqlRow } from "./shard-host";
 
+// In-process shard request
+export type { FetchOwner, ShardRequestInit } from "./shard-request";
+export { markTakesShardRequest, takesShardRequest } from "./shard-request";
+
 // Socket host
 export type { SocketHandle, SocketHost } from "./socket-host";
 export { findSocketTagBudgetViolation, SOCKET_TAG_BUDGET } from "./socket-host";

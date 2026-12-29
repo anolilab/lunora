@@ -440,6 +440,7 @@ import {
     createNodeSecretBindings,
     createNodeShardNamespace,
     createNodeShardRegistry,
+    createShardFetch,
     DEFAULT_DRAIN_TIMEOUT_MS,
     drainTogether,
 } from "@lunora/platform-node";
@@ -603,7 +604,7 @@ for (const binding of CONFIG.durableObjects) {
                 await (await instanceFor(shard)).alarm?.();
             }
         },
-        onFetch: async (request, shard) => (await instanceFor(shard)).fetch(request),
+        onFetch: createShardFetch(instanceFor),
     };
 
     if (binding.name === PRIMARY_BINDING) {
