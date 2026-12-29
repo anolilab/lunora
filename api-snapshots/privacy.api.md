@@ -257,6 +257,12 @@ interface PrivacyWorkflowContext {
 }
 ```
 
+### `RequestClaimGuard` (type)
+
+```ts
+type RequestClaimGuard = Partial<Pick<RequestRecord, "extendedDueAt">>;
+```
+
 ### `RequestRecord` (interface)
 
 ```ts
@@ -473,6 +479,12 @@ const fromRequestRow: (row: RequestRow) => RequestRecord;
 const isTerminal: (status: RequestStatus) => boolean;
 ```
 
+### `matchesClaimGuard` (const)
+
+```ts
+const matchesClaimGuard: (record: Partial<RequestClaimGuard>, guard: RequestClaimGuard) => boolean;
+```
+
 ### `privacyExtension` (const)
 
 ```ts
@@ -496,7 +508,7 @@ const storageObjectsDataset: (prefix: (subjectId: string) => string) => Dataset;
 ### `toRequestPatch` (const)
 
 ```ts
-const toRequestPatch: (patch: Partial<Omit<RequestRecord, "id">>) => Partial<Omit<RequestRow, "requestId">>;
+const toRequestPatch: (patch: Partial<Omit<RequestRecord, "id">>, current?: RequestRecord) => Partial<Omit<RequestRow, "requestId">>;
 ```
 
 ### `toRequestRow` (const)

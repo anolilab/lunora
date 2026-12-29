@@ -375,6 +375,7 @@ type NotifySkipReason = "channel-not-configured" | "no-subscriptions-matched";
 
 ```ts
 interface PushBroadcastJob {
+    deliveryId?: string;
     filter?: SubscriptionFilter;
     payload: PushContent;
     retryIds?: string[];
@@ -529,9 +530,11 @@ interface SubscriptionOutcomes {
         error?: string;
         id: string;
     }[];
-    gone: string[];
+    gone: {
+        id: string;
+        lastSeenAt: number;
+    }[];
     ok: string[];
-    seenAt?: Record<string, number>;
 }
 ```
 
@@ -547,11 +550,11 @@ type SubscriptionStatus = "expired" | "failed" | "ok";
 interface SubscriptionStore {
     applyOutcomes?: (outcomes: SubscriptionOutcomes) => Promise<void>;
     delete: (id: string) => Promise<void>;
+    deleteIfUnchanged: (id: string, lastSeenAt: number) => Promise<boolean>;
     deleteOwned: (id: string, userId: string | null) => Promise<boolean>;
     get: (id: string) => Promise<StoredSubscription | undefined>;
     list: (filter?: SubscriptionFilter) => Promise<StoredSubscription[]>;
     markStatus: (id: string, status: SubscriptionStatus, error?: string) => Promise<void>;
-    deleteIfUnchanged?: (id: string, lastSeenAt: number) => Promise<boolean>;
     put: (subscription: StoredSubscription) => Promise<StoredSubscription>;
 }
 ```
@@ -652,7 +655,7 @@ const defineNotify: (config: NotifyConfig) => NotifyDefinition;
 ### `enqueuePushBroadcast` (const)
 
 ```ts
-const enqueuePushBroadcast: (queue: QueueProducerLike, job: Omit<PushBroadcastJob, "type">) => Promise<void>;
+const enqueuePushBroadcast: (queue: QueueProducerLike, job: Omit<PushBroadcastJob, "deliveryId" | "type">) => Promise<void>;
 ```
 
 ### `fcmFromEnv` (const)

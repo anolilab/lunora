@@ -523,6 +523,8 @@ type PaymentState = "authorized" | "canceled" | "captured" | "failed" | "initiat
 ```ts
 interface PaymentStore {
     bumpReferenceRevision: (referenceId: string, ifRevision: number) => Promise<boolean>;
+    claimWebhookEvent: (provider: ProviderId, eventId: string, type: string, now: number) => Promise<WebhookClaim>;
+    completeWebhookEvent: (provider: ProviderId, eventId: string, token: string) => Promise<void>;
     deferUsageReport: (provider: ProviderId, idempotencyKey: string, retryAt: number) => Promise<void>;
     getCustomerByReference: (provider: ProviderId, referenceId: string) => Promise<Customer | undefined>;
     getEventClaim: (provider: ProviderId, eventId: string) => Promise<string | undefined>;
@@ -533,12 +535,10 @@ interface PaymentStore {
     listSubscriptionsByReference: (referenceId: string) => Promise<Subscription[]>;
     listUnreportedUsage: (provider: ProviderId, limit: number, now: number) => Promise<UsageEvent[]>;
     markEventProcessed: (provider: ProviderId, eventId: string, type: string) => Promise<boolean>;
-    claimWebhookEvent?: (provider: ProviderId, eventId: string, type: string, now: number) => Promise<WebhookClaim>;
-    completeWebhookEvent?: (provider: ProviderId, eventId: string, token: string) => Promise<void>;
-    releaseWebhookEvent?: (provider: ProviderId, eventId: string, token: string) => Promise<void>;
     markUsageReported: (provider: ProviderId, idempotencyKey: string) => Promise<void>;
     recordUsage: (event: UsageEvent) => Promise<boolean>;
     releaseEvent: (provider: ProviderId, eventId: string, ifType?: string) => Promise<void>;
+    releaseWebhookEvent: (provider: ProviderId, eventId: string, token: string) => Promise<void>;
     sumUsage: (referenceId: string, featureId: string, since: number) => Promise<number>;
     sumUsageByFeature: (referenceId: string, featureIds: ReadonlyArray<string>, since: number) => Promise<ReadonlyMap<string, number>>;
     upsertCustomer: (customer: Customer) => Promise<void>;

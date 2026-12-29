@@ -44,6 +44,7 @@ const makeCtx = (
         catalogInstalls: { findMany: () => Promise.resolve({ page: [] }) },
         members: { findMany: (args?: { where?: Row }) => Promise.resolve(filtered(members, args)) },
         notificationChannels: { findMany: (args?: { where?: Row }) => Promise.resolve(filtered(channels, args)) },
+        notificationDeliveries: { findMany: () => Promise.resolve({ page: [] }) },
         patch: (_table: string, id: string, patch: Row) => {
             patched.push({ id, patch });
 

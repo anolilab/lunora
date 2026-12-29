@@ -2,13 +2,14 @@ import { LunoraError } from "@lunora/errors";
 import { getAuthTables } from "better-auth/db";
 
 import { SENSITIVE_FIELDS } from "../../../shared/identity-claims";
+import { withKeyLock } from "../../../shared/keyed-lock";
 import { apiKeyConfigs } from "./api-key-config";
 import { CANONICAL_EMAIL_FIELD, canonicalEmail, canonicalHolders } from "./canonical-email";
 import type { LunoraAuth } from "./create-auth";
 import findAll from "./find-all";
 // Aliased: this module exposes methods of the same names, and a method body
 // calling an identically-named import is a needless double-take.
-import { createSignUpInvitation as issueSignUpInvitation, INVITATION_MODEL, isUsableInvitation } from "./invite-only";
+import { createSignUpInvitation as issueSignUpInvitation, hashSignUpInvitationToken, INVITATION_MODEL, isUsableInvitation } from "./invite-only";
 
 /**
  * A timestamp as it leaves the admin API: epoch-ms (better-auth stores `Date`s,
@@ -525,26 +526,6 @@ const DEFAULT_IMPERSONATION_SECONDS = 3600;
 const MAX_IMPERSONATION_SECONDS = DEFAULT_IMPERSONATION_SECONDS * 24;
 /** Hard ceiling on a temporary-ban duration so a huge value can't overflow to an Invalid Date. */
 const MAX_BAN_SECONDS = 100 * 365 * 24 * 60 * 60;
-// Serialize credential writes per user inside one isolate. D1 has no
-// transaction across the account lookup and link, so two concurrent
-// setUserPassword calls could otherwise both insert a credential account.
-const passwordWriteLocks = new Map<string, Promise<unknown>>();
-
-const withPasswordWriteLock = async <T>(userId: string, work: () => Promise<T>): Promise<T> => {
-    const previous = passwordWriteLocks.get(userId) ?? Promise.resolve();
-    const current = previous.catch(() => undefined).then(work);
-
-    passwordWriteLocks.set(userId, current);
-
-    try {
-        return await current;
-    } finally {
-        if (passwordWriteLocks.get(userId) === current) {
-            passwordWriteLocks.delete(userId);
-        }
-    }
-};
-
 /** How long an admin-created org invitation stays valid (48 h), mirroring the plugin default. */
 const INVITATION_TTL_MS = 48 * 60 * 60 * 1000;
 /** How long the sign-up invitation `ensureUser` mints for a missing user stays valid: only long enough for the create that follows it. */
@@ -1237,12 +1218,10 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
             return undefined;
         }
 
-        await plane.createSignUpInvitation({ email, expiresInSeconds: ENSURE_INVITATION_TTL_SECONDS });
-        const issued = await withContext((context_) =>
-            context_.adapter.findOne<Record<string, unknown>>({ model: INVITATION_MODEL, where: [{ field: "email", value: email }] }),
-        );
-        const issuedAcceptedAt = (issued?.["acceptedAt"] ?? null) as null | string | number | boolean | Date;
-        const issuedTokenHash = issued?.["tokenHash"];
+        const issued = await plane.createSignUpInvitation({ email, expiresInSeconds: ENSURE_INVITATION_TTL_SECONDS });
+        // eslint-disable-next-line unicorn/no-null -- an unspent invitation stores SQL NULL for acceptedAt
+        const issuedAcceptedAt = (issued.acceptedAt ?? null) as null | string | number | boolean | Date;
+        const issuedTokenHash = await hashSignUpInvitationToken(issued.token ?? "");
 
         if (prior === null) {
             return async () => {
@@ -1252,9 +1231,7 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                         where: [
                             { field: "email", value: email },
                             { connector: "AND", field: "acceptedAt", value: issuedAcceptedAt },
-                            ...(typeof issuedTokenHash === "string"
-                                ? [{ connector: "AND" as const, field: "tokenHash", value: issuedTokenHash }]
-                                : []),
+                            ...(typeof issuedTokenHash === "string" ? [{ connector: "AND" as const, field: "tokenHash", value: issuedTokenHash }] : []),
                         ],
                     });
                 });
@@ -2229,46 +2206,54 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
             }),
 
         setUserPassword: ({ newPassword, userId }) =>
-            withPasswordWriteLock(userId, () =>
-            withContext(async (context_) => {
-                assertPasswordLength(context_, newPassword);
+            withKeyLock(userId, () =>
+                withContext(async (context_) => {
+                    assertPasswordLength(context_, newPassword);
 
-                // Existence first: hashing is a deliberately expensive KDF, and an
-                // unknown user should not be able to make the admin plane pay it.
-                if (!(await context_.internalAdapter.findUserById(userId))) {
-                    throw new LunoraAuthAdminError("user not found", "USER_NOT_FOUND");
-                }
+                    // Existence first: hashing is a deliberately expensive KDF, and an
+                    // unknown user should not be able to make the admin plane pay it.
+                    if (!(await context_.internalAdapter.findUserById(userId))) {
+                        throw new LunoraAuthAdminError("user not found", "USER_NOT_FOUND");
+                    }
 
-                // `updatePassword` is an updateMany filtered on `providerId: "credential"`
-                // — zero matching rows is a silent no-op. A user created without a
-                // password (or via OAuth) has no credential account yet, so create it.
-                const accounts = await context_.internalAdapter.findAccounts(userId);
-                const hasCredential = accounts.some((account) => account.providerId === "credential");
+                    // `updatePassword` is an updateMany filtered on `providerId: "credential"`
+                    // — zero matching rows is a silent no-op. A user created without a
+                    // password (or via OAuth) has no credential account yet, so create it.
+                    const accounts = await context_.internalAdapter.findAccounts(userId);
+                    let hasCredential = false;
 
-                // Creating one on a deployment with email+password turned off would
-                // plant a password login that goes live the day the feature is enabled.
-                // Rotating an EXISTING credential stays allowed — that account was a
-                // deliberate act whenever it was made.
-                if (!hasCredential && context_.options.emailAndPassword?.enabled !== true) {
-                    throw new LunoraAuthAdminError("email/password sign-in is disabled for this deployment", "EMAIL_PASSWORD_DISABLED");
-                }
+                    for (const account of accounts) {
+                        if (account.providerId === "credential") {
+                            hasCredential = true;
+                            break;
+                        }
+                    }
 
-                const hashed = await context_.password.hash(newPassword);
+                    // Creating one on a deployment with email+password turned off would
+                    // plant a password login that goes live the day the feature is enabled.
+                    // Rotating an EXISTING credential stays allowed — that account was a
+                    // deliberate act whenever it was made.
+                    if (!hasCredential && context_.options.emailAndPassword?.enabled !== true) {
+                        throw new LunoraAuthAdminError("email/password sign-in is disabled for this deployment", "EMAIL_PASSWORD_DISABLED");
+                    }
 
-                if (hasCredential) {
-                    await context_.internalAdapter.updatePassword(userId, hashed);
-                } else {
-                    await context_.internalAdapter.linkAccount({
-                        // Same shape as the create-user path above: `accountId`, no
-                        // `issuer`, and not the `providerAccountId` 1.7.0's prereleases
-                        // briefly used.
-                        accountId: userId,
-                        password: hashed,
-                        providerId: "credential",
-                        userId,
-                    });
-                }
-            })),
+                    const hashed = await context_.password.hash(newPassword);
+
+                    if (hasCredential) {
+                        await context_.internalAdapter.updatePassword(userId, hashed);
+                    } else {
+                        await context_.internalAdapter.linkAccount({
+                            // Same shape as the create-user path above: `accountId`, no
+                            // `issuer`, and not the `providerAccountId` 1.7.0's prereleases
+                            // briefly used.
+                            accountId: userId,
+                            password: hashed,
+                            providerId: "credential",
+                            userId,
+                        });
+                    }
+                }),
+            ),
 
         unbanUser: ({ userId }) =>
             withContext(async (context_) => {

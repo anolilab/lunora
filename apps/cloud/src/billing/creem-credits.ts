@@ -81,31 +81,51 @@ export interface CreditPurchase {
  * org's account, creating it seeded with the purchased balance on first
  * purchase. Returns the account id for the caller to persist on the org.
  */
-// One createAccount per customer inside an isolate: Creem has no idempotency
-// key on account creation, so two duplicate purchase webhooks could otherwise
-// seed two credit accounts. The per-customer promise is shared while in flight
-// and cached afterwards for callers that have not persisted the account id yet.
-const accountCreations = new Map<string, Promise<string>>();
+interface PendingAccount {
+    promise: Promise<string>;
+    reference: string;
+}
+
+// One createAccount per customer while in flight: Creem has no idempotency key
+// on account creation, so overlapping first-purchase webhooks share one account.
+// The entry is removed once the creation settles, so a stale id is not served
+// forever after the account changes. A concurrent purchase with a different
+// payment reference still credits its own pack once the shared account exists.
+const accountCreations = new Map<string, PendingAccount>();
+
+const credit = async (client: CreemCreditsClientLike, accountId: string, purchase: CreditPurchase): Promise<void> => {
+    await client.customerCredits.creditAccount({
+        creditDebitRequestDto: { amount: String(purchase.credits), idempotencyKey: purchase.reference, reference: purchase.reference },
+        id: accountId,
+    });
+};
 
 const ensureCreditAccount = async (client: CreemCreditsClientLike, purchase: CreditPurchase): Promise<string> => {
     const existing = accountCreations.get(purchase.customerId);
 
     if (existing !== undefined) {
-        return existing;
+        const accountId = await existing.promise;
+
+        if (existing.reference !== purchase.reference) {
+            await credit(client, accountId, purchase);
+        }
+
+        return accountId;
     }
 
-    const creation = client.customerCredits
+    const entry: PendingAccount = { promise: Promise.resolve(""), reference: purchase.reference };
+
+    entry.promise = client.customerCredits
         .createAccount({ customerId: purchase.customerId, initialBalance: String(purchase.credits) })
         .then((account) => account.id)
-        .catch((error) => {
-            accountCreations.delete(purchase.customerId);
-
-            throw error;
+        .finally(() => {
+            if (accountCreations.get(purchase.customerId) === entry) {
+                accountCreations.delete(purchase.customerId);
+            }
         });
+    accountCreations.set(purchase.customerId, entry);
 
-    accountCreations.set(purchase.customerId, creation);
-
-    return creation;
+    return entry.promise;
 };
 
 export const applyCreditPurchase = async (client: CreemCreditsClientLike, purchase: CreditPurchase): Promise<{ accountId: string }> => {
@@ -115,10 +135,7 @@ export const applyCreditPurchase = async (client: CreemCreditsClientLike, purcha
         return { accountId };
     }
 
-    await client.customerCredits.creditAccount({
-        creditDebitRequestDto: { amount: String(purchase.credits), idempotencyKey: purchase.reference, reference: purchase.reference },
-        id: purchase.accountId,
-    });
+    await credit(client, purchase.accountId, purchase);
 
     return { accountId: purchase.accountId };
 };

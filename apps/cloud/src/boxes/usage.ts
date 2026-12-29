@@ -18,6 +18,7 @@
  * (`session-do.ts`) also remembers each window it processed, rows or not, and
  * caps how many reports a socket may send.
  */
+import { withKeyLock } from "../../../../shared/keyed-lock";
 import type { ControlPlaneStore } from "../d1-store";
 import type { ReportMessage } from "../hostd/protocol";
 
@@ -65,30 +66,13 @@ const liveAliasesOn = async (database: ControlPlaneStore, box: { _id: string; or
 };
 
 /** Record one `report` from `box`. Never throws on box input. */
-const boxReportLocks = new Map<string, Promise<unknown>>();
-
-const withBoxReportLock = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
-    const previous = boxReportLocks.get(key) ?? Promise.resolve();
-    const current = previous.catch(() => undefined).then(work);
-
-    boxReportLocks.set(key, current);
-
-    try {
-        return await current;
-    } finally {
-        if (boxReportLocks.get(key) === current) {
-            boxReportLocks.delete(key);
-        }
-    }
-};
-
 export const recordBoxReport = async (
     database: ControlPlaneStore,
     box: { _id: string; organizationId: string },
     report: ReportMessage,
     now: number,
-): Promise<ReportOutcome> => {
-    return withBoxReportLock(`${box._id}\u0000${String(report.windowStart)}`, async () => {
+): Promise<ReportOutcome> =>
+    withKeyLock(`${box._id}\u0000${String(report.windowStart)}`, async () => {
         const { windowEnd, windowStart } = report;
 
         if (windowEnd - windowStart > MAX_REPORT_WINDOW_MS || windowStart < now - MAX_REPORT_AGE_MS || windowEnd > now + MAX_REPORT_SKEW_MS) {
@@ -120,14 +104,15 @@ export const recordBoxReport = async (
             }
 
             const usageKey = `box:${box._id}:${String(windowStart)}:${deploymentId}:requests`;
+            // eslint-disable-next-line no-await-in-loop -- one dedupe lookup per alias the box serves
             const { page: existing } = await database.findMany("platformUsage", { limit: 1, where: { organizationId: box.organizationId, usageKey } });
 
             if (existing.length > 0) {
                 continue;
             }
 
-            // eslint-disable-next-line no-await-in-loop -- one insert per alias the box actually serves
             try {
+                // eslint-disable-next-line no-await-in-loop -- one insert per alias the box actually serves
                 await database.insert("platformUsage", {
                     billable: false,
                     createdAt: now,
@@ -142,6 +127,7 @@ export const recordBoxReport = async (
                     windowStart,
                 });
             } catch (error) {
+                // eslint-disable-next-line no-await-in-loop -- confirm a concurrent report's insert
                 const { page: raced } = await database.findMany("platformUsage", { limit: 1, where: { organizationId: box.organizationId, usageKey } });
 
                 if (raced.length === 0) {
@@ -155,4 +141,3 @@ export const recordBoxReport = async (
 
         return { recorded };
     });
-};

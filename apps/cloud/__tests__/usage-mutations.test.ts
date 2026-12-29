@@ -25,23 +25,23 @@ import { hashDeployKey } from "../src/deploy/keys";
 
 type Row = Record<string, unknown>;
 
+const matchesEntry = (actual: unknown, expected: unknown): boolean => {
+    const comparison = expected as { gte?: number; lt?: number };
+
+    if (typeof expected === "object" && expected !== null && ("lt" in expected || "gte" in expected)) {
+        return (comparison.lt === undefined || (actual as number) < comparison.lt) && (comparison.gte === undefined || (actual as number) >= comparison.gte);
+    }
+
+    return actual === expected;
+};
+
+const matches = (row: Row, where: Row): boolean => Object.entries(where).every(([key, value]) => matchesEntry(row[key], value));
+
 /** Every db call the mutation made, in order — which is the property under test for `rollup`. */
 type Op = { id: string; kind: "delete" } | { id: string; kind: "patch"; patch: Row } | { document: Row; kind: "insert"; table: string };
 
 const makeCtx = (tables: Record<string, Row[]>, now = 1_700_000_000_000, userId: null | string = null): { ctx: MutationCtx; ops: Op[] } => {
     const ops: Op[] = [];
-    const matchesEntry = (actual: unknown, expected: unknown): boolean => {
-        const comparison = expected as { gte?: number; lt?: number };
-
-        if (typeof expected === "object" && expected !== null && ("lt" in expected || "gte" in expected)) {
-            return (
-                (comparison.lt === undefined || (actual as number) < comparison.lt) && (comparison.gte === undefined || (actual as number) >= comparison.gte)
-            );
-        }
-
-        return actual === expected;
-    };
-    const matches = (row: Row, where: Row): boolean => Object.entries(where).every(([key, value]) => matchesEntry(row[key], value));
     const select = (table: string, where: Row): Row[] => (tables[table] ?? []).filter((row) => matches(row, where));
     const facade = (table: string) => {
         return {
@@ -572,6 +572,93 @@ describe("usage.ingest accrual (plan 365 W3)", () => {
 
         await expect(ingest.handler(ctx, ingestArgs({ periodStart: thisPeriod() + 1 }) as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
         expect(ops.filter((op) => op.kind === "insert" && op.table === "platformUsage")).toStrictEqual([]);
+    });
+});
+
+describe("usage.ingest idempotency", () => {
+    const statefulCtx = async (): Promise<{ ctx: MutationCtx; state: Record<string, Row[]> }> => {
+        const state: Record<string, Row[]> = {
+            deployKeys: [{ _id: "dk1", capability: "deploy", hashedKey: await hashDeployKey("production:org_1|secret"), organizationId: "org_1" }],
+            organizations: [],
+            platformUsage: [],
+            usageReceipts: [],
+        };
+        const facade = (table: string): { findMany: (args?: { where?: Row }) => Promise<{ continueCursor: null; isDone: true; page: Row[] }> } => {
+            return {
+                findMany: (args?: { where?: Row }) =>
+                    Promise.resolve({ continueCursor: null, isDone: true, page: (state[table] ?? []).filter((row) => matches(row, args?.where ?? {})) }),
+            };
+        };
+        const emptyQuery: { first: () => Promise<null>; withIndex: () => typeof emptyQuery } = {
+            first: () => Promise.resolve(null),
+            withIndex: () => emptyQuery,
+        };
+        let nextId = 0;
+        const ctx = {
+            auth: { getIdentity: () => Promise.resolve(null), userId: null },
+            db: {
+                delete: (table: string, id: string) => {
+                    state[table] = (state[table] ?? []).filter((row) => row["_id"] !== id);
+
+                    return Promise.resolve();
+                },
+                deployKeys: facade("deployKeys"),
+                findFirst: () => Promise.resolve(null),
+                get: () => Promise.resolve(null),
+                insert: (table: string, document: Row) => {
+                    if (
+                        ((table === "platformUsage" && document["usageKey"] !== undefined) || table === "usageReceipts") &&
+                        (state[table] ?? []).some((row) => row["organizationId"] === document["organizationId"] && row["usageKey"] === document["usageKey"])
+                    ) {
+                        return Promise.reject(new Error(table === "platformUsage" ? "unique usageKey" : "unique receipt"));
+                    }
+
+                    nextId += 1;
+                    const id = `${table}_${String(nextId)}`;
+
+                    state[table]?.push({ _id: id, ...document });
+
+                    return Promise.resolve(id);
+                },
+                patch: (_table: string, _id: string, _patch: Row) => Promise.resolve(),
+                platformUsage: facade("platformUsage"),
+                query: () => emptyQuery,
+                usageReceipts: facade("usageReceipts"),
+            },
+            now: Date.now(),
+            runMutation: () => Promise.resolve(undefined),
+            runQuery: () => Promise.resolve(undefined),
+        } as unknown as MutationCtx;
+
+        return { ctx, state };
+    };
+
+    it("keeps keyless reports additive even when two carry the same quantity", async () => {
+        const { ctx, state } = await statefulCtx();
+
+        const first = await ingest.handler(ctx, ingestArgs({ periodStart: thisPeriod(), quantity: 100 }) as never);
+        const second = await ingest.handler(ctx, ingestArgs({ periodStart: thisPeriod(), quantity: 100 }) as never);
+
+        expect(second).not.toBe(first);
+        expect(state.platformUsage).toHaveLength(2);
+    });
+
+    it("dedupes a supplied idempotency key, including after roll-up removed the usage row", async () => {
+        const { ctx, state } = await statefulCtx();
+        const args = ingestArgs({ idempotencyKey: "event-1", periodStart: thisPeriod(), quantity: 100 }) as never;
+
+        const first = await ingest.handler(ctx, args);
+        const replay = await ingest.handler(ctx, args);
+
+        expect(replay).toBe(first);
+        expect(state.platformUsage).toHaveLength(1);
+        expect(state.usageReceipts).toHaveLength(1);
+
+        // Simulate roll-up absorbing/deleting the original row; the receipt must
+        // keep the event from being recorded a second time.
+        state.platformUsage = [];
+        await expect(ingest.handler(ctx, args)).resolves.toBe(first);
+        expect(state.platformUsage).toHaveLength(0);
     });
 });
 

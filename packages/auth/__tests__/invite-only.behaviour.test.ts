@@ -25,7 +25,7 @@ const STRONG_PASSWORD = "correct horse battery staple";
 
 // better-auth's memory adapter needs each model pre-declared.
 const seedMemoryDatabase = (): Record<string, unknown[]> => {
-    return { account: [], session: [], signUpInvitation: [], user: [], verification: [] };
+    return { account: [], session: [], signUpBootstrap: [], signUpInvitation: [], user: [], verification: [] };
 };
 
 describe("inviteOnly", () => {

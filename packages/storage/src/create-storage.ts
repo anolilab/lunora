@@ -459,15 +459,21 @@ export const createStorage = (options: LunoraStorageOptions): Storage => {
 
         assertContentTypeAllowed(uploadOptions);
 
+        if (uploadOptions.ifMatch !== undefined && uploadOptions.ifNoneMatch === true) {
+            throw new LunoraError("VALIDATION_ERROR", "@lunora/storage: ifMatch and ifNoneMatch cannot be combined");
+        }
+
         const putBody = uploadOptions.maxSize === undefined ? body : await applyMaxSize(body, uploadOptions.maxSize);
 
-        const onlyIf =
-            uploadOptions.ifNoneMatch === true
-                ? { etagDoesNotMatch: "*" }
-                : uploadOptions.ifMatch === undefined
-                  ? undefined
-                  : { etagMatches: uploadOptions.ifMatch };
-        const object = await options.bucket.put(key, putBody, {
+        let onlyIf: { etagDoesNotMatch: string } | { etagMatches: string } | undefined;
+
+        if (uploadOptions.ifNoneMatch === true) {
+            onlyIf = { etagDoesNotMatch: "*" };
+        } else if (uploadOptions.ifMatch !== undefined) {
+            onlyIf = { etagMatches: uploadOptions.ifMatch };
+        }
+
+        const rawObject = await options.bucket.put(key, putBody, {
             customMetadata: uploadOptions.customMetadata,
             httpMetadata: uploadOptions.contentType ? { contentType: uploadOptions.contentType } : undefined,
             ...(onlyIf === undefined ? {} : { onlyIf }),
@@ -477,6 +483,9 @@ export const createStorage = (options: LunoraStorageOptions): Storage => {
             // degrades to a size comparison.
             ...(uploadOptions.sha256 === undefined ? {} : { sha256: uploadOptions.sha256 }),
         });
+        // R2 resolves null when a conditional put fails, though the structural
+        // binding type models only the success object.
+        const object = rawObject as R2ObjectLike | null;
 
         if (object === null) {
             throw new LunoraError("CONFLICT", "@lunora/storage: the target object changed before the upload committed");

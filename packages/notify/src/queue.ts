@@ -12,6 +12,8 @@ import type { BroadcastOutcome, BroadcastResult, LunoraPush, PushContent, Subscr
  * {@link runPushBroadcastPage}'s continuation semantics).
  */
 interface PushBroadcastJob {
+    /** Identity of this enqueued delivery, retained across broker redelivery of the same message. */
+    deliveryId?: string;
     /** Subscription filter (which devices/users to target; `filter.after` resumes a paged broadcast). */
     filter?: SubscriptionFilter;
     /** The push payload to deliver (the `to` target is derived per subscription). */
@@ -121,8 +123,8 @@ interface QueueProducerLike {
  * await enqueuePushBroadcast(ctx.queues.push, { payload: { body: "…", title: "New drop" } });
  * ```
  */
-const enqueuePushBroadcast = (queue: QueueProducerLike, job: Omit<PushBroadcastJob, "type">): Promise<void> =>
-    queue.send({ ...job, type: "lunora.push.broadcast" });
+const enqueuePushBroadcast = (queue: QueueProducerLike, job: Omit<PushBroadcastJob, "deliveryId" | "type">): Promise<void> =>
+    queue.send({ ...job, deliveryId: crypto.randomUUID(), type: "lunora.push.broadcast" });
 
 /**
  * The filter for the next message of a paged broadcast, or `undefined` when the
@@ -276,6 +278,10 @@ const jobProblem = (job: unknown): string | undefined => {
         return `\`type\` is not "lunora.push.broadcast"`;
     }
 
+    if (job["deliveryId"] !== undefined && (typeof job["deliveryId"] !== "string" || job["deliveryId"] === "")) {
+        return "`deliveryId` is not a non-empty string";
+    }
+
     const { payload } = job;
 
     if (!isPlainObject(payload)) {
@@ -363,15 +369,18 @@ const runPushBroadcastPage = async (push: LunoraPush, job: PushBroadcastJob): Pr
         throw new LunoraError("VALIDATION_ERROR", `@lunora/notify: malformed push broadcast job (${problem})`);
     }
 
-    const key = JSON.stringify(job);
+    const key = typeof job.deliveryId === "string" && job.deliveryId !== "" ? job.deliveryId : undefined;
     const running = inflightBroadcasts.get(push) ?? new Map<string, Promise<PushBroadcastPageOutcome>>();
-    const existing = running.get(key);
+    const existing = key === undefined ? undefined : running.get(key);
 
     if (existing !== undefined) {
         return existing;
     }
 
-    inflightBroadcasts.set(push, running);
+    if (key !== undefined) {
+        inflightBroadcasts.set(push, running);
+    }
+
     const execution = (async (): Promise<PushBroadcastPageOutcome> => {
         if (job.retryIds !== undefined && job.retryIds.length > 0) {
             return runRetryIds(push, job.payload, job.retryIds);
@@ -385,12 +394,14 @@ const runPushBroadcastPage = async (push: LunoraPush, job: PushBroadcastJob): Pr
             result: page.result,
         };
     })().finally(() => {
-        if (running.get(key) === execution) {
+        if (key !== undefined && running.get(key) === execution) {
             running.delete(key);
         }
     });
 
-    running.set(key, execution);
+    if (key !== undefined) {
+        running.set(key, execution);
+    }
 
     return execution;
 };

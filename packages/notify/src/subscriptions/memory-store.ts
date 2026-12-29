@@ -82,7 +82,7 @@ const memorySubscriptionStore = (): SubscriptionStore => {
         deleteIfUnchanged: (id: string, lastSeenAt: number): Promise<boolean> => {
             const stored = map.get(id);
 
-            if (stored === undefined || stored.lastSeenAt !== lastSeenAt) {
+            if (stored?.lastSeenAt !== lastSeenAt) {
                 return Promise.resolve(false);
             }
 
@@ -90,7 +90,7 @@ const memorySubscriptionStore = (): SubscriptionStore => {
 
             return Promise.resolve(true);
         },
-        applyOutcomes: ({ failed, gone, ok, seenAt }: SubscriptionOutcomes): Promise<void> => {
+        applyOutcomes: ({ failed, gone, ok }: SubscriptionOutcomes): Promise<void> => {
             const lastSeenAt = Date.now();
 
             for (const id of ok) {
@@ -109,11 +109,10 @@ const memorySubscriptionStore = (): SubscriptionStore => {
                 }
             }
 
-            for (const id of gone) {
+            for (const { id, lastSeenAt: seenAt } of gone) {
                 const stored = map.get(id);
-                const expected = seenAt?.[id];
 
-                if (stored !== undefined && (expected === undefined || stored.lastSeenAt === expected)) {
+                if (stored?.lastSeenAt === seenAt) {
                     map.delete(id);
                 }
             }

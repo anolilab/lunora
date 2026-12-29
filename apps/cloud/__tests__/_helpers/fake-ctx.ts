@@ -83,6 +83,7 @@ const EMPTY_UNLESS_SEEDED = [
     "halts",
     "invitations",
     "payment_subscriptions",
+    "usageReceipts",
 ];
 
 /**

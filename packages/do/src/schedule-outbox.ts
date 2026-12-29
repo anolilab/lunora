@@ -492,8 +492,8 @@ class ScheduleOutboxRunner {
      * Each attempt reuses the id the caller was already handed, so an entry whose
      * original dispatch DID land — the failure was the `forget`, or the isolate
      * died between the two — is refused as a duplicate rather than scheduled
-     * twice. A refusal and an acceptance are therefore both "the scheduler has
-     * it", and both end custody.
+     * twice. An acceptance ends custody; a duplicate refusal parks the row for an
+     * operator because the scheduler may already hold a job under that id.
      *
      * The default bound is {@link SCHEDULE_OUTBOX_MAX_ATTEMPTS}: a job the
      * scheduler will never accept stops costing alarms and becomes a reported
@@ -1221,21 +1221,10 @@ class ScheduleOutboxRunner {
     ): Promise<void> {
         const { attempt, attempts, envelope, error, forever, id } = failed;
 
-        // A duplicate id may mean this call's first dispatch landed, or that the
-        // id belongs to another job. The retry loop cannot tell them apart, so
-        // never silently forget the row: surface the refusal as a parked call for
-        // an operator instead of dropping a job the caller was promised.
-        if (isLunoraError(error) && error.code === "DUPLICATE_SCHEDULE_ID") {
-            if (!this.wasScheduleOutboxDropped(id, attempt)) {
-                this.parkScheduleOutboxEntry(sql, id, attempts, envelope.target, "DUPLICATE_SCHEDULE_ID: the scheduler already has a job with this id", trace);
-            }
-
-            return;
-        }
-
         // The operator dropped the entry while this attempt was awaiting.
         // The accept may have been lost on the way back, so the job can still exist: cancel it, and
-        // keep the row (parked) if that cannot be confirmed.
+        // keep the row (parked) if that cannot be confirmed. A dropped duplicate refusal still ends
+        // the covered row through this path rather than parking it for another operator action.
         if (this.wasScheduleOutboxDropped(id, attempt)) {
             await this.settleScheduleOutboxHandOff(sql, scheduler, id, attempt, true, false, trace);
 
@@ -1251,6 +1240,24 @@ class ScheduleOutboxRunner {
         // The row was recorded anew under the same id while this attempt was awaiting: its backoff
         // or park state would land on a different schedule.
         if (readScheduleOutboxState(sql, id)?.version !== attempt.version) {
+            return;
+        }
+
+        // A duplicate id may mean this call's first dispatch landed, or that the
+        // id belongs to another job. The retry loop cannot tell them apart, so
+        // never silently forget the row: surface the refusal as a parked call for
+        // an operator instead of dropping a job the caller was promised.
+        if (isLunoraError(error) && error.code === "DUPLICATE_SCHEDULE_ID") {
+            this.parkScheduleOutboxEntry(
+                sql,
+                id,
+                attempts,
+                envelope.target,
+                "DUPLICATE_SCHEDULE_ID: the scheduler already holds a job under this id, which may be this call's earlier dispatch",
+                trace,
+                false,
+            );
+
             return;
         }
 
@@ -1380,13 +1387,13 @@ class ScheduleOutboxRunner {
     }
 
     /** Park one entry and say so at `error` — a call was promised to a caller and will not land. */
-    private parkScheduleOutboxEntry(sql: SqlExec, id: string, attempts: number, target: unknown, why: string, trace?: TraceRef): void {
+    private parkScheduleOutboxEntry(sql: SqlExec, id: string, attempts: number, target: unknown, why: string, trace?: TraceRef, callDidNotLand = true): void {
         parkScheduleOutbox(sql, id, attempts, Date.now());
 
         this.host.logs().push({
             functionPath: "scheduler:outbox",
             level: "error",
-            message: `deferred call ${id} (target ${target === undefined ? "<unreadable>" : JSON.stringify(target)}) will not be handed over: ${why}. Its mutation committed; the call did not land.`,
+            message: `deferred call ${id} (target ${target === undefined ? "<unreadable>" : JSON.stringify(target)}) will not be handed over: ${why}. Its mutation committed; ${callDidNotLand ? "the call did not land." : "the row remains parked because the call was not confirmed to be dropped."}`,
             timestamp: Date.now(),
             traceId: trace?.traceId,
         });

@@ -8,6 +8,7 @@
  */
 import { LunoraError } from "@lunora/errors";
 
+import { withKeyLock } from "../../../shared/keyed-lock";
 import type { DeadlinePolicy } from "./deadlines";
 import { DEFAULT_DEADLINES, dueAt, extendedDueAt } from "./deadlines";
 import type { RequestStatus, RequestType } from "./lifecycle";
@@ -80,25 +81,6 @@ const requireRequest = async (store: RequestStore, id: string): Promise<RequestR
 const isFresh = (sessionAgeMs: number | undefined, freshAgeMs: number): boolean =>
     sessionAgeMs !== undefined && Number.isFinite(sessionAgeMs) && sessionAgeMs >= 0 && sessionAgeMs <= freshAgeMs;
 
-// Serialize opening one (subject, type) inside an isolate; the database unique
-// index on the request's openKey is the cross-isolate guard.
-const openLocks = new Map<string, Promise<unknown>>();
-
-const withOpenLock = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
-    const previous = openLocks.get(key) ?? Promise.resolve();
-    const current = previous.catch(() => undefined).then(work);
-
-    openLocks.set(key, current);
-
-    try {
-        return await current;
-    } finally {
-        if (openLocks.get(key) === current) {
-            openLocks.delete(key);
-        }
-    }
-};
-
 /** Open a request, or refuse when the subject already has one open. */
 const openRequest = async (
     store: RequestStore,
@@ -108,7 +90,7 @@ const openRequest = async (
         throw new LunoraError("PRIVACY_SESSION_NOT_FRESH", "Sign in again to request erasure.");
     }
 
-    return withOpenLock(`${input.subjectId}\u0000${input.type}`, async () => {
+    return withKeyLock(`${input.subjectId}\u0000${input.type}`, async () => {
         const open = await store.findOpen(input.subjectId, input.type);
 
         // A terminal request the app's store still returns (an expired export) does not block a new one.

@@ -34,6 +34,25 @@
 import type { StoredRun, WorkflowStore } from "@visulima/workflow";
 import type Database from "better-sqlite3";
 
+/** `definitionId` of the row `terminate` leaves behind. */
+const TERMINATED_DEFINITION_ID = "@lunora/platform-node:terminated";
+
+/** How long a cross-process alias claim owns an unpublished caller id before another process may reclaim it. */
+const ALIAS_CLAIM_LEASE_MS = 30_000;
+
+/** Result of claiming a caller-supplied workflow id across processes. */
+type AliasClaimState = { status: "claimed" } | { status: "pending" } | { definitionId: string; runId: string; status: "published" };
+
+/** Durable workflow store with the alias-claim capability the Node host uses for named creates. */
+interface NodeWorkflowStore extends WorkflowStore {
+    aliasClaim: (aliasId: string) => Promise<AliasClaimState | undefined>;
+    claimAlias: (aliasId: string, token: string, definitionId: string) => Promise<AliasClaimState>;
+    forgetAlias: (aliasId: string) => Promise<void>;
+    ownsAlias: (aliasId: string, token: string) => Promise<boolean>;
+    releaseAlias: (aliasId: string, token: string) => Promise<void>;
+    setAliasRun: (aliasId: string, token: string, runId: string) => Promise<boolean>;
+}
+
 /** A persisted run row. `snapshot` is JSON text — the engine documents the snapshot as JSON-serialisable. */
 interface RunRow {
     definition_id: string;
@@ -49,7 +68,7 @@ interface RunRow {
  * Build a durable {@link WorkflowStore} over a `better-sqlite3` connection.
  * Pass the result as `createNodeWorkflowHost({ store })`.
  */
-export const createNodeWorkflowStore = (database: Database.Database): WorkflowStore => {
+export const createNodeWorkflowStore = (database: Database.Database): NodeWorkflowStore => {
     database.pragma("journal_mode = WAL");
     database.exec(`CREATE TABLE IF NOT EXISTS _lunora_workflow_runs (
         run_id TEXT PRIMARY KEY,
@@ -80,7 +99,7 @@ export const createNodeWorkflowStore = (database: Database.Database): WorkflowSt
              wake_at = excluded.wake_at,
              updated_at = excluded.updated_at,
              snapshot = excluded.snapshot
-         WHERE _lunora_workflow_runs.definition_id <> '@lunora/platform-node:terminated'`,
+         WHERE _lunora_workflow_runs.definition_id <> '${TERMINATED_DEFINITION_ID}'`,
     );
     const loadStatement = database.prepare<[string], RunRow>("SELECT * FROM _lunora_workflow_runs WHERE run_id = ?");
     const deleteRunStatement = database.prepare<[string]>("DELETE FROM _lunora_workflow_runs WHERE run_id = ?");
@@ -99,32 +118,74 @@ export const createNodeWorkflowStore = (database: Database.Database): WorkflowSt
          WHERE _lunora_workflow_leases.expires_at <= ? OR _lunora_workflow_leases.token = excluded.token`,
     );
     const releaseStatement = database.prepare<[string, string]>("DELETE FROM _lunora_workflow_leases WHERE run_id = ? AND token = ?");
-    const claimAliasStatement = database.prepare<[string, string, string, number]>(
-        "INSERT OR IGNORE INTO _lunora_workflow_alias_claims (alias_id, token, definition_id, created_at) VALUES (?, ?, ?, ?)",
+    type AliasRow = { created_at: number; definition_id: string; run_id: null | string; token: string };
+    const insertAliasClaim = database.prepare<[string, string, string, number]>(
+        "INSERT INTO _lunora_workflow_alias_claims (alias_id, token, definition_id, run_id, created_at) VALUES (?, ?, ?, NULL, ?)",
     );
-    const aliasRunStatement = database.prepare<[string, string, string]>("UPDATE _lunora_workflow_alias_claims SET run_id = ? WHERE alias_id = ? AND token = ?");
-    const aliasReadStatement = database.prepare<[string], { run_id: null | string; definition_id: string }>(
-        "SELECT run_id, definition_id FROM _lunora_workflow_alias_claims WHERE alias_id = ?",
+    const reclaimAliasStatement = database.prepare<[string, string, number, string, number, string]>(
+        "UPDATE _lunora_workflow_alias_claims SET token = ?, definition_id = ?, run_id = NULL, created_at = ? WHERE alias_id = ? AND run_id IS NULL AND created_at = ? AND token = ?",
     );
-    const releaseAliasStatement = database.prepare<[string, string]>("DELETE FROM _lunora_workflow_alias_claims WHERE alias_id = ? AND token = ?");
+    const aliasRunStatement = database.prepare<[string, string, string]>(
+        "UPDATE _lunora_workflow_alias_claims SET run_id = ? WHERE alias_id = ? AND token = ? AND run_id IS NULL",
+    );
+    const aliasReadStatement = database.prepare<[string], AliasRow>(
+        "SELECT run_id, definition_id, token, created_at FROM _lunora_workflow_alias_claims WHERE alias_id = ?",
+    );
+    const releaseAliasStatement = database.prepare<[string, string]>(
+        "DELETE FROM _lunora_workflow_alias_claims WHERE alias_id = ? AND token = ? AND run_id IS NULL",
+    );
     const forgetAliasStatement = database.prepare<[string]>("DELETE FROM _lunora_workflow_alias_claims WHERE alias_id = ?");
 
-    const extra = {
-        claimAlias: async (aliasId: string, token: string, definitionId: string): Promise<boolean> =>
-            claimAliasStatement.run(aliasId, token, definitionId, Date.now()).changes > 0,
-        setAliasRun: async (aliasId: string, token: string, runId: string): Promise<void> => {
-            aliasRunStatement.run(runId, aliasId, token);
-        },
-        aliasRunId: async (aliasId: string): Promise<string | undefined> => aliasReadStatement.get(aliasId)?.run_id ?? undefined,
-        forgetAlias: async (aliasId: string): Promise<void> => {
-            forgetAliasStatement.run(aliasId);
-        },
-        releaseAlias: async (aliasId: string, token: string): Promise<void> => {
-            releaseAliasStatement.run(aliasId, token);
-        },
+    const stateOf = (row: AliasRow | undefined): AliasClaimState | undefined => {
+        if (row === undefined) {
+            return undefined;
+        }
+
+        return row.run_id === null ? { status: "pending" } : { definitionId: row.definition_id, runId: row.run_id, status: "published" };
     };
 
-    const store: WorkflowStore & typeof extra = {
+    const claimAliasTransaction = database.transaction((aliasId: string, token: string, definitionId: string, now: number): AliasClaimState => {
+        const row = aliasReadStatement.get(aliasId);
+
+        if (row === undefined) {
+            insertAliasClaim.run(aliasId, token, definitionId, now);
+
+            return { status: "claimed" };
+        }
+
+        if (row.run_id !== null) {
+            return { definitionId: row.definition_id, runId: row.run_id, status: "published" };
+        }
+
+        if (row.created_at > now - ALIAS_CLAIM_LEASE_MS) {
+            return { status: "pending" };
+        }
+
+        const reclaimed = reclaimAliasStatement.run(token, definitionId, now, aliasId, row.created_at, row.token).changes > 0;
+
+        return reclaimed ? { status: "claimed" } : { status: "pending" };
+    });
+
+    const extra = {
+        aliasClaim: (aliasId: string): Promise<AliasClaimState | undefined> => Promise.resolve(stateOf(aliasReadStatement.get(aliasId))),
+        claimAlias: (aliasId: string, token: string, definitionId: string): Promise<AliasClaimState> =>
+            Promise.resolve(claimAliasTransaction(aliasId, token, definitionId, Date.now())),
+        forgetAlias: (aliasId: string): Promise<void> => {
+            forgetAliasStatement.run(aliasId);
+
+            return Promise.resolve();
+        },
+        ownsAlias: (aliasId: string, token: string): Promise<boolean> => Promise.resolve(aliasReadStatement.get(aliasId)?.token === token),
+        releaseAlias: (aliasId: string, token: string): Promise<void> => {
+            releaseAliasStatement.run(aliasId, token);
+
+            return Promise.resolve();
+        },
+        setAliasRun: (aliasId: string, token: string, runId: string): Promise<boolean> =>
+            Promise.resolve(aliasRunStatement.run(runId, aliasId, token).changes > 0),
+    };
+
+    const store: NodeWorkflowStore = {
         // eslint-disable-next-line @typescript-eslint/require-await -- the contract is async so a real store can await I/O; better-sqlite3 is synchronous
         acquire: async (runId, token, ttlMs) => {
             const now = Date.now();
@@ -179,3 +240,6 @@ export const createNodeWorkflowStore = (database: Database.Database): WorkflowSt
 
     return store;
 };
+
+export { TERMINATED_DEFINITION_ID };
+export type { AliasClaimState, NodeWorkflowStore };

@@ -49,9 +49,9 @@ interface ChannelRow {
 interface PendingRow extends NotificationMessage {
     _id: string;
     attempts: number;
+    channelId: string;
     claimExpiresAt?: number;
     claimToken?: string;
-    channelId: string;
     kind: NotificationKind;
     nextAttemptAt: number;
     organizationId: string;
@@ -124,19 +124,10 @@ const send = async (row: PendingRow, channel: ChannelRow | undefined, options: N
 /** Atomically claim one due row for this sweep, or return undefined when another sweep owns it. */
 const claimDelivery = async (database: ControlPlaneDatabase, row: PendingRow, now: number): Promise<string | undefined> => {
     const token = crypto.randomUUID();
-
-    if (database.patchIf === undefined) {
-        await database.patch("notificationDeliveries", row._id, { claimToken: token, claimExpiresAt: now + CLAIM_LEASE_MS, updatedAt: now });
-
-        return token;
-    }
-
     const { applied } = await database.patchIf("notificationDeliveries", row._id, {
         patch: { claimToken: token, claimExpiresAt: now + CLAIM_LEASE_MS, updatedAt: now },
         where: {
-            // eslint-disable-next-line unicorn/no-null -- SQL NULL is how an unclaimed row is matched
             claimExpiresAt: row.claimExpiresAt ?? null,
-            // eslint-disable-next-line unicorn/no-null -- same for the token column
             claimToken: row.claimToken ?? null,
             nextAttemptAt: row.nextAttemptAt,
             status: "pending",
@@ -156,18 +147,10 @@ const deliverOne = async (
 ): Promise<keyof Omit<NotificationSweepResult, "pruned">> => {
     const outcome = await send(row, channel, options);
     const release = {
-        // eslint-disable-next-line unicorn/no-null -- clearing the lease writes SQL NULL through the store
         claimExpiresAt: null,
-        // eslint-disable-next-line unicorn/no-null -- see above
         claimToken: null,
     };
     const settle = async (patch: Record<string, unknown>): Promise<void> => {
-        if (database.patchIf === undefined) {
-            await database.patch("notificationDeliveries", row._id, patch);
-
-            return;
-        }
-
         await database.patchIf("notificationDeliveries", row._id, {
             patch,
             where: { claimToken },
@@ -233,17 +216,33 @@ const pruneFinished = async (database: ControlPlaneDatabase, now: number): Promi
  * make a live channel look removed.
  */
 export const runNotificationSweep = async (database: ControlPlaneDatabase, options: NotificationSweepOptions): Promise<NotificationSweepResult> => {
-    const { page: pendingPage } = await database.findMany("notificationDeliveries", {
-        limit: BATCH_SIZE,
-        orderBy: [{ nextAttemptAt: "asc" }],
-        where: { status: "pending" },
-    });
+    // Page over pending rows so active leases do not consume the delivery batch
+    // and starve unclaimed deliveries that sort behind them.
+    const due: PendingRow[] = [];
+    let cursor: null | string | undefined;
 
-    const due = (pendingPage as unknown as PendingRow[]).filter(
-        (row) =>
-            row.nextAttemptAt <= options.now &&
-            (row.claimToken === undefined || row.claimExpiresAt === undefined || row.claimExpiresAt <= options.now),
-    );
+    while (due.length < BATCH_SIZE) {
+        // eslint-disable-next-line no-await-in-loop -- keyset pages of pending rows are read in order
+        const { continueCursor, isDone, page } = await database.findMany("notificationDeliveries", {
+            ...(cursor === null || cursor === undefined ? {} : { cursor }),
+            limit: BATCH_SIZE,
+            orderBy: [{ nextAttemptAt: "asc" }],
+            where: { status: "pending" },
+        });
+        const eligible = (page as unknown as PendingRow[]).filter(
+            (row) =>
+                row.nextAttemptAt <= options.now && (row.claimToken === undefined || row.claimExpiresAt === undefined || row.claimExpiresAt <= options.now),
+        );
+
+        due.push(...eligible.slice(0, BATCH_SIZE - due.length));
+
+        if (isDone !== false || continueCursor === null || continueCursor === undefined) {
+            break;
+        }
+
+        cursor = continueCursor;
+    }
+
     const channels = new Map<string, ChannelRow>();
 
     for (const organizationId of new Set(due.map((row) => row.organizationId))) {
@@ -255,20 +254,28 @@ export const runNotificationSweep = async (database: ControlPlaneDatabase, optio
         }
     }
 
-    const claimed = await Promise.all(
+    const claimResults = await Promise.allSettled(
         due.map(async (row) => {
             const token = await claimDelivery(database, row, options.now);
 
             return token === undefined ? undefined : { row, token };
         }),
     );
-    const outcomes = await Promise.all(
-        claimed
-            .filter((entry): entry is { row: PendingRow; token: string } => entry !== undefined)
-            .map(({ row, token }) => deliverOne(database, row, channels.get(row.channelId), options, token)),
-    );
+    const claimed = claimResults.flatMap((result) => {
+        if (result.status === "fulfilled") {
+            return result.value === undefined ? [] : [result.value];
+        }
+
+        return [];
+    });
+    const outcomes = await Promise.all(claimed.map(({ row, token }) => deliverOne(database, row, channels.get(row.channelId), options, token)));
     // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- deliveries and the prune write through the same D1 connection; overlapping them adds contention, not parallelism
     const pruned = await pruneFinished(database, options.now);
+    const claimFailure = claimResults.find((result): result is PromiseRejectedResult => result.status === "rejected");
+
+    if (claimFailure !== undefined) {
+        throw claimFailure.reason;
+    }
 
     return {
         delivered: outcomes.filter((outcome) => outcome === "delivered").length,

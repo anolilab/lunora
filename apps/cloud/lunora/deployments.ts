@@ -728,10 +728,16 @@ export const activate = mutation
 
         // Announce when the stable URL moves to this release, so a retried activation stays quiet.
         if (movesPointer) {
-            await enqueueNotification(context, deployment.organizationId, "deployment.live", {
-                detail: releaseDetail(deployment, undefined),
-                project: project?.name ?? "project",
-            });
+            await enqueueNotification(
+                context,
+                deployment.organizationId,
+                "deployment.live",
+                {
+                    detail: releaseDetail(deployment, undefined),
+                    project: project?.name ?? "project",
+                },
+                `deployment.live:${id}:${project?.activeDeploymentId ?? ""}`,
+            );
         }
     });
 
@@ -805,10 +811,16 @@ export const rollback = internalMutation
             target: target.scriptName,
         });
 
-        await enqueueNotification(context, organizationId, "deployment.rolled_back", {
-            ...(target.version === undefined ? {} : { detail: `Version ${String(target.version)} is live again.` }),
-            project: await projectNameOf(context, target.projectId),
-        });
+        await enqueueNotification(
+            context,
+            organizationId,
+            "deployment.rolled_back",
+            {
+                ...(target.version === undefined ? {} : { detail: `Version ${String(target.version)} is live again.` }),
+                project: await projectNameOf(context, target.projectId),
+            },
+            `deployment.rolled_back:${id}:${replaced?._id ?? ""}`,
+        );
 
         return { scriptName: target.scriptName, version: target.version ?? undefined };
     });
@@ -939,10 +951,16 @@ export const cleanupExpiredPreviews = internalMutation.mutation(async ({ ctx: co
         // eslint-disable-next-line no-await-in-loop -- small batch; sequential keeps the writer simple
         await context.db.patch("deployments", deployment._id, { destroyedAt: now, status: "destroyed", updatedAt: now });
         // eslint-disable-next-line no-await-in-loop -- see above
-        await enqueueNotification(context, deployment.organizationId, "preview.expired", {
-            detail: `Preview ${deployment.alias ?? deployment.scriptName} was removed after its expiry time.`,
-            project: names.get(deployment.projectId) ?? "",
-        });
+        await enqueueNotification(
+            context,
+            deployment.organizationId,
+            "preview.expired",
+            {
+                detail: `Preview ${deployment.alias ?? deployment.scriptName} was removed after its expiry time.`,
+                project: names.get(deployment.projectId) ?? "",
+            },
+            `preview.expired:${deployment._id}`,
+        );
     }
 
     return { destroyed: expired.length };

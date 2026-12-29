@@ -93,6 +93,9 @@ const DEFAULT_RETRY = {
  */
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
+/** How long one host owns a cron tick claim before another host may take it over. */
+const CRON_TICK_LEASE_MS = 30_000;
+
 /**
  * A job gets a timer only once it falls due within this window; the window pass,
  * every half window, arms the rest as they come close. Holding a timer per pending
@@ -385,10 +388,9 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
     // but only the process that inserts this row may dispatch the tick.
     database.exec(
         `CREATE TABLE IF NOT EXISTS _lunora_scheduler_cron_ticks (
-            cron_key TEXT NOT NULL,
+            cron_key TEXT PRIMARY KEY,
             due_at INTEGER NOT NULL,
-            claimed_at INTEGER NOT NULL,
-            PRIMARY KEY (cron_key, due_at)
+            claimed_at INTEGER NOT NULL
         )`,
     );
 
@@ -440,12 +442,18 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
         `INSERT INTO _lunora_scheduler_crons (key, expression, function_path, args) VALUES (?, ?, ?, ?)
          ON CONFLICT (key) DO UPDATE SET expression = excluded.expression, function_path = excluded.function_path, args = excluded.args`,
     );
-    const claimCronTick = database.prepare<[string, number, number]>(
-        "INSERT OR IGNORE INTO _lunora_scheduler_cron_ticks (cron_key, due_at, claimed_at) VALUES (?, ?, ?)",
+    // One row per cron tracks the newest tick it has claimed; a stale claim
+    // (a crashed host) may be taken over after the lease window.
+    const claimCronTick = database.prepare<[string, number, number, number]>(
+        `INSERT INTO _lunora_scheduler_cron_ticks (cron_key, due_at, claimed_at) VALUES (?, ?, ?)
+         ON CONFLICT (cron_key) DO UPDATE SET due_at = excluded.due_at, claimed_at = excluded.claimed_at
+         WHERE _lunora_scheduler_cron_ticks.due_at < excluded.due_at
+            OR (_lunora_scheduler_cron_ticks.due_at = excluded.due_at AND _lunora_scheduler_cron_ticks.claimed_at <= ?)`,
     );
     const selectCrons = database.prepare<[], CronRow>("SELECT * FROM _lunora_scheduler_crons");
     const selectCron = database.prepare<[string], CronRow>("SELECT * FROM _lunora_scheduler_crons WHERE key = ?");
     const deleteCron = database.prepare<[string]>("DELETE FROM _lunora_scheduler_crons WHERE key = ?");
+    const deleteCronTick = database.prepare<[string]>("DELETE FROM _lunora_scheduler_cron_ticks WHERE cron_key = ?");
 
     /**
      * Read the connection's open/closed state *now*.
@@ -1031,7 +1039,16 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
             }
 
             const dispatched = current;
-            const claimedTick = claimCronTick.run(row.key, nextAt, Date.now());
+            let claimedTick: { changes: number };
+
+            try {
+                const now = Date.now();
+                claimedTick = claimCronTick.run(row.key, nextAt, now, now - CRON_TICK_LEASE_MS);
+            } catch (error) {
+                recoverCron(row, `could not claim its tick due ${new Date(nextAt).toISOString()}, so that tick was skipped`, error);
+
+                return;
+            }
 
             if (claimedTick.changes === 0) {
                 // Another host on this database already owns this tick; keep our
@@ -1362,6 +1379,7 @@ const createNodeSchedulerHost = (database: Database.Database, options: NodeSched
                     for (const row of selectCrons.all()) {
                         if (row.key.startsWith(DECLARED_CRON_PREFIX) && !keep.has(row.key)) {
                             deleteCron.run(row.key);
+                            deleteCronTick.run(row.key);
                         }
                     }
 

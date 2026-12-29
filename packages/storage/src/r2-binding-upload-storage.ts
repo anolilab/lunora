@@ -307,23 +307,39 @@ class R2BindingUploadStorage extends AbstractBaseStorage {
                 return throwErrorCode(ERRORS.FILE_NOT_FOUND);
             }
 
-            const { file, upload } = stored.state;
+            const { file } = stored.state;
 
             if (file.status !== "completed") {
                 const token = await this.acquireLease(id, stored.state, stored.etag);
+                // Renew and confirm before touching the upload's parts/segments:
+                // another writer cannot take over while this lease is live, and
+                // cleanup removes only the files this state names.
+                const leased = await this.changeLeased(id, token, (state) => {
+                    return { ...state, upload: { ...state.upload, lock: { expiresAt: Date.now() + LEASE_MS, token } } };
+                });
+                const { upload: leasedUpload } = leased;
 
-                if (upload.uploadId !== undefined) {
+                if (leasedUpload.uploadId !== undefined) {
                     await this.bucket
-                        .resumeMultipartUpload(file.name, upload.uploadId)
+                        .resumeMultipartUpload(file.name, leasedUpload.uploadId)
                         .abort()
                         .catch(() => undefined);
                 }
 
-                await this.deleteSegments(id);
-                // Re-confirm the lease immediately before removing the state: if
-                // it expired and a new writer took over, reject rather than wipe
-                // the new writer's state.
-                await this.changeLeased(id, token, (state) => state);
+                const segmentKeys = leasedUpload.segments.map((segment) => segment.key);
+
+                for (let index = 0; index < segmentKeys.length; index += 1000) {
+                    // eslint-disable-next-line no-await-in-loop -- one bulk delete per batch
+                    await this.bucket.delete(segmentKeys.slice(index, index + 1000));
+                }
+
+                await this.meta.deleteLeased(id, token);
+
+                const deleted: FileRecord = { ...file, status: "deleted" };
+
+                await this.onDelete(deleted);
+
+                return deleted;
             }
 
             await this.deleteMeta(id);

@@ -1,7 +1,7 @@
 import { LunoraError } from "@lunora/server";
 
 import { dunningGraceLapsed } from "../src/billing/dunning";
-import type { PeriodUsage, SpendAccrual, SpendCapDecision, SpendLevel, SpendLimits, SpendLine } from "../src/billing/spend";
+import type { PeriodUsage, SpendAccrual, SpendCapDecision, SpendLevel, SpendLimits, SpendLine, UsageMeter } from "../src/billing/spend";
 import {
     accruedSpend,
     estimatedSpendMinor,
@@ -125,14 +125,106 @@ const accrueSpend = async (
     await context.db.patch("organizations", organizationId, { spendNanoCents: { increment: delta }, spendPeriod: next.spendPeriod });
 };
 
-const defaultUsageKey = (input: {
-    deploymentId?: string;
-    kind: string;
-    organizationId: string;
+interface UsageEventInput {
+    deploymentId?: Id<"deployments">;
+    idempotencyKey?: string;
+    kind: UsageMeter;
+    organizationId: Id<"organizations">;
     periodStart: number;
     quantity: number;
-}): string =>
-    `ingest:${input.organizationId}:${input.deploymentId ?? ""}:${input.kind}:${String(input.periodStart)}:${String(input.quantity)}`;
+}
+
+const usageReceiptId = async (context: MutationContext, organizationId: Id<"organizations">, usageKey: string): Promise<Id<"platformUsage"> | undefined> => {
+    const { page } = await context.db.usageReceipts.findMany({ where: { organizationId, usageKey } });
+
+    return page[0]?.usageId;
+};
+
+const existingUsageId = async (context: MutationContext, organizationId: Id<"organizations">, usageKey: string): Promise<Id<"platformUsage"> | undefined> => {
+    const { page } = await context.db.platformUsage.findMany({ where: { organizationId, usageKey } });
+
+    return page[0]?._id;
+};
+
+const ensureUsageReceipt = async (
+    context: MutationContext,
+    organizationId: Id<"organizations">,
+    usageKey: string,
+    usageId: Id<"platformUsage">,
+): Promise<void> => {
+    if ((await usageReceiptId(context, organizationId, usageKey)) !== undefined) {
+        return;
+    }
+
+    try {
+        await context.db.insert("usageReceipts", { createdAt: context.now, organizationId, usageId, usageKey });
+    } catch (error) {
+        if ((await usageReceiptId(context, organizationId, usageKey)) === undefined) {
+            throw error;
+        }
+    }
+};
+
+const insertUsageOnce = async (context: MutationContext, input: UsageEventInput): Promise<{ id: Id<"platformUsage">; inserted: boolean }> => {
+    try {
+        const id = await context.db.insert("platformUsage", {
+            createdAt: context.now,
+            deploymentId: input.deploymentId,
+            kind: input.kind,
+            organizationId: input.organizationId,
+            periodStart: input.periodStart,
+            quantity: input.quantity,
+            ...(input.idempotencyKey === undefined ? {} : { usageKey: input.idempotencyKey }),
+        });
+
+        return { id, inserted: true };
+    } catch (error) {
+        if (input.idempotencyKey === undefined) {
+            throw error;
+        }
+
+        const racedId =
+            (await usageReceiptId(context, input.organizationId, input.idempotencyKey)) ??
+            (await existingUsageId(context, input.organizationId, input.idempotencyKey));
+
+        if (racedId === undefined) {
+            throw error;
+        }
+
+        return { id: racedId, inserted: false };
+    }
+};
+
+/**
+ * Record one usage event. Keyed events (`idempotencyKey`) dedupe against both
+ * the usage row and a receipt that survives roll-up compaction; keyless events
+ * stay additive because two legitimate reports can carry the same values.
+ */
+const recordUsageOnce = async (context: MutationContext, input: UsageEventInput): Promise<Id<"platformUsage">> => {
+    const key = input.idempotencyKey;
+
+    if (key !== undefined) {
+        const seenId = (await usageReceiptId(context, input.organizationId, key)) ?? (await existingUsageId(context, input.organizationId, key));
+
+        if (seenId !== undefined) {
+            await ensureUsageReceipt(context, input.organizationId, key, seenId);
+
+            return seenId;
+        }
+    }
+
+    const { id, inserted } = await insertUsageOnce(context, input);
+
+    if (key !== undefined) {
+        await ensureUsageReceipt(context, input.organizationId, key, id);
+    }
+
+    if (inserted) {
+        await accrueSpend(context, input.organizationId, { kind: input.kind, periodStart: input.periodStart, quantity: input.quantity });
+    }
+
+    return id;
+};
 
 /** Record a metered event. SYSTEM only (internalMutation — cron/metering writer). */
 export const record = internalMutation
@@ -144,38 +236,7 @@ export const record = internalMutation
         periodStart: v.number(),
         quantity: v.number(),
     })
-    .mutation(async ({ ctx: context, args: arguments_ }): Promise<Id<"platformUsage">> => {
-        const usageKey =
-            arguments_.idempotencyKey ??
-            defaultUsageKey({
-                deploymentId: arguments_.deploymentId,
-                kind: arguments_.kind,
-                organizationId: arguments_.organizationId,
-                periodStart: arguments_.periodStart,
-                quantity: arguments_.quantity,
-            });
-        const existing = await context.db.platformUsage.findMany({
-            where: { organizationId: arguments_.organizationId, usageKey },
-        });
-
-        if (existing.page.length > 0) {
-            return existing.page[0]._id;
-        }
-
-        const id = await context.db.insert("platformUsage", {
-            createdAt: context.now,
-            deploymentId: arguments_.deploymentId,
-            kind: arguments_.kind,
-            organizationId: arguments_.organizationId,
-            periodStart: arguments_.periodStart,
-            quantity: arguments_.quantity,
-            usageKey,
-        });
-
-        await accrueSpend(context, arguments_.organizationId, arguments_);
-
-        return id;
-    });
+    .mutation(({ ctx: context, args: arguments_ }) => recordUsageOnce(context, arguments_));
 
 /**
  * Ingest a metered event from the platform data plane (`POST /v1/usage`).
@@ -236,48 +297,14 @@ export const ingest = mutation
             }
         }
 
-        const usageKey =
-            arguments_.idempotencyKey ??
-            defaultUsageKey({
-                deploymentId: arguments_.deploymentId,
-                kind: arguments_.kind,
-                organizationId: key.organizationId,
-                periodStart: arguments_.periodStart,
-                quantity: arguments_.quantity,
-            });
-        const existing = await context.db.platformUsage.findMany({
-            where: { organizationId: key.organizationId, usageKey },
+        return recordUsageOnce(context, {
+            deploymentId: arguments_.deploymentId,
+            idempotencyKey: arguments_.idempotencyKey,
+            kind: arguments_.kind,
+            organizationId: key.organizationId,
+            periodStart: arguments_.periodStart,
+            quantity: arguments_.quantity,
         });
-
-        if (existing.page.length > 0) {
-            return existing.page[0]._id;
-        }
-
-        try {
-            const id = await context.db.insert("platformUsage", {
-                createdAt: context.now,
-                deploymentId: arguments_.deploymentId,
-                kind: arguments_.kind,
-                organizationId: key.organizationId,
-                periodStart: arguments_.periodStart,
-                quantity: arguments_.quantity,
-                usageKey,
-            });
-
-            await accrueSpend(context, key.organizationId, arguments_);
-
-            return id;
-        } catch (error) {
-            const raced = await context.db.platformUsage.findMany({
-                where: { organizationId: key.organizationId, usageKey },
-            });
-
-            if (raced.page.length > 0) {
-                return raced.page[0]._id;
-            }
-
-            throw error;
-        }
     });
 
 type PlatformUsageRow = Document_<"platformUsage">;

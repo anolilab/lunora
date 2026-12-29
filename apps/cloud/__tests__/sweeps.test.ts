@@ -534,6 +534,35 @@ describe(usageRollbackPorts, () => {
         });
     });
 
+    it("aborts every later claim after a checkpoint insert race instead of adopting a newer winner", async () => {
+        let checkpointReads = 0;
+        const raced = { _id: "cp_winner", readAtMs: 9000, scopeKey: "acct_1", target: "cloudflare-wfp" };
+        const database = fakeControlPlaneDb(
+            { deployments: [] },
+            {
+                findMany: (...args) => {
+                    if (args[0] === "usageCheckpoints") {
+                        checkpointReads += 1;
+
+                        return Promise.resolve({ page: checkpointReads === 1 ? [] : [raced] });
+                    }
+
+                    return Promise.resolve({ page: [] });
+                },
+                insert: () => Promise.reject(new Error("unique constraint")),
+            },
+        );
+        const ports = await usageRollbackPorts(database, source([], "acct_1"), {
+            attribution: () => undefined,
+            family: "requests",
+            now: 10_000,
+            target: "cloudflare-wfp",
+        });
+
+        await expect(ports.setCheckpoint(10_000)).resolves.toBe(false);
+        await expect(ports.setCheckpoint(11_000)).resolves.toBe(false);
+    });
+
     it("starts a scope with no checkpoint and no old cell column from nothing (the bootstrap window applies)", async () => {
         const database = fakeControlPlaneDb({ deployments: [], usageCheckpoints: [] });
 

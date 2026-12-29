@@ -3203,6 +3203,8 @@ interface StorageUploadOptions {
     allowedContentTypes?: ReadonlyArray<string>;
     contentType?: string;
     customMetadata?: Record<string, string>;
+    ifMatch?: string;
+    ifNoneMatch?: boolean;
     maxSize?: number;
     sha256?: ArrayBuffer | string;
 }

@@ -76,6 +76,18 @@ export const billingTables = {
         .index("by_usage_key", ["organizationId", "usageKey"], { unique: true })
         .index("by_placement_window", ["placementRef", "windowStart"]),
 
+    // Durable deduplication receipts for keyed usage events, kept apart from
+    // platformUsage so roll-up compaction cannot erase the identity of an
+    // absorbed event and let a late retry record its quantity a second time.
+    usageReceipts: defineTable({
+        createdAt: v.number(),
+        organizationId: v.id("organizations"),
+        usageId: v.id("platformUsage"),
+        usageKey: v.string(),
+    })
+        .global()
+        .index("by_org_key", ["organizationId", "usageKey"], { unique: true }),
+
     // Metering readback checkpoints (§4), one per (target, scope, family): the
     // epoch-ms boundary a `metering: "readback"` target's source has been folded
     // into `platformUsage` through. The rollback reads the window after

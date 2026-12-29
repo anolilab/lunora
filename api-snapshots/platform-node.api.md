@@ -461,7 +461,9 @@ interface NodeShardKvListOptions extends ShardKvListOptions {
 
 ```ts
 interface NodeShardKvStore extends ShardKvStore {
+    deleteMany: (keys: ReadonlyArray<string>) => Promise<boolean>;
     list: <T = unknown>(options?: NodeShardKvListOptions) => Promise<Map<string, T>>;
+    putMany: (entries: Record<string, unknown>) => Promise<void>;
 }
 ```
 
@@ -510,12 +512,17 @@ interface NodeShardState {
     };
     runShared?: <T>(function_: () => Promise<T>) => Promise<T>;
     storage: {
-        delete: (key: string) => Promise<boolean>;
+        delete: (key: string | ReadonlyArray<string>) => Promise<boolean>;
         deleteAlarm: () => Promise<void>;
         get: <T = unknown>(key: string) => Promise<T | undefined>;
         getAlarm: () => Promise<number | null>;
         list: <T = unknown>(options?: NodeShardKvListOptions) => Promise<Map<string, T>>;
-        put: (key: string, value: unknown) => Promise<void>;
+        put: (...args: [
+            key: string,
+            value: unknown
+        ] | [
+            entries: Record<string, unknown>
+        ]) => Promise<void>;
         setAlarm: (scheduledTime: Date | number) => Promise<void>;
         sql: {
             readonly databaseSize?: number;
@@ -728,7 +735,7 @@ const createNodeWorkflowHost: <Workflows extends Record<string, {
 ### `createNodeWorkflowStore` (const)
 
 ```ts
-const createNodeWorkflowStore: (database: Database.Database) => WorkflowStore;
+const createNodeWorkflowStore: (database: Database.Database) => NodeWorkflowStore;
 ```
 
 ### `drainTogether` (const)
@@ -750,6 +757,20 @@ const createNodeConformanceHost: () => ConformanceHost;
 Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
+
+### `AliasClaimState` (type)
+
+```ts
+type AliasClaimState = {
+    status: "claimed";
+} | {
+    status: "pending";
+} | {
+    definitionId: string;
+    runId: string;
+    status: "published";
+};
+```
 
 ### `NodeServerEnd` (interface)
 
@@ -774,6 +795,19 @@ interface NodeShardHostParts {
     pendingBackground: () => number;
     suspendAlarms: () => void;
     takeFailures: () => string[];
+}
+```
+
+### `NodeWorkflowStore` (interface)
+
+```ts
+interface NodeWorkflowStore extends WorkflowStore {
+    aliasClaim: (aliasId: string) => Promise<AliasClaimState | undefined>;
+    claimAlias: (aliasId: string, token: string, definitionId: string) => Promise<AliasClaimState>;
+    forgetAlias: (aliasId: string) => Promise<void>;
+    ownsAlias: (aliasId: string, token: string) => Promise<boolean>;
+    releaseAlias: (aliasId: string, token: string) => Promise<void>;
+    setAliasRun: (aliasId: string, token: string, runId: string) => Promise<boolean>;
 }
 ```
 

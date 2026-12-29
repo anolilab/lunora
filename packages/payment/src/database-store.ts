@@ -598,8 +598,16 @@ export const createDatabasePaymentStore = (database: PaymentDatabase): PaymentSt
             }
 
             const processedAt = readNumber(existing, "processedAt");
+            const existingToken = existing["claimToken"];
 
-            if (processedAt + LEASE_MS > now) {
+            // Rows written by the pre-claim log (no claim token, no completedAt)
+            // were already processed. Released claims carry processedAt 0, so
+            // they remain retryable and are not mistaken for legacy rows.
+            if ((existingToken === undefined || existingToken === null) && processedAt > 0) {
+                return { status: "completed" as const };
+            }
+
+            if (existingToken !== undefined && existingToken !== null && processedAt + LEASE_MS > now) {
                 return { status: "processing" as const };
             }
 

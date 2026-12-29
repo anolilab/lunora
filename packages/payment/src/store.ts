@@ -34,6 +34,11 @@ export interface PaymentStore {
      */
     bumpReferenceRevision: (referenceId: string, ifRevision: number) => Promise<boolean>;
 
+    /** Claim a provider webhook event for processing, with a lease that survives a crashed handler. */
+    claimWebhookEvent: (provider: ProviderId, eventId: string, type: string, now: number) => Promise<WebhookClaim>;
+    /** Mark a previously claimed webhook event complete, only while the claim token still matches. */
+    completeWebhookEvent: (provider: ProviderId, eventId: string, token: string) => Promise<void>;
+
     /**
      * Push a usage event's next forward retry out to `retryAt` (epoch ms), after a retry failed.
      * See `UsageEvent.reportRetryAt`.
@@ -43,6 +48,7 @@ export interface PaymentStore {
 
     /** The `type` a claimed event id was recorded with (see {@link PaymentStore.markEventProcessed}), or `undefined` when unclaimed. */
     getEventClaim: (provider: ProviderId, eventId: string) => Promise<string | undefined>;
+
     getPaymentSession: (provider: ProviderId, id: string) => Promise<PaymentSession | undefined>;
 
     /** A payment session for `subscriptionId` that names an owner (non-blank `referenceId`), if any. */
@@ -94,12 +100,6 @@ export interface PaymentStore {
      * this table must keep a row for at least 30 days plus the longest a checkout stays open.
      */
     markEventProcessed: (provider: ProviderId, eventId: string, type: string) => Promise<boolean>;
-    /** Claim a provider webhook event for processing. Optional for backwards-compatible test doubles. */
-    claimWebhookEvent?: (provider: ProviderId, eventId: string, type: string, now: number) => Promise<WebhookClaim>;
-    /** Mark a previously claimed webhook event complete, only while the claim token still matches. */
-    completeWebhookEvent?: (provider: ProviderId, eventId: string, token: string) => Promise<void>;
-    /** Release a webhook claim after a failed apply, only while the claim token still matches. */
-    releaseWebhookEvent?: (provider: ProviderId, eventId: string, token: string) => Promise<void>;
     /** Flag a recorded usage event as forwarded to the provider's metering API. */
     markUsageReported: (provider: ProviderId, idempotencyKey: string) => Promise<void>;
 
@@ -121,6 +121,9 @@ export interface PaymentStore {
      * re-claimed it.
      */
     releaseEvent: (provider: ProviderId, eventId: string, ifType?: string) => Promise<void>;
+
+    /** Release a webhook claim after a failed apply, only while the claim token still matches. */
+    releaseWebhookEvent: (provider: ProviderId, eventId: string, token: string) => Promise<void>;
 
     /**
      * The period total for a `(referenceId, featureId)` pair since `since` (epoch ms).
@@ -211,8 +214,6 @@ export const overlayProviderSubscription = (existing: Subscription | undefined, 
 export class MemoryPaymentStore implements PaymentStore {
     private readonly customers = new Map<string, Customer>();
 
-    private readonly processedEvents = new Map<string, string>();
-
     private readonly webhookClaims = new Map<string, { completedAt?: number; processedAt: number; token?: string; type: string }>();
 
     private readonly referenceRevisions = new Map<string, number>();
@@ -272,13 +273,7 @@ export class MemoryPaymentStore implements PaymentStore {
         return Promise.resolve(true);
     }
 
-    public claimWebhookEvent(
-        provider: ProviderId,
-        eventId: string,
-        type: string,
-        now: number,
-        leaseMs: number = 5 * 60 * 1000,
-    ): Promise<WebhookClaim> {
+    public claimWebhookEvent(provider: ProviderId, eventId: string, type: string, now: number, leaseMs: number = 5 * 60 * 1000): Promise<WebhookClaim> {
         const key = recordKey(provider, eventId);
         const existing = this.webhookClaims.get(key);
 
@@ -322,27 +317,28 @@ export class MemoryPaymentStore implements PaymentStore {
     public markEventProcessed(provider: ProviderId, eventId: string, type: string): Promise<boolean> {
         const key = recordKey(provider, eventId);
 
-        if (this.processedEvents.has(key)) {
+        if (this.webhookClaims.has(key)) {
             return Promise.resolve(false);
         }
 
-        this.processedEvents.set(key, type);
+        this.webhookClaims.set(key, { completedAt: 0, processedAt: 0, type });
 
         return Promise.resolve(true);
     }
 
     public releaseEvent(provider: ProviderId, eventId: string, ifType?: string): Promise<void> {
         const key = recordKey(provider, eventId);
+        const existing = this.webhookClaims.get(key);
 
-        if (ifType === undefined || this.processedEvents.get(key) === ifType) {
-            this.processedEvents.delete(key);
+        if (ifType === undefined || existing?.type === ifType) {
+            this.webhookClaims.delete(key);
         }
 
         return Promise.resolve();
     }
 
     public getEventClaim(provider: ProviderId, eventId: string): Promise<string | undefined> {
-        return Promise.resolve(this.processedEvents.get(recordKey(provider, eventId)));
+        return Promise.resolve(this.webhookClaims.get(recordKey(provider, eventId))?.type);
     }
 
     public deferUsageReport(provider: ProviderId, idempotencyKey: string, retryAt: number): Promise<void> {

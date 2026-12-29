@@ -196,10 +196,6 @@ export const overageFleetPorts = (
                 throw new WatermarkClaimLostError();
             }
 
-            if (database.patchIf === undefined) {
-                throw new Error("overage watermark requires a compare-and-set capable control-plane store");
-            }
-
             const { applied } = await database.patchIf("overageDebits", existing._id, {
                 patch: { debitedCredits, updatedAt: now },
                 where: { debitedCredits: existing.debitedCredits },

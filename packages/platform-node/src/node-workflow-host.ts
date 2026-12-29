@@ -102,13 +102,8 @@ import {
 import type { RunContext, RunStatus, WorkflowRuntime, WorkflowStore } from "@visulima/workflow";
 import { createRuntime, defineWorkflow as defineVisulimaWorkflow } from "@visulima/workflow";
 
-/**
- * `definitionId` of the row `terminate` leaves behind. No workflow can carry it
- * (`defineWorkflow` ids come from export names). It is written `status: "failed"`,
- * and `due` selects only `suspended`/`waiting`, so `sweep` never tries to resume
- * it — that status, not the absent `wakeAt`, is what keeps it out.
- */
-const TERMINATED_DEFINITION_ID = "@lunora/platform-node:terminated";
+import type { NodeWorkflowStore } from "./node-workflow-store";
+import { TERMINATED_DEFINITION_ID } from "./node-workflow-store";
 
 const sharedCreating = new WeakMap<WorkflowStore, Map<string, Promise<WorkflowInstanceLike>>>();
 
@@ -911,6 +906,43 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
      * cannot write the run back; unlike `terminate` it leaves no tombstone, so
      * a deleted run reads back as `unknown`.
      */
+    const aliasStore: NodeWorkflowStore | undefined = (() => {
+        const candidate = store as Partial<NodeWorkflowStore>;
+
+        return typeof candidate.aliasClaim === "function" &&
+            typeof candidate.claimAlias === "function" &&
+            typeof candidate.forgetAlias === "function" &&
+            typeof candidate.ownsAlias === "function" &&
+            typeof candidate.releaseAlias === "function" &&
+            typeof candidate.setAliasRun === "function"
+            ? (candidate as NodeWorkflowStore)
+            : undefined;
+    })();
+
+    /** Remove both directions of a caller-id alias and its durable claim. */
+    const removeAliasPair = async (id: string, runId?: string): Promise<void> => {
+        const reverseKey = runId === undefined ? undefined : aliasOfKey(runId);
+        const reverse = reverseKey === undefined ? undefined : await store.load(reverseKey);
+        const reverseCaller = reverse?.definitionId === ALIAS_DEFINITION_ID ? (reverse.snapshot as string) : undefined;
+        const callerId = reverseCaller ?? id;
+        const forward = await store.load(callerId);
+        const forwardRun = forward?.definitionId === ALIAS_DEFINITION_ID ? (forward.snapshot as string) : undefined;
+
+        if (forwardRun !== undefined && (runId === undefined || forwardRun === runId)) {
+            await store.delete(callerId).catch(() => undefined);
+        }
+
+        if (reverseKey !== undefined && reverseCaller !== undefined) {
+            await store.delete(reverseKey).catch(() => undefined);
+        }
+
+        await aliasStore?.forgetAlias(callerId).catch(() => undefined);
+
+        if (id !== callerId) {
+            await aliasStore?.forgetAlias(id).catch(() => undefined);
+        }
+    };
+
     const deleteRun = async (id: string): Promise<boolean> => {
         const current = await store.load(id);
 
@@ -924,17 +956,8 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
         // The caller-supplied id is freed with the run, however the run was
         // reached: a surviving alias would turn a later `create({ id })` into a
         // "retried create" of the deleted run.
-        const reverse = await store.load(aliasOfKey(id));
-
-        if (reverse !== undefined) {
-            const callerId = reverse.snapshot as string;
-
-            await store.delete(callerId);
-            await store.delete(aliasOfKey(id));
-            await aliasStore.forgetAlias?.(callerId).catch(() => undefined);
-        }
-
-        await aliasStore.forgetAlias?.(id).catch(() => undefined);
+        await removeAliasPair(id, id);
+        await aliasStore?.forgetAlias(id).catch(() => undefined);
 
         return true;
     };
@@ -1030,17 +1053,10 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
 
                 // Delete before writing the tombstone: `save` is an upsert of the
                 // run row alone, so on its own it would leave the run's lease held
-                // until expiry. `delete` drops both.
+                // until expiry. `delete` drops both. Caller-id aliases and their
+                // claims stay in place so the id remains reserved and resolvable to
+                // this terminated run; only delete frees it.
                 await store.delete(id);
-
-                const reverse = await store.load(aliasOfKey(id));
-                if (reverse !== undefined) {
-                    const callerId = reverse.snapshot as string;
-                    await store.delete(callerId);
-                    await store.delete(aliasOfKey(id));
-                    await aliasStore.forgetAlias?.(callerId).catch(() => undefined);
-                }
-                await aliasStore.forgetAlias?.(id).catch(() => undefined);
 
                 // Then a tombstone rather than nothing: a deleted run reads back
                 // as `unknown`, which is also what an invalid instance id returns,
@@ -1063,15 +1079,110 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
         return row?.definitionId === ALIAS_DEFINITION_ID ? (row.snapshot as string) : instanceId;
     };
 
-    interface AliasCapableStore {
-        aliasRunId?: (aliasId: string) => Promise<string | undefined>;
-        claimAlias?: (aliasId: string, token: string, definitionId: string) => Promise<boolean>;
-        forgetAlias?: (aliasId: string) => Promise<void>;
-        releaseAlias?: (aliasId: string, token: string) => Promise<void>;
-        setAliasRun?: (aliasId: string, token: string, runId: string) => Promise<void>;
-    }
+    const badNamedDefinition = (callerId: string): LunoraError =>
+        new LunoraError("BAD_REQUEST", `@lunora/platform-node: workflow create({ id: "${callerId}" }) names a run of another workflow definition`);
 
-    const aliasStore = store as WorkflowStore & AliasCapableStore;
+    const aliasedInstance = async (definitionId: string, callerId: string, aliasedRunId: string): Promise<WorkflowInstanceLike> => {
+        const aliasedRun = await store.load(aliasedRunId);
+        const terminatedRun = aliasedRun?.definitionId === TERMINATED_DEFINITION_ID;
+
+        if (terminatedRun) {
+            const claim = await aliasStore?.aliasClaim(callerId);
+
+            if (claim?.status === "published" && claim.definitionId !== definitionId) {
+                throw badNamedDefinition(callerId);
+            }
+        } else if (aliasedRun?.definitionId !== definitionId) {
+            throw badNamedDefinition(callerId);
+        }
+
+        return instanceFor(aliasedRunId);
+    };
+
+    const claimNamedAlias = async (callerId: string, aliasToken: string, definitionId: string): Promise<WorkflowInstanceLike | undefined> => {
+        if (aliasStore === undefined) {
+            return undefined;
+        }
+
+        const deadline = Date.now() + 5000;
+
+        for (;;) {
+            // eslint-disable-next-line no-await-in-loop -- claim state is shared with another process
+            const claim = await aliasStore.claimAlias(callerId, aliasToken, definitionId);
+
+            if (claim.status === "claimed") {
+                return undefined;
+            }
+
+            if (claim.status === "published") {
+                if (claim.definitionId !== definitionId) {
+                    throw badNamedDefinition(callerId);
+                }
+
+                return instanceFor(claim.runId);
+            }
+
+            if (Date.now() >= deadline) {
+                throw new LunoraError("CONFLICT", `@lunora/platform-node: workflow create({ id: "${callerId}" }) is already being created`);
+            }
+
+            // eslint-disable-next-line no-await-in-loop -- short bounded poll across processes; a stale claim becomes reclaimable
+            await new Promise((resolve) => {
+                setTimeout(resolve, 10);
+            });
+        }
+    };
+
+    const publishNamedRun = async (callerId: string, aliasToken: string, runId: string): Promise<void> => {
+        if (aliasStore !== undefined && !(await aliasStore.ownsAlias(callerId, aliasToken))) {
+            throw new LunoraError("CONFLICT", `@lunora/platform-node: workflow create({ id: "${callerId}" }) lost its alias claim`);
+        }
+
+        await store.save({
+            definitionId: ALIAS_DEFINITION_ID,
+            runId: callerId,
+            snapshot: runId,
+            status: "failed",
+            updatedAt: Date.now(),
+        });
+        // The reverse pointer, so deleting the run by either id frees the alias.
+        await store.save({
+            definitionId: ALIAS_DEFINITION_ID,
+            runId: aliasOfKey(runId),
+            snapshot: callerId,
+            status: "failed",
+            updatedAt: Date.now(),
+        });
+
+        if (aliasStore !== undefined && !(await aliasStore.setAliasRun(callerId, aliasToken, runId))) {
+            throw new LunoraError("CONFLICT", `@lunora/platform-node: workflow create({ id: "${callerId}" }) lost its alias claim`);
+        }
+    };
+
+    const cleanupFailedNamedRun = async (
+        callerId: string,
+        aliasToken: string,
+        claimedAlias: boolean,
+        result: Awaited<ReturnType<typeof runtime.trigger>> | undefined,
+    ): Promise<void> => {
+        if (claimedAlias && aliasStore !== undefined) {
+            await aliasStore.releaseAlias(callerId, aliasToken).catch(() => undefined);
+        }
+
+        if (result === undefined) {
+            return;
+        }
+
+        const forward = await store.load(callerId);
+
+        if (forward?.definitionId === ALIAS_DEFINITION_ID && forward.snapshot === result.runId) {
+            await store.delete(callerId).catch(() => undefined);
+        }
+
+        // The run exists but no alias names it, so the caller's retry with this id would start a second run.
+        // Remove the run before reporting the failure, so a failed create leaves nothing behind.
+        await deleteRun(result.runId);
+    };
 
     /** Start the run a caller-supplied id names, aliasing the id to the minted one, or find the run it already names. */
     const startNamedRun = async (definitionId: string, createOptions: { id: string; params?: unknown }): Promise<WorkflowInstanceLike> => {
@@ -1079,24 +1190,10 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
 
         // A retried create with the same id is the same run, not a second one.
         if (existing?.definitionId === ALIAS_DEFINITION_ID) {
-            const aliasedRunId = existing.snapshot as string;
-            const aliasedRun = await store.load(aliasedRunId);
-
-            if (aliasedRun?.definitionId !== definitionId) {
-                throw new LunoraError(
-                    "BAD_REQUEST",
-                    `@lunora/platform-node: workflow create({ id: "${createOptions.id}" }) names a run of another workflow definition`,
-                );
-            }
-
-            return instanceFor(aliasedRunId);
+            return aliasedInstance(definitionId, createOptions.id, existing.snapshot as string);
         }
 
-        // An id that already names a real run is refused rather than aliased
-        // over. The alias write is an upsert, so proceeding would replace that
-        // run's row with a pointer to a new one — the completed run then reads
-        // back as `unknown` and its output is gone, which is what the natural
-        // "retry the create with the id I was given" pattern would do.
+        // An id that already names a real run is refused rather than aliased over.
         if (existing !== undefined) {
             throw new LunoraError(
                 "BAD_REQUEST",
@@ -1105,75 +1202,26 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
         }
 
         const aliasToken = crypto.randomUUID();
-        let claimedAlias = false;
+        const claimedAlias = aliasStore !== undefined;
+        const claimed = await claimNamedAlias(createOptions.id, aliasToken, definitionId);
 
-        if (aliasStore.claimAlias !== undefined) {
-            claimedAlias = await aliasStore.claimAlias(createOptions.id, aliasToken, definitionId);
-
-            if (!claimedAlias) {
-                const deadline = Date.now() + 5_000;
-
-                while (Date.now() < deadline) {
-                    // eslint-disable-next-line no-await-in-loop -- waiting for the winning process to publish its run id
-                    const runId = await aliasStore.aliasRunId?.(createOptions.id);
-
-                    if (runId !== undefined) {
-                        return instanceFor(runId);
-                    }
-
-                    // eslint-disable-next-line no-await-in-loop -- short bounded poll across processes
-                    await new Promise((resolve) => {
-                        setTimeout(resolve, 10);
-                    });
-                }
-
-                throw new LunoraError("CONFLICT", `@lunora/platform-node: workflow create({ id: "${createOptions.id}" }) is already being created`);
-            }
+        if (claimed !== undefined) {
+            return claimed;
         }
 
         let result: Awaited<ReturnType<typeof runtime.trigger>> | undefined;
 
         try {
-            const triggered = await runtime.trigger(definitionId, createOptions.params);
-            result = triggered;
-            await aliasStore.setAliasRun?.(createOptions.id, aliasToken, triggered.runId);
-            await store.save({
-                definitionId: ALIAS_DEFINITION_ID,
-                runId: createOptions.id,
-                snapshot: triggered.runId,
-                status: "failed",
-                updatedAt: Date.now(),
-            });
-            // The reverse pointer, so deleting the run by either id frees the alias.
-            await store.save({
-                definitionId: ALIAS_DEFINITION_ID,
-                runId: aliasOfKey(triggered.runId),
-                snapshot: createOptions.id,
-                status: "failed",
-                updatedAt: Date.now(),
-            });
+            if (aliasStore !== undefined && !(await aliasStore.ownsAlias(createOptions.id, aliasToken))) {
+                throw new LunoraError("CONFLICT", `@lunora/platform-node: workflow create({ id: "${createOptions.id}" }) lost its alias claim`);
+            }
+
+            result = await runtime.trigger(definitionId, createOptions.params);
+            await publishNamedRun(createOptions.id, aliasToken, result.runId);
         } catch (error) {
-            if (claimedAlias) {
-                await aliasStore.releaseAlias?.(createOptions.id, aliasToken).catch(() => undefined);
-            }
-
-            if (result !== undefined) {
-                const forward = await store.load(createOptions.id);
-
-                if (forward?.definitionId === ALIAS_DEFINITION_ID && forward.snapshot === result.runId) {
-                    await store.delete(createOptions.id).catch(() => undefined);
-                }
-
-                // The run exists but no alias names it, so the caller's retry with this id would start a second run.
-                // Remove the run before reporting the failure, so a failed create leaves nothing behind.
-                await deleteRun(result.runId);
-            }
+            await cleanupFailedNamedRun(createOptions.id, aliasToken, claimedAlias, result);
 
             throw error;
-        }
-
-        if (result === undefined) {
-            throw new LunoraError("INTERNAL", `@lunora/platform-node: workflow create({ id: "${createOptions.id}" }) did not start a run`);
         }
 
         return instanceFor(result.runId);

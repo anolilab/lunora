@@ -248,7 +248,7 @@ const d1SubscriptionStore = (database: D1Like, options: D1StoreOptions = {}): Su
             ).run();
         }
 
-        return stored ?? subscription;
+        return stored;
     };
 
     const remove = async (id: string): Promise<void> => {
@@ -342,7 +342,7 @@ const d1SubscriptionStore = (database: D1Like, options: D1StoreOptions = {}): Su
      * statement stays under D1's bound-parameter cap. Failures are grouped by
      * error text so each group is one `UPDATE … WHERE id IN (…)`.
      */
-    const applyOutcomes = async ({ failed, gone, ok, seenAt }: SubscriptionOutcomes): Promise<void> => {
+    const applyOutcomes = async ({ failed, gone, ok }: SubscriptionOutcomes): Promise<void> => {
         await ensureSchema();
 
         const now = Date.now();
@@ -378,14 +378,8 @@ const d1SubscriptionStore = (database: D1Like, options: D1StoreOptions = {}): Su
             update("failed", error, ids);
         }
 
-        for (const id of gone) {
-            const seen = seenAt?.[id];
-
-            statements.push(
-                seen === undefined
-                    ? database.prepare(`DELETE FROM ${table} WHERE id = ?1`).bind(id)
-                    : database.prepare(`DELETE FROM ${table} WHERE id = ?1 AND last_seen_at = ?2`).bind(id, seen),
-            );
+        for (const { id, lastSeenAt } of gone) {
+            statements.push(database.prepare(`DELETE FROM ${table} WHERE id = ?1 AND last_seen_at = ?2`).bind(id, lastSeenAt));
         }
 
         if (statements.length > 0) {
@@ -396,9 +390,7 @@ const d1SubscriptionStore = (database: D1Like, options: D1StoreOptions = {}): Su
     const deleteIfUnchanged = async (id: string, lastSeenAt: number): Promise<boolean> => {
         await ensureSchema();
 
-        const statement = database
-            .prepare(`DELETE FROM ${table} WHERE id = ?1 AND last_seen_at = ?2 RETURNING id`)
-            .bind(id, lastSeenAt);
+        const statement = database.prepare(`DELETE FROM ${table} WHERE id = ?1 AND last_seen_at = ?2 RETURNING id`).bind(id, lastSeenAt);
 
         return (await statement.first<{ id: string }>()) !== null;
     };

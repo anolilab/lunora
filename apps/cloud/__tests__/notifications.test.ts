@@ -179,7 +179,8 @@ type Row = Record<string, unknown> & { _id: string };
  * fields; `orderBy` sorts on its first key; `limit` truncates; `delete` removes.
  */
 const fakeDatabase = (tables: Record<string, Row[]>): ControlPlaneDatabase & { rows: Record<string, Row[]> } => {
-    const matches = (row: Row, where: Record<string, unknown> = {}): boolean => Object.entries(where).every(([key, value]) => row[key] === value);
+    const matches = (row: Row, where: Record<string, unknown> = {}): boolean =>
+        Object.entries(where).every(([key, value]) => (value === null ? (row[key] ?? null) === null : row[key] === value));
 
     return {
         delete: (table, id) => {
@@ -204,6 +205,17 @@ const fakeDatabase = (tables: Record<string, Row[]>): ControlPlaneDatabase & { r
             Object.assign(row ?? {}, patch);
 
             return Promise.resolve(undefined);
+        },
+        patchIf: (table, id, { patch, where }) => {
+            const row = (tables[table] ?? []).find((candidate) => candidate._id === id);
+
+            if (row === undefined || !matches(row, where)) {
+                return Promise.resolve({ applied: false });
+            }
+
+            Object.assign(row, patch);
+
+            return Promise.resolve({ applied: true });
         },
         rows: tables,
     };

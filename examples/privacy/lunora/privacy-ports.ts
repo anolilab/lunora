@@ -7,7 +7,7 @@
  * (`@lunora/privacy/workflow`). The wire format and the method table are the package's.
  */
 import type { ArchivePort, DataPort, Dataset, PrivacyPorts, RequestStore, StorePort } from "@lunora/privacy";
-import { ERASE_BATCH, fromRequestRow, isTerminal, OPEN_STATUSES, toRequestPatch, toRequestRow } from "@lunora/privacy";
+import { ERASE_BATCH, fromRequestRow, isTerminal, matchesClaimGuard, OPEN_STATUSES, toRequestPatch, toRequestRow } from "@lunora/privacy";
 import { LunoraError } from "lunorash/errors";
 
 import type { Doc as Document_ } from "./_generated/dataModel";
@@ -93,15 +93,13 @@ const requestStore = (ctx: LocalContext): RequestStore => {
                 return false;
             }
 
-            if (guard !== undefined) {
-                const record = fromRequestRow(row);
+            const record = fromRequestRow(row);
 
-                if (Object.entries(guard).some(([key, expected]) => record[key as keyof typeof record] !== expected)) {
-                    return false;
-                }
+            if (guard !== undefined && !matchesClaimGuard(record, guard)) {
+                return false;
             }
 
-            await writerOf(ctx).patch("privacy_requests", row._id, toRequestPatch(patch));
+            await writerOf(ctx).patch("privacy_requests", row._id, toRequestPatch(patch, record));
 
             return true;
         },
@@ -109,7 +107,7 @@ const requestStore = (ctx: LocalContext): RequestStore => {
             const row = await rowFor(ctx, id);
 
             if (row !== undefined) {
-                await writerOf(ctx).patch("privacy_requests", row._id, toRequestPatch(patch));
+                await writerOf(ctx).patch("privacy_requests", row._id, toRequestPatch(patch, fromRequestRow(row)));
             }
         },
     };

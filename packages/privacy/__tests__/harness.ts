@@ -12,6 +12,7 @@ import { definePrivacy } from "../src/define";
 import { isTerminal } from "../src/lifecycle";
 import type { ArchivePort, DataPort, StorePort } from "../src/ports";
 import type { RequestRecord, RequestStore } from "../src/requests";
+import { matchesClaimGuard } from "../src/rows";
 import type { PrivacyPreset } from "../src/rules";
 import type { TombstonePort } from "../src/tombstones";
 
@@ -52,7 +53,7 @@ export const memoryRequests = (): RequestStore & { events: string[]; rows: Map<s
                 return false;
             }
 
-            if (guard !== undefined && Object.entries(guard).some(([key, expected]) => existing[key as keyof RequestRecord] !== expected)) {
+            if (guard !== undefined && !matchesClaimGuard(existing, guard)) {
                 return false;
             }
 

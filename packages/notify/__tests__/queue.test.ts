@@ -35,7 +35,9 @@ describe("queue-backed fan-out", () => {
 
         await enqueuePushBroadcast(queue, { filter: { userId: "u1" }, payload: { body: "hi", title: "t" } });
 
-        expect(sent).toStrictEqual([{ filter: { userId: "u1" }, payload: { body: "hi", title: "t" }, type: "lunora.push.broadcast" }]);
+        expect(sent).toStrictEqual([
+            { deliveryId: expect.any(String), filter: { userId: "u1" }, payload: { body: "hi", title: "t" }, type: "lunora.push.broadcast" },
+        ]);
     });
 
     it("runs an enqueued job through push.broadcastPage (ONE bounded page, not the whole audience)", async () => {

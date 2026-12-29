@@ -1421,7 +1421,11 @@ class SchedulerDO {
                 (await this.state.storage.get(`${DONE_PREFIX}${record.id}`)) !== undefined
             ) {
                 await this.state.storage.delete(claimKey);
-                await this.state.storage.delete([`${RETRY_PREFIX}${record.id}`, ...SchedulerDO.pendingKeys(record)]).catch(() => undefined);
+                await this.state.storage.delete([`${RETRY_PREFIX}${record.id}`, ...SchedulerDO.pendingKeys(record)]).catch(() => {
+                    // The terminal row already makes this record undispatchable; mark dirty so
+                    // the recovery walk retries the dangling pending keys instead of going clean.
+                    this.dirty = true;
+                });
 
                 return;
             }

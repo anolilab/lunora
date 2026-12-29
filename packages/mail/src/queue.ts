@@ -1,3 +1,4 @@
+import { createKeyedLock } from "../../../shared/keyed-lock";
 import { assertValidIdempotencyKey } from "./address";
 import { isOutcomeUnknownMailError, isRetryableMailError, MailSendError } from "./send-error";
 import type { Mailer, SendOptions } from "./types";
@@ -421,27 +422,22 @@ const markFailed = async (sent: SentMailStore, key: string, delivery: number, se
  * };
  * ```
  */
-/**
- * Serialize concurrent consumers of one idempotency key inside this isolate. A KV
- * get/put is not atomic, so two overlapping deliveries of the same message could
- * otherwise both observe a miss and both send. The lock is keyed per message and
- * released once the whole check-send-record sequence settles.
- */
-const mailKeyLocks = new Map<string, Promise<unknown>>();
+// Serialize consumers sharing one sent store (one isolate or one host). Two
+// processes on separate stores must not block one another while one is stuck.
+const sentStoreLocks = new WeakMap<SentMailStore, ReturnType<typeof createKeyedLock>>();
 
-const withMailKeyLock = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
-    const previous = mailKeyLocks.get(key) ?? Promise.resolve();
-    const current = previous.catch(() => undefined).then(work);
+const lockFor = (sent: SentMailStore): ReturnType<typeof createKeyedLock> => {
+    const existing = sentStoreLocks.get(sent);
 
-    mailKeyLocks.set(key, current);
-
-    try {
-        return await current;
-    } finally {
-        if (mailKeyLocks.get(key) === current) {
-            mailKeyLocks.delete(key);
-        }
+    if (existing !== undefined) {
+        return existing;
     }
+
+    const lock = createKeyedLock();
+
+    sentStoreLocks.set(sent, lock);
+
+    return lock;
 };
 
 const consumeQueuedSend = async (
@@ -484,7 +480,7 @@ const consumeQueuedSend = async (
         throw malformed("queue message has no `idempotencyKey` to dedupe on");
     }
 
-    return withMailKeyLock(key, async () => {
+    return lockFor(sent)(key, async () => {
         let recorded: string | null | undefined;
 
         try {

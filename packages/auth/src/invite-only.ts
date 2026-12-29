@@ -113,6 +113,9 @@ import type { LunoraAuth } from "./create-auth";
 
 const BOOTSTRAP_MODEL = "signUpBootstrap";
 
+/** How long an unfinished bootstrap claim blocks another sign-up attempt. */
+const BOOTSTRAP_CLAIM_LEASE_MS = 30_000;
+
 /** The model name the invitations table is registered (and migrated) under. */
 const INVITATION_MODEL = "signUpInvitation";
 
@@ -403,8 +406,7 @@ const inviteOnly = (options: InviteOnlyOptions = {}): BetterAuthPlugin => {
     // early rather than staying open.
     let anonymousInstalled = false;
 
-    /** Whether this request falls inside the one-account bootstrap window. Closes it for good on the first miss. */
-    const inBootstrapWindow = async (adapter: AuthAdapter): Promise<boolean> => {
+    const hasNoRealUsers = async (adapter: AuthAdapter): Promise<boolean> => {
         if (!mayBootstrap) {
             return false;
         }
@@ -424,21 +426,70 @@ const inviteOnly = (options: InviteOnlyOptions = {}): BetterAuthPlugin => {
         // every NULL as an account, which errs toward closing.
         const anonymous = anonymousInstalled && users > 0 ? await adapter.count({ model: "user", where: [{ field: "isAnonymous", value: true }] }) : 0;
 
-        if (users - anonymous <= 0) {
-            try {
-                await adapter.create({ data: { id: "global" }, model: BOOTSTRAP_MODEL });
-            } catch {
-                mayBootstrap = false;
+        if (users - anonymous > 0) {
+            mayBootstrap = false;
 
+            return false;
+        }
+
+        return true;
+    };
+
+    /** Whether a request may proceed without an invitation token; does not take the claim. */
+    const bootstrapSeatAvailable = async (adapter: AuthAdapter): Promise<boolean> => {
+        if (!(await hasNoRealUsers(adapter))) {
+            return false;
+        }
+
+        const claim = await adapter.findOne<Record<string, unknown>>({
+            model: BOOTSTRAP_MODEL,
+            where: [{ field: "claimKey", value: "global" }],
+        });
+        const expiresAt = claim?.["expiresAt"];
+
+        return claim === null || typeof expiresAt !== "number" || expiresAt <= Date.now();
+    };
+
+    /** Atomically take the one bootstrap seat, allowing recovery after a crashed/failed create. */
+    const claimBootstrap = async (adapter: AuthAdapter): Promise<boolean> => {
+        if (!(await bootstrapSeatAvailable(adapter))) {
+            return false;
+        }
+
+        const now = Date.now();
+        const expiresAt = now + BOOTSTRAP_CLAIM_LEASE_MS;
+
+        try {
+            await adapter.create({ data: { claimKey: "global", expiresAt }, model: BOOTSTRAP_MODEL });
+
+            return true;
+        } catch (error) {
+            const existing = await adapter.findOne<Record<string, unknown>>({
+                model: BOOTSTRAP_MODEL,
+                where: [{ field: "claimKey", value: "global" }],
+            });
+
+            if (existing === null) {
+                throw error;
+            }
+
+            const existingExpiresAt = existing["expiresAt"];
+
+            if (typeof existingExpiresAt === "number" && existingExpiresAt > now) {
                 return false;
             }
 
-            return true;
+            const updated = await adapter.update({
+                model: BOOTSTRAP_MODEL,
+                update: { expiresAt },
+                where: [
+                    { field: "claimKey", value: "global" },
+                    ...(typeof existingExpiresAt === "number" ? [{ connector: "AND" as const, field: "expiresAt", value: existingExpiresAt }] : []),
+                ],
+            });
+
+            return updated !== null;
         }
-
-        mayBootstrap = false;
-
-        return false;
     };
 
     return {
@@ -473,7 +524,7 @@ const inviteOnly = (options: InviteOnlyOptions = {}): BetterAuthPlugin => {
                             refuse();
                         }
 
-                        if (await inBootstrapWindow(context.context.adapter)) {
+                        if (await bootstrapSeatAvailable(context.context.adapter)) {
                             return;
                         }
 
@@ -526,7 +577,7 @@ const inviteOnly = (options: InviteOnlyOptions = {}): BetterAuthPlugin => {
                     return;
                 }
 
-                if (await inBootstrapWindow(adapter)) {
+                if (await claimBootstrap(adapter)) {
                     return;
                 }
 
@@ -539,11 +590,19 @@ const inviteOnly = (options: InviteOnlyOptions = {}): BetterAuthPlugin => {
             // unique, so the only sign-up that reaches here for an address is the one
             // that got it.
             const after: UserCreateAfter = async (user) => {
+                if (anonymousInstalled && isAnonymousUser(user)) {
+                    return;
+                }
+
+                if (mayBootstrap) {
+                    await adapter.delete({ model: BOOTSTRAP_MODEL, where: [{ field: "claimKey", value: "global" }] }).catch(() => undefined);
+                }
+
                 const email = emailOf(user);
 
                 // An anonymous user's generated address marks no invitation spent,
                 // so the write is a wasted round trip.
-                if (email === undefined || (anonymousInstalled && isAnonymousUser(user))) {
+                if (email === undefined) {
                     return;
                 }
 
@@ -555,7 +614,8 @@ const inviteOnly = (options: InviteOnlyOptions = {}): BetterAuthPlugin => {
         schema: {
             [BOOTSTRAP_MODEL]: {
                 fields: {
-                    id: { required: true, type: "string", unique: true },
+                    claimKey: { required: true, type: "string", unique: true },
+                    expiresAt: { required: true, type: "number" },
                 },
             },
             [INVITATION_MODEL]: {
@@ -628,12 +688,11 @@ const createSignUpInvitation = async (
         // rotated the token must not have its link invalidated by our retry.
         const updated = await context.adapter.update<Record<string, unknown>>({
             model: INVITATION_MODEL,
+            // eslint-disable-next-line unicorn/no-null -- clearing a prior acceptance needs SQL NULL
             update: { acceptedAt: null, expiresAt, invitedBy, tokenHash },
             where: [
                 { field: "email", value: email },
-                ...(typeof snapshotHash === "string"
-                    ? [{ connector: "AND" as const, field: "tokenHash", value: snapshotHash }]
-                    : []),
+                ...(typeof snapshotHash === "string" ? [{ connector: "AND" as const, field: "tokenHash", value: snapshotHash }] : []),
             ],
         });
 
@@ -652,9 +711,15 @@ const createSignUpInvitation = async (
 
         return { ...toInvitation(created), token };
     } catch (error) {
-        // Do not overwrite the winner's token hash: that would return a dead
-        // plaintext link to this caller and invalidate the winner's link.
-        throw new LunoraError("CONFLICT", "this invitation was issued concurrently; ask again for the latest link", { cause: error });
+        const raced = await context.adapter.findOne<Record<string, unknown>>({ model: INVITATION_MODEL, where });
+
+        if (raced !== null) {
+            // Do not overwrite the winner's token hash: that would return a dead
+            // plaintext link to this caller and invalidate the winner's link.
+            throw new LunoraError("CONFLICT", "this invitation was issued concurrently; ask again for the latest link", { cause: error });
+        }
+
+        throw error;
     }
 };
 
@@ -726,16 +791,15 @@ const deleteDead = async (adapter: AuthAdapter, invitations: SignUpInvitation[],
         // deletes is the wrong thing to spend that budget on. The predicate is
         // repeated in the delete so a concurrent re-invite of the same row wins.
         // eslint-disable-next-line no-await-in-loop -- see above.
-        const result = await adapter.delete({
+        removed += await adapter.deleteMany({
             model: INVITATION_MODEL,
             where: [
                 { field: "id", value: invitation.id },
+                // eslint-disable-next-line unicorn/no-null -- unspent invitations store SQL NULL for acceptedAt
                 { connector: "AND", field: "acceptedAt", value: null },
                 { connector: "AND", field: "expiresAt", value: invitation.expiresAt },
             ],
         });
-
-        removed += typeof result === "number" ? result : 1;
     }
 
     return removed;
@@ -810,4 +874,13 @@ const pruneSignUpInvitations = async (auth: LunoraAuth, options: { limit?: numbe
 };
 
 export type { InviteOnlyOptions, IssuedSignUpInvitation, SignUpInvitation };
-export { createSignUpInvitation, INVITATION_MODEL, inviteOnly, isUsableInvitation, listSignUpInvitations, pruneSignUpInvitations, revokeSignUpInvitation };
+export {
+    createSignUpInvitation,
+    hashToken as hashSignUpInvitationToken,
+    INVITATION_MODEL,
+    inviteOnly,
+    isUsableInvitation,
+    listSignUpInvitations,
+    pruneSignUpInvitations,
+    revokeSignUpInvitation,
+};

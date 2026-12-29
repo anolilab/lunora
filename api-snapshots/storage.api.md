@@ -169,9 +169,9 @@ interface UploadOptions {
     allowedContentTypes?: ReadonlyArray<string>;
     contentType?: string;
     customMetadata?: Record<string, string>;
-    maxSize?: number;
     ifMatch?: string;
     ifNoneMatch?: boolean;
+    maxSize?: number;
     sha256?: ArrayBuffer | string;
 }
 ```

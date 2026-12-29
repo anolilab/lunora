@@ -24,6 +24,7 @@ describe("the privacy_requests row mapping", () => {
         expect(row).toStrictEqual({
             dueAt: record.dueAt.getTime(),
             erasureGraceUntil: record.erasureGraceUntil?.getTime(),
+            openKey: "u1:erasure",
             receivedAt: NOW.getTime(),
             requestId: "r1",
             status: "grace",

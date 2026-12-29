@@ -363,7 +363,9 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
     // Rescheduling only moves the message; the claim is what counts a delivery.
     // Every settlement is fenced on the claimed attempt so a handler that outlived
     // its visibility timeout cannot delete or rewrite the row another process claimed.
-    const reschedule = database.prepare<[number, string, number]>("UPDATE _lunora_queue_messages SET visible_at = ? WHERE id = ? AND attempts = ? AND state = 'pending'");
+    const reschedule = database.prepare<[number, string, number]>(
+        "UPDATE _lunora_queue_messages SET visible_at = ? WHERE id = ? AND attempts = ? AND state = 'pending'",
+    );
     const remove = database.prepare<[string, number]>("DELETE FROM _lunora_queue_messages WHERE id = ? AND attempts = ?");
     const park = database.prepare<[string, number]>("UPDATE _lunora_queue_messages SET state = 'dead' WHERE id = ? AND attempts = ? AND state = 'pending'");
     const oldestPending = database.prepare<[string, number], { enqueued_at: number }>(
@@ -482,12 +484,15 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
             } else {
                 // Re-enqueued as a real message on the dead-letter queue rather
                 // than flagged in place, so that queue's consumer receives it the
-                // way it receives anything else. Only the claim holder may move it.
-                const moved = remove.run(row.id, row.attempts);
+                // way it receives anything else. Only the claim holder may move it,
+                // and both writes commit together so a crash cannot lose the message.
+                database.transaction(() => {
+                    const moved = remove.run(row.id, row.attempts);
 
-                if (moved.changes > 0) {
-                    enqueue(deadLetter, row.body, row.content_type as QueueContentType, 0, now);
-                }
+                    if (moved.changes > 0) {
+                        enqueue(deadLetter, row.body, row.content_type as QueueContentType, 0, now);
+                    }
+                })();
             }
 
             return false;

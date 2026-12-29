@@ -186,6 +186,11 @@ interface StorageUploadOptions {
     contentType?: string;
     customMetadata?: Record<string, string>;
 
+    /** Optional compare-and-swap preconditions: refuse when the current ETag differs. */
+    ifMatch?: string;
+    /** Optional create-only precondition: refuse when an object already exists. */
+    ifNoneMatch?: boolean;
+
     /**
      * Maximum body size in bytes. A `ReadableStream` is buffered under the cap,
      * so on the stream path `maxSize` is itself capped at 16 MiB — above that use

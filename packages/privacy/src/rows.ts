@@ -66,15 +66,43 @@ const toRequestRow = (record: RequestRecord): RequestRow =>
         type: record.type,
     });
 
-/** A `RequestStore.update` patch as row columns. Only the keys the patch sets are written; `subjectId` is one of them. */
-const toRequestPatch = (patch: Partial<Omit<RequestRecord, "id">>): Partial<Omit<RequestRow, "requestId">> =>
-    defined({
+/** The fields a conditional claim may guard on. */
+type RequestClaimGuard = Partial<Pick<RequestRecord, "extendedDueAt">>;
+
+/** Compare a claim's guard against the current record, comparing dates by instant. */
+const matchesClaimGuard = (record: Partial<RequestClaimGuard>, guard: RequestClaimGuard): boolean =>
+    Object.entries(guard).every(([key, expected]) => {
+        const actual = record[key as keyof RequestClaimGuard];
+
+        return actual === expected || (actual instanceof Date && expected instanceof Date && actual.getTime() === expected.getTime());
+    });
+
+/**
+ * A `RequestStore.update` patch as row columns. Only the keys the patch sets are written; `subjectId` is one of them.
+ * With `current`, `openKey` is recomputed from the merged request so re-keying or changing type releases the old slot.
+ */
+const toRequestPatch = (patch: Partial<Omit<RequestRecord, "id">>, current?: RequestRecord): Partial<Omit<RequestRow, "requestId">> => {
+    const status = patch.status ?? current?.status;
+    const subjectId = patch.subjectId ?? current?.subjectId;
+    const type = patch.type ?? current?.type;
+    let openKey: null | string | undefined;
+
+    if (status !== undefined) {
+        if (isTerminal(status)) {
+            // eslint-disable-next-line unicorn/no-null -- clearing the unique open-request slot requires SQL NULL
+            openKey = null;
+        } else if (subjectId !== undefined && type !== undefined) {
+            openKey = `${subjectId}:${type}`;
+        }
+    }
+
+    return defined({
         dueAt: toMillis(patch.dueAt),
         erasureGraceUntil: toMillis(patch.erasureGraceUntil),
         expiresAt: toMillis(patch.expiresAt),
         extendedDueAt: toMillis(patch.extendedDueAt),
         nothingErased: patch.nothingErased,
-        openKey: patch.status === undefined ? undefined : isTerminal(patch.status) ? null : undefined,
+        openKey,
         reason: patch.reason,
         receivedAt: toMillis(patch.receivedAt),
         status: patch.status,
@@ -82,5 +110,6 @@ const toRequestPatch = (patch: Partial<Omit<RequestRecord, "id">>): Partial<Omit
         subjectId: patch.subjectId,
         type: patch.type,
     });
+};
 
-export { fromRequestRow, type RequestRow, toRequestPatch, toRequestRow };
+export { fromRequestRow, matchesClaimGuard, type RequestClaimGuard, type RequestRow, toRequestPatch, toRequestRow };

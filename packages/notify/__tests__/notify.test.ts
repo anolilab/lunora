@@ -905,7 +905,8 @@ describe("broadcast batches status writes per page", () => {
         const inner = memorySubscriptionStore();
         const markStatus = vi.fn(inner.markStatus);
         const remove = vi.fn(inner.delete);
-        const store: SubscriptionStore = { ...inner, applyOutcomes: undefined, delete: remove, markStatus };
+        const removeUnchanged = vi.fn(inner.deleteIfUnchanged);
+        const store: SubscriptionStore = { ...inner, applyOutcomes: undefined, delete: remove, deleteIfUnchanged: removeUnchanged, markStatus };
         const { push } = createNotify(baseDefinition(store), {}, { engine: mockEngine({ push: mockPushProvider().provider }), silent: true });
 
         await push.register({ subscription: sub("ok-1") });
@@ -914,7 +915,8 @@ describe("broadcast batches status writes per page", () => {
         await push.broadcast({ body: "b" });
 
         expect(markStatus).toHaveBeenCalledTimes(2);
-        expect(remove).toHaveBeenCalledTimes(1);
+        expect(removeUnchanged).toHaveBeenCalledTimes(1);
+        expect(remove).not.toHaveBeenCalled();
     });
 
     it("a rejecting batch does not fail the broadcast", async () => {

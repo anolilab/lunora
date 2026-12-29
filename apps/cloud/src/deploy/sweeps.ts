@@ -293,11 +293,14 @@ const checkpointPorts = async (
     let checkpointId = checkpoint?._id;
 
     let observedReadAtMs = checkpoint?.readAtMs;
+    // Once a claim loses, this run has already read rows from a stale boundary:
+    // abort the whole run rather than letting a later part ever be recorded.
+    let claimLost = false;
 
     return {
         getCheckpoint: () => Promise.resolve(observedReadAtMs),
         setCheckpoint: async (ms) => {
-            if (observedReadAtMs !== undefined && ms <= observedReadAtMs) {
+            if (claimLost || (observedReadAtMs !== undefined && ms <= observedReadAtMs)) {
                 return false;
             }
 
@@ -316,33 +319,28 @@ const checkpointPorts = async (
                     const { page: raced } = await database.findMany("usageCheckpoints", {
                         where: { scopeKey: options.scopeKey, target: options.target },
                     });
-                    const existing = raced[0] as CheckpointRow | undefined;
 
-                    if (existing === undefined) {
+                    if (raced[0] === undefined) {
                         throw error;
                     }
 
-                    checkpointId = existing._id;
-                    observedReadAtMs = existing.readAtMs;
-                    if (ms <= existing.readAtMs) {
-                        return false;
-                    }
+                    // Another run created the row after this run read its window.
+                    // Its rows were read from a different boundary, so adopting its
+                    // checkpoint and continuing would record overlapping intervals.
+                    claimLost = true;
+
+                    return false;
                 }
             }
 
-            const prior = observedReadAtMs;
-            const patchIf = database.patchIf;
-
-            if (patchIf === undefined || checkpointId === undefined) {
-                return false;
-            }
-
-            const { applied } = await patchIf("usageCheckpoints", checkpointId, {
+            const { applied } = await database.patchIf("usageCheckpoints", checkpointId, {
                 patch: { readAtMs: ms, updatedAt: options.now },
-                where: { readAtMs: prior },
+                where: { readAtMs: observedReadAtMs },
             });
 
             if (!applied) {
+                claimLost = true;
+
                 return false;
             }
 

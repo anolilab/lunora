@@ -145,7 +145,7 @@ const refusingStore = (): SubscriptionStore => {
             ),
         );
 
-    return { delete: refuse, deleteOwned: refuse, get: refuse, list: refuse, markStatus: refuse, put: refuse };
+    return { delete: refuse, deleteIfUnchanged: refuse, deleteOwned: refuse, get: refuse, list: refuse, markStatus: refuse, put: refuse };
 };
 
 /** Options for {@link createNotify}. */
@@ -415,11 +415,7 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
                 if (status === "accepted") {
                     await subscriptionStore.markStatus(subscription.id, "ok");
                 } else if (status === "gone") {
-                    if (subscriptionStore.deleteIfUnchanged === undefined) {
-                        await subscriptionStore.delete(subscription.id);
-                    } else {
-                        await subscriptionStore.deleteIfUnchanged(subscription.id, subscription.lastSeenAt);
-                    }
+                    await subscriptionStore.deleteIfUnchanged(subscription.id, subscription.lastSeenAt);
                 } else {
                     await subscriptionStore.markStatus(subscription.id, "failed", error);
                 }
@@ -466,14 +462,13 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
         });
 
         // Best-effort, like the per-send write: a failing store never fails the page.
-        const outcomesToApply: SubscriptionOutcomes = { failed: [], gone: [], ok: [], seenAt: {} };
+        const outcomesToApply: SubscriptionOutcomes = { failed: [], gone: [], ok: [] };
 
         for (const { error, status, subscription } of rows) {
             if (status === "accepted") {
                 outcomesToApply.ok.push(subscription.id);
             } else if (status === "gone") {
-                outcomesToApply.gone.push(subscription.id);
-                if (outcomesToApply.seenAt !== undefined) { outcomesToApply.seenAt[subscription.id] = subscription.lastSeenAt; }
+                outcomesToApply.gone.push({ id: subscription.id, lastSeenAt: subscription.lastSeenAt });
             } else {
                 outcomesToApply.failed.push({ error, id: subscription.id });
             }
@@ -484,7 +479,7 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
                 await Promise.all([
                     ...outcomesToApply.ok.map((id) => subscriptionStore.markStatus(id, "ok")),
                     ...outcomesToApply.failed.map(({ error, id }) => subscriptionStore.markStatus(id, "failed", error)),
-                    ...outcomesToApply.gone.map((id) => subscriptionStore.delete(id)),
+                    ...outcomesToApply.gone.map(({ id, lastSeenAt }) => subscriptionStore.deleteIfUnchanged(id, lastSeenAt)),
                 ]);
             } else {
                 await subscriptionStore.applyOutcomes(outcomesToApply);

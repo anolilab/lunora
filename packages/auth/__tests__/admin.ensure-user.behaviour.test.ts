@@ -35,7 +35,7 @@ const OWNED_FIELDS = {
 };
 
 const seedMemoryDatabase = (): Record<string, unknown[]> => {
-    return { account: [], session: [], signUpInvitation: [], user: [], verification: [] };
+    return { account: [], session: [], signUpBootstrap: [], signUpInvitation: [], user: [], verification: [] };
 };
 
 describe("authAdmin.ensureUser", () => {
