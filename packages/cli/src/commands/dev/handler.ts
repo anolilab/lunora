@@ -61,7 +61,7 @@ import type { StudioServerHandle } from "../../util/studio-server";
 import { startStudioServer } from "../../util/studio-server";
 import { createTuiConfirm, tuiConfirm } from "../../util/tui-prompts";
 import markWorkerReadyWhenServing from "../../util/worker-ready";
-import missingNodeForWorkerd from "../../util/workerd-node";
+import { missingNodeForWorkerd, NODE_FOR_WORKERD_REMEDY } from "../../util/workerd-node";
 import { answerExistingServer, readLiveReportingExited } from "./existing-server";
 import { recordSessionExternalSql } from "./external-sql";
 import type { DevOptions } from "./index";
@@ -1249,7 +1249,7 @@ const refuseWithoutNode = (cwd: string, options: DevOptions, logger: Logger): { 
         return undefined;
     }
 
-    logger.error(`dev: ${missingNode}. Install Node.js 22.15 or later, or run \`lunora dev --target node\`, which serves the app on Bun itself.`);
+    logger.error(`dev: ${missingNode}. ${NODE_FOR_WORKERD_REMEDY}, or run \`lunora dev --target node\`, which serves the app on Bun itself.`);
 
     return { code: EXIT_CODE.MISSING_DEPENDENCY };
 };

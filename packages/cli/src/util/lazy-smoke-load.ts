@@ -18,7 +18,7 @@ import { findAvailablePort } from "./free-port";
 import collectIntegrationModules from "./integration-modules";
 import literal from "./js-literal";
 import type { Logger } from "./logger";
-import missingNodeForWorkerd from "./workerd-node";
+import { missingNodeForWorkerd } from "./workerd-node";
 
 /** First port tried for the throwaway worker; clear of wrangler's own 8787 range so it never collides with `lunora dev`. */
 const SMOKE_PORT = 18_787;

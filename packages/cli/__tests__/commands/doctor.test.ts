@@ -11,7 +11,7 @@ import { DOCTOR_CODES, execute, runDoctor, runDoctorCommand } from "../../src/co
 import type { DoctorOptions } from "../../src/commands/doctor/index";
 import type { Logger } from "../../src/util/logger";
 import { setCommandLogger } from "../../src/util/logger";
-import MINIMUM_BUN_VERSION from "../../src/util/runtime-support";
+import { MINIMUM_BUN_VERSION } from "../../src/util/runtime-support";
 import { runExecute } from "../helpers/execute";
 
 /** Run async `body` while capturing everything written to `process.stdout`. */
@@ -132,6 +132,25 @@ describe("runDoctor", () => {
 
         expect(result.code).toBe(1);
         expect(result.findings.some((finding) => finding.level === "fail" && /placeholder database_id/u.test(finding.message))).toBe(true);
+    });
+
+    it("warns about local dev on Bun without Node, for a Cloudflare project only", async () => {
+        expect.assertions(3);
+
+        seed(workdir, PLACEHOLDER_WRANGLER);
+
+        const missingNode = async (hasNode: boolean): Promise<unknown> => {
+            const { findings } = await runDoctor({ bunVersion: "1.5.0", cwd: workdir, hasNode: () => hasNode, logger: makeLogger().logger });
+
+            return findings.find(({ code }) => code === "runtime-node-missing");
+        };
+
+        await expect(missingNode(false)).resolves.toMatchObject({ fix: expect.stringContaining("drop `--bun`"), level: "warn" });
+        await expect(missingNode(true)).resolves.toBeUndefined();
+
+        writeFileSync(join(workdir, "lunora.config.ts"), 'export default { target: "node" };\n', "utf8");
+
+        await expect(missingNode(false)).resolves.toBeUndefined();
     });
 
     it("fails on a Bun older than the supported one, passes on a newer one, and says nothing on Node", async () => {

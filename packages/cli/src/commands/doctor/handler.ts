@@ -26,8 +26,6 @@ import {
     UNEXPORTED_CLASS_MARKER,
     validateWranglerProject,
 } from "@lunora/config/cloudflare";
-// eslint-disable-next-line e18e/ban-dependencies, import/no-extraneous-dependencies -- semver orders a prerelease before its release, as the `engines` range of the generated server does; the CLI bundles it, like features.ts and tunnel.ts do.
-import { lt } from "semver";
 
 import { isSecretKeyName } from "../../../../../shared/secret-key";
 import { describeAdminTokenSource, resolveAdminBearer } from "../../util/admin-token";
@@ -43,9 +41,7 @@ import effectiveEnvironment from "../../util/effective-environment";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import isInsideDirectory from "../../util/path-containment";
-import MINIMUM_BUN_VERSION from "../../util/runtime-support";
 import { createMetadataIndexArgs, metadataTypeFor } from "../../util/vectorize-metadata";
-import missingNodeForWorkerd from "../../util/workerd-node";
 import checkAi from "./ai-checks";
 import checkCimdFetchFlag from "./cimd-checks";
 import { checkCloudflareToken } from "./cloudflare-token-checks";
@@ -54,6 +50,7 @@ import type { DoctorOptions } from "./index";
 import checkObservabilitySampling from "./observability-checks";
 import checkQueryStringRedaction from "./observability-redaction-checks";
 import checkPaidProducts from "./paid-product-checks";
+import { checkBunVersion, checkNodeForWorkerd } from "./runtime-checks";
 import checkServices from "./service-checks";
 import checkSubdomains from "./subdomain-checks";
 
@@ -180,8 +177,11 @@ interface RunDoctorOptions {
      * process, the same seam `cwd` provides for the filesystem checks.
      */
     executablePath?: string;
+
     /** The `fetch` the account checks call the Cloudflare API with — injectable so tests stay offline. */
     fetch?: typeof globalThis.fetch;
+    /** Whether the `node` on PATH is Node.js (defaults to asking it). Overridable so the check is testable. */
+    hasNode?: () => boolean;
 
     logger: Logger;
 
@@ -296,43 +296,6 @@ const checkWrangler = (
             fix: "Run `lunora dev` to auto-reconcile, or add the binding manually.",
             level: "fail",
             message: shardError,
-        });
-    }
-};
-
-/**
- * The Bun release the CLI runs on, against the oldest one Lunora supports. Says nothing on Node, whose range npm checks from
- * `engines`: Bun does not enforce that field.
- */
-const checkBunVersion = (version: string | undefined, findings: Finding[]): void => {
-    if (version === undefined) {
-        return;
-    }
-
-    if (lt(version, MINIMUM_BUN_VERSION)) {
-        findings.push({
-            code: "runtime-bun-unsupported",
-            fix: "Run `bun upgrade`, or run the CLI on Node.",
-            level: "fail",
-            message: `this CLI runs on Bun ${version}; Lunora supports Bun ${MINIMUM_BUN_VERSION} and later.`,
-        });
-
-        return;
-    }
-
-    findings.push({ code: "runtime-bun-ok", level: "pass", message: `this CLI runs on Bun ${version} (${MINIMUM_BUN_VERSION} or later is supported).` });
-};
-
-/** A Cloudflare app on a machine with Bun and no Node → WARN: it builds and deploys, and `lunora dev` cannot serve it. */
-const checkNodeForWorkerd = (findings: Finding[]): void => {
-    const message = missingNodeForWorkerd();
-
-    if (message !== undefined) {
-        findings.push({
-            code: "runtime-node-missing",
-            fix: "Install Node.js 22.15 or later beside Bun. Everything but local dev and the pre-deploy module check works without it.",
-            level: "warn",
-            message: `${message}.`,
         });
     }
 };
@@ -1203,7 +1166,9 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
     // One memo for the run: the wrangler validator, the vector-index check and binding inference each need the schema facts.
     const cache = createDiscoveryCache();
 
-    checkBunVersion(options.bunVersion ?? process.versions["bun"], findings);
+    const bunVersion = options.bunVersion ?? process.versions["bun"];
+
+    checkBunVersion(bunVersion, findings);
     checkWrangler(cwd, schemaDirectory, parsed, path, findings, cache);
     checkCloudflareCliConfig(cwd, findings);
     checkD1Placeholders(cwd, parsed, findings);
@@ -1231,7 +1196,7 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
     await checkCelldToolchain(cwd, options, findings);
     await checkDurableObjectClassBudget(cwd, parsed, options, findings);
     if ((readProjectTarget(cwd) ?? DEFAULT_TARGET) === "cloudflare") {
-        checkNodeForWorkerd(findings);
+        checkNodeForWorkerd(bunVersion, options.hasNode, findings);
         await checkCloudflareToken(parsed, options, findings);
         await checkSubdomains(
             parsed,

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { runCodegen } from "@lunora/codegen";
+import { runCodegen, SCHEMA_SNAPSHOT_FILENAME } from "@lunora/codegen";
 import { consumeStudioWrite, STUDIO_WRITE_TEMP_SUFFIX } from "@lunora/config/studio-host";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -249,7 +249,7 @@ describe("startCodegenWatch", () => {
             await handle.ready;
             vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
-            emit?.("rename", ".lunora-schema.json");
+            emit?.("rename", SCHEMA_SNAPSHOT_FILENAME);
             await vi.advanceTimersByTimeAsync(1);
 
             expect(vi.mocked(runCodegen)).toHaveBeenCalledTimes(1);

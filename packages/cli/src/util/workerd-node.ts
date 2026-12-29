@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
 
+import { MINIMUM_NODE_VERSION } from "./runtime-support";
+
 /**
  * What `node` on `PATH` is. A machine with Bun alone still has one while a script runs: Bun puts a `node` of its own first on
  * `PATH`, so finding the command proves nothing and it has to be asked.
@@ -22,6 +24,9 @@ const nodeOnPathIsNode = (): boolean => {
 const missingNodeForWorkerd = (bunVersion: string | undefined = process.versions["bun"], hasNode: () => boolean = nodeOnPathIsNode): string | undefined =>
     bunVersion === undefined || hasNode()
         ? undefined
-        : "running a Worker locally needs Node.js: wrangler and the Cloudflare Vite plugin cannot forward requests to it under Bun (https://github.com/oven-sh/bun/issues/39247), and no Node.js was found";
+        : "running a Worker locally needs Node.js: wrangler and the Cloudflare Vite plugin cannot forward requests to it under Bun (https://github.com/oven-sh/bun/issues/39247), and the `node` on PATH is missing or Bun's own";
 
-export default missingNodeForWorkerd;
+/** `bunx --bun` puts Bun's own `node` first on PATH, also where Node is installed. */
+const NODE_FOR_WORKERD_REMEDY = `Install Node.js ${MINIMUM_NODE_VERSION} or later, or drop \`--bun\` if you have it`;
+
+export { missingNodeForWorkerd, NODE_FOR_WORKERD_REMEDY };

@@ -36,6 +36,7 @@ import {
     readServiceBindings,
     refreshCodegenProject,
     runCodegen,
+    SCHEMA_SNAPSHOT_FILENAME,
 } from "@lunora/codegen";
 import { runPostCodegenHook } from "@lunora/config";
 import { resolveLazyFunctions } from "@lunora/config/cli";
@@ -81,9 +82,6 @@ const HOOK_SETTLE_MS = 300;
 
 /** Splits a watch filename into path segments to detect `_generated` writes. */
 const PATH_SEGMENT_SEPARATOR = /[/\\]/u;
-
-/** The drift gate's committed baseline. Codegen writes it beside `schema.ts` on first capture and never reads it back. */
-const SCHEMA_BASELINE_FILE = ".lunora-schema.json";
 
 /** A file's contents, or `""` when it is absent or unreadable. */
 const readFileOrEmpty = (path: string): string => {
@@ -631,7 +629,7 @@ export const startCodegenWatch = (options: CodegenWatcherOptions): CodegenWatche
             // itself, and the temporary file a studio write renames into place: the rename raises its own event.
             if (
                 filename.split(PATH_SEGMENT_SEPARATOR).includes("_generated") ||
-                filename === SCHEMA_BASELINE_FILE ||
+                filename === SCHEMA_SNAPSHOT_FILENAME ||
                 filename.endsWith(STUDIO_WRITE_TEMP_SUFFIX)
             ) {
                 return;

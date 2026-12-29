@@ -47,8 +47,8 @@ const missingNode = vi.hoisted(() => {
 });
 
 // What the lookup answers on a machine with Bun alone, which the one running this suite is not.
-vi.mock(import("../../src/util/workerd-node"), () => {
-    return { default: () => missingNode.reason };
+vi.mock(import("../../src/util/workerd-node"), async (importOriginal) => {
+    return { ...(await importOriginal()), missingNodeForWorkerd: () => missingNode.reason };
 });
 
 const { execute, runDevCommand } = await import("../../src/commands/dev/handler");
