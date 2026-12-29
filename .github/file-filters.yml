@@ -410,8 +410,9 @@ hostd:
     - "apps/hostd/**"
     - "protocol/hostd/**"
 
-# The `test-bun` job: suites run by a pinned Bun and a Bun-only scaffold, so it runs when the host, the CLI, or something a
-# scaffolded standalone app is made of changes — plus its own workflow and scripts, and this file, per the self-listing rule above.
+# The `test-bun` job: suites run by a pinned Bun and a Bun-only scaffold, so it runs when any package or the standalone template
+# changes — plus its own workflow and scripts, and this file, per the self-listing rule above. Two thirds of the packages are in
+# what it installs, and a list of them would go stale without anything failing.
 bun:
     - ".github/workflows/test.yml"
     - ".github/workflows/test-bun.yml"
@@ -426,24 +427,7 @@ bun:
     - "tools/**"
     - "shared/**"
     - "templates/standalone/**"
-    - "packages/cli/**"
-    - "packages/client/**"
-    - "packages/codegen/**"
-    - "packages/config/**"
-    - "packages/do/**"
-    - "packages/lunora/**"
-    - "packages/mail/**"
-    - "packages/platform/**"
-    - "packages/platform-node/**"
-    - "packages/queue/**"
-    - "packages/ratelimit/**"
-    - "packages/runtime/**"
-    - "packages/scheduler/**"
-    - "packages/server/**"
-    - "packages/shard-engine/**"
-    - "packages/sql-store/**"
-    - "packages/testing/**"
-    - "packages/workflow/**"
+    - "packages/**"
 
 # The `test-celld` job: a live celld (GitHub release), moto (pipx) and a Docker Hub
 # image, so it runs only when something it can observe changes — the packages its
