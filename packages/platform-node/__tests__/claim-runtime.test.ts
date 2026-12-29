@@ -28,7 +28,7 @@ describe(claimRuntime, () => {
     });
 
     it("refuses a shard the other runtime wrote, naming the file, both runtimes and the way out", () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const path = join(directory, "tenant.sqlite3");
         const other = new Database(path);
@@ -48,6 +48,7 @@ describe(claimRuntime, () => {
         // The refused file is untouched, so its own runtime still opens it.
         const again = new Database(path);
 
+        expect(again.prepare("SELECT name FROM sqlite_master").all()).toStrictEqual([{ name: "_lunora_runtime" }]);
         expect(() => {
             claimRuntime(again, ELSEWHERE);
         }).not.toThrow();

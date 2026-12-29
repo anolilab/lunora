@@ -1,92 +1,35 @@
 import type { Statement } from "bun:sqlite";
 
+import { maskSqlNonCode } from "../../../../shared/sql-mask";
 import type { SqliteRunResult, SqliteStatement } from "./sqlite-types";
 
-const CLOSING_QUOTE: Readonly<Record<string, string>> = { '"': '"', "'": "'", "[": "]", "`": "`" };
-
 /** How the one statement whose body holds semicolons of its own begins. */
-const CREATE_TRIGGER = /^create (?:temp(?:orary)? )?trigger$/iu;
+const CREATE_TRIGGER = /^\s*create\s+(?:temp(?:orary)?\s+)?trigger\b/iu;
 
-const WORD = /[\w$\u0080-\uFFFF]+/uy;
+/** Where a trigger ends, as SQLite's own `sqlite3_complete` has it. The `END` of a `CASE` never follows a semicolon. */
+const TRIGGER_END = /;\s*end\s*;/iu;
 
-/** The index past the comment starting at `index`, or `undefined` when none does. */
-const pastComment = (source: string, index: number): number | undefined => {
-    const opening = source.slice(index, index + 2);
+const SEMICOLON = /;/u;
 
-    if (opening !== "--" && opening !== "/*") {
-        return undefined;
-    }
-
-    const closing = opening === "--" ? "\n" : "*/";
-    const closed = source.indexOf(closing, index + 2);
-
-    return closed === -1 ? source.length : closed + closing.length;
-};
-
-/**
- * The word, string literal, quoted name or single character at `index`. A doubled quote inside a literal reads as the literal
- * ending and another beginning, which covers the same text.
- */
-const tokenAt = (source: string, index: number): string => {
-    const quote = CLOSING_QUOTE[source.charAt(index)];
-
-    if (quote !== undefined) {
-        const closed = source.indexOf(quote, index + 1);
-
-        return source.slice(index, closed === -1 ? source.length : closed + 1);
-    }
-
-    WORD.lastIndex = index;
-
-    return WORD.exec(source)?.[0] ?? source.charAt(index);
-};
+/** Anything but the semicolons and whitespace that may trail a statement. */
+const MORE_SQL = /[^\s;]/u;
 
 /**
  * Where the first statement in `source` ends, and whether another follows it. SQLite reports the end itself, but `bun:sqlite`
- * does not pass it on. A trigger ends as SQLite's own `sqlite3_complete` has it: at the semicolon after an `END` that itself
- * follows a semicolon, which the `END` of a `CASE` never does.
+ * does not pass it on.
  */
 const firstStatement = (source: string): { end: number; more: boolean } => {
-    if (!source.includes(";")) {
+    // `undefined` for an unclosed quote or comment, which is left to SQLite to refuse.
+    const code = source.includes(";") ? maskSqlNonCode(source) : undefined;
+
+    if (code === undefined) {
         return { end: source.length, more: false };
     }
 
-    const opening: string[] = [];
-    let trigger = false;
-    let beforeLast = "";
-    let last = "";
-    let end: number | undefined;
-    let index = 0;
+    const terminator = (CREATE_TRIGGER.test(code) ? TRIGGER_END : SEMICOLON).exec(code);
+    const past = terminator === null ? code.length + 1 : terminator.index + terminator[0].length;
 
-    while (index < source.length) {
-        const afterComment = pastComment(source, index);
-
-        if (afterComment !== undefined || source.charAt(index).trim() === "") {
-            index = afterComment ?? index + 1;
-            continue;
-        }
-
-        if (end !== undefined && source.charAt(index) !== ";") {
-            return { end, more: true };
-        }
-
-        const token = tokenAt(source, index);
-
-        if (token === ";" && (!trigger || (last.toLowerCase() === "end" && beforeLast === ";"))) {
-            end ??= index;
-        }
-
-        if (opening.length < 3) {
-            opening.push(token);
-            trigger ||= CREATE_TRIGGER.test(opening.join(" "));
-        }
-
-        beforeLast = last;
-        last = token;
-        index += token.length;
-    }
-
-    return { end: end ?? source.length, more: false };
+    return { end: past - 1, more: MORE_SQL.test(code.slice(past)) };
 };
 
 /** Turn the BLOB columns of `row` into `Buffer`s over the same memory. */
@@ -194,6 +137,10 @@ class BunStatement<Row> implements SqliteStatement<unknown[], Row> {
     public all(...parameters: unknown[]): Row[] {
         this.#connection.assertOpen();
 
+        if (this.#positional) {
+            return [...this.iterate(...parameters)];
+        }
+
         // `EXPLAIN` of a write is a reader too, and `all` leaves one unfinished: every later COMMIT on the connection then fails
         // with "SQL statements in progress". Iterating to the end resets it.
         const rows = (this.reader && !this.readonly ? [...this.#statement.iterate(...parameters)] : this.#statement.all(...parameters)) as Record<
@@ -222,6 +169,12 @@ class BunStatement<Row> implements SqliteStatement<unknown[], Row> {
 
     public get(...parameters: unknown[]): Row | undefined {
         this.#connection.assertOpen();
+
+        if (this.#positional) {
+            const [first] = this.iterate(...parameters);
+
+            return first;
+        }
 
         const row = this.#statement.get(...parameters) as Record<string, unknown> | null;
 

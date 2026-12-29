@@ -4,10 +4,12 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type BetterSqlite3 from "better-sqlite3";
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from "vitest";
 
 import Database from "#sqlite";
 
+import type { SqliteDatabase } from "../src/drivers/sqlite-types";
 import { createNodeShardHost } from "../src/node-shard-host";
 
 /**
@@ -117,6 +119,34 @@ describe("the sqlite driver", () => {
         }
 
         expect(() => database.close()).not.toThrow();
+    });
+
+    it("reads positional rows with all and get as well, until switched back", () => {
+        expect.assertions(4);
+
+        const database = new Database(":memory:");
+        const statement = database.prepare<[number]>("SELECT value AS id, value * 2 AS id FROM (SELECT 1 AS value UNION SELECT 2) WHERE value > ?");
+
+        statement.raw(true);
+
+        expect(statement.all(0)).toStrictEqual([
+            [1, 2],
+            [2, 4],
+        ]);
+        expect(statement.get(0)).toStrictEqual([1, 2]);
+        expect(statement.get(2)).toBeUndefined();
+
+        statement.raw(false);
+
+        expect(statement.get(1)).toStrictEqual({ id: 4 });
+
+        database.close();
+    });
+
+    it("takes a better-sqlite3 connection an app opened itself", () => {
+        expect.assertions(0);
+
+        expectTypeOf<BetterSqlite3.Database>().toExtend<SqliteDatabase>();
     });
 
     it("commits after an EXPLAIN of a write", () => {
@@ -288,13 +318,16 @@ describe("the sqlite driver", () => {
     });
 
     it("waits for a lock another process holds instead of failing at once", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const path = join(directory, "a.sqlite3");
         const database = new Database(path);
 
         database.pragma("journal_mode = WAL");
         database.exec("CREATE TABLE t (a)");
+
+        // The insert below passes without the wait too, when this process is slow to reach it.
+        expect(database.pragma("busy_timeout", { simple: true })).toBe(5000);
 
         // The other process says when it holds the lock and keeps it 300 ms longer. The message is written synchronously, since the
         // sleep after it would hold back a buffered one.

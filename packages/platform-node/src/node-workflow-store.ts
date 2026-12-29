@@ -69,7 +69,7 @@ interface RunRow {
 }
 
 /**
- * Build a durable {@link WorkflowStore} over a `better-sqlite3` connection.
+ * Build a durable {@link WorkflowStore} over a SQLite connection.
  * Pass the result as `createNodeWorkflowHost({ store })`.
  */
 export const createNodeWorkflowStore = (database: SqliteDatabase): NodeWorkflowStore => {

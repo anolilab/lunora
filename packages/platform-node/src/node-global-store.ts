@@ -42,7 +42,7 @@ const transactionGates = new WeakMap<SqliteDatabase, { open?: Promise<void> }>()
 export type NodeGlobalContextDatabaseOptions = Omit<SqlCtxDbOptions, "dialect" | "exec">;
 
 /**
- * Wrap a `better-sqlite3` connection as the async exec the store core consumes.
+ * Wrap a SQLite connection as the async exec the store core consumes.
  *
  * `batch` runs the statements in order inside one `better-sqlite3`
  * transaction, which is synchronous, so nothing else runs between them. There is

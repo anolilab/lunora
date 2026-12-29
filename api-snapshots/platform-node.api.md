@@ -819,6 +819,14 @@ interface NodeWorkflowStore extends WorkflowStore {
 type OutboundFrame = Parameters<SocketHandle["send"]>[0];
 ```
 
+### `PreparedStatement` (type)
+
+```ts
+type PreparedStatement<BindParameters extends Record<string, unknown> | unknown[], Row> = BindParameters extends unknown[] ? SqliteStatement<BindParameters, Row> : SqliteStatement<[
+    BindParameters
+], Row>;
+```
+
 ### `SqliteDatabase` (interface)
 
 ```ts
@@ -832,9 +840,7 @@ interface SqliteDatabase {
     pragma: (source: string, options?: {
         simple?: boolean;
     }) => unknown;
-    prepare: <BindParameters extends Record<string, unknown> | unknown[] = unknown[], Row = unknown>(source: string) => SqliteStatement<BindParameters extends unknown[] ? BindParameters : [
-        BindParameters
-    ], Row>;
+    prepare: <BindParameters extends Record<string, unknown> | unknown[] = unknown[], Row = unknown>(source: string) => PreparedStatement<BindParameters, Row>;
     transaction: <Arguments extends unknown[], Result>(work: (...parameters: Arguments) => Result) => SqliteTransaction<Arguments, Result>;
 }
 ```

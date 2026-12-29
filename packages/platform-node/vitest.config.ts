@@ -1,17 +1,5 @@
-import { fileURLToPath } from "node:url";
-
 import { getVitestConfig } from "../../tools/get-vitest-config";
-
-const runtime = process.versions["bun"] === undefined ? "node" : "bun";
-
-/**
- * The driver sources for the runtime the tests run on. `package.json` maps the same names to `dist/`, by import condition, which
- * would test the last build instead of the source.
- */
-export const driverAliases = {
-    "#http": fileURLToPath(new URL(`src/drivers/http.${runtime}.ts`, import.meta.url)),
-    "#sqlite": fileURLToPath(new URL(`src/drivers/sqlite.${runtime}.ts`, import.meta.url)),
-};
+import driverAliases from "./__tests__/helpers/driver-aliases";
 
 /**
  * Lower floors than the repo default, deliberately — same rationale as

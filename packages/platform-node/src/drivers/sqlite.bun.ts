@@ -20,7 +20,7 @@ import { constants, Database as BunSqlite } from "bun:sqlite";
 
 import type { BunConnection } from "./sqlite-statement.bun";
 import { BunStatement, firstStatement } from "./sqlite-statement.bun";
-import type { SqliteDatabase, SqliteOpenOptions, SqliteStatement, SqliteTransaction } from "./sqlite-types";
+import type { PreparedStatement, SqliteDatabase, SqliteOpenOptions, SqliteTransaction } from "./sqlite-types";
 
 /** `better-sqlite3`'s default wait for another connection's lock. */
 const LOCK_TIMEOUT_MS = 5000;
@@ -154,14 +154,17 @@ class Database implements SqliteDatabase {
 
     public prepare<BindParameters extends Record<string, unknown> | unknown[] = unknown[], Row = unknown>(
         source: string,
-    ): SqliteStatement<BindParameters extends unknown[] ? BindParameters : [BindParameters], Row> {
+    ): PreparedStatement<BindParameters, Row> {
         this.#assertOpen();
 
         if (firstStatement(source).more) {
             throw new RangeError("The supplied SQL string contains more than one statement");
         }
 
-        return new BunStatement<Row>(this.#connection, source);
+        const statement: unknown = new BunStatement<Row>(this.#connection, source);
+
+        // Any binds at all fit the statement; TypeScript cannot say so while `BindParameters` is open.
+        return statement as PreparedStatement<BindParameters, Row>;
     }
 
     /** Own `BEGIN`/`COMMIT` rather than `bun:sqlite`'s `transaction`, whose control statements outlive `close` and hold the file open. */

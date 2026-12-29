@@ -68,7 +68,7 @@ const normalizeBinding = (value: unknown): SqliteBindable =>
     value === undefined ? null : (value as SqliteBindable);
 
 /**
- * Build the `ShardSqlExec` (sync) executor over one `better-sqlite3`
+ * Build the `ShardSqlExec` (sync) executor over one SQLite
  * connection.
  *
  * Picks `.all()` vs `.run()` by `Statement.reader`, not by sniffing for a leading
@@ -1115,7 +1115,7 @@ const composeNodeShardHost = (database: SqliteDatabase, options: NodeShardHostOp
 };
 
 /**
- * Build a `ShardHost` over a real `better-sqlite3` database.
+ * Build a `ShardHost` over a real SQLite database.
  *
  * `runSerialized` and `transaction` share **one** boundary lock, because they
  * write **one** connection. With a lock each, a bare `transaction()` could

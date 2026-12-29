@@ -19,7 +19,7 @@ interface SqliteStatement<BindParameters extends unknown[] = unknown[], Row = un
     columns: () => { name: string }[];
     get: (...parameters: BindParameters) => Row | undefined;
     iterate: (...parameters: BindParameters) => IterableIterator<Row>;
-    /** Switch `iterate` between row objects and positional arrays, which keep columns that share a name apart. */
+    /** Switch the rows between objects and positional arrays, which keep columns that share a name apart. */
     raw: (toggle?: boolean) => unknown;
     /** Whether the statement returns data: a `SELECT`, or a write with `RETURNING`. */
     readonly reader: boolean;
@@ -36,6 +36,11 @@ interface SqliteTransaction<Arguments extends unknown[], Result> {
     immediate: (...parameters: Arguments) => Result;
 }
 
+/** What `prepare` returns. The conditional is outermost, as in `better-sqlite3`'s own types, or its connection would not be assignable here. */
+type PreparedStatement<BindParameters extends Record<string, unknown> | unknown[], Row> = BindParameters extends unknown[]
+    ? SqliteStatement<BindParameters, Row>
+    : SqliteStatement<[BindParameters], Row>;
+
 /** One open connection. */
 interface SqliteDatabase {
     /** Close the connection. Throws while a statement is being iterated. */
@@ -49,9 +54,7 @@ interface SqliteDatabase {
     readonly name: string;
     readonly open: boolean;
     pragma: (source: string, options?: { simple?: boolean }) => unknown;
-    prepare: <BindParameters extends Record<string, unknown> | unknown[] = unknown[], Row = unknown>(
-        source: string,
-    ) => SqliteStatement<BindParameters extends unknown[] ? BindParameters : [BindParameters], Row>;
+    prepare: <BindParameters extends Record<string, unknown> | unknown[] = unknown[], Row = unknown>(source: string) => PreparedStatement<BindParameters, Row>;
     transaction: <Arguments extends unknown[], Result>(work: (...parameters: Arguments) => Result) => SqliteTransaction<Arguments, Result>;
 }
 
@@ -65,4 +68,4 @@ interface SqliteOpenOptions {
 /** Opens `path` (`:memory:` for a private in-memory database), creating the file unless `fileMustExist`. */
 type SqliteDatabaseConstructor = new (path: string, options?: SqliteOpenOptions) => SqliteDatabase;
 
-export type { SqliteDatabase, SqliteDatabaseConstructor, SqliteOpenOptions, SqliteRunResult, SqliteStatement, SqliteTransaction };
+export type { PreparedStatement, SqliteDatabase, SqliteDatabaseConstructor, SqliteOpenOptions, SqliteRunResult, SqliteStatement, SqliteTransaction };

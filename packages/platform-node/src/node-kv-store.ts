@@ -136,7 +136,7 @@ const validateListOptions = (options: NodeShardKvListOptions): void => {
     }
 };
 
-/** Build a `ShardKvStore` over a `better-sqlite3` table in the shard's database. */
+/** Build a `ShardKvStore` over a table in the shard's database. */
 const createNodeShardKvStore = (database: SqliteDatabase): NodeShardKvStore => {
     claimRuntime(database);
 
