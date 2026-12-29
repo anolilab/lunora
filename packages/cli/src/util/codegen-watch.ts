@@ -82,6 +82,9 @@ const HOOK_SETTLE_MS = 300;
 /** Splits a watch filename into path segments to detect `_generated` writes. */
 const PATH_SEGMENT_SEPARATOR = /[/\\]/u;
 
+/** The drift gate's committed baseline. Codegen writes it beside `schema.ts` on first capture and never reads it back. */
+const SCHEMA_BASELINE_FILE = ".lunora-schema.json";
+
 /** A file's contents, or `""` when it is absent or unreadable. */
 const readFileOrEmpty = (path: string): string => {
     try {
@@ -624,9 +627,13 @@ export const startCodegenWatch = (options: CodegenWatcherOptions): CodegenWatche
                 return;
             }
 
-            // Skip writes to the generated output so regeneration doesn't retrigger itself, and the
-            // temporary file a studio write renames into place: the rename raises its own event.
-            if (filename.split(PATH_SEGMENT_SEPARATOR).includes("_generated") || filename.endsWith(STUDIO_WRITE_TEMP_SUFFIX)) {
+            // Skip codegen's own writes (the generated output and the schema baseline) so regeneration doesn't retrigger
+            // itself, and the temporary file a studio write renames into place: the rename raises its own event.
+            if (
+                filename.split(PATH_SEGMENT_SEPARATOR).includes("_generated") ||
+                filename === SCHEMA_BASELINE_FILE ||
+                filename.endsWith(STUDIO_WRITE_TEMP_SUFFIX)
+            ) {
                 return;
             }
 

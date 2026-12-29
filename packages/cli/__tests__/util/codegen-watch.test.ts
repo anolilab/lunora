@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { configDigest, startCodegenWatch } from "../../src/util/codegen-watch";
 import type { Logger } from "../../src/util/logger";
 import { createRecordingSpawner } from "../../src/util/spawn";
+import editUntil from "../helpers/edit-until";
 
 // eslint-disable-next-line vitest/prefer-import-in-mock -- `vi.mock(import("@lunora/codegen"), ...)` type-checks the mock's shape against the module's `default`-bearing type, which this partial re-export doesn't satisfy
 vi.mock("@lunora/codegen", async (importOriginal) => {
@@ -209,8 +210,9 @@ describe("startCodegenWatch", () => {
         try {
             await handle.ready;
 
-            writeFileSync(join(workdir, "schema.ts"), "// edit 1", "utf8");
-            await runs.reached(2);
+            await editUntil(runs.reached(2), () => {
+                writeFileSync(join(workdir, "schema.ts"), "// edit 1", "utf8");
+            });
 
             writeFileSync(join(workdir, "schema.ts"), "// edit 2", "utf8");
             await runs.reached(3);
@@ -218,6 +220,46 @@ describe("startCodegenWatch", () => {
             expect(projectOf(0)).toBeDefined();
             expect(projectOf(1)).not.toBe(projectOf(0));
             expect(projectOf(2)).toBe(projectOf(1));
+        } finally {
+            await handle.close();
+            rmSync(workdir, { force: true, recursive: true });
+        }
+    });
+
+    it("does not run again for the schema baseline its own startup run writes", async () => {
+        expect.assertions(2);
+
+        const workdir = mkdtempSync(join(tmpdir(), "lunora-cw-baseline-"));
+
+        writeFileSync(join(workdir, "schema.ts"), "", "utf8");
+
+        const runs = countedCodegen();
+        let emit: ((event: string, filename: string) => void) | undefined;
+
+        // Driven by hand: a real watch reports the baseline's write at an unpredictable moment.
+        vi.mocked(watch).mockImplementationOnce(((_path: string, _options: unknown, listener: (event: string, filename: string) => void) => {
+            emit = listener;
+
+            return { close: () => {} };
+        }) as unknown as typeof watch);
+
+        const handle = startCodegenWatch({ debounceMs: 0, logger: silentLogger().logger, lunoraDirectory: ".", projectRoot: workdir });
+
+        try {
+            await handle.ready;
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+            emit?.("rename", ".lunora-schema.json");
+            await vi.advanceTimersByTimeAsync(1);
+
+            expect(vi.mocked(runCodegen)).toHaveBeenCalledTimes(1);
+
+            // The same watcher still sees an edit, so the count above is not a watcher that hears nothing.
+            emit?.("change", "schema.ts");
+            await vi.advanceTimersByTimeAsync(1);
+            await runs.reached(2);
+
+            expect(vi.mocked(runCodegen)).toHaveBeenCalledTimes(2);
         } finally {
             await handle.close();
             rmSync(workdir, { force: true, recursive: true });
@@ -242,9 +284,10 @@ describe("startCodegenWatch", () => {
             await handle.ready;
 
             // The extended file changes its settings; the selected tsconfig's own bytes do not.
-            writeFileSync(join(workdir, "base.json"), JSON.stringify({ compilerOptions: { strict: true } }), "utf8");
-            writeFileSync(join(workdir, "schema.ts"), "// edit", "utf8");
-            await runs.reached(2);
+            await editUntil(runs.reached(2), () => {
+                writeFileSync(join(workdir, "base.json"), JSON.stringify({ compilerOptions: { strict: true } }), "utf8");
+                writeFileSync(join(workdir, "schema.ts"), "// edit", "utf8");
+            });
 
             expect(projectOf(1)).toBeDefined();
             expect(projectOf(1)).not.toBe(projectOf(0));
@@ -273,9 +316,10 @@ describe("startCodegenWatch", () => {
             await handle.ready;
 
             // `pnpm install` rewrites its marker; the next schema save must not reuse declarations read before it.
-            writeFileSync(join(workdir, "node_modules", ".modules.yaml"), "layoutVersion: 5\nupdated: true\n", "utf8");
-            writeFileSync(join(workdir, "schema.ts"), "// edit", "utf8");
-            await runs.reached(2);
+            await editUntil(runs.reached(2), () => {
+                writeFileSync(join(workdir, "node_modules", ".modules.yaml"), "layoutVersion: 5\nupdated: true\n", "utf8");
+                writeFileSync(join(workdir, "schema.ts"), "// edit", "utf8");
+            });
 
             expect(projectOf(1)).toBeDefined();
             expect(projectOf(1)).not.toBe(projectOf(0));
@@ -307,9 +351,10 @@ describe("startCodegenWatch", () => {
         try {
             await handle.ready;
 
-            writeFileSync(join(workspace, "node_modules", ".modules.yaml"), "layoutVersion: 5\nupdated: true\n", "utf8");
-            writeFileSync(join(projectRoot, "schema.ts"), "// edit", "utf8");
-            await runs.reached(2);
+            await editUntil(runs.reached(2), () => {
+                writeFileSync(join(workspace, "node_modules", ".modules.yaml"), "layoutVersion: 5\nupdated: true\n", "utf8");
+                writeFileSync(join(projectRoot, "schema.ts"), "// edit", "utf8");
+            });
 
             expect(projectOf(1)).toBeDefined();
             expect(projectOf(1)).not.toBe(projectOf(0));
@@ -335,9 +380,10 @@ describe("startCodegenWatch", () => {
         try {
             await handle.ready;
 
-            writeFileSync(join(workdir, "tsconfig.json"), JSON.stringify({ include: ["lib"] }), "utf8");
-            writeFileSync(join(workdir, "schema.ts"), "// edit", "utf8");
-            await runs.reached(2);
+            await editUntil(runs.reached(2), () => {
+                writeFileSync(join(workdir, "tsconfig.json"), JSON.stringify({ include: ["lib"] }), "utf8");
+                writeFileSync(join(workdir, "schema.ts"), "// edit", "utf8");
+            });
 
             expect(projectOf(1)).toBeDefined();
             expect(projectOf(1)).not.toBe(projectOf(0));
@@ -366,9 +412,10 @@ describe("startCodegenWatch", () => {
             await handle.ready;
 
             // A new file under `src/` is matched by the include glob, but the settings-only check does not glob the tree on a save.
-            writeFileSync(join(workdir, "src", "globals.d.ts"), "declare const x: number;", "utf8");
-            writeFileSync(join(workdir, "schema.ts"), "// edit", "utf8");
-            await runs.reached(2);
+            await editUntil(runs.reached(2), () => {
+                writeFileSync(join(workdir, "src", "globals.d.ts"), "declare const x: number;", "utf8");
+                writeFileSync(join(workdir, "schema.ts"), "// edit", "utf8");
+            });
 
             expect(projectOf(1)).toBe(projectOf(0));
         } finally {

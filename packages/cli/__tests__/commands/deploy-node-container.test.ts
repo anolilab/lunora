@@ -764,7 +764,7 @@ describe("lunora deploy --target node", () => {
                 // That failure belongs to its own moment; it says nothing about whether this shutdown is clean.
                 await expect(run.exited).resolves.toBe(0);
                 expect(run.stderr()).toContain("lunora: work handed to waitUntil failed");
-                expect(run.stderr()).toMatch(/Error: background boom\n\s+at /u);
+                expect(run.stderr()).toMatch(/error: background boom\n\s+at /iu);
                 expect(run.stderr()).toContain("root cause of the boom");
             },
             SERVER_TEST_TIMEOUT,
@@ -810,7 +810,7 @@ describe("lunora deploy --target node", () => {
 
                 await expect(run.exited).resolves.toBe(1);
                 expect(run.stderr()).toContain("lunora: unhandled rejection");
-                expect(run.stderr()).toMatch(/Error: unhandled boom\n\s+at /u);
+                expect(run.stderr()).toMatch(/error: unhandled boom\n\s+at /iu);
                 expect(run.stderr()).toContain("deep cause");
             },
             SERVER_TEST_TIMEOUT,
