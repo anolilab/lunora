@@ -142,11 +142,8 @@ const callShard = async (onFetch: NodeShardRegistryOptions["onFetch"]): Promise<
     }
 };
 
-/** Whether the class that answered was handed the platform's own `Request`. */
-const answer = (request: Request): Response => Response.json({ real: request instanceof Request });
-
-/** What `new Request(request)` makes of it, which throws on a stand-in. */
-const rebuilt = (request: Request): Response => answer(new Request(request, { headers: { "x-added": "1" } }));
+/** Answers from a `Request` built on the one given, which throws on a stand-in. */
+const rebuilt = (request: Request): Response => new Response(new Request(request).url);
 
 class PlainShard extends ShardDO {
     // eslint-disable-next-line class-methods-use-this -- a dispatch stub has no instance state to reach for
@@ -232,7 +229,7 @@ describe(createShardFetch, () => {
 
         const response = await callShard(createShardFetch(instances(shardClass)));
 
-        await expect(response.json()).resolves.toStrictEqual({ real: true });
+        await expect(response.text()).resolves.toBe(URL_RPC);
     });
 
     it("hands a shard that overrides admitInClientOrder a Request it can build on", async () => {
@@ -248,7 +245,7 @@ describe(createShardFetch, () => {
 
         const response = await callShard((request) => rebuilt(request));
 
-        await expect(response.json()).resolves.toStrictEqual({ real: true });
+        await expect(response.text()).resolves.toBe(URL_RPC);
     });
 });
 
@@ -271,7 +268,7 @@ describe(createNodeShardNamespace, () => {
             const response = await stub.fetch(namespace.createRequest!(URL_RPC, init));
 
             // eslint-disable-next-line no-await-in-loop -- as above
-            await expect(response.json()).resolves.toStrictEqual({ real: true });
+            await expect(response.text()).resolves.toBe(URL_RPC);
         }
     });
 });
