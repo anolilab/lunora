@@ -308,7 +308,7 @@ describe("the sqlite driver", () => {
     });
 
     it("gives a shard file the same durability on every runtime and platform", () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const { database, dispose, host } = createNodeShardHost({ path: join(directory, "shard.sqlite3") });
 
@@ -320,6 +320,7 @@ describe("the sqlite driver", () => {
             expect(database.pragma("journal_mode", { simple: true })).toBe("wal");
             // 1 is NORMAL.
             expect(database.pragma("synchronous", { simple: true })).toBe(1);
+            expect(database.pragma("wal_autocheckpoint", { simple: true })).toBe(4000);
         } finally {
             dispose();
         }
