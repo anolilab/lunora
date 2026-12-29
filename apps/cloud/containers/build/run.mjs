@@ -6,6 +6,7 @@
  * workspace on a reused instance.
  */
 import { spawn } from "node:child_process";
+import { constants } from "node:os";
 
 import { BuildError } from "./workspace.mjs";
 
@@ -44,7 +45,9 @@ const killGroup = (pid) => {
  * `shell: false` (the default, kept explicit) is the security-relevant part:
  * arguments never become a shell string, so a branch or commit value that
  * reaches an argument cannot inject a command. Resolves with the exit code —
- * a non-zero code is a result, not a throw, matching the exec contract.
+ * a non-zero code is a result, not a throw, matching the exec contract. A child
+ * a signal killed (the OOM killer, say) has no code and resolves as a shell
+ * reports it: 128 plus the signal number.
  * @param {string} command Executable to run.
  * @param {string[]} args Arguments, passed unshelled.
  * @param {{ cwd?: string, env?: Record<string, string>, label?: string, timeoutMs?: number }} options Spawn options, the wall-clock kill, and how the phase is named if it fires.
@@ -88,7 +91,7 @@ const run = (command, args, options, onLine) =>
             reject(error);
         });
 
-        child.on("close", (code) => {
+        child.on("close", (code, signal) => {
             clearTimeout(timer);
             // A clean exit can still leave a background process in the group;
             // nothing a build starts may outlive it.
@@ -101,7 +104,7 @@ const run = (command, args, options, onLine) =>
                 }
             }
 
-            resolve(code ?? 0);
+            resolve(code ?? 128 + constants.signals[signal]);
         });
     });
 

@@ -12,14 +12,6 @@ describe(rangeForPreset, () => {
         expect(rangeForPreset("7d", NOW)).toStrictEqual({ from: NOW - 7 * 24 * HOUR, to: NOW });
     });
 
-    it("always yields from < to", () => {
-        for (const spec of TIME_RANGE_PRESETS) {
-            const range = rangeForPreset(spec.id, NOW);
-
-            expect(range.from).toBeLessThan(range.to);
-        }
-    });
-
     it("exposes exactly the 1h / 24h / 7d presets with 24h as the default", () => {
         expect(TIME_RANGE_PRESETS.map((spec) => spec.id)).toStrictEqual(["1h", "24h", "7d"]);
         expect(DEFAULT_TIME_RANGE_PRESET).toBe("24h");

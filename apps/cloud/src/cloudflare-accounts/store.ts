@@ -15,6 +15,7 @@ import { LunoraError } from "@lunora/server";
 import type { CloudflarePermission } from "../provision-contract";
 import type { EncryptedSecret } from "../secrets/crypto";
 import { decryptSecret, encryptSecret } from "../secrets/crypto";
+import { drainTable } from "../store";
 
 /**
  * The `cipherVersion` of a token sealed with {@link accountTokenAad}. A row
@@ -47,6 +48,13 @@ export interface CloudflareAccountRow {
     workersSubdomain: string;
 }
 
+/** One page of rows, with the cursor to the next. */
+interface AccountPage {
+    continueCursor?: null | string;
+    isDone?: boolean;
+    page: unknown[];
+}
+
 /**
  * The reads the store needs of the table. Method syntax on purpose: a
  * function's `ctx.db.cloudflareAccounts` takes a branded id and a typed
@@ -54,14 +62,14 @@ export interface CloudflareAccountRow {
  */
 export interface CloudflareAccountTable {
     // eslint-disable-next-line @typescript-eslint/method-signature-style -- bivariant: the typed ctx.db facade must stay assignable
-    findMany(options: { where: Record<string, unknown> }): Promise<{ page: ReadonlyArray<unknown> }>;
+    findMany(options: { cursor?: null | string; where: Record<string, unknown> }): Promise<AccountPage>;
     // eslint-disable-next-line @typescript-eslint/method-signature-style -- bivariant: the typed ctx.db facade must stay assignable
     get(id: string): Promise<unknown>;
 }
 
 /** The table over the control-plane store (`ControlPlaneStore`), pinned to `cloudflareAccounts`. */
 export const accountTableIn = (database: {
-    findMany: (table: string, options: { where: Record<string, unknown> }) => Promise<{ page: ReadonlyArray<unknown> }>;
+    findMany: (table: string, options: { cursor?: null | string; where: Record<string, unknown> }) => Promise<AccountPage>;
     get: (table: string, id: string) => Promise<unknown>;
 }): CloudflareAccountTable => {
     return {
@@ -132,8 +140,8 @@ export interface CloudflareAccountStore {
      * organizations placed on that cell (every cell runs the same sweep, and
      * an account read by two would be counted twice), whose token was seen to
      * hold Account Analytics Read — an account without it is never read, so its
-     * usage chart stays empty rather than an hourly failure. One indexed read
-     * (`by_cell`).
+     * usage chart stays empty rather than an hourly failure. Every page of one
+     * indexed read (`by_cell`).
      */
     meteredFor: (cellId: string) => Promise<CloudflareAccountRow[]>;
     /** An organization's connections (`by_org`). */
@@ -159,9 +167,11 @@ export const cloudflareAccountStore = (table: CloudflareAccountTable): Cloudflar
         },
         lookup,
         meteredFor: async (cellId: string): Promise<CloudflareAccountRow[]> => {
-            const { page } = await table.findMany({ where: { cellId } });
+            // Drained: an account past the first page would never be metered.
+            const inCell = { findMany: async (_table: string, args?: { cursor?: null | string }) => table.findMany({ ...args, where: { cellId } }) };
+            const rows = await drainTable<CloudflareAccountRow>(inCell, "cloudflareAccounts");
 
-            return (page as CloudflareAccountRow[]).filter((row) => holds(row, "analytics"));
+            return rows.filter((row) => holds(row, "analytics"));
         },
         ofOrganization: async (organizationId: string): Promise<CloudflareAccountRow[]> => {
             const { page } = await table.findMany({ where: { organizationId } });

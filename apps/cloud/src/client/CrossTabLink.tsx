@@ -11,18 +11,7 @@ interface CrossTabLinkProps {
     variant?: "inline" | "standalone";
 }
 
-/**
- * The shared cross-tab deep-link — Issue → trace, trace → logs, log line → trace.
- * One element and one style, so the call sites can't drift apart (the finding that
- * motivated it: near-duplicate `.trace-link`/`.log-trace-link` markup + CSS).
- *
- * Now a real router `Link` rather than a `&lt;button>`: the target tab is a route and
- * the focused trace is its `?traceId=` search param, so these links are
- * middle-clickable, shareable and back-button-aware. The old version took an
- * `onOpenTab` callback threaded down from the dashboard, which bumped a `seq`
- * counter to force-remount the target section; the organization now comes from the
- * route params, so nothing needs passing in at all.
- */
+/** The shared cross-tab deep link: the target tab is a route, the focused trace its `?traceId=` search param. */
 export const CrossTabLink = ({ children, target, traceId, variant = "standalone" }: CrossTabLinkProps): ReactElement => {
     const { organizationId } = useParams({ from: "/_authed/orgs/$organizationId" });
 

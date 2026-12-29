@@ -1,14 +1,10 @@
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { HostdReleaseEnvelope, HostdReleaseManifest } from "../../src/hostd/release";
 import {
     canonicalManifestBytes,
-    compareReleaseVersions,
     HOSTD_RELEASE_KEY_PLACEHOLDER,
     HOSTD_TRUSTED_RELEASE_KEYS,
     releaseSigningPayload,
@@ -16,8 +12,7 @@ import {
     validateReleaseManifest,
     verifyReleaseManifest,
 } from "../../src/hostd/release";
-import { isReleasePlatform, releaseArtifactFor } from "../../src/hostd/release-manifest";
-import { releaseKeyId, signReleaseManifest, verifyArtifact } from "../support/release-verify";
+import { releaseKeyId, signReleaseManifest } from "../support/release-verify";
 
 const SHA_A = "a".repeat(64);
 const SHA_B = "b".repeat(64);
@@ -233,52 +228,6 @@ describe(validateReleaseManifest, () => {
     });
 });
 
-describe(releaseArtifactFor, () => {
-    it("finds a component's artifact for one platform, and nothing for a platform it does not ship", () => {
-        expect.assertions(3);
-
-        const manifest = makeManifest();
-
-        expect(releaseArtifactFor(manifest, "hostd", "linux-arm64")).toStrictEqual(artifact("linux-arm64", "hostd", SHA_B));
-        expect(releaseArtifactFor({ ...manifest, celld: { ...manifest.celld, artifacts: [] } }, "celld", "linux-x64")).toBeUndefined();
-        expect(["linux-x64", "linux-arm64", "darwin-arm64", ""].map((platform) => isReleasePlatform(platform))).toStrictEqual([true, true, false, false]);
-    });
-});
-
-describe(compareReleaseVersions, () => {
-    it.each([
-        ["1.0.0", "1.0.0", 0],
-        ["v1.0.0", "1.0.0", 0],
-        ["1.0.1", "1.0.0", 1],
-        ["1.10.0", "1.9.9", 1],
-        ["1.0.0", "1.0.0-alpha.1", 1],
-        ["1.0.0-alpha.2", "1.0.0-alpha.10", -1],
-        ["1.0.0-alpha", "1.0.0-alpha.1", -1],
-        ["1.0.0-alpha.1", "1.0.0-beta", -1],
-        ["1.0.0-1", "1.0.0-alpha", -1],
-        ["1.0.0+build.2", "1.0.0+build.1", 0],
-        ["2.0.0-rc.1", "1.99.99", 1],
-    ] as const)("orders %s against %s as %i", (newer, older, order) => {
-        expect.assertions(2);
-
-        expect(compareReleaseVersions(newer, older)).toBe(order);
-        expect(compareReleaseVersions(older, newer)).toBe(order === 0 ? 0 : -order);
-    });
-
-    it("cannot order what is not a semantic version", () => {
-        expect.assertions(3);
-
-        expect(compareReleaseVersions("1.0", "1.0.0")).toBeUndefined();
-        expect(compareReleaseVersions("1.0.0", "nightly")).toBeUndefined();
-        expect(["01.0.0", "1.0.0-", "1.0.0-a..b", "1.0.0+a+b"].map((version) => compareReleaseVersions(version, "1.0.0"))).toStrictEqual([
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-        ]);
-    });
-});
-
 describe(validateReleaseEnvelope, () => {
     it("rejects an unknown envelope field and a malformed signature", () => {
         const { envelope } = signed();
@@ -475,41 +424,5 @@ describe(verifyReleaseManifest, () => {
 
         expect(() => signReleaseManifest(makeManifest(), ecdsa)).toThrow(TypeError);
         expect(() => signReleaseManifest({ ...makeManifest(), releaseId: "a.b" }, keyPair().privateKey)).toThrow(TypeError);
-    });
-});
-
-describe(verifyArtifact, () => {
-    const directory = mkdtempSync(join(tmpdir(), "hostd-release-"));
-    const file = join(directory, "artifact");
-    const bytes = new TextEncoder().encode("lunora-hostd");
-    // `printf 'lunora-hostd' | sha256sum`
-    const sha256 = "a360d5901eab9ea3ca9b916c304d8b5351cc64a2a0cd451ea851b4c5295460cb";
-
-    beforeAll(() => {
-        writeFileSync(file, bytes);
-    });
-
-    afterAll(() => {
-        rmSync(directory, { force: true, recursive: true });
-    });
-
-    it("accepts matching bytes and files", async () => {
-        await expect(verifyArtifact(bytes, sha256, bytes.byteLength)).resolves.toStrictEqual({ ok: true });
-        await expect(verifyArtifact(file, sha256, bytes.byteLength)).resolves.toStrictEqual({ ok: true });
-    });
-
-    it("refuses a size mismatch before hashing", async () => {
-        await expect(verifyArtifact(file, SHA_A, bytes.byteLength + 1)).resolves.toMatchObject({ error: { code: "SIZE_MISMATCH" }, ok: false });
-        await expect(verifyArtifact(bytes, SHA_A, 1)).resolves.toMatchObject({ error: { code: "SIZE_MISMATCH" }, ok: false });
-    });
-
-    it("refuses a hash mismatch", async () => {
-        await expect(verifyArtifact(file, SHA_A, bytes.byteLength)).resolves.toMatchObject({ error: { code: "HASH_MISMATCH" }, ok: false });
-        await expect(verifyArtifact(bytes, SHA_A, bytes.byteLength)).resolves.toMatchObject({ error: { code: "HASH_MISMATCH" }, ok: false });
-    });
-
-    it("refuses a missing file and a malformed expectation", async () => {
-        await expect(verifyArtifact(join(directory, "missing"), SHA_A, 1)).resolves.toMatchObject({ error: { code: "READ_FAILED" }, ok: false });
-        await expect(verifyArtifact(bytes, "ABC", 1)).resolves.toMatchObject({ error: { code: "INVALID_EXPECTATION" }, ok: false });
     });
 });

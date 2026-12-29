@@ -10,8 +10,6 @@ import { Parser } from "./vendor/acorn.mjs";
  * @typedef {{ end: number, loc: { start: { column: number, line: number } }, start: number, type: string, [key: string]: unknown }} AstNode
  */
 
-// --- the tree ---------------------------------------------------------------
-
 /**
  * @param {unknown} value Anything.
  * @returns {boolean} Whether it is an ESTree node.

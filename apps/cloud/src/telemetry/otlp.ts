@@ -15,14 +15,14 @@
 import { redactRecord, redactText } from "./redact";
 
 /** OTLP `AnyValue` — only the variants Lunora emits are read. */
-interface OtlpAnyValue {
+export interface OtlpAnyValue {
     boolValue?: boolean;
     doubleValue?: number;
     intValue?: string;
     stringValue?: string;
 }
 
-interface OtlpKeyValue {
+export interface OtlpKeyValue {
     key: string;
     value?: OtlpAnyValue;
 }
@@ -204,12 +204,8 @@ const evaluationScore = (value: OtlpAnyValue | undefined): number | undefined =>
 };
 
 /**
- * Collect `gen_ai.evaluation.&lt;name>.score` (+ optional `.label`) attribute pairs
- * into a compact {@link SpanEvaluation}[]. Defensive by design — the framework
- * branch that emits these hasn't landed, so today every span returns `undefined`
- * here (no matching attributes → no array). An eval is kept only when it carries
- * a **finite numeric score**; a lone `.label` with no score is dropped. Names
- * follow attribute (insertion) order, so the output is deterministic.
+ * The `gen_ai.evaluation.&lt;name>.score` (+ `.label`) pairs, in attribute order. Only a finite
+ * numeric score keeps an eval; a lone label is dropped.
  */
 const decodeEvaluations = (attributes: OtlpKeyValue[] | undefined): SpanEvaluation[] | undefined => {
     if (attributes === undefined) {

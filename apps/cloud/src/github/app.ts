@@ -1,24 +1,8 @@
 /**
- * The GitHub App client — minting an installation token and writing a commit
- * status back to the repository that triggered a build.
- *
- * The push-to-deploy loop was open at exactly one end. A push produced a build,
- * a build produced a preview deployment, and GitHub was never told any of it: the
- * URL existed and the only way to find it was to open the dashboard and go
- * looking. A commit status is the smallest thing that closes it — it appears on
- * the commit, on the PR, and in the checks list, with a link straight to the
- * preview, which is where the person who pushed is already looking.
- *
- * A status rather than a check run or a PR comment. A check run needs a
- * `checks:write` App with its own lifecycle to keep in sync, and a comment edits
- * a conversation and re-notifies subscribers on every push. A status is a single
- * idempotent POST per state, scoped by `context`, and GitHub renders repeated
- * posts to the same context as one row that updates.
- *
- * **This is 🌐-gated.** It needs the App's id and private key — the same
- * credentials the source fetch needs, and the same ones the control plane does
- * not have yet. Absent them, {@link createGitHubApp} returns `null` and every
- * caller skips reporting rather than failing a build over a notification.
+ * The GitHub App client: mints an installation token and writes a commit status
+ * back to the repository that triggered a build. A status is one idempotent POST
+ * per `context`, which GitHub renders as a single updating row. Without App
+ * credentials {@link createGitHubApp} returns `null` and callers skip reporting.
  */
 
 import { fromBase64, toBase64Url } from "../../../../shared/base64";
@@ -123,14 +107,12 @@ export interface GitHubAppOptions {
     /** Base URL for the API, so a test can point it somewhere local. */
     apiBase?: string;
     appId?: string;
-    /** Distinguishes our status row from every other integration's on the same commit. */
-    context?: string;
     fetch?: typeof globalThis.fetch;
     privateKeyPem?: string;
 }
 
-/** The default `context` on every status we post — one row on the commit, updated in place. */
-export const DEFAULT_STATUS_CONTEXT = "lunora/deploy";
+/** The `context` on every status we post, distinct from other integrations' rows. */
+const STATUS_CONTEXT = "lunora/deploy";
 
 const GITHUB_API = "https://api.github.com";
 
@@ -169,12 +151,8 @@ export const createGitHubApp = (options: GitHubAppOptions): GitHubApp | null => 
 
     const fetchImpl = options.fetch ?? globalThis.fetch;
     const apiBase = options.apiBase ?? GITHUB_API;
-    const statusContext = options.context ?? DEFAULT_STATUS_CONTEXT;
 
-    // One build posts up to three statuses, and each one minting a fresh JWT meant
-    // an RSA-2048 sign and two GitHub API calls per status — six calls and three
-    // signs to say three sentences, against the installation-token rate limit.
-    // GitHub's tokens live an hour; this reuses one until it is nearly expired.
+    // Installation tokens live an hour, so one is reused per installation.
     const cached = new Map<number, { expiresAt: number; token: string }>();
 
     const installationToken = async (installationId: number): Promise<string> => {
@@ -201,7 +179,6 @@ export const createGitHubApp = (options: GitHubAppOptions): GitHubApp | null => 
             throw new Error("github installation token response carried no token");
         }
 
-        // Well inside GitHub's own hour, so a token is never used near its edge.
         cached.set(installationId, { expiresAt: now + INSTALLATION_TOKEN_TTL_MS, token: body.token });
 
         return body.token;
@@ -285,7 +262,7 @@ export const createGitHubApp = (options: GitHubAppOptions): GitHubApp | null => 
             const path = `${repositoryPath(status.repository)}/statuses/${encodeURIComponent(status.sha)}`;
             const response = await fetchImpl(`${apiBase}/repos/${path}`, {
                 body: JSON.stringify({
-                    context: statusContext,
+                    context: STATUS_CONTEXT,
                     description: status.description.slice(0, MAX_DESCRIPTION),
                     state: status.state,
                     ...(status.targetUrl === undefined ? {} : { target_url: status.targetUrl }),

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { DurableObjectJurisdiction, ShardNamespaceLike } from "../src/resolve-shard";
-import { applyJurisdiction, resolveShard } from "../src/resolve-shard";
+import { applyJurisdiction, resolveShard, shardRpcRequest } from "../src/resolve-shard";
 
 const fakeStub = { fetch: async () => new Response("ok") };
 
@@ -204,5 +204,34 @@ describe("resolveShard", () => {
         const stub = resolveShard(pinned, "room-7");
 
         expect(stub).toBe(fakeStub);
+    });
+});
+
+describe("shardRpcRequest", () => {
+    it("builds a Request for a namespace that offers nothing cheaper", async () => {
+        expect.assertions(4);
+
+        const request = shardRpcRequest(createNamespace(), { "x-lunora-system": "1" }, "{}");
+
+        expect(request).toBeInstanceOf(Request);
+        expect(request.url).toBe("https://shard.internal/rpc");
+        expect(request.headers.get("x-lunora-system")).toBe("1");
+        await expect(request.text()).resolves.toBe("{}");
+    });
+
+    it("lets an in-process namespace build the request from its parts", () => {
+        expect.assertions(2);
+
+        const built = new Request("https://shard.internal/rpc");
+        const createRequest = vi.fn<NonNullable<ShardNamespaceLike["createRequest"]>>(() => built);
+        const { signal } = new AbortController();
+
+        expect(shardRpcRequest({ ...createNamespace(), createRequest }, { "x-lunora-system": "1" }, "{}", signal)).toBe(built);
+        expect(createRequest).toHaveBeenCalledExactlyOnceWith("https://shard.internal/rpc", {
+            body: "{}",
+            headers: { "x-lunora-system": "1" },
+            method: "POST",
+            signal,
+        });
     });
 });

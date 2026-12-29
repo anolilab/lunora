@@ -312,6 +312,13 @@ export const periodStartOf = (now: number): number => {
     return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
 };
 
+/** Epoch ms of the first instant of the UTC month before `now`'s. */
+export const previousPeriodStart = (now: number): number => {
+    const date = new Date(now);
+
+    return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - 1, 1);
+};
+
 /**
  * The running current-period spend an organization row carries for the
  * admission fast path (plan 365 D4): `spendNanoCents` accrued since

@@ -1,3 +1,7 @@
+## @lunora/platform [1.0.0-alpha.105](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.104...@lunora/platform@1.0.0-alpha.105) (2026-12-29)
+
+- perf(platform-node): call a shard without building a request (#2378)
+
 ## @lunora/platform [1.0.0-alpha.104](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.103...@lunora/platform@1.0.0-alpha.104) (2026-12-29)
 
 - fix!: correct misreported failures and remove unused and duplicate code (#2361)

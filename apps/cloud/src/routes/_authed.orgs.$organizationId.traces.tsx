@@ -11,12 +11,7 @@ const TracesSectionRoute = (): ReactElement => {
     const { preloaded } = Route.useLoaderData();
     const { traceId } = Route.useSearch();
 
-    // `key` on the trace id so a change to `?traceId=` remounts the section.
-    // `focusTraceId` is consumed as a one-shot `useState` seed inside, which only
-    // re-runs on mount — and the router remounts on a *route* change, not a
-    // search-param change. Without this, navigating from
-    // `/orgs/x/traces?traceId=A` to `/orgs/x/traces` (clicking the tab drops the
-    // search) left the previous trace filter on screen contradicting the URL.
+    // `key` remounts the section when `?traceId=` changes; see the logs route for why.
     return <TracesSection focusTraceId={traceId} key={traceId ?? ""} organizationId={organizationId as OrgId} preloaded={preloaded} />;
 };
 

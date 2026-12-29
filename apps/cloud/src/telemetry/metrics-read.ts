@@ -22,7 +22,7 @@
 import type { AnalyticsSqlRequest } from "@lunora/bindings/analytics-sql";
 
 import type { AnalyticsSqlCredentials } from "./ae-sql";
-import { analyticsEngineTable, bucketExpression, createRestAnalyticsSql, isoSeconds, KEY_SEPARATOR } from "./ae-sql";
+import { analyticsEngineTable, asNumber, asString, bucketExpression, createRestAnalyticsSql, isoSeconds, KEY_SEPARATOR } from "./ae-sql";
 
 /** One point on a metric's trend line: an epoch-ms bucket start + its bucket-averaged value. */
 export interface MetricSeriesPoint {
@@ -98,23 +98,6 @@ export const buildMetricSeriesQuery = (options: MetricQueryOptions): AnalyticsSq
         ].join(" "),
     };
 };
-
-/** Coerce an AE cell (the SQL API can hand 64-bit numbers back as numeric strings) to a finite number. */
-const asNumber = (value: unknown): number => {
-    if (typeof value === "number" && Number.isFinite(value)) {
-        return value;
-    }
-
-    if (typeof value === "string" && value.trim() !== "") {
-        const parsed = Number(value);
-
-        return Number.isFinite(parsed) ? parsed : 0;
-    }
-
-    return 0;
-};
-
-const asString = (value: unknown): string => (typeof value === "string" ? value : "");
 
 /**
  * Fold AE rows (`{ name, kind, functionPath, bucket, value }`, ordered by the

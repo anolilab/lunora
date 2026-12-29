@@ -17,14 +17,11 @@ import { accountTitle, missingPermissions, permissionLabel } from "./cloudflare-
 import { CloudflareUsageAlerts } from "./CloudflareUsageAlerts";
 import { ConnectCloudflareAccountDialog } from "./ConnectCloudflareAccountDialog";
 import { DisconnectCloudflareAccountDialog } from "./DisconnectCloudflareAccountDialog";
-import { projectNamesByHost } from "./host-projects";
+import { NO_PROJECTS, projectNamesByHost } from "./host-projects";
 import { HostEmpty, RelativeTime, StatusBadge } from "./section-ui";
 import type { SectionProps } from "./tabs";
 import type { OrgId } from "./types";
 import { useMyRole } from "./use-boxes";
-
-/** Stable empty list for an account no project uses (a fresh `[]` per row trips react-perf). */
-const NO_PROJECTS: ReadonlyArray<string> = [];
 
 /** The connect dialog's state: closed, connecting a new account, or rotating one connection's token. */
 type ConnectDialog = { mode: "closed" } | { mode: "connect" } | { account: CloudflareAccountView; mode: "rotate" };

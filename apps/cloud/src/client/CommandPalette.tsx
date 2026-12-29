@@ -41,11 +41,8 @@ const PaletteDialog = ({ commands, onClose }: Omit<CommandPaletteProps, "open">)
         }
     };
 
-    // A native <dialog> opened with showModal(), rather than a div with
-    // role="dialog": the platform then owns the focus trap (tab cannot escape to
-    // the page behind), the top layer, the backdrop, and Escape-to-close. The
-    // hand-rolled version had none of those — keyboard users could tab straight out
-    // of the palette into the obscured page underneath.
+    // A native <dialog> opened with showModal(), not a div with role="dialog": the platform
+    // then owns the focus trap, the top layer, the backdrop and Escape-to-close.
     const dialogRef = useRef<HTMLDialogElement>(null);
 
     useEffect(() => {
@@ -72,19 +69,13 @@ const PaletteDialog = ({ commands, onClose }: Omit<CommandPaletteProps, "open">)
                 onClose();
             }}
             onClick={(event) => {
-                // ::backdrop clicks land on the dialog element itself, so a hit that is
-                // not inside the panel is a backdrop hit — the old overlay behaviour.
-                // Compared as an EventTarget: `event.target` is the generic DOM type,
-                // and narrowing it to the ref's element type is what makes the identity
-                // check well-typed rather than a cross-type comparison.
+                // ::backdrop clicks target the dialog itself. The casts keep the comparison same-typed for lint.
                 if ((event.target as EventTarget | null) === (dialogRef.current as EventTarget | null)) {
                     onClose();
                 }
             }}
             onKeyDown={(event) => {
-                // The keyboard twin of the backdrop click above: Escape also
-                // reaches `onCancel`, but wiring it here too means the dismiss
-                // affordance is not mouse-only.
+                // The keyboard twin of the backdrop click above, so dismissing is not mouse-only.
                 if (event.key === "Escape") {
                     event.preventDefault();
                     onClose();

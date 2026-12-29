@@ -15,7 +15,7 @@
  * Field numbers follow opentelemetry-proto (trace/logs/metrics/common v1).
  */
 
-import type { OtlpLogsPayload, OtlpMetricsPayload, OtlpTracePayload } from "./otlp";
+import type { OtlpAnyValue, OtlpKeyValue, OtlpLogsPayload, OtlpMetricsPayload, OtlpTracePayload } from "./otlp";
 
 /** Protobuf wire types. */
 const WIRE_VARINT = 0;
@@ -201,12 +201,9 @@ const eachField = (reader: Reader, onField: (fieldNumber: number, wireType: numb
     }
 };
 
-type AnyValue = { boolValue?: boolean; doubleValue?: number; intValue?: string; stringValue?: string };
-type KeyValue = { key: string; value?: AnyValue };
-
 /** Reads a `common.v1.AnyValue` — only the scalar variants the decoders read. */
-const readAnyValue = (reader: Reader): AnyValue => {
-    const value: AnyValue = {};
+const readAnyValue = (reader: Reader): OtlpAnyValue => {
+    const value: OtlpAnyValue = {};
 
     eachField(reader, (field, wire) => {
         if (field === 1 && wire === WIRE_LEN) {
@@ -230,8 +227,8 @@ const readAnyValue = (reader: Reader): AnyValue => {
 };
 
 /** Reads a `common.v1.KeyValue`. */
-const readKeyValue = (reader: Reader): KeyValue => {
-    const entry: KeyValue = { key: "" };
+const readKeyValue = (reader: Reader): OtlpKeyValue => {
+    const entry: OtlpKeyValue = { key: "" };
 
     eachField(reader, (field, wire) => {
         if (field === 1 && wire === WIRE_LEN) {
@@ -248,9 +245,9 @@ const readKeyValue = (reader: Reader): KeyValue => {
     return entry;
 };
 
-/** A `{ attributes: [] }`-carrying message: collect repeated KeyValue at `field`. */
-const readAttributes = (reader: Reader, attributeField: number): KeyValue[] => {
-    const attributes: KeyValue[] = [];
+/** A `{ attributes: [] }`-carrying message: collect repeated OtlpKeyValue at `field`. */
+const readAttributes = (reader: Reader, attributeField: number): OtlpKeyValue[] => {
+    const attributes: OtlpKeyValue[] = [];
 
     eachField(reader, (field, wire) => {
         if (field === attributeField && wire === WIRE_LEN) {
@@ -269,7 +266,7 @@ const readAttributes = (reader: Reader, attributeField: number): KeyValue[] => {
 
 /** One decoded span, shaped like the JSON `OtlpSpan` the trace decoders read. */
 interface SpanOut {
-    attributes: KeyValue[];
+    attributes: OtlpKeyValue[];
     endTimeUnixNano?: string;
     name?: string;
     parentSpanId?: string;
@@ -386,6 +383,24 @@ const readResourceEnvelope = (reader: Reader, scopeKey: string, readScopeChild: 
     return entry;
 };
 
+/** Reads an export request: its repeated resource messages at field 1. */
+const readRoot = (bytes: Uint8Array, readResource: (reader: Reader) => unknown): unknown[] => {
+    const resources: unknown[] = [];
+    const root = new Reader(bytes);
+
+    eachField(root, (field, wire) => {
+        if (field === 1 && wire === WIRE_LEN) {
+            resources.push(readResource(root.message()));
+
+            return true;
+        }
+
+        return false;
+    });
+
+    return resources;
+};
+
 /**
  * A `ScopeX` message (`ScopeSpans`/`ScopeLogs`/`ScopeMetrics`): field 1 is the
  * instrumentation scope, field 2 the repeated item (span/log/metric). Identical
@@ -414,36 +429,29 @@ const readScopeEnvelope = (reader: Reader, itemKey: string, readItem: (reader: R
     return entry;
 };
 
-// ── Logs ────────────────────────────────────────────────────────────────────
-
 const readScopeSpans = (reader: Reader): Record<string, unknown> => readScopeEnvelope(reader, "spans", readSpan);
 
 const readResourceSpans = (reader: Reader): Record<string, unknown> => readResourceEnvelope(reader, "scopeSpans", readScopeSpans);
 
 /** Decode an OTLP/protobuf `ExportTraceServiceRequest` into the JSON payload shape. */
-export const decodeTracePayloadProto = (bytes: Uint8Array): OtlpTracePayload => {
-    const resourceSpans: unknown[] = [];
-    const root = new Reader(bytes);
+export const decodeTracePayloadProto = (bytes: Uint8Array): OtlpTracePayload => ({ resourceSpans: readRoot(bytes, readResourceSpans) }) as OtlpTracePayload;
 
-    eachField(root, (field, wire) => {
-        if (field === 1 && wire === WIRE_LEN) {
-            resourceSpans.push(readResourceSpans(root.message()));
+// ── Logs ────────────────────────────────────────────────────────────────────
 
-            return true;
-        }
-
-        return false;
-    });
-
-    return { resourceSpans } as OtlpTracePayload;
-};
+/** A LogRecord's timestamps, by field number: the event's own, and when the collector saw it. */
+const LOG_TIME_FIELDS: ReadonlyMap<number, string> = new Map([
+    [1, "timeUnixNano"],
+    [11, "observedTimeUnixNano"],
+]);
 
 const readLogRecord = (reader: Reader): Record<string, unknown> => {
-    const record: Record<string, unknown> = { attributes: [] as KeyValue[] };
+    const record: Record<string, unknown> = { attributes: [] as OtlpKeyValue[] };
 
     eachField(reader, (field, wire) => {
-        if (field === 1 && wire === WIRE_FIXED64) {
-            record.timeUnixNano = reader.fixed64String();
+        const time = LOG_TIME_FIELDS.get(field);
+
+        if (time !== undefined && wire === WIRE_FIXED64) {
+            record[time] = reader.fixed64String();
         } else if (field === 2 && wire === WIRE_VARINT) {
             record.severityNumber = reader.varintNumber();
         } else if (field === 3 && wire === WIRE_LEN) {
@@ -451,7 +459,7 @@ const readLogRecord = (reader: Reader): Record<string, unknown> => {
         } else if (field === 5 && wire === WIRE_LEN) {
             record.body = readAnyValue(reader.message());
         } else if (field === 6 && wire === WIRE_LEN) {
-            (record.attributes as KeyValue[]).push(readKeyValue(reader.message()));
+            (record.attributes as OtlpKeyValue[]).push(readKeyValue(reader.message()));
         } else if (field === 9 && wire === WIRE_LEN) {
             record.traceId = toHex(reader.readBytes());
         } else if (field === 10 && wire === WIRE_LEN) {
@@ -471,31 +479,16 @@ const readScopeLogs = (reader: Reader): Record<string, unknown> => readScopeEnve
 const readResourceLogs = (reader: Reader): Record<string, unknown> => readResourceEnvelope(reader, "scopeLogs", readScopeLogs);
 
 /** Decode an OTLP/protobuf `ExportLogsService` request into the JSON payload shape. */
-export const decodeLogsPayloadProto = (bytes: Uint8Array): OtlpLogsPayload => {
-    const resourceLogs: unknown[] = [];
-    const root = new Reader(bytes);
-
-    eachField(root, (field, wire) => {
-        if (field === 1 && wire === WIRE_LEN) {
-            resourceLogs.push(readResourceLogs(root.message()));
-
-            return true;
-        }
-
-        return false;
-    });
-
-    return { resourceLogs } as OtlpLogsPayload;
-};
+export const decodeLogsPayloadProto = (bytes: Uint8Array): OtlpLogsPayload => ({ resourceLogs: readRoot(bytes, readResourceLogs) }) as OtlpLogsPayload;
 
 // ── Metrics ─────────────────────────────────────────────────────────────────
 
 const readNumberDataPoint = (reader: Reader): Record<string, unknown> => {
-    const point: Record<string, unknown> = { attributes: [] as KeyValue[] };
+    const point: Record<string, unknown> = { attributes: [] as OtlpKeyValue[] };
 
     eachField(reader, (field, wire) => {
         if (field === 7 && wire === WIRE_LEN) {
-            (point.attributes as KeyValue[]).push(readKeyValue(reader.message()));
+            (point.attributes as OtlpKeyValue[]).push(readKeyValue(reader.message()));
         } else if (field === 3 && wire === WIRE_FIXED64) {
             point.timeUnixNano = reader.fixed64String();
         } else if (field === 4 && wire === WIRE_FIXED64) {
@@ -513,11 +506,11 @@ const readNumberDataPoint = (reader: Reader): Record<string, unknown> => {
 };
 
 const readHistogramDataPoint = (reader: Reader): Record<string, unknown> => {
-    const point: Record<string, unknown> = { attributes: [] as KeyValue[] };
+    const point: Record<string, unknown> = { attributes: [] as OtlpKeyValue[] };
 
     eachField(reader, (field, wire) => {
         if (field === 9 && wire === WIRE_LEN) {
-            (point.attributes as KeyValue[]).push(readKeyValue(reader.message()));
+            (point.attributes as OtlpKeyValue[]).push(readKeyValue(reader.message()));
         } else if (field === 3 && wire === WIRE_FIXED64) {
             point.timeUnixNano = reader.fixed64String();
         } else if (field === 5 && wire === WIRE_FIXED64) {
@@ -575,19 +568,5 @@ const readScopeMetrics = (reader: Reader): Record<string, unknown> => readScopeE
 const readResourceMetrics = (reader: Reader): Record<string, unknown> => readResourceEnvelope(reader, "scopeMetrics", readScopeMetrics);
 
 /** Decode an OTLP/protobuf `ExportMetricsServiceRequest` into the JSON payload shape. */
-export const decodeMetricsPayloadProto = (bytes: Uint8Array): OtlpMetricsPayload => {
-    const resourceMetrics: unknown[] = [];
-    const root = new Reader(bytes);
-
-    eachField(root, (field, wire) => {
-        if (field === 1 && wire === WIRE_LEN) {
-            resourceMetrics.push(readResourceMetrics(root.message()));
-
-            return true;
-        }
-
-        return false;
-    });
-
-    return { resourceMetrics } as OtlpMetricsPayload;
-};
+export const decodeMetricsPayloadProto = (bytes: Uint8Array): OtlpMetricsPayload =>
+    ({ resourceMetrics: readRoot(bytes, readResourceMetrics) }) as OtlpMetricsPayload;

@@ -10,45 +10,10 @@
  *   each span placed by its real `startedAt`/`durationMs` and indented by its
  *   depth under `parentSpanId` — a true span waterfall, not a log-gap timeline.
  */
+import type { SpanObservation } from "./otlp";
 
-/** One eval score on a generation span (`gen_ai.evaluation.&lt;name>.score`/`.label`), shown in the detail pane. */
-export interface SpanEvaluation {
-    label?: string;
-    name: string;
-    score: number;
-}
-
-/** One stored span, as both folds read it (a subset of the `observations` row). */
-export interface ObservationSpan {
-    /** Selected string span attributes (shown in the detail pane). */
-    attributes?: Record<string, string>;
-    /** Generation spans: completion token count. */
-    completionTokens?: number;
-    durationMs: number;
-    endedAt: number;
-    /** Generation spans: eval scores decoded from `gen_ai.evaluation.*`. */
-    evaluations?: SpanEvaluation[];
-    functionPath?: string;
-    /** Generation spans: the recorded prompt (opt-in on the emitter), truncated. */
-    input?: string;
-    /** Which instrumentation emitted the span; `generation` = an AI model call. */
-    kind?: "container" | "generation" | "worker";
-    level: "error" | "info";
-    /** Generation spans: the model id. */
-    model?: string;
-    name: string;
-    /** Generation spans: the recorded completion (opt-in on the emitter), truncated. */
-    output?: string;
-    parentSpanId?: string;
-    /** Generation spans: prompt token count. */
-    promptTokens?: number;
-    /** Generation spans: the conversation/thread id grouping turns into a session. */
-    sessionId?: string;
-    spanId: string;
-    startedAt: number;
-    statusMessage?: string;
-    traceId: string;
-}
+/** One stored span, as both folds read it: an `observations` row, whose `kind` may be absent. */
+export type ObservationSpan = Omit<SpanObservation, "kind" | "serviceName"> & { kind?: SpanObservation["kind"] };
 
 /** One trace, folded from its spans for the list. */
 export interface TraceRollup {

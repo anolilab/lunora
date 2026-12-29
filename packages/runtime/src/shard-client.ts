@@ -46,7 +46,7 @@ import { decodeWire, encodeWire } from "@lunora/wire";
 import { encodeIdentityHeader, encodeUserIdHeader } from "../../../shared/identity-header";
 import { ORIGIN_PAYWALL_APPLIED, ORIGIN_PAYWALL_HEADER } from "../../../shared/origin-paywall";
 import type { DurableObjectJurisdiction, ShardNamespaceLike } from "./resolve-shard";
-import { pinNamespace, resolveShard } from "./resolve-shard";
+import { pinNamespace, resolveShard, shardRpcRequest } from "./resolve-shard";
 
 /**
  * Structural mirror of `@lunora/client`'s `FunctionReference`, re-declared so this
@@ -288,14 +288,11 @@ const buildShardClient = (options: ShardClientOptions, resolveNamespace: () => S
                 headers["x-lunora-mutation-id"] = callOptions.mutationId;
             }
 
-            const response = await resolveShard(resolveNamespace(), shardKey).fetch(
-                new Request("https://shard.internal/rpc", {
-                    // Encode so exotic leaves (`bigint`, typed arrays, `NaN`) survive
-                    // the hop. A pure-JSON `args` encodes byte-identically.
-                    body: JSON.stringify({ args: encodeWire(args ?? {}), functionPath }),
-                    headers,
-                    method: "POST",
-                }),
+            const namespace = resolveNamespace();
+            // Encode so exotic leaves (`bigint`, typed arrays, `NaN`) survive
+            // the hop. A pure-JSON `args` encodes byte-identically.
+            const response = await resolveShard(namespace, shardKey).fetch(
+                shardRpcRequest(namespace, headers, JSON.stringify({ args: encodeWire(args ?? {}), functionPath })),
             );
 
             const statusText = response.statusText ? ` ${response.statusText}` : "";

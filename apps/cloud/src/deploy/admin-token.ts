@@ -1,11 +1,8 @@
 /**
- * Deployment admin-token at-rest encryption. The
- * platform mints a per-deployment admin token — the bearer the hosted-studio
- * admin proxy and the cron/queue fan-out present to a tenant Worker's
- * `/_lunora/*`. It used to be stored in plaintext in the control-plane D1, so a
- * database leak handed over every tenant. It is now sealed with the same
- * AES-256-GCM master key (`SECRET_ENCRYPTION_KEY`) as tenant secrets before
- * storage; only ciphertext + a per-token IV reach the database.
+ * Deployment admin-token at-rest encryption. The per-deployment admin token is
+ * the bearer for a tenant Worker's `/_lunora/*`, so it is sealed with the
+ * AES-256-GCM master key (`SECRET_ENCRYPTION_KEY`) before storage: a database
+ * leak must not hand over every tenant.
  *
  * The ciphertext is bound to the deployment row it belongs to
  * ({@link adminTokenAad}). Every path that unseals it sends the plaintext to that

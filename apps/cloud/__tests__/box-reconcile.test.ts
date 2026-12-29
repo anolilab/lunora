@@ -7,6 +7,7 @@ import { createHttpCloudflareApi, MAX_DNS_LIST_PAGES } from "../src/cloudflare/a
 import { DELETION_RETENTION_MS } from "../src/lib/deletion-retention";
 import { boxSlugOfRecord, reconcileBoxDns } from "../src/targets/celld-vps/dns";
 import { fakeControlPlaneDb } from "./_helpers/fake-control-plane-db";
+import memoryDnsZone from "./support/memory-dns-zone";
 
 const DOMAIN = "boxes.test";
 const NOW = 1_800_000_000_000;
@@ -14,50 +15,6 @@ const NOW = 1_800_000_000_000;
 const LIVE = "blive000001";
 const REVOKED = "brevoked001";
 const PURGED = "bpurged0001";
-
-/** A zone in memory behind the DNS methods; `fail` makes a method throw for matching names. */
-const memoryZone = (records: DnsRecord[], fail: { create?: string; delete?: string; list?: boolean } = {}) => {
-    let sequence = 0;
-    const writes: string[] = [];
-    const api: CloudflareApi = {
-        createCustomHostname: () => Promise.reject(new Error("unused")),
-        deleteCustomHostname: () => Promise.reject(new Error("unused")),
-        findCustomHostname: () => Promise.reject(new Error("unused")),
-        getCustomHostname: () => Promise.reject(new Error("unused")),
-        createDnsRecord: ({ content, name, type }) => {
-            if (fail.create !== undefined && name.includes(fail.create)) {
-                return Promise.reject(new Error("rate limited"));
-            }
-
-            sequence += 1;
-            records.push({ content, id: `new_${String(sequence)}`, name, type });
-            writes.push(`create ${type} ${name} ${content}`);
-
-            return Promise.resolve({ id: `new_${String(sequence)}` });
-        },
-        deleteDnsRecord: ({ id }) => {
-            const index = records.findIndex((record) => record.id === id);
-            const record = records[index];
-
-            if (fail.delete !== undefined && record?.name.includes(fail.delete)) {
-                return Promise.reject(new Error("upstream 500"));
-            }
-
-            writes.push(`delete ${record?.type ?? "?"} ${record?.name ?? "?"}`);
-            records.splice(index, 1);
-
-            return Promise.resolve();
-        },
-        exportD1Database: () => Promise.reject(new Error("unused")),
-        listDnsRecords: ({ name }) => Promise.resolve(records.filter((record) => record.name === name)),
-        listDnsRecordsUnder: ({ domain }) =>
-            fail.list === true
-                ? Promise.reject(new Error("cloudflare is down"))
-                : Promise.resolve({ records: records.filter((record) => record.name.endsWith(`.${domain}`)), truncated: false }),
-    };
-
-    return { api, records, writes };
-};
 
 const record = (id: string, name: string, content = "203.0.113.9", type = "A"): DnsRecord => {
     return { content, id, name, type };
@@ -93,7 +50,7 @@ describe(boxSlugOfRecord, () => {
 
 describe(reconcileBoxDns, () => {
     it("deletes orphans, keeps live records, recreates missing ones and leaves everything else alone", async () => {
-        const zone = memoryZone([...boxRecords(LIVE).slice(0, 1), ...boxRecords(REVOKED), ...boxRecords(PURGED), ...FOREIGN]);
+        const zone = memoryDnsZone([...boxRecords(LIVE).slice(0, 1), ...boxRecords(REVOKED), ...boxRecords(PURGED), ...FOREIGN]);
 
         const result = await reconcileBoxDns(zone.api, {
             domain: DOMAIN,
@@ -116,7 +73,7 @@ describe(reconcileBoxDns, () => {
 
     it("reads the live boxes only once the zone listing is in, so a box enrolled during the listing keeps its records", async () => {
         const fresh = "bfresh00001";
-        const zone = memoryZone([...boxRecords(LIVE)]);
+        const zone = memoryDnsZone([...boxRecords(LIVE)]);
         const live = [{ boxId: "box_live", ipv4: "203.0.113.9", slug: LIVE }];
         const { listDnsRecordsUnder } = zone.api;
 
@@ -136,7 +93,7 @@ describe(reconcileBoxDns, () => {
     });
 
     it("repoints a live box whose address changed", async () => {
-        const zone = memoryZone(boxRecords(LIVE, "198.51.100.7"));
+        const zone = memoryDnsZone(boxRecords(LIVE, "198.51.100.7"));
 
         await reconcileBoxDns(zone.api, {
             domain: DOMAIN,
@@ -152,7 +109,7 @@ describe(reconcileBoxDns, () => {
     });
 
     it("survives API errors: an orphan it could not delete is reported, a live box records why", async () => {
-        const zone = memoryZone([...boxRecords(REVOKED)], { create: LIVE, delete: REVOKED });
+        const zone = memoryDnsZone([...boxRecords(REVOKED)], { create: LIVE, delete: REVOKED });
 
         const result = await reconcileBoxDns(zone.api, {
             domain: DOMAIN,
@@ -166,7 +123,7 @@ describe(reconcileBoxDns, () => {
     });
 
     it("stops at its write budget", async () => {
-        const zone = memoryZone([...boxRecords(REVOKED), ...boxRecords(PURGED)]);
+        const zone = memoryDnsZone([...boxRecords(REVOKED), ...boxRecords(PURGED)]);
 
         const result = await reconcileBoxDns(zone.api, { domain: DOMAIN, live: () => Promise.resolve([]), maxWrites: 3, zoneId: "zone" });
 
@@ -175,7 +132,7 @@ describe(reconcileBoxDns, () => {
     });
 
     it("creates nothing from a truncated listing, where a 'missing' record may sit on an unread page", async () => {
-        const zone = memoryZone(boxRecords(REVOKED));
+        const zone = memoryDnsZone(boxRecords(REVOKED));
         const truncatedApi: CloudflareApi = {
             ...zone.api,
             listDnsRecordsUnder: async (input) => {
@@ -195,7 +152,7 @@ describe(reconcileBoxDns, () => {
 
     it("judges from a truncated listing only the boxes whose records it saw, so an unseen box keeps its dnsError", async () => {
         const unseen = "bunseen0001";
-        const zone = memoryZone(boxRecords(LIVE));
+        const zone = memoryDnsZone(boxRecords(LIVE));
         const truncatedApi: CloudflareApi = {
             ...zone.api,
             listDnsRecordsUnder: async (input) => {
@@ -224,7 +181,7 @@ describe(runBoxSweep, () => {
         return { _id: "box_live", ipv4: "203.0.113.9", organizationId: "org_1", slug: LIVE, status: "online", ...overrides };
     };
 
-    const sweep = (tables: Record<string, unknown[]>, zone: ReturnType<typeof memoryZone> | { unavailable: string }) => {
+    const sweep = (tables: Record<string, unknown[]>, zone: ReturnType<typeof memoryDnsZone> | { unavailable: string }) => {
         const patches: { id: string; patch: Record<string, unknown> }[] = [];
         const closed: string[] = [];
         const logs: string[] = [];
@@ -252,7 +209,7 @@ describe(runBoxSweep, () => {
     };
 
     it("retires the boxes of an organization due for erasure: revoked, disconnected, its records gone in the same pass", async () => {
-        const zone = memoryZone([...boxRecords(LIVE), ...boxRecords(PURGED)]);
+        const zone = memoryDnsZone([...boxRecords(LIVE), ...boxRecords(PURGED)]);
         const { closed, patches, run } = sweep(
             {
                 boxes: [
@@ -275,9 +232,17 @@ describe(runBoxSweep, () => {
         expect(zone.records.map((candidate) => candidate.name)).toStrictEqual([`*.${LIVE}.${DOMAIN}`, `${LIVE}.${DOMAIN}`]);
     });
 
+    it("deletes the records of a box whose revocation a status write overtook", async () => {
+        const zone = memoryDnsZone([...boxRecords(LIVE), ...boxRecords(REVOKED)]);
+        const { run } = sweep({ boxes: [box({}), box({ _id: "box_revoked", revokedAt: NOW - 1, slug: REVOKED })], organizations: [] }, zone);
+
+        await expect(run).resolves.toMatchObject({ dns: { deleted: 2 } });
+        expect(zone.records.map((candidate) => candidate.name)).toStrictEqual([`*.${LIVE}.${DOMAIN}`, `${LIVE}.${DOMAIN}`]);
+    });
+
     it("keeps the records of a box enrolled while the sweep runs", async () => {
         const fresh = "bfresh00001";
-        const zone = memoryZone([...boxRecords(LIVE)]);
+        const zone = memoryDnsZone([...boxRecords(LIVE)]);
         const boxes: Record<string, unknown>[] = [box({})];
         const { listDnsRecordsUnder } = zone.api;
 
@@ -302,7 +267,7 @@ describe(runBoxSweep, () => {
     });
 
     it("keeps a box in its organization's grace window untouched", async () => {
-        const zone = memoryZone(boxRecords(LIVE));
+        const zone = memoryDnsZone(boxRecords(LIVE));
         const { closed, patches, run } = sweep(
             { boxes: [box({ organizationId: "org_grace" })], organizations: [{ _id: "org_grace", deletionRequestedAt: NOW - 1000 }] },
             zone,
@@ -315,7 +280,7 @@ describe(runBoxSweep, () => {
     });
 
     it("records a DNS outcome only when it changed", async () => {
-        const zone = memoryZone([], { create: LIVE });
+        const zone = memoryDnsZone([], { create: LIVE });
         const { patches, run } = sweep(
             { boxes: [box({ _id: "box_live" }), box({ _id: "box_ok", dnsError: "old failure", ipv4: undefined, slug: "bok00000001" })], organizations: [] },
             zone,
@@ -341,7 +306,7 @@ describe(runBoxSweep, () => {
     });
 
     it("logs and returns when the zone cannot be listed, and a failed session close does not stop it", async () => {
-        const zone = memoryZone([], { list: true });
+        const zone = memoryDnsZone([], { list: true });
         const logs: string[] = [];
 
         await expect(

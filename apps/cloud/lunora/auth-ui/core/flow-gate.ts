@@ -66,21 +66,19 @@ const withEveryFlow = (enabled: boolean): Required<PluginFlags> => {
     return flags;
 };
 
+const isObjectLike = (value: unknown): value is object => value !== null && (typeof value === "object" || typeof value === "function");
+
 /**
  * Record which plugins a client was built with. Called by
  * `createLunoraAuthClient`; call it yourself if you build the client by hand and
  * want the cards to follow its plugin set.
  */
 const registerAuthClientPlugins = (authClient: unknown, plugins: PluginFlags = {}): void => {
-    if (typeof authClient !== "object" && typeof authClient !== "function") {
+    if (!isObjectLike(authClient)) {
         return;
     }
 
-    if (authClient === null) {
-        return;
-    }
-
-    const flags = withEveryFlow(false);
+    const flags = {} as Required<PluginFlags>;
 
     for (const flow of FLOW_NAMES) {
         flags[flow] = plugins[flow] ?? false;
@@ -94,7 +92,7 @@ const registerAuthClientPlugins = (authClient: unknown, plugins: PluginFlags = {
  * registered (see the note above about unknown clients).
  */
 const derivePluginFlags = (authClient: unknown): Required<PluginFlags> => {
-    if (authClient === null || (typeof authClient !== "object" && typeof authClient !== "function")) {
+    if (!isObjectLike(authClient)) {
         return withEveryFlow(true);
     }
 

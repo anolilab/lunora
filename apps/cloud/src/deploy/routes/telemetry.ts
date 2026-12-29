@@ -6,7 +6,7 @@ import type { OtlpTracePayload } from "../../telemetry/otlp";
 import { decodeObservations, decodeTelemetryEvents } from "../../telemetry/otlp";
 import { ORG_ADMINS_DESTINATION } from "../../telemetry/recipients";
 import { createCloudflareTelemetryStore } from "../../telemetry/store";
-import { OtlpBodyTooLargeError, readAllCapped } from "./otlp";
+import { MAX_OTLP_ERROR_EVENTS, MAX_OTLP_OBSERVATIONS, OtlpBodyTooLargeError, readAllCapped } from "./otlp";
 import type { RouterEnv } from "./shared";
 import { isOptionalString, jsonError, nonEmptyString, rejected, requireContext } from "./shared";
 
@@ -61,13 +61,13 @@ export const handleTelemetryRoute = async (request: Request, environment: Router
         return jsonError(400, "deployKey and organizationId are required strings");
     }
 
-    // `telemetry.ingest` refuses more than 500 events outright; trim like the
+    // `telemetry.ingest` refuses more events than this outright; trim like the
     // observations, and archive only what was ingested so the two agree.
-    const events = decodeTelemetryEvents(body).slice(0, 500);
+    const events = decodeTelemetryEvents(body).slice(0, MAX_OTLP_ERROR_EVENTS);
     // Every span (not just the error spans `events` keeps) → observations for
     // Traces. Sliced to the mutation's per-call cap so an oversized batch trims
     // rather than rejecting the whole ingest (and losing the Issue fold with it).
-    const observations = decodeObservations(body).slice(0, 1000);
+    const observations = decodeObservations(body).slice(0, MAX_OTLP_OBSERVATIONS);
 
     try {
         const result = await context.runMutation<{ alerts: string[]; incidents: number; issues: number }>(api.telemetry.ingest, {

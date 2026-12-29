@@ -2,6 +2,10 @@
     "name": "lunora",
     "tags": ["type:package", "category:runtime"],
     "targets": {
+        "lint:types": {
+            "cache": true,
+            "dependsOn": ["build", "^build", "default", "^public"]
+        },
         "test": {
             "cache": true,
             "dependsOn": ["build", "^build"],

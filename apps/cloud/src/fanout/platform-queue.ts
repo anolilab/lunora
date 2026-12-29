@@ -234,31 +234,16 @@ const readQueueTarget = async (queue: string, ports: QueueDeliveryPorts): Promis
 
 /** Route one batch to its tenant, then ack or retry each message. */
 export const deliverQueueBatch = async (batch: QueueBatchLike, ports: QueueDeliveryPorts): Promise<void> => {
-    // No dispatcher target has an in-network path bound here: nothing can
-    // deliver, so the whole batch waits for one — delayed like an ownerless batch,
-    // since a binding gap clears on a deploy, and immediate retries would spend
-    // the queue's `max_retries` before it does.
-    if (ports.dispatches.size === 0) {
+    // With no dispatcher bound nothing can deliver, so the batch waits like an
+    // ownerless one: a binding gap clears on a deploy, and immediate retries would
+    // spend the queue's `max_retries` before it does.
+    const target = ports.dispatches.size === 0 ? undefined : await readQueueTarget(batch.queue, ports);
+
+    if (target === undefined || target.kind === "held") {
+        const delaySeconds = target === undefined ? OWNERLESS_RETRY_DELAY_SECONDS : HELD_RETRY_DELAY_SECONDS;
+
         batch.messages.forEach((message) => {
-            message.retry({ delaySeconds: OWNERLESS_RETRY_DELAY_SECONDS });
-        });
-
-        return;
-    }
-
-    const target = await readQueueTarget(batch.queue, ports);
-
-    if (target?.kind === "held") {
-        batch.messages.forEach((message) => {
-            message.retry({ delaySeconds: HELD_RETRY_DELAY_SECONDS });
-        });
-
-        return;
-    }
-
-    if (target === undefined) {
-        batch.messages.forEach((message) => {
-            message.retry({ delaySeconds: OWNERLESS_RETRY_DELAY_SECONDS });
+            message.retry({ delaySeconds });
         });
 
         return;

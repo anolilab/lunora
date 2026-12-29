@@ -5,6 +5,7 @@ import { isBoxPublicKey } from "../src/boxes/encoding";
 import { ENROLMENT_TTL_MS, installCommandFor, mintBoxSlug, mintEnrolmentToken } from "../src/boxes/enrolment";
 import type { StoredReleaseSummary } from "../src/boxes/hostd-releases";
 import { installerSha256Of, newestStableRelease, refusesWithoutDowngrade } from "../src/boxes/hostd-releases";
+import { isRevoked } from "../src/boxes/revocation";
 import { boxDomainOf } from "../src/boxes/urls";
 import { sha256Hex } from "../src/deploy/keys";
 import type { BoxVersions, FleetSummary } from "../src/hostd/protocol";
@@ -17,6 +18,7 @@ import { action, internalMutation, internalQuery, mutation, query, v } from "./_
 import { assertMember, assertRowInOrg } from "./authz";
 import { assertWithinQuota, orgLimit } from "./entitlements";
 import { rateLimit } from "./guards";
+import { collectAll } from "./paginate";
 import { boundedString, LIMITS } from "./validators";
 
 /**
@@ -43,7 +45,7 @@ type BoxRow = Document_<"boxes">;
 const activeBoxCount = async (context: QueryContext, organizationId: Id<"organizations">): Promise<number> => {
     const { page } = await context.db.boxes.findMany({ where: { organizationId } });
 
-    return (page as BoxRow[]).filter((row) => row.status !== "revoked").length;
+    return (page as BoxRow[]).filter((row) => !isRevoked(row)).length;
 };
 
 /** A box as the studio sees it. Explicitly projected, so a column added to the row later is not exposed by default. */
@@ -94,11 +96,11 @@ const toBoxView = (row: BoxRow, latest: BoxVersions | null = null): BoxView => {
         createdAt: row.createdAt,
         name: row.name,
         organizationId: row.organizationId,
-        outdated: latest !== null && row.versions != null && row.status !== "revoked" && row.versions.celld !== latest.celld,
+        outdated: latest !== null && row.versions != null && !isRevoked(row) && row.versions.celld !== latest.celld,
         publicKey: row.publicKey,
         singleTrust: row.singleTrust,
         slug: row.slug,
-        status: row.status,
+        status: isRevoked(row) ? "revoked" : row.status,
         ...present("desiredReleaseId", row.desiredReleaseId),
         ...present("dnsError", row.dnsError),
         ...present("enrolledAt", row.enrolledAt),
@@ -295,7 +297,7 @@ export const authorizeDiagnose = internalMutation
 
         const row = (await context.db.get("boxes", id)) as BoxRow;
 
-        if (row.status === "revoked") {
+        if (isRevoked(row)) {
             throw new LunoraError("CONFLICT", "this box is revoked; it takes no more jobs");
         }
 
@@ -378,7 +380,7 @@ export const enrol = internalMutation
         if (enrolment.usedAt != null) {
             const existing = enrolment.boxId == null ? null : await context.db.get("boxes", enrolment.boxId);
 
-            if (existing?.publicKey === args.publicKey && existing.status !== "revoked") {
+            if (existing?.publicKey === args.publicKey && !isRevoked(existing)) {
                 return {
                     boxId: existing._id,
                     created: false,
@@ -460,7 +462,7 @@ export const identity = internalQuery
         }): Promise<null | { organizationId: Id<"organizations">; publicKey: string; revoked: boolean; slug: string }> => {
             const row = await context.db.get("boxes", boxId);
 
-            return row ? { organizationId: row.organizationId, publicKey: row.publicKey, revoked: row.status === "revoked", slug: row.slug } : null;
+            return row ? { organizationId: row.organizationId, publicKey: row.publicKey, revoked: isRevoked(row), slug: row.slug } : null;
         },
     );
 
@@ -490,7 +492,7 @@ export const ownsDeployment = internalQuery
 
         return (
             box !== null &&
-            box.status !== "revoked" &&
+            !isRevoked(box) &&
             project?.placementRef === boxId &&
             project.organizationId === box.organizationId &&
             deployment.organizationId === box.organizationId
@@ -539,10 +541,12 @@ export const setDesiredRelease = internalMutation
             throw new LunoraError("NOT_FOUND", `no stored hostd release ${releaseId}`);
         }
 
-        const everyBox = boxIds === undefined ? await context.db.boxes.findMany({}) : undefined;
-        const fetched = everyBox === undefined ? await Promise.all((boxIds ?? []).map((id) => context.db.get("boxes", id))) : [];
-        const rows = everyBox === undefined ? fetched.filter((row): row is BoxRow => row !== null) : (everyBox.page as BoxRow[]);
-        const live = rows.filter((row) => row.status !== "revoked");
+        const named = boxIds === undefined ? undefined : await Promise.all(boxIds.map((id) => context.db.get("boxes", id)));
+        const rows =
+            named === undefined
+                ? await collectAll<BoxRow>((cursor) => context.db.boxes.findMany({ cursor }))
+                : named.filter((row): row is BoxRow => row !== null);
+        const live = rows.filter((row) => !isRevoked(row));
         const release = releases[0] as { versions: BoxVersions };
         // The box refuses an older release unless its job allows the downgrade, and a desired
         // release it refuses is re-sent on every reconnect, so such a box is never pointed at it.

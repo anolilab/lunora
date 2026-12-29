@@ -40,12 +40,9 @@ const buildBoxFrom = (environment: Record<string, unknown>): ContainerAccessor =
  * A port that cannot run until the platform is provisioned, failing with the
  * reason.
  *
- * That failure is the point. Before the dispatcher was wired, a pushed build sat
- * `pending` with nobody to claim it and was failed 24 hours later by the expiry
- * cron, with no explanation anywhere. Failing in the first minute, with the cause
- * written to `buildLogs`, is strictly better than silence. The message carries
- * {@link UNCONFIGURED_MARKER}, which keeps the platform's own missing
- * infrastructure from reading as the tenant's failure (see `runner.ts`).
+ * Failing at once, with the cause in `buildLogs`, beats a silent `pending`. The
+ * message carries {@link UNCONFIGURED_MARKER}, so a platform gap does not read
+ * as the tenant's failure (see `runner.ts`).
  */
 const unconfigured = (what: string, why: string) => (): never => {
     throw new LunoraError("INTERNAL", `build ${what} ${UNCONFIGURED_MARKER} ${why}`);

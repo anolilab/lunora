@@ -27,6 +27,18 @@ import type { MemoryStore } from "./support/memory-store";
  * the Worker each way, and how a failing converge is recorded, retried and paced.
  */
 
+/** A failed release newer than `acme`'s live one, which may still be on its Worker. */
+const failedRelease = () =>
+    deployment("d_acme2", {
+        alias: "acme",
+        createdAt: 5,
+        projectId: "p_acme",
+        provisioningAt: 6,
+        status: "failed",
+        target: "cloudflare-wfp",
+        verifyingAt: 7,
+    });
+
 describe(syncSuspensionHalts, () => {
     it("halts every live alias on a suspension the setting covers — but not a box's", async () => {
         const { database } = await world({ suspendedAt: NOW - 1, suspendedReason: "spend-cap" });
@@ -189,17 +201,7 @@ describe(runHaltConverges, () => {
         const { converged, database, deps, releases } = await world(
             {},
             {
-                deployments: [
-                    deployment("d_acme2", {
-                        alias: "acme",
-                        createdAt: 5,
-                        projectId: "p_acme",
-                        provisioningAt: 6,
-                        status: "failed",
-                        target: "cloudflare-wfp",
-                        verifyingAt: 7,
-                    }),
-                ],
+                deployments: [failedRelease()],
             },
         );
 
@@ -216,17 +218,7 @@ describe(runHaltConverges, () => {
         const { converged, database, deps } = await world(
             {},
             {
-                deployments: [
-                    deployment("d_acme2", {
-                        alias: "acme",
-                        createdAt: 5,
-                        projectId: "p_acme",
-                        provisioningAt: 6,
-                        status: "failed",
-                        target: "cloudflare-wfp",
-                        verifyingAt: 7,
-                    }),
-                ],
+                deployments: [failedRelease()],
             },
         );
         const logged: string[] = [];
@@ -386,17 +378,7 @@ describe(runHaltConverges, () => {
         const { converged, database, deps, releases } = await world(
             {},
             {
-                deployments: [
-                    deployment("d_acme2", {
-                        alias: "acme",
-                        createdAt: 5,
-                        projectId: "p_acme",
-                        provisioningAt: 6,
-                        status: "failed",
-                        target: "cloudflare-wfp",
-                        verifyingAt: 7,
-                    }),
-                ],
+                deployments: [failedRelease()],
             },
         );
 

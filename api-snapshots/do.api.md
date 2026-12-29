@@ -84,7 +84,7 @@ interface DispatchBookmark {
 ### `DurableObjectHandlers` (interface)
 
 ```ts
-interface DurableObjectHandlers {
+interface DurableObjectHandlers extends ShardRequestTarget {
     alarm?: (alarmInfo?: AlarmInvocationInfo) => Promise<void> | void;
     fetch?: (request: Request) => Promise<Response> | Response;
     webSocketClose?: (ws: WebSocket, code: number, reason: string, wasClean: boolean) => Promise<void> | void;
@@ -458,6 +458,7 @@ abstract class ShardDO {
     protected readonly secretValues: SecretValueHost;
     constructor(state: ShardDOState, env: unknown, options?: ShardDOOptions);
     fetch(request: Request): Promise<Response>;
+    get takesShardRequest(): boolean;
     webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void>;
     webSocketClose(rawSocket: WebSocket, _code: number, _reason: string, _wasClean: boolean): Promise<void>;
     webSocketError(rawSocket: WebSocket, error: unknown): Promise<void>;

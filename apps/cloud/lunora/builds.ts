@@ -459,12 +459,7 @@ const CLAIM_SCAN = 50;
 export const claimNext = internalMutation.input({ runnerId: v.string() }).mutation(async ({ ctx: context, args: { runnerId } }): Promise<ClaimResult> => {
     const { now } = context;
 
-    // Two bounded, status-scoped reads rather than one page of EVERY build.
-    // `findMany({})` returned an arbitrary 1000-row slice across all statuses
-    // and filtered afterwards, so on any real fleet the page filled with
-    // finished builds and a queued one was simply never claimed — the queue
-    // stalled while the sweep reported success, and `expireStale` failed the
-    // build 24 hours later with no explanation.
+    // Two bounded, status-scoped reads: one unfiltered page fills with finished builds and starves the queue.
     const [pendingPage, buildingPage] = await Promise.all([
         context.db.builds.findMany({ limit: CLAIM_SCAN, orderBy: [{ createdAt: "asc" }], where: { status: "pending" } }),
         context.db.builds.findMany({ limit: CLAIM_SCAN, orderBy: [{ createdAt: "asc" }], where: { status: "building" } }),
@@ -858,12 +853,13 @@ export const PENDING_EXPIRY_MS = 24 * 60 * 60 * 1000;
  */
 export const expireStale = internalMutation.mutation(async ({ ctx: context }): Promise<{ expired: number }> => {
     const { now } = context;
-    const { page } = await context.db.builds.findMany({});
-    const stale = page.filter(
-        (build) =>
-            (build.status === "pending" && now - build.createdAt > PENDING_EXPIRY_MS) ||
-            (build.status === "building" && build.processingStartedAt != null && now - build.processingStartedAt > 4 * LEASE_STALE_MS),
-    );
+    // Filtered in the query: finished builds are kept, so they would fill an unfiltered page and
+    // hide the stale ones. Every row read here is failed below, so a backlog past one page drains over later runs.
+    const [pendingPage, buildingPage] = await Promise.all([
+        context.db.builds.findMany({ where: { createdAt: { lt: now - PENDING_EXPIRY_MS }, status: "pending" } }),
+        context.db.builds.findMany({ where: { processingStartedAt: { lt: now - 4 * LEASE_STALE_MS }, status: "building" } }),
+    ]);
+    const stale = [...pendingPage.page, ...buildingPage.page];
 
     for (const build of stale) {
         // eslint-disable-next-line no-await-in-loop -- small batch; sequential keeps the writer simple

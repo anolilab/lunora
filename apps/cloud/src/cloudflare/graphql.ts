@@ -7,6 +7,7 @@
  * The token travels only in the `authorization` header. Errors are built from
  * the status and Cloudflare's own error text, which never echoes the token.
  */
+import stripTrailingSlashes from "../lib/strip-trailing-slashes";
 import type { CloudflareAccountAccess } from "./fetch";
 import { CLOUDFLARE_API_ROOT, CloudflareTokenError } from "./fetch";
 
@@ -44,7 +45,7 @@ interface GraphqlResponse<T> {
  * @throws {Error} on any other failure (a non-2xx, or no `data`), with Cloudflare's error text.
  */
 export const cloudflareGraphql = async <T>(access: CloudflareAccountAccess, query: string, variables: Record<string, unknown> = {}): Promise<T> => {
-    const root = access.baseUrl ?? CLOUDFLARE_API_ROOT;
+    const root = stripTrailingSlashes(access.baseUrl ?? CLOUDFLARE_API_ROOT);
     const response = await (access.fetch ?? globalThis.fetch)(`${root}/graphql`, {
         body: JSON.stringify({ query, variables }),
         headers: { authorization: `Bearer ${access.apiToken}`, "content-type": "application/json" },

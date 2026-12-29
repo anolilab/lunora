@@ -8,7 +8,7 @@ import { endInstallBadge, restoreInstallBadge } from "../src/catalog/install-bad
 import type { StoredAdminToken } from "../src/deploy/admin-token";
 import { storedAdminTokenOf } from "../src/deploy/admin-token";
 import { sha256Hex } from "../src/deploy/keys";
-import { previewExpiry } from "../src/deploy/preview";
+import { PREVIEW_TTL_MS } from "../src/deploy/preview";
 import { assertStatusMove } from "../src/deploy/status-transitions";
 import { PLAIN_WORKER_NO_ADMIN, RUNTIME_LABELS, storedRuntime } from "../src/project-runtime";
 import type { TargetId } from "../src/provision-contract";
@@ -20,7 +20,7 @@ import { internalMutation, internalQuery, mutation, query, v } from "./_generate
 import { assertMember, authorizeDeployKeyForKind } from "./authz";
 import { installedProjects } from "./builds";
 import { claimDeploymentAlias, refuseWhileTearingDown } from "./deployment-aliases";
-import { installBadgeOf, isWebUrl, onEnter, PHASE_TIMESTAMP, projectNameOf, releaseDetail } from "./deployment-lifecycle";
+import { destroyDeployments, installBadgeOf, isWebUrl, onEnter, PHASE_TIMESTAMP, projectNameOf, releaseDetail } from "./deployment-lifecycle";
 import { orgEntitlements } from "./entitlements";
 import { rateLimit } from "./guards";
 import { assertProjectNotHalted } from "./halts";
@@ -195,18 +195,9 @@ export const adminTarget = internalQuery
             ctx: context,
             args: { adminMethod, adminPath, deploymentId, organizationId },
         }): Promise<null | (StoredAdminToken & { deploymentId: Id<"deployments">; organizationId: Id<"organizations">; url: string })> => {
-            // Not bare `assertMember`. This resolves the tenant's ADMIN bearer for
-            // the studio proxy, which forwards writes to the tenant's own admin
-            // API — so a `viewer`, whose whole role is read-only, was able to
-            // mutate tenant data through it. Roles are named explicitly here
-            // rather than at the route, because the token is handed out here.
-            // Internal, and handed the verb and path the proxy will forward: the role
-            // is decided here from the action itself, never from a flag a caller sets,
-            // and no browser can call this to collect a target for some other request.
-            // A member gets the named reads only; anything else — impersonating or
-            // removing an end user, a CDC apply, an export — is owner/admin. The
-            // caller's identity still applies: the HTTP route's internal call runs
-            // under the session it was made with.
+            // This hands out the tenant's ADMIN bearer and the proxy forwards writes with it, so the roles come
+            // from the verb and path here, never from a caller's flag: a member gets the named reads only,
+            // anything else (impersonate or remove an end user, CDC apply, export) is owner/admin.
             await assertMember(context, organizationId, adminRequestRoles(adminMethod, adminPath));
 
             const deployment = await context.db.get("deployments", deploymentId);
@@ -328,20 +319,6 @@ export const planForScript = query
         };
     });
 
-/** A project's deployments, newest first. Caller must be a member of the org. */
-
-/**
- * A deployment as the dashboard sees it — the stored row minus its admin token.
- *
- * The projection is the whole point. `deployments` stores the tenant admin bearer
- * (sealed as `adminTokenCiphertext`/`adminTokenIv`, and in plaintext on a
- * deployment with no master key configured), and this query is authorized for any
- * org MEMBER. Returning the row verbatim — which it did — handed every member a
- * credential that proxies into that tenant's `/_lunora/admin/*` API. Nothing
- * failed and nothing logged it: the `Promise&lt;DeploymentRow[]>` annotation is
- * compile-time only and strips nothing at the wire.
- */
-
 /** The columns `toDeploymentView` writes, typed as the stored row types them. */
 type DeploymentView = Pick<
     DeploymentRow,
@@ -352,24 +329,21 @@ type DeploymentView = Pick<
     | "bundleHash"
     | "createdAt"
     | "createdBy"
-    | "cronSpecs"
-    | "durableObjectClasses"
     | "expiresAt"
     | "kind"
     | "organizationId"
     | "projectId"
-    | "runtime"
     | "scriptName"
     | "status"
     | "updatedAt"
     | "url"
-    | "verifyingAt"
     | "version"
-> & {
-    target?: string;
-};
+>;
 
-/** Drop the admin-token fields from a stored row. */
+/**
+ * Drop the admin-token fields from a stored row. Any org member can list these rows,
+ * and the admin bearer proxies into the tenant's `/_lunora/admin/*` API.
+ */
 export const toDeploymentView = (row: DeploymentRow): DeploymentView => {
     // Built by naming what is KEPT rather than destructuring away what is dropped:
     // a rest-spread would silently carry any future column, which is precisely how
@@ -394,6 +368,7 @@ export const toDeploymentView = (row: DeploymentRow): DeploymentView => {
     };
 };
 
+/** A project's deployments, newest first. Caller must be a member of the org. */
 export const listByProject = query
     .input({ organizationId: v.id("organizations"), projectId: v.id("projects") })
     .query(async ({ ctx: context, args: { organizationId, projectId } }): Promise<DeploymentView[]> => {
@@ -559,7 +534,7 @@ export const create = mutation
             createdAt: now,
             createdBy,
             // Previews are TTL'd; the cleanup cron tears down expired ones (§2.3).
-            ...(arguments_.kind === "preview" ? { expiresAt: previewExpiry(now) } : {}),
+            ...(arguments_.kind === "preview" ? { expiresAt: now + PREVIEW_TTL_MS } : {}),
             kind: arguments_.kind,
             organizationId: project.organizationId,
             projectId: arguments_.projectId, // secret-scanner:allow -- domain field name, not a Cypress projectId
@@ -713,11 +688,7 @@ export const activate = mutation
         const movesPointer = deployment.kind === "production" && project?.activeDeploymentId !== id;
 
         await pointProjectAt(context, deployment);
-        // `activate` is the CI path — the most frequent pointer swap on the
-        // platform — and it was the only one of the five that wrote no audit row.
-        // "Who moved this project's stable URL, and when" was answerable for a
-        // manual rollback or a promoted canary and unanswerable for an ordinary
-        // release, which is the case incident forensics actually asks about.
+        // Every pointer swap is audited, the routine CI activation included.
         await context.db.insert("auditLog", {
             action: "deployment.activate",
             actorUserId: deployKey ? "deploy-key" : (context.auth.userId ?? "unknown"),
@@ -733,7 +704,7 @@ export const activate = mutation
                 deployment.organizationId,
                 "deployment.live",
                 {
-                    detail: releaseDetail(deployment, undefined),
+                    detail: releaseDetail(deployment),
                     project: project?.name ?? "project",
                 },
                 `deployment.live:${id}:${project?.activeDeploymentId ?? ""}`,
@@ -899,11 +870,9 @@ export const SUPERSEDED_RETENTION = 3;
  * SYSTEM only (cron dispatch).
  */
 export const pruneSuperseded = internalMutation.mutation(async ({ ctx: context }): Promise<{ pruned: number }> => {
-    const { now } = context;
-    // Filter in the QUERY, not after it. `findMany({})` returns one 1000-row page, so
-    // filtering afterwards meant live/failed/destroyed rows could fill the page and
-    // starve the superseded ones this prune exists to collect.
-    const { page: superseded } = await context.db.deployments.findMany({ where: { status: "superseded" } });
+    // Filtered in the query, so live and destroyed rows are not read, and drained: the releases
+    // kept per alias stay `superseded`, so with enough aliases they alone fill a page.
+    const superseded = await collectAll<DeploymentRow>((cursor) => context.db.deployments.findMany({ cursor, where: { status: "superseded" } }));
 
     const byProjectKind = new Map<string, DeploymentRow[]>();
 
@@ -917,14 +886,7 @@ export const pruneSuperseded = internalMutation.mutation(async ({ ctx: context }
 
     const excess = [...byProjectKind.values()].flatMap((group) => group.toSorted((a, b) => b.createdAt - a.createdAt).slice(SUPERSEDED_RETENTION));
 
-    for (const deployment of excess) {
-        assertStatusMove(deployment.status, "destroyed");
-    }
-
-    for (const deployment of excess) {
-        // eslint-disable-next-line no-await-in-loop -- small batch; sequential keeps the writer simple
-        await context.db.patch("deployments", deployment._id, { destroyedAt: now, status: "destroyed", updatedAt: now });
-    }
+    await destroyDeployments(context, excess);
 
     return { pruned: excess.length };
 });
@@ -938,23 +900,16 @@ export const pruneSuperseded = internalMutation.mutation(async ({ ctx: context }
  */
 export const cleanupExpiredPreviews = internalMutation.mutation(async ({ ctx: context }): Promise<{ destroyed: number }> => {
     const { now } = context;
-    const { page } = await context.db.deployments.findMany({ where: { kind: "preview" } });
-
-    const expired = page.filter((deployment) => deployment.status !== "destroyed" && deployment.expiresAt != null && deployment.expiresAt < now);
+    // Filtered in the query: destroyed previews are kept, so they would fill the page and hide the
+    // expired ones. Every row read here is destroyed below, so a backlog past one page drains over later runs.
+    const { page: expired } = await context.db.deployments.findMany({ where: { expiresAt: { lt: now }, kind: "preview", status: { ne: "destroyed" } } });
 
     // One name lookup per project, all at once, rather than one per expired preview.
     const projectIds = [...new Set(expired.map((deployment) => deployment.projectId))];
     const names = new Map(await Promise.all(projectIds.map(async (projectId) => [projectId, await projectNameOf(context, projectId)] as const)));
 
-    for (const deployment of expired) {
-        assertStatusMove(deployment.status, "destroyed");
-    }
-
-    for (const deployment of expired) {
-        // eslint-disable-next-line no-await-in-loop -- small batch; sequential keeps the writer simple
-        await context.db.patch("deployments", deployment._id, { destroyedAt: now, status: "destroyed", updatedAt: now });
-        // eslint-disable-next-line no-await-in-loop -- see above
-        await enqueueNotification(
+    await destroyDeployments(context, expired, (deployment) =>
+        enqueueNotification(
             context,
             deployment.organizationId,
             "preview.expired",
@@ -963,8 +918,8 @@ export const cleanupExpiredPreviews = internalMutation.mutation(async ({ ctx: co
                 project: names.get(deployment.projectId) ?? "",
             },
             `preview.expired:${deployment._id}`,
-        );
-    }
+        ),
+    );
 
     return { destroyed: expired.length };
 });
@@ -980,7 +935,6 @@ export const cleanupExpiredPreviews = internalMutation.mutation(async ({ ctx: co
 export const closePreview = internalMutation
     .input({ branch: boundedString(LIMITS.gitRef), installationId: v.number(), repository: boundedString(LIMITS.token) })
     .mutation(async ({ ctx: context, args: { branch, installationId, repository } }): Promise<{ destroyed: number }> => {
-        const { now } = context;
         const open: DeploymentRow[] = [];
 
         for (const project of await installedProjects(context, repository, installationId)) {
@@ -992,14 +946,7 @@ export const closePreview = internalMutation
             open.push(...rows.filter((deployment) => deployment.status !== "destroyed"));
         }
 
-        for (const deployment of open) {
-            assertStatusMove(deployment.status, "destroyed");
-        }
-
-        for (const deployment of open) {
-            // eslint-disable-next-line no-await-in-loop -- one branch's releases; sequential keeps the writer simple
-            await context.db.patch("deployments", deployment._id, { destroyedAt: now, status: "destroyed", updatedAt: now });
-        }
+        await destroyDeployments(context, open);
 
         return { destroyed: open.length };
     });

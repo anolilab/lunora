@@ -141,13 +141,6 @@ interface AuthUIConfig {
     discover?: boolean;
 
     /**
-     * Password rules, meant to mirror what your server enforces. Left unset it
-     * is better-auth's own default (8–128, no composition rules); set it to
-     * whatever `emailAndPassword` is configured with so the form and the server
-     * agree. See `password-policy.ts`.
-     */
-
-    /**
      * How a forgotten password is recovered.
      *
      * `"link"` (the default) posts to `/request-password-reset`, which needs
@@ -199,6 +192,13 @@ interface AuthUIConfig {
          */
         teams?: boolean;
     };
+
+    /**
+     * Password rules, meant to mirror what your server enforces. Left unset it
+     * is better-auth's own default (8–128, no composition rules); set it to
+     * whatever `emailAndPassword` is configured with so the form and the server
+     * agree. See `password-policy.ts`.
+     */
     password?: PasswordPolicy;
     plugins?: PluginFlags;
     redirects?: RedirectConfig;

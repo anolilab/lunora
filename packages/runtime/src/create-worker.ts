@@ -124,14 +124,14 @@ import { createDefaultShardRegistry, createQueryCoordinator, refreshedShardHeade
 import { isRefusal, logRefusal, reportShardRefusal } from "./refusal-log";
 import { resolveRelationHopKey } from "./relation-hop-key";
 import type { DurableObjectJurisdiction, ResolvedShard, ShardNamespaceLike } from "./resolve-shard";
-import { pinNamespace, resolveShard } from "./resolve-shard";
+import { pinNamespace, resolveShard, shardRpcRequest } from "./resolve-shard";
 import { createResourceAttributeResolver } from "./resource-detect";
 import type { RestInvoke, RestRateLimit } from "./rest-routes";
 import { buildRestRoutes } from "./rest-routes";
 import { buildScheduledAdminRoutes } from "./scheduled-admin-routes";
 import { runScheduledBackup } from "./scheduled-backup";
 import type { SecurityOptions } from "./security-headers";
-import { decorateResponse, enforceOrigin, enforceWebSocketOrigin, handleCorsPreflight, resolveSecurity } from "./security-headers";
+import { decorateOwnResponse, decorateResponse, enforceOrigin, enforceWebSocketOrigin, handleCorsPreflight, resolveSecurity } from "./security-headers";
 import type { AssetsFetcherLike } from "./spa-assets";
 import { serveSpaAsset, serveSpaShell } from "./spa-assets";
 import type { SqlMigrationApplier } from "./sql-migration-admin-routes";
@@ -3232,15 +3232,6 @@ interface InboundCall {
 /** An inbound call that states what its route does with a service-call token: every route that resolves an identity must say. */
 type TokenPolicyCall = InboundCall & { callToken: CallTokenPolicy };
 
-/** Build the POST the shard's `/rpc` route expects: `{ args, functionPath }` under the caller's headers, or `body` when the caller already holds that text. */
-const shardRpcRequest = (
-    functionPath: string,
-    args: Record<string, unknown>,
-    headers: Record<string, string>,
-    body: string = JSON.stringify({ args, functionPath }),
-    signal?: AbortSignal,
-): Request => new Request("https://shard.internal/rpc", { body, headers, method: "POST", ...(signal === undefined ? {} : { signal }) });
-
 /**
  * The server-minted `x-lunora-*` values the DOs trust verbatim on an upgrade: the
  * identity trio, plus the resolved client address.
@@ -3747,7 +3738,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         const response = await forwardToShard(
             shardDO,
             defaultShard,
-            shardRpcRequest(functionPath, args, { authorization: `Bearer ${root}`, "content-type": "application/json" }),
+            shardRpcRequest(shardDO, { authorization: `Bearer ${root}`, "content-type": "application/json" }, JSON.stringify({ args, functionPath })),
         );
         const body: { error?: { code?: string; message?: string }; result?: unknown } = await response.json();
 
@@ -4325,7 +4316,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // The shared builder carries the trust-boundary headers; see `shared/system-dispatch-headers`.
         const headers = buildSystemDispatchHeaders({ forwardedIdentity, mutationId, scheduledFor, traceparent });
 
-        return forwardToShard(shardDO, shardKey, shardRpcRequest(functionPath, args, headers));
+        return forwardToShard(shardDO, shardKey, shardRpcRequest(shardDO, headers, JSON.stringify({ args, functionPath })));
     };
 
     /**
@@ -5167,7 +5158,11 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     const recordImportAudit =
         (headers: Record<string, string>): RecordImportAudit =>
         async (args) => {
-            const response = await forwardToShard(shardDO, defaultShard, shardRpcRequest(RECORD_IMPORT_AUDIT_OP, args, headers));
+            const response = await forwardToShard(
+                shardDO,
+                defaultShard,
+                shardRpcRequest(shardDO, headers, JSON.stringify({ args, functionPath: RECORD_IMPORT_AUDIT_OP })),
+            );
 
             if (!response.ok) {
                 throw new LunoraError(`the default shard answered HTTP ${String(response.status)}`, { code: "INTERNAL", status: 500 });
@@ -6312,6 +6307,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         signal?: AbortSignal,
     ): Promise<Response> => {
         const replica = replicaTargetFor(request, functionPath, shardKey);
+        const body = forwardBody ?? JSON.stringify({ args, functionPath });
 
         if (replica !== undefined) {
             const replicaHeaders: Record<string, string> = {
@@ -6330,20 +6326,18 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                 replicaHeaders["x-lunora-min-seq"] = String(minSeq);
             }
 
-            const fromReplica = await forwardToShard(
-                shardDO,
-                replica.name,
-                shardRpcRequest(functionPath, args, replicaHeaders, forwardBody, signal),
-                replica.region,
-            );
+            const fromReplica = await forwardToShard(shardDO, replica.name, shardRpcRequest(shardDO, replicaHeaders, body, signal), replica.region);
 
             if (fromReplica.status !== 421) {
                 return fromReplica;
             }
         }
 
-        return forwardToShard(shardDO, shardKey, shardRpcRequest(functionPath, args, outgoingHeaders, forwardBody, signal));
+        return forwardToShard(shardDO, shardKey, shardRpcRequest(shardDO, outgoingHeaders, body, signal));
     };
+
+    /** Responses {@link dispatchSingleShard} built, which `fetch` decorates without copying them once more. */
+    const stampedResponses = new WeakSet<Response>();
 
     /**
      * Dispatch a single-shard RPC envelope to its owning shard and return the
@@ -6452,6 +6446,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             stamped.headers.set("x-lunora-default-shard", defaultShardHeader);
             // The unredacted error is for the sinks above, never the client.
             stamped.headers.delete(ERROR_DETAIL_HEADER);
+
+            stampedResponses.add(stamped);
 
             return stamped;
         } catch (error) {
@@ -7235,7 +7231,11 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             await forwardToShard(
                 shardDO,
                 defaultShard,
-                shardRpcRequest(RECORD_AUTH_EVENT_OP, { outcome }, { authorization: `Bearer ${adminBearer}`, "content-type": "application/json" }),
+                shardRpcRequest(
+                    shardDO,
+                    { authorization: `Bearer ${adminBearer}`, "content-type": "application/json" },
+                    JSON.stringify({ args: { outcome }, functionPath: RECORD_AUTH_EVENT_OP }),
+                ),
             );
         } catch {
             // Best-effort: a recording failure must be silent and must never
@@ -7732,6 +7732,10 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
             try {
                 const response = await handle(request, env, context);
+
+                if (stampedResponses.has(response)) {
+                    return decorateOwnResponse(response, request, resolvedSecurity);
+                }
 
                 return decorateResponse(servedAssets.has(response) ? asStaticAsset(response) : response, request, resolvedSecurity);
             } catch (error: unknown) {

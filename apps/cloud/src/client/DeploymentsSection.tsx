@@ -16,7 +16,7 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 
 import { api } from "../../lunora/_generated/api";
@@ -26,6 +26,7 @@ import type { TargetId } from "../provision-contract";
 import { BackupsSection } from "./BackupsSection";
 import { BuildAdvisoriesCard } from "./BuildAdvisoriesCard";
 import { BuildSettingsCard } from "./BuildSettingsCard";
+import { ColumnHeader } from "./ColumnHeader";
 import { DeleteProjectCard } from "./DeleteProjectCard";
 import { formatDateTime, formatTime } from "./format";
 import { PreviewProtectionCard } from "./PreviewProtectionCard";
@@ -365,16 +366,7 @@ const DeploymentsTable = ({
         </CardHeader>
         <CardContent>
             <Table>
-                <TableHeader>
-                    <TableRow>
-                        <TableHead>Kind</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead>URL</TableHead>
-                        <TableHead>Branch</TableHead>
-                        <TableHead>Created</TableHead>
-                        <TableHead className="sr-only">Actions</TableHead>
-                    </TableRow>
-                </TableHeader>
+                <ColumnHeader labels={["Kind", "Status", "URL", "Branch", "Created", { label: "Actions", srOnly: true }]} />
                 <TableBody>
                     {deployments.map((deployment) => (
                         <TableRow
@@ -474,7 +466,7 @@ const resolveActive = (
     deployments: Deployment[] | undefined,
     builds: Build[] | undefined,
     activeId: Deployment["_id"] | null,
-): { active?: Deployment; activeBuild?: Build; branch?: string; deployedBuild?: Build; isLatest: boolean } => {
+): { active?: Deployment; activeBuild?: Build; branch?: string; deployedBuild?: Build } => {
     const clicked = activeId === null ? undefined : deployments?.find((deployment) => deployment._id === activeId);
     const active = clicked ?? deployments?.[0];
     const isLatest = active !== undefined && active._id === deployments?.[0]?._id;
@@ -482,7 +474,7 @@ const resolveActive = (
     const activeBuild = isLatest ? builds?.find((build) => build.status !== "skipped") : undefined;
     const deployedBuild = active === undefined ? undefined : builds?.find((build) => build.deploymentId === active._id);
 
-    return { active, activeBuild, branch: active?.branch ?? activeBuild?.branch, deployedBuild, isLatest };
+    return { active, activeBuild, branch: active?.branch ?? activeBuild?.branch, deployedBuild };
 };
 
 /**

@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { api } from "../../lunora/_generated/api";
 import { AsyncList } from "./AsyncList";
 import { formatDate } from "./format";
-import { Field, FieldForm, FormError, Row, RowActions, RowList } from "./section-ui";
+import { Field, FieldForm, FormError, ProjectSelect, Row, RowActions, RowList } from "./section-ui";
 import type { OrgId, ProjectId } from "./types";
 
 interface SecretsSectionProps {
@@ -46,27 +46,7 @@ export const SecretsSection = ({ organizationId, preloaded }: SecretsSectionProp
                     <CardTitle>Secrets</CardTitle>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-4">
-                    <Field htmlFor="secret-project" label="Project">
-                        <Select
-                            onValueChange={(newValue) => {
-                                setProjectId(newValue);
-                            }}
-                            value={projectId}
-                        >
-                            <SelectTrigger className="max-w-xs" id="secret-project">
-                                <SelectValue placeholder="Select a project…" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectGroup>
-                                    {(projects ?? []).map((project) => (
-                                        <SelectItem key={project._id} value={project._id}>
-                                            {project.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectGroup>
-                            </SelectContent>
-                        </Select>
-                    </Field>
+                    <ProjectSelect className="max-w-xs" id="secret-project" onChange={setProjectId} projects={projects} value={projectId} />
 
                     {projectId ? (
                         <AsyncList

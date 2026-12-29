@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { HaltStatusView, HaltView } from "../src/client/halt";
-import { confirmsHalt, describeHaltReason, emergencyStopActions, HALT_CONFIRMATION, HALT_STATE, haltOnSuspensionCopy } from "../src/client/halt";
+import { confirmsHalt, describeHaltReason, emergencyStopActions, HALT_CONFIRMATION, haltOnSuspensionCopy } from "../src/client/halt";
 
 /**
  * The emergency-stop card's decisions (`src/client/halt.ts`), tested without a
@@ -80,11 +80,6 @@ describe("how a halt reads", () => {
         ["support", "support", "stopped by Lunora support"],
     ] as const)("names a %s halt for %s as %j", (source, reason, expected) => {
         expect(describeHaltReason({ reason, source })).toBe(expected);
-    });
-
-    it("gives every converge state a chip and an explanation, a stopped project in the danger tone", () => {
-        expect(HALT_STATE.halted.tone).toBe("danger");
-        expect(Object.values(HALT_STATE).every((entry) => entry.description.length > 0 && entry.label.length > 0)).toBe(true);
     });
 
     it("explains the setting both ways, including that a failed payment never stops projects", () => {

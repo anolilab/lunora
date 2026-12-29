@@ -48,13 +48,13 @@
  * hour in twice.
  */
 import type { UsageMeter } from "../billing/spend";
-import { RATE_CARD } from "../billing/spend";
+import { periodStartOf, RATE_CARD } from "../billing/spend";
 import { usageScopeKey } from "../deploy/sweeps";
 import type { ControlPlaneDatabase } from "../store";
 import { drainTable } from "../store";
 import type { UsageFamily } from "../targets/driver";
 import type { AlertChannel, AlertDelivery, AnomalyTarget } from "./alerts";
-import { ANOMALY_TARGETS } from "./alerts";
+import { alertRuleStateStore, ANOMALY_TARGETS } from "./alerts";
 import type { AnomalyBaseline, AnomalyReading, AnomalyRule, AnomalySignal, AnomalySilence, AnomalyTransition } from "./anomaly";
 import { ANOMALY_BUCKET_MS, ANOMALY_SIGNAL, fireAnomalyRules, isSilenced, MIN_ANOMALY_SAMPLES, scoreBucket, STORAGE_METERS } from "./anomaly";
 
@@ -101,13 +101,6 @@ export interface AnomalySweepResult {
  * below it; a COUNT read is the upgrade if a tenant's normal hour exceeds it.
  */
 const ERROR_SCAN_CAP = 1000;
-
-/** The UTC month an instant falls in — the ledger's period key. */
-const periodStartOf = (at: number): number => {
-    const date = new Date(at);
-
-    return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
-};
 
 /**
  * How many hours behind the last closed hour each signal scores. The readback
@@ -356,18 +349,7 @@ export const runAnomalySweep = async (database: ControlPlaneDatabase, options: {
             rules,
             readings,
             organizationId,
-            {
-                insertAlert: (row) => database.insert("alerts", row) as Promise<string>,
-                wasFiring: (ruleId) => stateByRule.get(ruleId)?.firing ?? false,
-                writeState: async (ruleId, firing, value) => {
-                    const existing = stateByRule.get(ruleId);
-                    const patch = { firing, lastEvaluatedAt: options.now, lastValue: value, updatedAt: options.now };
-
-                    await (existing
-                        ? database.patch("alertRuleState", existing._id, patch)
-                        : database.insert("alertRuleState", { createdAt: options.now, organizationId, ruleId, ...patch }));
-                },
-            },
+            alertRuleStateStore(database, stateByRule, organizationId, options.now),
             options.now,
         );
         /* eslint-enable no-await-in-loop */

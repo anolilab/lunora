@@ -5,6 +5,7 @@
  * how `usage.ingest` delegates to the pure `evaluateSpendCap`.
  */
 import { isPublicIpv4, isPublicIpv6 } from "../boxes/addresses";
+import type { ControlPlaneDatabase } from "../store";
 
 /**
  * Count-crossing targets — a monotonically-growing counter that fires once when
@@ -86,10 +87,6 @@ export type AlertFamily = "anomaly" | "count" | "event" | "metric" | "usage";
 
 /**
  * Classify a target into its family.
- *
- * Replaces the `(isMetric, isEvent)` boolean pair the validator used to take,
- * where `(true, true)` was representable and meaningless. One value, one arm per
- * family, no impossible states.
  */
 export const alertFamily = (target: AlertTarget): AlertFamily => {
     if (METRIC_TARGETS.has(target)) {
@@ -385,18 +382,6 @@ export const fireCrossedRules = async <TId extends string>(
     return deliveries;
 };
 
-// ── Metric-window rules (error_rate / latency_p95 / llm_cost) ────────────────
-//
-// Unlike count crossings (a monotone counter that fires once), a metric rule
-// computes an app-semantic / budget value over a rolling window of span
-// observations and fires when that value breaches the threshold. To avoid
-// re-firing on every ingest while the metric stays breached, the decision is
-// *edge-triggered*: it fires only when the CURRENT window breaches and the
-// PRIOR window (the equal-length window immediately before it) did not — the
-// same "fire once per crossing" spirit as `crossesThreshold`, adapted to a
-// value that can also fall back below the threshold. All pure + injected data,
-// like the count path, so the firing decision is fully unit-testable.
-
 /**
  * A span observation as the metric evaluators read it — the subset of the
  * `observations` row the metrics need. `costMinor` is the generation-span cost
@@ -543,14 +528,6 @@ export interface MetricRule {
     windowMinutes: number;
 }
 
-/** The outcome of evaluating a metric rule against its current + prior window. */
-export interface MetricEvaluation {
-    currentValue: number;
-    /** Edge-triggered: current window breaches the threshold, prior did not. */
-    fired: boolean;
-    priorValue: number;
-}
-
 /** Units for a metric value in the rendered notification. */
 const METRIC_UNIT: Record<MetricTarget, string> = { error_rate: "%", latency_p95: "ms", llm_cost: "" };
 
@@ -595,7 +572,7 @@ export const renderMetricAlert = (
         threshold: number;
         windowMinutes: number;
     },
-    evaluation: Pick<MetricEvaluation, "currentValue" | "priorValue"> & { baselineValue?: number; deviationPercent?: number },
+    evaluation: { baselineValue?: number; currentValue: number; deviationPercent?: number; priorValue: number },
 ): { body: string; subject: string } => {
     const scope = rule.functionPath ? ` for ${rule.functionPath}` : "";
     const direction = rule.comparator === "lt" ? "below" : "above";
@@ -828,6 +805,27 @@ export interface MetricRuleOutcome<TId extends string> {
     deliveries: AlertDelivery<TId>[];
     fired: number;
 }
+
+/** The {@link MetricRulePorts} of a sweep: insert into `alerts`, and latch each rule in `alertRuleState`. */
+export const alertRuleStateStore = (
+    database: ControlPlaneDatabase,
+    stateByRule: ReadonlyMap<string, { _id: string; firing: boolean }>,
+    organizationId: string,
+    now: number,
+): MetricRulePorts<string> => {
+    return {
+        insertAlert: (row) => database.insert("alerts", row) as Promise<string>,
+        wasFiring: (ruleId) => stateByRule.get(ruleId)?.firing ?? false,
+        writeState: async (ruleId, firing, value) => {
+            const existing = stateByRule.get(ruleId);
+            const patch = { firing, lastEvaluatedAt: now, lastValue: value, updatedAt: now };
+
+            await (existing
+                ? database.patch("alertRuleState", existing._id, patch)
+                : database.insert("alertRuleState", { createdAt: now, organizationId, ruleId, ...patch }));
+        },
+    };
+};
 
 /**
  * Evaluate every enabled metric rule over the org's recent `observations` as a

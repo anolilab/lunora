@@ -26,10 +26,6 @@ import type { OrgId } from "./types";
  * unsampled span store. So the top of this page is "roughly, over 24 hours" and
  * the bottom is "exactly, right now" — the section labels which is which rather
  * than blending them into one number an operator would over-trust.
- *
- * There is no world map. The ranked country list carries every fact a map would
- * (who, how many, what share) and several it cannot (exact counts, the long tail),
- * so the map is decoration and is not what gates this tab shipping.
  */
 
 /** All-domains sentinel for the filter — `Select` needs a non-empty item value. */
@@ -181,10 +177,6 @@ interface TrafficSectionProps {
 /**
  * The three states the sampled snapshot can be in before it has breakdowns to
  * draw: unreadable, still loading, or read and empty.
- *
- * Extracted so `TrafficSection` reads as its layout rather than as a state
- * machine — the three were consecutive conditionals in the middle of the tree,
- * and they are the same concern rendered three ways.
  */
 const SnapshotState = ({ error, totalRequests }: { error?: string; totalRequests?: number }): ReactElement | null => {
     if (error !== undefined) {
@@ -285,20 +277,10 @@ export const TrafficSection = ({ organizationId }: TrafficSectionProps): ReactEl
 
             <SnapshotState error={error} totalRequests={snapshot?.totalRequests} />
 
-            {/* Always rendered, for two reasons.
-
-                Latency is NOT gated on the snapshot: it comes from the span store,
-                which is populated whenever an app has served anything, while the
-                breakdowns need Analytics-Engine credentials a cell may not have
-                provisioned yet. Gating them together hid the exact half of the page
-                behind the sampled half, which is backwards.
-
-                And the card itself is unconditional so that no STRUCTURAL choice
-                depends on an async read. `traffic.live` is a reactive query that can
-                already be resolved when the client hydrates but not when the server
-                rendered, so a conditional wrapper around it shifts every sibling and
-                fails hydration. Each cell fills in on its own; the frame does not
-                move. */}
+            {/* Latency is not gated on the snapshot: it comes from the span store, while the breakdowns
+                need Analytics-Engine credentials a cell may not have. The card itself is unconditional so
+                no structural choice depends on an async read: `traffic.live` can be resolved on the client
+                but not in the server render, and a conditional wrapper then fails hydration. */}
             <Card>
                 <CardContent className="grid gap-6 pt-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
                     <Stat label="Requests" value={snapshotHasData ? formatNumber(snapshot.totalRequests) : "—"} />
@@ -310,61 +292,53 @@ export const TrafficSection = ({ organizationId }: TrafficSectionProps): ReactEl
             </Card>
 
             {snapshotHasData ? (
-                <>
-                    <div className="grid gap-6 xl:grid-cols-2">
-                        <Card>
-                            <CardHeader>
-                                <CardTitle>Visitors by country</CardTitle>
-                                <CardDescription>
-                                    {formatNumber(snapshot.totalRequests)} requests from {formatNumber(snapshot.countries.length)} countries
-                                </CardDescription>
-                            </CardHeader>
-                            <CardContent>
-                                <ShareList
-                                    label="Requests by country"
-                                    renderKey={(key) => `${countryFlag(key)} ${countryName(key)}`.trim()}
-                                    rows={snapshot.countries}
-                                />
-                            </CardContent>
-                        </Card>
+                <div className="grid gap-6 xl:grid-cols-2">
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Visitors by country</CardTitle>
+                            <CardDescription>
+                                {formatNumber(snapshot.totalRequests)} requests from {formatNumber(snapshot.countries.length)} countries
+                            </CardDescription>
+                        </CardHeader>
+                        <CardContent>
+                            <ShareList
+                                label="Requests by country"
+                                renderKey={(key) => `${countryFlag(key)} ${countryName(key)}`.trim()}
+                                rows={snapshot.countries}
+                            />
+                        </CardContent>
+                    </Card>
 
-                        <Card>
-                            <CardHeader>
-                                <CardTitle>Top paths</CardTitle>
-                                <CardDescription>
-                                    Route labels with record ids collapsed, so an endpoint reads as one row rather than thousands.
-                                </CardDescription>
-                            </CardHeader>
-                            <CardContent>
-                                <ShareList
-                                    label="Requests by route"
-                                    renderKey={(key) => <code className="font-mono text-xs">{key}</code>}
-                                    rows={snapshot.routes}
-                                />
-                            </CardContent>
-                        </Card>
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Top paths</CardTitle>
+                            <CardDescription>Route labels with record ids collapsed, so an endpoint reads as one row rather than thousands.</CardDescription>
+                        </CardHeader>
+                        <CardContent>
+                            <ShareList label="Requests by route" renderKey={(key) => <code className="font-mono text-xs">{key}</code>} rows={snapshot.routes} />
+                        </CardContent>
+                    </Card>
 
-                        <Card>
-                            <CardHeader>
-                                <CardTitle>Responses</CardTitle>
-                                <CardDescription>Status classes with the exact codes inside them.</CardDescription>
-                            </CardHeader>
-                            <CardContent>
-                                <StatusBreakdown classes={snapshot.statuses} />
-                            </CardContent>
-                        </Card>
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Responses</CardTitle>
+                            <CardDescription>Status classes with the exact codes inside them.</CardDescription>
+                        </CardHeader>
+                        <CardContent>
+                            <StatusBreakdown classes={snapshot.statuses} />
+                        </CardContent>
+                    </Card>
 
-                        <Card>
-                            <CardHeader>
-                                <CardTitle>Usage over time</CardTitle>
-                                <CardDescription>Request volume (filled) with bytes served drawn over it, on independent scales.</CardDescription>
-                            </CardHeader>
-                            <CardContent>
-                                <VolumeChart points={snapshot.series} />
-                            </CardContent>
-                        </Card>
-                    </div>
-                </>
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Usage over time</CardTitle>
+                            <CardDescription>Request volume (filled) with bytes served drawn over it, on independent scales.</CardDescription>
+                        </CardHeader>
+                        <CardContent>
+                            <VolumeChart points={snapshot.series} />
+                        </CardContent>
+                    </Card>
+                </div>
             ) : null}
 
             <LiveRequests live={live} />

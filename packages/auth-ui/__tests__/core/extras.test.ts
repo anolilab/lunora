@@ -745,6 +745,35 @@ describe("captcha endpoint filter", () => {
         expect(captchaHeaders("https://app.test/api/auth/sign-in/email", { endpoints: ["/sign-in/*"] })).toStrictEqual({ [CAPTCHA_HEADER]: "tok" });
     });
 
+    it.each(["/auth", "/identity/v1", ""])("recognises a guarded route when better-auth is mounted at %j and no basePath is given", (mount) => {
+        expect.assertions(3);
+
+        setCaptchaToken("tok");
+
+        expect(captchaHeaders(`https://app.test${mount}/get-session`)).toStrictEqual({});
+        expect(captchaHeaders(`https://app.test${mount}/sign-in/email-otp`)).toStrictEqual({});
+        expect(captchaHeaders(`https://app.test${mount}/sign-in/email`)).toStrictEqual({ [CAPTCHA_HEADER]: "tok" });
+    });
+
+    it("needs the basePath to keep a wildcard endpoint from matching the mount path itself", () => {
+        expect.assertions(2);
+
+        const options = { basePath: "/id/sign-in", endpoints: ["/sign-in/*"] };
+
+        setCaptchaToken("tok");
+
+        expect(captchaHeaders("https://app.test/id/sign-in/get-session", options)).toStrictEqual({});
+        expect(captchaHeaders("https://app.test/id/sign-in/sign-in/email", options)).toStrictEqual({ [CAPTCHA_HEADER]: "tok" });
+    });
+
+    it("recognises a wildcard endpoint under another mount path", () => {
+        expect.assertions(1);
+
+        setCaptchaToken("tok");
+
+        expect(captchaHeaders("https://app.test/auth/sign-in/magic-link", { endpoints: ["/sign-in/*"] })).toStrictEqual({ [CAPTCHA_HEADER]: "tok" });
+    });
+
     it("honours a custom basePath", () => {
         expect.assertions(1);
 

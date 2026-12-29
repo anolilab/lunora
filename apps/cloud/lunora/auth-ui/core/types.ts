@@ -26,12 +26,7 @@ interface AuthUser {
     emailVerified?: boolean;
     id?: string;
 
-    /**
-     * Nullable, not merely optional: better-auth's user schema is
-     * `optional(nullable(string))` and its output builder writes an explicit
-     * `null` for a user who has never set an avatar. Typing this `string` made
-     * every `!== undefined` check silently admit `null`.
-     */
+    /** Nullable: better-auth's output builder writes an explicit `null` for a user with no avatar. */
     image?: string | null;
     name?: string;
 }

@@ -13,8 +13,8 @@
  * tenant's status and error message, never a byte of the body being moved.
  */
 import { exportEndRows } from "../../../../shared/export-end";
-import { stripTrailingSlashes } from "../admin/proxy";
 import readNdjson from "../lib/read-ndjson";
+import stripTrailingSlashes from "../lib/strip-trailing-slashes";
 import readJson from "../read-json";
 import type { CopyOutcome, MultipartBucket } from "./multipart";
 import { copyObject, uploadStream } from "./multipart";
@@ -128,10 +128,9 @@ export const exportTenantSnapshot = async (send: TenantSend): Promise<ReadableSt
 const SNAPSHOT_CONTENT_TYPE = "application/gzip";
 
 /**
- * The largest compressed snapshot the control plane stores. Multipart lifts the
- * Worker-memory ceiling the old 64 MiB cap stood for, but the export is the
- * tenant's own code, so the stream still needs a bound on what it can make us
- * store and how long it can keep the backup sweep busy.
+ * The largest compressed snapshot the control plane stores. The export is the
+ * tenant's own code, so the stream needs a bound on what it can make us store
+ * and how long it can keep the backup sweep busy.
  *
  * ponytail: one ceiling for every plan; make it plan data next to
  * `limits.backupRetention` if a plan needs a different one.

@@ -102,6 +102,7 @@ describe(runOutdatedBoxAlerts, () => {
             [
                 box({ _id: "box_current", versions: NEW }),
                 box({ _id: "box_revoked", status: "revoked" }),
+                box({ _id: "box_revoked_overtaken", revokedAt: RELEASED_AT }),
                 box({ _id: "box_unreported", versions: null }),
                 box({ _id: "box_other_org", organizationId: "org_2" }),
             ],

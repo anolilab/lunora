@@ -18,8 +18,8 @@ const rowCount = (database: ReturnType<typeof createSqliteExec>): number => {
 
 /**
  * Successful request-log rows are buffered in production and written as one
- * batch every `min(metricsFlushEvery(), 64)` dispatches (8 by default) or one
- * second after the first one, before any error row, and before every read of
+ * batch every `min(metricsFlushEvery(), 64)` dispatches (64 by default) or one second
+ * after the first one, before any error row, and before every read of
  * `__lunora_reqlog__`. A development environment
  * writes through. This suite pins the order, the flush points, and that a batch
  * of successes, like a single success, never marks the table changed: only an
@@ -81,11 +81,27 @@ class BufferShard extends ShardDO {
     }
 }
 
+/** Dispatches counted in the durable metric tables; 0 while nothing has created them. */
+const metricRequests = (database: ReturnType<typeof createSqliteExec>): number => {
+    try {
+        return readFunctionMetricsTotals(database.sql).requests;
+    } catch {
+        return 0;
+    }
+};
+
 const ADMIN_TOKEN = "s3cret-admin";
 
+/** A configured interval, so a test reaches the count flush after eight dispatches. */
+const FLUSH_EVERY_EIGHT = { LUNORA_METRICS_FLUSH_EVERY: "8" };
+
 interface Probe {
+    /** Fail the Nth attempted INSERT (1-based) with an ordinary error, which the host does not ask to retry. */
+    failInsert?: (attempt: number) => boolean;
     /** INSERTs into `__lunora_reqlog__` attempted so far, refused ones included. */
     inserts: number;
+    /** Refuse every statement, as the Node host does while another task holds the transaction. */
+    refuseAll?: boolean;
     /** Refuse the Nth attempted INSERT (1-based) as the Node host does while another task holds the transaction. */
     refuseInsert?: (attempt: number) => boolean;
     /** INSERT and DELETE statements issued against `__lunora_reqlog__`. */
@@ -101,6 +117,10 @@ const stateFor = (database: ReturnType<typeof createSqliteExec>, probe: Probe): 
             return 0;
         },
         exec(query: string, ...params: unknown[]) {
+            if (probe.refuseAll === true) {
+                throw new LunoraError("SHARD_UNAVAILABLE", "shard busy: cannot run SQL while another task holds this shard's transaction");
+            }
+
             const statement = query.trimStart();
 
             if (query.includes(REQUEST_LOG_TABLE) && (statement.startsWith("INSERT") || statement.startsWith("DELETE"))) {
@@ -115,7 +135,7 @@ const stateFor = (database: ReturnType<typeof createSqliteExec>, probe: Probe): 
                         throw new LunoraError("SHARD_UNAVAILABLE", "shard busy: cannot run SQL while another task holds this shard's transaction");
                     }
 
-                    if (probe.sqlFails) {
+                    if (probe.sqlFails || probe.failInsert?.(probe.inserts) === true) {
                         throw new Error("disk full");
                     }
                 } else {
@@ -211,10 +231,25 @@ describe("shardDO request-log batching", () => {
         vi.useRealTimers();
     });
 
-    it("writes no row for the first seven successes and all eight, in dispatch order, on the eighth", async () => {
+    it("writes a full batch of 64 successes with one INSERT, in dispatch order", async () => {
+        expect.assertions(3);
+
+        await withShard({}, async (shard, database, probe) => {
+            await dispatchMany(shard, 63);
+
+            expect(rowCount(database)).toBe(0);
+
+            await shard.fetch(rpc("q:63"));
+
+            expect(paths(database)).toStrictEqual(Array.from({ length: 64 }, (_, index) => `q:${String(index)}`));
+            expect(probe.inserts).toBe(1);
+        });
+    });
+
+    it("writes the batch on the configured dispatch when LUNORA_METRICS_FLUSH_EVERY is lower than 64", async () => {
         expect.assertions(2);
 
-        await withShard({}, async (shard, database) => {
+        await withShard(FLUSH_EVERY_EIGHT, async (shard, database) => {
             await dispatchMany(shard, 7);
 
             expect(rowCount(database)).toBe(0);
@@ -231,21 +266,13 @@ describe("shardDO request-log batching", () => {
         await withShard({}, async (shard, database) => {
             await dispatchMany(shard, 3);
 
-            const metricRequests = (): number => {
-                try {
-                    return readFunctionMetricsTotals(database.sql).requests;
-                } catch {
-                    return 0;
-                }
-            };
-
             expect(rowCount(database)).toBe(0);
-            expect(metricRequests()).toBe(0);
+            expect(metricRequests(database)).toBe(0);
 
             shard.flushBeforeClose();
 
             expect(paths(database)).toStrictEqual(["q:0", "q:1", "q:2"]);
-            expect(metricRequests()).toBe(3);
+            expect(metricRequests(database)).toBe(3);
         });
     });
 
@@ -310,7 +337,7 @@ describe("shardDO request-log batching", () => {
     it("drops a batch whose write throws without failing the dispatch or retrying it", async () => {
         expect.assertions(3);
 
-        await withShard({}, async (shard, database, faults) => {
+        await withShard(FLUSH_EVERY_EIGHT, async (shard, database, faults) => {
             // eslint-disable-next-line no-param-reassign -- the fault switch is the harness's own handle, flipped by the test on purpose
             faults.sqlFails = true;
 
@@ -343,7 +370,7 @@ describe("shardDO request-log batching", () => {
     it("lets a batch of eight read-only successes trigger no refresh pass, while an error marks the table after its write", async () => {
         expect.assertions(4);
 
-        await withShard({}, async (shard) => {
+        await withShard(FLUSH_EVERY_EIGHT, async (shard) => {
             await dispatchMany(shard, 8);
 
             expect(shard.marks).toStrictEqual([]);
@@ -375,10 +402,108 @@ describe("shardDO request-log batching", () => {
         });
     });
 
-    it("cancels the timer on a count flush, so it writes neither again nor an empty batch", async () => {
+    it("writes the metric counters of a finished burst with the log batch, so a shard that goes quiet keeps them", async () => {
+        expect.assertions(2);
+
+        await withShard({}, async (shard, database) => {
+            await dispatchMany(shard, 20);
+
+            expect(metricRequests(database)).toBe(0);
+
+            vi.advanceTimersByTime(1000);
+
+            expect(metricRequests(database)).toBe(20);
+        });
+    });
+
+    it("leaves fewer than eight counters, and any configured interval, to the next metric write", async () => {
+        expect.assertions(4);
+
+        await withShard({}, async (shard, database) => {
+            await dispatchMany(shard, 7);
+            vi.advanceTimersByTime(1000);
+
+            expect(rowCount(database)).toBe(7);
+            expect(metricRequests(database)).toBe(0);
+        });
+
+        await withShard({ LUNORA_METRICS_FLUSH_EVERY: "50" }, async (shard, database) => {
+            await dispatchMany(shard, 20);
+            vi.advanceTimersByTime(1000);
+
+            expect(rowCount(database)).toBe(20);
+            expect(metricRequests(database)).toBe(0);
+        });
+    });
+
+    it("holds the metric counters back while the host refuses the log batch, then writes both", async () => {
         expect.assertions(3);
 
         await withShard({}, async (shard, database, probe) => {
+            // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
+            probe.refuseAll = true;
+
+            await dispatchMany(shard, 20);
+            vi.advanceTimersByTime(1000);
+
+            // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
+            probe.refuseAll = false;
+
+            expect(metricRequests(database)).toBe(0);
+
+            vi.advanceTimersByTime(1000);
+
+            expect(rowCount(database)).toBe(20);
+            expect(metricRequests(database)).toBe(20);
+        });
+    });
+
+    it("writes the counters of a finished burst when successes are sampled out of the log", async () => {
+        expect.assertions(4);
+
+        await withShard({ LUNORA_REQUEST_LOG_SAMPLE: "0" }, async (shard, database) => {
+            await dispatchMany(shard, 7);
+
+            expect(vi.getTimerCount()).toBe(0);
+
+            await dispatchMany(shard, 13);
+            // A read of the empty log must not take the counters' timer with it.
+            shard.flushRequestLog();
+            vi.advanceTimersByTime(1000);
+
+            expect(metricRequests(database)).toBe(20);
+            expect(rowCount(database)).toBe(0);
+            expect(vi.getTimerCount()).toBe(0);
+        });
+    });
+
+    it("keeps the counters of a sampled-out burst while the host refuses SQL, then writes them once", async () => {
+        expect.assertions(3);
+
+        await withShard({ LUNORA_REQUEST_LOG_SAMPLE: "0" }, async (shard, database, probe) => {
+            await dispatchMany(shard, 20);
+
+            // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
+            probe.refuseAll = true;
+            vi.advanceTimersByTime(1000);
+
+            expect(vi.getTimerCount()).toBe(1);
+
+            // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
+            probe.refuseAll = false;
+
+            expect(metricRequests(database)).toBe(0);
+
+            vi.advanceTimersByTime(1000);
+
+            expect(metricRequests(database)).toBe(20);
+        });
+    });
+
+    it("cancels the timer on a count flush, so it writes neither again nor an empty batch", async () => {
+        expect.assertions(3);
+
+        await withShard(FLUSH_EVERY_EIGHT, async (shard, database, probe) => {
             await dispatchMany(shard, 8);
 
             const writes = probe.reqlogWrites;
@@ -484,7 +609,7 @@ describe("shardDO request-log batching", () => {
     it("keeps a batch the host refused before any row landed and writes it, in order and once, when the timer retries", async () => {
         expect.assertions(4);
 
-        await withShard({}, async (shard, database, probe) => {
+        await withShard(FLUSH_EVERY_EIGHT, async (shard, database, probe) => {
             // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
             probe.refuseInsert = (attempt) => attempt === 1;
 
@@ -500,12 +625,15 @@ describe("shardDO request-log batching", () => {
         });
     });
 
-    it("keeps exactly the rows after a mid-batch refusal, so the retry duplicates none", async () => {
+    it("keeps exactly the rows after a refusal part-way through a row-by-row write, so the retry duplicates none", async () => {
         expect.assertions(2);
 
-        await withShard({}, async (shard, database, probe) => {
+        await withShard(FLUSH_EVERY_EIGHT, async (shard, database, probe) => {
+            // The batch statement fails, so the rows go in one by one: attempts 2 and 3 land, 4 is refused.
             // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
-            probe.refuseInsert = (attempt) => attempt === 3;
+            probe.failInsert = (attempt) => attempt === 1;
+            // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
+            probe.refuseInsert = (attempt) => attempt === 4;
 
             await dispatchMany(shard, 8);
 
@@ -568,7 +696,7 @@ describe("shardDO request-log batching", () => {
     it("refreshes nothing when a retry lands only successes", async () => {
         expect.assertions(2);
 
-        await withShard({}, async (shard, database, probe) => {
+        await withShard(FLUSH_EVERY_EIGHT, async (shard, database, probe) => {
             const merges = trackRefreshMerges(shard, database);
 
             // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch

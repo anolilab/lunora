@@ -113,22 +113,17 @@ export const authOptions = (env: AuthEnv, requestOrigin?: string): LunoraAuthOpt
                 await mailer().send({ subject: "Verify your Lunora Cloud email", text: `Verify your email:\n${url}`, to: user.email });
             },
         },
-        // Resolve the client IP from Cloudflare's own header. Without this
-        // better-auth cannot determine an address, and its rate limiting silently
-        // degrades to a SINGLE shared bucket per path — so the throttle the line
-        // below claims to be "per-IP" was really global: one attacker hammering
-        // sign-in exhausted the limit for every legitimate user, and per-attacker
-        // brute-force protection did not exist. `cf-connecting-ip` is set by the
-        // edge and cannot be spoofed by the client on Workers.
         /*
          * Every cookie carries the `__Host-` prefix, so a sibling tenant host (every
          * app is served from `<alias>.lunora.app`) cannot plant one with a `Domain`
          * attribute that the control plane reads. `cookiePrefix` names all of them,
          * including each plugin's and the OAuth state cookies, which better-auth names
          * by bare key. The automatic `__Secure-` prefix is off because it does not stop
-         * a `Domain` cookie. Existing sessions are signed out once by the rename.
+         * a `Domain` cookie.
          */
         advanced: {
+            // Without a client IP, rate limiting degrades to one shared bucket per path.
+            // `cf-connecting-ip` is set by the edge and cannot be spoofed on Workers.
             ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
             cookiePrefix: "__Host-better-auth",
             useSecureCookies: false,

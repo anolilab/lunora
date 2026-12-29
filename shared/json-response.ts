@@ -17,9 +17,13 @@
  * exactly this reason.)
  */
 export const jsonResponse = (body: unknown, status = 200, headers?: Record<string, string>): Response => {
+    if (headers === undefined) {
+        return Response.json(body, { headers: { "content-type": "application/json" }, status });
+    }
+
     const merged = new Headers({ "content-type": "application/json" });
 
-    for (const [name, value] of Object.entries(headers ?? {})) {
+    for (const [name, value] of Object.entries(headers)) {
         merged.set(name, value);
     }
 

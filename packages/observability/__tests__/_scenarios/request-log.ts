@@ -535,6 +535,51 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
+        it("writes a batch as one statement on this SQLite, not row by row", () => {
+            expect.assertions(2);
+
+            const database = createHarness();
+            let inserts = 0;
+            const counting: SqlHarness["sql"] = {
+                exec: <Row = Record<string, unknown>>(query: string, ...params: unknown[]) => {
+                    if (query.startsWith("INSERT")) {
+                        inserts += 1;
+                    }
+
+                    return database.sql.exec<Row>(query, ...params);
+                },
+            };
+
+            try {
+                appendEntries(counting, burst());
+
+                // A batch this SQLite could not run would still land, one slower insert per row.
+                expect(inserts).toBe(1);
+                expect(allColumns(database)).toHaveLength(4);
+            } finally {
+                database.close();
+            }
+        });
+
+        it("stores malformed text as a one-entry batch would, so an exact user filter still finds the row", () => {
+            expect.assertions(2);
+
+            const database = createHarness();
+            const userId = "user-\uD800";
+
+            try {
+                appendEntries(database.sql, [entry({ functionPath: "a:alone", userId })]);
+                appendEntries(database.sql, [entry({ functionPath: "b:batched", userId }), entry({ functionPath: "c:batched", userId: "u2" })]);
+
+                const [alone, batched] = database.raw(`SELECT hex(user_id) AS bytes FROM "${REQUEST_LOG_TABLE}" ORDER BY seq`);
+
+                expect(batched).toStrictEqual(alone);
+                expect(readRequestLog(database.sql, { userId }).map((row) => row.functionPath)).toStrictEqual(["b:batched", "a:alone"]);
+            } finally {
+                database.close();
+            }
+        });
+
         it("captures raw under captureRaw on the batched path too", () => {
             expect.assertions(1);
 
@@ -584,7 +629,8 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
                     if (query.trimStart().startsWith("INSERT")) {
                         inserts += 1;
 
-                        if (inserts === 3) {
+                        // The batch statement, then the third row of the one-by-one fallback.
+                        if (inserts === 1 || inserts === 4) {
                             throw new Error("disk full");
                         }
                     }

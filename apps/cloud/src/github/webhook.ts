@@ -301,20 +301,7 @@ interface Delivery {
 /** Resolves a connected GitHub repository to its Lunora project. */
 export type ResolveProject = (repository: string) => Promise<null | { organizationId: string; projectId: string; slug: string }>; // secret-scanner:allow -- domain field name
 
-/**
- * HTTP handler for the GitHub webhook endpoint (`POST /v1/github/webhook`).
- * Verifies the signature, parses the PR event, resolves the connected project,
- * and returns the preview intent enriched with the resolved project + the
- * deterministic preview script id.
- *
- * The deploy itself runs from CI via `POST /v1/deploy` with a preview deploy key
- * (CI holds it); a preview is retired when its pull request closes, or by its
- * TTL cron (§2.3) otherwise. So this endpoint's job is project resolution +
- * acknowledgement, not minting cross-org deploys.
- */
 export interface GitHubWebhookHooks {
-    /** Record a server-side preview build for a PR head (upsert events). */
-
     /**
      * List the files a PR changes (`base...head`) for the preview path filter.
      * Absent — no App credentials — previews build unfiltered.
@@ -322,6 +309,7 @@ export interface GitHubWebhookHooks {
     listChangedFiles?: (range: { base: string; head: string; installationId: number; repository: string }) => Promise<PushChanges>;
     /** Link/unlink a GitHub App installation (`installation` events). */
     onInstallation?: (intent: InstallationIntent) => Promise<void>;
+    /** Record a server-side preview build for a PR head (upsert events). */
     onPreviewBuild?: (
         intent: Delivery & {
             branch: string;
@@ -487,6 +475,17 @@ const handlePushEvent = async (
 /** GitHub caps a webhook payload at 25 MB and drops larger events itself, so nothing genuine is bigger. */
 const MAX_WEBHOOK_BYTES = 25 * 1024 * 1024;
 
+/**
+ * HTTP handler for the GitHub webhook endpoint (`POST /v1/github/webhook`).
+ * Verifies the signature, parses the PR event, resolves the connected project,
+ * and returns the preview intent enriched with the resolved project + the
+ * deterministic preview script id.
+ *
+ * The deploy itself runs from CI via `POST /v1/deploy` with a preview deploy key
+ * (CI holds it); a preview is retired when its pull request closes, or by its
+ * TTL cron (§2.3) otherwise. So this endpoint's job is project resolution +
+ * acknowledgement, not minting cross-org deploys.
+ */
 export const handleGitHubWebhook = async (request: Request, options: GitHubWebhookHooks): Promise<Response> => {
     const tooLarge = Response.json({ error: `request body exceeds ${String(MAX_WEBHOOK_BYTES)} bytes` }, { status: 413 });
 

@@ -8,10 +8,6 @@ import { formatBytes, formatNumber, formatTime } from "./format";
 /**
  * The rendering half of the Traffic tab — share bars and the volume chart.
  *
- * Split from `TrafficSection.tsx` so neither file mixes data plumbing with
- * drawing, and so these stay reusable by a per-deployment health panel on the
- * project page (which renders the same shapes over a one-script snapshot).
- *
  * Every chart here is inline SVG with no library, matching `MetricSparkline` and
  * the usage bars. At this scale a charting dependency would ship more bytes than
  * the entire dashboard's chart code.

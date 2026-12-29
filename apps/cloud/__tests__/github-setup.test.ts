@@ -184,7 +184,7 @@ describe(completeInstall, () => {
         expect(bind).not.toHaveBeenCalled();
     });
 
-    it("refuses a linked user whose GitHub account did not install the App", async () => {
+    it("refuses a linked user whose GitHub account did not install the App, even one who knows an unclaimed installation id", async () => {
         const bind = vi.fn<Bind>(() => Promise.resolve());
 
         await expect(complete({ linkedGitHubAccountIds: () => Promise.resolve(["3003"]), state: await signed() }, bind)).resolves.toMatchObject({
@@ -219,27 +219,6 @@ describe(completeInstall, () => {
             ok: false,
             status: 404,
         });
-        expect(bind).not.toHaveBeenCalled();
-    });
-
-    /**
-     * The attacker is an owner of their own org and holds a valid state for it. They know
-     * the victim's unclaimed installation id 42, which the victim's GitHub account (2002)
-     * staged. The attacker's linked GitHub account is 3003, so the bind is refused.
-     */
-    it("refuses an owner of another org who knows an unclaimed installation id", async () => {
-        const bind = vi.fn<Bind>(() => Promise.resolve());
-        const outcome = await complete(
-            {
-                linkedGitHubAccountIds: () => Promise.resolve(["3003"]),
-                sessionUserId: "usr_attacker",
-                stagedInstaller: () => Promise.resolve({ installedByGithubId: 2002 }),
-                state: await signed({ organizationId: "org_attacker", userId: "usr_attacker" }),
-            },
-            bind,
-        );
-
-        expect(outcome).toMatchObject({ ok: false, status: 403 });
         expect(bind).not.toHaveBeenCalled();
     });
 

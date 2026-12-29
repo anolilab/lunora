@@ -10,24 +10,9 @@ import type { HostdFrame } from "../src/hostd/protocol";
 import { decodeBoxMessage } from "../src/hostd/protocol";
 
 /**
- * `BoxSessionDO`'s hot paths (plan 458 §8 perf watch), in plain node — no
- * workerd: every frame a box sends is decoded, rate-limited and routed by the
- * pure `receiveFrame`, every job is correlated by the `JobRegistry`, and every
- * liveness tick deserializes each hibernated socket's attachment.
- *
- * - **Frame decode** — `decodeBoxMessage` of a `progress` line and of a full
- *   `report` (500 aliases, the protocol's cap): the strict decoder every frame
- *   pays before anything else.
- * - **receiveFrame** — decode + the per-socket token bucket + the effect, for a
- *   ready socket's `progress`; and the refusal a flooding socket gets once its
- *   bucket is empty.
- * - **Job correlation** — a full box's worth of jobs (16 in flight): start,
- *   8 progress lines each, one result each.
- * - **1,000 hibernated sockets** — what waking costs per socket: deserialize
- *   each attachment and decide its liveness; and the session's own alarm over
- *   1,000 accepted sockets, pinging each (one session never holds more than
- *   four — this is the bound, not the norm). The attachments' size (memory)
- *   is held under a budget by `__tests__/box-session.test.ts`.
+ * `BoxSessionDO`'s hot paths (plan 458 §8 perf watch), in plain node, no workerd.
+ * One session never holds more than four sockets, so the 1,000-socket cases are the
+ * bound, not the norm. `__tests__/box-session.test.ts` holds the attachments' memory budget.
  */
 
 const NOW = 1_700_000_000_000;

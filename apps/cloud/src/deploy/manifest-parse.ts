@@ -7,6 +7,7 @@
  */
 import { isReleaseAlias } from "@lunora/config/celld";
 
+import { isRecord } from "../catalog/fields";
 import type { ProjectRuntime } from "../project-runtime";
 import type { AssetFile, AssetsUpload, BindingRequirement, BindingType, DeployManifest, TargetId } from "../provision-contract";
 import { BINDING_SUPPORT, isStatefulType, tenantResourceName, unsupportedReason } from "../provision-contract";
@@ -45,7 +46,7 @@ const MAX_RUN_WORKER_FIRST_RULES = 100;
 const MAX_RULES_FILE_BYTES = 2 * 1024 * 1024;
 
 /** Binding names become `env` keys and resource-name suffixes, so they stay identifier-shaped. */
-const IDENTIFIER = /^[A-Za-z_]\w{0,63}$/u;
+export const IDENTIFIER = /^[A-Za-z_]\w{0,63}$/u;
 const COMPATIBILITY_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const COMPATIBILITY_FLAG = /^[a-z0-9_]{1,64}$/u;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/u;
@@ -65,13 +66,8 @@ type Parsed<T> = { error: string } | { value: T };
 const isOneOf = <T extends string>(values: ReadonlyArray<T>, value: unknown): value is T =>
     typeof value === "string" && (values as ReadonlyArray<string>).includes(value);
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-
 /** Every table names every type `@lunora/config` emits, so any target's table answers "is this a binding type". */
 const isBindingType = (value: string, target: TargetId): value is BindingType => Object.hasOwn(BINDING_SUPPORT[target], value);
-
-/** Class-backed types the platform binds straight to an export of the tenant bundle. */
-const needsClassName = (type: BindingType): boolean => isStatefulType(type);
 
 const resourceErrorOf = (binding: string, type: BindingType, resource: unknown): string | undefined => {
     if (resource !== undefined && (typeof resource !== "string" || !RESOURCE_NAME.test(resource))) {
@@ -106,7 +102,8 @@ const parseBinding = (entry: unknown, index: number, target: TargetId): Parsed<B
         return { error: `binding ${binding}: className must be an identifier` };
     }
 
-    if (needsClassName(type) && className === undefined) {
+    // Class-backed types bind straight to an export of the tenant bundle.
+    if (isStatefulType(type) && className === undefined) {
         return { error: `binding ${binding}: a ${type} binding needs a className` };
     }
 

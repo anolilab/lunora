@@ -143,5 +143,5 @@ if (findings.length > 0) {
 
     process.exitCode = 1;
 } else {
-    console.log(`${environment}: all three wrangler configs resolved, no placeholders left.`);
+    console.log(`${environment}: all ${String(CONFIGS.length)} wrangler configs resolved, no placeholders left.`);
 }

@@ -16,6 +16,7 @@ import { runTenantBackupSweep } from "../backup/tenant-sweep";
 import { createCreemCreditsLedger } from "../billing/creem-credits";
 import { reconcileAllOverages } from "../billing/overage";
 import { buildOverageReconcileData, overageFleetPorts } from "../billing/reconcile";
+import { periodStartOf } from "../billing/spend";
 import { runOutdatedBoxAlerts } from "../boxes/outdated";
 import { runBoxSweep, sixHourlyTickRunsBoxSweep } from "../boxes/reconcile";
 import { operatorOrganizations, resumeHostdRollouts, upgradeDispatch } from "../boxes/rollout";
@@ -111,13 +112,6 @@ const sweepTeardown = async (database: ControlPlaneStore, env: ControlPlaneEnv):
     );
 };
 
-/** Epoch ms for the first instant of the current UTC month — the usage period bucket (§4). */
-const currentPeriodStart = (): number => {
-    const now = new Date();
-
-    return Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
-};
-
 /**
  * Fold tenant usage into the `platformUsage` ledger (§4) so spend caps, the
  * usage summary, and the usage chart have data to read — for every
@@ -159,7 +153,7 @@ const sweepOverageReconciliation = async (database: ControlPlaneStore, env: Cont
         return;
     }
 
-    const periodStart = currentPeriodStart();
+    const periodStart = periodStartOf(Date.now());
     const { accounts, inputs, paymentFailedAt, suspension } = await buildOverageReconcileData(database, periodStart);
 
     const creem = new Creem({ apiKey: env.CREEM_API_KEY, ...(env.CREEM_TEST_MODE === "true" ? { server: "test" as const } : {}) });
@@ -901,16 +895,9 @@ export const runScheduled = async (
     // Run the sweeps whose bucket this tick matches (see SCHEDULED_SWEEPS),
     // isolated from each other rather than chained.
     //
-    // These ran in a bare loop with no `catch`, so the FIRST sweep to throw took
-    // out every sweep after it — and the tenant cron fan-out, which is what
-    // fires customers' scheduled functions. The every-minute sweeps each add a
-    // live throw source in front of it — the alert drain alone issues up to a
-    // hundred outbound deliveries — and one hung customer webhook would have
-    // stopped every tenant's crons for its duration.
-    //
-    // `allSettled` is what makes the "each is independent" claim true rather than
-    // aspirational. A throwing sweep is logged and skipped; the next tick retries
-    // it, which is safe because every one of them is idempotent by design.
+    // `allSettled`, so one throwing sweep cannot take out the others or the
+    // tenant cron fan-out that fires customers' scheduled functions. A failed
+    // sweep is logged and retried next tick, safe because each is idempotent.
     const swept = await Promise.allSettled(entriesAt("sweep").map((sweep) => sweep.run(tick)));
 
     for (const result of swept) {

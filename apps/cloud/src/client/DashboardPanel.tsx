@@ -66,11 +66,7 @@ const StatPanelBody = ({ panel, series }: { panel: DashboardPanel; series: Metri
     );
 };
 
-/**
- * A Traces/Logs shortcut widget — its saved filter + a link into the tab. Now a
- * router `Link` (was a button firing the dashboard's `onOpenTab` callback), so the
- * shortcut is an ordinary, shareable URL like every other tab link.
- */
+/** A Traces/Logs shortcut widget: its saved filter and a link into the tab. */
 const ShortcutPanelBody = ({ panel }: ShortcutPanelBodyProps): ReactElement => {
     const tab = panel.kind === "logs" ? "logs" : "traces";
     const { organizationId } = useParams({ from: "/_authed/orgs/$organizationId" });

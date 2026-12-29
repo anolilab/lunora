@@ -233,8 +233,6 @@ export const signedHeaders = async (
     };
 };
 
-export type { MemoryStore } from "./memory-store";
-
 /**
  * A stand-in for `lunora-hostd` on the far end of an authenticated socket, as a
  * {@link FrameListener}: it runs each `job` frame the control plane sends

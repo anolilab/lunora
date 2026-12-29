@@ -46,6 +46,13 @@ const isRedirectTarget = (value: string): boolean => {
     }
 };
 
+/** Whether an organization may serve: not suspended, not over its cap. A missing row may not. */
+const isServing = async (context: QueryContext, organizationId: Id<"organizations">): Promise<boolean> => {
+    const organization = (await context.db.get("organizations", organizationId)) as AdmissionRow | null;
+
+    return organizationServing(organization, context.now, await orgPlan(context, organizationId));
+};
+
 /**
  * Refuse a domain write that would put an organization back on the edge while
  * it is suspended or its running spend already breaches its cap (plan 365
@@ -54,9 +61,7 @@ const isRedirectTarget = (value: string): boolean => {
  * @throws {LunoraError} `FORBIDDEN` while the organization is suspended or over its cap.
  */
 const assertServing = async (context: QueryContext, organizationId: Id<"organizations">): Promise<void> => {
-    const organization = (await context.db.get("organizations", organizationId)) as AdmissionRow | null;
-
-    if (!organizationServing(organization, context.now, await orgPlan(context, organizationId))) {
+    if (!(await isServing(context, organizationId))) {
         throw new LunoraError("FORBIDDEN", "this organization is suspended; custom domains cannot be added or verified until it recovers");
     }
 };
@@ -330,19 +335,9 @@ export const queueCertificateReleases = async (
  * route, which performs the DNS lookups whose result this stores. A certificate
  * is recorded by {@link recordCertificate}, with its issuer, never here.
  *
- * **`internalMutation`, and that is the whole security property.** This was a
- * public mutation taking `verified` as a caller-supplied boolean, so the DNS
- * proof in the edge route was decorative: anyone who could reach RPC could skip
- * the route and assert their own verification. Combined with `add` — which
- * validates hostname SYNTAX only — and the globally unique `by_hostname` index,
- * an owner/admin of any entitled org could claim a hostname they do not own,
- * permanently lock its real owner out of the platform, mark it verified, and have
- * `routeForHostname` serve their script (or a redirect to anywhere) for traffic
- * arriving on it.
- *
- * The org check still runs, because an internal function is only as scoped as its
- * caller: the route passes the caller's `organizationId` and this confirms the
- * domain row belongs to it.
+ * `internalMutation` is the security property: the DNS proof lives in the edge
+ * route, so a public version would let a caller assert its own verification. The
+ * org check still runs, because the route passes the caller's `organizationId`.
  */
 export const markVerified = internalMutation
     .input({
@@ -455,10 +450,9 @@ export const routeForHostname = query
 
             // A suspended, over-cap or missing organization's domains are refused
             // here too — redirects included, which the dispatcher answers before any
-            // plan lookup and so would otherwise skip the suspension check.
-            try {
-                await assertServing(context, domain.organizationId);
-            } catch {
+            // plan lookup and so would otherwise skip the suspension check. A failed read is
+            // thrown, not answered: the dispatcher caches a suspension, but never an error.
+            if (!(await isServing(context, domain.organizationId))) {
                 return { suspended: true };
             }
 

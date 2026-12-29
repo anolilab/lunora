@@ -8,7 +8,7 @@ import { UNVERIFIED_METERS } from "../src/billing/usage";
 import { hashDeployKey } from "../src/deploy/keys";
 
 /**
- * The money mutations, which had no tests at all.
+ * The money mutations.
  *
  * `rollup` is the only place in the system that can DOUBLE-bill, and the D1
  * backend commits each of its writes alone. The survivor records the roll-up
@@ -689,12 +689,7 @@ describe("usage.setSpendWarning", () => {
 });
 
 describe("usage.ingest", () => {
-    /**
-     * A real, authorized key — otherwise `authorizeDeployKey` throws first and the
-     * quantity guard below is never reached. An earlier version of these tests
-     * asserted only "it rejects", which passed against the WRONG rejection; the
-     * message assertion is what exposed that.
-     */
+    /** A real, authorized key: otherwise `authorizeDeployKey` throws first and the quantity guard is never reached. */
     const authorizedCtx = async (): Promise<MutationCtx> => {
         const key = "production:org_1|secret";
         const hashedKey = await hashDeployKey(key);
@@ -715,9 +710,7 @@ describe("usage.ingest", () => {
 
     /**
      * `NaN` and `Infinity` never reach the guard — `v.number()` refuses them at the
-     * input boundary. Asserted separately rather than lumped in with the negative
-     * case, because "some layer rejected it" is exactly the vague assertion that
-     * let an earlier version of this test pass against the wrong rejection.
+     * input boundary.
      */
     it.each([
         [Number.NaN, "NaN"],

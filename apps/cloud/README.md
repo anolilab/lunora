@@ -181,8 +181,7 @@ function would 404 at the RPC visibility gate — so authorization is enforced
 inside each mutation (deploy key or membership).
 
 **Staged rollouts are refused** on Workers for Platforms: a canary cannot share the
-project's Durable Object data, so every release takes all traffic
-(`lunora/rollouts.ts`).
+project's Durable Object data, so every release takes all traffic.
 
 **Static assets** ride in the body as `assets: { files, config? }`
 (`AssetsUpload`, `src/provision-contract.ts`), validated by
@@ -710,7 +709,7 @@ disable it in the Alerts tab, and a disabled `spend` rule is respected.
 `usage.spendStatus` is the console's read of the same decision.
 
 The hourly sweep is the authority, but breach is also caught **at admission**.
-Every billable ledger write (`usage.ingest`, `usage.record`, the readback sweep)
+Every billable ledger write (`usage.ingest`, the readback sweep)
 adds its priced cost to `organizations.spendNanoCents` for the current
 `spendPeriod`. `deployments.planForScript`, the dispatcher's one cached
 control-plane lookup, answers `"suspended"` once that running total reaches the

@@ -40,8 +40,7 @@ export const jobMovesFleets = (job: HostdJob, outcome: JobOutcome): boolean => o
 
 /**
  * The fleets after `job` finished with `outcome`, or `undefined` when the job
- * says nothing about them ({@link jobMovesFleets}). Only a job that succeeded moves the list: a failed
- * deploy leaves celld serving what it served, and the next `hello` corrects
+ * says nothing about them ({@link jobMovesFleets}); the next `hello` corrects
  * anything else.
  *
  * - `deploy` → the alias runs the job's deployment;

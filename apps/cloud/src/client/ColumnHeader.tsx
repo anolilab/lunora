@@ -4,19 +4,7 @@ import { TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { COLUMN_LABEL } from "@/lib/typography";
 import { cn } from "@/lib/utils";
 
-/**
- * The header row every data table in the studio draws.
- *
- * Seven sections had written the same `TableHeader > TableRow > TableHead` nest
- * by hand — 37 cells across 37 lines, each repeating `className={COLUMN_LABEL}`
- * — which is one styling decision copied thirty-seven times. Restyling a column
- * label meant a seven-file edit, and a cell that forgot the class simply looked
- * different from its neighbours with nothing to catch it.
- *
- * A label alone is the common case; `srOnly` covers the one column that exists
- * for assistive tech only (the actions column, whose visible affordance is the
- * button in each row).
- */
+/** A data table's header row from its column labels; `srOnly` is for the actions column. */
 export type ColumnLabel = string | { label: string; srOnly: true };
 
 /** Render one data table's header from its column labels. */

@@ -60,7 +60,6 @@ export interface UptimeSweepOptions {
     fetch: typeof globalThis.fetch;
     now: number;
     probe?: (url: string) => Promise<UptimeProbe>;
-    timeoutMs?: number;
 }
 
 /**
@@ -138,7 +137,7 @@ const advanceState = (
  * fired alerts for the edge to deliver.
  */
 export const runUptimeSweep = async (database: ControlPlaneDatabase, options: UptimeSweepOptions): Promise<UptimeSweepResult> => {
-    const probe = options.probe ?? ((url: string) => probeDeployment({ fetch: options.fetch, timeoutMs: options.timeoutMs, url }));
+    const probe = options.probe ?? ((url: string) => probeDeployment({ fetch: options.fetch, url }));
 
     // Drained: past one page the remaining live deployments were simply never
     // probed, so uptime silently reported nothing rather than reporting down.
@@ -157,14 +156,15 @@ export const runUptimeSweep = async (database: ControlPlaneDatabase, options: Up
         return { deliveries: [], probed: 0, skippedUnsafe };
     }
 
-    // Prior state + enabled uptime rules, read once up front.
-    const { page: statePage } = await database.findMany("uptimeState", {});
-    const stateByDeployment = new Map((statePage as UptimeStateRow[]).map((row) => [row.deploymentId, row]));
+    // Prior state + enabled uptime rules, read once up front. Drained: a deployment whose
+    // state is past the first page would restart its failure count and gain a second row.
+    const states = await drainTable<UptimeStateRow>(database, "uptimeState");
+    const stateByDeployment = new Map(states.map((row) => [row.deploymentId, row]));
 
-    const { page: rulePage } = await database.findMany("alertRules", {});
+    const rules = await drainTable<UptimeRuleRow>(database, "alertRules");
     const uptimeRulesByOrg = new Map<string, FiringRule[]>();
 
-    for (const rule of rulePage as UptimeRuleRow[]) {
+    for (const rule of rules) {
         if (rule.enabled && rule.target === "uptime") {
             const list = uptimeRulesByOrg.get(rule.organizationId) ?? [];
 

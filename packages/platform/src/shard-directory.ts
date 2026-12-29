@@ -15,6 +15,7 @@
  */
 
 import type { RegionHint } from "../../../shared/region-hint";
+import type { ShardRequestTarget } from "./shard-request";
 
 /**
  * Cloudflare Durable Object jurisdictions restrict where a DO runs and
@@ -51,7 +52,7 @@ export type ShardRegionHint = RegionHint;
  * A resolved shard stub. The engine calls `fetch` (or an equivalent RPC
  * method) to dispatch work to the shard.
  */
-export interface ShardStub {
+export interface ShardStub extends ShardRequestTarget {
     /** Dispatch a request to the shard. */
     fetch: (request: Request) => Promise<Response>;
 }

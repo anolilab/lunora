@@ -14,8 +14,6 @@
     "apps/cloud/scripts/check-deploy-config.ts",
     "apps/cloud/scripts/seed.ts",
     "apps/cloud/scripts/vendor-release-manifest.ts",
-    "apps/cloud/src/cloudflare/compute-usage.ts",
-    "apps/cloud/src/cloudflare/storage-usage.ts",
     "apps/studio/src/mock/dev-client.ts",
     "packages/agent/__tests__/channels.test.ts",
     "packages/angular/__tests__/auth-gate-contract.test.ts",

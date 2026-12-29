@@ -2206,7 +2206,7 @@ const schemaDerivations = (schema: SchemaLike): SchemaDerivations => {
     }
 
     const derived: SchemaDerivations = {
-        checkedForeignKeys,
+        checkedForeignKeys: readonlyMapView(checkedForeignKeys),
         deleteRereadTables: readonlySetView(deriveDeleteRereadTables(schema)),
         indexFields: describeIndexFields(schema),
         relationEdges,
@@ -5583,7 +5583,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         deleteRereadTables,
 
         /** Published so a wrapper hiding some parents can refuse them the way an absent one is refused — see `DatabaseWriterLike.checkedForeignKeys`. */
-        checkedForeignKeys: readonlyMapView(checkedForeignKeys),
+        checkedForeignKeys,
 
         /** Published so `mask()` can derive which index reads carry a masked column — see `DatabaseWriterLike.indexFields`. */
         indexFields,

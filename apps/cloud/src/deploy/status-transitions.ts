@@ -1,9 +1,6 @@
 /**
  * The deployment status state table, and the one check every writer of a deployment's
- * `status` runs before it writes. `updateStatus` used to be the only writer that checked the
- * table; `activate`, `rollback`, the halt resume, the superseded prune, the preview cleanup
- * and the project and organization deletes wrote `status` directly. They now all call
- * {@link assertStatusMove}, so the table is the single rule.
+ * `status` runs before it writes ({@link assertStatusMove}).
  */
 import { LunoraError } from "@lunora/errors";
 

@@ -169,7 +169,6 @@ const createFormController = <TField extends string>(context: ControllerContext,
 
             store.set({
                 ...state(),
-                fields: { ...state().fields },
                 status: "success",
                 successMessage: result.successMessage,
             });

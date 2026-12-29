@@ -293,9 +293,6 @@ const readNonce = (value: unknown, path: string): string => {
     return nonce;
 };
 
-/** Validates a box id. Exported for the signing helpers. */
-const readBoxId = (value: unknown, path: string): string => readId(value, path);
-
 const readErrorDetail = (value: unknown, path: string): ProtocolErrorDetail => {
     const record = readObject(value, path, ["code", "message"]);
 
@@ -691,7 +688,6 @@ export {
     isSignature,
     isVersion,
     readArray,
-    readBoxId,
     readId,
     readInteger,
     readMatching,

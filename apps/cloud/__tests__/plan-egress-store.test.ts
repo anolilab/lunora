@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { EgressPolicy } from "../src/egress/policy";
-import { sameFacts, toScriptFacts } from "../src/plans/plan-facts";
-import { createPlanResolver, UNAVAILABLE_PLAN } from "../src/plans/plan-resolver";
+import { sameFacts, toScriptFacts, UNAVAILABLE_PLAN } from "../src/plans/plan-facts";
+import { createPlanResolver } from "../src/plans/plan-resolver";
 import { parsePlanRecord } from "../src/plans/plan-store";
 import { planRecordFor } from "../src/plans/plan-writer";
 import { down, spiedStore, T0 } from "./_helpers/plan-fixtures";

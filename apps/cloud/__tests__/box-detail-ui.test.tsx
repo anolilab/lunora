@@ -5,11 +5,6 @@ import { BoxDetail } from "../src/client/BoxDetail";
 import type { BoxView } from "../src/client/boxes";
 import { pickBox, UNCOLLECTED_TELEMETRY } from "../src/client/boxes";
 
-/**
- * The Boxes detail panel, rendered without a DOM: it shows only fields the control
- * plane really has, names `memMb` for what it is (available memory, not used), and
- * says plainly that host metrics are not collected instead of charting anything.
- */
 /** A key/value row labelled as bare or used memory — the mislabel this panel fixed. */
 const MEMORY_MISLABEL = /<dt[^>]*>\s*memory(?: used)?\s*<\/dt>/iu;
 /** The DNS finding, inside the always-mounted status region. */

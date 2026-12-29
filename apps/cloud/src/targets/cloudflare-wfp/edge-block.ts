@@ -13,8 +13,7 @@
  *    without the list, a suspended organization's custom domains have their Cloudflare-for-
  *    SaaS custom hostname deleted, so the edge stops the request with no rule
  *    at all, and recreated on recovery. Cloudflare has no API to deactivate a
- *    custom hostname in place, which is what D11 assumed; deletion is the
- *    nearest equivalent, and costs a certificate re-issue on recovery (HTTP DV,
+ *    custom hostname in place; deletion is the nearest equivalent, and costs a certificate re-issue on recovery (HTTP DV,
  *    automatic while the customer's CNAME stays in place). Destructive to the
  *    customer's domains, which is why it is never the default: with neither
  *    the list nor the opt-in, nothing is blocked here and the 503 is the block.

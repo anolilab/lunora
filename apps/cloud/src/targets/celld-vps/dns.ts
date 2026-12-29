@@ -33,12 +33,15 @@ export interface BoxDnsTarget {
 
 const namesOf = (target: Pick<BoxDnsTarget, "domain" | "slug">): string[] => [`*.${target.slug}.${target.domain}`, `${target.slug}.${target.domain}`];
 
+/** The address records a box should have, per family. */
+const wantedOf = (box: Pick<BoxDnsTarget, "ipv4" | "ipv6">): { content: string; type: "A" | "AAAA" }[] => [
+    ...(box.ipv4 === undefined ? [] : [{ content: box.ipv4, type: "A" as const }]),
+    ...(box.ipv6 === undefined ? [] : [{ content: box.ipv6, type: "AAAA" as const }]),
+];
+
 /** Make the zone hold exactly the box's A/AAAA records under its two names. */
 export const syncBoxDns = async (api: CloudflareApi, target: BoxDnsTarget): Promise<void> => {
-    const wanted: { content: string; type: "A" | "AAAA" }[] = [
-        ...(target.ipv4 === undefined ? [] : [{ content: target.ipv4, type: "A" as const }]),
-        ...(target.ipv6 === undefined ? [] : [{ content: target.ipv6, type: "AAAA" as const }]),
-    ];
+    const wanted = wantedOf(target);
 
     for (const name of namesOf(target)) {
         // eslint-disable-next-line no-await-in-loop -- two names; sequential keeps the zone's write order obvious
@@ -132,12 +135,6 @@ export const boxSlugOfRecord = (record: Pick<DnsRecord, "name" | "type">, domain
 type DnsOperation =
     | { boxId?: string; kind: "delete"; record: DnsRecord }
     | { boxId: string; content: string; kind: "create"; name: string; type: "A" | "AAAA" };
-
-/** The address records a live box should have, per family. */
-const wantedOf = (box: LiveBoxDns): { content: string; type: "A" | "AAAA" }[] => [
-    ...(box.ipv4 === undefined ? [] : [{ content: box.ipv4, type: "A" as const }]),
-    ...(box.ipv6 === undefined ? [] : [{ content: box.ipv6, type: "AAAA" as const }]),
-];
 
 /** The writes that converge one live box's two names on its addresses. */
 const planLiveBox = (box: LiveBoxDns, existing: ReadonlyArray<DnsRecord>, domain: string): DnsOperation[] => {
@@ -293,7 +290,6 @@ export type BoxDnsEnvironment = {
     LUNORA_BOX_ZONE_ID?: string;
 };
 
-/** The REST port and zone for box DNS, or why this control plane cannot write it. */
 export type BoxDnsZone = { api: CloudflareApi; domain: string; zoneId: string } | { unavailable: string };
 
 /** The REST port and zone for box DNS, or why this control plane cannot write it. */

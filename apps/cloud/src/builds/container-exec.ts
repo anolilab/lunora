@@ -1,11 +1,7 @@
 /**
  * Reading the build box's NDJSON reply.
  *
- * Lives beside `runner.ts` and `dispatch.ts` rather than in `lunora/builds.ts`
- * for the same reason they do: it is the part with logic worth testing, and the
- * lunora module is the part that only wires ports together. The chunk handling
- * in particular needs a test — a JSON object split across two reads is the
- * normal case for a streaming body, not an edge one.
+ * A JSON object split across two reads is the normal case for a streaming body.
  */
 import type { ContainerAccessor, ContainerInstanceHandle } from "@lunora/container";
 import { LunoraError } from "@lunora/server";
@@ -24,13 +20,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
  * validates a `POST /v1/deploy` body, so a box that ran tenant code cannot
  * reach the provisioner with anything a CLI upload could not.
  *
- * A line with no `manifest` is still a build — but only an older build-box
- * IMAGE sends one, from before the box collected releases; its build stays
- * green and the release refuses it, saying why. The current box never sends
- * one: it runs the project's own `lunora cloud deploy --out` for the manifest,
- * and a project whose `@lunora/cli` predates `--out` fails its BUILD there with
- * an error naming the upgrade (`containers/build/release.mjs`
- * `releaseFailure`), since a build that can never be released must not read green.
+ * A line with no `manifest` comes only from an older build-box image: the build
+ * stays green and the release refuses it, saying why. A current box fails the
+ * build instead (`containers/build/release.mjs` `releaseFailure`).
  */
 const toExecution = (payload: Record<string, unknown> & { bundle: string; bundleHash: string }): BuildExecution => {
     const { assets, cronSpecs, manifest, scriptName, workspacePackages } = payload;
@@ -103,10 +95,7 @@ const toAdvisory = (value: unknown): BuildAdvisory | undefined => {
  *
  * `error` and the release (`bundle` + `bundleHash` + the rest) are terminal;
  * `line` is progress and `advisory` a bundle-scan finding, handed to
- * `onAdvisory` (a malformed one is dropped: it is a warning, not the build's
- * problem). Split out from the reader below so the stream plumbing and the
- * protocol stay separately readable — together they were one function nobody
- * would want to change.
+ * `onAdvisory` (a malformed one is dropped: it is a warning, not the build's problem).
  */
 const consumeBuildLine = async (
     line: string,

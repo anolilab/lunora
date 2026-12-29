@@ -15,6 +15,7 @@ import { isRecord, MAX_NAME_LENGTH, MAX_SUMMARY_LENGTH } from "../../src/catalog
 import { packArtifact } from "../../src/catalog/pack";
 import type { DetachedSignature, TrustedCatalogKey } from "../../src/catalog/signature";
 import { INDEX_SIGNING_DOMAIN, sha256Hex, signPayload } from "../../src/catalog/signature";
+import stripTrailingSlashes from "../../src/lib/strip-trailing-slashes";
 
 const KEY_ID = /^[A-Za-z0-9][\w.-]{0,63}$/u;
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/u;
@@ -275,13 +276,7 @@ export const artifactBaseUrl = (baseUrl: string): string => {
         throw new Error("base URL must not carry credentials");
     }
 
-    let end = baseUrl.length;
-
-    while (end > 0 && baseUrl[end - 1] === "/") {
-        end -= 1;
-    }
-
-    return baseUrl.slice(0, end);
+    return stripTrailingSlashes(baseUrl);
 };
 
 /** Pack and sign one app. Throws with the manifest rule's message when the inputs would not verify. */

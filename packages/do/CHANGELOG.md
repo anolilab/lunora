@@ -1,3 +1,12 @@
+## @lunora/do [1.0.0-alpha.367](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.366...@lunora/do@1.0.0-alpha.367) (2026-12-29)
+
+- perf(do): cut the repeated work around each request (#2379)
+- perf(platform-node): call a shard without building a request (#2378)
+
+## @lunora/do [1.0.0-alpha.366](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.365...@lunora/do@1.0.0-alpha.366) (2026-12-29)
+
+- perf(do): make database reads and writes cheaper on the node host (#2373)
+
 ## @lunora/do [1.0.0-alpha.365](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.364...@lunora/do@1.0.0-alpha.365) (2026-12-29)
 
 - fix!: correct misreported failures and remove unused and duplicate code (#2361)

@@ -6,17 +6,10 @@ import { useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 
+import { initialOf } from "./format";
+import type { OrgSummary } from "./OrganizationsSheet";
 import { OrganizationsSheet } from "./OrganizationsSheet";
 import type { OrgId } from "./types";
-
-interface OrgSummary {
-    _id: OrgId;
-    name: string;
-    plan: string;
-}
-
-/** First letter of a name, for the square monogram logo mark. */
-const initialOf = (name: string | undefined): string => name?.trim().charAt(0).toUpperCase() ?? "•";
 
 /**
  * Sidebar-header org switcher — a monogram + the current org's name + an

@@ -3,27 +3,10 @@ import { describe, expect, it } from "vitest";
 import type { QueryCtx } from "../lunora/_generated/server";
 import { getBySlug, list } from "../lunora/organizations";
 
-/**
- * The org switcher and the slug lookup both used to read one page of EVERY
- * organization on the platform and match in memory.
- *
- * That is wasteful, but the reason it is a bug rather than a slow path is the
- * silent truncation: `findMany` returns a bounded page, so past that many
- * organizations a member's own org was simply absent from their switcher, and
- * their slug URL resolved to "not found". Nothing errored, nothing logged, and
- * the failure only appears once the platform has enough tenants — i.e. never in
- * development and all at once in production.
- */
-
 type Row = Record<string, unknown>;
 
-/**
- * A query ctx whose `organizations.findMany` refuses an unfiltered read.
- *
- * The point of the fix is that neither function asks for the whole table any
- * more, so the double enforces exactly that: a read with no `where` throws, and
- * a regression is a failing test rather than a slow one.
- */
+// An unfiltered `organizations` read throws: one bounded page would drop a member's own org once
+// the platform has enough tenants.
 const makeCtx = (userId: null | string, tables: Record<string, Row[]>): QueryCtx => {
     const matches = (row: Row, where: Row): boolean => Object.entries(where).every(([key, value]) => row[key] === value);
 

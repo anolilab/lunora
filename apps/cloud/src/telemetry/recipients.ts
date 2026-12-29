@@ -9,6 +9,7 @@
  * still told before it is suspended.
  */
 import type { ControlPlaneStore } from "../d1-store";
+import { drainTable } from "../store";
 
 /** The `destination` of an `email` rule that sends to the organization's owners and admins. */
 export const ORG_ADMINS_DESTINATION = "org:admins";
@@ -25,10 +26,8 @@ const MAX_RECIPIENTS = 50;
  * delivery, so the alert stays visible as `failed` rather than vanishing.
  */
 export const orgAdminEmails = async (store: Pick<ControlPlaneStore, "findMany">, organizationId: string, lookup: UserEmailLookup): Promise<string[]> => {
-    const { page } = await store.findMany("members", { where: { organizationId } });
-    const userIds = (page as { role: string; userId: string }[])
-        .filter((member) => member.role === "owner" || member.role === "admin")
-        .map((member) => member.userId);
+    const members = await drainTable<{ role: string; userId: string }>(store, "members", { where: { organizationId } });
+    const userIds = members.filter((member) => member.role === "owner" || member.role === "admin").map((member) => member.userId);
 
     if (userIds.length === 0) {
         return [];

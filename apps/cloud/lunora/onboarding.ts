@@ -15,11 +15,12 @@ import { assertMember } from "./authz";
  * step is always the one to do next.
  */
 
-/** How many rows each existence check scans. A checklist only needs to know "any". */
+/**
+ * How many rows each existence check reads. A checklist only needs to know "any", so
+ * each check filters in its query: revoked keys and past deployments are kept, and
+ * would crowd the matching row out of any bounded page filtered afterwards.
+ */
 const PROBE_LIMIT = 1;
-
-/** Scan enough deployments to find a live one without paging the whole history. */
-const DEPLOYMENT_PROBE_LIMIT = 50;
 
 /** One step of the checklist. */
 interface ChecklistStep {
@@ -66,14 +67,15 @@ export const checklist = query
     .query(async ({ ctx: context, args: { organizationId } }): Promise<ChecklistView> => {
         await assertMember(context, organizationId);
 
-        const [projects, keys, deployments] = await Promise.all([
+        const [projects, keys, deployments, live] = await Promise.all([
             context.db.projects.findMany({ limit: PROBE_LIMIT, where: { organizationId } }),
-            context.db.deployKeys.findMany({ limit: DEPLOYMENT_PROBE_LIMIT, where: { organizationId } }),
-            context.db.deployments.findMany({ limit: DEPLOYMENT_PROBE_LIMIT, orderBy: [{ createdAt: "desc" }], where: { organizationId } }),
+            context.db.deployKeys.findMany({ limit: PROBE_LIMIT, where: { organizationId, revokedAt: null } }),
+            context.db.deployments.findMany({ limit: PROBE_LIMIT, where: { organizationId } }),
+            context.db.deployments.findMany({ limit: PROBE_LIMIT, where: { organizationId, status: "live" } }),
         ]);
 
         const steps = deriveChecklistSteps({
-            deployments: deployments.page,
+            deployments: [...deployments.page, ...live.page],
             keys: keys.page,
             projects: projects.page.length,
         });

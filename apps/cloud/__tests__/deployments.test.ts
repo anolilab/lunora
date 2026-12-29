@@ -6,6 +6,7 @@ import { cleanupExpiredPreviews, closePreview, planForScript, pruneSuperseded } 
 import { orgForScript } from "../lunora/logs";
 import type { DEPLOYMENT_STATUSES } from "../lunora/tables/shared";
 import { periodStartOf } from "../src/billing/spend";
+import { matches } from "./_helpers/fake-ctx";
 
 type Row = Record<string, unknown>;
 
@@ -22,7 +23,7 @@ const makeCtx = (rows: Row[]): { ctx: MutationCtx; patched: { id: string; patch:
             deployments: {
                 findMany: (args?: { where?: Row }) => {
                     const where = args?.where ?? {};
-                    const page = rows.filter((row) => Object.entries(where).every(([key, value]) => row[key] === value));
+                    const page = rows.filter((row) => matches(row, where));
 
                     return Promise.resolve({ continueCursor: null, isDone: true, page });
                 },

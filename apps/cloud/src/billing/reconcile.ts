@@ -12,12 +12,10 @@ import { drainTable } from "../store";
 import { dunningGraceLapsed } from "./dunning";
 import type { OverageFleetPorts, OverageOrgInput } from "./overage";
 import { WatermarkClaimLostError } from "./overage";
+import type { SubscriptionRow } from "./plan-of";
 import { plansByReference } from "./plan-of";
 import type { PeriodUsage } from "./spend";
 import { isBillableUsage } from "./usage";
-
-/** A subscription row as `toSubscription` reads it, so the plan comes from the same resolution the quota check uses. */
-type SubscriptionRow = Parameters<typeof toSubscription>[0];
 
 interface OrgRow {
     _id: string;
@@ -80,25 +78,15 @@ export interface OverageReconcileData {
  * ports need.
  */
 export const buildOverageReconcileData = async (database: ControlPlaneDatabase, periodStart: number): Promise<OverageReconcileData> => {
-    // Drained, not single-paged. This is the money path: `findMany` answers one
-    // 1000-row page, so the previous reads silently evaluated an arbitrary slice
-    // of the fleet — orgs past the boundary were never debited, never suspended
-    // when their credits ran out, never un-suspended when topped up, and the sweep
-    // reported success either way. `platformUsage` crosses 1000 rows quickly,
-    // because `rollup` only compacts CLOSED periods, so the truncation bit the
-    // current period first. The identical bug was already fixed in
-    // `lunora/usage.ts`'s spend-cap sweep; `src/` just had no way to express it.
-    // The plan a period is billed on comes from the synced subscriptions, not the
-    // column the caller set at creation (`src/billing/plan-of.ts`).
+    // Money path: `findMany` answers one 1000-row page, so every read is drained.
+    // Plans come from the synced subscriptions, not the caller-set column (`./plan-of.ts`).
     const [organizations, subscriptions] = await Promise.all([
         drainTable<OrgRow>(database, "organizations"),
         drainTable<SubscriptionRow>(database, "payment_subscriptions"),
     ]);
     const plans = plansByReference(subscriptions.map((row) => toSubscription(row)));
 
-    // The period filter belongs in the QUERY — filtering it in JS after a bounded
-    // read is the second half of the same bug, since rows from other periods
-    // consumed the budget that this period's rows needed.
+    // Filter by period in the query, not after the read.
     // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- both drains run against the SAME D1 connection, so overlapping them adds contention rather than parallelism.
     const usageRows = await drainTable<UsageRow>(database, "platformUsage", { where: { periodStart } });
     const usageByOrg = new Map<string, PeriodUsage>();
@@ -124,9 +112,7 @@ export const buildOverageReconcileData = async (database: ControlPlaneDatabase, 
     const debitedByOrg = new Map<string, number>();
 
     for (const row of debitRows) {
-        if (row.periodStart === periodStart) {
-            debitedByOrg.set(row.organizationId, row.debitedCredits);
-        }
+        debitedByOrg.set(row.organizationId, row.debitedCredits);
     }
 
     const accounts = new Map<string, null | string>();

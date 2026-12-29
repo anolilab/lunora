@@ -11,6 +11,7 @@ import type { ContainerAccessor, ContainerHandle } from "@lunora/container";
 import { containerBindingName, createContainerContext } from "@lunora/container";
 import { LunoraError } from "@lunora/server";
 
+import { toBase64 } from "../../../../../shared/base64";
 import { provisionBox } from "../../../lunora/containers";
 import readNdjson from "../../lib/read-ndjson";
 import type { BindingSupportTable, TenantDeploymentSpec } from "../../provision-contract";
@@ -26,18 +27,6 @@ export interface ProvisionBox {
 export const provisionBoxFrom = (env: Record<string, unknown>): ContainerAccessor =>
     createContainerContext(env, [{ binding: containerBindingName("provisionBox"), exportName: "provisionBox", maxInstances: provisionBox.maxInstances }])
         .provisionBox;
-
-/** Base64 for the job body — chunked, since spreading a whole bundle into `fromCharCode` overflows the stack. */
-const toBase64 = (data: ArrayBuffer): string => {
-    const bytes = new Uint8Array(data);
-    let binary = "";
-
-    for (let offset = 0; offset < bytes.length; offset += 0x80_00) {
-        binary += String.fromCodePoint(...bytes.subarray(offset, offset + 0x80_00));
-    }
-
-    return btoa(binary);
-};
 
 /** What a driver adds to the neutral spec: where the job lands, and the platform wiring that target takes. */
 export interface ProvisionPlacement {
@@ -57,7 +46,7 @@ export const deployJobSpec = (spec: TenantDeploymentSpec, support: BindingSuppor
     return {
         alias: spec.alias,
         ...(spec.assets ? { assets: spec.assets } : {}),
-        bundle: toBase64(spec.bundle),
+        bundle: toBase64(new Uint8Array(spec.bundle)),
         ...(placement.nativeCrons && spec.crons !== undefined && spec.crons.length > 0 ? { crons: spec.crons } : {}),
         manifest: {
             ...spec.manifest,

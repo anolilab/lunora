@@ -71,13 +71,7 @@ describe(createMcpRouteHandler, () => {
         expect(payload.result.tools.map((tool) => tool.name)).toStrictEqual(["deployments.rollback"]);
     });
 
-    /**
-     * The deny-list is the belt to the opt-in's suspenders, and nothing proved it
-     * holds — "sensitive routes can never become tools even if one is mistakenly
-     * annotated" was a claim with no test behind it. This annotates every denied
-     * path as a tool, which is exactly the mistake the list exists to survive, and
-     * asserts none of them surface.
-     */
+    /** Annotating every denied path as a tool is exactly the mistake the deny-list exists to survive. */
     it("hard-denies sensitive paths even when they are annotated as tools", async () => {
         const annotated = [...MCP_DENY_PATHS].map((path) => route(path, { auth: "deployKey", mcp: { description: "should never appear" } }));
         const handler = createMcpRouteHandler({

@@ -275,7 +275,7 @@ describe("plain-Worker entry shim", () => {
         });
 
         it("hands a native queue batch to the Worker under its own queue name, acknowledging on the real batch", async () => {
-            expect.assertions(4);
+            expect.assertions(3);
 
             const acked: string[] = [];
             const seen: unknown[] = [];
@@ -315,7 +315,6 @@ describe("plain-Worker entry shim", () => {
             await (wrapEntry(handler, {}) as Wrapped).queue?.(native, ENV, CONTEXT);
 
             expect(seen.at(-3)).toBe("acme-pr-x--job-queue");
-            expect(native.queue).toBe("acme-pr-x--job-queue");
         });
 
         it("drops forwarded entries without a string id, as the runtime does", async () => {

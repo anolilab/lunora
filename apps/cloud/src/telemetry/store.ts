@@ -110,6 +110,31 @@ export interface TelemetryStoreEnv {
     TELEMETRY_SPAN_TABLE?: string;
 }
 
+/** Run one span query over the R2 SQL archive: `[]` when unconfigured or on any failure, so reads degrade to D1. */
+const queryArchivedSpans = async (env: TelemetryStoreEnv, query: (table: ReturnType<typeof raw>) => ReturnType<typeof sql>): Promise<SpanObservation[]> => {
+    if (!env.R2_SQL_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID || !env.TELEMETRY_BUCKET_NAME) {
+        return [];
+    }
+
+    try {
+        const client = createR2Sql({
+            accountId: env.CLOUDFLARE_ACCOUNT_ID,
+            apiToken: env.R2_SQL_TOKEN,
+            bucket: env.TELEMETRY_BUCKET_NAME,
+            ...(env.fetch ? { fetch: env.fetch } : {}),
+        });
+        // The table name is trusted config, but `tableRef` still validates its
+        // `namespace.table` shape before `raw` splices it verbatim. Values stay
+        // bound through the escaping `sql` tag.
+        const table = raw(tableRef(env.TELEMETRY_SPAN_TABLE ?? DEFAULT_SPAN_ARCHIVE_TABLE));
+        const result = await client.query(query(table));
+
+        return (result.rows ?? []).map((row) => archiveRowToObservation(row));
+    } catch {
+        return [];
+    }
+};
+
 /**
  * Cloudflare-native {@link TelemetryStore}: metrics via Analytics Engine
  * (`blob1="telemetry.ingest"`, `blob2=org`, `double1=issues`, `double2=incidents`),
@@ -143,56 +168,19 @@ export const createCloudflareTelemetryStore = (env: TelemetryStoreEnv): Telemetr
                 indexes: [counts.organizationId],
             });
         },
-        readArchivedTrace: async ({ organizationId, traceId }) => {
-            if (!env.R2_SQL_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID || !env.TELEMETRY_BUCKET_NAME) {
-                return [];
-            }
-
-            try {
-                const client = createR2Sql({
-                    accountId: env.CLOUDFLARE_ACCOUNT_ID,
-                    apiToken: env.R2_SQL_TOKEN,
-                    bucket: env.TELEMETRY_BUCKET_NAME,
-                    ...(env.fetch ? { fetch: env.fetch } : {}),
-                });
-                // The table name is trusted config, but `tableRef` still validates it
-                // (a `namespace.table` shape) before `raw` splices it verbatim — so a
-                // fat-fingered env var throws here (caught below → D1-only fallback)
-                // rather than forming odd SQL. Values stay bound via the escaping `sql` tag.
-                const table = tableRef(env.TELEMETRY_SPAN_TABLE ?? DEFAULT_SPAN_ARCHIVE_TABLE);
-                const result = await client.query(
-                    sql`SELECT * FROM ${raw(table)} WHERE recordType = ${"span"} AND organizationId = ${organizationId} AND traceId = ${traceId} ORDER BY startedAt`,
-                );
-
-                return (result.rows ?? []).map((row) => archiveRowToObservation(row));
-            } catch {
-                // R2 SQL unreachable / table absent — degrade to the D1-only view.
-                return [];
-            }
-        },
-        readArchivedSpansInWindow: async ({ from, limit, organizationId, to }) => {
-            if (!env.R2_SQL_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID || !env.TELEMETRY_BUCKET_NAME) {
-                return [];
-            }
-
-            try {
-                const client = createR2Sql({
-                    accountId: env.CLOUDFLARE_ACCOUNT_ID,
-                    apiToken: env.R2_SQL_TOKEN,
-                    bucket: env.TELEMETRY_BUCKET_NAME,
-                    ...(env.fetch ? { fetch: env.fetch } : {}),
-                });
-                const table = tableRef(env.TELEMETRY_SPAN_TABLE ?? DEFAULT_SPAN_ARCHIVE_TABLE);
-                // Newest-first, bounded — the caller folds these into trace rollups.
-                const result = await client.query(
-                    sql`SELECT * FROM ${raw(table)} WHERE recordType = ${"span"} AND organizationId = ${organizationId} AND startedAt >= ${from} AND startedAt <= ${to} ORDER BY startedAt DESC LIMIT ${limit}`,
-                );
-
-                return (result.rows ?? []).map((row) => archiveRowToObservation(row));
-            } catch {
-                return [];
-            }
-        },
+        readArchivedTrace: ({ organizationId, traceId }) =>
+            queryArchivedSpans(
+                env,
+                (table) =>
+                    sql`SELECT * FROM ${table} WHERE recordType = ${"span"} AND organizationId = ${organizationId} AND traceId = ${traceId} ORDER BY startedAt`,
+            ),
+        // Newest-first, bounded: the caller folds these into trace rollups.
+        readArchivedSpansInWindow: ({ from, limit, organizationId, to }) =>
+            queryArchivedSpans(
+                env,
+                (table) =>
+                    sql`SELECT * FROM ${table} WHERE recordType = ${"span"} AND organizationId = ${organizationId} AND startedAt >= ${from} AND startedAt <= ${to} ORDER BY startedAt DESC LIMIT ${limit}`,
+            ),
         recordMetrics: (points, organizationId) => {
             if (!env.TELEMETRY || points.length === 0) {
                 return;

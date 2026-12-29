@@ -1,3 +1,11 @@
+## @lunora/observability [1.0.0-alpha.225](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.224...@lunora/observability@1.0.0-alpha.225) (2026-12-29)
+
+- perf(do): cut the repeated work around each request (#2379)
+
+## @lunora/observability [1.0.0-alpha.224](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.223...@lunora/observability@1.0.0-alpha.224) (2026-12-29)
+
+- perf(do): make database reads and writes cheaper on the node host (#2373)
+
 ## @lunora/observability [1.0.0-alpha.223](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.222...@lunora/observability@1.0.0-alpha.223) (2026-12-29)
 
 - fix!: correct misreported failures and remove unused and duplicate code (#2361)
