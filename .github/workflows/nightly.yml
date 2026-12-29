@@ -293,6 +293,8 @@
         "name": "E2E — control plane (Playwright)"
         "runs-on": "ubuntu-latest"
         "timeout-minutes": 45
+        "outputs":
+            "passed-cases": "${{ steps.cases.outputs.passed }}"
         "steps":
             - "name": "Harden Runner"
               "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
@@ -329,6 +331,16 @@
                   "CI": "true"
                   "LUNORA_E2E": "true"
               "run": "pnpm --filter @lunora/e2e run e2e:cloud"
+
+            # The job is green either way, so `report-failure` needs this to tell a pass from a skip.
+            - "name": "Count the cases that passed"
+              "id": "cases"
+              "run": |
+                  passed="$(jq '.stats.expected + .stats.flaky' tests/e2e/playwright-report-cloud.json)"
+                  echo "passed=$passed" >> "$GITHUB_OUTPUT"
+                  if [[ "$passed" == "0" ]]; then
+                      echo "::warning::No control-plane case ran, so this job says nothing about the cloud app."
+                  fi
 
             - "name": "Upload Playwright report on failure"
               "if": "failure()"
@@ -430,6 +442,9 @@
                   "REPO": "${{ github.repository }}"
                   "RUN_URL": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
                   "FAILED": "${{ contains(needs.*.result, 'failure') }}"
+                  # A job that hits its timeout ends as `cancelled`, not `failure`.
+                  "CANCELLED": "${{ contains(needs.*.result, 'cancelled') }}"
+                  "CLOUD_CASES": "${{ needs.e2e-cloud.outputs.passed-cases }}"
               "run": |
                   set -euo pipefail
                   title="Nightly suite failing"
@@ -443,6 +458,11 @@
                       --search "$title in:title" --json number --jq '.[0].number // empty')"
 
                   if [[ "$FAILED" != "true" ]]; then
+                      # Closing claims recovery, so it needs every job to have finished and the cloud cases to have run.
+                      if [[ "$CANCELLED" == "true" || "${CLOUD_CASES:-0}" == "0" ]]; then
+                          echo "::notice::Nothing failed, but not every job proved it passed. The tracking issue stays as it is."
+                          exit 0
+                      fi
                       if [[ -n "$existing" ]]; then
                           gh issue close "$existing" --repo "$REPO" \
                               --comment "Nightly is green again: $RUN_URL"

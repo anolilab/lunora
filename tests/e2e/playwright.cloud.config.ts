@@ -34,7 +34,14 @@ export default defineConfig({
     globalSetup: "./cloud-seed.ts",
     outputDir: "./test-results-cloud",
     projects: [{ name: "cloud", use: { ...devices["Desktop Chrome"] } }],
-    reporter: isCI ? [["github"], ["html", { open: "never", outputFolder: "./playwright-report-cloud" }]] : [["list"]],
+    reporter: isCI
+        ? [
+              ["github"],
+              ["html", { open: "never", outputFolder: "./playwright-report-cloud" }],
+              // nightly.yml reads the counts: a run that skipped every case exits 0 like one that passed.
+              ["json", { outputFile: "./playwright-report-cloud.json" }],
+          ]
+        : [["list"]],
     retries: isCI ? 2 : 0,
     testDir: "./cloud",
     // The studio is server-rendered by TanStack Start on top of the Cloudflare

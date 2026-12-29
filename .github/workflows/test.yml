@@ -878,6 +878,9 @@
     # Keep "if" equal to the OR of its consumers' conditions (templates, templates-expo,
     # worker-size, client-size, studio-size, worker-startup): a consumer whose condition
     # holds while this job is skipped is skipped too, silently.
+    #
+    # `packages` stays in that condition even if no consumer needs it: this is the only PR
+    # job that runs `dist:check`, and that filter covers every path that can change a dist/.
     "build-prod":
         "name": "Build packages (production artifacts)"
         "if": "needs.files-changed.outputs.packages == 'true' || needs.files-changed.outputs.templates == 'true' || needs.files-changed.outputs.templates_expo == 'true' || needs.files-changed.outputs.worker_size == 'true' || needs.files-changed.outputs.client_size == 'true' || needs.files-changed.outputs.studio_size == 'true' || needs.files-changed.outputs.worker_startup == 'true'"

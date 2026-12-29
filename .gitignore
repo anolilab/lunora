@@ -137,6 +137,7 @@ test-results-cloud/
 test-results-examples/
 playwright-report/
 playwright-report-cloud/
+playwright-report-cloud.json
 playwright-report-examples/
 
 # Claude
