@@ -33,11 +33,9 @@ const ON_DELETE_ACTIONS = new Set(["cascade", "restrict", "set null"]);
  * Every member of `@lunora/shard-engine`'s `DatabaseWriterLike` — the writer the
  * generated `_generated/shard.ts` widens with the per-table facade.
  *
- * The facade is assigned onto the writer ITSELF
- * (`facade[<table>] = bindTableFacade(db, <table>)`), so a table whose name
- * matches a member replaces that method with a `FacadeEntry` at runtime: every
- * flat `ctx.db.<member>(...)` call then throws "is not a function". Codegen
- * rejects such a name up front instead.
+ * The writer INHERITS its tables, so its own member wins over a table of the same
+ * name: `ctx.db.<table>` would read as that member and the table could not be
+ * reached. Codegen rejects such a name up front instead.
  *
  * The list is restated here rather than derived, because codegen must not take a
  * runtime dependency on the engine (and interface members are erased anyway).
@@ -108,7 +106,7 @@ const assertTableNameAllowed = (name: string, node: Node): void => {
     if (RESERVED_TABLE_NAMES.has(name)) {
         throw diagnosticAt(
             node,
-            `table name "${name}" is reserved — the generated shard binds each table's facade onto the same object that carries \`ctx.db\`'s own members, so this table would overwrite \`ctx.db.${name}\` and every use of it would break. Rename the table.`,
+            `table name "${name}" is reserved — it is a member of \`ctx.db\`, which would hide this table: \`ctx.db.${name}\` could never reach it. Rename the table.`,
         );
     }
 

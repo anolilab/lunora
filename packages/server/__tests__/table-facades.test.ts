@@ -1,13 +1,13 @@
 /**
- * `ctx.db` table accessors installed from one descriptor map shared across
- * dispatches. Each getter must bind over the db it was installed on, which is
- * the telemetry proxy when a sink is configured, not over its `this`.
+ * `ctx.db` table accessors inherited from one object shared across dispatches.
+ * Each getter must bind over the db it was installed on, which is the telemetry
+ * proxy when a sink is configured, not over its `this`.
  */
 import { createDatabaseTally, instrumentDatabase } from "@lunora/observability";
 import { describe, expect, it } from "vitest";
 
 import type { FacadeWriterLike } from "../src/facade";
-import { copyDatabaseEntries, installTableFacades, tableFacadeDescriptors } from "../src/facade";
+import { copyDatabaseEntries, createTableFacades, installTableFacades } from "../src/facade";
 
 const METHODS = ["aggregate", "count", "delete", "findFirst", "findFirstOrThrow", "findMany", "get", "groupBy", "insert", "patch", "replace"];
 
@@ -51,7 +51,7 @@ describe("installTableFacades", () => {
 
         const { builds, db } = makeWriter("db");
 
-        installTableFacades(db as FacadeWriterLike, tableFacadeDescriptors(TABLES));
+        installTableFacades(db as FacadeWriterLike, createTableFacades(TABLES));
 
         expect(builds()).toBe(0);
 
@@ -62,21 +62,42 @@ describe("installTableFacades", () => {
         expect(builds()).toBe(1);
     });
 
-    it("installs own enumerable table keys and keeps the owner out of keys, spreads and JSON", () => {
-        expect.assertions(5);
+    it("lets a db inherit its tables, so they cost it no own key", () => {
+        expect.assertions(4);
 
         const { db } = makeWriter("db");
 
-        installTableFacades(db as FacadeWriterLike, tableFacadeDescriptors(TABLES));
+        installTableFacades(db as FacadeWriterLike, createTableFacades(TABLES));
 
-        expect(TABLES.every((table) => Object.getOwnPropertyDescriptor(db, table)?.enumerable === true)).toBe(true);
-        expect(Object.keys(db)).toStrictEqual([...METHODS, ...TABLES]);
-        expect(Object.getOwnPropertySymbols(db).map((symbol) => Object.getOwnPropertyDescriptor(db, symbol)?.enumerable)).toStrictEqual([false]);
+        const enumerated: string[] = [];
+
+        // eslint-disable-next-line guard-for-in, no-restricted-syntax -- what `for…in` sees is the point
+        for (const key in db) {
+            enumerated.push(key);
+        }
+
+        expect(TABLES.every((table) => table in db)).toBe(true);
+        expect(Object.keys(db)).toStrictEqual(METHODS);
+        expect(enumerated).toStrictEqual([...METHODS, ...TABLES]);
+        expect(typeof db["toString"]).toBe("function");
+    });
+
+    it("keeps one db's bindings off its copies and off the object every db shares", () => {
+        expect.assertions(4);
+
+        const facades = createTableFacades(TABLES);
+        const { db } = makeWriter("db");
+
+        installTableFacades(db as FacadeWriterLike, facades);
+
+        const entry = db["messages"];
+
+        db["users"] = "replaced";
+
+        expect(entry).toBeDefined();
+        expect(Object.isFrozen(facades)).toBe(true);
+        expect([facades["messages"], facades["users"]]).toStrictEqual([undefined, undefined]);
         expect(Object.getOwnPropertySymbols({ ...db })).toStrictEqual([]);
-
-        const json = JSON.stringify(db);
-
-        expect(Object.keys(JSON.parse(json) as object)).toStrictEqual(TABLES);
     });
 
     it("binds through the telemetry proxy so table calls are counted", async () => {
@@ -94,7 +115,7 @@ describe("installTableFacades", () => {
             userId: () => undefined,
         });
 
-        installTableFacades(db as FacadeWriterLike, tableFacadeDescriptors(TABLES));
+        installTableFacades(db as FacadeWriterLike, createTableFacades(TABLES));
 
         await db["messages"].findMany();
 
@@ -107,7 +128,7 @@ describe("installTableFacades", () => {
 
         const { calls, db } = makeWriter("db");
 
-        installTableFacades(db as FacadeWriterLike, tableFacadeDescriptors(TABLES));
+        installTableFacades(db as FacadeWriterLike, createTableFacades(TABLES));
 
         const child = Object.create(db) as Record<PropertyKey, any>;
 
@@ -131,22 +152,19 @@ describe("installTableFacades", () => {
     });
 
     it("treats constructor, toString and __proto__ as ordinary tables", async () => {
-        expect.assertions(4);
+        expect.assertions(2);
 
         const names = ["constructor", "toString", "__proto__"];
         const { calls, db } = makeWriter("db");
 
-        installTableFacades(db as FacadeWriterLike, tableFacadeDescriptors(names));
-
-        expect(Object.keys(db).slice(-3)).toStrictEqual(names);
+        installTableFacades(db as FacadeWriterLike, createTableFacades(names));
 
         for (const name of names) {
             // eslint-disable-next-line no-await-in-loop -- one table at a time so the call order is fixed
-            await (Object.getOwnPropertyDescriptor(db, name)?.get?.call(db) as { findMany: () => Promise<unknown> }).findMany();
+            await db[name].findMany();
         }
 
         expect(calls).toStrictEqual(["db.findMany", "db.findMany", "db.findMany"]);
-        expect(Object.getPrototypeOf(db)).toBe(Object.prototype);
         expect(names.every((name) => typeof Object.getOwnPropertyDescriptor(db, name)?.value?.findMany === "function")).toBe(true);
     });
 
@@ -160,7 +178,7 @@ describe("installTableFacades", () => {
         const { db } = makeWriter("db", calls);
         const { db: wrapped } = makeWriter("wrapped", calls);
 
-        installTableFacades(db as FacadeWriterLike, tableFacadeDescriptors(TABLES));
+        installTableFacades(db as FacadeWriterLike, createTableFacades(TABLES));
 
         const preRead = readFirst ? ["messages"] : [];
 
@@ -168,7 +186,7 @@ describe("installTableFacades", () => {
             Reflect.get(db, table);
         }
 
-        expect("value" in (Object.getOwnPropertyDescriptor(db, "messages") as PropertyDescriptor)).toBe(readFirst);
+        expect(Object.hasOwn(db, "messages")).toBe(readFirst);
 
         copyDatabaseEntries(wrapped, db, true);
         await wrapped["messages"].findMany();
@@ -185,7 +203,7 @@ describe("installTableFacades", () => {
         const { db } = makeWriter("db");
         const { db: wrapped } = makeWriter("wrapped");
 
-        installTableFacades(db as FacadeWriterLike, tableFacadeDescriptors(TABLES));
+        installTableFacades(db as FacadeWriterLike, createTableFacades(TABLES));
 
         const before = preRead.map((table) => db[table]);
 
@@ -194,30 +212,16 @@ describe("installTableFacades", () => {
         expect([...before, wrapped["messages"]]).toStrictEqual([...preRead.map(() => db["messages"]), db["messages"]]);
     });
 
-    it("binds a descriptor copied onto an object with no owner over that object", async () => {
-        expect.assertions(2);
-
-        const { calls, db } = makeWriter("plain");
-        const descriptors = tableFacadeDescriptors(TABLES);
-
-        Object.defineProperty(db, "messages", descriptors["messages"] as PropertyDescriptor);
-
-        await db["messages"].findMany();
-
-        expect(calls).toStrictEqual(["plain.findMany"]);
-        expect(Object.getOwnPropertyDescriptor(db, "messages")?.value).toBe(db["messages"]);
-    });
-
-    it("gives two dbs installed from one map their own facades", async () => {
+    it("gives two dbs that share one set of accessors their own facades", async () => {
         expect.assertions(2);
 
         const calls: string[] = [];
-        const descriptors = tableFacadeDescriptors(TABLES);
+        const facades = createTableFacades(TABLES);
         const first = makeWriter("first", calls).db;
         const second = makeWriter("second", calls).db;
 
-        installTableFacades(first as FacadeWriterLike, descriptors);
-        installTableFacades(second as FacadeWriterLike, descriptors);
+        installTableFacades(first as FacadeWriterLike, facades);
+        installTableFacades(second as FacadeWriterLike, facades);
 
         await first["messages"].findMany();
         await second["messages"].findMany();

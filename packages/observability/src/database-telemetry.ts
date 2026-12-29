@@ -453,6 +453,9 @@ const instrumentMethods = <T extends object>(source: T, shouldWrap: (name: strin
         getPrototypeOf() {
             return Reflect.getPrototypeOf(source);
         },
+        setPrototypeOf(_target, prototype) {
+            return Reflect.setPrototypeOf(source, prototype);
+        },
         has(_target, property) {
             return Reflect.has(source, property);
         },

@@ -5,7 +5,7 @@ import type { AdvisoryFinding, DatabaseWriterLike, DataMigrationLike, DispatchBo
 import { applyCdcChanges, createStableIdFactory, createStableRandomFactory, buildReprojectionMigration, createReadFootprint, createShardCtxDb, exportShardRows, importShardRows, markUnvouchableReads, runDataMigration, runShardMigrations, ShardDO as ShardDOBase } from "@lunora/do";
 import { asBucketStorage, beginDeferredDeletes, beginDeferredSchedules, createSecrets, flushDeferredDeletes, LunoraError, withDeferredDeletes, withDeferredSchedules } from "@lunora/server";
 import type { FacadeEntry } from "@lunora/server";
-import { bindOrm, installTableFacades, tableFacadeDescriptors } from "@lunora/server";
+import { bindOrm, createTableFacades, installTableFacades } from "@lunora/server";
 import { createEvents } from "@lunora/server";
 import eventCatalog from "../events.js";
 
@@ -101,8 +101,8 @@ const LUNORA_STUDIO_FEATURES = ((): (() => StudioFeaturesResult) => { let cached
 /** How long a shard with a UNIQUE index blocked by duplicate rows serves the cached diagnostic before re-attempting the build. */
 const BLOCKED_MIGRATION_RETRY_MS = 5000;
 
-/** The lazy `ctx.db.<table>` accessors, built once and installed on every dispatch's ctx-db. */
-const LUNORA_TABLE_FACADES = tableFacadeDescriptors(["users", "welcomes"]);
+/** The lazy `ctx.db.<table>` accessors, built once and inherited by every dispatch's ctx-db. */
+const LUNORA_TABLE_FACADES = createTableFacades(["users", "welcomes"]);
 
 /** Each declared event's `defineListener` function paths — what `ctx.events.emit` schedules, one job per listener. */
 const LUNORA_EVENT_LISTENERS: Readonly<Record<string, readonly string[]>> = {"userSignedUp":["welcome:auditSignUp","welcome:sendWelcome"]};

@@ -44,8 +44,8 @@ export type {
     RegisteredListener,
 } from "./events";
 export { createEvents, defineEvents, defineListener } from "./events";
-export type { FacadeEntry, FacadeWriterLike, OrmLike } from "./facade";
-export { bindOrm, bindTableFacade, installTableFacades, tableFacadeDescriptors } from "./facade";
+export type { FacadeEntry, FacadeWriterLike, OrmLike, TableFacades } from "./facade";
+export { bindOrm, bindTableFacade, createTableFacades, installTableFacades } from "./facade";
 export type {
     HttpActionCtx,
     HttpActionHandler,

@@ -6,8 +6,8 @@
  * every dispatch, most of them for tables the handler never touched. The lazy
  * accessor must still hand back one stable facade per ctx, and it must survive
  * the telemetry proxy `instrumentDb` puts in front of the writer when a sink is
- * configured: the getter re-defines the property through that proxy's
- * `defineProperty` trap.
+ * configured: the ctx-db inherits its tables through that proxy's `setPrototypeOf`
+ * trap.
  */
 import { DatabaseSync } from "node:sqlite";
 
@@ -60,14 +60,13 @@ const register = (path: string, kind: "mutation" | "query", handler: (ctx: TestC
 describe("emitted shard — lazy table facades", () => {
     beforeAll(() => {
         register("lazyFacade:shape", "query", (ctx) => {
-            const before = Object.getOwnPropertyDescriptor(ctx.db, "notes");
+            const boundBeforeRead = Object.hasOwn(ctx.db, "notes");
             const first = ctx.db.notes;
 
             return {
-                boundBeforeRead: before !== undefined && "value" in before,
-                enumerable: Object.keys(ctx.db).includes("notes"),
+                boundBeforeRead,
                 stable: first === ctx.db.notes && ctx.orm.query["notes"] === first,
-                untouchedStillLazy: "get" in (Object.getOwnPropertyDescriptor(ctx.db, "contacts") ?? {}),
+                untouchedStillLazy: "contacts" in ctx.db && !Object.hasOwn(ctx.db, "contacts"),
             };
         });
 
@@ -80,12 +79,11 @@ describe("emitted shard — lazy table facades", () => {
         });
     });
 
-    it("defines each table as an accessor and binds it once, on first read", async () => {
+    it("inherits each table as an accessor and binds it once, on first read", async () => {
         expect.assertions(1);
 
         await expect(createShard(false).handleRpc("lazyFacade:shape", {})).resolves.toStrictEqual({
             boundBeforeRead: false,
-            enumerable: true,
             stable: true,
             untouchedStillLazy: true,
         });

@@ -3330,6 +3330,12 @@ interface TableDefinition<Shape extends Record<string, Validator> = Record<strin
 }
 ```
 
+### `TableFacades` (type)
+
+```ts
+type TableFacades = Readonly<Record<string, unknown>>;
+```
+
 ### `TableReader` (interface)
 
 ```ts
@@ -4075,6 +4081,12 @@ const createSecrets: (env: Record<string, unknown>) => Secrets;
 const createServices: (env: Record<string, unknown>, specs: ReadonlyArray<ServiceBindingSpec>, identity?: ServiceIdentityContext) => Record<string, unknown>;
 ```
 
+### `createTableFacades` (const)
+
+```ts
+const createTableFacades: (tableNames: ReadonlyArray<string>) => TableFacades;
+```
+
 ### `cronJobs` (const)
 
 Re-exported from `@lunora/scheduler` — signature tracked at its source.
@@ -4351,7 +4363,7 @@ const installPlugins: <T extends Record<string, TableDefinition>, const Plugins 
 ### `installTableFacades` (const)
 
 ```ts
-const installTableFacades: (database: FacadeWriterLike, descriptors: PropertyDescriptorMap) => void;
+const installTableFacades: (database: FacadeWriterLike, facades: TableFacades) => void;
 ```
 
 ### `isDeny` (const)
@@ -4497,12 +4509,6 @@ const sseEvent: <R>(frame: {
 
 ```ts
 const storageRules: <Context extends StorageContextIn = StorageContextIn>(rules: ReadonlyArray<StorageRule<Context>>, options?: StorageRulesOptions) => Middleware<Context, Context>;
-```
-
-### `tableFacadeDescriptors` (const)
-
-```ts
-const tableFacadeDescriptors: (tableNames: ReadonlyArray<string>) => PropertyDescriptorMap;
 ```
 
 ### `tagPerDispatchMiddleware` (const)
