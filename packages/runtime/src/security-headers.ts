@@ -610,6 +610,29 @@ const applyCorsHeaders = (headers: Headers, request: Request, cors: ResolvedCors
     }
 };
 
+/** Set the baseline and CORS headers a response to `request` carries, keeping any the inner handler already set. */
+const applyResponseHeaders = (headers: Headers, request: Request, response: Response, resolved: ResolvedSecurity): void => {
+    if (resolved.headers.enabled) {
+        applyBaselineHeaders(headers, request, response, resolved.headers);
+    }
+
+    if (resolved.cors.enabled) {
+        applyCorsHeaders(headers, request, resolved.cors);
+    }
+};
+
+/**
+ * Decorate a response the worker built itself for this one request: the headers
+ * are set on it, not on a copy. Any other response goes through
+ * {@link decorateResponse}, since it may be immutable (a `fetch` result) or
+ * reused by the app.
+ */
+const decorateOwnResponse = (response: Response, request: Request, resolved: ResolvedSecurity): Response => {
+    applyResponseHeaders(response.headers, request, response, resolved);
+
+    return response;
+};
+
 /**
  * Apply baseline security headers and (for allowed cross-origin requests) CORS
  * headers to an outgoing response, without overwriting anything the inner
@@ -628,17 +651,11 @@ const decorateResponse = (response: Response, request: Request, resolved: Resolv
 
     const headers = new Headers(response.headers);
 
-    if (resolved.headers.enabled) {
-        applyBaselineHeaders(headers, request, response, resolved.headers);
-    }
-
-    if (resolved.cors.enabled) {
-        applyCorsHeaders(headers, request, resolved.cors);
-    }
+    applyResponseHeaders(headers, request, response, resolved);
 
     return new Response(response.body, { headers, status: response.status, statusText: response.statusText });
 };
 
 export type { CrossOriginOpenerPolicy, SecurityHeadersOptions } from "../../../shared/security-headers";
 export type { CorsOptions, CsrfOptions, ResolvedSecurity, SecurityOptions };
-export { decorateResponse, enforceOrigin, enforceWebSocketOrigin, handleCorsPreflight, resolveSecurity };
+export { decorateOwnResponse, decorateResponse, enforceOrigin, enforceWebSocketOrigin, handleCorsPreflight, resolveSecurity };

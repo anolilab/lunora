@@ -131,7 +131,7 @@ import { buildRestRoutes } from "./rest-routes";
 import { buildScheduledAdminRoutes } from "./scheduled-admin-routes";
 import { runScheduledBackup } from "./scheduled-backup";
 import type { SecurityOptions } from "./security-headers";
-import { decorateResponse, enforceOrigin, enforceWebSocketOrigin, handleCorsPreflight, resolveSecurity } from "./security-headers";
+import { decorateOwnResponse, decorateResponse, enforceOrigin, enforceWebSocketOrigin, handleCorsPreflight, resolveSecurity } from "./security-headers";
 import type { AssetsFetcherLike } from "./spa-assets";
 import { serveSpaAsset, serveSpaShell } from "./spa-assets";
 import type { SqlMigrationApplier } from "./sql-migration-admin-routes";
@@ -6345,6 +6345,9 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         return forwardToShard(shardDO, shardKey, shardRpcRequest(functionPath, args, outgoingHeaders, forwardBody, signal));
     };
 
+    /** Responses {@link dispatchSingleShard} built, which `fetch` decorates without copying them once more. */
+    const stampedResponses = new WeakSet<Response>();
+
     /**
      * Dispatch a single-shard RPC envelope to its owning shard and return the
      * shard's `Response` (with the `x-d1-bookmark` propagated). Extracted from
@@ -6452,6 +6455,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             stamped.headers.set("x-lunora-default-shard", defaultShardHeader);
             // The unredacted error is for the sinks above, never the client.
             stamped.headers.delete(ERROR_DETAIL_HEADER);
+
+            stampedResponses.add(stamped);
 
             return stamped;
         } catch (error) {
@@ -7732,6 +7737,10 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
             try {
                 const response = await handle(request, env, context);
+
+                if (stampedResponses.has(response)) {
+                    return decorateOwnResponse(response, request, resolvedSecurity);
+                }
 
                 return decorateResponse(servedAssets.has(response) ? asStaticAsset(response) : response, request, resolvedSecurity);
             } catch (error: unknown) {

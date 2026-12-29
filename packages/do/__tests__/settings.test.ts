@@ -161,11 +161,13 @@ describe("isDevEnvironment", () => {
     });
 
     it("is false for production and when no environment var is set (production-safe default)", () => {
-        expect.assertions(4);
+        expect.assertions(6);
 
         expect(isDevEnvironment({ NODE_ENV: "production" })).toBe(false);
         expect(isDevEnvironment({ ENVIRONMENT: "staging" })).toBe(false);
         expect(isDevEnvironment({})).toBe(false);
+        expect(isDevEnvironment({ NODE_ENV: "" })).toBe(false);
+        expect(isDevEnvironment({ NODE_ENV: 1 })).toBe(false);
         expect(isDevEnvironment(undefined)).toBe(false);
     });
 
