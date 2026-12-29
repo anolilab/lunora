@@ -1653,6 +1653,32 @@ describe("reconcileWranglerBindings", () => {
             expect(text).toContain('"dockerfile": "./container/Dockerfile"');
         });
 
+        it("removes every occurrence of a duplicated constraints key from a durable_object entry", () => {
+            expect.assertions(3);
+
+            const container = {
+                ...TRANSCODER,
+                image: undefined,
+                images: { base: { buildContext: "./container", dockerfilePath: "./container/Dockerfile", kind: "dockerfile" as const } },
+                maxInstances: undefined,
+                schedulingPolicy: "durable_object" as const,
+            };
+
+            writeContainerEntry(`{
+            "class_name": "TranscoderContainer",
+            "constraints": { "regions": ["WEUR"] },
+            "scheduling_policy": "durable_object",
+            "images": { "base": { "build_context": "./container", "dockerfile": "./container/Dockerfile" } },
+            "constraints": { "jurisdiction": "eu" },
+        }`);
+
+            const result = reconcileWranglerBindings(root, baseInferred({ containers: [container] }));
+
+            expect(result.updated).toStrictEqual(["containers/TranscoderContainer.constraints"]);
+            expect(readConfig().containers[0].constraints).toBeUndefined();
+            expect(reconcileWranglerBindings(root, baseInferred({ containers: [container] })).changed).toBe(false);
+        });
+
         it("retunes an existing entry's max_instances, and a second run is a no-op", () => {
             expect.assertions(5);
 
