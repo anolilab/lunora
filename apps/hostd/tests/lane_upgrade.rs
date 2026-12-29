@@ -15,8 +15,7 @@
 //! The artifact server's CA (`support/tls.rs`) reaches the daemon as
 //! `SSL_CERT_FILE`, which a debug build adds to its roots.
 //!
-//! One test whose steps run in order on one box, as the TypeScript suite's
-//! sequential cases did.
+//! One test whose steps run in order on one box.
 
 mod support;
 

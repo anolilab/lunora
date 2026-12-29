@@ -19,7 +19,6 @@ pub struct Invocation {
     pub argv: Vec<String>,
     pub cwd: String,
     pub env: serde_json::Map<String, Value>,
-    pub pid: u64,
 }
 
 /// The script that runs fake `program` (`celld` or `caddy`), recording into `records`, printing `version`.
@@ -71,7 +70,6 @@ fn invocations(path: &Path) -> Vec<Invocation> {
             argv: line["argv"].as_array().into_iter().flatten().filter_map(|arg| arg.as_str().map(str::to_owned)).collect(),
             cwd: line["cwd"].as_str().unwrap_or_default().to_owned(),
             env: line["env"].as_object().cloned().unwrap_or_default(),
-            pid: line["pid"].as_u64().unwrap_or_default(),
         })
         .collect()
 }

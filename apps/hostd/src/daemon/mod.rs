@@ -3,6 +3,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub mod accounts;
 pub mod bucket;
@@ -42,6 +43,11 @@ pub mod upgrade;
 
 /// A boxed future, for the seams tests replace (the isolation probe, the firewall).
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Lock `mutex`, taking the value a panicking holder left.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Milliseconds since the Unix epoch.
 pub fn now_ms() -> u64 {

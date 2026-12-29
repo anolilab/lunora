@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::Notify;
 
-use super::BoxFuture;
 use super::bucket::delete_prefix;
 use super::caddy::CaddyController;
 use super::celld_cli::{CelldPlacement, celld_deploy, celld_diagnose};
@@ -25,6 +24,7 @@ use super::release_files::{fetch_release, write_release_directory};
 use super::signed_fetch::SignedFetch;
 use super::state::{FleetRecord, HostdState, save_state};
 use super::supervisor::{Credentials, FleetLaunch, FleetPorts, Supervisor, allocate_ports};
+use super::{BoxFuture, lock};
 use crate::wire::types::{BoxMessage, DeployJob, FleetState, HostdJob, ResultMessage, UpgradeJob};
 use crate::wire::{LIMITS, truncate_utf8};
 
@@ -57,10 +57,6 @@ pub struct JobContext {
     pub state: Arc<Mutex<HostdState>>,
     pub supervisor: Arc<Supervisor>,
     pub upgrade: Upgrade,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl JobContext {

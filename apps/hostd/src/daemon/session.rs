@@ -24,6 +24,7 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use super::identity::Identity;
+use super::lock;
 use super::log::Logger;
 use crate::wire::codec::{Frame, decode_cloud_message, encode_box_message};
 use crate::wire::signing::challenge_payload;
@@ -132,7 +133,7 @@ impl SessionHandle {
     pub fn send(&self, message: BoxMessage) -> bool {
         let message = match message {
             BoxMessage::Result(result) => {
-                let mut held = self.shared.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut held = lock(&self.shared.held);
 
                 if !self.ready() {
                     held.push_back(result);
@@ -147,7 +148,7 @@ impl SessionHandle {
         };
 
         {
-            let mut outbox = self.shared.outbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut outbox = lock(&self.shared.outbox);
 
             if outbox.len() >= MAX_OUTBOX {
                 // A result is what the control plane waits on, so it always goes in, over the cap if need be.
@@ -206,7 +207,7 @@ async fn close(socket: &mut Socket, code: u16, reason: &str) {
 /// Send queued frames while the budget lasts; `Err` once the socket refuses one.
 async fn send_queued<S: Sink<Message> + Unpin>(socket: &mut S, shared: &Shared, logger: &Logger, tokens: &mut f64) -> Result<(), ()> {
     while *tokens >= 1.0 {
-        let next = shared.outbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop_front();
+        let next = lock(&shared.outbox).pop_front();
         let Some(message) = next else { break };
 
         *tokens -= 1.0;
@@ -215,7 +216,7 @@ async fn send_queued<S: Sink<Message> + Unpin>(socket: &mut S, shared: &Shared, 
             Ok(text) => {
                 if socket.send(Message::text(text)).await.is_err() {
                     // Back to the front, so a report the write never delivered is handed back with the rest.
-                    shared.outbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_front(message);
+                    lock(&shared.outbox).push_front(message);
 
                     return Err(());
                 }
@@ -255,7 +256,7 @@ impl Session {
             let mut unsent: Vec<ReportMessage> = Vec::new();
 
             {
-                let mut held = self.shared.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut held = lock(&self.shared.held);
 
                 self.shared.authenticated.store(false, Ordering::SeqCst);
 
@@ -264,7 +265,7 @@ impl Session {
                 // as the control plane ignores a window it already recorded.
                 let mut results = Vec::new();
 
-                for message in self.shared.outbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner).drain(..) {
+                for message in lock(&self.shared.outbox).drain(..) {
                     match message {
                         BoxMessage::Report(report) => unsent.push(report),
                         BoxMessage::Result(result) => results.push(result),
@@ -379,7 +380,7 @@ impl Session {
                         return lost(1006, "");
                     }
 
-                    if !self.shared.outbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty() {
+                    if !lock(&self.shared.outbox).is_empty() {
                         pump_at = Some(Instant::now() + Duration::from_millis((1000.0 / SEND_REFILL_PER_SECOND).ceil() as u64));
                     }
                 }
@@ -439,8 +440,8 @@ impl Session {
 
                             if !self.shared.authenticated.load(Ordering::SeqCst) {
                                 {
-                                    let mut held = self.shared.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                                    let mut outbox = self.shared.outbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                                    let mut held = lock(&self.shared.held);
+                                    let mut outbox = lock(&self.shared.outbox);
 
                                     // Under the lock `send` takes for a result, so none is held after the flip and left there.
                                     for result in held.drain(..).rev() {

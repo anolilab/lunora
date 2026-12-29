@@ -3,8 +3,8 @@
 //! validator, the canonical bytes a signature covers, the anti-rollback
 //! version order, and the checks a box makes before it installs anything — the
 //! signature against the keys compiled into this binary (`build.rs`), then each
-//! artifact's size and SHA-256. A port of `apps/hostd/src/release-*.ts`, which
-//! the control plane runs; the two agree because both follow §8.
+//! artifact's size and SHA-256. A port of `apps/cloud/src/hostd/release-*.ts`,
+//! which the control plane runs; the two agree because both follow §8.
 
 use std::collections::BTreeMap;
 use std::path::Path;

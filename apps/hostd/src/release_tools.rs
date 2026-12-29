@@ -23,7 +23,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::release::{
-    Envelope, Platform, compare_versions, key_id_of, public_pem, sha256_file, sign_manifest, validate_manifest, verify_artifact, verify_envelope,
+    Artifact, Envelope, Platform, compare_versions, key_id_of, public_pem, sha256_file, sign_manifest, validate_manifest, verify_artifact, verify_envelope,
 };
 
 /// The installer's file name, in the artifacts directory and on the release.
@@ -93,6 +93,15 @@ fn read_caddy_pins(caddy: Option<&Value>) -> Result<(String, Vec<String>), Strin
     Ok((version.to_owned(), paths))
 }
 
+/// The size and SHA-256 of `file`; when it does not exist, the error says `why` a release needs it.
+fn hash_file(file: &Path, why: &str) -> Result<(u64, String), String> {
+    let unreadable = |error: std::io::Error| {
+        if error.kind() == std::io::ErrorKind::NotFound { format!("{} is missing: {why}", file.display()) } else { format!("{}: {error}", file.display()) }
+    };
+
+    Ok((std::fs::metadata(file).map_err(unreadable)?.len(), sha256_file(file).map_err(unreadable)?))
+}
+
 /// Hashes the Lunora-built files a release publishes: one manifest artifact per platform,
 /// `name(platform)` in `directory`, published at `{base}/{name}`.
 fn hash_artifacts(directory: &Path, base: &str, name: impl Fn(Platform) -> String, compression: Option<&str>) -> Result<Vec<Value>, String> {
@@ -100,16 +109,7 @@ fn hash_artifacts(directory: &Path, base: &str, name: impl Fn(Platform) -> Strin
         .iter()
         .map(|platform| {
             let file_name = name(*platform);
-            let file = directory.join(&file_name);
-            let unreadable = |error: std::io::Error| {
-                if error.kind() == std::io::ErrorKind::NotFound {
-                    format!("{} is missing: every platform needs its binary", file.display())
-                } else {
-                    format!("{}: {error}", file.display())
-                }
-            };
-            let size = std::fs::metadata(&file).map_err(unreadable)?.len();
-            let sha256 = sha256_file(&file).map_err(unreadable)?;
+            let (size, sha256) = hash_file(&directory.join(&file_name), "every platform needs its binary")?;
             let mut artifact = json!({ "platform": platform.as_str(), "sha256": sha256, "size": size, "url": format!("{base}/{file_name}") });
 
             if let Some(compression) = compression {
@@ -124,16 +124,7 @@ fn hash_artifacts(directory: &Path, base: &str, name: impl Fn(Platform) -> Strin
 /// Hashes `install.sh` in `directory`, published at `{base}/install.sh`. Required: the command a
 /// control plane prints checks the installer against this entry before running it as root.
 fn hash_installer(directory: &Path, base: &str) -> Result<Value, String> {
-    let file = directory.join(INSTALLER);
-    let unreadable = |error: std::io::Error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            format!("{} is missing: a release pins its installer", file.display())
-        } else {
-            format!("{}: {error}", file.display())
-        }
-    };
-    let size = std::fs::metadata(&file).map_err(unreadable)?.len();
-    let sha256 = sha256_file(&file).map_err(unreadable)?;
+    let (size, sha256) = hash_file(&directory.join(INSTALLER), "a release pins its installer")?;
 
     Ok(json!({ "sha256": sha256, "size": size, "url": format!("{base}/{INSTALLER}") }))
 }
@@ -267,6 +258,11 @@ fn file_name_of(url: &str) -> String {
     url::Url::parse(url).map(|url| url.path().trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned()).unwrap_or_default()
 }
 
+/// What a published file is checked against: its URL, SHA-256 and size.
+fn pinned(artifact: &Artifact) -> (&str, &str, u64) {
+    (&artifact.url, &artifact.sha256, artifact.size)
+}
+
 /// Verify an envelope against `trusted`, with `artifacts_dir` the `hostd` and Caddy files in it,
 /// and with `celld_dir` the upstream celld downloads, against what the manifest pins. celld is
 /// copied from `release-pins.json` unhashed, so a stale pin signs fine and only fails on a box.
@@ -282,29 +278,19 @@ pub fn verify_manifest(
         verify_envelope(&read_json(envelope_path)?, trusted).map_err(|error| format!("{shown}: {}: {}", error.code, error.message))?;
     let mut lines = Vec::new();
     let directories = [
-        (artifacts_dir, manifest.hostd.artifacts.iter().chain(&manifest.caddy.artifacts).collect::<Vec<_>>()),
-        (celld_dir, manifest.celld.artifacts.iter().collect()),
+        (artifacts_dir, manifest.hostd.artifacts.iter().chain(&manifest.caddy.artifacts).map(pinned).collect::<Vec<_>>()),
+        (celld_dir, manifest.celld.artifacts.iter().map(pinned).collect()),
+        (artifacts_dir, manifest.installer.iter().map(|installer| (installer.url.as_str(), installer.sha256.as_str(), installer.size)).collect()),
     ];
 
-    for (directory, artifacts) in directories {
+    for (directory, files) in directories {
         let Some(directory) = directory else { continue };
         let directory = absolute(directory)?;
 
-        for artifact in artifacts {
-            let file = directory.join(file_name_of(&artifact.url));
+        for (url, sha256, size) in files {
+            let file = directory.join(file_name_of(url));
 
-            verify_artifact(&file, &artifact.sha256, artifact.size).map_err(|error| format!("{}: {}: {}", file.display(), error.code, error.message))?;
-            lines.push(format!("ok {}", file.display()));
-        }
-    }
-
-    if let Some(directory) = artifacts_dir {
-        let directory = absolute(directory)?;
-
-        if let Some(installer) = &manifest.installer {
-            let file = directory.join(file_name_of(&installer.url));
-
-            verify_artifact(&file, &installer.sha256, installer.size).map_err(|error| format!("{}: {}: {}", file.display(), error.code, error.message))?;
+            verify_artifact(&file, sha256, size).map_err(|error| format!("{}: {}: {}", file.display(), error.code, error.message))?;
             lines.push(format!("ok {}", file.display()));
         }
     }

@@ -30,6 +30,7 @@ use super::fleet_dirs::ensure_fleet_directory;
 use super::fleet_env::{CHILD_PATH, Kind, fleet_environment};
 use super::isolation::Isolation;
 use super::job_error::{JobError, codes};
+use super::lock;
 use super::log::Logger;
 use super::process::{Backoff, RESTART_BACKOFF, SupervisedOptions, SupervisedProcess};
 use super::release_install::switch_current;
@@ -149,10 +150,6 @@ pub struct Supervisor {
     fleets: Mutex<IndexMap<String, Fleet>>,
     isolation: RwLock<ChildIsolation>,
     options: SupervisorOptions,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl Supervisor {

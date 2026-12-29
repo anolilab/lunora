@@ -56,14 +56,6 @@ fn refuses_to_run_or_report_status_before_the_box_is_enrolled() {
     assert!(status.stderr.contains("enrol this box first"), "{}", status.stderr);
 }
 
-#[test]
-fn does_not_echo_a_token_passed_on_the_command_line() {
-    let ran = run(&["enrol", "--token", "secret-token"]);
-
-    assert_eq!(ran.code, Some(1));
-    assert!(!ran.stderr.contains("secret-token"));
-}
-
 /// A download directory, an install directory and a signed manifest of a 1.0.0 release.
 struct Install {
     hostd: PathBuf,

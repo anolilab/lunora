@@ -11,7 +11,8 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -220,10 +221,6 @@ fn is_control_plane_origin(value: &Value) -> bool {
     })
 }
 
-fn is_optional_string(value: &Value) -> bool {
-    is_string(value)
-}
-
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
@@ -274,8 +271,8 @@ pub fn parse_config(raw: &Value) -> Result<HostdConfig, ConfigError> {
         box_id: text(read_field(raw, "boxId", |value| value.as_str().is_some_and(is_protocol_id), "a box id", "$")?),
         bucket: BucketConfig {
             name: text(read_field(bucket, "name", is_string, "a bucket name", "$.bucket")?),
-            endpoint: read_optional(bucket, "endpoint", is_optional_string, "a URL", "$.bucket")?.map(text),
-            region: read_optional(bucket, "region", is_optional_string, "a region", "$.bucket")?.map(text),
+            endpoint: read_optional(bucket, "endpoint", is_string, "a URL", "$.bucket")?.map(text),
+            region: read_optional(bucket, "region", is_string, "a region", "$.bucket")?.map(text),
         },
         caddy: read_caddy(raw)?,
         control_plane: text(read_field(raw, "controlPlane", is_control_plane_origin, "an https origin with no path (http only on loopback)", "$")?),
@@ -307,18 +304,36 @@ pub fn load_config(path: &str) -> Result<HostdConfig, ConfigError> {
     parse_config(&raw).map_err(|error| ConfigError(format!("{path}: {error}")))
 }
 
+/// Where [`write_file_atomic`] writes `path`'s contents before the rename.
+fn temporary_path(path: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.{}.tmp", path.display(), std::process::id()))
+}
+
 /// Write `contents` to `path` atomically (temp file + rename) with `mode`, creating the directory.
 pub fn write_file_atomic(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         create_dir_all_with_mode(parent, 0o750)?;
     }
 
-    let temporary = PathBuf::from(format!("{}.{}.tmp", path.display(), std::process::id()));
+    let temporary = temporary_path(path);
 
-    fs::write(&temporary, contents)?;
-    // Not left to the umask: set outright.
-    fs::set_permissions(&temporary, fs::Permissions::from_mode(mode))?;
+    // The name is predictable: a file a crashed run left there, or a link, is removed, never written through.
+    match fs::remove_file(&temporary) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+
+    let mut file = create_new_with_mode(&temporary, mode)?;
+
+    file.write_all(contents)?;
+    // Not left to the umask, which may have taken bits away: set outright.
+    file.set_permissions(fs::Permissions::from_mode(mode))?;
     fs::rename(&temporary, path)
+}
+
+/// A new file that is never open to more than `mode` allows; errs when anything, a link included, is at `path`.
+fn create_new_with_mode(path: &Path, mode: u32) -> std::io::Result<fs::File> {
+    fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(path)
 }
 
 /// `mkdir -p` with `mode` for each directory it creates (masked by the umask, as `mkdirSync` is).
@@ -491,6 +506,46 @@ mod tests {
         );
         assert_eq!(load_config(path.to_str().unwrap()).unwrap(), config);
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o640);
+    }
+
+    #[test]
+    fn replaces_a_leftover_temporary_file_instead_of_writing_through_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bucket.env");
+        let temporary = temporary_path(&path);
+        let other = directory.path().join("other");
+
+        // A link at the predictable name: what it points at is not written.
+        fs::write(&other, "untouched").unwrap();
+        std::os::unix::fs::symlink(&other, &temporary).unwrap();
+        write_file_atomic(&path, b"secret", 0o600).unwrap();
+
+        assert_eq!(fs::read_to_string(&other).unwrap(), "untouched");
+        assert!(fs::symlink_metadata(&path).unwrap().is_file());
+
+        // A crashed run's file, which someone may hold open: the secret goes into a new one.
+        fs::write(&temporary, "partial").unwrap();
+
+        let mut held = fs::File::open(&temporary).unwrap();
+        let mut seen = String::new();
+
+        write_file_atomic(&path, b"secret", 0o600).unwrap();
+        std::io::Read::read_to_string(&mut held, &mut seen).unwrap();
+
+        assert_eq!(seen, "partial");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "secret");
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!temporary.exists());
+    }
+
+    #[test]
+    fn creates_a_secrets_file_closed_to_others_from_the_start() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("box.key");
+        let file = create_new_with_mode(&path, 0o600).unwrap();
+
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o077, 0);
+        assert_eq!(create_new_with_mode(&path, 0o600).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
     }
 
     #[test]

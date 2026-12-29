@@ -241,7 +241,9 @@ counts as one that exited, and is logged); a stop is SIGTERM, then SIGKILL past 
 fleets before Caddy. The control plane is the source of truth: a fleet it
 stops routing is stopped (its data stays), and `hello` reports the fleets on
 every connect. `destroy` with `deleteData` deletes exactly the
-`fleets/<alias>/` prefix.
+`fleets/<alias>/` prefix. An object the bucket refuses to delete (an object
+lock, a missing permission) fails the job with `BUCKET_FAILED`, naming it; the
+others are deleted, and the job run again tries only what is left.
 
 **Its own logs** go to the journal (stderr), and — once the control plane's
 `config` frame names an OTLP endpoint and the organization's ingest key

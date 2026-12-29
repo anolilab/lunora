@@ -264,11 +264,6 @@ impl FakeControlPlane {
         }
     }
 
-    /// Block until sockets have authenticated `count` times in all.
-    pub fn authenticated(&self, count: usize) {
-        self.wait_for(&format!("authentication {count}"), WAIT, |state| (state.authentications >= count).then_some(()));
-    }
-
     /// The next frame from the box, after this call, that `matches`; `.wait()` blocks for it.
     pub fn next_frame(&self, matches: impl Fn(&Value) -> bool + 'static) -> NextFrame<'_> {
         NextFrame { plane: self, from: self.with(|state| state.received.len()), matches: Box::new(matches) }
@@ -321,12 +316,6 @@ impl FakeControlPlane {
     /// `dispatch(job).wait()`.
     pub fn run_job(&self, job: Value) -> JobOutcome {
         self.dispatch(job).wait()
-    }
-
-    /// Refuse the box on the live socket, as the session DO does: one `error`, then close 1008 with the code.
-    pub fn refuse(&self, code: &str, message: &str) {
-        self.send(&json!({ "code": code, "message": message, "type": "error" }));
-        self.with(|state| state.socket.as_ref().map(|socket| socket.send(close(code))));
     }
 }
 

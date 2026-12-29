@@ -24,9 +24,6 @@ use super::identity::generate_identity;
 use super::log::Logger;
 use super::release_install::installed_versions;
 
-/// The production control plane `enrol` uses without `--control-plane` — none is published yet (D16).
-pub const DEFAULT_CONTROL_PLANE: Option<&str> = None;
-
 #[derive(Clone, Debug, Default)]
 pub struct EnrolInput {
     pub bucket: String,
@@ -176,7 +173,7 @@ async fn request_enrolment(control_plane: &str, payload: &Value) -> Result<Enrol
 
 /// Enrol this machine; returns the written configuration.
 pub async fn enrol(input: &EnrolInput, environment: &BTreeMap<String, String>, logger: &Logger) -> Result<HostdConfig, ConfigError> {
-    let Some(control_plane) = input.control_plane.as_deref().or(DEFAULT_CONTROL_PLANE) else {
+    let Some(control_plane) = input.control_plane.as_deref() else {
         return Err(ConfigError("no default control plane is configured in this build; pass --control-plane {origin}".into()));
     };
 

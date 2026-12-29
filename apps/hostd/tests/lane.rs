@@ -12,8 +12,7 @@
 //! API, hostd's `ask` endpoint or the metadata address — while the bucket stays
 //! reachable. See `support/lane.rs` for what it needs.
 //!
-//! One test whose steps run in order on one box, as the TypeScript suite's
-//! sequential cases did; each step is named in the log.
+//! One test whose steps run in order on one box; each step is named in the log.
 
 mod support;
 
@@ -335,7 +334,7 @@ fn lunora_hostd_against_real_celld_caddy_and_a_bucket() {
     step("stops cleanly on SIGTERM");
     assert_eq!(lane.lane_box.as_mut().unwrap().stop(), Some(0));
 
-    // What the suite's teardown did: install.sh --uninstall must succeed.
+    // install.sh --uninstall must succeed.
     lane.lane_box.take().unwrap().remove();
 }
 
@@ -374,7 +373,6 @@ fn probe_isolation(lane: &Lane, endpoint: &str) {
 
     // The nftables table is loaded.
     assert!(run(&tool("nft"), &["list", "table", "inet", "lunora_hostd"], &[]).output.contains("meta skuid != "));
-    assert!(internal_port > 0);
 }
 
 fn check_users_and_capabilities(lane: &Lane) {

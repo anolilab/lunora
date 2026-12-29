@@ -23,7 +23,7 @@
 //! log only, never into the buffer.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::Duration;
 
 use futures_util::FutureExt;
@@ -32,6 +32,7 @@ use indexmap::IndexMap;
 use regex::Regex;
 use serde_json::{Value, json};
 
+use super::lock;
 use super::log::{Level, Logger};
 use crate::daemon::BoxFuture;
 use crate::wire::types::TelemetryConfig;
@@ -85,11 +86,10 @@ pub struct ForwardedLog {
     pub source: LogSource,
 }
 
-/// A line handed to [`LogForwarder::push`]: a [`ForwardedLog`] whose time defaults to now.
+/// A line handed to [`LogForwarder::push`], which stamps it with the time.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LogLine {
     pub alias: Option<String>,
-    pub at_ms: Option<u64>,
     pub message: String,
     pub severity: Level,
     pub source: LogSource,
@@ -97,7 +97,7 @@ pub struct LogLine {
 
 impl LogLine {
     pub fn new(severity: Level, source: LogSource, message: impl Into<String>) -> Self {
-        Self { alias: None, at_ms: None, message: message.into(), severity, source }
+        Self { alias: None, message: message.into(), severity, source }
     }
 }
 
@@ -253,10 +253,6 @@ impl Buffer {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// Buffers hostd's, celld's and Caddy's log lines and posts them as OTLP logs.
 pub struct LogForwarder {
     buffer: Mutex<Buffer>,
@@ -305,13 +301,7 @@ impl LogForwarder {
             return;
         }
 
-        let record = ForwardedLog {
-            alias: log.alias,
-            at_ms: log.at_ms.unwrap_or_else(|| (self.now)()),
-            message: message.to_owned(),
-            severity: log.severity,
-            source: log.source,
-        };
+        let record = ForwardedLog { alias: log.alias, at_ms: (self.now)(), message: message.to_owned(), severity: log.severity, source: log.source };
         let mut buffer = lock(&self.buffer);
 
         buffer.records.push_back(record);
