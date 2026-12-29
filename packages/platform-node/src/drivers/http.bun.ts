@@ -160,11 +160,11 @@ const refuseUpgrade = async (incoming: Request, response: Response): Promise<Res
 /** One upgraded connection, as the socket pair drives a transport. */
 class BunSocketTransport implements NodeSocketTransport {
     /** Settles once the close has been reported. */
-    public readonly ended: Promise<void>;
+    public readonly ended: Promise<undefined>;
 
     readonly #client: NodeClientEnd;
 
-    readonly #end: () => void;
+    readonly #end: (value: undefined) => void;
 
     #onClose: ((code: number, reason: Buffer) => void) | undefined;
 
@@ -173,7 +173,7 @@ class BunSocketTransport implements NodeSocketTransport {
     #socket: ServerWebSocket<BunSocketTransport> | undefined;
 
     public constructor(client: NodeClientEnd) {
-        const { promise, resolve } = Promise.withResolvers<void>();
+        const { promise, resolve } = Promise.withResolvers<undefined>();
 
         this.#client = client;
         this.#end = resolve;
@@ -190,7 +190,7 @@ class BunSocketTransport implements NodeSocketTransport {
 
     public closed(code: number, reason: string): void {
         this.#onClose?.(code, Buffer.from(reason));
-        this.#end();
+        this.#end(undefined);
     }
 
     public on(event: "close" | "error" | "message", listener: (...parameters: never[]) => void): void {
