@@ -12,7 +12,7 @@ export const expectEqual = (actual, expected, what) => {
     console.log("    ok: %s", what);
 };
 
-/** Resolves with the texts in `channelId` once `text` is among them. Counts sockets, so an answer polled over HTTP does not pass. */
+/** Resolves with the texts in `channelId` once `text` is among them. */
 const received = (client, channelId, text) =>
     new Promise((resolve, reject) => {
         client.subscribe(
@@ -31,6 +31,7 @@ const received = (client, channelId, text) =>
 
 export const checkClient = async (project, url, text) => {
     const { LunoraClient } = await import(Bun.resolveSync("@lunora/client", project));
+    // Counted on the socket itself, so an answer the client polled over HTTP does not pass.
     let pushes = 0;
     const NativeWebSocket = globalThis.WebSocket;
 

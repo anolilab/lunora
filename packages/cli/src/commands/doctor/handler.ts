@@ -187,9 +187,6 @@ interface RunDoctorOptions {
     strict?: boolean;
 }
 
-/** The version of Bun this CLI runs on, or `undefined` on Node. */
-const runningBunVersion = (): string | undefined => process.versions["bun"];
-
 /**
  * Read + parse the wrangler config for the project, or `undefined` when absent
  * or unparseable. The doctor surfaces those two cases distinctly, so the caller
@@ -1204,7 +1201,7 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
     // One memo for the run: the wrangler validator, the vector-index check and binding inference each need the schema facts.
     const cache = createDiscoveryCache();
 
-    checkBunVersion(options.bunVersion ?? runningBunVersion(), findings);
+    checkBunVersion(options.bunVersion ?? process.versions["bun"], findings);
     checkWrangler(cwd, schemaDirectory, parsed, path, findings, cache);
     checkCloudflareCliConfig(cwd, findings);
     checkD1Placeholders(cwd, parsed, findings);

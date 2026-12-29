@@ -871,8 +871,6 @@ interface SqliteStatement<BindParameters extends unknown[] = unknown[], Row = un
 ```ts
 interface SqliteTransaction<Arguments extends unknown[], Result> {
     (...parameters: Arguments): Result;
-    deferred: (...parameters: Arguments) => Result;
-    exclusive: (...parameters: Arguments) => Result;
     immediate: (...parameters: Arguments) => Result;
 }
 ```

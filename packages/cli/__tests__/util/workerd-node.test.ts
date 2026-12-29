@@ -3,15 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import missingNodeForWorkerd from "../../src/util/workerd-node";
 
 describe(missingNodeForWorkerd, () => {
-    it("asks for no Node when the CLI runs on it", () => {
+    it.runIf(process.versions["bun"] === undefined)("asks for no Node when the CLI runs on it", () => {
         expect.assertions(2);
 
         const hasNode = vi.fn<() => boolean>(() => false);
 
-        // The runtime is passed as absent through a default parameter, so this case holds only where the suite itself runs on Node.
-        const answer = process.versions["bun"] === undefined ? missingNodeForWorkerd(undefined, hasNode) : undefined;
-
-        expect(answer).toBeUndefined();
+        expect(missingNodeForWorkerd(undefined, hasNode)).toBeUndefined();
         expect(hasNode).not.toHaveBeenCalled();
     });
 

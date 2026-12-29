@@ -21,7 +21,7 @@ class IncomingRequest extends Request {
 
         // `new Request(request, init)` follows the signal undici keeps inside `request`, not the property below, so that one has to
         // read as aborted too. Its own controller is out of reach, but a copy only looks at `aborted` and `reason`, and listens.
-        const { signal: internal } = this.#undiciSignal();
+        const internal = super.signal;
 
         Object.defineProperties(internal, {
             aborted: { configurable: true, value: true },
@@ -38,15 +38,11 @@ class IncomingRequest extends Request {
     public readSignal(): AbortSignal {
         this.#controller ??= new AbortController();
 
-        if (this.#disconnected && !this.#controller.signal.aborted) {
+        if (this.#disconnected) {
             this.#controller.abort();
         }
 
         return this.#controller.signal;
-    }
-
-    #undiciSignal(): { signal: AbortSignal } {
-        return { signal: super.signal };
     }
 }
 

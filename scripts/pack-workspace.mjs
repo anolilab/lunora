@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const packages = join(dirname(fileURLToPath(import.meta.url)), "..", "packages");
-const target = resolve(process.argv[2] ?? "");
+const target = resolve(process.argv[2]);
 const run = promisify(execFile);
 const queue = readdirSync(packages).flatMap((directory) => {
     const manifest = join(packages, directory, "package.json");

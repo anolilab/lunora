@@ -212,9 +212,9 @@ class BunSocketTransport implements NodeSocketTransport {
 
     public on(event: "close" | "error" | "message", listener: (...parameters: never[]) => void): void {
         if (event === "close") {
-            this.#onClose = listener as unknown as (code: number, reason: Buffer) => void;
+            this.#onClose = listener as (code: number, reason: Buffer) => void;
         } else if (event === "message") {
-            this.#onMessage = listener as unknown as (data: Buffer | string, isBinary: boolean) => void;
+            this.#onMessage = listener as (data: Buffer | string, isBinary: boolean) => void;
         }
         // Bun reports a transport error as the close it leads to.
     }

@@ -23,7 +23,7 @@ describe(claimRuntime, () => {
         rmSync(directory, { force: true, recursive: true });
     });
 
-    it("refuses a shard the other runtime wrote, naming the file, both runtimes and the way out", async () => {
+    it("refuses a shard the other runtime wrote, naming the file, both runtimes and the way out", () => {
         expect.assertions(3);
 
         const path = join(directory, "tenant.sqlite3");

@@ -30,11 +30,9 @@ interface SqliteStatement<BindParameters extends unknown[] = unknown[], Row = un
     readonly source: string;
 }
 
-/** A function run inside a transaction; the variants name the lock it begins with. */
+/** A function run inside a transaction. `immediate` takes the write lock at the start instead of at the first write. */
 interface SqliteTransaction<Arguments extends unknown[], Result> {
     (...parameters: Arguments): Result;
-    deferred: (...parameters: Arguments) => Result;
-    exclusive: (...parameters: Arguments) => Result;
     immediate: (...parameters: Arguments) => Result;
 }
 

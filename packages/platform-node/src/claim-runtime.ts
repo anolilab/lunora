@@ -7,8 +7,6 @@ const RUNTIME_IDS = { Bun: 0x4c_42_55_4e, Node: 0x4c_4e_4f_44 } as const;
 
 type Runtime = keyof typeof RUNTIME_IDS;
 
-const thisRuntime = (): Runtime => (process.versions["bun"] === undefined ? "Node" : "Bun");
-
 /** Which runtime wrote `database`, or `undefined` for one with nothing of Lunora's in it yet. */
 const writtenBy = (database: SqliteDatabase): Runtime | undefined => {
     const id = database.pragma("application_id", { simple: true });
@@ -31,7 +29,7 @@ const writtenBy = (database: SqliteDatabase): Runtime | undefined => {
  *
  * Every host calls this before it creates a table, since a `_lunora_` table without a record reads as an old file.
  */
-const claimRuntime = (database: SqliteDatabase, runtime: Runtime = thisRuntime()): void => {
+const claimRuntime = (database: SqliteDatabase, runtime: Runtime = process.versions["bun"] === undefined ? "Node" : "Bun"): void => {
     const writer = writtenBy(database);
 
     if (writer !== undefined && writer !== runtime) {

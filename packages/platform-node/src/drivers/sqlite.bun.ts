@@ -47,9 +47,9 @@ class Database implements SqliteDatabase {
     readonly #control = new Map<string, Statement>();
 
     public constructor(path: string, options: SqliteOpenOptions = {}) {
-        // SQLite's own answer, "unable to open database file", names neither the cause nor the fix.
         const file = path.trim();
 
+        // SQLite's own answer, "unable to open database file", names neither the cause nor the fix.
         if (file !== "" && file !== ":memory:" && !existsSync(dirname(file))) {
             throw new TypeError("Cannot open database because the directory does not exist");
         }
@@ -180,11 +180,7 @@ class Database implements SqliteDatabase {
                 }
             };
 
-        return Object.assign(variant("BEGIN"), {
-            deferred: variant("BEGIN DEFERRED"),
-            exclusive: variant("BEGIN EXCLUSIVE"),
-            immediate: variant("BEGIN IMMEDIATE"),
-        });
+        return Object.assign(variant("BEGIN"), { immediate: variant("BEGIN IMMEDIATE") });
     }
 
     #assertOpen(): void {

@@ -87,6 +87,8 @@ if bun x lunora dev --background > "$SCRATCH/dev.log" 2>&1 || ! grep -q "needs N
 fi
 
 bun "$REPO_ROOT/scripts/bun-smoke/for-node-target.mjs"
+# Brings wrangler.jsonc in line with the target now: `lunora dev` would do it as it starts, and reload under the client check.
+bun x lunora codegen --target node
 
 echo "==> lunora dev --target node: serve, reload on an edit, stop"
 bun "$REPO_ROOT/scripts/bun-smoke/dev.mjs"
