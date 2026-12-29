@@ -1621,6 +1621,38 @@ describe("reconcileWranglerBindings", () => {
             );
         };
 
+        it("removes a hand-written constraints block from a durable_object entry, keeping the rest", () => {
+            expect.assertions(6);
+
+            const agentComputer = {
+                ...TRANSCODER,
+                image: undefined,
+                images: { base: { buildContext: "./container", dockerfilePath: "./container/Dockerfile", kind: "dockerfile" as const } },
+                maxInstances: undefined,
+                schedulingPolicy: "durable_object" as const,
+            };
+
+            writeContainerEntry(`{
+            "class_name": "TranscoderContainer",
+            "scheduling_policy": "durable_object",
+            "images": { "base": { "build_context": "./container", "dockerfile": "./container/Dockerfile" } },
+            // kept by hand: placement is the namespace's
+            "constraints": { "jurisdiction": "eu" },
+        }`);
+
+            const result = reconcileWranglerBindings(root, baseInferred({ containers: [agentComputer] }));
+
+            expect(result.updated).toStrictEqual(["containers/TranscoderContainer.constraints"]);
+            expect(readConfig().containers[0].constraints).toBeUndefined();
+            expect(readConfig().containers[0].scheduling_policy).toBe("durable_object");
+            expect(reconcileWranglerBindings(root, baseInferred({ containers: [agentComputer] })).changed).toBe(false);
+
+            const text = readFileSync(join(root, "wrangler.jsonc"), "utf8");
+
+            expect(text).toContain('"scheduling_policy": "durable_object"');
+            expect(text).toContain('"dockerfile": "./container/Dockerfile"');
+        });
+
         it("retunes an existing entry's max_instances, and a second run is a no-op", () => {
             expect.assertions(5);
 

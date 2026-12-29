@@ -648,6 +648,14 @@ const retuneContainer = (
     const warnings: string[] = [];
     let nextText = text;
 
+    // Application-level constraints are a default-policy field; a durable_object
+    // entry takes its placement from the Durable Object namespace. Remove a
+    // hand-written one rather than leaving wrangler to reject the deploy.
+    if (container.schedulingPolicy === "durable_object" && entry.constraints !== undefined) {
+        nextText = applyModify(nextText, ["containers", index, "constraints"], undefined);
+        updated.push(`containers/${container.className}.constraints`);
+    }
+
     for (const key of CONTAINER_SETTING_KEYS) {
         const value = declared[key];
         const current = settingLeaf(entry, [key]);
