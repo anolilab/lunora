@@ -160,8 +160,8 @@ interface DomainRow {
 const projectRoutes = async (database: ControlPlaneStore, project: ProjectRow, defaultHost: (alias: string) => string): Promise<[string, string][]> => {
     const { _id: projectId } = project;
     const [deployments, { page: domains }] = await Promise.all([
-        // Drained: a project keeps a row for every release it ever made, and a live alias missed
-        // past the first page leaves the table — which stops its fleet on the box.
+        // Drained: superseded and recently destroyed releases keep their rows, and a live alias
+        // missed past the first page leaves the table — which stops its fleet on the box.
         drainTable<{ alias?: null | string; status: string }>(database, "deployments", { where: { projectId } }),
         database.findMany("domains", { where: { projectId } }),
     ]);
