@@ -1,3 +1,8 @@
+## @lunora/runtime [1.0.0-alpha.350](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.349...@lunora/runtime@1.0.0-alpha.350) (2026-12-29)
+
+- perf(do): cut the repeated work around each request (#2379)
+- perf(platform-node): call a shard without building a request (#2378)
+
 ## @lunora/runtime [1.0.0-alpha.349](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.348...@lunora/runtime@1.0.0-alpha.349) (2026-12-29)
 
 - fix!: correct misreported failures and remove unused and duplicate code (#2361)
