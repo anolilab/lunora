@@ -1,8 +1,11 @@
 import { LunoraError } from "@lunora/errors";
-import type { DirectShardDirectory } from "@lunora/platform";
+import type { DirectShardDirectory, ShardStub } from "@lunora/platform";
 import type { ShardNamespaceLike } from "@lunora/runtime";
 
-import { createShardRequest } from "./shard-request";
+import { createShardRequest, requestFor } from "./shard-request";
+
+/** `stub` as the worker can call it: one from a directory other than the registry's may build on the `Request` it is given. */
+const callable = (stub: ShardStub): ShardStub => (stub.takesShardRequest === true ? stub : { fetch: (request) => stub.fetch(requestFor(stub, request)) });
 
 /**
  * Present the node shard registry as the `ShardNamespaceLike` a worker is built
@@ -20,9 +23,9 @@ export const createNodeShardNamespace = (directory: DirectShardDirectory): Shard
                 throw new LunoraError("INTERNAL", "@lunora/platform-node: this shard directory has no id-based lookup");
             }
 
-            return directory.get(id);
+            return callable(directory.get(id));
         },
-        getByName: (name) => directory.getByName(name),
+        getByName: (name) => callable(directory.getByName(name)),
         idFromName: (name) => directory.idForName?.(name) ?? name,
     };
 };

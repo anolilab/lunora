@@ -1,5 +1,6 @@
 import { LunoraError } from "@lunora/errors";
-import { LUNORA_ROLE_PREFIX, markTakesShardRequest, takesShardRequest } from "@lunora/platform";
+import type { ShardRequestTarget } from "@lunora/platform";
+import { LUNORA_ROLE_PREFIX } from "@lunora/platform";
 
 import { RELATION_HOP_KEY_INSTANCE } from "../../../shared/relation-hop";
 
@@ -10,7 +11,7 @@ const MERGED_ROLES = ["adminRevocations", "scheduler", "shardRegistry"] as const
 type MergedRole = (typeof MERGED_ROLES)[number];
 
 /** The lifecycle handlers the Workers runtime invokes on a Durable Object. */
-interface DurableObjectHandlers {
+interface DurableObjectHandlers extends ShardRequestTarget {
     alarm?: (alarmInfo?: AlarmInvocationInfo) => Promise<void> | void;
     fetch?: (request: Request) => Promise<Response> | Response;
     webSocketClose?: (ws: WebSocket, code: number, reason: string, wasClean: boolean) => Promise<void> | void;
@@ -63,7 +64,7 @@ const roleOf = (name: string | undefined): MergedRole | "shard" | undefined => {
  * every other name is a shard — and each instance keeps that role, with its own
  * storage, alarm and WebSockets, for life.
  */
-const mergeDurableObjects = <Env = unknown>(roles: MergedRoles): MergedDurableObject<Env> => {
+const mergeDurableObjects = <Env = unknown>(roles: MergedRoles): MergedDurableObject<Env> =>
     class LunoraDO implements Required<DurableObjectHandlers> {
         readonly #role: DurableObjectHandlers;
 
@@ -77,6 +78,11 @@ const mergeDurableObjects = <Env = unknown>(roles: MergedRoles): MergedDurableOb
 
             // The role classes type their own slices of state and env (see `RoleClass`).
             this.#role = new Role(state as never, env as never);
+        }
+
+        /** Its own `fetch` only passes the request on, so the role decides; a subclass that overrides `fetch` gets a real `Request`. */
+        public get takesShardRequest(): boolean {
+            return this.fetch === LunoraDO.prototype.fetch && this.#role.takesShardRequest === true;
         }
 
         public async alarm(alarmInfo?: AlarmInvocationInfo): Promise<void> {
@@ -104,15 +110,7 @@ const mergeDurableObjects = <Env = unknown>(roles: MergedRoles): MergedDurableOb
         public async webSocketMessage(ws: WebSocket, message: ArrayBuffer | string): Promise<void> {
             await this.#role.webSocketMessage?.(ws, message);
         }
-    }
-
-    // It only passes the request on, so it takes a stand-in exactly when the shard class behind it does.
-    if (takesShardRequest(roles.shard.prototype as DurableObjectHandlers)) {
-        markTakesShardRequest(LunoraDO.prototype);
-    }
-
-    return LunoraDO;
-};
+    };
 
 /** The views {@link roleNamespace} already made, so a binding has one per role however often its selector runs. */
 const roleViews = new WeakMap<RoleNamespaceTarget, Map<MergedRole, RoleNamespaceTarget>>();

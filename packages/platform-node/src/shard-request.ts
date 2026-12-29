@@ -1,5 +1,4 @@
-import type { FetchOwner, ShardRequestInit } from "@lunora/platform";
-import { markTakesShardRequest, takesShardRequest } from "@lunora/platform";
+import type { ShardRequestInit, ShardRequestTarget } from "@lunora/platform";
 
 import type { NodeDurableObjectInstance } from "./node-durable-object";
 import type { NodeShard, NodeShardRegistryOptions } from "./node-shard-registry";
@@ -36,7 +35,7 @@ class ShardRequest implements StandIn {
     }
 
     public clone(): ShardRequest | Request {
-        return this.#read || this.#full !== undefined ? this.platformObject().clone() : new ShardRequest(this.url, this.#init);
+        return this.#read || this.#full !== undefined || !this.headers.untouched ? this.platformObject().clone() : new ShardRequest(this.url, this.#init);
     }
 
     public async json(): Promise<unknown> {
@@ -46,6 +45,7 @@ class ShardRequest implements StandIn {
     public platformObject(): Request {
         if (this.#full === undefined) {
             this.#full = new Request(this.url, { ...this.#init, headers: this.headers.platformObject() });
+            this.headers.follow(this.#full.headers);
 
             if (this.#read) {
                 // Read once already: spend this copy too, so a second read fails here as it does on any request.
@@ -74,12 +74,12 @@ const createShardRequest = (url: string, init: ShardRequestInit): Request =>
     // `ShardRequest` defines the members read per call and `delegateOtherMembers` answers the others, which no type can show.
     new ShardRequest(url, init) as unknown as Request;
 
-/** `request` as `owner.fetch` can take it: itself, or the platform's own `Request` when that `fetch` does not take a stand-in. */
-const requestFor = (owner: FetchOwner, request: Request): Request => {
+/** `request` as `target` can take it: itself, or the platform's own `Request` when `target` does not take a stand-in. */
+const requestFor = (target: ShardRequestTarget, request: Request): Request => {
     // Widened, so `instanceof` narrows to the stand-in, which `Request` cannot describe.
     const given: unknown = request;
 
-    return given instanceof ShardRequest && !takesShardRequest(owner) ? given.platformObject() : request;
+    return given instanceof ShardRequest && target.takesShardRequest !== true ? given.platformObject() : request;
 };
 
 /** The `onFetch` that hands each request to the shard's Durable Object instance, as `createNodeDurableObjectFactory` resolves it. */
@@ -90,9 +90,7 @@ const createShardFetch = (instanceFor: (shard: NodeShard) => Promise<NodeDurable
         return instance.fetch(requestFor(instance, request));
     };
 
-    markTakesShardRequest({ fetch: onFetch });
-
-    return onFetch;
+    return Object.assign(onFetch, { takesShardRequest: true });
 };
 
 export { createShardFetch, createShardRequest, requestFor };

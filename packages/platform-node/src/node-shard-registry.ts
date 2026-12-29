@@ -35,7 +35,7 @@ import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
-import type { DirectShardDirectory, ShardHost, ShardStub, SocketHost } from "@lunora/platform";
+import type { DirectShardDirectory, ShardHost, ShardRequestTarget, ShardStub, SocketHost } from "@lunora/platform";
 import Database from "better-sqlite3";
 
 import type { DrainOptions, DrainResult } from "./drain-deadline";
@@ -287,7 +287,7 @@ export interface NodeShardRegistryOptions {
      * so the conformance run exercises this registry rather than a second
      * implementation kept alive just for tests.
      */
-    onFetch?: (request: Request, shard: NodeShard) => Promise<Response> | Response;
+    onFetch?: ((request: Request, shard: NodeShard) => Promise<Response> | Response) & ShardRequestTarget;
 }
 
 /** An in-process shard registry: placement, hosting, and the fan-out key set. */
@@ -750,8 +750,9 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
                     return new Response(key);
                 }
 
-                return track(key, () => onFetch(requestFor({ fetch: onFetch }, request), shard));
+                return track(key, () => onFetch(requestFor(onFetch, request), shard));
             },
+            takesShardRequest: true,
         };
     };
 

@@ -734,8 +734,9 @@ the cap and the process's descriptor limit together.
 The `onFetch` that hands each request to the shard's Durable Object instance, as
 `createNodeDurableObjectFactory` resolves it. With it, a `ShardDO` reads the
 worker's call as the worker wrote it, instead of from a `Request` built and taken
-apart in the same process. A class that overrides `fetch`, and an `onFetch` you
-write yourself, still receive a real `Request`.
+apart in the same process. A class that overrides `fetch` or another method the
+request passes through, an `onFetch` you write yourself, and a stub from your own
+directory still receive a real `Request`.
 
 ### `createNodeShardState`
 

@@ -117,14 +117,6 @@ interface ExecutionContextLike {
 }
 ```
 
-### `FetchOwner` (interface)
-
-```ts
-interface FetchOwner {
-    fetch?: unknown;
-}
-```
-
 ### `HttpCacheLike` (interface)
 
 ```ts
@@ -749,6 +741,14 @@ interface ShardRequestInit {
 }
 ```
 
+### `ShardRequestTarget` (interface)
+
+```ts
+interface ShardRequestTarget {
+    readonly takesShardRequest?: boolean;
+}
+```
+
 ### `ShardSqlCursor` (interface)
 
 ```ts
@@ -772,7 +772,7 @@ interface ShardSqlExec {
 ### `ShardStub` (interface)
 
 ```ts
-interface ShardStub {
+interface ShardStub extends ShardRequestTarget {
     fetch: (request: Request) => Promise<Response>;
 }
 ```
@@ -946,22 +946,10 @@ const encryptingSecretValueHost: (raw: SecretValueStore, options: SecretValueKey
 const findSocketTagBudgetViolation: (tags?: ReadonlyArray<string>) => string | undefined;
 ```
 
-### `markTakesShardRequest` (const)
-
-```ts
-const markTakesShardRequest: (owner: FetchOwner) => void;
-```
-
 ### `resolveShard` (const)
 
 ```ts
 const resolveShard: (directory: ShardDirectory, name: string, locationHint?: ShardRegionHint) => ShardStub;
-```
-
-### `takesShardRequest` (const)
-
-```ts
-const takesShardRequest: (owner: FetchOwner) => boolean;
 ```
 
 ## `@lunora/platform/conformance`

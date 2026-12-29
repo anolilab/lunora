@@ -1,4 +1,3 @@
-import { markTakesShardRequest, takesShardRequest } from "@lunora/platform";
 import { describe, expect, it } from "vitest";
 
 import { mergeDurableObjects, roleNamespace } from "../src/merge-durable-objects";
@@ -64,15 +63,22 @@ describe(mergeDurableObjects, () => {
         expect(mergeDurableObjects({ shard: recordingRole("shard"), shardRegistry: ShardRegistryDO })).toBeTypeOf("function");
     });
 
-    it("takes an in-process request exactly when its shard class does", () => {
-        expect.assertions(2);
+    it("takes an in-process request exactly when the instance behind it does", () => {
+        expect.assertions(4);
 
-        const Marked = recordingRole("shard");
+        const Taking = class extends recordingRole("shard") {
+            public readonly takesShardRequest = true;
+        };
+        const Merged = mergeDurableObjects({ scheduler: recordingRole("scheduler"), shard: Taking });
+        const Overriding = class extends Merged {
+            // eslint-disable-next-line class-methods-use-this -- the override under test
+            public override fetch = (request: Request): Promise<Response> => Promise.resolve(new Response(new Request(request).url));
+        };
 
-        markTakesShardRequest(Marked.prototype);
-
-        expect(takesShardRequest(mergeDurableObjects({ shard: Marked }).prototype)).toBe(true);
-        expect(takesShardRequest(mergeDurableObjects({ shard: recordingRole("shard") }).prototype)).toBe(false);
+        expect(new Merged(stateNamed("user-42"), {}).takesShardRequest).toBe(true);
+        expect(new Merged(stateNamed("__lunora_do__:scheduler:default"), {}).takesShardRequest).toBe(false);
+        expect(new Overriding(stateNamed("user-42"), {}).takesShardRequest).toBe(false);
+        expect(new LunoraDO(stateNamed("user-42"), {}).takesShardRequest).toBe(false);
     });
 });
 

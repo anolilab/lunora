@@ -1,7 +1,13 @@
 import type { StandIn } from "./stand-in";
 import { delegateOtherMembers } from "./stand-in";
 
-/** The headers of a `ShardRequest`: looked up in the record the worker wrote, which needs no validating or copying. */
+/** A value `Headers` stores as it is: printable ASCII with no space at either end. */
+const PLAIN_VALUE = /^[\u0021-\u007E](?:[\u0020-\u007E]*[\u0021-\u007E])?$/u;
+
+/**
+ * The headers of a `ShardRequest`, looked up in the record the worker wrote. A record `Headers` would change or refuse, and
+ * any use beyond a lookup, goes to the real `Headers`, which then answers every later call.
+ */
 class ShardHeaders implements StandIn {
     #full: Headers | undefined;
 
@@ -9,8 +15,26 @@ class ShardHeaders implements StandIn {
 
     public constructor(init: Record<string, string>) {
         for (const [name, value] of Object.entries(init)) {
-            this.#values.set(name.toLowerCase(), value);
+            const key = name.toLowerCase();
+
+            if (!PLAIN_VALUE.test(value) || this.#values.has(key)) {
+                this.#full = new Headers(init);
+
+                return;
+            }
+
+            this.#values.set(key, value);
         }
+    }
+
+    /** Whether these are still exactly the headers they were built from. */
+    public get untouched(): boolean {
+        return this.#full === undefined;
+    }
+
+    /** Answer from `headers` from now on, so an edit made here or there is seen in both. */
+    public follow(headers: Headers): void {
+        this.#full = headers;
     }
 
     public get(name: string): string | null {

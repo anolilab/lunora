@@ -1,12 +1,14 @@
-import { ShardDO } from "@lunora/do";
-import { markTakesShardRequest, takesShardRequest } from "@lunora/platform";
+import { mergeDurableObjects, ShardDO } from "@lunora/do";
+import type { DirectShardDirectory } from "@lunora/platform";
+import { resolveShard } from "@lunora/platform";
 import { describe, expect, it } from "vitest";
 
+import type { NodeDurableObjectClass } from "../src/node-durable-object";
 import { createNodeDurableObjectFactory } from "../src/node-durable-object";
 import { createNodeShardNamespace } from "../src/node-shard-namespace";
 import type { NodeShardRegistryOptions } from "../src/node-shard-registry";
 import { createNodeShardRegistry } from "../src/node-shard-registry";
-import { createShardFetch, createShardRequest } from "../src/shard-request";
+import { createShardFetch, createShardRequest, requestFor } from "../src/shard-request";
 
 const URL_RPC = "https://shard.internal/rpc";
 const init = {
@@ -73,6 +75,48 @@ describe(createShardRequest, () => {
         expect(request.headers.has("content-type")).toBe(false);
     });
 
+    it.each([
+        ["before anything else is read", () => undefined],
+        ["after the signal was read", (request: Request) => request.signal],
+        ["after the headers were listed", (request: Request) => [...request.headers]],
+    ])("carries a header changed %s into its clone and its real request", (_name, read) => {
+        expect.assertions(3);
+
+        for (const consume of [(request: Request) => request.clone(), (request: Request) => requestFor({}, request)]) {
+            const request = createShardRequest(URL_RPC, init);
+
+            read(request);
+            request.headers.set("x-added", "present");
+
+            expect(consume(request).headers.get("x-added")).toBe("present");
+        }
+
+        const request = createShardRequest(URL_RPC, init);
+        const { headers } = request;
+
+        read(request);
+        requestFor({}, request).headers.set("x-added", "there");
+
+        expect(headers.get("x-added")).toBe("there");
+    });
+
+    it.each([" key ", "\tkey\r\n", "", "  ", "a  b", "Zo\u{EB}"])("stores the header value %j as Headers does", (value) => {
+        expect.assertions(2);
+
+        const headers = { "x-lunora-mutation-id": value };
+        const request = createShardRequest(URL_RPC, { ...init, headers });
+
+        expect(request.headers.get("x-lunora-mutation-id")).toBe(new Headers(headers).get("x-lunora-mutation-id"));
+        expect([...request.headers]).toStrictEqual([...new Headers(headers)]);
+    });
+
+    it("refuses a header value Headers refuses, and joins a name given twice", () => {
+        expect.assertions(2);
+
+        expect(() => createShardRequest(URL_RPC, { ...init, headers: { "x-lunora-mutation-id": "\u{1F319}" } })).toThrow(TypeError);
+        expect(createShardRequest(URL_RPC, { ...init, headers: { "X-A": "1", "x-a": "2" } }).headers.get("x-a")).toBe("1, 2");
+    });
+
     it("follows the signal it was given", () => {
         expect.assertions(1);
 
@@ -86,82 +130,148 @@ describe(createShardRequest, () => {
 });
 
 /** Send one stand-in to shard "a" of a registry over `onFetch`, as the runtime does. */
-const callShard = async (onFetch: NodeShardRegistryOptions["onFetch"]): Promise<void> => {
+const callShard = async (onFetch: NodeShardRegistryOptions["onFetch"]): Promise<Response> => {
     const registry = createNodeShardRegistry({ onFetch });
 
     try {
-        const namespace = createNodeShardNamespace(registry.directory);
+        const response = await resolveShard(registry.directory, "a").fetch(createShardRequest(URL_RPC, init));
 
-        await namespace.getByName?.("a").fetch(createShardRequest(URL_RPC, init));
+        return new Response(await response.text(), response);
     } finally {
         registry.close({ force: true });
     }
 };
 
+/** Whether the class that answered was handed the platform's own `Request`. */
+const answer = (request: Request): Response => Response.json({ real: request instanceof Request });
+
+/** What `new Request(request)` makes of it, which throws on a stand-in. */
+const rebuilt = (request: Request): Response => answer(new Request(request, { headers: { "x-added": "1" } }));
+
+class PlainShard extends ShardDO {
+    // eslint-disable-next-line class-methods-use-this -- a dispatch stub has no instance state to reach for
+    public handleRpc(functionPath: string): Promise<unknown> {
+        return Promise.resolve({ functionPath });
+    }
+}
+
+class FetchMethodShard extends PlainShard {
+    // eslint-disable-next-line class-methods-use-this -- the override under test
+    public override fetch(request: Request): Promise<Response> {
+        return Promise.resolve(rebuilt(request));
+    }
+}
+
+class FetchFieldShard extends PlainShard {
+    // eslint-disable-next-line class-methods-use-this -- the override under test
+    public override fetch = (request: Request): Promise<Response> => Promise.resolve(rebuilt(request));
+}
+
+class DispatchShard extends PlainShard {
+    // eslint-disable-next-line class-methods-use-this -- the override under test
+    protected override dispatchFetchCloudflare(request: Request): Promise<Response> {
+        return Promise.resolve(rebuilt(request));
+    }
+}
+
+class HandleShard extends PlainShard {
+    // eslint-disable-next-line class-methods-use-this -- the override under test
+    protected override handleFetchCloudflare(request: Request): Promise<Response> {
+        return Promise.resolve(rebuilt(request));
+    }
+}
+
+class OrderShard extends PlainShard {
+    protected override admitInClientOrder(request: Request): Promise<() => void> {
+        return super.admitInClientOrder(new Request(request.clone()));
+    }
+}
+
+const instances = (shardClass: unknown): ReturnType<typeof createNodeDurableObjectFactory> =>
+    // The factory types the state a class takes as `never`, which no concrete class is.
+    createNodeDurableObjectFactory(shardClass as NodeDurableObjectClass, {});
+
 describe(createShardFetch, () => {
-    const seen: Request[] = [];
-
-    class Marked {
-        // eslint-disable-next-line class-methods-use-this -- the instance shape a shard class has
-        public async fetch(request: Request): Promise<Response> {
-            seen.push(request);
-
-            return new Response(await request.text());
-        }
-
-        static {
-            markTakesShardRequest(this.prototype);
-        }
-    }
-
-    class Overriding extends Marked {
-        public override async fetch(request: Request): Promise<Response> {
-            return super.fetch(new Request(request, { headers: { "x-added": "1" } }));
-        }
-    }
-
-    it("hands a marked fetch the stand-in", async () => {
-        expect.assertions(2);
-
-        seen.length = 0;
-
-        await callShard(createShardFetch(createNodeDurableObjectFactory(Marked, {})));
-
-        expect(seen).toHaveLength(1);
-        expect(seen[0]).not.toBeInstanceOf(Request);
-    });
-
-    it("hands a subclass that overrides a marked fetch a Request it can build on", async () => {
+    it.each([
+        ["ShardDO", PlainShard],
+        ["a merged class over it", mergeDurableObjects({ shard: PlainShard })],
+    ])("hands %s the stand-in, and it answers", async (_name, shardClass) => {
         expect.assertions(3);
 
-        seen.length = 0;
+        const instanceFor = instances(shardClass);
+        const seen: boolean[] = [];
+        const response = await callShard(
+            createShardFetch(async (shard) => {
+                const instance = await instanceFor(shard);
 
-        await callShard(createShardFetch(createNodeDurableObjectFactory(Overriding, {})));
+                return {
+                    fetch: (request) => {
+                        seen.push(request instanceof Request);
 
-        expect(seen).toHaveLength(1);
-        expect(seen[0]).toBeInstanceOf(Request);
-        expect(seen[0]?.headers.get("x-added")).toBe("1");
+                        return instance.fetch(request);
+                    },
+                    takesShardRequest: instance.takesShardRequest,
+                };
+            }),
+        );
+
+        expect(seen).toStrictEqual([false]);
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toMatchObject({ result: { functionPath: "users:get" } });
+    });
+
+    it.each([
+        ["a fetch method", FetchMethodShard],
+        ["a fetch field", FetchFieldShard],
+        ["dispatchFetchCloudflare", DispatchShard],
+        ["handleFetchCloudflare", HandleShard],
+        ["a fetch field, merged", mergeDurableObjects({ shard: FetchFieldShard })],
+        ["dispatchFetchCloudflare, merged", mergeDurableObjects({ shard: DispatchShard })],
+    ])("hands a shard that overrides %s a Request it can build on", async (_name, shardClass) => {
+        expect.assertions(1);
+
+        const response = await callShard(createShardFetch(instances(shardClass)));
+
+        await expect(response.json()).resolves.toStrictEqual({ real: true });
+    });
+
+    it("hands a shard that overrides admitInClientOrder a Request it can build on", async () => {
+        expect.assertions(1);
+
+        const response = await callShard(createShardFetch(instances(OrderShard)));
+
+        expect(response.status).toBe(200);
     });
 
     it("hands an embedder's own onFetch a Request", async () => {
-        expect.assertions(3);
-
-        const requests: Request[] = [];
-
-        await callShard(async (request) => {
-            requests.push(request);
-
-            return new Response(await request.text());
-        });
-
-        expect(requests).toHaveLength(1);
-        expect(requests[0]).toBeInstanceOf(Request);
-        expect(requests[0]?.headers.get("x-lunora-userid")).toBe("u1");
-    });
-
-    it("finds ShardDO's own fetch marked", () => {
         expect.assertions(1);
 
-        expect(takesShardRequest(ShardDO.prototype)).toBe(true);
+        const response = await callShard((request) => rebuilt(request));
+
+        await expect(response.json()).resolves.toStrictEqual({ real: true });
+    });
+});
+
+describe(createNodeShardNamespace, () => {
+    it("hands a stub from the embedder's own directory a Request it can build on", async () => {
+        expect.assertions(2);
+
+        const own: DirectShardDirectory = {
+            get: () => {
+                return { fetch: (request) => Promise.resolve(rebuilt(request)) };
+            },
+            getByName: () => {
+                return { fetch: (request) => Promise.resolve(rebuilt(request)) };
+            },
+        };
+        const namespace = createNodeShardNamespace(own);
+
+        for (const stub of [namespace.get("a"), namespace.getByName!("a")]) {
+            // eslint-disable-next-line no-await-in-loop -- two calls, each asserted on its own
+            const response = await stub.fetch(namespace.createRequest!(URL_RPC, init));
+
+            // eslint-disable-next-line no-await-in-loop -- as above
+            await expect(response.json()).resolves.toStrictEqual({ real: true });
+        }
     });
 });
