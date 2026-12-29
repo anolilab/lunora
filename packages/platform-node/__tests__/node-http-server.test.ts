@@ -290,6 +290,104 @@ describe("createNodeHttpServer", () => {
         });
     });
 
+    describe("a client that disconnects", () => {
+        /** Serve one request, disconnect its client while the handler holds it, and hand the test the request with the disconnect seen. */
+        const disconnected = async (onRequest: (request: Request) => void = () => {}): Promise<Request> => {
+            const arrived = Promise.withResolvers<Request>();
+            const server = await listen((incoming) => {
+                onRequest(incoming);
+                arrived.resolve(incoming);
+
+                return new Promise<Response>(() => {});
+            });
+            const socket = connect({ host: "127.0.0.1", port: Number(new URL(server.origin).port) });
+
+            socket.on("error", () => undefined);
+            await once(socket, "connect");
+            socket.write("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+
+            const request = await arrived.promise;
+
+            socket.destroy();
+            // Watched through copies made after the fact: nothing here reads the request's own signal, so a test can be the first to.
+            await vi.waitFor(() => {
+                const probe = new Request(request);
+
+                expect(probe.signal.aborted).toBe(true);
+            });
+
+            return request;
+        };
+
+        it("aborts a signal first read after it left", async () => {
+            expect.hasAssertions();
+
+            const request = await disconnected();
+
+            expect(request.signal.aborted).toBe(true);
+            expect(request.signal.reason).toMatchObject({ name: "AbortError" });
+            expect(() => {
+                request.signal.throwIfAborted();
+            }).toThrow(expect.objectContaining({ name: "AbortError" }));
+        });
+
+        it("aborts a copy and a clone made before it left, and fires their listeners once", async () => {
+            expect.hasAssertions();
+
+            const fired: string[] = [];
+            const copies: Request[] = [];
+
+            await disconnected((request) => {
+                const named: [string, Request][] = [
+                    ["clone", request.clone()],
+                    ["copy", new Request(request, { headers: { "x-copy": "1" } })],
+                ];
+
+                // A copy of a copy, as the worker makes when it strips a header and then caps the body.
+                named.push(["second copy", new Request(named[1]?.[1] as Request)]);
+
+                for (const [name, copy] of named) {
+                    copies.push(copy);
+                    copy.signal.addEventListener("abort", () => {
+                        fired.push(name);
+                    });
+                }
+            });
+
+            expect(copies.map((copy) => copy.signal.aborted)).toStrictEqual([true, true, true]);
+            expect(fired.toSorted((left, right) => left.localeCompare(right))).toStrictEqual(["clone", "copy", "second copy"]);
+        });
+
+        it("aborts work composed on the signal", async () => {
+            expect.hasAssertions();
+
+            let any: AbortSignal | undefined;
+
+            await disconnected((request) => {
+                any = AbortSignal.any([request.signal, new AbortController().signal]);
+            });
+
+            expect(any?.aborted).toBe(true);
+        });
+
+        it("leaves the signal alone when the response was finished", async () => {
+            expect.hasAssertions();
+
+            const seen: Request[] = [];
+            const server = await listen((incoming) => {
+                seen.push(incoming);
+
+                return new Response("ok", { headers: { connection: "close" } });
+            });
+            const response = await fetch(server.origin);
+
+            await response.text();
+            await server.close();
+
+            expect(seen.map((request) => request.signal.aborted)).toStrictEqual([false]);
+        });
+    });
+
     it("passes a body over 1 MiB to fetch intact, leaving the size cap to the worker", async () => {
         expect.hasAssertions();
 

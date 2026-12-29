@@ -15,6 +15,7 @@ import type { DrainOptions, DrainResult } from "../drain-deadline";
 import { settlesBefore, startDrainDeadline } from "../drain-deadline";
 import { describeRequest, drainTimedOut, isEventStream, logHandlerFailure, MAX_INBOUND_FRAME_BYTES, readChunks, requestUrl, urlHost } from "./http-shared";
 import type { StartHttpListener } from "./http-types";
+import IncomingRequest from "./incoming-request";
 
 // ponytail: how much of a refused body is read past the cancel before its socket is destroyed. A ceiling, not a guess at a client's size:
 // raise it if a legitimate client needs more of its body read to receive the 413.
@@ -116,7 +117,7 @@ const bodyStream = (incoming: IncomingMessage, outgoing: ServerResponse): Readab
 // The body is streamed through, not buffered: the worker's own per-route body caps (`@lunora/runtime`) decide what is refused, so a
 // route with a larger budget than the framework default is not cut off here.
 // `outgoing` is the response a refused body's drain watches. An upgrade has none, and a WebSocket handshake is a GET with no body.
-const toRequest = (incoming: IncomingMessage, origin: string, signal: AbortSignal, outgoing?: ServerResponse): Request => {
+const toRequest = (incoming: IncomingMessage, origin: string, outgoing?: ServerResponse): IncomingRequest => {
     const headers = new Headers();
 
     for (const [name, value] of Object.entries(incoming.headers)) {
@@ -131,14 +132,14 @@ const toRequest = (incoming: IncomingMessage, origin: string, signal: AbortSigna
 
     const method = incoming.method ?? "GET";
     // `duplex` is required by the Fetch spec for a streamed request body; it is not in the DOM `RequestInit` type.
-    const init: RequestInit & { duplex?: "half" } = { headers, method, signal };
+    const init: RequestInit & { duplex?: "half" } = { headers, method };
 
     if (method !== "GET" && method !== "HEAD" && outgoing !== undefined) {
         init.body = bodyStream(incoming, outgoing);
         init.duplex = "half";
     }
 
-    return new Request(requestUrl(incoming.url, origin), init);
+    return new IncomingRequest(requestUrl(incoming.url, origin), init);
 };
 
 // A helper rather than an inline `outgoing.destroyed` check: TypeScript would narrow that property after an early return and then flag the loop's later re-check as always truthy.
@@ -307,7 +308,6 @@ const startHttpListener: StartHttpListener = async (options) => {
 
     server.on("request", (incoming, outgoing) => {
         const origin = requestOrigin();
-        const abort = new AbortController();
         // Settles once the response is fully written or the connection is gone, or once it turns out to be an event stream.
         let settle: () => void = () => {};
         const settled = new Promise<void>((resolve) => {
@@ -327,25 +327,25 @@ const startHttpListener: StartHttpListener = async (options) => {
         outgoing.once("finish", settle);
         outgoing.once("close", settle);
 
-        // A client that disconnects before the response is complete will never read it, so the handler's signal fires
-        // and the shard can stop work for it. A finished response is not an abort.
-        outgoing.once("close", () => {
-            if (!outgoing.writableFinished) {
-                abort.abort();
-            }
-        });
-
         // The only way toRequest throws is a request target the URL parser rejects, which is the client's fault, not the handler's.
-        let request: Request;
+        let request: IncomingRequest;
 
         try {
-            request = toRequest(incoming, origin, abort.signal, outgoing);
+            request = toRequest(incoming, origin, outgoing);
         } catch {
             outgoing.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
             outgoing.end("Bad Request");
 
             return;
         }
+
+        // A client that disconnects before the response is complete will never read it, so the handler's signal fires
+        // and the shard can stop work for it. A finished response is not an abort.
+        outgoing.once("close", () => {
+            if (!outgoing.writableFinished) {
+                request.disconnect();
+            }
+        });
 
         Promise.resolve()
             .then(() => options.fetch(request))
@@ -368,7 +368,7 @@ const startHttpListener: StartHttpListener = async (options) => {
 
     const upgrade = async (incoming: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> => {
         // A client that drops the socket before the handshake completes gets no answer: abort the request so the shard stops.
-        const abort = new AbortController();
+        const request = toRequest(incoming, requestOrigin());
         // The shard can accept the server end while `fetch` is still running a route's `onOpen`, so a close during the fetch is
         // remembered and acted on once the client end is known.
         // An object, not a `let`: the close fires during the awaited fetch, which control-flow narrowing cannot see.
@@ -383,10 +383,10 @@ const startHttpListener: StartHttpListener = async (options) => {
         socket.once("close", () => {
             socketState.closed = true;
             pendingUpgrades.delete(socket);
-            abort.abort();
+            request.disconnect();
         });
 
-        const response = await options.fetch(toRequest(incoming, requestOrigin(), abort.signal));
+        const response = await options.fetch(request);
         const client = takeUpgradeClient(response);
 
         if (client === undefined) {
