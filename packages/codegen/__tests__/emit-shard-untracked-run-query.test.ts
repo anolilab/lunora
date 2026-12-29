@@ -73,14 +73,14 @@ describe("emitShard — untracked ctx.runQuery", () => {
 
         // A query ctx is already a query view, so it only needs its next nesting level.
         expect(emitted).toContain(
-            ': kind === "query"\n                              ? nestedContext()\n                              : queryContext(),\n                        depth,\n                        kind,\n                    );',
+            ': kind === "query"\n                              ? contextAt(depth + 1)\n                              : queryContext(depth + 1),\n                        depth,\n                        kind,\n                    );',
         );
         // No request origin, in `ctx.origin` or the storage signed-URL fallback,
         // so a composed query behaves as it does when called directly or live.
         expect(emitted).toContain("origin: field(undefined),");
         expect(emitted).toContain("storage: field(makeStorage()),");
         // Its own `run*` are guarded as a query's.
-        expect(emitted).toContain('installRun(queryView, "query", 1);');
+        expect(emitted).toContain('installRun(queryView, "query", depth);');
     });
 
     it("copies the caller's ctx by descriptor so the `ip` getter is not read", () => {
@@ -96,12 +96,12 @@ describe("emitShard — untracked ctx.runQuery", () => {
 
         const emitted = shard();
 
-        expect(emitted).toContain('return dispatchRun("action", reference.__lunoraRef, fnArgs, nestedContext(), depth, kind);');
+        expect(emitted).toContain('return dispatchRun("action", reference.__lunoraRef, fnArgs, contextAt(depth + 1), depth, kind);');
         expect(emitted).not.toContain('dispatchRun("action", reference.__lunoraRef, fnArgs, queryContext()');
         // Every composed call admits the callee's sensitive arguments into the caller's scope first.
         expect(emitted.match(/this\.admitSensitiveArgs\(options\.sensitive, reference\.__lunoraRef, fnArgs\);/g)).toHaveLength(3);
         expect(emitted).toContain(
-            'return dispatchRun("mutation", reference.__lunoraRef, fnArgs, ridesSpan ? nestedContext() : mutationCtx, depth, kind, async (work) => this.runMutationTransaction(mutationCtx, work, spanCaller));',
+            'return dispatchRun("mutation", reference.__lunoraRef, fnArgs, ridesSpan ? contextAt(depth + 1) : mutationCtx, depth, kind, async (work) => this.runMutationTransaction(mutationCtx, work, spanCaller));',
         );
         expect(emitted).not.toContain('dispatchRun("mutation", reference.__lunoraRef, fnArgs, target, kind,');
         expect(emitted).toContain("installRun(ctx, contextKind, options.runDepth ?? 0);");
