@@ -99,7 +99,7 @@ const addArgsFor = (manager: PackageManager, packages: ReadonlyArray<string>, op
  * particular manager, and there is no hardcoded fallback:
  *
  * 1. `@visulima/package` — the nearest lock file (`pnpm-lock.yaml`, `yarn.lock`,
- * `package-lock.json`, `bun.lockb`) or the `packageManager` field of the nearest
+ * `package-lock.json`, `bun.lock` or the older `bun.lockb`) or the `packageManager` field of the nearest
  * `package.json`.
  * 2. The manager that launched this CLI, read from `npm_config_user_agent` (so
  * `pnpm dlx lunora …` / `npx lunora …` resolve to the right manager).

@@ -49,7 +49,7 @@ const PM_CI_PROFILES: Record<PackageManager, PmCiProfile> = {
         gitlabImage: "oven/bun:1",
         gitlabProvisionScript: [],
         installCmd: "bun install --frozen-lockfile",
-        lockfile: "bun.lockb",
+        lockfile: "bun.lock",
     },
     npm: {
         githubCacheKey: "npm",
