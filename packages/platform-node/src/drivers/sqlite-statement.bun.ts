@@ -14,20 +14,34 @@ const SEMICOLON = /;/u;
 /** Anything but the semicolons and whitespace that may trail a statement. */
 const MORE_SQL = /[^\s;]/u;
 
+/** What ends a comment or a quote that `source` leaves open, after nothing for one that leaves none. */
+const CLOSERS = ["", "*/", "'", '"', "`", "]"];
+
+/** `source` with its literals and comments masked. SQLite reads an open one to the end of the input, so it is closed there. */
+const maskToEnd = (source: string): string => {
+    for (const closer of CLOSERS) {
+        const code = maskSqlNonCode(source + closer);
+
+        if (code !== undefined) {
+            return code;
+        }
+    }
+
+    return source;
+};
+
 /**
  * Where the first statement in `source` ends, and whether another follows it. SQLite reports the end itself, but `bun:sqlite`
  * does not pass it on.
  */
 const firstStatement = (source: string): { end: number; more: boolean } => {
-    // `undefined` for an unclosed quote or comment, which is left to SQLite to refuse.
-    const code = source.includes(";") ? maskSqlNonCode(source) : undefined;
-
-    if (code === undefined) {
+    if (!source.includes(";")) {
         return { end: source.length, more: false };
     }
 
+    const code = maskToEnd(source);
     const terminator = (CREATE_TRIGGER.test(code) ? TRIGGER_END : SEMICOLON).exec(code);
-    const past = terminator === null ? code.length + 1 : terminator.index + terminator[0].length;
+    const past = terminator === null ? source.length + 1 : terminator.index + terminator[0].length;
 
     return { end: past - 1, more: MORE_SQL.test(code.slice(past)) };
 };

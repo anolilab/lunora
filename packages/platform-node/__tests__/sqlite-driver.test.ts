@@ -62,6 +62,32 @@ describe("the sqlite driver", () => {
         database.close();
     });
 
+    it.each(["CREATE TABLE a (x); SELECT '", 'SELECT 1; SELECT "a', "SELECT 1; SELECT [a", "SELECT 1; /* a */ `"])(
+        "refuses a second statement that leaves a quote open: %s",
+        (source) => {
+            expect.assertions(1);
+
+            const database = new Database(":memory:");
+
+            expect(() => database.prepare(source)).toThrow("more than one statement");
+
+            database.close();
+        },
+    );
+
+    it.each(["SELECT 1; /* open", "SELECT 1 /* open; x", "SELECT ';' /* open", "SELECT 1; -- open"])(
+        "takes a comment left open at the end as the end: %s",
+        (source) => {
+            expect.assertions(1);
+
+            const database = new Database(":memory:");
+
+            expect(() => database.prepare(source)).not.toThrow();
+
+            database.close();
+        },
+    );
+
     it("finds where a trigger ends, whatever comments and CASE it holds", () => {
         expect.assertions(6);
 
