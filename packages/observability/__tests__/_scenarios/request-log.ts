@@ -535,6 +535,32 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
+        it("writes a batch as one statement on this SQLite, not row by row", () => {
+            expect.assertions(2);
+
+            const database = createHarness();
+            let inserts = 0;
+            const counting: SqlHarness["sql"] = {
+                exec: <Row = Record<string, unknown>>(query: string, ...params: unknown[]) => {
+                    if (query.startsWith("INSERT")) {
+                        inserts += 1;
+                    }
+
+                    return database.sql.exec<Row>(query, ...params);
+                },
+            };
+
+            try {
+                appendEntries(counting, burst());
+
+                // A batch this SQLite could not run would still land, one slower insert per row.
+                expect(inserts).toBe(1);
+                expect(allColumns(database)).toHaveLength(4);
+            } finally {
+                database.close();
+            }
+        });
+
         it("stores malformed text as a one-entry batch would, so an exact user filter still finds the row", () => {
             expect.assertions(2);
 

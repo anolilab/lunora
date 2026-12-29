@@ -41,7 +41,28 @@ const nonDevelopmentEnvironment = (env: unknown): [name: string, value: string] 
  * production. An `env` that sets none of them is production too, so a missing var fails closed. An empty
  * value counts as unset, so a blank `.dev.vars` line does not turn development off.
  */
-const isDevelopmentEnvironment = (env: unknown): boolean => setEnvironmentValues(env).length > 0 && nonDevelopmentEnvironment(env) === undefined;
+const isDevelopmentEnvironment = (env: unknown): boolean => {
+    if (typeof env !== "object" || env === null) {
+        return false;
+    }
+
+    let named = false;
+
+    // A plain loop rather than the two helpers above: a shard asks this several times per request.
+    for (const name of DEV_ENVIRONMENT_VARS) {
+        const value = (env as Record<string, unknown>)[name];
+
+        if (typeof value === "string" && value !== "") {
+            if (!DEV_ENVIRONMENT_PATTERN.test(value)) {
+                return false;
+            }
+
+            named = true;
+        }
+    }
+
+    return named;
+};
 
 /**
  * Whether a dev-vars entry is a development marker: one of the variables {@link isDevelopmentEnvironment} reads

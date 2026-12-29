@@ -1120,8 +1120,10 @@ const REQUEST_LOG_COLUMNS = [
 
 const INSERT_REQUEST_LOG_ROW = `INSERT INTO "${REQUEST_LOG_TABLE}" (${REQUEST_LOG_COLUMNS.join(", ")}) VALUES (${REQUEST_LOG_COLUMNS.map(() => "?").join(", ")})`;
 
+// `jsonb`, materialized: SQLite otherwise parses a row's text again for every column it extracts, which is most of the insert.
 const INSERT_REQUEST_LOG_BATCH = `INSERT INTO "${REQUEST_LOG_TABLE}" (${REQUEST_LOG_COLUMNS.join(", ")})
-    SELECT ${REQUEST_LOG_COLUMNS.map((_, index) => `json_extract(value, '$[${String(index)}]')`).join(", ")} FROM json_each(?) ORDER BY key`;
+    WITH batch AS MATERIALIZED (SELECT key, jsonb(value) AS entry FROM json_each(?))
+    SELECT ${REQUEST_LOG_COLUMNS.map((_, index) => `json_extract(entry, '$[${String(index)}]')`).join(", ")} FROM batch ORDER BY key`;
 
 /**
  * Whether JSON carries every value of `row` to SQLite as a bound parameter would. A lone surrogate does not survive: a bind
