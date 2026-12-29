@@ -124,9 +124,9 @@ describe("ctx-db paginate — seek plan over a non-nullable ordered column", () 
         // there is nothing for the arm to reach and it is removed outright — and
         // the redundant leading bound rides the same gate.
         expect(declared.sql).not.toContain("IS NULL");
-        expect(declared.sql).toContain(`json_extract(__doc__, '$.priority') <= ?`);
+        expect(declared.sql).toContain(`json_extract(__doc__, '$.priority') <= +?`);
         expect(nullable.sql).toContain("IS NULL");
-        expect(nullable.sql).not.toContain(`json_extract(__doc__, '$.priority') <= ?`);
+        expect(nullable.sql).not.toContain(`json_extract(__doc__, '$.priority') <= +?`);
 
         // The plan. `(<expr><?)` is the range bound: the page reads only the
         // slice of the index below the cursor instead of walking all of it.

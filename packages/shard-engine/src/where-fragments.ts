@@ -137,11 +137,14 @@ const identifierText = (name: string): TextFragment => rawText(quoteIdentifier(n
 /**
  * The text builder used by the Durable Object's reads.
  *
- * Mirrors {@link drizzleFragments} operation for operation: identical SQL is the basis for using this instead,
- * and `__tests__/where-fragments.test.ts` pins it.
+ * Mirrors {@link drizzleFragments} operation for operation: SQL identical but for the `+` in front of a compared
+ * parameter is the basis for using this instead, and `__tests__/where-fragments.test.ts` pins it.
  */
 const textFragments: WhereFragments<TextFragment> = {
-    binary: (reference, comparator, value) => joinText(reference, " ".concat(comparator, " "), bound(value)),
+    // `+?`, not `?`: a SQLite built with STAT4 (better-sqlite3, on the Node host) recompiles a prepared statement on
+    // every bind of a parameter compared with an indexed column, about 4 us a query. The unary plus changes neither
+    // the value nor the index used, and stops that.
+    binary: (reference, comparator, value) => joinText(reference, " ".concat(comparator, " +"), bound(value)),
     constant: (value) => rawText(value ? "1 = 1" : "0 = 1"),
     connect: (left, right, connector) => joinText("(", left, ") ".concat(connector, " ("), right, ")"),
     contains: (reference, term) => joinText("instr(lower(", reference, "), lower(", term, ")) > 0"),
