@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { FacadeWriterLike } from "../src/facade";
-import { bindOrm, bindTableFacade, defineLazyFacade } from "../src/facade";
+import { bindOrm, bindTableFacade, createTableFacades, installTableFacades } from "../src/facade";
 import type { Middleware } from "../src/index";
 import { definePolicy, defineStorageRule, initLunora, mask, rls, storageRules } from "../src/index";
 
@@ -43,7 +43,7 @@ const METHODS = [
     "wipeShard",
 ];
 // The key set and the overridden methods must not move.
-const BASE_KEYS = [...METHODS, "system", ...TABLES];
+const BASE_KEYS = [...METHODS, "system"];
 const MASK_OVERRIDES = [
     "aggregate",
     "count",
@@ -97,9 +97,7 @@ const makeBase = (extraTables: string[] = []): { base: Record<PropertyKey, any>;
         };
     }
 
-    for (const table of [...TABLES, ...extraTables]) {
-        defineLazyFacade(base as unknown as FacadeWriterLike, table);
-    }
+    installTableFacades(base as unknown as FacadeWriterLike, createTableFacades([...TABLES, ...extraTables]));
 
     return { base, calls };
 };
@@ -180,8 +178,8 @@ const run = async (scenario: Scenario, base: Record<PropertyKey, any>, inspect: 
     return state!;
 };
 
-const materialised = (db: Record<PropertyKey, any>): number =>
-    TABLES.filter((table) => !("get" in (Object.getOwnPropertyDescriptor(db, table) as PropertyDescriptor))).length;
+/** How many tables `db` has bound: an unread one is inherited, a bound one is its own. */
+const materialised = (db: Record<PropertyKey, any>): number => TABLES.filter((table) => Object.hasOwn(db, table)).length;
 
 const outermost = (state: Run): Record<PropertyKey, any> => state.layers.at(-1)!;
 
@@ -233,8 +231,8 @@ describe.each(SCENARIOS)("$name keeps table entries lazy", (scenario) => {
         });
     });
 
-    it("keeps the key set and the identity of a table entry", async () => {
-        expect.assertions(3);
+    it("keeps the key set, the tables and the identity of a table entry", async () => {
+        expect.assertions(4);
 
         const { base } = makeBase();
 
@@ -243,6 +241,7 @@ describe.each(SCENARIOS)("$name keeps table entries lazy", (scenario) => {
             const expected = scenario.masks ? [...BASE_KEYS, "relationWrites"] : BASE_KEYS;
 
             expect(Object.keys(db).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(expected.toSorted((a, b) => a.localeCompare(b)));
+            expect(TABLES.every((table) => table in db)).toBe(true);
             expect(db["t3"]).toBe(db["t3"]);
             expect(typeof db["t3"].findMany).toBe("function");
         });
@@ -291,14 +290,17 @@ describe.each(SCENARIOS)("$name keeps table entries lazy", (scenario) => {
         });
     });
 
-    it("resolves a table named like a wrapper method as the spread-based wrappers did", async () => {
-        expect.assertions(1);
+    it("keeps the wrapper's own method where a table has its name", async () => {
+        expect.assertions(2);
 
         const { base } = makeBase(["count"]);
 
         await run(scenario, base, (state) => {
-            // A gate re-binds the facade over its own key; rls([]) keeps its override.
-            expect(typeof outermost(state)["count"]).toBe(scenario.name === "rls([])" ? "function" : "object");
+            const { count } = outermost(state);
+
+            expect(typeof count).toBe("function");
+            // Only `storage` leaves `count` alone; from any other wrapper the base's would read around the guard.
+            expect(count === base["count"]).toBe(scenario.name === "storage");
         });
     });
 });
@@ -328,6 +330,22 @@ describe.each(GATED)("$name answers every table through the outermost wrapper", 
         base["t2"] = bindTableFacade(base as unknown as FacadeWriterLike, "t2");
 
         await run(scenario, base, async (state) => {
+            const db = outermost(state);
+
+            await assertGuarded(scenario, calls, async (table) => db[table].findMany({}));
+        });
+    });
+});
+
+describe.each(GATED)("$name guards a db derived from another", (scenario) => {
+    it("answers every table through the outermost wrapper when middleware put Object.create(ctx.db) in between", async () => {
+        expect.assertions(1);
+
+        const { base, calls } = makeBase();
+        // Own copies of the methods, as a wrapper that overrides them has: `copyDatabaseEntries` reads own keys only.
+        const derived = Object.assign(Object.create(base) as Record<PropertyKey, any>, Object.fromEntries(METHODS.map((method) => [method, base[method]])));
+
+        await run(scenario, derived, async (state) => {
             const db = outermost(state);
 
             await assertGuarded(scenario, calls, async (table) => db[table].findMany({}));

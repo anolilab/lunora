@@ -78,6 +78,23 @@ that composed mutation runs in its own all-or-nothing span, so a throw halfway
 through it rolls back every write it made — the action sees the error with
 nothing half-applied behind it.
 
+### Changing `ctx.db` in middleware
+
+A `ctx.db` inherits its tables (`ctx.db.messages`), so a copy such as
+`{ ...ctx.db }` keeps the methods and loses the tables. Derive from it instead:
+
+```ts
+const db = Object.create(ctx.db, {
+    insert: { value: async (table, document) => ctx.db.insert(table, { ...document, source: "import" }) },
+});
+
+return next({ ctx: { db } });
+```
+
+Add such middleware after `rls()` and `mask()`, which build a `ctx.db` of their own. The
+tables still go straight to the original: `db.messages.insert(…)` does not run the
+`insert` above.
+
 ## Surfaces on every `ctx`
 
 These are present regardless of kind:

@@ -5,17 +5,17 @@
 import { describe, expect, it } from "vitest";
 
 import type { FacadeWriterLike } from "../src/facade";
-import { defineLazyFacade } from "../src/facade";
+import { createTableFacades, installTableFacades } from "../src/facade";
 
 const lazyTarget = (): Record<string, unknown> => {
     const target = {} as Record<string, unknown>;
 
-    defineLazyFacade(target as unknown as FacadeWriterLike, "users");
+    installTableFacades(target as unknown as FacadeWriterLike, createTableFacades(["users"]));
 
     return target;
 };
 
-describe("defineLazyFacade assignment", () => {
+describe("assigning to ctx.db.<table>", () => {
     it("accepts an assignment before the first read", () => {
         expect.assertions(1);
 

@@ -480,7 +480,7 @@ ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, ()
     if (hasTables) {
         importLines.push(
             `import type { FacadeEntry } from "${base.server}";`,
-            `import { bindOrm, installTableFacades, tableFacadeDescriptors } from "${base.server}";`,
+            `import { bindOrm, createTableFacades, installTableFacades } from "${base.server}";`,
         );
     }
 
@@ -1026,13 +1026,12 @@ ${ipReaderBootstrap}${sourceBootstrap}${ttlBootstrap}        }
     //
     // Lazy: a bound facade is a few dozen closures and a handler typically
     // touches one or two tables, so each table's facade is built on first read.
-    // The accessors themselves come from one descriptor map built at module
-    // scope, so installing them on every dispatch's ctx is a single
-    // `Object.defineProperties` rather than a closure pair per table.
+    // The accessors themselves are one object built at module scope that every
+    // dispatch's ctx-db inherits, so a dispatch pays nothing per table.
     const tableFacadesConst = hasTables
         ? `
-/** The lazy \`ctx.db.<table>\` accessors, built once and installed on every dispatch's ctx-db. */
-const LUNORA_TABLE_FACADES = tableFacadeDescriptors([${schema.tables.map((table) => JSON.stringify(table.name)).join(", ")}]);
+/** The lazy \`ctx.db.<table>\` accessors, built once and inherited by every dispatch's ctx-db. */
+const LUNORA_TABLE_FACADES = createTableFacades([${schema.tables.map((table) => JSON.stringify(table.name)).join(", ")}]);
 `
         : "";
     const facadeBlock = hasTables

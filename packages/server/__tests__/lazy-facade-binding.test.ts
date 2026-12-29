@@ -1,6 +1,7 @@
 /**
- * rls()/mask() re-bind table facades over the wrapped writer on first access,
- * not for every schema table on every guarded call.
+ * rls()/mask() over a db whose tables were assigned by hand, with
+ * `bindTableFacade`, rather than inherited from `installTableFacades`: every one
+ * is re-bound over the wrapped writer.
  */
 import { describe, expect, it } from "vitest";
 
@@ -50,7 +51,7 @@ const guards: [string, Middleware<any, any>][] = [
     ["mask", (mask as any)({ table0: { secret: "redact" } })],
 ];
 
-describe.each(guards)("%s lazy facade binding", (name, middleware) => {
+describe.each(guards)("%s over hand-assigned tables", (name, middleware) => {
     const capture = async (): Promise<{ calls: Call[]; db: Record<string, any> }> => {
         const { calls, ctx } = makeCtx();
         let db: Record<string, any> = {};
@@ -67,22 +68,8 @@ describe.each(guards)("%s lazy facade binding", (name, middleware) => {
         return { calls, db };
     };
 
-    it("defers binding: untouched tables stay getters, a read swaps in a stable value", async () => {
-        expect.assertions(4);
-
-        const { db } = await capture();
-
-        expect(typeof Object.getOwnPropertyDescriptor(db, "table5")?.get).toBe("function");
-
-        const first = db["table5"];
-
-        expect(Object.getOwnPropertyDescriptor(db, "table5")).toHaveProperty("value");
-        expect(db["table5"]).toBe(first);
-        expect(typeof Object.getOwnPropertyDescriptor(db, "table6")?.get).toBe("function");
-    });
-
-    it("keeps every table key enumerable and a spread binds them all", async () => {
-        expect.assertions(3);
+    it("keeps every table key enumerable, so a spread has them all", async () => {
+        expect.assertions(2);
 
         const { db } = await capture();
 
@@ -91,10 +78,9 @@ describe.each(guards)("%s lazy facade binding", (name, middleware) => {
         const copy = { ...db };
 
         expect(typeof copy["table59"].findMany).toBe("function");
-        expect(Object.getOwnPropertyDescriptor(db, "table59")).toHaveProperty("value");
     });
 
-    it("routes a lazily bound facade through the guard", async () => {
+    it("routes a table through the guard", async () => {
         expect.assertions(1);
 
         const { calls, db } = await capture();
