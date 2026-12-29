@@ -1,6 +1,6 @@
 import { ts } from "ts-morph";
 
-import { compareCodeUnits } from "./discover/functions/internal/canonical-type-text";
+import { compareCodeUnits } from "../../../shared/compare-code-units";
 
 const PREFIX = "type T = ";
 

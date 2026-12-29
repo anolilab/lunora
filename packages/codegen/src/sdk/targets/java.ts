@@ -95,33 +95,18 @@
  * `toValue()`/`forValue()` and does not have this problem. Only a `framework`
  * (a dependency) restores the mapping for Kotlin.
  *
- * **A third Java problem, now avoided rather than solved.** The Java backend's
- * output through `quicktype()` is not compilable Java at all: it concatenates one
- * virtual file per class, so a single `Models.java` carries repeated `package` and
- * `import` clauses and multiple public classes (`javac`: "class, interface, enum or
- * record expected"). `jvm-models.ts` emits one file per class, so the shape that
- * fails never arises.
- *
- * ## What was done instead
- *
- * Emit the models from the JSON Schema (`jvm-models.ts`), which is the second of
- * the two options this comment used to leave open. The first — subclassing the
- * exported `JavaRenderer`/`KotlinRenderer` so they emit a dependency-free
- * `toWire()` — was not taken: it buys quicktype's own `jsonName` mapping at the
- * cost of building against its protected API for two languages, and the schema
- * already carries the wire names outright. `renderModels` on {@link SdkTarget} is
- * the seam, so this stays a two-target exception rather than a change to how the
- * other five are rendered.
+ * Subclassing the exported `JavaRenderer`/`KotlinRenderer` to emit a dependency-free
+ * `toWire()` was rejected: it buys quicktype's `jsonName` mapping at the cost of
+ * building against its protected API for two languages, and the schema already carries
+ * the wire names. `renderModels` on {@link SdkTarget} keeps this a two-target exception.
  */
 
 import { javaModelFiles, MODEL_PACKAGE } from "../jvm-models";
 import type { SdkMethod, SdkNamespace } from "../spec";
-import { assertDistinctMembers, commentText, generatedHeaderLines, referencedModels, stringLiteral, toPascalCase } from "../spec";
+import { assertDistinctMembers, commentedHeader, commentText, referencedModels, stringLiteral, toPascalCase } from "../spec";
 import type { SdkRenderInput, SdkTarget } from "../target";
 
-const GENERATED_HEADER = `${generatedHeaderLines("java")
-    .map((line) => `// ${line}`)
-    .join("\n")}\n\n`;
+const GENERATED_HEADER = commentedHeader("java", "//");
 
 /** The package generated code lives in. */
 const PACKAGE_NAME = "lunoraapi";

@@ -141,8 +141,7 @@ __PREPARE_FUNCTION__            const registered = LUNORA_FUNCTIONS[functionPath
             // through to \`buildCtx\` — bypassing its \`this.transactionHeadroom()\`
             // fallback (the racy shared-field read) entirely for THIS dispatch.
             // The main \`/rpc\` path always supplies one; \`dispatchLifecycle\` /
-            // \`handleRunAs\` don't mint their own and omit it, so they keep the
-            // prior fallback behavior unchanged.
+            // \`handleRunAs\` don't mint their own and omit it, so they use that fallback.
             //
             // \`scope\` is the reactive cache's per-dispatch read capture, threaded
             // the same way and for the same reason: the ctx-db read hooks resolve
@@ -157,8 +156,7 @@ __PREPARE_FUNCTION__            const registered = LUNORA_FUNCTIONS[functionPath
             // under \`runMutationTransaction\` — the ONE place that opens the span,
             // settles the deferred schedules and flushes the deferred deletes. The
             // same helper backs \`ctx.runMutation\` and \`runReactor\`, because a
-            // mutation reached by composition is promised exactly these guarantees
-            // and used to get none of them.
+            // mutation reached by composition is promised exactly these guarantees.
             //
             // The replay bookkeeping (idempotency dedup row + custom-mutator
             // watermark advance) commits INSIDE the span via
@@ -422,4 +420,4 @@ const SUBSCRIPTION_RUN_SENSITIVE = `            const sensitive = this.openSensi
 const subscriptionMethods = (hasSensitiveArgs: boolean): string =>
     SUBSCRIPTION_METHODS.replace("__SUBSCRIPTION_RUN__", hasSensitiveArgs ? SUBSCRIPTION_RUN_SENSITIVE : SUBSCRIPTION_RUN_PLAIN);
 
-export { DISPATCH_RUN_SOURCE, dispatchMethods, dispatchRunSource, subscriptionMethods };
+export { dispatchMethods, dispatchRunSource, subscriptionMethods };

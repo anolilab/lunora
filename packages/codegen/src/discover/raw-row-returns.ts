@@ -3,7 +3,7 @@ import { Node, SyntaxKind } from "ts-morph";
 
 import { singleHopDeclaration } from "../argument-taint";
 import type { RawRowReturnIR } from "../ir";
-import { descendantsOfKind, listLunoraSourceFiles, lunoraRelativePath, unwrapExpression } from "./ast";
+import { descendantsOfKind, flatMapLunoraSources, unwrapExpression } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { chainHasStep, chainUsesWrappedCall } from "./builder-chain";
 import { isDatabaseAccessor } from "./database-calls";
@@ -73,21 +73,12 @@ const fluentReaderTable = (call: CallExpression): string | undefined => {
     return undefined;
 };
 
-/**
- * Peel `await` off `node`, then everything the shared `unwrapExpression` peels.
- *
- * Composed rather than re-listed so this can only ever be the shared wrapper set
- * PLUS `await`. Spelling the list out again had already let it drift: it was
- * missing `satisfies`, so `(await ctx.db.findMany("x")) satisfies User[]` ended
- * the raw-row walk here while every other discovery walker saw through it — a
- * silent under-report on the path that decides whether an unmasked row reaches
- * the client.
- */
+/** Peel `await` off `node` on top of the shared `unwrapExpression` set, composed so the two cannot drift. */
 const unwrapAwaited = (node: TsNode): TsNode => {
-    let current = unwrapExpression(node) ?? node;
+    let current: TsNode = unwrapExpression(node);
 
     while (Node.isAwaitExpression(current)) {
-        current = unwrapExpression(current.getExpression()) ?? current.getExpression();
+        current = unwrapExpression(current.getExpression());
     }
 
     return current;
@@ -109,12 +100,11 @@ const rawRowReadTable = (expression: TsNode, hopped = false): string | undefined
             return undefined;
         }
 
-        // Only a binding of the whole value is the row: a destructured name holds one field or a projection of it.
+        // Only a binding of the whole value is the row: a destructured name (`const { email } = …`) holds a projection of it.
         const declaration = singleHopDeclaration(node);
         const initializer = declaration !== undefined && Node.isIdentifier(declaration.getNameNode()) ? declaration.getInitializer() : undefined;
 
-        // A destructured field (`const { email } = await read()`) is a projection, not the row.
-        return initializer === undefined || !Node.isIdentifier(declaration?.getNameNode()) ? undefined : rawRowReadTable(initializer, true);
+        return initializer === undefined ? undefined : rawRowReadTable(initializer, true);
     }
 
     if (!Node.isCallExpression(node)) {
@@ -218,19 +208,9 @@ const rawRowReturnsInDeclaration = (declaration: TsNode, relativePath: string): 
  * filters to `visibility === "public"`, drops rows with `.output(...)`/mask, and
  * joins `table` against the schema's PII-named columns before flagging.
  */
-const discoverRawRowReturns = (project: Project, lunoraDirectory: string): RawRowReturnIR[] => {
-    const rows: RawRowReturnIR[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-        const relativePath = lunoraRelativePath(lunoraDirectory, filePath);
-
-        for (const declaration of exportedVariableDeclarationsOf(sourceFile)) {
-            rows.push(...rawRowReturnsInDeclaration(declaration, relativePath));
-        }
-    }
-
-    return rows;
-};
+const discoverRawRowReturns = (project: Project, lunoraDirectory: string): RawRowReturnIR[] =>
+    flatMapLunoraSources(project, lunoraDirectory, (sourceFile, relativePath) =>
+        exportedVariableDeclarationsOf(sourceFile).flatMap((declaration) => rawRowReturnsInDeclaration(declaration, relativePath)),
+    );
 
 export default discoverRawRowReturns;

@@ -40,14 +40,7 @@ const discoverIn = <Row>(source: string, discover: (project: Project, directory:
     return discover(newProject(), lunora());
 };
 
-/**
- * Every feeder that matched the literal `ctx.<surface>` reads the receiver
- * through the shared ctx resolver now: a renamed positional ctx (`c`) and a
- * destructured surface (`{ kv }`) find the same sites the `ctx` spelling does,
- * and the ctx-scoped exemption resolves the same way, so a server-side value
- * stays exempt. The keyword-`ctx` behaviour is unchanged (each feeder's own
- * suite pins it).
- */
+/** A renamed ctx (`c`) and a destructured surface (`{ kv }`) find the same sites, with the same exemptions, as `ctx`. */
 describe("feeders resolve the ctx by symbol", () => {
     beforeEach(() => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-ctx-root-"));
@@ -235,10 +228,8 @@ describe("feeders resolve the ctx by symbol", () => {
         expect(discoverIn(rebound, discoverKvKeyAccesses)).toHaveLength(1);
     });
 
-    // Discovery fails toward MATCHING: a site a feeder found by its `ctx.` (or,
-    // for AI tools, `context.`) spelling is still found when it sits in a helper
-    // outside any handler, where the symbol resolver has no handler to anchor
-    // to. Each count is what `alpha` reports for the same fixture.
+    // Discovery fails toward MATCHING: a `ctx.` (for AI tools also `context.`) spelling in a helper
+    // outside any handler is found, though the symbol resolver has no handler to anchor to.
     describe("in a helper outside any handler", () => {
         const tool = (call: string): string => `return generateText({ prompt: args.prompt, tools: { save: tool({ execute: async ({ text }) => ${call} }) } });`;
         const normalizeBody = `if (!NAME.auth) throw new Error("anonymous");\nconst id = NAME.db.normalizeId("posts", args.id);\nif (id === null) throw new Error("x");\nreturn NAME.db.get("posts", id);`;
@@ -271,8 +262,8 @@ describe("feeders resolve the ctx by symbol", () => {
                 (project, directory) => discoverOwnerFieldWrites(project, directory, [], []),
             ],
         ];
-        // [spelled `ctx`, spelled `context`] row counts on `alpha`.
-        const ALPHA_COUNTS: Record<string, [number, number]> = {
+        // Expected row counts: [spelled `ctx`, spelled `context`].
+        const EXPECTED_COUNTS: Record<string, [number, number]> = {
             kv: [1, 0],
             mail: [1, 0],
             vectors: [1, 0],
@@ -300,10 +291,10 @@ describe("feeders resolve the ctx by symbol", () => {
         it.each(
             cases.flatMap(([label, kind, body, discover]) =>
                 (["ctx", "context"] as const).map(
-                    (name, index) => [`${name}/${label}`, kind, name, body.replaceAll("NAME", name), discover, ALPHA_COUNTS[label]?.[index]] as const,
+                    (name, index) => [`${name}/${label}`, kind, name, body.replaceAll("NAME", name), discover, EXPECTED_COUNTS[label]?.[index]] as const,
                 ),
             ),
-        )("finds %s as alpha did", (_label, kind, name, body, discover, expected) => {
+        )("finds the expected %s sites", (_label, kind, name, body, discover, expected) => {
             expect.assertions(1);
 
             writeFileSync(

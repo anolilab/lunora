@@ -61,15 +61,8 @@
  * that already has the namespace.
  */
 import { isSecretKeyName } from "../../../../shared/secret-key";
-import type { WranglerObservability, WranglerObservabilityTraces, WranglerQueueConsumer } from "./wrangler-config";
+import type { WranglerDurableObjectBinding, WranglerObservability, WranglerObservabilityTraces, WranglerQueueConsumer } from "./wrangler-config";
 import { DEFAULT_OBSERVABILITY } from "./wrangler-config";
-
-/** A Durable Object binding as `wrangler.jsonc` spells it. */
-interface WranglerDurableObjectBinding {
-    class_name?: string;
-    name?: string;
-    script_name?: string;
-}
 
 /** The slice of `wrangler.jsonc` that translates into Alchemy resources. */
 interface WranglerConfigShape {

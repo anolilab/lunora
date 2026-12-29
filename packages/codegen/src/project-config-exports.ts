@@ -7,7 +7,8 @@
 import type { SourceFile } from "ts-morph";
 import { Node as TsNode } from "ts-morph";
 
-import { unchangedInitializer, unwrapLiteral } from "./project-config-shape";
+import unwrapExpression from "./discover/unwrap-expression";
+import { unchangedInitializer } from "./project-config-shape";
 
 /** Whether `declaration` declares only a type: an interface, a type alias, or an `export type { … }` specifier. */
 const isTypeOnly = (declaration: TsNode): boolean =>
@@ -59,7 +60,7 @@ const namedOnlyExportsProblem = (
 
     const keys = named.filter((name) => configKeys.has(name));
     const objects = named.filter((name) => {
-        const initializer = unwrapLiteral(unchangedInitializer(sourceFile, name));
+        const initializer = unwrapExpression(unchangedInitializer(sourceFile, name));
 
         return !configKeys.has(name) && initializer !== undefined && TsNode.isObjectLiteralExpression(initializer);
     });

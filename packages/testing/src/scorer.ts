@@ -104,25 +104,27 @@ const normalizeScore = (result: ScoreResult | number): ScoreResult => {
 /** The mean of a list of numbers (0 for an empty list). */
 const mean = (values: ReadonlyArray<number>): number => (values.length === 0 ? 0 : values.reduce((sum, value) => sum + value, 0) / values.length);
 
-/** Score 1 if the output contains `needle` (case-insensitive unless `caseSensitive`). */
-const containsScorer = (needle: string, options: { caseSensitive?: boolean } = {}): Scorer => {
-    // Every string contains the empty string, so an empty needle scores every
-    // output a silent 1 — the opposite of a meaningful eval. Reject it at
-    // construction, like `keywordScorer`'s empty rubric.
+/** The shared body of {@link containsScorer} and {@link absentScorer}. */
+const needleScorer = (kind: "absent" | "contains", needle: string, options: { caseSensitive?: boolean }): Scorer => {
+    // Every string contains the empty string, so an empty needle would score every output a silent 1 (`contains`)
+    // or drag the run's mean to 0 (`absent`). Reject it at construction, like `keywordScorer`'s empty rubric.
     if (needle.length === 0) {
-        throw new LunoraError("BAD_REQUEST", "@lunora/testing: containsScorer requires a non-empty needle");
+        throw new LunoraError("BAD_REQUEST", `@lunora/testing: ${kind}Scorer requires a non-empty needle`);
     }
 
     return {
-        name: `contains:${needle}`,
+        name: `${kind}:${needle}`,
         score: ({ output }): number => {
             const haystack = options.caseSensitive ? output : output.toLowerCase();
             const target = options.caseSensitive ? needle : needle.toLowerCase();
 
-            return haystack.includes(target) ? 1 : 0;
+            return haystack.includes(target) === (kind === "contains") ? 1 : 0;
         },
     };
 };
+
+/** Score 1 if the output contains `needle` (case-insensitive unless `caseSensitive`). */
+const containsScorer = (needle: string, options: { caseSensitive?: boolean } = {}): Scorer => needleScorer("contains", needle, options);
 
 /**
  * Score 1 when the output does NOT contain `needle` — the negative half of
@@ -135,24 +137,7 @@ const containsScorer = (needle: string, options: { caseSensitive?: boolean } = {
  * {@link regexScorer} works but reads as a puzzle, and gets the escaping wrong
  * the first time someone copies it.
  */
-const absentScorer = (needle: string, options: { caseSensitive?: boolean } = {}): Scorer => {
-    // Every string contains the empty string, so an empty needle scores every
-    // output 0 and drags the whole run's mean to zero. Reject it at construction,
-    // like `containsScorer`.
-    if (needle.length === 0) {
-        throw new LunoraError("BAD_REQUEST", "@lunora/testing: absentScorer requires a non-empty needle");
-    }
-
-    return {
-        name: `absent:${needle}`,
-        score: ({ output }): number => {
-            const haystack = options.caseSensitive ? output : output.toLowerCase();
-            const target = options.caseSensitive ? needle : needle.toLowerCase();
-
-            return haystack.includes(target) ? 0 : 1;
-        },
-    };
-};
+const absentScorer = (needle: string, options: { caseSensitive?: boolean } = {}): Scorer => needleScorer("absent", needle, options);
 
 /** Score 1 when `pattern` matches the output. */
 const regexScorer = (pattern: RegExp, name = "regex"): Scorer => {

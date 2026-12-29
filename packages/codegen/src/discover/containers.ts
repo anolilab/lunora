@@ -12,7 +12,6 @@ import {
 import type {
     CallExpression,
     Expression,
-    Identifier,
     ObjectLiteralElementLike,
     ObjectLiteralExpression,
     Project,
@@ -30,14 +29,15 @@ import {
     descendantsOfKind,
     findObjectProperty,
     isWriteTarget,
+    numberPropertyFor,
     outermostValueWrapper,
     propertyKeyName,
     stringPropertyFor,
     symbolConstInitializer,
-    unwrapToCallExpression,
+    unwrapExpression,
 } from "./ast";
-import { addressableExportNameOf } from "./attribution";
-import { namespaceMemberOf } from "./callee";
+import { exportedFactoryCalls } from "./attribution";
+import { isFactoryCallee } from "./callee";
 import { typePropertyNames } from "./static-settings";
 
 /** The only file containers may be declared in — mirrors `lunora/crons.ts`. */
@@ -45,52 +45,14 @@ const CONTAINERS_FILENAME = "containers.ts";
 /** The same module as {@link CONTAINERS_FILENAME}, lunora-relative without its extension. */
 const CONTAINERS_MODULE = CONTAINERS_FILENAME.replace(/\.ts$/u, "");
 
-/**
- * Decide whether a callee identifier refers to `defineContainer` from
- * `@lunora/container`. Mirrors `isCronJobsFactory`: trust the import
- * declaration when the checker has a symbol (so aliasing survives), and fall
- * back to the surface text when no symbol is available.
- */
-const isDefineContainer = (identifier: Identifier): boolean => {
-    const symbol = identifier.getSymbol();
-
-    if (!symbol) {
-        return identifier.getText() === "defineContainer";
-    }
-
-    for (const declaration of symbol.getDeclarations()) {
-        if (!Node.isImportSpecifier(declaration)) {
-            continue;
-        }
-
-        if (declaration.getImportDeclaration().getModuleSpecifierValue() !== "@lunora/container") {
-            return false;
-        }
-
-        return declaration.getNameNode().getText() === "defineContainer";
-    }
-
-    return false;
-};
-
-/** Whether a call's callee is `defineContainer`, imported by name or reached through a namespace import. */
-const isDefineContainerCallee = (callee: Node): boolean =>
-    Node.isIdentifier(callee) ? isDefineContainer(callee) : namespaceMemberOf(callee, (specifier) => specifier === "@lunora/container") === "defineContainer";
+/** Whether a call's callee is `@lunora/container`'s `defineContainer`, bare or through a namespace import. */
+const isDefineContainerCallee = (callee: Node): boolean => isFactoryCallee(callee, "defineContainer", (specifier) => specifier === "@lunora/container");
 
 /** Read a property's string-literal value, or throw a located diagnostic. */
 const stringProperty = stringPropertyFor("container");
 
 /** Read a property's numeric-literal value, or throw a located diagnostic. */
-const numberProperty = (expression: Expression, exportName: string, property: string): number => {
-    if (Node.isNumericLiteral(expression)) {
-        return expression.getLiteralValue();
-    }
-
-    throw diagnosticAt(
-        expression,
-        `container "${exportName}": \`${property}\` must be a static number literal — it is deploy configuration codegen writes into wrangler.jsonc`,
-    );
-};
+const numberProperty = numberPropertyFor("container");
 
 /** Lift the `image` property into the normalized IR shape. */
 const imageFromExpression = (expression: Expression, exportName: string): ContainerImageIR => {
@@ -131,17 +93,6 @@ const STATIC_KEYS = new Set(["buildArgs", "image", "images", "instanceType", "ma
 
 /** The `rollout` keys codegen lifts into wrangler.jsonc. */
 const ROLLOUT_KEYS = new Set(["gracePeriodSeconds", "stepPercentage"]);
-
-/** `x as const`, `x satisfies T`, `<T>x` and `(x)` read as `x` — none changes the value wrangler would get. */
-const unwrapTypeOnly = (expression: Expression): Expression => {
-    let current = expression;
-
-    while (Node.isAsExpression(current) || Node.isSatisfiesExpression(current) || Node.isTypeAssertion(current) || Node.isParenthesizedExpression(current)) {
-        current = current.getExpression();
-    }
-
-    return current;
-};
 
 /**
  * Whether `identifier`'s binding is written through anywhere in its file:
@@ -198,7 +149,7 @@ const resolveBinding = (symbol: TsSymbol | undefined, at: Node, name: string, wh
             return value;
         }
 
-        value = unwrapTypeOnly(initializer);
+        value = unwrapExpression(initializer);
 
         if (Node.isObjectLiteralExpression(value) && current.symbol !== undefined && isWrittenThrough(current.symbol, at.getSourceFile())) {
             throw diagnosticAt(
@@ -223,7 +174,7 @@ const resolveBinding = (symbol: TsSymbol | undefined, at: Node, name: string, wh
  * unwrapped.
  */
 const resolveConstant = (expression: Expression, what: string): Expression => {
-    const bare = unwrapTypeOnly(expression);
+    const bare = unwrapExpression(expression);
 
     return Node.isIdentifier(bare) ? (resolveBinding(bare.getSymbol(), bare, bare.getText(), what) ?? bare) : bare;
 };
@@ -286,12 +237,9 @@ const unreadableMemberEntry = (
  * The `[key, value]` entries an object literal statically declares, in source
  * order (a later entry overrides an earlier one, as at runtime).
  *
- * `{ maxInstances }` and `{ ...base }` are ordinary ways to write an options
- * object, and this reader used to skip both — so a container declared with a
- * shorthand `maxInstances` deployed with no `max_instances` and no error. A
- * shorthand or spread now resolves through a module-scope `const`; one that
- * does not resolve is a located diagnostic when it can carry a key in `guarded`
- * (a spread's keys come from its type), and is left to the runtime otherwise.
+ * A shorthand or spread resolves through a module-scope `const`; one that does
+ * not resolve is a located diagnostic when it can carry a key in `guarded` (a
+ * spread's keys come from its type), and is left to the runtime otherwise.
  */
 const staticEntries = (
     object: ObjectLiteralExpression,
@@ -397,13 +345,8 @@ const booleanLiteral = (expression: Expression): boolean | undefined => {
 };
 
 /** Read a string-or-number literal, or `undefined` when it isn't one. Lifts `sleepAfter` and `hardTimeout` for the advisor. */
-// eslint-disable-next-line sonarjs/function-return-type -- sleepAfter and hardTimeout ARE string-or-number unions, mirroring the platform field
 const stringOrNumberLiteral = (expression: Expression): number | string | undefined => {
-    if (Node.isStringLiteral(expression) || Node.isNoSubstitutionTemplateLiteral(expression)) {
-        return expression.getLiteralValue();
-    }
-
-    if (Node.isNumericLiteral(expression)) {
+    if (Node.isStringLiteral(expression) || Node.isNoSubstitutionTemplateLiteral(expression) || Node.isNumericLiteral(expression)) {
         return expression.getLiteralValue();
     }
 
@@ -658,36 +601,7 @@ const containersFromSource = (source: SourceFile): ContainerIR[] => {
     // bindings under one name in wrangler.jsonc, one silently shadowing the other.
     const exportByBinding = new Map<string, string>();
 
-    for (const declaration of source.getVariableDeclarations()) {
-        const call = unwrapToCallExpression(declaration.getInitializer());
-
-        if (!call) {
-            continue;
-        }
-
-        const callee = call.getExpression();
-
-        if (!isDefineContainerCallee(callee)) {
-            continue;
-        }
-
-        const nameNode = declaration.getNameNode();
-
-        // Only the `export` keyword can export a destructuring; an unexported one is a local.
-        if (!Node.isIdentifier(nameNode)) {
-            if (declaration.getVariableStatement()?.hasExportKeyword() !== true) {
-                continue;
-            }
-
-            throw diagnosticAt(nameNode, "defineContainer exports must be plain named exports (no destructuring)");
-        }
-
-        const exportName = addressableExportNameOf(declaration, "binding");
-
-        if (exportName === undefined) {
-            continue;
-        }
-
+    for (const { call, exportName, nameNode } of exportedFactoryCalls(source, "defineContainer", isDefineContainerCallee, "binding")) {
         const container = containerFromCall(call, exportName);
         const clash = exportByBinding.get(container.bindingName);
 

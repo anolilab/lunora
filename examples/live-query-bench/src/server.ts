@@ -1,4 +1,4 @@
-import type { ExecutionContextLike, ScheduledControllerLike, ShardNamespaceLike } from "lunorash/runtime";
+import type { ExecutionContextLike, ShardNamespaceLike } from "lunorash/runtime";
 
 import { defineApp } from "../lunora/_generated/app";
 
@@ -39,16 +39,7 @@ export { AdminRevocationDO } from "../lunora/_generated/adminRevocations";
 export { ShardRegistryDO } from "../lunora/_generated/shardRegistry";
 
 export default {
-    email(message: unknown, env: Env, context: ExecutionContextLike): Promise<void> {
-        return app.email?.(message, env, context) ?? Promise.resolve();
-    },
     fetch(request: Request, env: Env, context: ExecutionContextLike): Promise<Response> | Response {
         return app.fetch(request, env, context);
-    },
-    queue(batch: unknown, env: Env, context: ExecutionContextLike): Promise<void> {
-        return app.queue?.(batch, env, context) ?? Promise.resolve();
-    },
-    scheduled(controller: ScheduledControllerLike, env: Env, context: ExecutionContextLike): Promise<void> {
-        return app.scheduled(controller, env, context);
     },
 };

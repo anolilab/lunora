@@ -25,12 +25,6 @@ describe("acquireCheckoutLock", () => {
         rmSync(workdir, { force: true, recursive: true });
     });
 
-    it("exports by name only, as the repository's export rule requires", () => {
-        expect.assertions(1);
-
-        expect(readFileSync(join(import.meta.dirname, "..", "..", "src", "util", "checkout-lock.ts"), "utf8")).not.toMatch(/^export default /mu);
-    });
-
     it("takes the lock whole, refuses a second taker while it is held, and lets go on release", () => {
         expect.assertions(4);
 

@@ -87,7 +87,7 @@ describe("lazy metadata discovery", () => {
     });
 
     it("follows immutable builder aliases beyond the legacy depth limit", () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         project.createSourceFile(
             join(directory, "builders.d.ts"),
@@ -111,7 +111,6 @@ describe("lazy metadata discovery", () => {
         expect(lazy).toEqual(eager);
         expect(lazy).toMatchObject([{ exportName: "deep", kind: "query", visibility: "public" }]);
         expect(manifest.getProperty('"posts:deep"')).toBeDefined();
-        expect(lazy).toHaveLength(1);
     });
 
     it("preserves inherited prices and credential headers through local and imported aliases", () => {

@@ -4,43 +4,14 @@ import { Node } from "ts-morph";
 import type { MaskColumnMetadataIR } from "../../../ir";
 import { listLunoraSourceFiles, lunoraRelativePath, propertyKeyName } from "../../ast";
 import { wrappedCallsInChain } from "../../builder-chain";
-import { resolvesToImportedName } from "../../callee";
 import exportedProcedureChains from "../../functions/exported-procedure-chains";
 
 /**
- * True when `node` is a `CallExpression` whose callee resolves to the name
- * `"mask"` — a bare identifier (`mask(policies)`), a property access
- * (`maskModule.mask(policies)`), or an import alias (`import { mask as hide }`
- * called as `hide(policies)`). Matched by name (not import origin) so the check
- * is robust even when ts-morph has degraded type info — exactly the discipline
- * `discover/rls-procedures` uses for `rls`, and it shares the same helper.
- */
-const isMaskCall = (node: TsNode): boolean => {
-    if (!Node.isCallExpression(node)) {
-        return false;
-    }
-
-    return resolvesToImportedName(node.getExpression(), "mask");
-};
-
-/**
  * The declared name of an object-literal member (`email: …`, `email() {}`,
- * `email`), or `undefined` for a member kind that has no static name.
- *
- * A string-literal key is read through its literal VALUE, not `getName()`.
- * `getName()` renders the name node's source text, so `mask({ "users": … })`
- * came back as `"users"` with the quote characters attached — a table name that
- * matches nothing. That is not cosmetic: `assertNoMaskedShapeTable` keys its
- * masked-column map on this string and looks it up by `ShapeIR.table`, which is
- * always unquoted, so the lookup missed and the fail-closed guard let a
- * `defineShape` replicating a masked column through. `LUNORA_MASK_METADATA` and
- * the PII strategy lint keyed off the same string and missed for the same
- * reason. Quoting a key is ordinary TypeScript, so nothing warned.
- *
- * A string-literal key is read through `propertyKeyName`, the one helper every
- * discover pass uses for this. A COMPUTED key over a non-literal expression
- * still resolves to its bracketed source text rather than `undefined` — deliberate, and `hasComputedName` below
- * rejects those independently rather than relying on this returning `undefined`.
+ * `email`), or `undefined` for a member kind that has no static name. Read
+ * through `propertyKeyName`, so a quoted key comes back unquoted. A computed
+ * non-literal key still yields its bracketed source text rather than
+ * `undefined`; callers reject those with {@link hasComputedName}.
  */
 const memberName = (member: TsNode): string | undefined => {
     if (
@@ -53,6 +24,40 @@ const memberName = (member: TsNode): string | undefined => {
     }
 
     return propertyKeyName(member);
+};
+
+/**
+ * Walk the table → column levels of a `mask(policies)` call, calling `visit` for each named column of each table whose
+ * value is an object literal. A non-literal argument or table value visits nothing.
+ */
+const forEachMaskColumn = (maskCall: CallExpression, visit: (table: string, column: string, columnProperty: TsNode) => void): void => {
+    const argument = maskCall.getArguments()[0];
+
+    if (!argument || !Node.isObjectLiteralExpression(argument)) {
+        return;
+    }
+
+    for (const tableProperty of argument.getProperties()) {
+        const table = memberName(tableProperty);
+
+        if (table === undefined || !Node.isPropertyAssignment(tableProperty)) {
+            continue;
+        }
+
+        const initializer = tableProperty.getInitializer();
+
+        if (!initializer || !Node.isObjectLiteralExpression(initializer)) {
+            continue;
+        }
+
+        for (const columnProperty of initializer.getProperties()) {
+            const column = memberName(columnProperty);
+
+            if (column !== undefined) {
+                visit(table, column, columnProperty);
+            }
+        }
+    }
 };
 
 /**
@@ -130,4 +135,4 @@ const hasComputedName = (member: TsNode): boolean => {
     return false;
 };
 
-export { hasComputedName, isMaskCall, maskCallsInChain, maskCallSites, memberName, strategyOf };
+export { forEachMaskColumn, hasComputedName, maskCallsInChain, maskCallSites, memberName, strategyOf };

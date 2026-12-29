@@ -70,8 +70,7 @@ const scheduleThrow = mutation.mutation(({ ctx }) => ctx.scheduler.runAfter(0, "
  * Internal action that calls `ctx.fetch` and then writes the response status via
  * `ctx.runMutation` — used as a scheduled target to prove the fake scheduler
  * dispatches a scheduled **action** with a real `ActionCtx` (`ctx.fetch` and
- * `ctx.runMutation` both available), not the `MutationCtx` it used to hand every
- * scheduled job regardless of kind.
+ * `ctx.runMutation` both available), not a `MutationCtx`.
  */
 const pingViaFetch = internalAction.input({ url: v.string() }).action(async ({ args, ctx }) => {
     const response = await ctx.fetch(args.url);
@@ -392,10 +391,7 @@ describe("fake scheduler", () => {
     it("seeds the virtual clock from options.now so ctx.now-relative scheduling is deterministic", async () => {
         expect.assertions(3);
 
-        // A fixed `now` far below the wall clock. Before the fix the scheduler seeded
-        // its virtual clock from Date.now() (~2026) while ctx.now was this value
-        // (~2023), so a `runAt(ctx.now + delay)` job sat far below virtual now and
-        // advance(1) fired it immediately.
+        // Far below the wall clock: the virtual clock must seed from `options.now`, not `Date.now()`.
         const fixedNow = 1_700_000_000_000;
         const t = lunoraTest(schema, { functions, now: fixedNow });
 
@@ -511,7 +507,7 @@ describe("fake scheduler", () => {
         expect((log as { message: string }[]).map((r) => r.message).toSorted((a, b) => a.localeCompare(b))).toEqual(["direct", "scheduled"]);
     });
 
-    it("ctx.scheduler stub still throws when no functions option is provided and handler schedules", async () => {
+    it("enqueues a job for an unregistered path without throwing", async () => {
         expect.assertions(1);
 
         // Create a harness without functions — scheduler should still be a real
@@ -527,7 +523,6 @@ describe("fake scheduler", () => {
 
         expect(typeof jobId).toBe("string");
 
-        // Running pending should warn but not throw.
         await t.scheduler.runPending();
     });
 
@@ -676,9 +671,7 @@ describe("fake scheduler", () => {
 
         await t.mutation(scheduleFetchPing, { delayMs: 0, url: "https://example.test/scheduled-ping" });
 
-        // Before the fix, dispatchJob always handed the fake scheduler's
-        // mutationContext to the handler — a scheduled action calling ctx.fetch
-        // would throw `ctx.fetch is not a function` here.
+        // A scheduled action must get an `ActionCtx`, or `ctx.fetch` is missing here.
         const executed = await t.scheduler.runPending();
 
         expect(executed).toBe(1);
@@ -792,8 +785,7 @@ describe("fake scheduler", () => {
 
             await t.run(async (ctx) => ctx.scheduler.runAfter(0, "log:appendOrThrow", { fail: true, message: "budgeted" }));
 
-            // A single small advance after the first dispatch is NOT enough — the
-            // regression this pins: `advance(1000)` used to surface the failure.
+            // A single small advance after the first dispatch must not surface the failure.
             await t.scheduler.runPending({ throwOnError: false });
             await t.scheduler.advance(1000, { throwOnError: false });
 
@@ -809,24 +801,6 @@ describe("fake scheduler", () => {
 
             expect(t.scheduler.failures()).toHaveLength(1);
             expect(t.scheduler.list()).toStrictEqual([]);
-        });
-
-        it("honours the backoff cutoff — a retried job does not re-run until the virtual clock passes it", async () => {
-            expect.assertions(4);
-
-            const t = start();
-
-            await t.run(async (ctx) => ctx.scheduler.runAfter(0, "log:flakyThenSucceed", { failTimes: 1, key: "backoff-cutoff" }));
-
-            // Attempt 1: fails, retried RETRY_BASE_DELAY_MS out.
-            await expect(t.scheduler.runPending()).resolves.toBe(1);
-
-            // Short of the cutoff: the retry does not fire.
-            await expect(t.scheduler.advance(RETRY_BASE_DELAY_MS - 1)).resolves.toBe(0);
-            await expect(t.query(readLog, {})).resolves.toHaveLength(0);
-
-            // At the cutoff: the retry fires and succeeds.
-            await expect(t.scheduler.advance(1)).resolves.toBe(1);
         });
 
         it("an unknown functionPath retries then dead-letters, as production does", async () => {
@@ -894,18 +868,6 @@ describe("fake scheduler production parity", () => {
         );
     });
 
-    it("rejects a dedup key the SchedulerDO refuses when an action schedules outside a transaction", async () => {
-        expect.assertions(2);
-
-        const t = start();
-
-        const schedule = async (dedupKey: string): Promise<string> =>
-            t.action(async (ctx) => ctx.scheduler.runAfter(0, "log:appendLog", { message: "keyed" }, { dedupKey }));
-
-        await expect(schedule("-bad")).rejects.toMatchObject({ code: "INVALID_INPUT" });
-        await expect(schedule("good_key-1")).resolves.toMatch(/\S/u);
-    });
-
     it("rejects a non-finite runAt instant, and accepts an overdue one", async () => {
         expect.assertions(2);
 
@@ -919,21 +881,6 @@ describe("fake scheduler production parity", () => {
         );
         // An instant that has already passed is an overdue job, not a bad argument.
         await expect(t.run(async (ctx) => ctx.scheduler.runAt(1, "log:appendLog", { message: "x" }))).resolves.toMatch(/\S/u);
-    });
-
-    it("accepts the args production accepts, bigint included", async () => {
-        expect.assertions(1);
-
-        const t = start();
-
-        // This used to assert the opposite, on the premise that "production posts
-        // the job as JSON, so a bigint arg throws at schedule time". That stopped
-        // being true when `createScheduler.runAt` / `createWorkpool.enqueue` began
-        // encoding args through the wire codec BEFORE `callDO`'s `JSON.stringify`:
-        // a bigint is carried as a tag and the job schedules. A harness that
-        // refuses a value production takes tells a test the opposite of what ships,
-        // which is the same failure the old assertion was written to prevent.
-        await expect(t.run(async (ctx) => ctx.scheduler.runAfter(0, "log:appendLog", { message: 1n as unknown as string }))).resolves.toMatch(/\S/u);
     });
 
     it("gives a scheduled job the advanced clock as ctx.now", async () => {

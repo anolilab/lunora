@@ -188,10 +188,7 @@ const runBackupCreate = async (options: BackupCommandOptions, destination: Backu
     const id = (options.now ?? (() => new Date()))().toISOString();
     const staged = await destination.stage(id);
 
-    // However this ends, staging goes with it. A remote destination stages into
-    // a temp directory, and every failure between here and `commit` — a 500
-    // mid-export, an unreadable file, a refused upload — used to leave a copy of
-    // production rows in it.
+    // Staging is released however the run ends, including a failed export or upload: it holds production rows.
     try {
         const result = await runExportCommand({
             cwd: options.cwd,
@@ -368,9 +365,6 @@ const runBackupRestore = async (options: BackupCommandOptions, destination: Back
             yes: options.yes,
         });
 
-        // Plain snapshot import — the off-platform / portable restore. For in-place
-        // time-travel to an arbitrary moment in the last 30 days, use native PITR
-        // (`lunora backup pitr` / the studio) rather than replaying a snapshot.
         return {
             code: result.code,
             entry: matched,
@@ -401,9 +395,7 @@ interface PitrRequest {
 
 /** Validate the guards and resolve the token / URL / fetch for a `pitr` call. Logs and returns a `Refusal` on any failure. */
 const resolvePitrRequest = async (options: BackupCommandOptions): Promise<PitrRequest | Refusal> => {
-    if (options.prod && options.url === undefined) {
-        options.logger.error("--prod needs --url or a project linked to production with `lunora link` (refusing to target the implicit localhost worker)");
-
+    if (refuseMissingWorker(options) !== undefined) {
         return { refused: EXIT_CODE.USAGE };
     }
 
@@ -416,8 +408,6 @@ const resolvePitrRequest = async (options: BackupCommandOptions): Promise<PitrRe
     const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd, { linked: options.linked, prod: options.prod, yes: options.yes });
 
     if (baseUrl === undefined) {
-        // `resolveAdminBaseUrl` logged an invalid `--url`, or its refusal to put a
-        // bearer on the wire in cleartext — both are the target you named.
         return { refused: EXIT_CODE.USAGE };
     }
 
@@ -430,9 +420,7 @@ const resolvePitrRequest = async (options: BackupCommandOptions): Promise<PitrRe
         return { refused: EXIT_CODE.USAGE };
     }
 
-    // Through the shared resolver, like this file's other two admin paths, and
-    // after `baseUrl` because the `.dev.vars` fallback is loopback-gated. `pitr`
-    // was the one leg still reading `--token`/the environment only.
+    // Resolved after `baseUrl` because the `.dev.vars` fallback is loopback-gated.
     const { token } = await resolveAdminCredential({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
 
     if (!token) {
@@ -471,7 +459,6 @@ const runBackupPitr = async (options: BackupCommandOptions): Promise<BackupComma
     const request = await resolvePitrRequest(options);
 
     if (isRefusal(request)) {
-        // The resolver logged the reason; its code says which kind it was.
         return { code: request.refused };
     }
 
@@ -504,11 +491,7 @@ const runBackupPitr = async (options: BackupCommandOptions): Promise<BackupComma
  */
 const resolveDestination = async (options: BackupCommandOptions, cwd: string): Promise<BackupDestination | Refusal> => {
     if (options.bucket === undefined) {
-        // `--prefix` selects a key prefix INSIDE an R2 bucket; a local directory
-        // has no such thing. Refused rather than ignored, exactly as `retention`
-        // and `prune` refuse a destination flag that does not apply to them:
-        // `backup list --prefix archive/` silently listed the local directory and
-        // reported "no backups found" for an archive that was there all along.
+        // A local directory has no key prefix: refused rather than ignored.
         if (options.prefix !== undefined) {
             options.logger.error("--prefix applies only to an R2 destination — pass --bucket alongside it, or use --dir to point at a local directory.");
 
@@ -527,8 +510,6 @@ const resolveDestination = async (options: BackupCommandOptions, cwd: string): P
     const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd, { linked: options.linked, prod: options.prod, yes: options.yes });
 
     if (baseUrl === undefined) {
-        // `resolveAdminBaseUrl` logged an invalid `--url`, or its refusal to put a
-        // bearer on the wire in cleartext — both are the target you named.
         return { refused: EXIT_CODE.USAGE };
     }
 
@@ -577,17 +558,13 @@ const resolveBackupAdminRequest = async (options: BackupCommandOptions): Promise
         return { refused: EXIT_CODE.USAGE };
     }
 
-    if (options.prod === true && options.url === undefined) {
-        options.logger.error("--prod needs --url or a project linked to production with `lunora link` (refusing to target the implicit localhost worker)");
-
+    if (refuseMissingWorker(options) !== undefined) {
         return { refused: EXIT_CODE.USAGE };
     }
 
     const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd, { linked: options.linked, prod: options.prod, yes: options.yes });
 
     if (baseUrl === undefined) {
-        // `resolveAdminBaseUrl` logged an invalid `--url`, or its refusal to put a
-        // bearer on the wire in cleartext — both are the target you named.
         return { refused: EXIT_CODE.USAGE };
     }
 
@@ -633,7 +610,6 @@ const runBackupRetention = async (options: BackupCommandOptions): Promise<Backup
     const request = await resolveBackupAdminRequest(options);
 
     if (isRefusal(request)) {
-        // The resolver logged the reason; its code says which kind it was.
         return { code: request.refused };
     }
 
@@ -719,7 +695,6 @@ const runBackupPrune = async (options: BackupCommandOptions): Promise<BackupComm
     const request = await resolveBackupAdminRequest(options);
 
     if (isRefusal(request)) {
-        // The resolver logged the reason; its code says which kind it was.
         return { code: request.refused };
     }
 
@@ -825,7 +800,6 @@ const dispatchBackupSubcommand = async (options: BackupCommandOptions, cwd: stri
         const destination = await resolveDestination(options, cwd);
 
         if (isRefusal(destination)) {
-            // The resolver logged the reason; its code says which kind it was.
             return { code: destination.refused };
         }
 
@@ -854,10 +828,7 @@ const runBackupCommand = async (options: BackupCommandOptions): Promise<BackupCo
     // stdout carries only the result document.
     const result = await dispatchBackupSubcommand(options, cwd);
 
-    // One shape per verb, discriminated by `subcommand`: the six verbs answer six
-    // different questions and a merged document would say which one it is only by
-    // which fields happened to be null. No `ok` — the envelope's `code` is the
-    // verdict.
+    // No `ok`: the envelope's `code` is the verdict.
     return {
         ...result,
         data: {
@@ -927,5 +898,4 @@ const execute: CommandHandler<BackupOptions> = defineHandler<BackupOptions, Back
 });
 
 export { execute };
-export type { BackupCommandData, BackupCommandOptions, BackupCommandResult, BackupSubcommand };
 export { runBackupCommand };

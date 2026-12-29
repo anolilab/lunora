@@ -8,7 +8,6 @@ import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
-import type { OutputFormat } from "../../util/output-format";
 import { discoverEvalFiles, EVAL_FILE_SUFFIX } from "./discover-eval-files";
 import type { EvalOptions } from "./index";
 import type { EvalModule } from "./types";
@@ -66,9 +65,6 @@ interface EvalCommandOptions {
 
     /** Directory to discover `*.eval.ts` files under (default `evals/`). */
     dir?: string;
-
-    /** Output format: `pretty` (default) or `json`. */
-    format?: OutputFormat;
 
     logger: Logger;
 
@@ -156,10 +152,7 @@ const abortWithTopLevelError = (logger: Logger, message: string, code: number): 
 };
 
 /**
- * Discover `*.eval.ts` files under `directory`, logging the same "nothing to
- * run"/"no files found" info lines for a missing or empty directory that
- * `runEvalCommand` has always reported — an absent `evals/` is a no-op, not
- * an error (see `discoverEvalFiles`'s own doc comment).
+ * Run {@link discoverEvalFiles}, with an info line when the directory is missing or holds no evals.
  */
 const discoverFilesLogged = (directory: string, directoryOption: string, logger: Logger): string[] => {
     if (!existsSync(directory)) {
@@ -357,11 +350,10 @@ const runEvalCommand = async (options: EvalCommandOptions): Promise<EvalCommandR
 };
 
 /** `lunora eval` handler (lazy-loaded via the command's `loader`). */
-const execute: CommandHandler<EvalOptions> = defineHandler<EvalOptions, EvalData>(async ({ cwd, format, logger, options }) => {
+const execute: CommandHandler<EvalOptions> = defineHandler<EvalOptions, EvalData>(async ({ cwd, logger, options }) => {
     const result = await runEvalCommand({
         cwd,
         dir: options.dir,
-        format,
         logger,
         threshold: options.threshold,
     });

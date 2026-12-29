@@ -11,9 +11,9 @@
  * async and only callers that can await it use it (`@lunora/vite`, whose hooks
  * can).
  *
- * {@link readProjectConfigLiterals} PARSES the default export for `target` and
- * `remote`. `runCodegen` is synchronous and resolves `target` inside itself, so
- * those two have to be answerable without awaiting.
+ * {@link readProjectConfigLiterals} PARSES the default export for the literals.
+ * `runCodegen` is synchronous and resolves `target` inside itself, so they have
+ * to be answerable without awaiting.
  *
  * What the parser can see, exactly: a string / boolean / object literal assigned
  * to a property of the object the default export resolves to — directly, through
@@ -53,27 +53,17 @@ import type { SecurityHeadersOptions } from "../../../shared/security-headers";
 import { parseSecurityHeaders } from "../../../shared/security-headers";
 import type { AcceptedFinding } from "./advisor-accept";
 import { propertyKeyName, staticPropertyName } from "./discover/property-name";
+import unwrapExpression from "./discover/unwrap-expression";
 import namedOnlyExportsProblem from "./project-config-exports";
 import { findCodegenConfigFile, findProjectConfigFile } from "./project-config-path";
 import type { FieldShape } from "./project-config-shape";
-import {
-    BOOLEAN,
-    FUNCTION,
-    objectOf,
-    objectProblems,
-    SECURITY_HEADERS,
-    STRING,
-    STRING_ARRAY,
-    unchangedInitializer,
-    unwrapLiteral,
-} from "./project-config-shape";
+import { BOOLEAN, FUNCTION, objectOf, objectProblems, SECURITY_HEADERS, STRING, STRING_ARRAY, unchangedInitializer } from "./project-config-shape";
 import { literalOf, NOT_LITERAL, staticBooleanOf } from "./static-literal";
 
 /**
  * The literals {@link readProjectConfigLiterals} proves by parsing — narrowed,
  * unlike the evaluated shape below, because the parser has just established that
- * each one IS a string or a boolean. Callers that re-checked `typeof` were
- * re-validating a fact this file already knew.
+ * each one IS a string or a boolean, so callers need no `typeof` re-check.
  */
 interface ProjectConfigLiterals {
     /**
@@ -192,9 +182,8 @@ interface LoadedProjectConfig {
     config?: LunoraProjectConfig;
 
     /**
-     * Set when the file exists but evaluating it threw. Surfaced by the caller —
-     * a config whose imports do not resolve on the host used to read as "no
-     * config", which silently dropped the user's whole `app` hook.
+     * Set when the file exists but evaluating it threw. The caller must surface it:
+     * reading it as "no config" would silently drop the user's whole `app` hook.
      */
     error?: string;
 }
@@ -206,8 +195,7 @@ interface LoadedProjectConfig {
  * documented shape. An identifier, or an `export { name as default }`, is followed to its variable in the same file
  * (a `const`, or a `let` nothing reassigns),
  * because `const config = { … }; export default config;` is the commonest config
- * idiom there is and reading it as "no keys" was indistinguishable from an empty
- * config.
+ * idiom there is.
  */
 const defaultExportExpression = (sourceFile: SourceFile): TsNode | undefined => {
     const assignment = sourceFile.getExportAssignments().find((candidate) => !candidate.isExportEquals());
@@ -218,10 +206,10 @@ const defaultExportExpression = (sourceFile: SourceFile): TsNode | undefined => 
         .flatMap((declaration) => declaration.getNamedExports())
         .find((named) => (named.getAliasNode()?.getText() ?? named.getName()) === "default");
     const expression: TsNode | undefined =
-        assignment === undefined && specifier !== undefined ? specifier.getNameNode() : unwrapLiteral(assignment?.getExpression());
+        assignment === undefined && specifier !== undefined ? specifier.getNameNode() : unwrapExpression(assignment?.getExpression());
 
     // `export default config` names a variable; its initializer unwraps the same way, parentheses included.
-    return expression !== undefined && TsNode.isIdentifier(expression) ? unwrapLiteral(unchangedInitializer(sourceFile, expression.getText())) : expression;
+    return expression !== undefined && TsNode.isIdentifier(expression) ? unwrapExpression(unchangedInitializer(sourceFile, expression.getText())) : expression;
 };
 
 /** The object literal the default export resolves to, or `undefined` when it does not resolve to one. */
@@ -279,7 +267,7 @@ const propertyLiteral = (property: PropertyAssignment | ShorthandPropertyAssignm
  * literal this would read, so any of them makes the whole object unreadable.
  */
 const readPlainMember = (declared: TsNode | undefined, sourceFile: SourceFile, key: string): { absent: true } | { literal: TsNode } | { unreadable: true } => {
-    const value = unwrapLiteral(declared);
+    const value = unwrapExpression(declared);
 
     if (value === undefined || !TsNode.isObjectLiteralExpression(value)) {
         return { unreadable: true };
@@ -332,9 +320,9 @@ const ACCEPT_LEVEL_SHAPE: FieldShape = { accepts: ["string"], expected: "a strin
  * nothing and fail silently, so only the listed keys are read.
  */
 const readAcceptedEntry = (entry: TsNode): AcceptedFinding | undefined => {
-    const value = unwrapLiteral(entry);
+    const value = unwrapExpression(entry);
 
-    if (value === undefined || !TsNode.isObjectLiteralExpression(value)) {
+    if (!TsNode.isObjectLiteralExpression(value)) {
         return undefined;
     }
 
@@ -346,7 +334,7 @@ const readAcceptedEntry = (entry: TsNode): AcceptedFinding | undefined => {
         }
 
         const key = propertyKeyName(property);
-        const initializer = unwrapLiteral(property.getInitializer());
+        const initializer = unwrapExpression(property.getInitializer());
 
         if (!(ACCEPT_KEYS as ReadonlyArray<string>).includes(key) || initializer === undefined) {
             return undefined;
@@ -379,7 +367,7 @@ const readAccept = (declared: TsNode | undefined, sourceFile: SourceFile): { acc
         return {};
     }
 
-    const list = "literal" in member ? unwrapLiteral(member.literal) : undefined;
+    const list = "literal" in member ? unwrapExpression(member.literal) : undefined;
 
     if (list === undefined || !TsNode.isArrayLiteralExpression(list)) {
         return { acceptUnreadable: true };
@@ -471,7 +459,7 @@ const readLazyFunctions = (
         return mayName ? { lazyFunctionsUnreadable: true } : {};
     }
 
-    const value = "literal" in member ? unwrapLiteral(member.literal) : undefined;
+    const value = "literal" in member ? unwrapExpression(member.literal) : undefined;
     const lazyFunctions = value === undefined ? undefined : staticBooleanOf(value);
 
     return lazyFunctions === undefined ? { lazyFunctionsUnreadable: true } : { lazyFunctions };
@@ -481,7 +469,7 @@ const readLazyFunctions = (
 const readCodegen = (declared: TsNode | undefined, sourceFile: SourceFile): ProjectConfigLiterals => {
     // `codegen: sharedCodegen`, parenthesized or cast, names a `const` in this file: read the object it names. Only a `const` is
     // followed, since a `let` or `var` may hold another value by the time the config runs.
-    const unwrapped = unwrapLiteral(declared);
+    const unwrapped = unwrapExpression(declared);
     const isName = unwrapped !== undefined && TsNode.isIdentifier(unwrapped);
     const declaration = unwrapped !== undefined && TsNode.isIdentifier(unwrapped) ? sourceFile.getVariableDeclaration(unwrapped.getText()) : undefined;
     const isConst = declaration?.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const;
@@ -489,7 +477,7 @@ const readCodegen = (declared: TsNode | undefined, sourceFile: SourceFile): Proj
     // reference (its one use is the codegen property itself) is read; any other reference leaves it unread, and so reported.
     const name = declaration?.getNameNode();
     const provable = declaration !== undefined && isConst && name !== undefined && TsNode.isIdentifier(name) && name.findReferencesAsNodes().length === 1;
-    const value = provable ? (unwrapLiteral(declaration.getInitializer()) ?? unwrapped) : unwrapped;
+    const value = provable ? (unwrapExpression(declaration.getInitializer()) ?? unwrapped) : unwrapped;
 
     return { codegen: { ...readExclude(value, sourceFile), ...readLazyFunctions(value, sourceFile, isName) } };
 };
@@ -523,13 +511,9 @@ const readEnv = (declared: TsNode | undefined, sourceFile: SourceFile): ProjectC
 
     for (const raw of member.literal.getElements()) {
         // `"NAME" as const` is still a literal name: the wrapper is type-only.
-        const element = unwrapLiteral(raw);
+        const element = unwrapExpression(raw);
 
-        if (
-            element === undefined ||
-            (!TsNode.isStringLiteral(element) && !TsNode.isNoSubstitutionTemplateLiteral(element)) ||
-            element.getLiteralValue() === ""
-        ) {
+        if ((!TsNode.isStringLiteral(element) && !TsNode.isNoSubstitutionTemplateLiteral(element)) || element.getLiteralValue() === "") {
             return { env: { unreadable: true } };
         }
 
@@ -599,7 +583,7 @@ const stringMember = (object: ObjectLiteralExpression, name: string): string | f
         return undefined;
     }
 
-    const literal = value === "unreadable" ? undefined : unwrapLiteral(value);
+    const literal = value === "unreadable" ? undefined : unwrapExpression(value);
 
     return literal !== undefined && (TsNode.isStringLiteral(literal) || TsNode.isNoSubstitutionTemplateLiteral(literal)) ? literal.getLiteralValue() : false;
 };
@@ -620,18 +604,16 @@ const rpcMember = (object: ObjectLiteralExpression): false | "unreadable" | unde
 
 /** The literal strings of an array literal, or `undefined` when it is anything else. */
 const stringArrayOf = (value: TsNode | undefined): string[] | undefined => {
-    const array = unwrapLiteral(value);
+    const array = unwrapExpression(value);
 
     if (array === undefined || !TsNode.isArrayLiteralExpression(array)) {
         return undefined;
     }
 
     const items = array.getElements().map((element) => {
-        const literal = unwrapLiteral(element);
+        const literal = unwrapExpression(element);
 
-        return literal !== undefined && (TsNode.isStringLiteral(literal) || TsNode.isNoSubstitutionTemplateLiteral(literal))
-            ? literal.getLiteralValue()
-            : undefined;
+        return TsNode.isStringLiteral(literal) || TsNode.isNoSubstitutionTemplateLiteral(literal) ? literal.getLiteralValue() : undefined;
     });
 
     return items.every((item): item is string => item !== undefined) ? items : undefined;
@@ -668,7 +650,7 @@ const identityMember = (object: ObjectLiteralExpression): IdentityRead => {
         return {};
     }
 
-    const literal = value === "unreadable" ? undefined : unwrapLiteral(value);
+    const literal = value === "unreadable" ? undefined : unwrapExpression(value);
 
     if (literal !== undefined && staticBooleanOf(literal) === true) {
         return { identity: {} };
@@ -696,7 +678,7 @@ const identityMember = (object: ObjectLiteralExpression): IdentityRead => {
 
 /** `services: { key: { dir: "…", entrypoint?: "…", identity?: …, rpc?: false } }`, all literals, or `unreadable`. */
 const readServices = (wrapped: TsNode | undefined): ProjectConfigLiterals => {
-    const value = unwrapLiteral(wrapped);
+    const value = unwrapExpression(wrapped);
 
     if (value === undefined || !TsNode.isObjectLiteralExpression(value)) {
         return { services: { unreadable: true } };
@@ -709,7 +691,7 @@ const readServices = (wrapped: TsNode | undefined): ProjectConfigLiterals => {
             return { services: { unreadable: true } };
         }
 
-        const initializer = unwrapLiteral(entry.getInitializer());
+        const initializer = unwrapExpression(entry.getInitializer());
 
         // A spread inside an entry could shadow `entrypoint` with a value the reader never sees.
         if (
@@ -759,7 +741,7 @@ interface ConfigSection {
  * restriction the config states and the runtime does not apply is worse than a refused build.
  */
 const readIncomingCalls = (property: ConfigProperty, sourceFile: SourceFile): ProjectConfigLiterals => {
-    const value = unwrapLiteral(propertyLiteral(property, sourceFile));
+    const value = unwrapExpression(propertyLiteral(property, sourceFile));
 
     if (value === undefined || !TsNode.isObjectLiteralExpression(value)) {
         return { incomingCalls: { unreadable: true } };
@@ -772,7 +754,7 @@ const readIncomingCalls = (property: ConfigProperty, sourceFile: SourceFile): Pr
             return { incomingCalls: { unreadable: true } };
         }
 
-        const initializer = unwrapLiteral(entry.getInitializer());
+        const initializer = unwrapExpression(entry.getInitializer());
         const plain =
             initializer !== undefined &&
             (staticBooleanOf(initializer) === true || (TsNode.isObjectLiteralExpression(initializer) && initializer.getProperties().length === 0));
@@ -789,7 +771,7 @@ const readIncomingCalls = (property: ConfigProperty, sourceFile: SourceFile): Pr
 
 /** `serviceApp`: a string literal. Anything else is `serviceAppUnreadable`: the app id is what a token names, so a value the parser cannot see must not fall back to the wrangler name. */
 const readServiceApp = (property: ConfigProperty, sourceFile: SourceFile): ProjectConfigLiterals => {
-    const value = unwrapLiteral(propertyLiteral(property, sourceFile));
+    const value = unwrapExpression(propertyLiteral(property, sourceFile));
 
     if (value !== undefined && (TsNode.isStringLiteral(value) || TsNode.isNoSubstitutionTemplateLiteral(value))) {
         return { serviceApp: value.getLiteralValue() };
@@ -807,7 +789,7 @@ const readTarget = (property: ConfigProperty, sourceFile: SourceFile): ProjectCo
 
 /** `remote`: a boolean literal, `null` for no preference, or the object form, which is a reserved opt-in meaning "on". */
 const readRemote = (property: ConfigProperty, sourceFile: SourceFile): ProjectConfigLiterals => {
-    const value = unwrapLiteral(propertyLiteral(property, sourceFile));
+    const value = unwrapExpression(propertyLiteral(property, sourceFile));
 
     const remote = value === undefined ? undefined : staticBooleanOf(value);
 
@@ -963,7 +945,7 @@ const readProperty = (property: ObjectLiteralElementLike, sourceFile: SourceFile
     return SECTIONS.get(propertyKeyName(property))?.read(property, sourceFile) ?? {};
 };
 
-/** The config file parsed into a standalone in-memory program, or `undefined` when it cannot be read. */
+/** The config source parsed into a standalone in-memory program. */
 const parseConfigSource = (configPath: string, source: string): SourceFile => {
     const project = new Project({
         compilerOptions: { allowJs: true },
@@ -982,7 +964,7 @@ const readConfigObject = (object: ObjectLiteralExpression, sourceFile: SourceFil
     // the one case where this reader would be actively wrong rather than merely
     // blind, so the whole read gives up instead. It still says so for a
     // declared `advisor`, whose own warning is what tells the user the floor
-    // was not applied: dropping it here left that warning silent.
+    // was not applied.
     if (object.getProperties().some((property) => TsNode.isSpreadAssignment(property))) {
         const declares = (key: string): boolean =>
             object.getProperties().some((property) => !TsNode.isSpreadAssignment(property) && propertyKeyName(property) === key);
@@ -1169,9 +1151,8 @@ const readConfigLiterals = (configPath: string): ProjectConfigLiterals => analyz
 const projectConfigProblems = (configPath: string): ReadonlyArray<string> => analyzeConfigFile(configPath).problems;
 
 /**
- * The `target`, `remote`, `advisor.minSeverity`, `codegen.exclude`,
- * `codegen.lazyFunctions` and `services` LITERALS declared in the config, without evaluating it — see the
- * module header for what this can and cannot see, and why.
+ * The LITERALS declared in the config, without evaluating it — see the module
+ * header for what this can and cannot see, and why.
  */
 const readProjectConfigLiterals = (projectRoot: string): ProjectConfigLiterals => {
     const configPath = findProjectConfigFile(projectRoot);

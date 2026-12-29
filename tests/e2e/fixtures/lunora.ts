@@ -1,4 +1,4 @@
-import type { APIRequestContext, BrowserContext, Page } from "@playwright/test";
+import type { APIRequestContext, APIResponse, BrowserContext, Page, WebSocket } from "@playwright/test";
 import { test as base, request as requestApi } from "@playwright/test";
 
 import { BASE_URL } from "../origin";
@@ -75,6 +75,27 @@ const signUp = async (request: APIRequestContext, email: string, password: strin
     }
 };
 
+/** Every Lunora socket the page opens, and the `identity` frames they carry. */
+export const trackLunoraSockets = (page: Page): { identities: { subject: unknown }[]; sockets: WebSocket[] } => {
+    const sockets: WebSocket[] = [];
+    const identities: { subject: unknown }[] = [];
+
+    page.on("websocket", (socket) => {
+        if (!socket.url().includes("/_lunora/ws")) {
+            return;
+        }
+
+        sockets.push(socket);
+        socket.on("framereceived", ({ payload }) => {
+            if (typeof payload === "string" && payload.includes(`"type":"identity"`)) {
+                identities.push(JSON.parse(payload) as { subject: unknown });
+            }
+        });
+    });
+
+    return { identities, sockets };
+};
+
 /** Slugify a test title path into an email-safe marker. */
 const emailSlug = (parts: ReadonlyArray<string>): string =>
     parts
@@ -137,3 +158,18 @@ export const test = base.extend<LunoraFixtures>({
 });
 
 export const { expect } = test;
+
+/**
+ * Sign up through the page's cookie jar. Absolute URL and explicit `Origin`
+ * because better-auth rejects cross-origin posts.
+ */
+export const signUpViaPage = async (page: Page, email: string, password: string): Promise<APIResponse> => {
+    const response = await page.request.post(`${BASE_URL}/api/auth/sign-up/email`, {
+        data: { email, name: email, password },
+        headers: { Origin: BASE_URL },
+    });
+
+    expect(response.status()).toBe(200);
+
+    return response;
+};

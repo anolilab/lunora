@@ -59,15 +59,7 @@ import {
 import { emitGlobalChangelogOverride, emitGlobalShapeReaderOverride, emitShapeFragments } from "./shard-shapes";
 import emitExternalSourceFragments from "./shard-sources";
 import emitVectorFragments from "./shard-vectors";
-import {
-    assertIdentifier,
-    baseSpecifiers,
-    GENERATED_HEADER,
-    IMPORT_PATH_RE,
-    renderObjectKey,
-    renderPropertyKey,
-    sensitiveArgNamesOf as sensitiveArgumentNamesOf,
-} from "./shared";
+import { assertIdentifier, baseSpecifiers, GENERATED_HEADER, IMPORT_PATH_RE, renderObjectKey, renderPropertyKey, sensitiveArgumentNamesOf } from "./shared";
 
 interface EmitShardOptions {
     advisories?: ReadonlyArray<Finding>;
@@ -223,14 +215,8 @@ const emitShard = ({
     // sensitive-args wiring below (admit hook, name lookup) even for an app whose functions are all unmarked.
     const hasSensitiveShapes = shapes.some((shape) => sensitiveArgumentNamesOf(shape.args).length > 0);
     const sensitiveArgs = hasSensitiveArgs || hasSensitiveShapes;
-    // The schema-version ledger (plan 200). The snapshot the drift gate diffs is
-    // embedded verbatim so the DO can append it to `__lunora_schema_history` on
-    // cold start, keyed by its content hash — reverting a schema re-links to the
-    // existing row instead of appending a duplicate. Embedding costs a few KB of
-    // bundle for a typical schema; recomputing it in the DO instead would need a
-    // SECOND snapshot builder over the runtime `SchemaLike`, and two builders
-    // would eventually disagree with the gate. Omitted entirely when no snapshot
-    // is supplied, so the generated output is byte-identical to before.
+    // The drift gate's snapshot is embedded verbatim so the DO can append it to `__lunora_schema_history`
+    // on cold start, keyed by content hash. Omitted when no snapshot is supplied.
     const schemaSnapshotJson = schemaSnapshot === undefined ? "" : serializeSchemaSnapshot(schemaSnapshot);
     const schemaSnapshotConst =
         schemaSnapshot === undefined
@@ -339,13 +325,7 @@ const LUNORA_EVENT_LISTENERS: Readonly<Record<string, readonly string[]>> = ${re
     const { constant: workflowsMetadataConst, override: workflowsMetadataOverride } = emitWorkflowsMetadataFragments(workflows, workflowEvents);
     const { constant: workflowEventsConst, override: workflowEventOverride } = emitWorkflowEventFragments(workflows, workflowEvents);
     const { constant: queuesMetadataConst, override: queuesMetadataOverride } = emitQueuesMetadataFragments(queues);
-    // The platform gate's verdict AND the app's declaration — the same pairing
-    // `emitServer` makes, and it has to be made here too: this emitter used to
-    // recompute the flag from the raw schema, so a target rating `vectorStore`
-    // as `unsupported` got a `shard.ts` byte-identical to the Cloudflare one
-    // (imports, write hook, runtime ctx field and all) while `server.ts` and
-    // `app.ts` correctly withheld theirs. Defaults to `true` so an emitter
-    // caller that does not gate (tests, fixtures) is unchanged.
+    // The platform gate's verdict AND the app's declaration, the same pairing `emitServer` makes.
     const hasVectorIndexes = hasVectors && schema.vectorIndexes.length > 0;
     // Cross-tenant leak guard: Vectorize indexes are account-global, so a
     // vector index owned by a `.shardBy()`'d table must scope its auto-sync
@@ -403,9 +383,6 @@ const LUNORA_EVENT_LISTENERS: Readonly<Record<string, readonly string[]>> = ${re
     const storageColumns = buildStorageColumns(schema);
     const ttlSweeps = buildTtlSweeps(schema);
 
-    // The facade option types (AggregateOptions/QueryArgs/RestrictableQueryOptions/
-    // SearchFilterBuilderLike/…) are no longer imported here — `bindTableFacade`
-    // (from `@lunora/server`) now owns the per-table accessor binding.
     const doTypeImports = buildDoTypeImports(hasVectorIndexes, workflows.length > 0, queues.length > 0, hasFlags, hasShardSearchIndexes);
 
     // A shape's `resolveShape` override returns an `effectiveWhere: WhereInput`,
@@ -1064,18 +1041,10 @@ const LUNORA_TABLE_FACADES = tableFacadeDescriptors([${schema.tables.map((table)
 `
         : "";
 
-    // The emitted `scheduler?:` field on the shard config below is `unknown`, and
-    // the `as SchedulerLike` at each of its three remaining use sites is the cost
-    // of that (the deferral facade's is gone: `withDeferredSchedules` is generic
-    // and hands back the type it was given).
-    // It is not laziness: `@lunora/scheduler`'s public `Scheduler.runAfter`/`runAt`
-    // are generic with a REQUIRED `args` where `SchedulerLike` takes it optional,
-    // so a function needing three parameters is not assignable to one callable
-    // with two — typing the field `SchedulerLike` fails to compile in every app
-    // that calls `createScheduler` directly. Reconciling those two signatures is
-    // the real fix and is legal on a pre-release branch; until then the compiler
-    // cannot guard this install, which is how the return type drifted from
-    // `Promise<string>` across four gates without anything failing.
+    // The emitted `scheduler?:` config field is `unknown`, cast at each use site: `@lunora/scheduler`'s
+    // `Scheduler.runAfter`/`runAt` take a REQUIRED `args` where `SchedulerLike` takes it optional, so typing
+    // the field `SchedulerLike` fails to compile in any app that calls `createScheduler`. The compiler
+    // therefore cannot guard this install.
     // `ctx.kv` / `ctx.analytics` ride EVERY ctx: their builds run inline before
     // the ctx object literal and their props are spliced into it (like `ctx.ai`).
     // `ctx.secrets` is a CORE built-in — always present on every ctx (a lazy

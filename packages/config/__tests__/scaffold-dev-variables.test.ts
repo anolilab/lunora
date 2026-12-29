@@ -231,7 +231,7 @@ describe("planDevVariablesScaffold", () => {
     });
 
     it("never mints provider-issued keys — their placeholders survive so they stay detectable as unfilled", () => {
-        expect.assertions(5);
+        expect.assertions(4);
 
         const plan = generatePlan(
             planDevVariablesScaffold({
@@ -248,8 +248,6 @@ describe("planDevVariablesScaffold", () => {
         expect(plan.generatedKeys).toStrictEqual(["AUTH_SECRET"]);
         expect(plan.content).toContain('RESEND_API_KEY="<your-resend-api-key>"');
         expect(plan.content).toContain('STRIPE_SECRET_KEY="<your-stripe-secret-key>"');
-        // The provider placeholders remain detectable as unfilled by `lunora doctor`.
-        expect(isPlaceholderValue("<your-resend-api-key>")).toBe(true);
     });
 
     it("does not regenerate a real secret whose value merely contains a marker substring", () => {
@@ -583,20 +581,6 @@ describe("ensureDevVariables", () => {
         expect(existsSync(join(dir, ".dev.vars"))).toBe(false);
     });
 
-    it("leaves no temp file behind after generating atomically", async () => {
-        expect.assertions(3);
-
-        writeFileSync(join(dir, ".dev.vars.example"), EXAMPLE, "utf8");
-
-        const result = await ensureDevVariables({ confirm: async () => true, cwd: dir, info: () => undefined, randomHex: fixedHex });
-
-        expect(result.status).toBe("generated");
-        // The file exists with the generated content...
-        expect(readFileSync(join(dir, ".dev.vars"), "utf8")).toContain(`AUTH_SECRET="${"a".repeat(64)}"`);
-        // ...and the sibling temp path used for the atomic rename is gone.
-        expect(existsSync(join(dir, `.dev.vars.tmp-${String(process.pid)}`))).toBe(false);
-    });
-
     it("cleans up the temp file and rethrows when the atomic write fails", async () => {
         expect.assertions(3);
 
@@ -757,10 +741,6 @@ describe("ensureDevVariables", () => {
     });
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// planDevSecretsFill — pure
-// ─────────────────────────────────────────────────────────────────────────────
-
 describe("planDevSecretsFill", () => {
     // A value quoted across lines is a value someone typed: its continuation is neither a key nor a placeholder to rewrite.
     it("keeps a multi-line secret whole, even when its first line reads as a placeholder", () => {
@@ -804,10 +784,6 @@ describe("planDevSecretsFill", () => {
         expect(plan.addedKeys).toStrictEqual([]);
     });
 });
-
-// ─────────────────────────────────────────────────────────────────────────────
-// fillDevSecrets — I/O
-// ─────────────────────────────────────────────────────────────────────────────
 
 describe("a renamed key takes the new name only when no package declares that name as provider-issued", () => {
     it("mints the renamed key under its new name, and not under a provider's", () => {

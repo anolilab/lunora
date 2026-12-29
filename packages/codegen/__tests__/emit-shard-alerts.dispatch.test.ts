@@ -14,6 +14,7 @@ import { recordFunctionMetric } from "@lunora/observability";
 import type { SqlExec } from "@lunora/shard-engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { sqliteExec } from "./_helpers/sqlite-host";
 import { createShardDO } from "./fixtures/alerts/lunora/_generated/shard";
 
 interface Shard {
@@ -23,11 +24,7 @@ interface Shard {
 const createHarness = (): { shard: Shard; sql: SqlExec } => {
     const database = new DatabaseSync(":memory:");
     const sql = {
-        exec: (query: string, ...parameters: unknown[]): unknown => {
-            const rows = database.prepare(query).all(...(parameters as never[])) as unknown[];
-
-            return { one: () => rows[0], toArray: () => rows, [Symbol.iterator]: () => rows[Symbol.iterator]() };
-        },
+        exec: sqliteExec(database),
     };
     const state = {
         acceptWebSocket: () => undefined,

@@ -5,12 +5,10 @@
  */
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isBuiltin } from "node:module";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { BindingElement, CallExpression, SourceFile } from "ts-morph";
 import { Node, ts } from "ts-morph";
-
-import join from "./path";
 
 /** The package whose barrel exports `EventLogDO` and `EventLogDOClient`, so a star re-export of it forwards the host class. */
 const EVENT_LOG_PACKAGE = "@lunora/replica";
@@ -390,35 +388,11 @@ interface NameSource {
 }
 
 /**
- * The named imports a file binds, keyed by local name. A type-only import compiles away, so it binds nothing the file can forward.
+ * What a file's import statements bind, keyed by local name: named imports, and namespace imports with the module each is imported
+ * from. A type-only import compiles away, so it binds nothing the file can forward.
  */
-const namedImportSources = (source: ts.SourceFile): Map<string, NameSource> => {
+const importSources = (source: ts.SourceFile): { imported: Map<string, NameSource>; namespaces: Map<string, string> } => {
     const imported = new Map<string, NameSource>();
-
-    for (const statement of source.statements) {
-        if (
-            !ts.isImportDeclaration(statement) ||
-            statement.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword ||
-            !ts.isStringLiteral(statement.moduleSpecifier)
-        ) {
-            continue;
-        }
-
-        const bindings = statement.importClause?.namedBindings;
-        const elements = bindings !== undefined && ts.isNamedImports(bindings) ? bindings.elements : [];
-
-        for (const element of elements) {
-            if (!element.isTypeOnly) {
-                imported.set(element.name.text, { module: statement.moduleSpecifier.text, name: (element.propertyName ?? element.name).text });
-            }
-        }
-    }
-
-    return imported;
-};
-
-/** The namespace imports a file binds, keyed by local name, with the module each is imported from. A type-only import binds nothing at runtime. */
-const namespaceImportSources = (source: ts.SourceFile): Map<string, string> => {
     const namespaces = new Map<string, string>();
 
     for (const statement of source.statements) {
@@ -432,12 +406,23 @@ const namespaceImportSources = (source: ts.SourceFile): Map<string, string> => {
 
         const bindings = statement.importClause?.namedBindings;
 
-        if (bindings !== undefined && ts.isNamespaceImport(bindings)) {
+        if (bindings === undefined) {
+            continue;
+        }
+
+        if (ts.isNamespaceImport(bindings)) {
             namespaces.set(bindings.name.text, statement.moduleSpecifier.text);
+            continue;
+        }
+
+        for (const element of bindings.elements) {
+            if (!element.isTypeOnly) {
+                imported.set(element.name.text, { module: statement.moduleSpecifier.text, name: (element.propertyName ?? element.name).text });
+            }
         }
     }
 
-    return namespaces;
+    return { imported, namespaces };
 };
 
 /**
@@ -553,8 +538,7 @@ const subclassExportsOf = (statement: ts.ClassDeclaration, imported: ReadonlyMap
  * nothing. `export * as ns` binds a namespace, not the names, so it is skipped.
  */
 const forwardedExports = (source: ts.SourceFile): ModuleExport[] => {
-    const imported = namedImportSources(source);
-    const namespaces = namespaceImportSources(source);
+    const { imported, namespaces } = importSources(source);
 
     return source.statements.flatMap((statement): ModuleExport[] => {
         if (ts.isVariableStatement(statement)) {

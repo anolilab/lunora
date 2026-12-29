@@ -43,17 +43,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { materializeTemplate } from "./materialize-template.mjs";
+import { fail, kib } from "./size-gate.js";
 
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const fixturePath = join(rootDir, "worker-size.json");
 const update = process.argv.includes("--update");
-
-const fail = (message) => {
-    process.stderr.write(`${message}\n`);
-    process.exit(1);
-};
-
-const kib = (bytes) => `${(bytes / 1024).toFixed(1)} KiB`;
 
 /**
  * Cloudflare's Worker size limit — 64 MiB uncompressed, the same on Free and

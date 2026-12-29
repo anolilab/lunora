@@ -158,7 +158,6 @@ const circularFk: Lint = {
                     metadata: {
                         cycle: canonical,
                         path: displayPath,
-                        tables: canonical,
                     },
                 }),
             );

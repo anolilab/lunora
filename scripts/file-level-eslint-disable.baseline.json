@@ -29,8 +29,6 @@
     "packages/client/__tests__/auth-gate-contract.test.ts",
     "packages/client/__tests__/snapshot-precondition.test.ts",
     "packages/codegen/__tests__/emit-app-hyperdrive.test.ts",
-    "packages/codegen/scripts/plan-131-baseline-poc.ts",
-    "packages/codegen/scripts/plan-131-fixer-poc.ts",
     "packages/config/__tests__/scaffold-dev-variables.test.ts",
     "packages/config/__tests__/studio-host/middleware.test.ts",
     "packages/config/__tests__/studio-host/transport-guard.test.ts",

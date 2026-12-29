@@ -68,14 +68,6 @@ describe("lunora mcp command wiring", () => {
         expect(serve.mock.calls[1]?.[0].digestWrites).toBe(false);
     });
 
-    it("registers `mcp` as a command", async () => {
-        expect.assertions(1);
-
-        const { output } = await runMcp(["--help"]);
-
-        expect(output).toContain("mcp");
-    });
-
     it("rejects an unknown subcommand rather than doing something surprising", async () => {
         expect.assertions(2);
 

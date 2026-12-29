@@ -11,7 +11,7 @@
  * aliased import is reported via {@link ParseSchemaResult} so callers surface an
  * unsupported-edit response rather than guessing.
  */
-import type { CallExpression, Node, ObjectLiteralExpression, PropertyAssignment } from "ts-morph";
+import type { CallExpression, Node, ObjectLiteralExpression, PropertyAssignment, SourceFile } from "ts-morph";
 import { Project, SyntaxKind } from "ts-morph";
 
 /** A single declared column: its name and the raw validator expression text. */
@@ -176,12 +176,10 @@ const parseColumns = (initializer: PropertyAssignment): SchemaColumn[] => {
     return columns;
 };
 
-/**
- * Parse the tables (with typed columns + indexes) out of a `lunora/schema.ts`
- * source string. Returns a tagged result so callers can render a helpful
- * message per failure mode without throwing.
- */
-const parseSchema = (source: string): ParseSchemaResult => {
+/** Find the `defineSchema({ ... })` tables object literal in `schema.ts` source, or why there is none. */
+const findTablesObject = (
+    source: string,
+): { object: ObjectLiteralExpression; sourceFile: SourceFile } | { reason: "aliased-define-schema" | "no-define-schema" | "non-object-argument" } => {
     const project = new Project({ compilerOptions: { allowJs: true }, useInMemoryFileSystem: true });
     const sourceFile = project.createSourceFile("schema.ts", source, { overwrite: true });
 
@@ -194,18 +192,33 @@ const parseSchema = (source: string): ParseSchemaResult => {
             .getImportDeclarations()
             .some((declaration) => declaration.getNamedImports().some((named) => named.getName() === "defineSchema" && named.getAliasNode() !== undefined));
 
-        return { ok: false, reason: aliased ? "aliased-define-schema" : "no-define-schema" };
+        return { reason: aliased ? "aliased-define-schema" : "no-define-schema" };
     }
 
     const tablesArgument = defineSchemaCall.getArguments()[0];
 
     if (tablesArgument?.getKind() !== SyntaxKind.ObjectLiteralExpression) {
-        return { ok: false, reason: "non-object-argument" };
+        return { reason: "non-object-argument" };
+    }
+
+    return { object: tablesArgument.asKindOrThrow(SyntaxKind.ObjectLiteralExpression), sourceFile };
+};
+
+/**
+ * Parse the tables (with typed columns + indexes) out of a `lunora/schema.ts`
+ * source string. Returns a tagged result so callers can render a helpful
+ * message per failure mode without throwing.
+ */
+const parseSchema = (source: string): ParseSchemaResult => {
+    const found = findTablesObject(source);
+
+    if ("reason" in found) {
+        return { ok: false, reason: found.reason };
     }
 
     const tables: SchemaTable[] = [];
 
-    for (const property of (tablesArgument as ObjectLiteralExpression).getProperties()) {
+    for (const property of found.object.getProperties()) {
         if (property.getKind() !== SyntaxKind.PropertyAssignment) {
             continue;
         }
@@ -229,4 +242,4 @@ const parseSchema = (source: string): ParseSchemaResult => {
 };
 
 export type { ParseSchemaResult, SchemaColumn, SchemaIndex, SchemaTable };
-export { collectCalls, parseSchema };
+export { collectCalls, findTablesObject, parseSchema };

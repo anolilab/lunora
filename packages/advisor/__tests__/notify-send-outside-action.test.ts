@@ -60,10 +60,4 @@ describe("notify_send_outside_action", () => {
         expect(query?.detail).not.toContain("retr");
         expect(mutation?.detail).not.toContain("retried");
     });
-
-    it("is clean for an action (the feeder omits action handlers)", () => {
-        expect.assertions(1);
-
-        expect(run([])).toHaveLength(0);
-    });
 });

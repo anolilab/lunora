@@ -96,4 +96,3 @@ class VerdictBudget {
 }
 
 export { createVerdictTable, VerdictBudget };
-export type { VerdictTable };

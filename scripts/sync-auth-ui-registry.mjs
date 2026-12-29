@@ -49,7 +49,7 @@ const sync = createUiRegistrySync({
     frameworks: FRAMEWORKS,
     // Item-local files that are hand-authored (not synced from src) — kept as-is
     // and still listed in files[].
-    handAuthored: new Set(["registry.json", "README.md", "client.ts"]),
+    handAuthored: new Set(["client.ts"]),
     label: "auth-ui",
     nonViewDirectories: new Set(["core", "emails", "styles"]),
     onViewDrift: (views) =>

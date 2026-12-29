@@ -21,7 +21,7 @@
  */
 import type { Dirent } from "node:fs";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import type { CapabilityKey, CodegenResult, NotifyChannels, ServiceBindingIR, SourceCapabilitySignals } from "@lunora/codegen";
 import {
@@ -64,7 +64,6 @@ import type { DiscoveryCache } from "./discovery-cache";
 import { discoverFlagsInfo } from "./flags-info";
 import isWithinDirectory from "./is-within-directory";
 import { describePaymentProviders, PACKAGE_SECRETS_REGISTRY, renameSource } from "./package-secrets-registry";
-import join from "./path";
 import type { QueueIR } from "./queue-info";
 import { discoverQueueInfo } from "./queue-info";
 import {
@@ -264,7 +263,7 @@ const SANDBOX_PACKAGES = ["@lunora/agent", "@lunora/agent/sandbox"] as const;
  * every static import, re-export and literal dynamic `import()` takes — and
  * reading no `ctx` helper ({@link mayReadCapabilityContext}) is never handed to
  * the TypeScript parser. Plain text, so it also holds for a file a module lexer
- * rejects (JSX, a mid-edit syntax error), which used to be parsed unconditionally.
+ * rejects (JSX, a mid-edit syntax error).
  */
 const CAPABILITY_PACKAGE_PATTERN = new RegExp(
     String.raw`["'\x60](?:${[...FLAG_PACKAGES.map(([, source]) => source), ...SANDBOX_PACKAGES, EVENT_LOG_PACKAGE].map((source) => escapeRegExp(source)).join("|")})["'\x60]`,
@@ -1127,13 +1126,9 @@ const inferBindings = (options: InferOptions): InferredBindings => {
     let durableObjects: DurableObjectSpec[];
 
     if (entry.composed) {
-        // Plus `SchedulerDO` / `ShardRegistryDO` when codegen wrote the module
-        // that forwards it: the composed entry star-re-exports it, so the class
-        // IS exported and the binding is provisionable. Reading only the base list above left
-        // `reconcile-bindings` telling a correctly-wired class-A app to
-        // "export it so the SCHEDULER binding can be provisioned" — advice that is
-        // both wrong and impossible to follow, on every `lunora dev`.
-        // A merging app exports `LunoraDO` instead.
+        // The composed entry star-re-exports the generated `SchedulerDO` / `ShardRegistryDO`
+        // modules codegen wrote, so those classes count as exported. A merging app exports
+        // `LunoraDO` instead.
         const composedClasses = composedEntryDurableObjects(join(options.projectRoot, schemaDirectory, GENERATED_DIRECTORY));
 
         durableObjects = composedClasses.map((className) => {
@@ -1269,6 +1264,20 @@ const inferLunoraBindings = async (options: InferOptions): Promise<InferredBindi
     return withModuleResolutionCache(() => inferBindings(options));
 };
 
+/**
+ * The project's secret sources, read with the schema directory a dev plugin was given. When its bindings cannot be read, `undefined`
+ * is returned (and `info` told why) so every dev secret is generated, and a broken tsconfig or barrel does not stop dev startup.
+ */
+const secretSourcesOrUndefined = async (projectRoot: string, schemaDirectory: string, info: (message: string) => void): Promise<string[] | undefined> => {
+    try {
+        return secretSourcesFromBindings(await inferLunoraBindings({ projectRoot, schemaDir: schemaDirectory }));
+    } catch (error) {
+        info(`could not read the project's bindings, so every dev secret is generated: ${error instanceof Error ? error.message : String(error)}`);
+
+        return undefined;
+    }
+};
+
 export type { AuthEnvKeys } from "./auth-env-keys";
 export type {
     DeclaredClasses,
@@ -1281,4 +1290,4 @@ export type {
     InferredQueue,
     InferredWorkflow,
 };
-export { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings };
+export { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings, secretSourcesOrUndefined };

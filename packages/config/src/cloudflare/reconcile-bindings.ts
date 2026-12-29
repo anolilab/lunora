@@ -165,20 +165,14 @@ const nextMigrationTag = (migrations: ReadonlyArray<MigrationEntry | null | unde
  * `deleted_classes` removes, `renamed_classes` moves `from` → `to`, and the two
  * `new_*` lists add.
  *
- * Counting only the `new_*` lists made a class introduced by a rename look
- * unregistered, so reconcile appended a second `new_sqlite_classes` entry for
- * it — which wrangler then refuses ("Cannot apply new_sqlite_classes migration
- * to existing class X"), permanently, because the append is written to the
- * committed config with no rollback on the dev / prepare paths.
+ * A class introduced by a rename counts as declared: wrangler refuses a second
+ * `new_sqlite_classes` entry for it.
  */
 const declaredClassNames = (migrations: ReadonlyArray<MigrationEntry | null | undefined>): Set<string> => {
     const declared = new Set<string>();
 
-    // Normalised the same way (and with the same helpers) as the validator's
-    // `foldMigrationClassKinds`, which folds this identical hand-edited list:
-    // a bare walk threw a raw `TypeError` on a `null` record or rename entry,
-    // and a non-array `"new_classes": "ShardDO"` folded in one CHARACTER per
-    // iteration instead of the class name.
+    // Hand-edited list: normalise like the validator's `foldMigrationClassKinds`, so a `null`
+    // entry cannot throw and a non-array `new_classes` is not folded in character by character.
     for (const migration of objectBindingEntries(migrations)) {
         for (const className of stringEntries(migration.deleted_classes)) {
             declared.delete(className);
@@ -982,20 +976,12 @@ const reconcileWorkflows = (
  * Writes only when something is missing; returns `changed: false` when the
  * config already satisfies the inferred needs.
  *
- * `environment`, when passed, does NOT change where this provisions — every
- * step below still only ADDS to the TOP-LEVEL config; wrangler's `env.<name>`
- * blocks have no auto-provisioning path today. The one write into the block is
- * {@link reconcileEnvQueues}, which retunes queue consumers the block already
- * declares and adds nothing. Otherwise it is used only to emit an
- * advisory warning, because bindings (`durable_objects`, `d1_databases`, …)
- * are non-inheritable (see `wrangler-environment.ts`'s `NON_INHERITABLE_KEYS`):
- * a `--env production` deploy needs its OWN copy of each one, and silently
- * writing only to the top level would leave that gap unmentioned. Extending
- * the JSONC writer itself to target `env.<name>.*` idempotently for every
- * binding kind here is a separate, larger change (each of the ~10 pipeline
- * steps below reads AND writes the top-level path) that this fix does not
- * attempt — `lunora deploy --env <name>` now VALIDATES the env-scoped view
- * (closing the reported gap), it just doesn't yet auto-provision it.
+ * `environment`, when passed, does NOT change where this provisions: the steps
+ * only ADD to the top-level config, and `env.<name>` blocks are not
+ * auto-provisioned (their bindings are non-inheritable, see
+ * `wrangler-environment.ts`'s `NON_INHERITABLE_KEYS`). The one write into the
+ * block is {@link reconcileEnvQueues}, which retunes queue consumers it already
+ * declares. A warning says so.
  *
  * Writes nothing — not `wrangler.jsonc`, not the ownership records in the
  * manifest, not the dev sidecar's config: `applyWranglerBindings` (`apply-bindings.ts`) does.
@@ -1099,14 +1085,6 @@ const planWranglerBindings = (
     // observability vs assets + env.*.assets vs exports + workflows vs queues vs services + env.*.services;
     // the env queue step writes only env.<name>.queues). A future step that depends on a key an
     // earlier step mutated must re-parse rather than reuse `parsed`.
-    // Self-describing bindings (SELF_DESCRIBING_BINDINGS, plus the array-shaped
-    // ai_search_namespaces and analytics_engine_datasets) auto-write here;
-    // kv is written without a remote id (wrangler creates the namespace on
-    // deploy; the celld projection derives one), hyperdrive with a
-    // placeholder id that deploy replaces once it has a connection string, and
-    // artifacts with the Worker's name as its namespace; hyperdrive and artifacts
-    // only for a Cloudflare target. Pipelines stays a hint: it carries an
-    // un-mintable remote resource.
     const pipeline: ReadonlyArray<{ enabled: boolean; run: (text: string) => ReconcileStep }> = [
         { enabled: true, run: (text) => reconcileDurableObjects(text, parsed, requiredDurableObjects) },
         { enabled: inferred.needsD1, run: (text) => reconcileD1(text, parsed, inferred.namedD1Databases) },
@@ -1149,11 +1127,11 @@ const planWranglerBindings = (
         },
         { enabled: inferred.usesWorkerLoader, run: (text) => reconcileWorkerLoaders(text, parsed) },
         { enabled: true, run: (text) => reconcileObservability(text, parsed) },
-        // Cloudflare-only; an omitted target is the default, Cloudflare.
-        { enabled: target === undefined || target === "cloudflare", run: (text) => reconcileUploadSourceMaps(text, parsed) },
+        // Cloudflare-only.
+        { enabled: createsCloudflareResources(target), run: (text) => reconcileUploadSourceMaps(text, parsed) },
         // Cloudflare-only (a Workers Static Assets key). Skipped when the routes could not be read: it would cut an owned list to the reserved pair.
         {
-            enabled: (target === undefined || target === "cloudflare") && inferred.workerRoutes !== undefined,
+            enabled: createsCloudflareResources(target) && inferred.workerRoutes !== undefined,
             run: (text) =>
                 reconcileAssetRouting(
                     text,

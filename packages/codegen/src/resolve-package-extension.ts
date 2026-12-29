@@ -361,8 +361,8 @@ const resolvedExtensionToIR = (value: Record<string, unknown>): ResolvedPackageE
     }
 
     const bareTables = Object.entries(tables as Record<string, RuntimeTableBuilder>).map(([bareName, builder]) => runtimeTableToIR(builder, bareName));
-    const vectorIndexes = (value["vectorIndexes"] ?? {}) as RuntimeSchemaExtension["vectorIndexes"];
-    const bareVectorIndexes: VectorIndexIR[] = Object.entries(vectorIndexes ?? {}).map(([name, index]) => {
+    const vectorIndexes = (value["vectorIndexes"] ?? {}) as NonNullable<RuntimeSchemaExtension["vectorIndexes"]>;
+    const bareVectorIndexes: VectorIndexIR[] = Object.entries(vectorIndexes).map(([name, index]) => {
         return {
             ...(index.dimensions === undefined ? {} : { dimensions: index.dimensions }),
             ...(index.field === undefined ? {} : { field: index.field }),
@@ -549,10 +549,6 @@ const readPath = (value: unknown, propertyPath: ReadonlyArray<string>): unknown 
     return current;
 };
 
-/** Walk `exportName` + `propertyPath` on an imported module namespace to the candidate extension value. */
-const readExtensionValue = (module_: Record<string, unknown>, access: ExtensionAccessPath): unknown =>
-    readPath(module_[access.importedName], access.propertyPath);
-
 /** Import `moduleSpecifier` from the PROJECT's node_modules (not codegen's). */
 const loadProjectModule = (moduleSpecifier: string, projectRoot: string): Record<string, unknown> => {
     // Resolved with ESM conditions: `require.resolve` honours only `require`/`default`,
@@ -569,7 +565,7 @@ const extensionValueOf = (argument: TsNode, projectRoot: string): unknown => {
 
     // A relative import is the user's own module, not a package to load: follow it to the factory call instead.
     if (access && !access.moduleSpecifier.startsWith(".")) {
-        return readExtensionValue(loadProjectModule(access.moduleSpecifier, projectRoot), access);
+        return readPath(loadProjectModule(access.moduleSpecifier, projectRoot)[access.importedName], access.propertyPath);
     }
 
     const factory = factoryAccessOf(argument);
@@ -608,4 +604,4 @@ const resolvePackageExtension = (argument: TsNode, projectRoot: string): Resolve
 };
 
 export type { ResolvedPackageExtension };
-export { resolvePackageExtension, runtimeTableToIR, runtimeValidatorToIR };
+export { resolvePackageExtension, runtimeTableToIR };

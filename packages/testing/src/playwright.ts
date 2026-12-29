@@ -1,18 +1,7 @@
 /**
- * A Playwright test double for Lunora's browser wire protocol.
- *
- * An e2e suite for a Lunora app needs the app's data layer to behave — live
- * queries resolve, shapes replicate, mutations ack and echo a watermark — without
- * standing up a worker and a Durable Object per test. Doing that by hand means
- * reimplementing the protocol from the outside: `page.route` on `/_lunora/rpc`, a
- * `page.routeWebSocket` server that answers `subscribe` with `data` frames and
- * `shape_subscribe` with a `pokeStart`/`pokePart`/`pokeEnd` triple, per-client
- * watermark bookkeeping so optimistic overlays clear, and re-entrancy cleanup so a
- * stacked handler from a previous `page.reload()` doesn't keep an old row store
- * alive. Every adopter needs it, and every adopter gets the watermark bookkeeping
- * subtly wrong — which then looks like a bug in Lunora.
- *
- * So it ships here, and doubles as an executable spec of the protocol.
+ * A Playwright test double for Lunora's browser wire protocol: live queries, shapes, mutation
+ * acks and watermarks without a worker or Durable Object. It doubles as an executable spec of
+ * that protocol.
  *
  * ```ts
  * const lunora = await mockLunora(page, {
@@ -41,7 +30,6 @@ interface MockablePage {
     route: (url: string, handler: (route: MockRoute) => Promise<void> | void) => Promise<void>;
     routeWebSocket: (url: RegExp | string, handler: (ws: MockWebSocketRoute) => void) => Promise<void>;
     unroute: (url: string) => Promise<void>;
-    unrouteAll?: () => Promise<void>;
 }
 
 /** The slice of Playwright's `Route` used to answer an RPC POST. */
@@ -273,33 +261,22 @@ const mockLunora = async (page: MockablePage, options: MockLunoraOptions = {}): 
         const pokeId = `poke_${String(pokeCounter)}`;
         const lastMutationId = highestWatermark();
 
-        for (const { shapeId } of parts) {
-            const shape = liveShapes.get(shapeId);
+        // Resolved once, so every frame of the triple reaches the same shapes.
+        const live = parts.flatMap((part) => {
+            const shape = liveShapes.get(part.shapeId);
 
-            if (!shape) {
-                continue;
-            }
+            return shape ? [{ ...part, shape }] : [];
+        });
 
+        for (const { shape } of live) {
             shape.send(JSON.stringify({ baseCheckpoint: checkpoint - 1, pokeId, type: "pokeStart" }));
         }
 
-        for (const { ops, shapeId } of parts) {
-            const shape = liveShapes.get(shapeId);
-
-            if (!shape) {
-                continue;
-            }
-
+        for (const { ops, shape, shapeId } of live) {
             shape.send(JSON.stringify({ lastMutationId, pokeId, rowsPatch: ops, shapeId, type: "pokePart" }));
         }
 
-        for (const { shapeId } of parts) {
-            const shape = liveShapes.get(shapeId);
-
-            if (!shape) {
-                continue;
-            }
-
+        for (const { shape } of live) {
             shape.send(JSON.stringify({ checkpoint, pokeId, type: "pokeEnd" }));
         }
     };
@@ -413,7 +390,7 @@ const mockLunora = async (page: MockablePage, options: MockLunoraOptions = {}): 
         // `x-lunora-client-seq`. Advancing this client's watermark and echoing it
         // back is the bookkeeping that lets an optimistic overlay clear — get it
         // wrong and rows sit in a pending state forever, which reads as a Lunora bug
-        // rather than a mock bug. This is the reason this file exists.
+        // rather than a mock bug.
         const headers = request.headers();
         const clientId = headers["x-lunora-client-id"] ?? "";
         const clientSeq = Number.parseInt(headers["x-lunora-client-seq"] ?? "", 10);

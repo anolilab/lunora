@@ -50,14 +50,13 @@ const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HAS_ZONE_RE = /(?:Z|[+-]\d{2}:\d{2})$/i;
 const LEADING_PLUS_RE = /^\+/;
 const EXPONENT_RE = /e/i;
-const EXPONENT_SPLIT_RE = /e/i;
 
 /**
  * Write an exponent-notation number out in plain decimal, so two notations of
  * the same value compare equal.
  */
 const expandExponent = (raw: string): string => {
-    const [mantissa = "0", exponentPart = "0"] = raw.split(EXPONENT_SPLIT_RE);
+    const [mantissa = "0", exponentPart = "0"] = raw.split(EXPONENT_RE);
     const exponent = Number(exponentPart);
     const negative = mantissa.startsWith("-");
     const [whole = "0", fraction = ""] = (negative ? mantissa.slice(1) : mantissa).replace(LEADING_PLUS_RE, "").split(".");

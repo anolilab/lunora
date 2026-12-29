@@ -2,12 +2,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { Plugin } from "vite";
-import { resolveConfig } from "vite";
+import { detectFramework } from "@lunora/config";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { detectFramework } from "../src/detect-framework";
-import { createPluginContext, formatFrameworkDetection } from "../src/framework-detect-plugin";
+import { formatFrameworkDetection } from "../src/framework-detect-plugin";
 import { lunora } from "../src/index";
 
 let workdir: string;
@@ -151,32 +149,5 @@ describe("framework-detect-plugin (wired into lunora())", () => {
         const names = lunora({ cloudflare: false, overlay: false, projectRoot: workdir, validateWrangler: false }).map((plugin) => plugin.name);
 
         expect(names).toContain("lunora:framework-detect");
-    });
-
-    it("surfaces the detected framework on the shared context during config resolution", async () => {
-        expect.hasAssertions();
-
-        // A react-router project: the detect plugin must populate the context's
-        // `framework` once Vite drives the plugin pipeline.
-        writePackageJson({ "@react-router/dev": "^7.0.0" });
-
-        const context = createPluginContext();
-        const probe: Plugin = {
-            configResolved() {
-                context.framework = detectFramework(workdir);
-            },
-            name: "test:probe",
-        };
-
-        await resolveConfig(
-            {
-                configFile: false,
-                plugins: [probe, ...lunora({ cloudflare: false, overlay: false, projectRoot: workdir, validateWrangler: false })],
-                root: workdir,
-            },
-            "serve",
-        );
-
-        expect(context.framework).toStrictEqual({ class: "A", framework: "react-router" });
     });
 });

@@ -12,9 +12,6 @@ import { lunoraRelativePath } from "../../ast";
  */
 type SiteLocator = (node: Node) => DeclarationSiteIR | undefined;
 
-/** A locator that records nothing: for callers that have no `lunora/` directory to resolve against. */
-const noSite: SiteLocator = () => undefined;
-
 /** The locator for schema files under `lunoraDirectory`. */
 const siteLocatorFor =
     (lunoraDirectory: string): SiteLocator =>
@@ -30,4 +27,4 @@ const siteLocatorFor =
     };
 
 export type { SiteLocator };
-export { noSite, siteLocatorFor };
+export { siteLocatorFor };

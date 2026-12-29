@@ -13,23 +13,13 @@ import type {
     ObjectLiteralExpression,
     Project,
     SourceFile,
-    VariableDeclaration,
 } from "ts-morph";
 import { Node, SyntaxKind, VariableDeclarationKind } from "ts-morph";
 
-import {
-    defaultExportExpression,
-    descendantsOfKind,
-    findObjectProperty,
-    handlerOf,
-    listLunoraSourceFiles,
-    lunoraRelativePath,
-    propertyInitializer,
-    unwrapExpression,
-} from "./ast";
-import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
+import { defaultExportExpression, descendantsOfKind, findObjectProperty, flatMapLunoraSources, propertyInitializer, unwrapExpression } from "./ast";
+import { isImportedFrom } from "./callee";
 import { isContextSurface } from "./context-root";
-import { classifyProcedureCall } from "./functions/classify-procedure-call";
+import exportedProcedureHandlers from "./functions/exported-procedure-handlers";
 import { staticPropertyName } from "./property-name";
 
 /** The only file a `@lunora/notify` provider may be declared in — mirrors `lunora/flags.ts`. */
@@ -40,53 +30,6 @@ const NOTIFY_SEND_METHODS = new Set(["chat", "inApp", "send", "webhook"]);
 
 /** `ctx.push.<method>` sends the lint records: the device-push delivery calls (register/list/unregister are store ops, not sends). */
 const PUSH_SEND_METHODS = new Set(["broadcast", "send", "sendToCondition", "sendToTopic"]);
-
-/** One resolved handler with its attribution (kind kept broad so the push-usage scan can include actions). */
-interface ResolvedProcedure {
-    exportName: string;
-    handler: TsNode;
-    kind: string;
-}
-
-/**
- * The handler of an exported procedure declaration, with its attribution (export
- * name + registration kind), or `undefined` when the declaration isn't an
- * exported Lunora procedure with a statically recognisable handler. Unlike
- * `discoverR2sqlCalls`, actions are kept (the push-usage scan spans every kind);
- * the caller filters to `query`/`mutation` for the outside-action lint.
- */
-const exportedProcedureHandler = (declaration: VariableDeclaration): ResolvedProcedure | undefined => {
-    const initializer = declaration.getInitializer();
-
-    if (!initializer || !Node.isCallExpression(initializer)) {
-        return undefined;
-    }
-
-    const classified = classifyProcedureCall(initializer);
-
-    if (!classified) {
-        return undefined;
-    }
-
-    const handler = handlerOf(initializer, classified.receiver);
-
-    return handler ? { exportName: exportedNameOf(declaration) ?? declaration.getName(), handler, kind: classified.kind } : undefined;
-};
-
-/** Every exported procedure handler in one source file. */
-const proceduresInSourceFile = (sourceFile: SourceFile): ResolvedProcedure[] => {
-    const found: ResolvedProcedure[] = [];
-
-    for (const declaration of exportedVariableDeclarationsOf(sourceFile)) {
-        const procedure = exportedProcedureHandler(declaration);
-
-        if (procedure) {
-            found.push(procedure);
-        }
-    }
-
-    return found;
-};
 
 /**
  * Resolve a `ctx.notify` / `ctx.push` / `ctx.notify.push` receiver to its
@@ -143,14 +86,11 @@ const isPushSend = (access: TsNode): boolean => {
  * send is external I/O that belongs in actions. One {@link AdvisorNotifyCall} is
  * produced per send site.
  */
-const discoverNotifyCalls = (project: Project, lunoraDirectory: string): AdvisorNotifyCall[] => {
-    const calls: AdvisorNotifyCall[] = [];
+const discoverNotifyCalls = (project: Project, lunoraDirectory: string): AdvisorNotifyCall[] =>
+    flatMapLunoraSources(project, lunoraDirectory, (sourceFile, relativePath) => {
+        const calls: AdvisorNotifyCall[] = [];
 
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-        const relativePath = lunoraRelativePath(lunoraDirectory, filePath);
-
-        for (const procedure of proceduresInSourceFile(sourceFile)) {
+        for (const procedure of exportedProcedureHandlers(sourceFile)) {
             if (procedure.kind !== "query" && procedure.kind !== "mutation") {
                 continue;
             }
@@ -163,29 +103,21 @@ const discoverNotifyCalls = (project: Project, lunoraDirectory: string): Advisor
                 }
             }
         }
-    }
 
-    return calls;
-};
+        return calls;
+    });
 
 /** The names of the `ctx.push` send methods any handler calls (`send`, `broadcast`, `sendToTopic`, …). */
-const pushSendMethodsUsed = (project: Project, lunoraDirectory: string): Set<string> => {
-    const methods = new Set<string>();
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-
-        for (const procedure of proceduresInSourceFile(sourceFile)) {
-            for (const access of descendantsOfKind(procedure.handler, SyntaxKind.PropertyAccessExpression)) {
-                if (isPushSend(access)) {
-                    methods.add(access.getName());
-                }
-            }
-        }
-    }
-
-    return methods;
-};
+const pushSendMethodsUsed = (project: Project, lunoraDirectory: string): Set<string> =>
+    new Set(
+        flatMapLunoraSources(project, lunoraDirectory, (sourceFile) =>
+            exportedProcedureHandlers(sourceFile).flatMap((procedure) =>
+                descendantsOfKind(procedure.handler, SyntaxKind.PropertyAccessExpression)
+                    .filter((access) => isPushSend(access))
+                    .map((access) => access.getName()),
+            ),
+        ),
+    );
 
 /**
  * Where the `fcm` channel gets its credentials, which decides the `FCM_*` keys a deploy needs:
@@ -213,34 +145,11 @@ const ALL_NOTIFY_CHANNELS: NotifyChannels = { fcm: "env", hasWebPush: true };
 const NOTIFY_MODULES = new Set(["@lunora/notify"]);
 
 /**
- * Decide whether a callee identifier refers to `exportName` from one of
- * {@link NOTIFY_MODULES}. Mirrors `isFlagshipProvider` (`flags.ts`):
- * trust the import declaration when the symbol resolves, and a bare same-named
- * identifier when the ts-morph project can't always resolve the workspace
- * package. Anything else, such as a local wrapper factory around `defineNotify`
- * or a local function that happens to be named `fcmFromEnv`, is not the export.
+ * Whether `identifier` is `exportName` from one of {@link NOTIFY_MODULES}. A local wrapper factory around
+ * `defineNotify`, or a local function that happens to be named `fcmFromEnv`, is not the export.
  */
-const isNotifyExport = (identifier: Identifier, exportName: string): boolean => {
-    const symbol = identifier.getSymbol();
-
-    if (!symbol) {
-        return identifier.getText() === exportName;
-    }
-
-    for (const declaration of symbol.getDeclarations()) {
-        if (!Node.isImportSpecifier(declaration)) {
-            continue;
-        }
-
-        if (!NOTIFY_MODULES.has(declaration.getImportDeclaration().getModuleSpecifierValue())) {
-            return false;
-        }
-
-        return declaration.getNameNode().getText() === exportName;
-    }
-
-    return false;
-};
+const isNotifyExport = (identifier: Identifier, exportName: string): boolean =>
+    isImportedFrom(identifier, exportName, (specifier) => NOTIFY_MODULES.has(specifier));
 
 /**
  * The default-export expression of the notify config, following a re-export
@@ -431,9 +340,7 @@ const configLiteralOf = (argument: TsNode): ObjectLiteralExpression | undefined 
             continue;
         }
 
-        const files = [declaration.getSourceFile(), argument.getSourceFile()].filter(
-            (file, index, all) => all.findIndex((other) => other.getFilePath() === file.getFilePath()) === index,
-        );
+        const files = [...new Set([argument.getSourceFile(), declaration.getSourceFile()])];
 
         if (bindingIsMutated(argument, files)) {
             continue;
@@ -467,7 +374,7 @@ const factoryResultOf = (factory: ArrowFunction | FunctionExpression | MethodDec
  */
 const fcmConfigObjectOf = (value: TsNode): ObjectLiteralExpression | undefined => {
     const unwrapped = unwrapExpression(value);
-    const result = unwrapExpression(unwrapped !== undefined && isFactory(unwrapped) ? factoryResultOf(unwrapped) : unwrapped);
+    const result = unwrapExpression(isFactory(unwrapped) ? factoryResultOf(unwrapped) : unwrapped);
 
     if (result !== undefined && Node.isCallExpression(result)) {
         const callee = result.getExpression();

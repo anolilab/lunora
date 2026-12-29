@@ -3,26 +3,20 @@
  *
  * `allowAll()` is `{}`, the documented spelling of "no filter for this branch",
  * so `{ OR: [isAdmin ? allowAll() : { userId }, { status: "shared" }] }` shows
- * an admin everything. The SQL compiler used to drop the empty branch, leaving
- * `status = 'shared'`, so every read that pushes the policy into SQL (`findMany`
- * and the shard reader) showed the admin the shared rows only.
+ * an admin everything.
  */
-import type { Middleware, Policy } from "@lunora/server";
-import { allowAll, definePolicies, definePolicy, defineSchema, defineTable, initLunora, rls, v } from "@lunora/server";
+import { allowAll, definePolicies, definePolicy, defineSchema, defineTable, initLunora, v } from "@lunora/server";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { lunoraTest } from "../src/index";
 import trackHarnesses from "./harness-tracker";
+import rlsForTest from "./rls-for-test";
 
 const { query } = initLunora.dataModel().create();
 
 const schema = defineSchema({
     notes: defineTable({ status: v.string(), userId: v.string() }).index("by_status", ["status"]),
 });
-
-/** Same permissive cast `rls-enforcement.test.ts` pins: the raw builder types `ctx.db` nominally. */
-const rlsForTest = <Context>(policies: ReadonlyArray<Policy<Context>>): Middleware<any, any> =>
-    (rls as unknown as (p: ReadonlyArray<Policy<Context>>) => Middleware<any, any>)(policies);
 
 const policies = definePolicies([
     definePolicy({

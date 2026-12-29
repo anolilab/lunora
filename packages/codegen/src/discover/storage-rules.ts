@@ -10,7 +10,7 @@ import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
 import type { StorageRuleIR, StorageRulesMetadataIR } from "../ir";
-import { listLunoraSourceFiles, lunoraRelativePath, stringPropertyOf } from "./ast";
+import { flatMapLunoraSources, stringPropertyOf } from "./ast";
 import { wrappedCallsInChain } from "./builder-chain";
 import exportedProcedureChains from "./functions/exported-procedure-chains";
 
@@ -19,13 +19,7 @@ const STORAGE_OPERATIONS = new Set<StorageRuleIR["on"]>(["delete", "list", "read
 
 /**
  * Every `storageRules(...)` call carried through a `.use(...)` step of the chain
- * rooted at `receiver`.
- *
- * Shares the walk with the RLS and mask twins. It used to be a fourth hand-written
- * copy of both the walk and the name match, which left storage rules the one
- * `.use(...)` policy family still blind to an aliased import
- * (`import { storageRules as rules }`) and to a `(… as B)` cast mid-chain — both
- * silent, both already fixed for the other two.
+ * rooted at `receiver`. Shares the walk with the RLS and mask twins.
  */
 const storageRulesCallsInChain = (receiver: TsNode): CallExpression[] => wrappedCallsInChain(receiver, "use", "storageRules");
 
@@ -70,18 +64,11 @@ const extractRules = (call: CallExpression, file: string, procedure: string): St
  * bare-factory procedures contribute nothing.
  */
 const discoverStorageRulesMetadata = (project: Project, lunoraDirectory: string): StorageRulesMetadataIR => {
-    const rules: StorageRuleIR[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-        const relativePath = lunoraRelativePath(lunoraDirectory, filePath);
-
-        for (const { name, receiver } of exportedProcedureChains(sourceFile)) {
-            for (const call of storageRulesCallsInChain(receiver)) {
-                rules.push(...extractRules(call, relativePath, name));
-            }
-        }
-    }
+    const rules = flatMapLunoraSources(project, lunoraDirectory, (sourceFile, relativePath) =>
+        exportedProcedureChains(sourceFile).flatMap(({ name, receiver }) =>
+            storageRulesCallsInChain(receiver).flatMap((call) => extractRules(call, relativePath, name)),
+        ),
+    );
 
     return { rules };
 };

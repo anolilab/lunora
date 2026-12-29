@@ -1,6 +1,6 @@
 import { extractLink, waitForMail } from "@lunora/mail/testing";
 
-import { expect, test } from "../fixtures/lunora";
+import { expect, signUpViaPage, test } from "../fixtures/lunora";
 import { BASE_URL } from "../origin";
 
 /**
@@ -25,12 +25,7 @@ test("forgot-password email is captured and its reset link sets a new password",
     const password = "test-password-1234"; // gitleaks:allow
 
     // Create the account.
-    const signup = await page.request.post(`${BASE_URL}/api/auth/sign-up/email`, {
-        data: { email, name: email, password },
-        headers: { Origin: BASE_URL },
-    });
-
-    expect(signup.status()).toBe(200);
+    await signUpViaPage(page, email, password);
 
     // Request a password reset — better-auth fires `sendResetPassword`, which the
     // playground sends via @lunora/mail. In the E2E run that's captured, not sent.

@@ -122,10 +122,10 @@ export const eagerGraph = (outDirectory) => {
  * most. `appPrefix` (e.g. `"lunora/"`) counts the app's own modules in each part;
  * `registryOnly.packages` names the largest owners of the deferrable part.
  */
-export const registrySplit = (outDirectory, { appPrefix, registry = "_generated/functions.ts" }) => {
+export const registrySplit = (outDirectory, { appPrefix }) => {
     const inputs = readMetafile(outDirectory);
     const all = reach(inputs, () => false).seen;
-    const withoutRegistry = reach(inputs, (path) => path.endsWith(registry)).seen;
+    const withoutRegistry = reach(inputs, (path) => path.endsWith("_generated/functions.ts")).seen;
     const registryOnly = [...all].filter((path) => !withoutRegistry.has(path));
     const isApp = (path) => path.includes(appPrefix) && !path.includes("node_modules") && !path.includes("_generated/");
 
@@ -145,9 +145,9 @@ export const registrySplit = (outDirectory, { appPrefix, registry = "_generated/
  * `wrangler deploy --outfile` bundle; without it wrangler re-bundles `main` from
  * source, so whatever `_generated/` is on disk decides what is measured.
  */
-export const startupActiveMs = (appDirectory, { profile, timeout = 120_000, wrangler, workerBundle }) => {
+export const startupActiveMs = (appDirectory, { profile, wrangler, workerBundle }) => {
     const args = ["check", "startup", "--outfile", profile, ...(workerBundle ? ["--worker", workerBundle] : [])];
-    const output = execFileSync(wrangler, args, { cwd: appDirectory, encoding: "utf8", env: quietEnv(), stdio: ["ignore", "pipe", "pipe"], timeout });
+    const output = execFileSync(wrangler, args, { cwd: appDirectory, encoding: "utf8", env: quietEnv(), stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
     const match = /Active:\s+([\d.]+) ms/.exec(output);
 
     if (!match) {
@@ -204,7 +204,7 @@ function byOwner(inputs, paths) {
 }
 
 /** The eager graph's source bytes per owning package, largest first. */
-export const eagerPackages = (outDirectory, limit = 25) => {
+export const eagerPackages = (outDirectory, limit) => {
     const inputs = readMetafile(outDirectory);
 
     return byOwner(inputs, reach(inputs, () => false).seen).slice(0, limit);

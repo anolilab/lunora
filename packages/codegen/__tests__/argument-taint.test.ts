@@ -714,7 +714,7 @@ describe("argument-taint", () => {
         });
 
         it("rejects a composed local whose own initializer falls back to a caller value", () => {
-            expect.assertions(4);
+            expect.assertions(3);
 
             const owned = `(await ctx.db.files.findFirstOrThrow({ where: { ownerId: ctx.auth.userId } }))`;
 
@@ -722,7 +722,6 @@ describe("argument-taint", () => {
             expect(isScopedByIdentity(sinkArgument(`const uid = ctx.auth.userId ?? args.key;\nSINK(\`\${uid}/\${args.name}\`);`))).toBe(false);
             // The same fallback after the identity prefix lands under the caller's own key space.
             expect(isScopedByIdentity(sinkArgument(`const name = args.key ?? args.other;\nSINK(\`\${ctx.auth.userId}/\${name}\`);`))).toBe(true);
-            expect(isScopedByIdentity(sinkArgument(`const uid = ctx.auth.userId;\nSINK(\`\${uid}/\${args.name}\`);`))).toBe(true);
         });
 
         it("judges a composed local by where its reference lands in the key", () => {

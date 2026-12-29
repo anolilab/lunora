@@ -1,16 +1,10 @@
 import type { CallExpression, Node as TsNode, ObjectLiteralExpression, Project } from "ts-morph";
-import { Node, SyntaxKind } from "ts-morph";
+import { Node } from "ts-morph";
 
 import type { AuthConfigIR } from "../ir";
 import { collectSecurityCallRows, propertyInitializer } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { calleeName } from "./callee";
-
-/** Whether `node` is the literal `true` keyword. */
-const isTrueLiteral = (node: TsNode | undefined): boolean => node?.getKind() === SyntaxKind.TrueKeyword;
-
-/** Whether `node` is the literal `false` keyword. */
-const isFalseLiteral = (node: TsNode | undefined): boolean => node?.getKind() === SyntaxKind.FalseKeyword;
 
 /** Whether `node` is the numeric literal `0`. */
 const isZeroLiteral = (node: TsNode | undefined): boolean => node !== undefined && Node.isNumericLiteral(node) && node.getLiteralValue() === 0;
@@ -53,12 +47,12 @@ const readAuthConfig = (config: ObjectLiteralExpression): Omit<AuthConfigIR, "fi
 
     return {
         analyzable: true,
-        disableCsrfCheck: isTrueLiteral(propertyInitializer(advanced, "disableCSRFCheck")),
-        emailPasswordEnabled: isTrueLiteral(propertyInitializer(emailAndPassword, "enabled")),
-        requireEmailVerification: isTrueLiteral(propertyInitializer(emailAndPassword, "requireEmailVerification")), // gitleaks:allow -- ts-morph property-name lookup, not a secret
+        disableCsrfCheck: Node.isTrueLiteral(propertyInitializer(advanced, "disableCSRFCheck")),
+        emailPasswordEnabled: Node.isTrueLiteral(propertyInitializer(emailAndPassword, "enabled")),
+        requireEmailVerification: Node.isTrueLiteral(propertyInitializer(emailAndPassword, "requireEmailVerification")), // gitleaks:allow -- ts-morph property-name lookup, not a secret
         scimOnNonTransactionalAdapter:
             hasScimPlugin(propertyInitializer(config, "plugins")) && isNonTransactionalAdapter(propertyInitializer(config, "database")),
-        secureCookiesDisabled: isFalseLiteral(propertyInitializer(advanced, "useSecureCookies")),
+        secureCookiesDisabled: Node.isFalseLiteral(propertyInitializer(advanced, "useSecureCookies")),
         sessionFreshAgeZero: isZeroLiteral(propertyInitializer(session, "freshAge")),
         trustedOriginsWildcard: hasWildcardOrigin(propertyInitializer(config, "trustedOrigins")),
     };
@@ -108,10 +102,7 @@ const authConfigInCall = (call: CallExpression, relativePath: string): AuthConfi
  * `analyzable: false` and every boolean fact at its SAFE value, so no lint fires
  * on an opaque config.
  *
- * Scans the worker entry as well as `lunora/` (see `listSecurityScanFiles`) for
- * the same reason `discover/config-calls` does: `createAuth` is built in the
- * entry by convention — `examples/blog/src/server/index.ts` is the shape — so a
- * `lunora/`-only walk left all six lints unable to fire on a real app.
+ * Scans the worker entry as well as `lunora/`: see `collectSecurityCallRows`.
  */
 const discoverAuthConfig = (project: Project, lunoraDirectory: string): AuthConfigIR[] => collectSecurityCallRows(project, lunoraDirectory, authConfigInCall);
 

@@ -23,10 +23,8 @@ const write = (relative: string, source: string): void => {
 
 const generated = (name: string): string => readFileSync(join(workdir, "lunora", "_generated", name), "utf8");
 
-/** A service that imports a type from the llm-kit package, which the service's node_modules provides. */
-const writeLlmKitImport = (): void => {
-    write("services/llm-gateway/node_modules/llm-kit/package.json", `{ "name": "llm-kit", "types": "index.d.ts" }\n`);
-    write("services/llm-gateway/node_modules/llm-kit/index.d.ts", `export interface Usage { tokens: number }\n`);
+/** The gateway service source, typed by `Usage` from the llm-kit package. */
+const writeGatewayUsingUsage = (): void => {
     write(
         "services/llm-gateway/src/index.ts",
         `import type { Usage } from "llm-kit";
@@ -38,6 +36,13 @@ export class Gateway {
 }
 `,
     );
+};
+
+/** A service that imports a type from the llm-kit package, which the service's node_modules provides. */
+const writeLlmKitImport = (): void => {
+    write("services/llm-gateway/node_modules/llm-kit/package.json", `{ "name": "llm-kit", "types": "index.d.ts" }\n`);
+    write("services/llm-gateway/node_modules/llm-kit/index.d.ts", `export interface Usage { tokens: number }\n`);
+    writeGatewayUsingUsage();
 };
 
 /** The declaration snapshot the llmGateway service emits, from the workdir's current sources. */
@@ -218,17 +223,7 @@ export class Gateway {
         write("services/llm-gateway/node_modules/llm-kit/package.json", `{ "name": "llm-kit", "types": "index.d.ts" }\n`);
         write("services/llm-gateway/node_modules/llm-kit/index.d.ts", `export type { Usage } from "./usage";\n`);
         write("services/llm-gateway/node_modules/llm-kit/usage.d.ts", `export interface Usage { tokens: number }\n`);
-        write(
-            "services/llm-gateway/src/index.ts",
-            `import type { Usage } from "llm-kit";
-
-export class Gateway {
-    async complete(prompt: string): Promise<{ usage: Usage; text: string }> {
-        return { text: prompt, usage: { tokens: prompt.length } };
-    }
-}
-`,
-        );
+        writeGatewayUsingUsage();
 
         const first = emitLlmGateway();
 
@@ -326,17 +321,7 @@ export class Gateway {
         write("node_modules/llm-kit/package.json", `{ "name": "llm-kit", "types": "index.d.ts" }\n`);
         write("node_modules/llm-kit/index.d.ts", `export interface Usage { tokens: number }\n`);
         write("services/llm-gateway/node_modules/other/package.json", `{ "name": "other" }\n`);
-        write(
-            "services/llm-gateway/src/index.ts",
-            `import type { Usage } from "llm-kit";
-
-export class Gateway {
-    async complete(prompt: string): Promise<{ usage: Usage; text: string }> {
-        return { text: prompt, usage: { tokens: prompt.length } };
-    }
-}
-`,
-        );
+        writeGatewayUsingUsage();
 
         const first = emitLlmGateway();
 
@@ -412,17 +397,7 @@ export class Gateway {
         write("node_modules/llm-kit/index.d.ts", `export interface Usage { tokens: number }\n`);
         // A nested node_modules that already exists, beside a package the service does not import.
         write("services/llm-gateway/src/node_modules/other/package.json", `{ "name": "other" }\n`);
-        write(
-            "services/llm-gateway/src/index.ts",
-            `import type { Usage } from "llm-kit";
-
-export class Gateway {
-    async complete(prompt: string): Promise<{ usage: Usage; text: string }> {
-        return { text: prompt, usage: { tokens: prompt.length } };
-    }
-}
-`,
-        );
+        writeGatewayUsingUsage();
 
         const first = emitLlmGateway();
 
@@ -444,17 +419,7 @@ export class Gateway {
         write("services/llm-gateway/store/llm-kit-2/index.d.ts", `export interface Usage { tokens: string }\n`);
         mkdirSync(join(workdir, "services/llm-gateway/node_modules"), { recursive: true });
         symlinkSync(join(workdir, "services/llm-gateway/store/llm-kit-1"), join(workdir, "services/llm-gateway/node_modules/llm-kit"), "dir");
-        write(
-            "services/llm-gateway/src/index.ts",
-            `import type { Usage } from "llm-kit";
-
-export class Gateway {
-    async complete(prompt: string): Promise<{ usage: Usage; text: string }> {
-        return { text: prompt, usage: { tokens: prompt.length } };
-    }
-}
-`,
-        );
+        writeGatewayUsingUsage();
 
         const first = emitLlmGateway();
 
@@ -536,17 +501,7 @@ export class Gateway {
         writeServices();
         write("services/llm-gateway/node_modules/llm-kit/package.json", `{ "name": "llm-kit", "types": "index.d.ts" }\n`);
         write("services/llm-gateway/node_modules/llm-kit/index.d.ts", `export interface Usage { tokens: number }\n`);
-        write(
-            "services/llm-gateway/src/index.ts",
-            `import type { Usage } from "llm-kit";
-
-export class Gateway {
-    async complete(prompt: string): Promise<{ usage: Usage; text: string }> {
-        return { text: prompt, usage: { tokens: prompt.length } };
-    }
-}
-`,
-        );
+        writeGatewayUsingUsage();
 
         const first = emitLlmGateway();
 
@@ -572,17 +527,7 @@ export class Gateway {
         write("store/llm-kit-2/index.d.ts", `export interface Usage { tokens: boolean }\n`);
         mkdirSync(join(workdir, "node_modules"), { recursive: true });
         symlinkSync(join(workdir, "store/llm-kit-1"), join(workdir, "node_modules/llm-kit"), "dir");
-        write(
-            "services/llm-gateway/src/index.ts",
-            `import type { Usage } from "llm-kit";
-
-export class Gateway {
-    async complete(prompt: string): Promise<{ usage: Usage; text: string }> {
-        return { text: prompt, usage: { tokens: prompt.length } };
-    }
-}
-`,
-        );
+        writeGatewayUsingUsage();
 
         const first = emitLlmGateway();
 

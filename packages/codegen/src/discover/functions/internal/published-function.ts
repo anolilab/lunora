@@ -1,11 +1,12 @@
 import { LunoraError } from "@lunora/errors";
 import type { Node, Type } from "ts-morph";
 
+import { compareCodeUnits } from "../../../../../../shared/compare-code-units";
 import type { FunctionIR, ValidatorIR } from "../../../ir";
 import type { LifecycleMoment } from "../classify-procedure-call";
 import { renderReturnType } from "../unwrap-handler-return";
 import { inputAdmitsUndefined } from "./admits-undefined";
-import { canonicalTypeText, compareCodeUnits } from "./canonical-type-text";
+import canonicalTypeText from "./canonical-type-text";
 import { literalProperty, registeredKindOf } from "./registered-type";
 import standardTypesSide from "./standard-types-side";
 import { expandUnreachableType, referencesUnreachableLocalType } from "./type-expansion";

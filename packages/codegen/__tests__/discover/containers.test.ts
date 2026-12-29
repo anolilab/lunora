@@ -400,12 +400,6 @@ describe("emit (containers)", () => {
         expect(emitContainers(discover(), "us")).toContain('super(ctx, env, transcoder, "transcoder", "us");');
     });
 
-    it("emitContainers passes `false` when undeclared, so the lifecycle report never follows a sibling app's declaration", () => {
-        expect.assertions(1);
-
-        expect(emitContainers(discover())).toContain('super(ctx, env, transcoder, "transcoder", false);');
-    });
-
     it("emitServer types ctx.containers on ActionCtx only when containers exist", () => {
         expect.assertions(4);
 
@@ -450,8 +444,7 @@ describe("emit (containers)", () => {
     it("reads shorthand and spread wrangler settings through module-scope consts", () => {
         expect.assertions(1);
 
-        // `{ maxInstances, instanceType }` and `{ ...base }` used to be skipped,
-        // so the deploy config silently lost `max_instances` / `instance_type`.
+        // Skipping shorthand or spread would silently drop `max_instances` / `instance_type` from the deploy config.
         writeContainers(`
             import { defineContainer } from "@lunora/container";
 
@@ -558,9 +551,7 @@ describe("emit (containers)", () => {
     ])("refuses %s that can hide a wrangler setting", (_label, declaration, spread) => {
         expect.assertions(1);
 
-        // `getProperties()` on these types is empty (any, `T | undefined`) or
-        // only the common keys (a union), so the spread used to be skipped and
-        // `max_instances` silently dropped.
+        // `getProperties()` is empty (any, `T | undefined`) or partial (union) here: skipping loses `max_instances`.
         writeContainers(`
             import { defineContainer } from "@lunora/container";
 
@@ -648,9 +639,7 @@ describe("emit (containers)", () => {
     it("reads a shorthand whose const aliases another const, like the explicit form", () => {
         expect.assertions(1);
 
-        // `{ maxInstances: LIMIT }` already resolved; `{ maxInstances }` over
-        // `const maxInstances = LIMIT` stopped at the identifier and failed the
-        // static-number check. Same for guarded keys inside `rollout`.
+        // The alias const hop must resolve for shorthand too, including guarded keys inside `rollout`.
         writeContainers(`
             import { defineContainer } from "@lunora/container";
 

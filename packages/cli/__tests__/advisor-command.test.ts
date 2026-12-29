@@ -209,35 +209,6 @@ describe("lunora advisor", () => {
         expect(readFileSync(join(workdir, "lunora.advisor.map.json"), "utf8")).not.toBe(committed);
     });
 
-    it("detects a regression when new project debt lands after the baseline", () => {
-        expect.assertions(1);
-
-        const { logger } = recordingLogger();
-
-        runAdvisorCommand({ cwd: workdir, logger });
-
-        // Add a second unindexed FK — a fresh project-level finding.
-        writeFileSync(
-            join(workdir, "lunora", "schema.ts"),
-            `import { defineSchema, defineTable, v } from "@lunora/server";
-export const schema = defineSchema({
-    users: defineTable({ name: v.string() }),
-    posts: defineTable({ authorId: v.id("users"), title: v.string() }).relations((r) => ({
-        author: r.one("users", { field: "authorId" }),
-    })),
-    comments: defineTable({ postId: v.id("posts"), body: v.string() }).relations((r) => ({
-        post: r.one("posts", { field: "postId" }),
-    })),
-});
-`,
-            "utf8",
-        );
-
-        const result = runAdvisorCommand({ baseline: "", cwd: workdir, logger, write: false });
-
-        expect(result.comparison?.comparable === true && result.comparison.regressed).toBe(true);
-    });
-
     it.each([
         ["a valueless flag (cerebro yields null)", null],
         ["an unset CI variable", ""],

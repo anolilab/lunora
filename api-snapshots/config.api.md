@@ -1211,7 +1211,7 @@ type PolicyEdit = AdditivePolicyEdit | DestructivePolicyEdit;
 ### `PolicyScaffoldFailureReason` (type)
 
 ```ts
-type PolicyScaffoldFailureReason = "already-wired" | "destructive" | "invalid-identifier" | "unknown-policies" | "unknown-procedure" | "unsupported-procedure-shape";
+type PolicyScaffoldFailureReason = "already-wired" | "invalid-identifier" | "unknown-policies" | "unknown-procedure" | "unsupported-procedure-shape";
 ```
 
 ### `PostCodegenHookResult` (interface)
@@ -2133,9 +2133,7 @@ const readProjectRemotePreference: (projectRoot: string) => RemotePreference;
 
 ### `readProjectTarget` (const)
 
-```ts
-const readProjectTarget: (projectRoot: string) => string | undefined;
-```
+Re-exported from `@lunora/codegen` — signature tracked at its source.
 
 ### `readRemoteDataSession` (const)
 
@@ -2257,6 +2255,12 @@ const scaffoldPolicyFile: (edit: ScaffoldPolicyEdit, serverModule: string) => Sc
 
 ```ts
 const secretSourcesFromBindings: (bindings: InferredBindings) => string[];
+```
+
+### `secretSourcesOrUndefined` (const)
+
+```ts
+const secretSourcesOrUndefined: (projectRoot: string, schemaDirectory: string, info: (message: string) => void) => Promise<string[] | undefined>;
 ```
 
 ### `secretsForPackages` (const)
@@ -3507,7 +3511,7 @@ interface WranglerConfig {
         outbound?: unknown;
     } | null | undefined>;
     durable_objects?: {
-        bindings?: ReadonlyArray<WranglerDurableObjectBinding$1>;
+        bindings?: ReadonlyArray<WranglerDurableObjectBinding>;
     };
     env?: Record<string, WranglerConfig>;
     exports?: Record<string, {
@@ -3914,6 +3918,12 @@ const isCacheEnabled: (parsed: WranglerCacheShape | null | undefined) => boolean
 const isLocalConnectionString: (value: string) => boolean;
 ```
 
+### `isLocalImagePath` (const)
+
+```ts
+const isLocalImagePath: (image: string) => boolean;
+```
+
 ### `isOwnedStudioAssets` (const)
 
 ```ts
@@ -4048,12 +4058,6 @@ const startLocalHyperdrive: (options: StartLocalHyperdriveOptions) => Promise<Lo
 const toRemotePlan: (result: MaterializeDevResult, enabled: boolean) => RemotePlan;
 ```
 
-### `validateWrangler` (const)
-
-```ts
-const validateWrangler: typeof validateWranglerConfig;
-```
-
 ### `validateWranglerConfig` (const)
 
 ```ts
@@ -4170,27 +4174,16 @@ const POLICY_SCAFFOLD_ENDPOINT = "/__lunora/policy-scaffold";
 type PolicyScaffoldBody = DestructivePolicyEdit | ScaffoldPolicyEdit | WirePolicyEdit;
 ```
 
-### `PolicyScaffoldRequest` (interface)
+### `PolicyScaffoldRequest` (type)
 
 ```ts
-interface PolicyScaffoldRequest {
-    readonly apiSpec?: CodegenOptions["apiSpec"];
-    readonly body?: unknown;
-    readonly lazyFunctions?: CodegenOptions["lazyFunctions"];
-    readonly method: string;
-    readonly projectRoot: string;
-    readonly schemaDirectory?: string;
-    readonly workerConfigPath?: string;
-}
+type PolicyScaffoldRequest = LocalEndpointRequest;
 ```
 
-### `PolicyScaffoldResponse` (interface)
+### `PolicyScaffoldResponse` (type)
 
 ```ts
-interface PolicyScaffoldResponse {
-    readonly body: unknown;
-    readonly status: number;
-}
+type PolicyScaffoldResponse = LocalEndpointResponse;
 ```
 
 ### `SCHEMA_EDIT_ENDPOINT` (const)
@@ -4229,27 +4222,16 @@ const STUDIO_STYLE_PATH: string;
 const STUDIO_WRITE_TEMP_SUFFIX = ".lunora-tmp";
 ```
 
-### `SchemaEditRequest` (interface)
+### `SchemaEditRequest` (type)
 
 ```ts
-interface SchemaEditRequest {
-    readonly apiSpec?: CodegenOptions["apiSpec"];
-    readonly body?: unknown;
-    readonly lazyFunctions?: CodegenOptions["lazyFunctions"];
-    readonly method: string;
-    readonly projectRoot: string;
-    readonly schemaDirectory?: string;
-    readonly workerConfigPath?: string;
-}
+type SchemaEditRequest = LocalEndpointRequest;
 ```
 
-### `SchemaEditResponse` (interface)
+### `SchemaEditResponse` (type)
 
 ```ts
-interface SchemaEditResponse {
-    readonly body: unknown;
-    readonly status: number;
-}
+type SchemaEditResponse = LocalEndpointResponse;
 ```
 
 ### `SeedRequest` (interface)
@@ -4723,16 +4705,6 @@ interface WorkerEnvScope {
 
 ```ts
 interface WranglerDurableObjectBinding {
-    class_name?: string;
-    name?: string;
-    script_name?: string;
-}
-```
-
-### `WranglerDurableObjectBinding$1` (interface)
-
-```ts
-interface WranglerDurableObjectBinding$1 {
     class_name?: string;
     name?: string;
     script_name?: string;

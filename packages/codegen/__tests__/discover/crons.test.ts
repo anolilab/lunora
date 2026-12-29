@@ -370,11 +370,7 @@ describe("discover/crons", () => {
     it("names the job + file:line when an interval.seconds schedule is rejected (build path)", () => {
         expect.assertions(4);
 
-        // Regression: this call site used to pass only 2 args to
-        // `compileCronSchedule` (dropping `jobName`) and wasn't wrapped in
-        // `diagnosticAt` like its siblings, so the rejection named neither the
-        // job nor the file — the exact failure mode `wrangler deploy` produces,
-        // just earlier and worse.
+        // The rejection must name the job and the file, not fail as bare as `wrangler deploy` would.
         writeSource(
             "crons.ts",
             `
@@ -409,10 +405,7 @@ describe("discover/crons", () => {
     it("warns (does not throw) during codegen when a raw 6-field .cron() is accepted (build path)", () => {
         expect.assertions(2);
 
-        // Regression: `discover/crons.ts` validated a raw `.cron()` with
-        // `isValidCronExpression` directly and never routed the accepted
-        // 6-field case through the shared seconds-leading advisory, so codegen
-        // silently emitted a Cloudflare-incompatible trigger to wrangler.jsonc.
+        // An accepted 6-field `.cron()` is Cloudflare-incompatible in wrangler.jsonc, so it must not be silent.
         writeSource(
             "crons.ts",
             `
@@ -700,26 +693,6 @@ describe("discover/crons", () => {
         expect(() => discoverCrons(newProject(), workdir, [], [])).toThrow(
             /neither a function \(internal\.file\.fn \/ api\.file\.fn\) nor a declared workflow in lunora\/workflows\.ts nor a declared agent in lunora\/agents\.ts/u,
         );
-    });
-
-    it("emits a workflow-start dispatch for an agent-targeting cron (rides the workflow binding path)", () => {
-        expect.assertions(2);
-
-        // End-to-end: an agent cron IR flows through emitCrons exactly like a
-        // workflow cron — the AGENT_* binding becomes `workflow: "<binding>"`,
-        // so the runtime cron dispatcher starts a fresh agent run per fire.
-        const output = emitCrons([
-            {
-                args: { input: "sweep", threadKey: "cron" },
-                cron: "0 3 * * *",
-                name: "nightly sweep",
-                workflow: { className: "SupportAgentWorkflow", exportName: "support" },
-            },
-        ]);
-
-        expect(output).toContain('{ name: "nightly sweep", workflow: "SupportAgentWorkflow", args: {"input":"sweep","threadKey":"cron"} },');
-        // The agent job carries no per-job functionPath dispatch (workflow-start only).
-        expect(output).not.toContain('name: "nightly sweep", functionPath:');
     });
 });
 

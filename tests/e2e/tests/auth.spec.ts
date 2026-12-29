@@ -1,4 +1,4 @@
-import { expect, test } from "../fixtures/lunora";
+import { expect, signUpViaPage, test } from "../fixtures/lunora";
 import { BASE_URL } from "../origin";
 
 /**
@@ -28,13 +28,7 @@ test("user can sign up and sees an authenticated session", async ({ page }) => {
 
     // Sign up via better-auth's REST endpoint directly so we still validate
     // the worker route on top of the UI.
-    const signupResponse = await page.request.post(`${BASE_URL}/api/auth/sign-up/email`, {
-        data: { email, name: email, password },
-        headers: { Origin: BASE_URL },
-    });
-
-    expect(signupResponse.status()).toBe(200);
-
+    const signupResponse = await signUpViaPage(page, email, password);
     const body = (await signupResponse.json()) as { token?: string; user?: { email?: string } };
 
     expect(body.user?.email).toBe(email);
@@ -54,12 +48,7 @@ test("sign in with wrong password returns a helpful error", async ({ page }) => 
     const password = "test-password-1234"; // gitleaks:allow
 
     // Pre-create the user via API so we can attempt a failed login.
-    const signupResponse = await page.request.post(`${BASE_URL}/api/auth/sign-up/email`, {
-        data: { email, name: email, password },
-        headers: { Origin: BASE_URL },
-    });
-
-    expect(signupResponse.status()).toBe(200);
+    await signUpViaPage(page, email, password);
 
     // Clear the session cookie that signup set so we land on the Login form.
     await page.context().clearCookies();

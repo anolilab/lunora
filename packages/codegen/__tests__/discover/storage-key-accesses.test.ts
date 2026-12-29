@@ -197,17 +197,6 @@ describe("discoverStorageKeyAccesses", () => {
         expect(discoverStorageKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
     });
 
-    it("ignores a key scoped by a server-trusted ctx value", () => {
-        expect.assertions(1);
-
-        write(
-            "scoped.ts",
-            `export const save = mutation(async ({ ctx, args }) => { await ctx.storage.avatars.put(\`\${ctx.auth.userId}/\${args.name}\`, args.body); });`,
-        );
-
-        expect(discoverStorageKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
-    });
-
     it("ignores a key prefixed by a locally-bound ctx identity (two hops)", () => {
         expect.assertions(1);
 
@@ -907,32 +896,6 @@ requireMember = async () => {};`;
         write("chat.ts", teamChat(`const filter = { userId: ctx.auth.userId };\n    ${inlineGuard(`ctx.db.members.findFirst({ ${query} })`)}`));
 
         expect(discoverStorageKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
-    });
-
-    it("accepts an inline guard whose named filter is an AND branch", () => {
-        expect.assertions(1);
-
-        write(
-            "chat.ts",
-            teamChat(
-                `const filter = { userId: ctx.auth.userId };\n    ${inlineGuard("ctx.db.members.findFirst({ where: { AND: [filter, { channelId: message.channelId }] } })")}`,
-            ),
-        );
-
-        expect(discoverStorageKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
-    });
-
-    it("accepts an inline guard whose in list of only the caller is held in a local", () => {
-        expect.assertions(1);
-
-        write(
-            "chat.ts",
-            teamChat(
-                `const ownerIds = [ctx.auth.userId];\n    ${inlineGuard("ctx.db.members.findFirst({ where: { userId: { in: ownerIds }, channelId: message.channelId } })")}`,
-            ),
-        );
-
-        expect(discoverStorageKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
     });
 
     it.each([

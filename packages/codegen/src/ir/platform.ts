@@ -4,8 +4,7 @@
 import type { HttpMethod } from "@lunora/server";
 
 import type { CallSiteScope } from "./call-sites";
-import type { FunctionIR, HandlerSiteIR, HttpRouteIR } from "./functions";
-import type { MigrationIR, SchemaIR } from "./schema";
+import type { HandlerSiteIR } from "./functions";
 
 /**
  * A single cron job lifted from a `cronJobs()` builder in `lunora/crons.ts`.
@@ -623,15 +622,6 @@ export interface WranglerQueueProducerIR {
     env?: string;
     /** The queue name that binding sends to in that scope, e.g. `jobs-preview`. */
     queue: string;
-}
-
-export interface ProjectIR {
-    crons: ReadonlyArray<CronJobIR>;
-    functions: ReadonlyArray<FunctionIR>;
-    /** Typed REST routes discovered from `httpRoute.<verb>(...)` builder chains. */
-    httpRoutes: ReadonlyArray<HttpRouteIR>;
-    migrations: ReadonlyArray<MigrationIR>;
-    schema: SchemaIR;
 }
 
 /**

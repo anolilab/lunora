@@ -34,11 +34,10 @@ const okWire = (result: WireResult): Extract<WireResult, { ok: true }> => {
 
 describe("scaffoldPolicyFile", () => {
     it("emits a deny-by-default stub with policies, a permission, and a role", () => {
-        expect.assertions(6);
+        expect.assertions(5);
 
         const result = okScaffold(scaffoldPolicyFile({ kind: "scaffoldPolicy", name: "invoices", table: "invoices" }, "@lunora/server"));
 
-        expect(result.ok).toBe(true);
         expect(result.fileName).toBe("invoices.policies.ts");
         expect(result.source).toContain("export const invoicesPolicies = definePolicies([");
         // The predicate is a deny-by-default skeleton — never authored logic.
@@ -123,7 +122,7 @@ describe("umbrella projects", () => {
 
 describe("wireRlsIntoProcedure", () => {
     it("appends .use(rls(policies)) to a builder chain, preserves the handler, and imports rls", () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         const result = okWire(
             wireRlsIntoProcedure(
@@ -134,7 +133,6 @@ describe("wireRlsIntoProcedure", () => {
             ),
         );
 
-        expect(result.ok).toBe(true);
         expect(result.text).toContain(".use(rls(invoicesPolicies))");
         // The terminal call + its handler body survive untouched.
         expect(result.text).toContain('.query(async ({ ctx }) => ctx.db.query("invoices").collect())');

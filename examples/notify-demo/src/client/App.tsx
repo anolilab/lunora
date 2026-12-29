@@ -4,7 +4,6 @@ import type { ReactElement } from "react";
 import { useState } from "react";
 
 import { api } from "../../lunora/_generated/api";
-import type { Doc as Document_ } from "../../lunora/_generated/dataModel";
 
 // The VAPID **public** key the server signs with (`VAPID_PUBLIC_KEY`). Set it in
 // the client env as `VITE_VAPID_PUBLIC_KEY`; a real deploy generates the pair
@@ -25,7 +24,7 @@ const VAPID_PUBLIC_KEY = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | unde
  */
 export const App = (): ReactElement => {
     const client = useLunora();
-    const announcements = useQuery(api.push.listAnnouncements, {}) as Document_<"announcements">[] | undefined;
+    const announcements = useQuery(api.push.listAnnouncements, {});
     const { mutate: registerDevice } = useMutation(api.push.registerDevice);
     const { mutate: announce } = useMutation(api.push.announce);
 

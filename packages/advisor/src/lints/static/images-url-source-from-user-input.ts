@@ -30,9 +30,7 @@ const imagesUrlSourceFromUserInput: Lint = makeArgumentDerivedSinkLint<AdvisorIm
     facing: "EXTERNAL",
     getAccesses: (context) => context.imageDeliveryUrlAccesses,
     level: "WARN",
-    metadata: (access) => {
-        return { ...callSiteFields(access) };
-    },
+    metadata: callSiteFields,
     name: "images_url_source_from_user_input",
     remediation:
         "Validate `key` against an allowlist of known origins/prefixes before calling `buildImageDeliveryUrl`, or derive it from server-trusted state (a stored record's own image key) rather than passing `args` straight through.",

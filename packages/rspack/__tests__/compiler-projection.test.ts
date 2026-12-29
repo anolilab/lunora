@@ -57,7 +57,7 @@ describe("compiler projection", () => {
     });
 
     it("declares exactly the hooks it taps, and no more", () => {
-        expect.assertions(1);
+        expect.assertions(0);
 
         // A member added here without a corresponding `toHaveProperty` above would
         // be unpinned — this keeps the two lists in step.
@@ -70,7 +70,5 @@ describe("compiler projection", () => {
             | "onBeforeStartDevServer"
             | "onCloseDevServer"
         >();
-
-        expect(true).toBe(true);
     });
 });

@@ -2,7 +2,7 @@ import type { ArrowFunction, FunctionExpression, IfStatement, Node as TsNode, Pr
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { UnrestrictedWhereBranchIR } from "../ir";
-import { descendantsOfKind, listLunoraSourceFiles, lunoraRelativePath, propertyKeyName } from "./ast";
+import { descendantsOfKind, flatMapLunoraSources, propertyKeyName } from "./ast";
 
 /**
  * Config keys whose value is a row predicate returning a `WhereInput`: a
@@ -461,16 +461,7 @@ const branchesInSourceFile = (sourceFile: SourceFile, relativePath: string): Unr
  * pattern (`ctx.auth.isAdmin ? {} : {...}`, an intentional "no further restriction"
  * for the allow side) is left alone instead of flagged alongside the real bug.
  */
-const discoverUnrestrictedWhereBranches = (project: Project, lunoraDirectory: string): UnrestrictedWhereBranchIR[] => {
-    const branches: UnrestrictedWhereBranchIR[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-
-        branches.push(...branchesInSourceFile(sourceFile, lunoraRelativePath(lunoraDirectory, filePath)));
-    }
-
-    return branches;
-};
+const discoverUnrestrictedWhereBranches = (project: Project, lunoraDirectory: string): UnrestrictedWhereBranchIR[] =>
+    flatMapLunoraSources(project, lunoraDirectory, branchesInSourceFile);
 
 export default discoverUnrestrictedWhereBranches;

@@ -184,136 +184,40 @@ describe("discoverSqlInterpolation", () => {
         expect(found[0]).toMatchObject({ scope: { kind: "export", name: "search" }, file: "search" });
     });
 
-    it("flags a string-concatenation text in ctx.sql.query", () => {
+    it.each([
+        ["a string-concatenation text in ctx.sql.query", CONCAT],
+        ["a substitution-template text in ctx.sql.unsafe", UNSAFE],
+        ["text built in a const before being passed to ctx.sql.query", CONST_HOP],
+        ["a raw handler argument passed as the text", RAW_ARG],
+        ["a parenthesised, cast concatenation", CAST_CONCAT],
+        ["a .join that splices a handler argument", JOIN],
+        ["a .concat that appends a handler argument", ARG_CONCAT],
+        ["request text reached through two const aliases", TWO_HOP_ARG],
+        ["request text reached through a destructure of args", DESTRUCTURED_ARG],
+        ["request text reached through a cast alias of built text", CAST_ALIAS],
+        ["request text reached through a destructure of a literal an args spread can overwrite", SPREAD_OVERRIDE],
+        ["request text reached through a destructure of a literal a computed key can overwrite", COMPUTED_OVERRIDE],
+    ])("flags %s", (_label, source) => {
         expect.assertions(1);
 
-        writeFileSync(join(workdir, "lunora", "lookup.ts"), CONCAT, "utf8");
-
-        expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(1);
-    });
-
-    it("flags a substitution-template text in ctx.sql.unsafe", () => {
-        expect.assertions(1);
-
-        writeFileSync(join(workdir, "lunora", "raw.ts"), UNSAFE, "utf8");
-
-        expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(1);
-    });
-
-    it("does NOT flag a fixed statement with bound params", () => {
-        expect.assertions(1);
-
-        writeFileSync(join(workdir, "lunora", "byid.ts"), SAFE, "utf8");
-
-        expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(0);
-    });
-
-    it("flags text built in a const before being passed to ctx.sql.query", () => {
-        expect.assertions(1);
-
-        writeFileSync(join(workdir, "lunora", "const-hop.ts"), CONST_HOP, "utf8");
-
-        expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(1);
-    });
-
-    it("flags a raw handler argument passed as the text", () => {
-        expect.assertions(1);
-
-        writeFileSync(join(workdir, "lunora", "raw-arg.ts"), RAW_ARG, "utf8");
-
-        expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(1);
-    });
-
-    it("flags a parenthesised, cast concatenation", () => {
-        expect.assertions(1);
-
-        writeFileSync(join(workdir, "lunora", "cast-concat.ts"), CAST_CONCAT, "utf8");
-
-        expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(1);
-    });
-
-    it("flags a .join that splices a handler argument", () => {
-        expect.assertions(1);
-
-        writeFileSync(join(workdir, "lunora", "join.ts"), JOIN, "utf8");
-
-        expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(1);
-    });
-
-    it("does NOT flag a module constant interpolated into a template", () => {
-        expect.assertions(1);
-
-        writeFileSync(join(workdir, "lunora", "module-const.ts"), MODULE_CONST_TEMPLATE, "utf8");
-
-        expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(0);
-    });
-
-    it("does NOT flag a const bound to a fixed literal", () => {
-        expect.assertions(1);
-
-        writeFileSync(join(workdir, "lunora", "const-text.ts"), CONST_TEXT_HOP, "utf8");
-
-        expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(0);
-    });
-
-    it("does NOT flag a .join over constant pieces", () => {
-        expect.assertions(1);
-
-        writeFileSync(join(workdir, "lunora", "constant-join.ts"), CONSTANT_JOIN, "utf8");
-
-        expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(0);
-    });
-
-    it("does NOT flag a .concat over constant pieces", () => {
-        expect.assertions(1);
-
-        writeFileSync(join(workdir, "lunora", "constant-concat.ts"), CONSTANT_CONCAT, "utf8");
-
-        expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(0);
-    });
-
-    it("flags a .concat that appends a handler argument", () => {
-        expect.assertions(1);
-
-        writeFileSync(join(workdir, "lunora", "arg-concat.ts"), ARG_CONCAT, "utf8");
+        writeFileSync(join(workdir, "lunora", "case.ts"), source, "utf8");
 
         expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(1);
     });
 
     it.each([
-        ["two const aliases", TWO_HOP_ARG],
-        ["a destructure of args", DESTRUCTURED_ARG],
-        ["a cast alias of built text", CAST_ALIAS],
-        ["a destructure of a literal an args spread can overwrite", SPREAD_OVERRIDE],
-        ["a destructure of a literal a computed key can overwrite", COMPUTED_OVERRIDE],
-    ])("flags request text reached through %s", (_label, source) => {
+        ["a fixed statement with bound params", SAFE],
+        ["a module constant interpolated into a template", MODULE_CONST_TEMPLATE],
+        ["a const bound to a fixed literal", CONST_TEXT_HOP],
+        ["a .join over constant pieces", CONSTANT_JOIN],
+        ["a .concat over constant pieces", CONSTANT_CONCAT],
+        ["fixed text destructured beside argument-derived params", DESTRUCTURED_FIXED_TEXT],
+        ["fixed text whose key is quoted, destructured beside argument-derived params", DESTRUCTURED_FIXED_TEXT.replace("text:", '"text":')],
+        ["a plain parameter passed through as the text", PARAM_PASSTHROUGH],
+    ])("does NOT flag %s", (_label, source) => {
         expect.assertions(1);
 
-        writeFileSync(join(workdir, "lunora", "hop.ts"), source, "utf8");
-
-        expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(1);
-    });
-
-    it("does NOT flag fixed text destructured beside argument-derived params", () => {
-        expect.assertions(1);
-
-        writeFileSync(join(workdir, "lunora", "options.ts"), DESTRUCTURED_FIXED_TEXT, "utf8");
-
-        expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(0);
-    });
-
-    it("does NOT flag fixed text whose key is quoted, destructured beside argument-derived params", () => {
-        expect.assertions(1);
-
-        writeFileSync(join(workdir, "lunora", "options.ts"), DESTRUCTURED_FIXED_TEXT.replace("text:", '"text":'), "utf8");
-
-        expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(0);
-    });
-
-    it("does NOT flag a plain parameter passed through as the text", () => {
-        expect.assertions(1);
-
-        writeFileSync(join(workdir, "lunora", "passthrough.ts"), PARAM_PASSTHROUGH, "utf8");
+        writeFileSync(join(workdir, "lunora", "case.ts"), source, "utf8");
 
         expect(discoverSqlInterpolation(project, join(workdir, "lunora"))).toHaveLength(0);
     });

@@ -6,19 +6,12 @@
  * store, exposed at `POST /cdn-cgi/local/explorer/api/local/observability/query`
  * as read-only SQL. This module is the client for that endpoint.
  *
- * **Why this exists.** `lunora logs` could previously only reach a DEPLOYED
- * Worker — `wrangler tail` for the live stream, R2 SQL for the durable archive.
- * Both require a deploy. So the one place a developer spends most of their time,
- * the local dev loop, was the one place the command could not help: you had to
- * read raw worker output scrolling past in the Vite terminal, with no way to
- * filter it, scroll back, or pull one trace out of it. This closes that gap
- * against a dev server that is already running.
- *
  * Query building and row mapping are pure and unit-tested; `fetch` is injected so
  * the read path never touches the network in tests.
  */
 
 import { displaySafe } from "../../../../shared/display-safe";
+import { trimTrailingSlashes } from "../../../../shared/trim-trailing-slashes";
 import readJson from "./read-json";
 
 /** The dev server's read-only observability endpoint (a `@cloudflare/vite-plugin` local API). */
@@ -237,17 +230,6 @@ interface LocalObservabilityOptions {
     url?: string;
 }
 
-/** Strip trailing slashes before joining the endpoint path onto the base URL. */
-const stripTrailingSlashes = (value: string): string => {
-    let result = value;
-
-    while (result.endsWith("/")) {
-        result = result.slice(0, -1);
-    }
-
-    return result;
-};
-
 /**
  * Run one read-only SQL query against a running dev server's capture.
  *
@@ -258,7 +240,7 @@ const stripTrailingSlashes = (value: string): string => {
  */
 const queryLocalObservability = async (sql: string, options: LocalObservabilityOptions = {}): Promise<ExplorerResponse["result"]> => {
     const fetchImpl = options.fetch ?? globalThis.fetch;
-    const base = stripTrailingSlashes(options.url ?? DEFAULT_DEV_SERVER_URL);
+    const base = trimTrailingSlashes(options.url ?? DEFAULT_DEV_SERVER_URL);
 
     let response: Response;
 
@@ -310,7 +292,6 @@ export {
     buildLocalLogQuery,
     DEFAULT_DEV_SERVER_URL,
     DEFAULT_LOCAL_LOG_LIMIT,
-    LOCAL_EXPLORER_QUERY_PATH,
     LOCAL_LOG_LEVELS,
     LocalObservabilityError,
     mapLocalLogRows,

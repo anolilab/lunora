@@ -69,14 +69,9 @@ const EGRESS_POLICY_KEYS = new Set(["allowedHosts", "deniedHosts", "interceptHtt
  * The object literal `node` denotes: itself, or — when it is an identifier —
  * the initializer of a same-named variable declared in this file.
  *
- * Hoisting the options out of the call (`const streamOptions = { durable: true }`)
- * is ordinary style and used to slip the gate entirely, so the stream ran as
- * ephemeral on a host with no durable stream storage and nothing said so. The
- * lookup is by NAME within the file rather than through the type checker: this
- * walk runs over every call in every source, a same-named local elsewhere can
- * only ever over-report, and over-reporting here is a diagnostic while
- * under-reporting is a silent behavioural change on the deployed host — the same
- * trade {@link declaresKey} already makes for a non-literal value.
+ * Options are often hoisted out of the call (`const streamOptions = { durable: true }`). The lookup
+ * is by NAME within the file, not through the type checker: a same-named local elsewhere can only
+ * over-report, the trade {@link declaresKey} makes too.
  */
 const resolveObjectLiteral = (sourceFile: SourceFile, node: Node | undefined): Node | undefined => {
     const expression = unwrapExpression(node);
@@ -96,15 +91,11 @@ const resolveObjectLiteral = (sourceFile: SourceFile, node: Node | undefined): N
 };
 
 /**
- * True when `node` is an object literal declaring a durable stream.
+ * True when `node` is an object literal declaring one of `keys`.
  *
- * The KEY's presence is not enough: `{ durable: false }` is an app explicitly
- * opting out, and treating it as a declaration hard-failed the build for a
- * feature the app said it does not want. A value that is not a literal `false`
- * counts (a shorthand `{ durable }`, a variable, `{ durable: { … } }` — the
- * documented long form) because nothing here can evaluate it, and over-reporting
- * a declaration is a diagnostic while under-reporting one is a silent
- * behavioural change on the deployed host.
+ * A value that is literally `false` or `undefined` is an explicit opt-out. Anything else counts
+ * (`{ durable }`, a variable, `{ durable: { … } }`): it cannot be evaluated here, and over-reporting
+ * is a diagnostic while under-reporting silently changes behaviour on the deployed host.
  */
 const declaresKey = (node: Node | undefined, keys: ReadonlySet<string>): boolean =>
     node !== undefined &&
@@ -123,11 +114,6 @@ const declaresKey = (node: Node | undefined, keys: ReadonlySet<string>): boolean
 
         return value !== "false" && value !== "undefined";
     });
-
-const DURABLE_KEY = new Set(["durable"]);
-const ROLLBACK_KEY = new Set(["rollback"]);
-const BROWSER_KEY = new Set(["browser"]);
-const INSTANCE_NAME_KEY: ReadonlySet<string> = new Set(["instanceName"]);
 
 /** The called function's name: `stream`, `defineStep`, also through a namespace (`workflow.defineStep`). */
 const calleeName = (call: CallExpression): string => {
@@ -297,12 +283,11 @@ const boundValues = (scope: Node, name: string, root: Node): (Node | undefined)[
  * helper whose every return is one, or the parameter of an `app` hook. Typed builders are matched at the call by {@link isAppBuilderType}.
  *
  * The root identifier is resolved the way the language resolves it: the
- * innermost enclosing scope that binds its name decides. A same-named object in
- * a sibling or nested scope is therefore never the builder, which the earlier
- * whole-file name lookup got wrong. A name bound nowhere in the file is not
- * matched here.
+ * innermost enclosing scope that binds its name decides, so a same-named object in
+ * a sibling or nested scope is never the builder. A name bound nowhere in the file
+ * is not matched here.
  */
-const isAppBuilderReceiver = (sourceFile: SourceFile, receiver: Node | undefined, seen: Set<string> = new Set()): boolean => {
+const isAppBuilderReceiver = (receiver: Node | undefined, seen: Set<string> = new Set()): boolean => {
     const root = chainRootOf(receiver);
 
     if (root === undefined || !Node.isIdentifier(root)) {
@@ -333,7 +318,7 @@ const isAppBuilderReceiver = (sourceFile: SourceFile, receiver: Node | undefined
             seen.add(binding);
 
             // A copy per value: two returns of the same builder variable are not a cycle.
-            return values.length > 0 && values.every((value) => isAppBuilderReceiver(sourceFile, value, new Set(seen)));
+            return values.length > 0 && values.every((value) => isAppBuilderReceiver(value, new Set(seen)));
         }
     }
 
@@ -341,29 +326,28 @@ const isAppBuilderReceiver = (sourceFile: SourceFile, receiver: Node | undefined
 };
 
 /** True when `call` is `<app builder>.<method>(…)`. A bare call of that name, or a method on any other object, is not. */
-const isAppBuilderCall = (sourceFile: SourceFile, call: CallExpression, method: string): boolean => {
+const isAppBuilderCall = (call: CallExpression, method: string): boolean => {
     const access = memberAccessOf(call.getExpression());
 
-    return access?.member === method && (isAppBuilderReceiver(sourceFile, access.object) || isAppBuilderType(access.object));
+    return access?.member === method && (isAppBuilderReceiver(access.object) || isAppBuilderType(access.object));
 };
 
-const isDeliveryAuthorizationCall = (sourceFile: SourceFile, call: CallExpression): boolean => isAppBuilderCall(sourceFile, call, "deliveryAuthorization");
+const isDeliveryAuthorizationCall = (call: CallExpression): boolean => isAppBuilderCall(call, "deliveryAuthorization");
 
 /** True for `<app builder>.scheduler({ instanceName, … })`. The member is checked first, because resolving a receiver walks declarations. */
 const isSchedulerInstancesCall = (sourceFile: SourceFile, call: CallExpression): boolean =>
     memberAccessOf(call.getExpression())?.member === "scheduler" &&
-    call.getArguments().some((argument) => declaresKey(resolveObjectLiteral(sourceFile, argument), INSTANCE_NAME_KEY)) &&
-    isAppBuilderCall(sourceFile, call, "scheduler");
+    call.getArguments().some((argument) => declaresKey(resolveObjectLiteral(sourceFile, argument), new Set(["instanceName"]))) &&
+    isAppBuilderCall(call, "scheduler");
 
 /** The option keys that make each signal call a declaration. */
 const SIGNAL_CALLS: ReadonlyMap<string, { keys: ReadonlySet<string>; signal: Exclude<keyof PlatformCodeSignals, "secrets"> }> = new Map([
     ["defineContainer", { keys: EGRESS_POLICY_KEYS, signal: "containerEgressPolicy" }],
-    // `defineStep(name, { handler, rollback })` — the compensation
-    // `@lunora/workflow` forwards to the host's `step.do`.
     // A hand-written worker hands `createShardDO` the thunk the builder's `.browser(...)` would otherwise emit.
-    ["createShardDO", { keys: BROWSER_KEY, signal: "browserConfigured" }],
-    ["defineStep", { keys: ROLLBACK_KEY, signal: "workflowRollback" }],
-    ["stream", { keys: DURABLE_KEY, signal: "durableStreams" }],
+    ["createShardDO", { keys: new Set(["browser"]), signal: "browserConfigured" }],
+    // `defineStep(name, { handler, rollback })`: the compensation `@lunora/workflow` forwards to the host's `step.do`.
+    ["defineStep", { keys: new Set(["rollback"]), signal: "workflowRollback" }],
+    ["stream", { keys: new Set(["durable"]), signal: "durableStreams" }],
 ] as const);
 
 /**
@@ -388,14 +372,14 @@ const declarationSignal = (sourceFile: SourceFile, call: CallExpression): keyof 
     // By the member, not the callee text: `defineApp()["browser"](…)` has the whole element access as its text.
     if (memberAccessOf(call.getExpression())?.member === "browser") {
         // Name check first: resolving the receiver walks declarations, which is quadratic over every call in a large file.
-        return isAppBuilderCall(sourceFile, call, "browser") ? "browserConfigured" : undefined;
+        return isAppBuilderCall(call, "browser") ? "browserConfigured" : undefined;
     }
 
     if (isSchedulerInstancesCall(sourceFile, call)) {
         return "schedulerInstances";
     }
 
-    return DECLARATION_SIGNALS[name] ?? (isDeliveryAuthorizationCall(sourceFile, call) ? "deliveryAuthorization" : undefined);
+    return DECLARATION_SIGNALS[name] ?? (isDeliveryAuthorizationCall(call) ? "deliveryAuthorization" : undefined);
 };
 
 /** The local names a file's imports bind: `import a, { b as c } from …` and `import * as d from …`. */
@@ -461,8 +445,8 @@ const readOutsideFileSignals = (
     return {
         browserConfigured:
             isAppHookImported(configFile) ||
-            configCalls.some((call) => isAppBuilderCall(configFile, call, "browser") || callSignal(configFile, call) === "browserConfigured"),
-        deliveryAuthorization: configCalls.some((call) => isDeliveryAuthorizationCall(configFile, call)),
+            configCalls.some((call) => isAppBuilderCall(call, "browser") || callSignal(configFile, call) === "browserConfigured"),
+        deliveryAuthorization: configCalls.some((call) => isDeliveryAuthorizationCall(call)),
         schedulerInstances: configCalls.some((call) => isSchedulerInstancesCall(configFile, call)),
     };
 };
@@ -505,12 +489,8 @@ const discoverPlatformSignals = (project: Project, lunoraDirectory: string, proj
         const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
 
         if (!signals.secrets || !signals.liveContext) {
-            // The sibling walk `discoverFeatureUsage` uses for the same job, not
-            // a third copy of it: it resolves the handler's context by binding,
-            // so `{ ctx: context }` and `{ ctx: { secrets } }` count as much as
-            // `ctx.secrets`. Reads spelled any other way used to slip past this
-            // gate into exactly the surface-that-throws-on-first-use the
-            // `secrets` rating exists to refuse. `ctx.live` gets the same treatment.
+            // Same walk as `discoverFeatureUsage`: it resolves the handler's context by binding, so
+            // `{ ctx: context }` and `{ ctx: { secrets } }` count as much as `ctx.secrets`.
             const contextReads = contextPropertiesRead(sourceFile);
 
             signals.secrets = signals.secrets || contextReads.has("secrets");

@@ -20,19 +20,13 @@
  *     snapshot loop is self-managing. Also *internal*; schedule it alongside
  *     `snapshot` as the second half of the PITR cron pair.
  *
- * Together with the `lunora backup restore` CLI these two actions close the
- * off-platform recovery loop:
- *   - **Table list is explicit.** Lunora has no `ctx.db.listTables()`, so a
- *     generic "snapshot everything" isn't reachable from an action context. You
- *     MUST keep {@link TABLES} in sync with your `lunora/schema.ts` — see the
- *     TODO below.
- *   - **Restore is out-of-band.** Pull an object back and feed it to
- *     `lunora backup restore <id|file>` — the CLI imports NDJSON through the
- *     admin `/apply` endpoint. It restores to the snapshot boundary, not to an
- *     arbitrary moment: there is no `--to` and no CDC replay on this path. For
- *     in-place time-travel to any point in the last 30 days use native PITR
- *     (`lunora backup pitr --at <ISO>`), which reads the platform's own change
- *     log rather than a snapshot.
+ * **Restore is out-of-band.** Pull an object back and feed it to
+ * `lunora backup restore <id|file>` — the CLI imports NDJSON through the
+ * admin `/apply` endpoint. It restores to the snapshot boundary, not to an
+ * arbitrary moment: there is no `--to` and no CDC replay on this path. For
+ * in-place time-travel to any point in the last 30 days use native PITR
+ * (`lunora backup pitr --at <ISO>`), which reads the platform's own change
+ * log rather than a snapshot.
  */
 import { definePolicies, definePolicy, rls } from "@lunora/server";
 
@@ -323,11 +317,6 @@ export const snapshot = internalAction
 
         const storage = createStorage({ bucket, bucketName: "default" });
 
-        // Said out loud, once per run, to the operator whose backup is short:
-        // `ctx.db` only sees this shard, and the returned counts cannot tell a
-        // partial snapshot from a deployment that genuinely has one shard. The
-        // platform's own exporter prints the same warning when it cannot fan
-        // out. Delete this if your schema declares no `.shardBy()` table.
         ctx.log.warn("backup/snapshot: reads through a shard-local `ctx.db`, so a `.shardBy()` deployment's other shards are NOT in this object", {
             remedy: "take whole-deployment snapshots with `lunora backup create --bucket`, or the platform's `backupCron`",
             tables: targets,
@@ -457,16 +446,8 @@ export const prune = internalAction
         const deleted: string[] = [];
         const kept: string[] = [];
 
-        // `index` is the newest-first rank, so `index < keepLast` protects the N
-        // most-recent objects.
         for (const [index, object] of objects.entries()) {
-            const withinAge =
-                cutoff === undefined
-                    ? // No keepDays rule → age never protects (only keepLast can).
-                      false
-                    : // Missing `uploaded` is treated as un-ageable → protected.
-                      object.uploaded === undefined || object.uploaded.getTime() >= cutoff;
-
+            const withinAge = cutoff !== undefined && (object.uploaded === undefined || object.uploaded.getTime() >= cutoff);
             const withinCount = keepLast !== undefined && index < keepLast;
 
             if (withinAge || withinCount) {

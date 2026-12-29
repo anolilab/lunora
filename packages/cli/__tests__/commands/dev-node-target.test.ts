@@ -55,6 +55,23 @@ vi.mock(import("node:fs"), async (importOriginal) => {
 /** The project's real `@lunora/platform-node`, which a test wraps to inject a failure. */
 const realPlatform = { checkNodeAppHost, createNodeAppHost, createNodeHttpServer, createNodeHyperdrive, createNodeSecretBindings } as unknown as PlatformNode;
 
+/** `realPlatform`, keeping the `env` the app host is created with. */
+const captureEnvPlatform = (): { env: () => Record<string, unknown> | undefined; platform: PlatformNode } => {
+    let env: Record<string, unknown> | undefined;
+
+    return {
+        env: () => env,
+        platform: {
+            ...realPlatform,
+            createNodeAppHost: (options) => {
+                ({ env } = options);
+
+                return realPlatform.createNodeAppHost(options);
+            },
+        },
+    };
+};
+
 /** The worker's reload debounce (`RELOAD_DEBOUNCE_MS` in node-dev-server.ts), which identifies its timer among the rest. */
 const RELOAD_DEBOUNCE_MS = 100;
 
@@ -77,6 +94,20 @@ export const add = mutation.input({ text: v.string() }).mutation(async ({ args, 
 
 export const tick = internalMutation.mutation(async ({ ctx }) => ctx.db.insert("notes", { text: "tick" }));
 `;
+
+const cronsSource = (expression: string): string => `import { cronJobs } from "@lunora/server";
+
+import { internal } from "./_generated/internal.js";
+
+const crons = cronJobs();
+
+crons.cron("tick", "${expression}", internal.notes.tick, {});
+
+export default crons;
+`;
+
+/** A worker entry that reads nothing generated, so it loads without a codegen session. */
+const PLAIN_WORKER_SOURCE = `export class ShardDO {\n    public async fetch(): Promise<Response> {\n        return new Response("shard");\n    }\n}\n\nexport default { fetch: async (): Promise<Response> => new Response("plain") };\n`;
 
 const writeFixture = (root: string, wrangler: Record<string, unknown> = {}): void => {
     mkdirSync(join(root, "lunora"));
@@ -357,20 +388,7 @@ describe("lunora dev --target node", () => {
         expect.assertions(2);
 
         writeFixture(workdir);
-        writeFileSync(
-            join(workdir, "lunora", "crons.ts"),
-            `import { cronJobs } from "@lunora/server";
-
-import { internal } from "./_generated/internal.js";
-
-const crons = cronJobs();
-
-crons.cron("tick", "* * * * *", internal.notes.tick, {});
-
-export default crons;
-`,
-            "utf8",
-        );
+        writeFileSync(join(workdir, "lunora", "crons.ts"), cronsSource("* * * * *"), "utf8");
 
         // Real time still passes, so the start-up I/O completes; the minute the cron waits for is the injected part.
         vi.useFakeTimers({ now: new Date("2026-11-01T12:00:30Z"), shouldAdvanceTime: true, toFake: ["Date", "setTimeout", "clearTimeout"] });
@@ -1074,11 +1092,7 @@ export default crons;
             writeFixture(workdir);
             // An entry that reads nothing generated: no codegen session runs first, so no late write of its can reach a watcher
             // and arm a reload of its own.
-            writeFileSync(
-                join(workdir, "src", "worker.ts"),
-                `export class ShardDO {\n    public async fetch(): Promise<Response> {\n        return new Response("shard");\n    }\n}\n\nexport default { fetch: async (): Promise<Response> => new Response("plain") };\n`,
-                "utf8",
-            );
+            writeFileSync(join(workdir, "src", "worker.ts"), PLAIN_WORKER_SOURCE, "utf8");
 
             const later = new Date(Date.now() + 60_000);
 
@@ -1224,11 +1238,7 @@ export default crons;
                 durable_objects: { bindings: [{ class_name: "ShardDO", name: "APP" }] },
                 migrations: [{ new_sqlite_classes: ["ShardDO"], tag: "v1" }],
             });
-            writeFileSync(
-                join(workdir, "lunora", "crons.ts"),
-                `import { cronJobs } from "@lunora/server";\n\nimport { internal } from "./_generated/internal.js";\n\nconst crons = cronJobs();\n\ncrons.cron("tick", "0 * * * *", internal.notes.tick, {});\n\nexport default crons;\n`,
-                "utf8",
-            );
+            writeFileSync(join(workdir, "lunora", "crons.ts"), cronsSource("0 * * * *"), "utf8");
 
             const dev = await startWorker();
 
@@ -1254,21 +1264,13 @@ export default crons;
             writeFixture(workdir, { secrets: { required: ["API-KEY", "stripe.key"] } });
             writeFileSync(join(workdir, ".dev.vars"), "API-KEY=dashed\nstripe.key=dotted\n", "utf8");
 
-            let env: Record<string, unknown> | undefined;
-            const platform: PlatformNode = {
-                ...realPlatform,
-                createNodeAppHost: (options) => {
-                    ({ env } = options);
-
-                    return realPlatform.createNodeAppHost(options);
-                },
-            };
+            const { env, platform } = captureEnvPlatform();
             const dev = await startWorker({ platform });
 
             try {
                 // The container needs environment-variable names, since it reads secrets from its environment; dev reads them as
                 // wrangler dev does.
-                expect(env).toMatchObject({ "API-KEY": "dashed", "stripe.key": "dotted" });
+                expect(env()).toMatchObject({ "API-KEY": "dashed", "stripe.key": "dotted" });
             } finally {
                 await dev.stop();
             }
@@ -1278,11 +1280,7 @@ export default crons;
             expect.assertions(2);
 
             writeFixture(workdir);
-            writeFileSync(
-                join(workdir, "lunora", "crons.ts"),
-                `import { cronJobs } from "@lunora/server";\n\nimport { internal } from "./_generated/internal.js";\n\nconst crons = cronJobs();\n\ncrons.cron("tick", "0 * * * *", internal.notes.tick, {});\n\nexport default crons;\n`,
-                "utf8",
-            );
+            writeFileSync(join(workdir, "lunora", "crons.ts"), cronsSource("0 * * * *"), "utf8");
 
             const dev = await startWorker();
             const schedules = (): string[] => {
@@ -1417,11 +1415,7 @@ export default crons;
 
             writeFixture(workdir);
             // An entry that reads nothing generated, so it loads before codegen has ever run.
-            writeFileSync(
-                join(workdir, "src", "worker.ts"),
-                `export class ShardDO {\n    public async fetch(): Promise<Response> {\n        return new Response("shard");\n    }\n}\n\nexport default { fetch: async (): Promise<Response> => new Response("plain") };\n`,
-                "utf8",
-            );
+            writeFileSync(join(workdir, "src", "worker.ts"), PLAIN_WORKER_SOURCE, "utf8");
 
             const { logger, next } = milestoneLogger();
             const worker = await startNodeDevWorker({ codegenWatch: false, logger, port: await findAvailablePort(18_870), projectRoot: workdir });
@@ -1544,19 +1538,11 @@ export default crons;
 
             writeFixture(workdir, { vars: { LIMIT: 3, NESTED: { enabled: true }, NOTHING: null, ON: false } });
 
-            let env: Record<string, unknown> | undefined;
-            const platform: PlatformNode = {
-                ...realPlatform,
-                createNodeAppHost: (options) => {
-                    ({ env } = options);
-
-                    return realPlatform.createNodeAppHost(options);
-                },
-            };
+            const { env, platform } = captureEnvPlatform();
             const dev = await startWorker({ platform });
 
             try {
-                expect(env).toMatchObject({ LIMIT: 3, NESTED: { enabled: true }, NOTHING: null, ON: false });
+                expect(env()).toMatchObject({ LIMIT: 3, NESTED: { enabled: true }, NOTHING: null, ON: false });
             } finally {
                 await dev.stop();
             }
@@ -1567,24 +1553,18 @@ export default crons;
 
             writeFixture(workdir, { vars: { "API-URL": "https://api.local", "app.mode": "demo", constructor: "c", prototype: "p" } });
 
-            let env: Record<string, unknown> | undefined;
-            const platform: PlatformNode = {
-                ...realPlatform,
-                createNodeAppHost: (options) => {
-                    ({ env } = options);
-
-                    return realPlatform.createNodeAppHost(options);
-                },
-            };
+            const { env, platform } = captureEnvPlatform();
             const dev = await startWorker({ platform });
 
             try {
+                const values = env();
+
                 // Own string properties, not what Object.prototype carries under those names.
                 expect(
                     Object.fromEntries(
                         ["API-URL", "app.mode", "constructor", "prototype"].map((name) => [
                             name,
-                            env !== undefined && Object.hasOwn(env, name) ? env[name] : null,
+                            values !== undefined && Object.hasOwn(values, name) ? values[name] : null,
                         ]),
                     ),
                 ).toStrictEqual({ "API-URL": "https://api.local", "app.mode": "demo", constructor: "c", prototype: "p" });

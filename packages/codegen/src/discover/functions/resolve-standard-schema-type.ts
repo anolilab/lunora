@@ -4,7 +4,7 @@ import type { StandardSchemaSide } from "../../parse-validator";
 import { recordErasedOutput } from "../erased-returns";
 import { admitsUndefined, inputAdmitsUndefined } from "./internal/admits-undefined";
 import isAnyDegraded from "./internal/any-token";
-import { canonicalTypeText } from "./internal/canonical-type-text";
+import canonicalTypeText from "./internal/canonical-type-text";
 import standardTypesSide from "./internal/standard-types-side";
 import { expandUnreachableType, referencesUnreachableLocalType } from "./internal/type-expansion";
 

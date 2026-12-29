@@ -10,12 +10,13 @@
  * ENTRYPOINT (so SIGTERM reaches the process during rolling deploys), an
  * EXPOSEd port (required by local dev), and a linux/amd64 base.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { createTemplate } from "@visulima/vis/generate";
 
-import { camelCase, kebabCase } from "./_helpers/case";
+import { appendDeclaration } from "./_helpers/append-declaration";
+import { camelCase, dashCase } from "./_helpers/case";
 import { nestFile, wireWorkerEntryReexport } from "./_helpers/wire-worker-entry";
 
 const DEFAULT_PORT = 8080;
@@ -92,7 +93,7 @@ export default createTemplate({
         }
 
         const exportName = camelCase(raw);
-        const directoryName = kebabCase(raw);
+        const directoryName = dashCase(raw);
         const directory = `containers/${directoryName}`;
         const containersPath = join(builtins.dest_dir, "lunora", "containers.ts");
 
@@ -129,16 +130,10 @@ export default createTemplate({
             };
         }
 
-        const original = readFileSync(containersPath, "utf8");
-
-        if (new RegExp(String.raw`\bexport\s+const\s+${exportName}\b`, "u").test(original)) {
-            throw new Error(`container "${exportName}" already exists in ${containersPath} — pick a different name.`);
-        }
-
-        const separator = original.endsWith("\n") ? "\n" : "\n\n";
+        const content = appendDeclaration(containersPath, [exportName], "container", definitionFor(exportName, directory));
 
         return {
-            files: { ...dockerFiles, ...entryFiles, lunora: { "containers.ts": `${original}${separator}${definitionFor(exportName, directory)}` } },
+            files: { ...dockerFiles, ...entryFiles, lunora: { "containers.ts": content } },
             filesMeta: { "lunora/containers.ts": { force: true }, ...entryMeta },
             suggestions: [`Added container "${exportName}" to lunora/containers.ts.`, ...suggestions],
         };

@@ -20,12 +20,11 @@
  * Every read is best-effort: a missing file, malformed JSON, or unexpected
  * shape all collapse to `undefined` so a stale link never throws mid-command.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import type { ParseError } from "jsonc-parser";
 import { parse as parseJsonc } from "jsonc-parser";
-
-import join from "./path";
 
 /** Directory holding per-checkout Lunora state (gitignored by convention). */
 const LINKED_PROJECT_DIR = ".lunora";
@@ -68,10 +67,6 @@ const stringField = (record: Record<string, unknown>, key: string): string | und
  */
 const readLinkedProject = (projectRoot: string): LinkedProject | undefined => {
     const path = join(projectRoot, LINKED_PROJECT_FILE);
-
-    if (!existsSync(path)) {
-        return undefined;
-    }
 
     let text: string;
 

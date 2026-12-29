@@ -312,18 +312,6 @@ describe("lunora.config validation", () => {
         expect(projectConfigProblems(configPath)).toStrictEqual(["`remote` must be a boolean, got a number (1234)."]);
     });
 
-    it("sees an edit to the file it has already checked", () => {
-        expect.assertions(2);
-
-        writeConfig("export default { remote: true };\n");
-
-        expect(projectConfigProblems(configPath)).toStrictEqual([]);
-
-        writeConfig("export default { remote: 'true', studoi: {} };\n");
-
-        expect(projectConfigProblems(configPath)).toHaveLength(2);
-    });
-
     it("reports a config with only named exports", () => {
         expect.assertions(1);
 

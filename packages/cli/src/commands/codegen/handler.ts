@@ -190,25 +190,14 @@ const runCodegenWithClasses = (options: CodegenCommandOptions): { declared?: Dec
 const runCodegenCommand = (options: CodegenCommandOptions): CodegenCommandResult => runCodegenWithClasses(options).result;
 
 /**
- * Warn about declared containers/workflows/agents the worker entry never
- * re-exports.
+ * Warn about declared containers/workflows/agents the worker entry never re-exports: `tsc`, codegen and tests all pass,
+ * and only wrangler rejects the `class_name`, at deploy.
  *
- * The gap is invisible to everything codegen itself can see: `tsc` is clean,
- * codegen is clean, the tests pass, and wrangler only rejects the unexported
- * `class_name` at deploy — so a project can ship workflows that have no workflow
- * to run. The dev server raises it in the error overlay and `build`/`deploy`
- * warn, but a project that drives its own dev server and deploys through its own
- * IaC runs neither, and `lunora codegen` was the one command it does run that
- * stayed silent.
+ * A warning, not a non-zero exit: codegen runs on every file save, and failing while the entry is half wired would fail
+ * the edit fixing it. `doctor`, `prepare` and `deploy` do fail on it.
  *
- * A warning rather than a non-zero exit, deliberately: codegen runs on every
- * file save, and a hard failure between declaring a workflow and wiring the entry
- * would fail the edit that is halfway through fixing it. `doctor`, `prepare` and
- * `deploy` all still fail on it, which is where failing is useful.
- *
- * Lives in the command wrapper, not in `runCodegenCommand`, because inference is
- * async and that function is a published sync entry point for exactly the IaC
- * callers this helps — see `concepts/monorepos-and-iac`.
+ * Lives in the command wrapper because inference is async and `runCodegenCommand` is a published sync entry point for
+ * IaC callers (see `concepts/monorepos-and-iac`).
  */
 const warnAboutExportGaps = async (projectRoot: string, logger: Logger, declared: DeclaredClasses | undefined, schemaDirectory: string): Promise<void> => {
     let gaps: ReadonlyArray<ExportGap>;
@@ -216,12 +205,7 @@ const warnAboutExportGaps = async (projectRoot: string, logger: Logger, declared
     try {
         gaps = collectExportGaps(await inferExportedClasses({ declared, projectRoot, schemaDir: schemaDirectory }));
     } catch (error: unknown) {
-        // Best-effort: inference failures are owned by the commands that gate on
-        // them, so this does not fail the run. It is still SAID, though —
-        // returning silently made a skipped check indistinguishable from a clean
-        // one, which is the same shape of quiet as the gap it looks for. A
-        // project whose entry this cannot resolve would read `lunora codegen` as
-        // proof its workflows are wired and find out at deploy.
+        // Best-effort: the commands that gate on inference own its failures. Still said, so a skipped check does not read as a clean one.
         logger.warn(
             `could not check whether declared containers/workflows/agents are re-exported by the worker entry: ` +
                 `${error instanceof Error ? error.message : String(error)}. Run \`lunora doctor\` to check explicitly.`,
@@ -240,22 +224,10 @@ const warnAboutExportGaps = async (projectRoot: string, logger: Logger, declared
 };
 
 /**
- * Keep the project's linters and formatters skipping what codegen just wrote.
+ * Keep the project's linters and formatters skipping what codegen wrote, for projects that adopted Lunora without `init`.
  *
- * `init` offers this and `add` re-applies it, which covers a project scaffolded
- * by Lunora. It missed the projects that adopted Lunora INTO an existing
- * codebase — they never run `init`, so nothing ever told their linter about
- * `_generated/`, and the first `lint` after adoption buries the real findings
- * under thousands of generated-file errors. Every such project runs codegen.
- *
- * Deliberately on the COMMAND, not in `runCodegen`: the dev watcher calls the
- * library directly on every save, and re-reading four config files per keystroke
- * to write nothing is not worth it. Once per explicit `lunora codegen` is.
- *
- * Detection-driven with no prompt, like `add`: the tools present in the project
- * answer the question, and every writer is idempotent, so the common case is
- * silent. Best-effort — a lint config this cannot safely edit is reported as
- * something to paste, never a failed codegen.
+ * On the command, not in `runCodegen`: the dev watcher calls the library on every save, so this runs only on an explicit
+ * `lunora codegen`. Best-effort: a lint config that cannot be edited safely is reported, never a failed codegen.
  */
 const syncLintIgnores = (projectRoot: string, logger: Logger): void => {
     try {
@@ -272,7 +244,7 @@ const execute: CommandHandler<CodegenOptions> = defineHandler<CodegenOptions, Co
         apiSpec: parseApiSpec(options.apiSpec),
         cwd,
         format,
-        lazyFunctions: resolveLazyFunctions(options.lazyFunctions),
+        lazyFunctions: options.lazyFunctions,
         logger,
         strictAdvisories: options.strictAdvisories,
         target: options.target,
@@ -282,21 +254,15 @@ const execute: CommandHandler<CodegenOptions> = defineHandler<CodegenOptions, Co
     // `--format json` mode stdout carries only the serialized result, so the
     // warning goes to the same stderr logger the rest of the run's prose uses.
     //
-    // Only when generation actually ran. `runCodegenCommand` returns early with
-    // an empty `outputDirectory` for an invalid `--format` or an unresolved
-    // `--target`, and scanning then stacks export-gap warnings on top of the
-    // real error — about a codegen that never happened. `outputDirectory` is the
-    // signal rather than `result.error`, which is also set for a platform
-    // diagnostic raised AFTER a successful emit, where the warning still applies.
+    // Only when generation ran, which `outputDirectory` signals. `result.error` would not: it is also set for a
+    // platform diagnostic raised after a successful emit, where these warnings still apply.
     if (result.outputDirectory !== "") {
-        const commandLogger = logger;
-
-        syncLintIgnores(cwd, commandLogger);
-        await warnAboutExportGaps(cwd, commandLogger, declared, schemaDirectory);
+        syncLintIgnores(cwd, logger);
+        await warnAboutExportGaps(cwd, logger, declared, schemaDirectory);
         // Lunora keeps wrangler.jsonc in step with what codegen emits; a `cf`
         // config beside it never is (#964). Once per process tree.
         warnCloudflareCliConfigOnce(cwd, (message) => {
-            commandLogger.warn(message);
+            logger.warn(message);
         });
     }
 

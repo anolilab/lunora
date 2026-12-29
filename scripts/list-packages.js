@@ -41,7 +41,7 @@ const readCategory = async (packageDir) => {
 
 /**
  * Finds every publishable package directly under `packages/` (one level deep, flat layout).
- * @returns {Promise<Array<{name: string, version: string, description: string, path: string, category: string}>>}
+ * @returns {Promise<Array<{name: string, description: string, path: string, category: string}>>}
  */
 const findPackages = async () => {
     const packages = [];
@@ -69,7 +69,6 @@ const findPackages = async () => {
 
         packages.push({
             name: packageJson.name,
-            version: packageJson.version || "",
             description: packageJson.description || "",
             path: `packages/${entry.name}`,
             category: await readCategory(packageDir),
@@ -200,7 +199,7 @@ const replaceTableContent = (readmeContent, newContent) => {
 const listPackages = async () => {
     const packages = await findPackages();
 
-    /** @type {Record<string, Array<{name: string, version: string, description: string, path: string, category: string}>>} */
+    /** @type {Record<string, Array<{name: string, description: string, path: string, category: string}>>} */
     const packagesByCategory = {};
     for (const pkg of packages) {
         (packagesByCategory[pkg.category] ||= []).push(pkg);

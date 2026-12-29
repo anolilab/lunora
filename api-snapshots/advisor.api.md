@@ -1059,30 +1059,6 @@ interface AdvisorWranglerVariable {
 }
 ```
 
-### `AnalyticsMetricsOptions` (interface)
-
-```ts
-interface AnalyticsMetricsOptions {
-    dataset: string;
-    declaredIndexes?: ReadonlyArray<{
-        index: string;
-        table: string;
-    }>;
-    group?: string;
-    since: string;
-}
-```
-
-### `AnalyticsMetricsSource` (interface)
-
-```ts
-interface AnalyticsMetricsSource {
-    query: (sql: string, params: Readonly<Record<string, string>>) => Promise<{
-        rows: ReadonlyArray<Record<string, unknown>>;
-    }>;
-}
-```
-
 ### `AnalyticsRuntimeMetrics` (interface)
 
 ```ts

@@ -122,17 +122,10 @@ const tables = (files: Record<string, string>) => {
     return discoverSchema(new Project({ skipAddingFilesFromTsConfig: true }), join(root, "lunora", "schema.ts"), root).tables;
 };
 
-const tableNames = (files: Record<string, string>): string[] => {
-    mkdirSync(join(root, "lunora"), { recursive: true });
-
-    for (const [name, source] of Object.entries(files)) {
-        writeFileSync(join(root, "lunora", name), source);
-    }
-
-    const schema = discoverSchema(new Project({ skipAddingFilesFromTsConfig: true }), join(root, "lunora", "schema.ts"), root);
-
-    return schema.tables.map((table) => table.name).toSorted((a, b) => a.localeCompare(b));
-};
+const tableNames = (files: Record<string, string>): string[] =>
+    tables(files)
+        .map((table) => table.name)
+        .toSorted((a, b) => a.localeCompare(b));
 
 describe("discoverSchema — .extend(component.extension) over a package factory", () => {
     beforeEach(() => {

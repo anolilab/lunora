@@ -69,13 +69,9 @@ interface PrepareCommandResult {
 /**
  * `lunora prepare` — get the project ready for deployment without booting Vite.
  *
- * The whole command is now the shared pre-deploy pipeline, stopped before
- * anything ships. It used to be a second implementation of the same five steps,
- * and the two had drifted: only `deploy` gated on ERROR-level advisories, so a CI
- * job could run `lunora prepare`, go green, and still be rejected by the deploy
- * it exists to pre-check. They also provisioned by different routes.
+ * The shared pre-deploy pipeline, stopped before anything ships.
  *
- * What `prepare` still does NOT do, which is the line between the two commands:
+ * What `prepare` does NOT do, which is the line between the two commands:
  * no container image build or push, and no bundle or deploy. Its smoke check
  * does start a local `wrangler dev`, the same one `deploy` runs, so it answers
  * "would this deploy?" without producing a bundle.
@@ -137,7 +133,7 @@ const execute: CommandHandler<PrepareOptions> = defineHandler<PrepareOptions>(({
     runPrepareCommand({
         allowSchemaDrift: options.allowSchemaDrift === true,
         apiSpec: parseApiSpec(options.apiSpec),
-        lazyFunctions: resolveLazyFunctions(options.lazyFunctions),
+        lazyFunctions: options.lazyFunctions,
         cwd,
         logger,
         smokeLoad: options.smokeLoad,

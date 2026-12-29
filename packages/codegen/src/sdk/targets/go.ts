@@ -14,8 +14,7 @@
  * <out>/lunoraapi/    the generated surface, package lunoraapi
  * ```
  *
- * The generated import used to be `github.com/anolilab/lunora-go/lunora`, which
- * does not exist; it now names the emitted module, so the copy resolves with no
+ * The generated import names the emitted module, so the copy resolves with no
  * network. A consumer wires it in with two lines:
  *
  * ```
@@ -39,12 +38,10 @@
  */
 
 import type { SdkMethod, SdkNamespace } from "../spec";
-import { argsChoice, commentText, generatedHeaderLines, stringLiteral, toPascalCase } from "../spec";
+import { argsChoice, closeOverMentions, commentedHeader, commentText, stringLiteral, toPascalCase } from "../spec";
 import type { SdkRenderInput, SdkTarget } from "../target";
 
-const GENERATED_HEADER = `${generatedHeaderLines("go")
-    .map((line) => `// ${line}`)
-    .join("\n")}\n\n`;
+const GENERATED_HEADER = commentedHeader("go", "//");
 
 /** The package generated code lives in, and the directory it is written to. */
 const PACKAGE_NAME = "lunoraapi";
@@ -69,10 +66,6 @@ const GO_DIRECTIVE = "1.22";
  */
 const memberName = (raw: string): string => toPascalCase(raw);
 
-// A function whose args no model can express (a `v.bigint()`/`v.bytes()` schema, or
-// a shape this backend could not name) still TAKES arguments — wire-shaped ones.
-// Dropping the parameter made those functions uncallable with arguments, which is
-// what the JVM targets already got right.
 /** One function as an exported method posting the RPC envelope. */
 const renderCall = (namespaceType: string, method: SdkMethod): string => {
     const argument = argsChoice(method, { none: "", typed: (type) => `args ${type}, `, untyped: "args any, " });
@@ -164,21 +157,9 @@ const unionModels = (models: string): Set<string> => {
         declarations.set(match[1] as string, match[2] as string);
     }
 
-    const broken = new Set([...declarations].filter(([, body]) => body.startsWith("struct {\n\t") && !body.includes("`")).map(([name]) => name));
-    let grew = true;
+    const unions = [...declarations].filter(([, body]) => body.startsWith("struct {\n\t") && !body.includes("`")).map(([name]) => name);
 
-    while (grew) {
-        grew = false;
-
-        for (const [name, body] of declarations) {
-            if (!broken.has(name) && [...broken].some((other) => new RegExp(String.raw`\b${other}\b`, "u").test(body))) {
-                broken.add(name);
-                grew = true;
-            }
-        }
-    }
-
-    return broken;
+    return closeOverMentions(declarations, unions);
 };
 
 const render = ({ models, namespaces: declared }: SdkRenderInput): Record<string, string> => {

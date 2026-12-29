@@ -42,11 +42,7 @@ const constBuilderInitializer = (root: Node | undefined): CallExpression | undef
  * builder is followed, up to three hops, so `const base = mutation.use(x); base.mutation(h)`
  * carries `x`.
  *
- * This walk was written out longhand in eight places, in three dialects that
- * disagreed about whether to unwrap `(x)` / `x as T` and about what a
- * non-property-access callee means — so a cast mid-chain was invisible to some
- * callers and fatal to others, and a fix applied to one dialect left the rest
- * drifting. One walk, one unwrapping policy, one termination policy.
+ * The one walk for builder chains, so there is one unwrapping and termination policy.
  *
  * Steps come back TERMINAL-FIRST (the order the chain reads leftward), which is
  * what the "last one written wins" rules downstream depend on: the first
@@ -59,14 +55,14 @@ const constBuilderInitializer = (root: Node | undefined): CallExpression | undef
  */
 const walkBuilderChain = (receiver: Node): { root: Node | undefined; steps: BuilderChainStep[] } => {
     const steps: BuilderChainStep[] = [];
-    let current: Node | undefined = unwrapExpression(receiver);
+    let current: Node = unwrapExpression(receiver);
     let hops = 0;
 
     for (;;) {
-        while (current && TsNode.isCallExpression(current)) {
-            const callee = unwrapExpression(current.getExpression());
+        while (TsNode.isCallExpression(current)) {
+            const callee: Node = unwrapExpression(current.getExpression());
 
-            if (!callee || !TsNode.isPropertyAccessExpression(callee)) {
+            if (!TsNode.isPropertyAccessExpression(callee)) {
                 return { root: undefined, steps };
             }
 
@@ -74,7 +70,7 @@ const walkBuilderChain = (receiver: Node): { root: Node | undefined; steps: Buil
             current = unwrapExpression(callee.getExpression());
         }
 
-        const bound = hops < MAX_CONST_BUILDER_HOPS ? constBuilderInitializer(current) : undefined;
+        const bound: Node | undefined = hops < MAX_CONST_BUILDER_HOPS ? constBuilderInitializer(current) : undefined;
 
         if (!bound) {
             return { root: current, steps };
@@ -144,10 +140,7 @@ const chainHasStep = (receiver: TsNode, method: string): boolean => builderChain
  * `.<method>(<wrappedCallee>(...))` step — e.g. `.use(mask(...))` or `.use(rls(...))`.
  *
  * Shares `wrappedCallsInChain` with `rlsCallsInChain` / `maskCallsInChain` so all
- * three answer the same question the same way. They had drifted: those two
- * resolved an import alias and this one compared callee text, so under
- * `import { rls as rowLevel }` a procedure read `usesRls: true` to
- * `discoverRlsProcedures` and `usesRls: false` to the feeders built on this.
+ * three answer the same question the same way, import aliases included.
  */
 const chainUsesWrappedCall = (receiver: TsNode, method: string, wrappedCallee: string): boolean =>
     wrappedCallsInChain(receiver, method, wrappedCallee).length > 0;

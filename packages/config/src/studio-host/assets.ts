@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, isAbsolute, join, normalize, relative } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { StudioAssets, WarnLogger } from "./types";
 
@@ -71,8 +71,7 @@ export const resolveStandaloneDirectory = (resolveFrom: string = import.meta.url
  * `directory`, or `undefined` when the name would escape it. Pure path math (no
  * I/O): the path-traversal guard behind {@link readStandaloneAsset}, extracted so
  * it can be unit-tested directly. Rejects empty names, `.`/`..`, path separators,
- * NUL, and any resolved path that isn't a lone segment inside `directory` (a
- * parent escape, an absolute path, or a nested subdirectory).
+ * and NUL.
  */
 export const resolveContainedFile = (directory: string, fileName: string): string | undefined => {
     // A servable asset is a lone filename: reject separators, NUL, and the `.`/`..`
@@ -81,17 +80,7 @@ export const resolveContainedFile = (directory: string, fileName: string): strin
         return undefined;
     }
 
-    const resolved = normalize(join(directory, fileName));
-    const relativePath = relative(directory, resolved);
-
-    // Belt-and-suspenders after resolving: the result must be a non-empty lone
-    // segment directly under `directory` — no parent escape, no absolute path, no
-    // nested separator.
-    if (relativePath === "" || relativePath.startsWith("..") || isAbsolute(relativePath) || relativePath.includes("/") || relativePath.includes("\\")) {
-        return undefined;
-    }
-
-    return resolved;
+    return join(directory, fileName);
 };
 
 /**

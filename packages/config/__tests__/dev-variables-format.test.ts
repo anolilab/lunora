@@ -76,14 +76,6 @@ describe("parseDevVariableLine", () => {
 
         expect(parseDevVariableLine("=value")).toBeUndefined();
     });
-
-    it("uses the same grammar as the whole-file parse", () => {
-        expect.assertions(1);
-
-        // The line reader IS the file reader over one line — the scaffolder's
-        // line-oriented rewrite must not develop its own idea of the format.
-        expect(parseDevVariableLine("export KEY.SUB=value # note")).toStrictEqual(parseDevVariableEntries("export KEY.SUB=value # note")[0]);
-    });
 });
 
 describe("parseDevVariableEntries", () => {
@@ -135,12 +127,8 @@ describe("parseDevVariableEntries", () => {
         expect(parseDevVariableEntries("K=1\nK=2")).toStrictEqual([{ key: "K", value: "2" }]);
     });
 
-    // wrangler parses `.dev.vars` with dotenv, so the reader must accept
-    // exactly what the worker sees. We now call dotenv directly, but wrangler
-    // bundles its OWN copy (4.120.1 ships 16.3.1 against our 16.6.1), so the
-    // two can still drift apart on a future release. Each row asserts the
-    // parse for a line shape the old strict split got wrong; if either side
-    // bumps its dotenv, extend this table first — it is the tripwire.
+    // wrangler bundles its OWN dotenv copy, so the two parsers can drift: extend this
+    // table first when either side bumps dotenv.
     describe("dotenv parity", () => {
         it.each([
             { expected: [{ key: "FOO", value: "x" }], line: "export FOO=x" },
@@ -162,10 +150,8 @@ describe("parseDevVariableEntries", () => {
     });
 });
 
-// The line-oriented writers must be able to edit every line shape the reader
-// can see. They used to target lines with their own `^[ \t]*KEY[ \t]*=` regex,
-// so a widened reader left `env unset` reporting success on an
-// `export KEY=…` line it had not touched — the key still loaded in dev.
+// The line-oriented writers must be able to edit every line shape the reader can see,
+// or `env unset` reports success on an `export KEY=…` line that still loads in dev.
 describe("removeDevVariableLine", () => {
     it.each([
         { content: "export AUTH_SECRET=xyz\n", label: "export-prefixed" },

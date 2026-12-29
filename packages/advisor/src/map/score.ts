@@ -69,9 +69,6 @@ const LEVEL_RANK: Readonly<Record<Level, number>> = { ERROR: 3, INFO: 1, WARN: 2
  */
 const normalizeWeight = (weight: number): number => (Number.isFinite(weight) && weight >= 0 ? weight : 0);
 
-/** Penalty for one finding, from its severity. */
-const weightFor = (level: Level): number => DEFAULT_WEIGHT_BY_LEVEL[level];
-
 /** Keep the worse of two severities when one rule fires more than once on a procedure. */
 const worstLevel = (a: Level, b: Level): Level => (LEVEL_RANK[a] >= LEVEL_RANK[b] ? a : b);
 
@@ -147,15 +144,4 @@ const coverageFromScore = (score: number): Exclude<Coverage, "exempt"> => {
     return score >= FAILING_FLOOR ? "warned" : "failing";
 };
 
-export {
-    coverageFromScore,
-    DEFAULT_WEIGHT_BY_LEVEL,
-    gradeFromScore,
-    normalizeWeight,
-    procedureWeight,
-    projectWeight,
-    scoreGlobal,
-    scoreProcedure,
-    weightFor,
-    worstLevel,
-};
+export { coverageFromScore, DEFAULT_WEIGHT_BY_LEVEL, gradeFromScore, procedureWeight, projectWeight, scoreGlobal, scoreProcedure, worstLevel };

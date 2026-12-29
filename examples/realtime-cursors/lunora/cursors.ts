@@ -1,6 +1,7 @@
 import { rateLimit } from "lunorash/ratelimit";
 
-import type { Id, MutationCtx } from "./_generated/server";
+import type { Doc as Document_ } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
 import { mutation, query, v } from "./_generated/server";
 import { makeRateLimiter } from "./ratelimit/schema";
 
@@ -18,31 +19,18 @@ import { makeRateLimiter } from "./ratelimit/schema";
 const limiter = (ctx: MutationCtx) => makeRateLimiter(ctx);
 const byCaller = { key: (ctx: { ip?: string }): string => ctx.ip ?? "anon" };
 
-interface CursorDocument {
-    _id: Id<"cursors">;
-    color: string;
-    lastSeen: number;
-    name: string;
-    roomId: string;
-    sessionId: string;
-    x: number;
-    y: number;
-}
-
 /**
  * List every cursor in the room. Because the table is `.shardBy("roomId")`,
  * this query lands on the single DO that owns the room — there is no
  * cross-shard fan-out and every connected client subscribes to the same
  * stream of deltas.
  */
-export const listCursors = query.input({ roomId: v.string().max(64) }).query(async ({ args: { roomId }, ctx }): Promise<CursorDocument[]> => {
-    const rows = await ctx.db
+export const listCursors = query.input({ roomId: v.string().max(64) }).query(async ({ args: { roomId }, ctx }): Promise<Document_<"cursors">[]> =>
+    ctx.db
         .query("cursors")
         .withIndex("by_room_session", (q) => q.eq("roomId", roomId))
-        .collect();
-
-    return rows;
-});
+        .collect(),
+);
 
 /**
  * Upsert a participant into the room. The mutation falls back to insert if

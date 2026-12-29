@@ -218,8 +218,8 @@ describe("bundleMetaPlugin", () => {
         expect(meta.inputs["my#app/src/data.txt"]?.bytes).toBe(5);
     });
 
-    it("writes no metafile when a second server environment writes in the same build, rather than guessing which is the app's", () => {
-        expect.assertions(1);
+    it("writes no metafile and warns, naming both environments, when a second server environment writes in the same build", () => {
+        expect.assertions(3);
 
         const plugin = bundleMetaPlugin(projectRoot);
         const generateBundle = plugin.generateBundle as (this: unknown, options: unknown, bundle: unknown) => void;
@@ -229,20 +229,8 @@ describe("bundleMetaPlugin", () => {
         generateBundle.call({ environment: { name: "app" }, getModuleInfo: () => undefined, warn }, {}, bundle);
         generateBundle.call({ environment: { name: "service" }, getModuleInfo: () => undefined, warn }, {}, bundle);
 
+        // Guessing which environment is the app's would be worse than writing nothing.
         expect(existsSync(join(projectRoot, DEFAULT_BUNDLE_META_PATH))).toBe(false);
-    });
-
-    it("warns, naming both environments, when a second server environment leaves no metafile", () => {
-        expect.assertions(2);
-
-        const plugin = bundleMetaPlugin(projectRoot);
-        const generateBundle = plugin.generateBundle as (this: unknown, options: unknown, bundle: unknown) => void;
-        const bundle = { "index.js": chunk({}) };
-        const warn = vi.fn<(message: string) => void>();
-
-        generateBundle.call({ environment: { name: "app" }, getModuleInfo: () => undefined, warn }, {}, bundle);
-        generateBundle.call({ environment: { name: "service" }, getModuleInfo: () => undefined, warn }, {}, bundle);
-
         expect(warn).toHaveBeenCalledTimes(1);
         expect(String(warn.mock.calls[0]?.[0])).toMatch(/"service"[\s\S]*"app"[\s\S]*no bundle-meta\.json is written/);
     });

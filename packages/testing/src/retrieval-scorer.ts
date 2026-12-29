@@ -95,6 +95,18 @@ const assertK = (k: number | undefined, label: string): void => {
     }
 };
 
+/** Build a scorer over each sample's retrieval pair, failing closed when the case declares no gold ids. */
+const defineScorer = (name: string, options: RetrievalScorerOptions | undefined, judge: (pair: RetrievalPair) => ScoreResult): Scorer => {
+    return {
+        name,
+        score: (sample): ScoreResult => {
+            const pair = readPair(sample, options);
+
+            return pair === undefined ? noGoldVerdict(options) : judge(pair);
+        },
+    };
+};
+
 /** The first `k` retrieved ids, or all of them when no cutoff is set. */
 const windowOf = (pair: RetrievalPair, k: number | undefined): ReadonlyArray<string> => (k === undefined ? pair.retrieved : pair.retrieved.slice(0, k));
 
@@ -154,20 +166,11 @@ const idealGainOf = (count: number): number => {
 const recallAtK = (k?: number, options?: RetrievalScorerOptions): Scorer => {
     assertK(k, "recallAtK");
 
-    return {
-        name: k === undefined ? "recall" : `recall@${String(k)}`,
-        score: (sample): ScoreResult => {
-            const pair = readPair(sample, options);
+    return defineScorer(k === undefined ? "recall" : `recall@${String(k)}`, options, (pair) => {
+        const hits = countHits(windowOf(pair, k), pair.relevant);
 
-            if (pair === undefined) {
-                return noGoldVerdict(options);
-            }
-
-            const hits = countHits(windowOf(pair, k), pair.relevant);
-
-            return { reason: `${String(hits)}/${String(pair.relevant.size)} gold ids retrieved`, score: hits / pair.relevant.size };
-        },
-    };
+        return { reason: `${String(hits)}/${String(pair.relevant.size)} gold ids retrieved`, score: hits / pair.relevant.size };
+    });
 };
 
 /**
@@ -181,26 +184,17 @@ const recallAtK = (k?: number, options?: RetrievalScorerOptions): Scorer => {
 const precisionAtK = (k?: number, options?: RetrievalScorerOptions): Scorer => {
     assertK(k, "precisionAtK");
 
-    return {
-        name: k === undefined ? "precision" : `precision@${String(k)}`,
-        score: (sample): ScoreResult => {
-            const pair = readPair(sample, options);
+    return defineScorer(k === undefined ? "precision" : `precision@${String(k)}`, options, (pair) => {
+        const window = windowOf(pair, k);
 
-            if (pair === undefined) {
-                return noGoldVerdict(options);
-            }
+        if (window.length === 0) {
+            return { reason: "nothing retrieved", score: 0 };
+        }
 
-            const window = windowOf(pair, k);
+        const hits = countHits(window, pair.relevant);
 
-            if (window.length === 0) {
-                return { reason: "nothing retrieved", score: 0 };
-            }
-
-            const hits = countHits(window, pair.relevant);
-
-            return { reason: `${String(hits)}/${String(window.length)} retrieved ids are gold`, score: hits / window.length };
-        },
-    };
+        return { reason: `${String(hits)}/${String(window.length)} retrieved ids are gold`, score: hits / window.length };
+    });
 };
 
 /**
@@ -211,22 +205,12 @@ const precisionAtK = (k?: number, options?: RetrievalScorerOptions): Scorer => {
  * at rank 20 counts the same as rank 1 for recall@20, but only one of those
  * survives a context-window trim or a model that skims the top of its prompt.
  */
-const mrrScorer = (options?: RetrievalScorerOptions): Scorer => {
-    return {
-        name: "mrr",
-        score: (sample): ScoreResult => {
-            const pair = readPair(sample, options);
+const mrrScorer = (options?: RetrievalScorerOptions): Scorer =>
+    defineScorer("mrr", options, (pair) => {
+        const rank = pair.retrieved.findIndex((id) => pair.relevant.has(id));
 
-            if (pair === undefined) {
-                return noGoldVerdict(options);
-            }
-
-            const rank = pair.retrieved.findIndex((id) => pair.relevant.has(id));
-
-            return rank === -1 ? { reason: "no gold id retrieved", score: 0 } : { reason: `first gold id at rank ${String(rank + 1)}`, score: 1 / (rank + 1) };
-        },
-    };
-};
+        return rank === -1 ? { reason: "no gold id retrieved", score: 0 } : { reason: `first gold id at rank ${String(rank + 1)}`, score: 1 / (rank + 1) };
+    });
 
 /**
  * Normalized Discounted Cumulative Gain scorer — relevance discounted
@@ -243,35 +227,21 @@ const mrrScorer = (options?: RetrievalScorerOptions): Scorer => {
 const ndcgAtK = (k?: number, options?: RetrievalScorerOptions): Scorer => {
     assertK(k, "ndcgAtK");
 
-    return {
-        name: k === undefined ? "ndcg" : `ndcg@${String(k)}`,
-        score: (sample): ScoreResult => {
-            const pair = readPair(sample, options);
+    return defineScorer(k === undefined ? "ndcg" : `ndcg@${String(k)}`, options, (pair) => {
+        const window = windowOf(pair, k);
 
-            if (pair === undefined) {
-                return noGoldVerdict(options);
-            }
+        if (window.length === 0) {
+            return { reason: "nothing retrieved", score: 0 };
+        }
 
-            const window = windowOf(pair, k);
+        const gain = discountedGain(window, pair.relevant);
 
-            if (window.length === 0) {
-                return { reason: "nothing retrieved", score: 0 };
-            }
+        // The ideal is what `k` slots COULD hold, not what the run returned, so returning less earns nothing.
+        // `min` keeps a perfect ranking at 1 when the gold set is larger than `k`.
+        const idealGain = idealGainOf(k === undefined ? pair.relevant.size : Math.min(pair.relevant.size, k));
 
-            const gain = discountedGain(window, pair.relevant);
-
-            // The ideal is what `k` slots COULD have held, not what the run
-            // happened to return. Normalising against the retrieved window
-            // instead scored `retrieved: [a]` against `relevant: [a, b, c]` as a
-            // perfect 1.0 — rewarding a strategy for returning less, in the one
-            // metric this module says to gate on. A gold set larger than `k`
-            // still cannot drag a perfect ranking below 1, which is what the
-            // `min` is for.
-            const idealGain = idealGainOf(k === undefined ? pair.relevant.size : Math.min(pair.relevant.size, k));
-
-            return { reason: `dcg ${gain.toFixed(3)} / ideal ${idealGain.toFixed(3)}`, score: idealGain === 0 ? 0 : gain / idealGain };
-        },
-    };
+        return { reason: `dcg ${gain.toFixed(3)} / ideal ${idealGain.toFixed(3)}`, score: idealGain === 0 ? 0 : gain / idealGain };
+    });
 };
 
 /**

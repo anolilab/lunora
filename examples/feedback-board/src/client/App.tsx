@@ -5,22 +5,9 @@ import { useState } from "react";
 import { api } from "../../lunora/_generated/api";
 import type { Doc as Document_, Id } from "../../lunora/_generated/dataModel";
 import { Detail } from "./Detail";
+import { textField } from "./form";
 import { STATUSES } from "./status";
 import { StatusBadge } from "./StatusBadge";
-
-/**
- * One text field out of a `FormData`.
- *
- * `FormData.get` is typed `string | File | null`, so `String(form.get(name) ?? "")`
- * stringifies a `File` to `"[object File]"` — a file input sharing a text field's
- * name would submit that verbatim. Narrowing instead yields `""` for anything
- * that is not text.
- */
-const textField = (form: FormData, name: string): string => {
-    const value = form.get(name);
-
-    return typeof value === "string" ? value : "";
-};
 
 /** Stands in for a signed-in identity — swap for `ctx.auth.userId` and `useAuth()` when you add auth. */
 const VOTER_EMAIL = "you@example.com";

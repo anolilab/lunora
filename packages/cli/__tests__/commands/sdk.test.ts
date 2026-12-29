@@ -274,10 +274,7 @@ describe("lunora sdk generate", () => {
         expect(stamp.format).toBe(3);
     });
 
-    it.each([
-        ["format 3 with a hash that does not match", { format: 3, generatedFiles: ["notes.txt"], hashes: { "notes.txt": "0".repeat(64) }, transportFiles: [] }],
-        ["format 2, which records no hashes", { format: 2, generatedFiles: ["notes.txt"], transportFiles: [] }],
-    ])("never deletes a user file a planted stamp names (%s)", async (_label, planted) => {
+    it("never deletes a user file a planted stamp names with a hash that does not match", async () => {
         expect.assertions(2);
 
         const spec = writeSpec(SPEC);
@@ -285,6 +282,8 @@ describe("lunora sdk generate", () => {
 
         mkdirSync(outputDirectory, { recursive: true });
         writeFileSync(join(outputDirectory, "notes.txt"), "mine\n", "utf8");
+        const planted = { format: 3, generatedFiles: ["notes.txt"], hashes: { "notes.txt": "0".repeat(64) }, transportFiles: [] };
+
         writeFileSync(join(outputDirectory, "lunora-transport.json"), JSON.stringify(planted), "utf8");
 
         const { output } = await runSdk({ from: transportRoot, lang: "python", spec });

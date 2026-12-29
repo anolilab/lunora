@@ -5,12 +5,7 @@ import type { WranglerConfig } from "@lunora/config/cloudflare";
 import { mergeWranglerEnvironment, readWranglerJsonc } from "@lunora/config/cloudflare";
 
 import { readRulesFiles } from "../../util/cloud-client";
-
-/** A wrangler config and the environment to read in it, `undefined` for a generated one, which is already resolved. */
-interface DeployedConfig {
-    environment: string | undefined;
-    path: string;
-}
+import type { DeployedConfig } from "./hyperdrive";
 
 /** The assets directory wrangler uploads for a config, or `undefined` when it names none or the build has not made it. */
 const builtAssetsDirectory = ({ environment, path }: DeployedConfig): string | undefined => {

@@ -107,9 +107,7 @@ const dispatchCycle: Lint = {
                     detail: `Unconditional dispatch cycle: ${hops.map((hop) => describeDispatch(hop)).join("; ")}. No guard stands in front of any hop, so once one of these functions runs the chain never stops.`,
                     metadata: {
                         functions: sorted,
-                        hops: hops.map((hop) => {
-                            return { file: hop.file, from: hop.from, kind: hop.kind, line: hop.line, to: hop.to };
-                        }),
+                        hops,
                     },
                 }),
             ];

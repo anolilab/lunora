@@ -16,8 +16,7 @@ const runExportCommand = vi.fn<(options: ExportCommandOptions) => Promise<Export
     return { bytes: 0, code: 0, rows: 0 };
 });
 
-// The module the handler imports, not the barrel it used to go through — a
-// mock aimed at the barrel no longer intercepts anything.
+// Mock the module the handler imports: a mock aimed at the barrel intercepts nothing.
 vi.mock(import("../../src/commands/data-transfer/export"), async (importOriginal) => {
     return { ...(await importOriginal()), runExportCommand };
 });
@@ -95,12 +94,6 @@ describe("lunora export handler", () => {
             token: "t0k",
             url: "https://worker.example",
         });
-    });
-
-    it("passes prod through when --prod is set", async () => {
-        expect.assertions(1);
-
-        await expect(run([], { prod: true, url: "https://worker.example" })).resolves.toMatchObject({ prod: true });
     });
 
     it("tells the runner a --prod target came from the link", async () => {

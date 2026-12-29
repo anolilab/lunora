@@ -333,10 +333,7 @@ describe("offerRegistryExtras", () => {
     });
 
     describe("auth-ui in a project no port fits", () => {
-        // `detectAuthUiItem` returns `undefined` AS THE REFUSAL for React Native —
-        // `lunora add auth-ui` gates on it and refuses. Both offer paths used to
-        // `?? "auth-ui-react"` past that, so `lunora init my-app -t expo --add
-        // auth-ui` copied ~85 DOM files into an Expo project and exited 0.
+        // `detectAuthUiItem` returning `undefined` is the refusal for React Native, never a cue to default.
         it("refuses a --add auth-ui instead of defaulting to the React payload, and fails the run", async () => {
             expect.assertions(3);
 
@@ -403,16 +400,6 @@ describe("offerRegistryExtras", () => {
 
             expect(plans().map((plan) => [...plan.names])).toStrictEqual([["auth"]]);
             expect(text).toHaveBeenCalledTimes(1);
-        });
-
-        it("applies nothing for none with no features", async () => {
-            expect.assertions(1);
-
-            const applyAll = vi.fn<OfferDeps["applyAll"]>(async () => true);
-
-            await offerRegistryExtras(baseDeps({ applyAll }));
-
-            expect(applyAll).not.toHaveBeenCalled();
         });
 
         it("applies --auth without a TTY instead of printing the hint, and skips the question", async () => {

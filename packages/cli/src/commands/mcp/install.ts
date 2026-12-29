@@ -19,7 +19,7 @@ import type { Logger } from "../../util/logger";
 import type { JsonMcpClient, ManualMcpClient, McpClient, McpPathContext, McpScope, McpServerSpec } from "../../util/mcp-clients";
 import { MCP_CLIENT_IDS, MCP_CLIENTS } from "../../util/mcp-clients";
 import type { UpsertAction } from "../../util/mcp-config-file";
-import { hasMcpEntry, upsertMcpEntry } from "../../util/mcp-config-file";
+import { inspectMcpEntry, upsertMcpEntry } from "../../util/mcp-config-file";
 import { detectInstalledClients, displayPath, preferredTarget, resolveClients } from "../../util/mcp-targets";
 
 /** The hosted documentation MCP endpoint. */
@@ -136,7 +136,7 @@ const installIntoJsonClient = (
         // Preview what a real run would do, not just what it would write: the
         // write path skips an entry that already exists unless `--force`, so
         // printing it unconditionally promises a change that won't happen.
-        if (options.force !== true && hasMcpEntry({ key: client.key, name: server.name, path })) {
+        if (options.force !== true && inspectMcpEntry({ key: client.key, name: server.name, path }) === "present") {
             options.logger.info(
                 `${client.label}: "${server.name}" already configured in ${shown} — a real install would skip it (re-run with --force to replace).`,
             );

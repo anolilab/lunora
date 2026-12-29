@@ -61,7 +61,6 @@ const packagesDir = join(rootDir, "packages");
 const DEV_MARKERS = [
     { marker: "react/jsx-dev-runtime", why: "React dev JSX runtime import — production bundlers may stub this to undefined" },
     { marker: "jsxDEV", why: "React dev JSX factory call" },
-    { marker: "react/jsx-dev-runtime.js", why: "React dev JSX runtime import" },
     // The two markers that are not React-specific, so the other 51 packages are
     // checked for something rather than walked past.
     {

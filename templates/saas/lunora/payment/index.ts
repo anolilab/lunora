@@ -366,7 +366,7 @@ export const checkout = action.input({ priceId: v.string().max(512) }).action(as
  *
  * Internal, not client-callable: usage is billed, so only the server code that
  * did the billable work may record it, once it succeeded. Call it with
- * \`ctx.runAction(internal.payment.track, { idempotencyKey, referenceId })\`, where
+ * `ctx.runAction(internal.payment.track, { idempotencyKey, referenceId })`, where
  * the key names that piece of work, so a retried operation is counted once.
  */
 export const track = internalAction

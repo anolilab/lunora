@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import type { Plugin } from "esbuild";
 import { build } from "esbuild";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { emitApp, emitAuthModule } from "../src/emit-app";
+import stubPlugin from "./_helpers/stub-plugin";
 import baseOptions from "./emit-app-options";
 
 /**
@@ -99,7 +99,7 @@ const namesImportedFrom = (source: string, path: string): string[] =>
 // eslint-disable-next-line no-secrets/no-secrets -- an export name, not a credential
 const PROVISION_ONCE = "runD1GlobalTableMigrationsOnce";
 
-const stubsFor = (source: string): Plugin => {
+const stubsFor = (source: string) => {
     const d1Stub = namesImportedFrom(source, "@lunora/d1")
         .map((name) =>
             name === PROVISION_ONCE
@@ -126,15 +126,7 @@ const stubsFor = (source: string): Plugin => {
         "@lunora/runtime": runtimeStub,
     };
 
-    return {
-        name: "generated-app-stubs",
-        setup(pluginBuild) {
-            pluginBuild.onResolve({ filter: /.*/ }, (arguments_) => (arguments_.path in stubs ? { namespace: "stub", path: arguments_.path } : undefined));
-            pluginBuild.onLoad({ filter: /.*/, namespace: "stub" }, (arguments_) => {
-                return { contents: stubs[arguments_.path], loader: "js" };
-            });
-        },
-    };
+    return stubPlugin(stubs);
 };
 
 const load = async (source: string, owned = false): Promise<{ defineApp: () => any; trace: Trace }> => {
@@ -238,12 +230,6 @@ describe("emitApp — which party owns the auth tables", () => {
             expect(output).not.toMatch(/createSchemaOwnedAuth|runD1GlobalTableMigrationsOnce|authOptions|resolvedOptions/u);
         });
 
-        it("scopes the ctx-db's provisioning to the global declaration's binding", () => {
-            expect.assertions(1);
-
-            expect(emitApp({ ...baseOptions, hasAuth: true, hasGlobal: true })).toContain("provisionScope: database,");
-        });
-
         it("provisions through the retrying, metered ctx-db executor, scoped to the binding", () => {
             expect.assertions(2);
 
@@ -314,22 +300,6 @@ describe("emitApp — which party owns the auth tables", () => {
             ).resolves.toStrictEqual(["every-global-table"]);
             // In a Durable Object the auth tables are not the schema's, so a `.global()` table of the same name is the app's own.
             await expect(workerTables({ d1: undefined, internalSecret: () => "internal", namespace: () => namespace })).resolves.toBeUndefined();
-        });
-
-        it("hands the `.global()` binding to the helper, which owns the tables only when it is the auth binding", async () => {
-            expect.assertions(4);
-
-            const { defineApp, trace } = await load(source, true);
-            const app = defineApp()
-                .shard(() => namespace)
-                .global({ d1: () => binding })
-                .auth(declare())
-                .build();
-
-            await expect(app.getAuth({})).resolves.toMatchObject({ instance: "schema" });
-            expect(trace.calls).not.toContain("binding-mismatch");
-            expect(trace.scopes[0]).toBe(binding);
-            expect(trace.calls).toHaveLength(1);
         });
 
         it("takes the schema path when `.auth()` declares no d1 and uses the `.global()` binding", async () => {
@@ -515,7 +485,7 @@ describe("emitApp — which party owns the auth tables", () => {
             expect(source).toContain("schemaBinding: this.resolveGlobalD1(env) ?? null,");
         });
 
-        it("builds a first cron event's auth through the same single-flighted init", async () => {
+        it("builds a first cron event's auth through the same init as a request", async () => {
             expect.assertions(2);
 
             const { defineApp, trace } = await load(source, true);

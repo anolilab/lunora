@@ -229,7 +229,7 @@ export default {
     fetch(request: Request, env: Env, context: ExecutionContextLike): Promise<Response> | Response {
         const url = new URL(request.url);
 
-        if (request.method === "GET" && (url.pathname === "/" || url.pathname === "")) {
+        if (request.method === "GET" && url.pathname === "/") {
             return new Response(WELCOME_HTML, {
                 headers: { "content-type": "text/html; charset=utf-8" },
             });

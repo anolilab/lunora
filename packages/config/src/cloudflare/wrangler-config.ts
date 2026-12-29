@@ -1,5 +1,6 @@
 /** The `wrangler.jsonc` shape the validator reads, and the report it returns. */
 
+/** A Durable Object binding as `wrangler.jsonc` spells it. */
 interface WranglerDurableObjectBinding {
     class_name?: string;
     name?: string;
@@ -350,6 +351,7 @@ export type {
     TailConsumer,
     WranglerConfig,
     WranglerContainerEntry,
+    WranglerDurableObjectBinding,
     WranglerObservability,
     WranglerObservabilityLogs,
     WranglerObservabilityTraces,

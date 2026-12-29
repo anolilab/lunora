@@ -22,10 +22,11 @@
  * Reconcile (which writes the block) and codegen (which writes the files and the
  * loaders) both decide through {@link studioAssetsPlan}, so they cannot disagree.
  */
+import { join } from "node:path";
+
 import { resolveCodegenTarget } from "@lunora/codegen";
 
 import { detectFramework } from "../detect-framework";
-import join from "../path";
 import { readProjectDependencyNames, readProjectManifest } from "../project-manifest";
 import bindingNameOwner from "./binding-name-owner";
 import { isPlainObject } from "./guards";

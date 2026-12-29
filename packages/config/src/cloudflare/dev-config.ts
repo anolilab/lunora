@@ -15,12 +15,11 @@
  * config's own directory. The Vite path edits the config in memory instead.
  */
 import { lstatSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 import ensureGitignoreEntries from "../ensure-gitignore";
 import { gitCheckIgnore } from "../git-check-ignore";
 import isWithinDirectory from "../is-within-directory";
-import join from "../path";
 
 /** Which kind of temp config a file is, in its name. */
 type DevConfigKind = "dev" | "service";
@@ -228,6 +227,7 @@ export {
     describeWithheld,
     DEV_CONFIG_IGNORE,
     devConfigBasename,
+    isProcessAlive,
     noopCleanup,
     STALE_DEV_CONFIG,
     sweepStaleDevConfigs,

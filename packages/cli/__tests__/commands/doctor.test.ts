@@ -59,6 +59,9 @@ const CLEAN_WRANGLER = JSON.stringify(
     4,
 );
 
+/** A wrangler config: {@link CLEAN_WRANGLER} plus the given top-level keys. */
+const wranglerWith = (extra: Record<string, unknown>): string => JSON.stringify({ ...(JSON.parse(CLEAN_WRANGLER) as object), ...extra }, null, 4);
+
 /** Same, but the D1 id is a scaffold placeholder. */
 const PLACEHOLDER_WRANGLER = JSON.stringify(
     {
@@ -146,13 +149,9 @@ describe("runDoctor", () => {
         seed(workdir, PLACEHOLDER_WRANGLER);
         vi.stubEnv("LUNORA_D1_ID_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
 
-        try {
-            const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+        const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
 
-            expect(result.findings.some((finding) => finding.code === "d1-placeholder-id")).toBe(false);
-        } finally {
-            vi.unstubAllEnvs();
-        }
+        expect(result.findings.some((finding) => finding.code === "d1-placeholder-id")).toBe(false);
     });
 
     it("keeps failing two placeholders that would read the same variable, which deploy refuses", async () => {
@@ -167,13 +166,9 @@ describe("runDoctor", () => {
         );
         vi.stubEnv("LUNORA_D1_ID_MY_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
 
-        try {
-            const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+        const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
 
-            expect(result.findings.filter((finding) => finding.code === "d1-placeholder-id")).toHaveLength(2);
-        } finally {
-            vi.unstubAllEnvs();
-        }
+        expect(result.findings.filter((finding) => finding.code === "d1-placeholder-id")).toHaveLength(2);
     });
 
     it("keeps failing a placeholder in each of two scopes that the environment's one variable would fill", async () => {
@@ -193,15 +188,11 @@ describe("runDoctor", () => {
         );
         vi.stubEnv("LUNORA_D1_ID_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
 
-        try {
-            const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+        const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
 
-            // `--fix` refuses to write one variable into both scopes, so the report must not pass them as supplied.
-            expect(result.code).toBe(1);
-            expect(result.findings.filter((finding) => finding.code === "d1-placeholder-id")).toHaveLength(2);
-        } finally {
-            vi.unstubAllEnvs();
-        }
+        // `--fix` refuses to write one variable into both scopes, so the report must not pass them as supplied.
+        expect(result.code).toBe(1);
+        expect(result.findings.filter((finding) => finding.code === "d1-placeholder-id")).toHaveLength(2);
     });
 
     it("does not treat the all-zero UUID as a supplied database id", async () => {
@@ -210,13 +201,9 @@ describe("runDoctor", () => {
         seed(workdir, PLACEHOLDER_WRANGLER);
         vi.stubEnv("LUNORA_D1_ID_DB", "00000000-0000-0000-0000-000000000000");
 
-        try {
-            const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+        const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
 
-            expect(result.findings.some((finding) => finding.code === "d1-placeholder-id" && finding.level === "fail")).toBe(true);
-        } finally {
-            vi.unstubAllEnvs();
-        }
+        expect(result.findings.some((finding) => finding.code === "d1-placeholder-id" && finding.level === "fail")).toBe(true);
     });
 
     it("passes on a clean project (only an INFO for the missing admin token)", async () => {
@@ -545,10 +532,6 @@ describe("runDoctor", () => {
         expect.assertions(3);
 
         seed(workdir, CLEAN_WRANGLER);
-        // An unparseable `lunora/schema.ts` made `discoverSchemaInfo` return an
-        // `error` the caller discarded, then `?? []` turned "I could not look" into
-        // "I looked and found nothing" — so doctor reported a clean project over a
-        // schema nothing downstream can read.
         seedSchema(workdir, "this is not valid typescript ((((\n");
 
         const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
@@ -613,10 +596,6 @@ describe("runDoctor", () => {
     it("reports wrangler errors no more specific check claimed, instead of dropping them", async () => {
         expect.assertions(2);
 
-        // Doctor cherry-picked three findings out of the validator report and
-        // discarded the rest, so a bad `compatibility_date` (and an unchained
-        // `.vectors()`, a container image with no Dockerfile, a missing
-        // migration entry) read as a clean bill of health.
         seed(
             workdir,
             JSON.stringify({
@@ -804,15 +783,11 @@ describe("runDoctor", () => {
             writeFileSync(join(workdir, ".dev.vars"), 'AUTH_URL="http://localhost:5173"\n', "utf8");
             vi.stubEnv("CLOUDFLARE_ENV", "staging");
 
-            try {
-                const { document } = await runExecute<DoctorOptions, DoctorData>(execute, { commandName: "doctor", cwd: workdir, options: { format: "json" } });
-                const codes = document?.data?.findings.map((finding) => finding.code) ?? [];
+            const { document } = await runExecute<DoctorOptions, DoctorData>(execute, { commandName: "doctor", cwd: workdir, options: { format: "json" } });
+            const codes = document?.data?.findings.map((finding) => finding.code) ?? [];
 
-                expect(codes).toContain("dev-vars-missing");
-                expect(codes).not.toContain("dev-vars-ok");
-            } finally {
-                vi.unstubAllEnvs();
-            }
+            expect(codes).toContain("dev-vars-missing");
+            expect(codes).not.toContain("dev-vars-ok");
         });
 
         it("refuses --fix while CLOUDFLARE_ENV names an environment, before writing anything", async () => {
@@ -821,14 +796,10 @@ describe("runDoctor", () => {
             writeFileSync(join(workdir, ".dev.vars"), 'OTHER="x"\n', "utf8");
             vi.stubEnv("CLOUDFLARE_ENV", "staging");
 
-            try {
-                const { code } = await runExecute<DoctorOptions, DoctorData>(execute, { commandName: "doctor", cwd: workdir, options: { fix: true } });
+            const { code } = await runExecute<DoctorOptions, DoctorData>(execute, { commandName: "doctor", cwd: workdir, options: { fix: true } });
 
-                expect(code).toBe(2);
-                expect(readFileSync(join(workdir, ".dev.vars"), "utf8")).toBe('OTHER="x"\n');
-            } finally {
-                vi.unstubAllEnvs();
-            }
+            expect(code).toBe(2);
+            expect(readFileSync(join(workdir, ".dev.vars"), "utf8")).toBe('OTHER="x"\n');
         });
 
         it("reports an example it cannot read instead of aborting the report", async () => {
@@ -963,12 +934,6 @@ describe("runDoctor", () => {
         expect(result.findings.some((finding) => finding.level === "pass" && /container "transcoder" is exported/u.test(finding.message))).toBe(true);
     });
 
-    /**
-     * Workflows and agents fail exactly the way containers do — wrangler rejects a
-     * `class_name` the worker doesn't export — but only containers were checked
-     * here, so a project could pass `doctor` and still deploy a workflow with
-     * nothing to run. That is the failure the reporter hit on deploy day.
-     */
     const seedWorkflowProject = (entry: string): void => {
         seed(
             workdir,
@@ -1206,7 +1171,7 @@ describe("runDoctor", () => {
 
             seed(workdir, CLEAN_WRANGLER);
 
-            const result = await runDoctorCommand({ cwd: workdir, format: "json", logger: makeLogger().logger });
+            const result = await runDoctorCommand({ cwd: workdir, logger: makeLogger().logger });
 
             expect(result.summary.pass).toBeGreaterThan(0);
             expect(result.findings.filter((finding) => finding.level === "pass")).toHaveLength(result.summary.pass);
@@ -1229,9 +1194,6 @@ describe("runDoctor", () => {
     });
 
     describe("ai", () => {
-        /** A wrangler config: {@link CLEAN_WRANGLER} plus the given top-level keys. */
-        const wranglerWith = (extra: Record<string, unknown>): string => JSON.stringify({ ...(JSON.parse(CLEAN_WRANGLER) as object), ...extra }, null, 4);
-
         const seedAiUsage = (dir: string): void => {
             mkdirSync(join(dir, "lunora"), { recursive: true });
             writeFileSync(join(dir, "lunora", "chat.ts"), `import { createAi } from "@lunora/ai";\n\nexport const ai = createAi;\n`, "utf8");
@@ -1322,8 +1284,6 @@ describe("runDoctor", () => {
     });
 
     describe("cimd", () => {
-        const wranglerWith = (extra: Record<string, unknown>): string => JSON.stringify({ ...(JSON.parse(CLEAN_WRANGLER) as object), ...extra }, null, 4);
-
         const seedCimdUsage = (dir: string): void => {
             mkdirSync(join(dir, "lunora"), { recursive: true });
             writeFileSync(
@@ -1412,15 +1372,11 @@ describe("runDoctor", () => {
             // What `lunora dev` / codegen / deploy leave behind once they warned.
             vi.stubEnv(CLOUDFLARE_CLI_CONFIG_WARNING_ENV, "1");
 
-            try {
-                seed(workdir, CLEAN_WRANGLER);
-                writeFileSync(join(workdir, "cloudflare.config.mjs"), "export default {};\n", "utf8");
+            seed(workdir, CLEAN_WRANGLER);
+            writeFileSync(join(workdir, "cloudflare.config.mjs"), "export default {};\n", "utf8");
 
-                expect(cfFinding(await runDoctor({ cwd: workdir, logger: makeLogger().logger }))?.message).toContain("cloudflare.config.mjs");
-                expect(cfFinding(await runDoctor({ cwd: workdir, logger: makeLogger().logger }))).toBeDefined();
-            } finally {
-                vi.unstubAllEnvs();
-            }
+            expect(cfFinding(await runDoctor({ cwd: workdir, logger: makeLogger().logger }))?.message).toContain("cloudflare.config.mjs");
+            expect(cfFinding(await runDoctor({ cwd: workdir, logger: makeLogger().logger }))).toBeDefined();
         });
 
         it("does not contradict wrangler-missing when there is no wrangler config", async () => {
@@ -1537,18 +1493,14 @@ describe("runDoctor", () => {
             // The probe reads the host environment too, so an inherited CELLD_BUCKET would hide the warning.
             vi.stubEnv("CELLD_BUCKET", "");
 
-            try {
-                seed(workdir, CLEAN_WRANGLER);
-                writeFileSync(join(workdir, "lunora.config.ts"), 'export default { target: "celld" };\n', "utf8");
+            seed(workdir, CLEAN_WRANGLER);
+            writeFileSync(join(workdir, "lunora.config.ts"), 'export default { target: "celld" };\n', "utf8");
 
-                const { findings } = await runDoctor({ cwd: workdir, environment: {}, logger: makeLogger().logger });
-                const bucket = findings.filter((finding) => finding.message.includes("CELLD_BUCKET"));
+            const { findings } = await runDoctor({ cwd: workdir, environment: {}, logger: makeLogger().logger });
+            const bucket = findings.filter((finding) => finding.message.includes("CELLD_BUCKET"));
 
-                expect(bucket.map((finding) => finding.level)).toStrictEqual(["warn"]);
-                expect(bucket[0]?.code).toBe("celld-toolchain-warn");
-            } finally {
-                vi.unstubAllEnvs();
-            }
+            expect(bucket.map((finding) => finding.level)).toStrictEqual(["warn"]);
+            expect(bucket[0]?.code).toBe("celld-toolchain-warn");
         });
 
         // The override carries only credentials. The tools live on the host PATH, so the probe must still find them.
@@ -1556,7 +1508,6 @@ describe("runDoctor", () => {
             expect.assertions(1);
 
             const bin = mkdtempSync(join(tmpdir(), "doctor-celld-bin-"));
-            const hostPath = process.env["PATH"] ?? "";
 
             try {
                 for (const tool of ["celld", "esbuild"]) {
@@ -1564,7 +1515,7 @@ describe("runDoctor", () => {
                     chmodSync(join(bin, tool), 0o755);
                 }
 
-                process.env["PATH"] = `${bin}:${hostPath}`;
+                vi.stubEnv("PATH", `${bin}:${process.env["PATH"] ?? ""}`);
                 seed(workdir, CLEAN_WRANGLER);
                 writeFileSync(join(workdir, "lunora.config.ts"), 'export default { target: "celld" };\n', "utf8");
 
@@ -1572,7 +1523,6 @@ describe("runDoctor", () => {
 
                 expect(findings.filter((finding) => finding.code === "celld-toolchain-missing")).toStrictEqual([]);
             } finally {
-                process.env["PATH"] = hostPath;
                 rmSync(bin, { force: true, recursive: true });
             }
         });
@@ -1581,29 +1531,17 @@ describe("runDoctor", () => {
         it("reads CELLD_BUCKET from the host environment when the override carries credentials only", async () => {
             expect.assertions(1);
 
-            const hostBucket = process.env["CELLD_BUCKET"];
+            vi.stubEnv("CELLD_BUCKET", "fleet");
+            seed(workdir, CLEAN_WRANGLER);
+            writeFileSync(join(workdir, "lunora.config.ts"), 'export default { target: "celld" };\n', "utf8");
 
-            try {
-                process.env["CELLD_BUCKET"] = "fleet";
-                seed(workdir, CLEAN_WRANGLER);
-                writeFileSync(join(workdir, "lunora.config.ts"), 'export default { target: "celld" };\n', "utf8");
+            const { findings } = await runDoctor({ cwd: workdir, environment: { CELLD_ACCOUNT: "acct" }, logger: makeLogger().logger });
 
-                const { findings } = await runDoctor({ cwd: workdir, environment: { CELLD_ACCOUNT: "acct" }, logger: makeLogger().logger });
-
-                expect(findings.filter((finding) => finding.code === "celld-toolchain-warn")).toStrictEqual([]);
-            } finally {
-                if (hostBucket === undefined) {
-                    delete process.env["CELLD_BUCKET"];
-                } else {
-                    process.env["CELLD_BUCKET"] = hostBucket;
-                }
-            }
+            expect(findings.filter((finding) => finding.code === "celld-toolchain-warn")).toStrictEqual([]);
         });
     });
 
     describe("observability sampling", () => {
-        const wranglerWith = (extra: Record<string, unknown>): string => JSON.stringify({ ...(JSON.parse(CLEAN_WRANGLER) as object), ...extra }, null, 4);
-
         const samplingFinding = (result: Awaited<ReturnType<typeof runDoctor>>) =>
             result.findings.find((finding) => finding.code === "observability-full-sampling");
 
@@ -1666,8 +1604,6 @@ describe("runDoctor", () => {
     });
 
     describe("observability query-string redaction", () => {
-        const wranglerWith = (extra: Record<string, unknown>): string => JSON.stringify({ ...(JSON.parse(CLEAN_WRANGLER) as object), ...extra }, null, 4);
-
         const redactionFinding = (result: Awaited<ReturnType<typeof runDoctor>>) =>
             result.findings.find((finding) => finding.code === "observability-query-unredacted");
 
@@ -1683,13 +1619,14 @@ describe("runDoctor", () => {
             expect(finding?.fix).toContain("redact_query_string");
         });
 
-        it("names traces, not request logs, when only traces are on", async () => {
-            expect.assertions(2);
+        it("warns about traces, not request logs, when only traces are on, since traces keep the request URL too", async () => {
+            expect.assertions(3);
 
             seed(workdir, wranglerWith({ observability: { enabled: false, traces: { enabled: true } } }));
 
             const finding = redactionFinding(await runDoctor({ cwd: workdir, logger: makeLogger().logger }));
 
+            expect(finding?.level).toBe("warn");
             expect(finding?.message).toContain("traces keep query strings");
             expect(finding?.message).not.toContain("request logs");
         });
@@ -1717,14 +1654,6 @@ describe("runDoctor", () => {
             seed(workdir, wranglerWith({ observability: { enabled: true, head_sampling_rate: 0.1, redact_query_string: true } }));
 
             expect(redactionFinding(await runDoctor({ cwd: workdir, logger: makeLogger().logger }))).toBeUndefined();
-        });
-
-        it("warns when only traces are on, since traces keep the request URL too", async () => {
-            expect.assertions(1);
-
-            seed(workdir, wranglerWith({ observability: { enabled: false, traces: { enabled: true } } }));
-
-            expect(redactionFinding(await runDoctor({ cwd: workdir, logger: makeLogger().logger }))?.level).toBe("warn");
         });
 
         it("is quiet when the enabled signal samples no requests", async () => {

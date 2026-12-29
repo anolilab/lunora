@@ -987,14 +987,13 @@ describe("discoverProcedureMiddleware", () => {
     });
 
     it("records a scheduler fan-out from a public mutation", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         writeFileSync(join(workdir, "lunora", "enqueue.ts"), FANOUT, "utf8");
 
         const found = discoverProcedureMiddleware(project, join(workdir, "lunora"));
 
         expect(found[0]).toMatchObject({ exportName: "enqueue", fanOut: true, usesRateLimit: false, visibility: "public" });
-        expect(found[0]).not.toMatchObject({ fanOut: false });
     });
 
     it("records a public topic publish as a fan-out", () => {

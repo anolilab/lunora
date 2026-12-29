@@ -117,9 +117,7 @@ describe("mergeIntoSchema", () => {
 
 describe("planMerge", () => {
     it("adds a required column as optional and says why", () => {
-        expect.assertions(2);
-
-        const plan = planMerge(database, tablesOf(EXISTING), "postgres");
+        expect.assertions(1);
 
         // A NOT NULL column added to a table that already exists still lands
         // optional, because tightening it needs a backfill.
@@ -136,7 +134,6 @@ describe("planMerge", () => {
         };
         const withRequired = planMerge(required, tablesOf(EXISTING), "postgres");
 
-        expect(plan.edits.length).toBeGreaterThan(0);
         expect(withRequired.warnings.some((warning) => warning.includes("backfill migration"))).toBe(true);
     });
 

@@ -109,7 +109,7 @@ const channelNames = (config: TsNode | undefined): string[] | undefined => {
 const ruleOf = (node: TsNode): DiscoveredAlerts["rules"][number] | undefined => {
     const rule = unwrapExpression(node);
 
-    if (rule === undefined || !Node.isObjectLiteralExpression(rule)) {
+    if (!Node.isObjectLiteralExpression(rule)) {
         return undefined;
     }
 

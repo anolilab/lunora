@@ -17,7 +17,7 @@ import {
     renderArgsType,
     renderNamespaceTree,
     renderObjectKey,
-    sensitiveArgNamesOf as sensitiveArgumentNamesOf,
+    sensitiveArgumentNamesOf,
 } from "./shared";
 
 /**
@@ -28,26 +28,24 @@ import {
 const moduleAlias = (filePath: string, index: number): string => `lunora_${sanitizeNamespace(filePath)}_${String(index)}`;
 
 /** The compact validator facts the admin discovery endpoint can serve without loading user code. */
-const renderArgumentDescriptors = (args: Record<string, ValidatorIR>): string =>
-    toJsLiteral(
-        Object.entries(args)
-            .toSorted(([left], [right]) => compareCodeUnits(left, right))
-            .map(([name, original]) => {
-                const optional = original.kind === "optional";
-                const validator = optional ? (original.inner ?? { kind: "unknown" }) : original;
-                const element = validator.kind === "array" ? validator.inner?.kind : undefined;
-                const table = validator.kind === "id" ? validator.tableName : undefined;
+const renderArgumentDescriptors = (args: Record<string, ValidatorIR>) =>
+    Object.entries(args)
+        .toSorted(([left], [right]) => compareCodeUnits(left, right))
+        .map(([name, original]) => {
+            const optional = original.kind === "optional";
+            const validator = optional ? (original.inner ?? { kind: "unknown" }) : original;
+            const element = validator.kind === "array" ? validator.inner?.kind : undefined;
+            const table = validator.kind === "id" ? validator.tableName : undefined;
 
-                return {
-                    kind: validator.kind,
-                    name,
-                    optional,
-                    ...(validatorContainsSensitive(original) ? { sensitive: true } : {}),
-                    ...(table === undefined ? {} : { table }),
-                    ...(element === undefined || element === "unknown" ? {} : { element }),
-                };
-            }),
-    );
+            return {
+                kind: validator.kind,
+                name,
+                optional,
+                ...(validatorContainsSensitive(original) ? { sensitive: true } : {}),
+                ...(table === undefined ? {} : { table }),
+                ...(element === undefined || element === "unknown" ? {} : { element }),
+            };
+        });
 
 /** The `sensitive` member of a lazy manifest argument descriptor, present only when some argument is sensitive. */
 const sensitiveDescriptorMember = (enabled: boolean): string => (enabled ? "sensitive?: true; " : "");
@@ -295,7 +293,7 @@ const renderFunctionRegistry = (
 
             // The fields are inlined as literal properties rather than spread, so `satisfies` checks their names as well as their types.
             const stubFields = toJsLiteral({
-                argumentDescriptors: JSON.parse(renderArgumentDescriptors(definition.args)) as unknown,
+                argumentDescriptors: renderArgumentDescriptors(definition.args),
                 kind: definition.kind,
                 ...(sensitiveArgs.length === 0 ? {} : { sensitiveArgs }),
                 ...(definition.channel ? { channel: definition.channel } : {}),
@@ -431,7 +429,7 @@ const renderFunctionRegistry = (
                   const moduleId = aliasByPath.get(definition.filePath) ?? "";
                   const channel = "channel" in definition ? definition.channel : undefined;
                   const staticFields = {
-                      argumentDescriptors: JSON.parse(renderArgumentDescriptors(definition.args)) as unknown,
+                      argumentDescriptors: renderArgumentDescriptors(definition.args),
                       exportName: definition.exportName,
                       kind: definition.kind,
                       moduleId,
@@ -1125,9 +1123,7 @@ const emitLazyFunctionModules = (options: EmitFunctionsOptions): Record<string, 
             compiledInstalls.length > 0
                 ? `\n/** Install the precompiled argument parsers before the module is dispatched. */\n${compiledInstalls.join("\n")}\n`
                 : "";
-        const hasDefault =
-            functions.some((definition) => definition.filePath === filePath && definition.exportName === "default") ||
-            migrations.some((migration) => migration.filePath === filePath && migration.exportName === "default");
+        const hasDefault = functions.some((definition) => definition.filePath === filePath && definition.exportName === "default");
         const defaultExport = hasDefault ? `export { default } from "${sourcePath}";\n` : "";
 
         output[`${moduleId}.ts`] = `${GENERATED_HEADER}${compiledImport}${namespaceImport}${installBlock}export * from "${sourcePath}";\n${defaultExport}`;

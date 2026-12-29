@@ -207,60 +207,30 @@ const invoicesPort = (ctx: LocalContext, subjectId: string) => {
     };
 };
 
-/** Routes one dataset to its tables. A dataset this example does not declare is refused. */
+/** The port over one dataset's tables. A dataset this example does not declare is refused. */
+const portFor = (ctx: LocalContext, dataset: Dataset, subjectId: string) => {
+    switch (dataset.id) {
+        case "auth":
+        case "signInTokens": {
+            throw signInFromMutation();
+        }
+        case "billing": {
+            return invoicesPort(ctx, subjectId);
+        }
+        case "tasks": {
+            return tasksPort(ctx, subjectId);
+        }
+        default: {
+            throw unknownDataset(dataset);
+        }
+    }
+};
+
 const dataPort = (ctx: LocalContext): DataPort => {
     return {
-        collect: async (dataset, subjectId) => {
-            switch (dataset.id) {
-                case "auth":
-                case "signInTokens": {
-                    throw signInFromMutation();
-                }
-                case "billing": {
-                    return invoicesPort(ctx, subjectId).collect();
-                }
-                case "tasks": {
-                    return tasksPort(ctx, subjectId).collect();
-                }
-                default: {
-                    throw unknownDataset(dataset);
-                }
-            }
-        },
-        eraseBatch: async (dataset, subjectId, now, disposition) => {
-            switch (dataset.id) {
-                case "auth":
-                case "signInTokens": {
-                    throw signInFromMutation();
-                }
-                case "billing": {
-                    return invoicesPort(ctx, subjectId).eraseBatch(dataset, now, disposition);
-                }
-                case "tasks": {
-                    return tasksPort(ctx, subjectId).eraseBatch(dataset, now, disposition);
-                }
-                default: {
-                    throw unknownDataset(dataset);
-                }
-            }
-        },
-        remaining: async (dataset, subjectId) => {
-            switch (dataset.id) {
-                case "auth":
-                case "signInTokens": {
-                    throw signInFromMutation();
-                }
-                case "billing": {
-                    return invoicesPort(ctx, subjectId).remaining();
-                }
-                case "tasks": {
-                    return tasksPort(ctx, subjectId).remaining();
-                }
-                default: {
-                    throw unknownDataset(dataset);
-                }
-            }
-        },
+        collect: async (dataset, subjectId) => portFor(ctx, dataset, subjectId).collect(),
+        eraseBatch: async (dataset, subjectId, now, disposition) => portFor(ctx, dataset, subjectId).eraseBatch(dataset, now, disposition),
+        remaining: async (dataset, subjectId) => portFor(ctx, dataset, subjectId).remaining(),
     };
 };
 
@@ -282,15 +252,12 @@ const archivePort = (ctx: LocalContext): ArchivePort => {
     };
 };
 
-/** The stored file a `${requestId}/${name}` key names, or `null`. */
-const fileRowOf = async (ctx: LocalContext, key: string) => {
-    const [requestId = "", ...rest] = key.split("/");
-
-    return ctx.db
+/** The stored file `name` of a request, or `null`. */
+export const fileRowOf = async (ctx: Pick<QueryCtx, "db">, requestId: string, name: string): Promise<Document_<"exportFiles"> | null> =>
+    ctx.db
         .query("exportFiles")
-        .withIndex("byRequestAndName", (q) => q.eq("requestId", requestId).eq("name", rest.join("/")))
+        .withIndex("byRequestAndName", (q) => q.eq("requestId", requestId).eq("name", name))
         .first();
-};
 
 /**
  * Export parts and the archive are kept in `exportFiles`. This example has no object
@@ -302,30 +269,23 @@ const filePort = (ctx: LocalContext): StorePort => {
             const isText = typeof file.data === "string";
             const body = typeof file.data === "string" ? file.data : Buffer.from(file.data).toString("base64");
             const encoding = isText ? "text" : "base64";
-            const existing =
-                (await ctx.db
-                    .query("exportFiles")
-                    .withIndex("byRequestAndName", (q) => q.eq("requestId", requestId).eq("name", file.name))
-                    .first()) ?? undefined;
+            const existing = await fileRowOf(ctx, requestId, file.name);
 
-            await (existing === undefined
+            await (existing === null
                 ? writerOf(ctx).insert("exportFiles", { body, encoding, name: file.name, requestId })
                 : writerOf(ctx).patch("exportFiles", existing._id, { body, encoding }));
 
             return `${requestId}/${file.name}`;
         },
         read: async (requestId, name) => {
-            const row =
-                (await ctx.db
-                    .query("exportFiles")
-                    .withIndex("byRequestAndName", (q) => q.eq("requestId", requestId).eq("name", name))
-                    .first()) ?? undefined;
+            const row = await fileRowOf(ctx, requestId, name);
 
             return row?.encoding === "text" ? row.body : undefined;
         },
         signedUrl: async (key, ttlSeconds) => signFileLink(key, ttlSeconds, Date.now()),
         delete: async (key) => {
-            const row = await fileRowOf(ctx, key);
+            const [requestId = "", ...rest] = key.split("/");
+            const row = await fileRowOf(ctx, requestId, rest.join("/"));
 
             if (row !== null) {
                 await writerOf(ctx).delete("exportFiles", row._id);

@@ -10,12 +10,8 @@ import discoverHttpHeaderWrites from "../../src/discover/http-header-writes";
 let workdir: string;
 let project: Project;
 
-const write = (name: string, source: string): string => {
-    const path = join(workdir, "lunora", name);
-
-    writeFileSync(path, source, "utf8");
-
-    return path;
+const write = (name: string, source: string): void => {
+    writeFileSync(join(workdir, "lunora", name), source, "utf8");
 };
 
 const discover = () => discoverHttpHeaderWrites(project, join(workdir, "lunora"));

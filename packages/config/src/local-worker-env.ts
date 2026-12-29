@@ -20,13 +20,12 @@
  * exactly as wrangler leaves it.
  */
 import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 import { expand } from "dotenv-expand";
 
 import { devVariablesFileFor } from "../../../shared/dev-vars-file";
 import { DEV_VARS_FILE, readDevVariablesRecord, wranglerDotenvFiles } from "./dev-variables-format";
-import join from "./path";
 
 /** The slice of one wrangler environment (or the top level) the env is assembled from. */
 interface WorkerEnvScope {

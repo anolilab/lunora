@@ -234,16 +234,6 @@ const confirmRemoteSeedTarget = async (
 };
 
 /**
- * Generate deterministic seed data from `lunora/schema.ts` and either print it
- * (`--dry-run`) or bulk-insert it through the existing import pipeline.
- *
- * The CLI never executes the user's schema module; it lifts the schema
- * statically via `@lunora/codegen`'s `discoverSchema` and bridges the IR into
- * the runtime shape `@lunora/seed` introspects ({@link schemaFromIr}). The plan
- * is pure and deterministic — the same `--seed` always yields identical rows.
- */
-
-/**
  * Turn a seed plan into the NDJSON lines it inserts (or prints). Separated from
  * the orchestration because it is the one pure step — schema in, rows out — and
  * `runSeedCommand` reads better as a sequence of decisions without it.
@@ -263,11 +253,13 @@ const generateSeedRows = (plan: ReturnType<typeof seedPlan>): { lines: string[];
     return { lines, ndjson: lines.length > 0 ? `${lines.join("\n")}\n${exportEndLine(lines.length)}` : "" };
 };
 
+/**
+ * Generate deterministic seed data from `lunora/schema.ts` and print it (`--dry-run`) or import it. The user's
+ * schema module is never executed: it is lifted statically through codegen's `discoverSchema`.
+ */
 const runSeedCommand = async (options: SeedCommandOptions): Promise<SeedCommandResult> => {
     const cwd = options.cwd ?? process.cwd();
     const json = options.format === "json";
-    // Routed once, here: the reset and import legs are handed this same logger,
-    // so in json mode every human line lands on stderr.
     const schemaPath = join(cwd, resolveSchemaDirectory(cwd), "schema.ts");
 
     const guard = guardSeedTargets(options, schemaPath);

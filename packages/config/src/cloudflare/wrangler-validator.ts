@@ -261,12 +261,5 @@ const validateWranglerConfigWithLocalEnv = (
 const validateWranglerConfig = (wranglerInput: WranglerConfig | undefined, schema?: SchemaInfo, environment?: string): WranglerValidationReport =>
     validateWranglerConfigWithLocalEnv(wranglerInput, schema, { environment });
 
-/**
- * Convenience alias matching the original task-spec signature
- * `validateWrangler(wranglerJson, schema)` returning
- * `{ valid, errors, warnings }`.
- */
-const validateWrangler: typeof validateWranglerConfig = validateWranglerConfig;
-
 export type { WranglerValidationContext };
-export { REQUIRED_COMPATIBILITY_DATE, REQUIRED_FLAG, validateWrangler, validateWranglerConfig, validateWranglerConfigWithLocalEnv };
+export { REQUIRED_COMPATIBILITY_DATE, REQUIRED_FLAG, validateWranglerConfig, validateWranglerConfigWithLocalEnv };

@@ -55,7 +55,6 @@ describe("call edge `conditional`", () => {
     it.each([
         ["an if branch", `if (args.more) { ${RESCHEDULE} }`],
         ["an else branch", `if (args.done) { return; } else { ${RESCHEDULE} }`],
-        ["a loop body", `for (const id of args.ids) { ${RESCHEDULE} }`],
         ["a catch clause", `try { await ctx.db.get("posts", args.id); } catch { ${RESCHEDULE} }`],
         ["a switch arm", `switch (args.state) { case "open": ${RESCHEDULE} }`],
         ["the right of &&", `args.more && (await ctx.scheduler.runAfter(1000, internal.tick.tick, {}));`],

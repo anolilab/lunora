@@ -24,10 +24,9 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 import { readDevVariablesRecord, wranglerDotenvFiles } from "../dev-variables-format";
-import join from "../path";
 
 /** Inputs, injectable so tests never read the real home directory or env. */
 interface CloudflareCredentialProbe {

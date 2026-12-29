@@ -20,8 +20,6 @@ export const camelCase = (input: string): string =>
 
 export const dashCase = (input: string): string => input.replaceAll(DASH_CAMEL_SPLIT, "$1-$2").replaceAll(DASH_SEPARATORS, "-").toLowerCase();
 
-export const kebabCase = dashCase;
-
 export const pascalCase = (input: string): string => {
     const camel = camelCase(input);
 

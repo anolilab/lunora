@@ -260,7 +260,7 @@ const classifyBuilderTerminal = (callee: PropertyAccessExpression, lazyFunctions
     // from a call expression, so a `(…)` / `as T` wrapper would stop them at
     // the first hop.
     const wrapped = callee.getExpression();
-    const receiver = unwrapExpression(wrapped) ?? wrapped;
+    const receiver = unwrapExpression(wrapped);
 
     // Fast path: the runtime `__lunoraProcedure` brand. Internal builders
     // also carry `__lunoraVisibility: "internal"`, so its mere presence
@@ -305,16 +305,6 @@ const classifyBuilderTerminal = (callee: PropertyAccessExpression, lazyFunctions
 
     return undefined;
 };
-
-/**
- * Classify an `export const x = …` initializer call as a Lunora registration —
- * its kind and visibility — or `undefined` when it isn't one. Handles both the
- * builder terminal (`c.query(...)`, brand-checked via `__lunoraProcedure` so we
- * don't pick up an unrelated method named `query` on some other object) and the
- * bare factory (`query({…})` / `internalQuery({…})`). The single source of truth
- * for "is this a Lunora procedure, and is it internal?" — shared by function
- * discovery here and the RLS-coverage feeder.
- */
 
 /**
  * Whether an identifier is a namespace import of `@lunora/server` (`import * as lunora`).
@@ -406,6 +396,15 @@ const classifyUncached = (call: CallExpression, lazyFunctions: boolean): Procedu
  */
 const CLASSIFIED = new WeakMap<ts.TypeChecker, WeakMap<ts.Node, Map<boolean, Readonly<ProcedureClassification> | undefined>>>();
 
+/**
+ * Classify an `export const x = …` initializer call as a Lunora registration —
+ * its kind and visibility — or `undefined` when it isn't one. Handles both the
+ * builder terminal (`c.query(...)`, brand-checked via `__lunoraProcedure` so we
+ * don't pick up an unrelated method named `query` on some other object) and the
+ * bare factory (`query({…})` / `internalQuery({…})`). The single source of truth
+ * for "is this a Lunora procedure, and is it internal?" — shared by function
+ * discovery here and the RLS-coverage feeder.
+ */
 const classifyProcedureCall = (call: CallExpression, lazyFunctions = false): Readonly<ProcedureClassification> | undefined => {
     const checker = call.getProject().getTypeChecker().compilerObject;
     let byNode = CLASSIFIED.get(checker);

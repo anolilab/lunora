@@ -27,6 +27,7 @@ import { DatabaseSync } from "node:sqlite";
 import { LunoraError } from "@lunora/errors";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { sqliteExec, sqliteTransaction } from "./_helpers/sqlite-host";
 import { LUNORA_FUNCTIONS } from "./fixtures/delta-sync/lunora/_generated/functions";
 import { createShardDO } from "./fixtures/delta-sync/lunora/_generated/shard";
 
@@ -54,11 +55,7 @@ type ReceivedOptions = (Record<string, unknown> & { id?: string }) | undefined;
  */
 const createState = (alarms: number[], alarmControl: { fail: boolean }): { run: (query: string, ...parameters: unknown[]) => unknown; state: unknown } => {
     const database = new DatabaseSync(":memory:");
-    const run = (query: string, ...parameters: unknown[]): unknown => {
-        const rows = database.prepare(query).all(...(parameters as never[])) as unknown[];
-
-        return { one: () => rows[0], toArray: () => rows, [Symbol.iterator]: () => rows[Symbol.iterator]() };
-    };
+    const run = sqliteExec(database);
 
     return {
         run,
@@ -75,21 +72,7 @@ const createState = (alarms: number[], alarmControl: { fail: boolean }): { run: 
                     alarms.push(Number(at));
                 },
                 sql: { exec: run },
-                transaction: async <R>(closure: () => Promise<R>): Promise<R> => {
-                    run("BEGIN");
-
-                    try {
-                        const result = await closure();
-
-                        run("COMMIT");
-
-                        return result;
-                    } catch (error) {
-                        run("ROLLBACK");
-
-                        throw error;
-                    }
-                },
+                transaction: sqliteTransaction(run),
             },
         },
     };
@@ -340,22 +323,11 @@ const createHarness = (configuration: { scheduler?: boolean } = {}): Harness => 
             failure = error;
         },
         holdCancel: () => {
-            const entered = Promise.withResolvers<undefined>();
-            const released = Promise.withResolvers<undefined>();
+            const { control, hold } = gate();
 
-            heldCancel = {
-                entered: () => {
-                    entered.resolve(undefined);
-                },
-                released: released.promise,
-            };
+            heldCancel = hold;
 
-            return {
-                entered: entered.promise,
-                release: () => {
-                    released.resolve(undefined);
-                },
-            };
+            return control;
         },
         holdCancelReply: () => {
             const { control, hold } = gate();
@@ -375,22 +347,11 @@ const createHarness = (configuration: { scheduler?: boolean } = {}): Harness => 
             removing = true;
         },
         hold: () => {
-            const entered = Promise.withResolvers<undefined>();
-            const released = Promise.withResolvers<undefined>();
+            const { control, hold } = gate();
 
-            held = {
-                entered: () => {
-                    entered.resolve(undefined);
-                },
-                released: released.promise,
-            };
+            held = hold;
 
-            return {
-                entered: entered.promise,
-                release: () => {
-                    released.resolve(undefined);
-                },
-            };
+            return control;
         },
         logs: (functionPath: string) =>
             (shard as unknown as { logs: { entries: () => { functionPath: string; level: string; message: string }[] } }).logs
@@ -428,6 +389,48 @@ const createHarness = (configuration: { scheduler?: boolean } = {}): Harness => 
 
 /** The log line a failed post-commit hand-off leaves: the caller is answered normally, so this is where it shows. */
 const HAND_OFF_FAILED = { level: "warn", message: expect.stringContaining("was not handed over: SchedulerDO unreachable") as string };
+
+/**
+ * Start a mutation that reuses `dup-id` and wait until its custody row has replaced the current one.
+ * The promise comes back wrapped, so awaiting this does not await the mutation.
+ */
+const recordReplacement = async (harness: Harness): Promise<{ replacement: Promise<unknown> }> => {
+    const stamp = (): string =>
+        JSON.stringify((harness.run("SELECT created_at FROM __schedule_outbox WHERE id = 'dup-id'") as { toArray: () => unknown[] }).toArray()[0]);
+    const before = stamp();
+    const replacement = harness.shard.handleRpc("outbox:sameId", {});
+
+    await vi.waitFor(() => {
+        if (stamp() === before) {
+            throw new Error("the replacement has not recorded yet");
+        }
+    });
+
+    return { replacement };
+};
+
+/** A negative assertion has no event to wait on: let everything already runnable run first. */
+const flushImmediates = async (): Promise<void> =>
+    new Promise<void>((resolve) => {
+        setImmediate(resolve);
+    });
+
+/** Put one hand-written envelope in custody, due now. The table is created by shard init, so dispatch once first. */
+const seed = (
+    harness: Harness,
+    id: string,
+    envelope: Record<string, unknown>,
+    { attempts = 0, createdAt = Date.now(), dead = 0 }: { attempts?: number; createdAt?: number; dead?: number } = {},
+): void => {
+    harness.run(
+        "INSERT INTO __schedule_outbox (id, envelope_json, attempts, next_attempt_at, created_at, dead) VALUES (?, ?, ?, 0, ?, ?)",
+        id,
+        JSON.stringify(envelope),
+        attempts,
+        createdAt,
+        dead,
+    );
+};
 
 const register = (path: string, kind: "action" | "mutation" | "query", handler: (ctx: TestCtx) => unknown): void => {
     (LUNORA_FUNCTIONS as unknown as Record<string, unknown>)[path] = { args: {}, handler, kind };
@@ -977,12 +980,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         await expect(harness.shard.handleRpc("outbox:countNotes", {})).resolves.toBe(0);
 
-        harness.run(
-            "INSERT INTO __schedule_outbox (id, envelope_json, attempts, next_attempt_at, created_at, dead) VALUES (?, ?, 3, 0, ?, 0)",
-            "job-1",
-            JSON.stringify({ args: {}, options: undefined, target: { __lunoraRef: "outbox:charge" }, when: 0 }),
-            Date.now(),
-        );
+        seed(harness, "job-1", { args: {}, target: { __lunoraRef: "outbox:charge" }, when: 0 }, { attempts: 3 });
 
         // The job may have been accepted before the binding went away: the drop cannot claim it is stopped.
         await expect(harness.drop("job-1")).rejects.toThrow(/cancel/u);
@@ -996,12 +994,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         await expect(harness.shard.handleRpc("outbox:countNotes", {})).resolves.toBe(0);
 
-        harness.run(
-            "INSERT INTO __schedule_outbox (id, envelope_json, attempts, next_attempt_at, created_at, dead) VALUES (?, ?, 3, 0, ?, 0)",
-            "job-1",
-            JSON.stringify({ args: {}, options: undefined, target: { __lunoraRef: "outbox:charge" }, when: 0 }),
-            Date.now(),
-        );
+        seed(harness, "job-1", { args: {}, target: { __lunoraRef: "outbox:charge" }, when: 0 }, { attempts: 3 });
 
         // The first drop parks and says how to finish: waiting for a scheduler that does not exist never would.
         await expect(harness.drop("job-1")).rejects.toThrow(/drop it again to remove it without a confirmed cancel/u);
@@ -1021,12 +1014,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
         await expect(harness.shard.handleRpc("outbox:countNotes", {})).resolves.toBe(0);
 
         // Parked by retry exhaustion: a hand-off may have been accepted with its answer lost.
-        harness.run(
-            "INSERT INTO __schedule_outbox (id, envelope_json, attempts, next_attempt_at, created_at, dead) VALUES (?, ?, 8, 0, ?, 1)",
-            "job-1",
-            JSON.stringify({ args: {}, options: undefined, target: { __lunoraRef: "outbox:charge" }, when: 0 }),
-            Date.now(),
-        );
+        seed(harness, "job-1", { args: {}, target: { __lunoraRef: "outbox:charge" }, when: 0 }, { attempts: 8, dead: 1 });
 
         // Parked is not the same as "an earlier drop could not confirm": the first drop asks again.
         await expect(harness.drop("job-1")).rejects.toThrow(/drop it again to remove it without a confirmed cancel/u);
@@ -1187,15 +1175,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
         await cancel.entered;
         harness.setReachable(false);
 
-        const stamp = (): unknown => (harness.run("SELECT created_at FROM __schedule_outbox WHERE id = 'dup-id'") as { toArray: () => unknown[] }).toArray()[0];
-        const before = JSON.stringify(stamp());
-        const replacement = harness.shard.handleRpc("outbox:sameId", {});
-
-        await vi.waitFor(() => {
-            if (JSON.stringify(stamp()) === before) {
-                throw new Error("the replacement has not recorded yet");
-            }
-        });
+        const { replacement } = await recordReplacement(harness);
         cancel.release();
         await attempt;
 
@@ -1302,16 +1282,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
         harness.failCancel(new Error("cancel refused"));
         harness.setReachable(true);
 
-        const stamp = (): string =>
-            JSON.stringify((harness.run("SELECT created_at FROM __schedule_outbox WHERE id = 'dup-id'") as { toArray: () => unknown[] }).toArray()[0]);
-        const before = stamp();
-        const replacement = harness.shard.handleRpc("outbox:sameId", {});
-
-        await vi.waitFor(() => {
-            if (stamp() === before) {
-                throw new Error("the replacement has not recorded yet");
-            }
-        });
+        const { replacement } = await recordReplacement(harness);
         release();
 
         // The old job may still run (its cancel was refused); the replacement is a different schedule and stays untouched.
@@ -1414,15 +1385,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
 
         // A second mutation reuses the id after the drop: new custody, never covered by that drop. Its
         // hand-offs wait until the first call, which the drop does cover, has landed and cancelled.
-        const stamp = (): unknown => (harness.run("SELECT created_at FROM __schedule_outbox WHERE id = 'dup-id'") as { toArray: () => unknown[] }).toArray()[0];
-        const before = JSON.stringify(stamp());
-        const second = harness.shard.handleRpc("outbox:sameId", {});
-
-        await vi.waitFor(() => {
-            if (JSON.stringify(stamp()) === before) {
-                throw new Error("the second mutation has not recorded yet");
-            }
-        });
+        const { replacement: second } = await recordReplacement(harness);
         release();
         await first;
         await second;
@@ -1467,12 +1430,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
         await harness.drop("dup-id");
 
         for (let index = 0; index < 1100; index += 1) {
-            harness.run(
-                "INSERT INTO __schedule_outbox (id, envelope_json, attempts, next_attempt_at, created_at, dead) VALUES (?, ?, 0, 0, ?, 0)",
-                `other-${String(index)}`,
-                JSON.stringify({ args: {}, options: undefined, target: { __lunoraRef: "outbox:charge" }, when: 0 }),
-                1,
-            );
+            seed(harness, `other-${String(index)}`, { args: {}, target: { __lunoraRef: "outbox:charge" }, when: 0 }, { createdAt: 1 });
             // eslint-disable-next-line no-await-in-loop -- each drop must settle before the next, as separate operator calls do
             await harness.drop(`other-${String(index)}`);
         }
@@ -1501,20 +1459,8 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
         harness.setReachable(true);
         harness.order.length = 0;
 
-        const stamp = (): unknown => (harness.run("SELECT created_at FROM __schedule_outbox WHERE id = 'dup-id'") as { toArray: () => unknown[] }).toArray()[0];
-        const before = JSON.stringify(stamp());
-        const replacement = harness.shard.handleRpc("outbox:sameId", {});
-
-        // The replacement has committed and recorded its custody; its hand-offs are what must still be waiting.
-        await vi.waitFor(() => {
-            if (JSON.stringify(stamp()) === before) {
-                throw new Error("the replacement has not recorded yet");
-            }
-        });
-        // A negative assertion has no event to wait on: let everything the replacement can do on its own run.
-        await new Promise<void>((resolve) => {
-            setImmediate(resolve);
-        });
+        const { replacement } = await recordReplacement(harness);
+        await flushImmediates();
         release();
         await drop;
         await replacement;
@@ -1552,19 +1498,8 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
         await cancel.entered;
         harness.order.length = 0;
 
-        const stamp = (): unknown => (harness.run("SELECT created_at FROM __schedule_outbox WHERE id = 'dup-id'") as { toArray: () => unknown[] }).toArray()[0];
-        const before = JSON.stringify(stamp());
-        const replacement = harness.shard.handleRpc("outbox:sameId", {});
-
-        await vi.waitFor(() => {
-            if (JSON.stringify(stamp()) === before) {
-                throw new Error("the replacement has not recorded yet");
-            }
-        });
-        // A negative assertion has no event to wait on: let everything the replacement can do on its own run.
-        await new Promise<void>((resolve) => {
-            setImmediate(resolve);
-        });
+        const { replacement } = await recordReplacement(harness);
+        await flushImmediates();
         cancel.release();
         await attempt;
         await replacement;
@@ -1598,19 +1533,8 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
         await harness.drop("dup-id");
         harness.order.length = 0;
 
-        const stamp = (): unknown => (harness.run("SELECT created_at FROM __schedule_outbox WHERE id = 'dup-id'") as { toArray: () => unknown[] }).toArray()[0];
-        const before = JSON.stringify(stamp());
-        const replacement = harness.shard.handleRpc("outbox:sameId", {});
-
-        await vi.waitFor(() => {
-            if (JSON.stringify(stamp()) === before) {
-                throw new Error("the replacement has not recorded yet");
-            }
-        });
-        // A negative assertion has no event to wait on: let everything the replacement can do on its own run.
-        await new Promise<void>((resolve) => {
-            setImmediate(resolve);
-        });
+        const { replacement } = await recordReplacement(harness);
+        await flushImmediates();
         handOff.release();
         await attempt;
         await replacement;
@@ -1677,9 +1601,7 @@ describe("emitted shard — a deferred schedule that never reaches the scheduler
         await cancelReply.entered;
         // The attempt lands now, and its cancel's "not found" comes back first.
         reply.release();
-        await new Promise<void>((resolve) => {
-            setImmediate(resolve);
-        });
+        await flushImmediates();
         cancelReply.release();
 
         await expect(drop).resolves.toBeInstanceOf(Response);
@@ -2225,11 +2147,11 @@ describe("emitted shard — a retry.forever deferred schedule", () => {
 
         await expect(harness.shard.handleRpc("outbox:countNotes", {})).resolves.toBe(0);
 
-        harness.run(
-            "INSERT INTO __schedule_outbox (id, envelope_json, attempts, next_attempt_at, created_at, dead) VALUES (?, ?, 0, 0, ?, 0)",
+        seed(
+            harness,
             "job-1",
-            JSON.stringify({ args: {}, options: { retry: { forever: true } }, target: { __lunoraRef: "outbox:charge" }, when: 0 }),
-            1_700_000_000_000.5,
+            { args: {}, options: { retry: { forever: true } }, target: { __lunoraRef: "outbox:charge" }, when: 0 },
+            { createdAt: 1_700_000_000_000.5 },
         );
         harness.makeDue();
         await harness.retry();
@@ -2246,11 +2168,11 @@ describe("emitted shard — a retry.forever deferred schedule", () => {
         await expect(harness.shard.handleRpc("outbox:countNotes", {})).resolves.toBe(0);
 
         // Recorded before the facade fixed a key with its custody record.
-        harness.run(
-            "INSERT INTO __schedule_outbox (id, envelope_json, attempts, next_attempt_at, created_at, dead) VALUES (?, ?, 0, 0, ?, 0)",
+        seed(
+            harness,
             "job-1",
-            JSON.stringify({ args: {}, options: { retry: { forever: true } }, target: { __lunoraRef: "outbox:charge" }, when: 0 }),
-            1_700_000_000_000,
+            { args: {}, options: { retry: { forever: true } }, target: { __lunoraRef: "outbox:charge" }, when: 0 },
+            { createdAt: 1_700_000_000_000 },
         );
         harness.makeDue();
         await harness.retry();
@@ -2287,14 +2209,9 @@ describe("emitted shard — a retry.forever deferred schedule", () => {
         // The table is created by shard init, which the first dispatch runs.
         await expect(harness.shard.handleRpc("outbox:countNotes", {})).resolves.toBe(0);
 
-        const envelope = JSON.stringify({ args: {}, options: { retry: { forever: true } }, target: { __lunoraRef: "outbox:charge" }, when: 0 });
+        const envelope = { args: {}, options: { retry: { forever: true } }, target: { __lunoraRef: "outbox:charge" }, when: 0 };
 
-        harness.run(
-            "INSERT INTO __schedule_outbox (id, envelope_json, attempts, next_attempt_at, created_at, dead) VALUES (?, ?, 0, 0, ?, 0)",
-            "job-1",
-            envelope,
-            Date.now(),
-        );
+        seed(harness, "job-1", envelope);
         await drive(harness, 3);
 
         expect(harness.outbox()).toStrictEqual([{ attempts: 3, dead: 0, id: "job-1" }]);
@@ -2309,31 +2226,20 @@ describe("emitted shard — a retry.forever deferred schedule", () => {
         // The table is created by shard init, which the first dispatch runs.
         await expect(harness.shard.handleRpc("outbox:countNotes", {})).resolves.toBe(0);
 
-        const envelope = JSON.stringify({ args: {}, options: { retry: { forever: true } }, target: { notAReference: true }, when: 0 });
+        const envelope = { args: {}, options: { retry: { forever: true } }, target: { notAReference: true }, when: 0 };
 
-        harness.run(
-            "INSERT INTO __schedule_outbox (id, envelope_json, attempts, next_attempt_at, created_at, dead) VALUES (?, ?, 0, 0, ?, 0)",
-            "job-2",
-            envelope,
-            Date.now(),
-        );
+        seed(harness, "job-2", envelope);
         await drive(harness, 1);
 
         expect(harness.outbox()).toStrictEqual([{ attempts: 1, dead: 1, id: "job-2" }]);
         expect(harness.received).toStrictEqual([]);
     });
 
-    /** Put one hand-written envelope in custody, due now, on a freshly initialised shard. */
-    const seed = async (harness: Harness, id: string, envelope: Record<string, unknown>): Promise<void> => {
+    const seedFreshShard = async (harness: Harness, id: string, envelope: Record<string, unknown>): Promise<void> => {
         // The table is created by shard init, which the first dispatch runs.
         await expect(harness.shard.handleRpc("outbox:countNotes", {})).resolves.toBe(0);
 
-        harness.run(
-            "INSERT INTO __schedule_outbox (id, envelope_json, attempts, next_attempt_at, created_at, dead) VALUES (?, ?, 0, 0, ?, 0)",
-            id,
-            JSON.stringify(envelope),
-            Date.now(),
-        );
+        seed(harness, id, envelope);
     };
 
     it("replays a workflow whose params are not an object", async () => {
@@ -2341,7 +2247,7 @@ describe("emitted shard — a retry.forever deferred schedule", () => {
 
         const harness = createHarness();
 
-        await seed(harness, "job-3", {
+        await seedFreshShard(harness, "job-3", {
             args: [1, 2],
             options: { retry: { forever: true } },
             target: { className: "ImportWorkflow", isLunoraWorkflow: true },
@@ -2358,7 +2264,7 @@ describe("emitted shard — a retry.forever deferred schedule", () => {
 
         const harness = createHarness();
 
-        await seed(harness, "job-4", { args: {}, target: { __lunoraRef: "outbox:charge", isLunoraWorkflow: true }, when: 0 });
+        await seedFreshShard(harness, "job-4", { args: {}, target: { __lunoraRef: "outbox:charge", isLunoraWorkflow: true }, when: 0 });
         await drive(harness, 1);
 
         expect(harness.outbox()).toStrictEqual([{ attempts: 1, dead: 1, id: "job-4" }]);
@@ -2370,7 +2276,7 @@ describe("emitted shard — a retry.forever deferred schedule", () => {
 
         const harness = createHarness();
 
-        await seed(harness, "job-5", { args: {}, target: { __lunoraRef: "outbox:charge" } });
+        await seedFreshShard(harness, "job-5", { args: {}, target: { __lunoraRef: "outbox:charge" } });
         await drive(harness, 1);
 
         expect(harness.logs("scheduler:outbox")).toStrictEqual([

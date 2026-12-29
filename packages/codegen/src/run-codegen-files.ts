@@ -22,11 +22,12 @@ const sweepOwned = (directory: string, files: Record<string, string>, owned: Rea
     }
 };
 
-const sweepUnlisted = (directory: string, files: Record<string, string>): void => {
+/** Delete every file under `directory` that `files` (keyed relative to `base`) does not list. */
+const sweepUnlisted = (directory: string, files: Record<string, string>, base: string = directory): void => {
     for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
         const path = join(entry.parentPath, entry.name);
 
-        if (entry.isFile() && files[relative(directory, path)] === undefined) {
+        if (entry.isFile() && files[relative(base, path)] === undefined) {
             rmSync(path);
         }
     }
@@ -107,13 +108,7 @@ export const writeServiceDeclarations = (outputDirectory: string, files: Record<
     }
 
     if (existsSync(directory)) {
-        for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
-            const path = join(entry.parentPath, entry.name);
-
-            if (entry.isFile() && files[relative(outputDirectory, path)] === undefined) {
-                rmSync(path);
-            }
-        }
+        sweepUnlisted(directory, files, outputDirectory);
     }
 
     for (const [path, content] of Object.entries(files)) {

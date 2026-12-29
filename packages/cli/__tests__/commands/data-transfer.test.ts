@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -53,17 +53,18 @@ const silentLogger = (): Logger => {
 /** A `dryRun` POST is the check that runs before a real import. It writes and records nothing, so the fakes below answer it without counting. */
 const isCheck = (url: string): boolean => new URL(url).searchParams.get("dryRun") === "true";
 
-const checkResponse = () => {
+/** A 200 whose JSON body is `payload`. */
+const jsonResponse = (payload: unknown) => {
     return {
         body: null,
-        json: async () => {
-            return { conflicts: 0, dryRun: true, errors: [], inserted: {} };
-        },
+        json: async () => payload,
         ok: true,
         status: 200,
         text: async () => "",
     };
 };
+
+const checkResponse = () => jsonResponse({ conflicts: 0, dryRun: true, errors: [], inserted: {} });
 
 let workDir: string;
 
@@ -219,7 +220,7 @@ describe("lunora data-transfer", () => {
         });
 
         it("leaves an existing --out file intact when the export fails mid-stream", async () => {
-            expect.assertions(3);
+            expect.assertions(2);
 
             const outPath = join(workDir, "yesterday.ndjson");
             const yesterday = `${JSON.stringify({ doc: { _id: "old" }, table: "users" })}\n`;
@@ -244,7 +245,6 @@ describe("lunora data-transfer", () => {
             );
 
             // Yesterday's dump is still there, byte for byte.
-            expect(existsSync(outPath)).toBe(true);
             expect(readFileSync(outPath, "utf8")).toBe(yesterday);
         });
 
@@ -385,15 +385,7 @@ describe("lunora data-transfer", () => {
             const fetchImpl: StreamingFetchLike = async (url) => {
                 calls.push(url);
 
-                return {
-                    body: null,
-                    json: async () => {
-                        return { conflicts: 0, errors: [], inserted: {} };
-                    },
-                    ok: true,
-                    status: 200,
-                    text: async () => "",
-                };
+                return jsonResponse({ conflicts: 0, errors: [], inserted: {} });
             };
 
             const result = await runImportCommand({
@@ -431,15 +423,7 @@ describe("lunora data-transfer", () => {
 
                 writes.push(url);
 
-                return {
-                    body: null,
-                    json: async () => {
-                        return { conflicts: 0, errors: [], inserted: { users: 1 } };
-                    },
-                    ok: true,
-                    status: 200,
-                    text: async () => "",
-                };
+                return jsonResponse({ conflicts: 0, errors: [], inserted: { users: 1 } });
             };
 
             const result = await runImportCommand({ fetchImpl, file, logger: silentLogger(), token: "t", url: "http://localhost:8787" });
@@ -496,15 +480,7 @@ describe("lunora data-transfer", () => {
                     .split("\n")
                     .filter((line) => line.trim().length > 0);
 
-                return {
-                    body: null,
-                    json: async () => {
-                        return { conflicts: 0, errors: [], inserted: { users: rows.length } };
-                    },
-                    ok: true,
-                    status: 200,
-                    text: async () => "",
-                };
+                return jsonResponse({ conflicts: 0, errors: [], inserted: { users: rows.length } });
             };
 
             const result = await runImportCommand({
@@ -538,15 +514,7 @@ describe("lunora data-transfer", () => {
 
                 captured.push({ body: bodyText(init?.body) });
 
-                return {
-                    body: null,
-                    json: async () => {
-                        return { conflicts: 0, errors: [], inserted: { users: 2 } };
-                    },
-                    ok: true,
-                    status: 200,
-                    text: async () => "",
-                };
+                return jsonResponse({ conflicts: 0, errors: [], inserted: { users: 2 } });
             };
 
             await runImportCommand({
@@ -565,16 +533,7 @@ describe("lunora data-transfer", () => {
         it("imports a Convex export directory, preserving ids and every foreign key", async () => {
             expect.assertions(4);
 
-            // A two-pass import looks necessary here: insert with FKs
-            // nulled, record `convexId -> lunoraId`, then patch the FKs back —
-            // needed because Convex ids are opaque and a naive per-table import
-            // would break every `v.id()` column, with self-referential cycles
-            // (folders.parentId) defeating a topological sort.
-            //
-            // None of that is necessary. The admin import path inserts with
-            // `allowExplicitId`, so `_id` survives verbatim, and `v.id()`
-            // validates only "is a string". Ids carry across unchanged, so the
-            // FKs that already point at them stay correct — one pass, no map.
+            // The admin import inserts with `allowExplicitId`, so `_id`s and the FKs pointing at them carry over unchanged.
             mkdirSync(join(workDir, "folders"), { recursive: true });
             mkdirSync(join(workDir, "messages"), { recursive: true });
 
@@ -600,15 +559,7 @@ describe("lunora data-transfer", () => {
 
                 captured.push(bodyText(init?.body));
 
-                return {
-                    body: null,
-                    json: async () => {
-                        return { conflicts: 0, errors: [], inserted: { folders: 2, messages: 1 } };
-                    },
-                    ok: true,
-                    status: 200,
-                    text: async () => "",
-                };
+                return jsonResponse({ conflicts: 0, errors: [], inserted: { folders: 2, messages: 1 } });
             };
 
             const result = await runImportCommand({ fetchImpl, file: workDir, logger: silentLogger(), token: "t" });
@@ -635,17 +586,7 @@ describe("lunora data-transfer", () => {
             // `createReadStream` a directory and fail obscurely.
             mkdirSync(join(workDir, "not-an-export"), { recursive: true });
 
-            const fetchImpl: StreamingFetchLike = async () => {
-                return {
-                    body: null,
-                    json: async () => {
-                        return {};
-                    },
-                    ok: true,
-                    status: 200,
-                    text: async () => "",
-                };
-            };
+            const fetchImpl: StreamingFetchLike = async () => jsonResponse({});
 
             const result = await runImportCommand({ fetchImpl, file: join(workDir, "not-an-export"), logger: silentLogger(), token: "t" });
 
@@ -664,15 +605,7 @@ describe("lunora data-transfer", () => {
             const fetchImpl: StreamingFetchLike = async () => {
                 called = true;
 
-                return {
-                    body: null,
-                    json: async () => {
-                        return {};
-                    },
-                    ok: true,
-                    status: 200,
-                    text: async () => "",
-                };
+                return jsonResponse({});
             };
 
             const result = await runImportCommand({ fetchImpl, file: workDir, logger: silentLogger(), table: "other", token: "t" });
@@ -692,15 +625,7 @@ describe("lunora data-transfer", () => {
             const fetchImpl: StreamingFetchLike = async (url) => {
                 calls.push(url);
 
-                return {
-                    body: null,
-                    json: async () => {
-                        return { inserted: {} };
-                    },
-                    ok: true,
-                    status: 200,
-                    text: async () => "",
-                };
+                return jsonResponse({ inserted: {} });
             };
 
             const result = await runImportCommand({
@@ -731,15 +656,7 @@ describe("lunora data-transfer", () => {
 
                 calls.push(url);
 
-                return {
-                    body: null,
-                    json: async () => {
-                        return { inserted: { users: 1 } };
-                    },
-                    ok: true,
-                    status: 200,
-                    text: async () => "",
-                };
+                return jsonResponse({ inserted: { users: 1 } });
             };
 
             const result = await runImportCommand({
@@ -763,21 +680,12 @@ describe("lunora data-transfer", () => {
 
             writeFileSync(file, `${JSON.stringify({ doc: { _id: "u1" }, table: "users" })}\n${exportEndLine(1)}`, "utf8");
 
-            const fetchImpl: StreamingFetchLike = async () => {
-                return {
-                    body: null,
-                    json: async () => {
-                        return {
-                            conflicts: 0,
-                            errors: [{ code: "VALIDATION_ERROR", line: 1, message: "bad", table: "users" }],
-                            inserted: {},
-                        };
-                    },
-                    ok: true,
-                    status: 200,
-                    text: async () => "",
-                };
-            };
+            const fetchImpl: StreamingFetchLike = async () =>
+                jsonResponse({
+                    conflicts: 0,
+                    errors: [{ code: "VALIDATION_ERROR", line: 1, message: "bad", table: "users" }],
+                    inserted: {},
+                });
 
             const result = await runImportCommand({
                 fetchImpl,

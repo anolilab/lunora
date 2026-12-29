@@ -362,7 +362,7 @@ describe("devStatePlugin", () => {
     });
 
     it("falls back to the listening event when printUrls never fires", async () => {
-        expect.assertions(1);
+        expect.hasAssertions();
 
         const mock = createMockServer();
 
@@ -370,11 +370,9 @@ describe("devStatePlugin", () => {
         mock.listen();
 
         // The listening fallback records on a macrotask hop.
-        await new Promise((resolve) => {
-            setTimeout(resolve, 5);
+        await vi.waitFor(() => {
+            expect(readDevServerState(workdir)?.mode).toBe("vite");
         });
-
-        expect(readDevServerState(workdir)?.mode).toBe("vite");
     });
 
     it("never clobbers another live server's record", () => {

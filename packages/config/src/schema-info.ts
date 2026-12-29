@@ -6,13 +6,13 @@
  * than two copies of the same `ts-morph` + `discoverSchema` construction.
  */
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 import type { SchemaIR, ValidatorIR } from "@lunora/codegen";
 import { discoverSchema, isD1GlobalTable, isHyperdriveGlobalTable, namedGlobalDatabases } from "@lunora/codegen";
 import { Project } from "ts-morph";
 
 import type { DiscoveryCache } from "./discovery-cache";
-import join from "./path";
 
 /** One filterable Vectorize metadata property a schema declares. */
 interface VectorMetadataDeclaration {

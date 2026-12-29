@@ -24,7 +24,7 @@ import type { ImportBatcher, ImportRowError, ImportShardFailure, ImportTotals } 
 import { createImportBatcher } from "./import-batcher";
 import type { ImportMode, ImportPlan, SourceIndex, TablePlan } from "./import-plan";
 import { overwrites, planDestroysRows, planImport, recordSourceRow, reportPlan, unkeyedRows } from "./import-plan";
-import { createRowTransformer } from "./import-rows";
+import createRowTransformer from "./import-rows";
 import type { ImportSource, ImportSourceName } from "./import-source";
 import { readConvexExport, resolveImportSource } from "./import-source";
 import { checkRowParity, reportStorageOutcome, reportUntransferredPaths, UNRESOLVED_REPORT_LIMIT } from "./import-verify";
@@ -199,6 +199,12 @@ interface ImportRequest {
     token: string;
 }
 
+const IMPORT_MISSING_URL = "--prod needs a Worker url (refusing to import to the implicit localhost worker)";
+
+/** The result's error for a refused request: a missing --prod url keeps the caller's hint. */
+const importRefusalError = (options: ImportCommandOptions): string =>
+    options.prod && options.url === undefined ? (options.missingUrlHint ?? IMPORT_MISSING_URL) : "import: could not resolve the worker URL and admin token";
+
 /**
  * Validate `import` preconditions (guardrails, token, source file, fetch) and
  * resolve the request context. Logs the reason and returns a {@link Refusal}
@@ -206,12 +212,6 @@ interface ImportRequest {
  * different buckets (a flag combination is usage, a missing bearer is auth), and
  * a bare `undefined` left the caller unable to tell them apart.
  */
-const IMPORT_MISSING_URL = "--prod needs a Worker url (refusing to import to the implicit localhost worker)";
-
-/** The result's error for a refused request: a missing --prod url keeps the caller's hint. */
-const importRefusalError = (options: ImportCommandOptions): string =>
-    options.prod && options.url === undefined ? (options.missingUrlHint ?? IMPORT_MISSING_URL) : "import: could not resolve the worker URL and admin token";
-
 const resolveImportRequest = async (options: ImportCommandOptions): Promise<ImportRequest | Refusal> => {
     if (options.prod && options.url === undefined) {
         options.logger.error(options.missingUrlHint ?? IMPORT_MISSING_URL);
@@ -287,10 +287,7 @@ const buildImportBody = (totals: ImportTotals, storageIdMap: Map<string, string>
         ...(plan === undefined ? {} : { plan: plan.tables }),
         received: totals.received,
         replaced: totals.replaced,
-        // A SAMPLE plus the totals, never the whole arrays: an unmapped 200k-row
-        // import produced tens of thousands of distinct references and pushed a
-        // multi-megabyte blob through one `logger.info`, burying the summary the
-        // display cap exists to protect. The `*Total` fields carry the real counts.
+        // Samples only, never the whole arrays; the `*Total` fields carry the counts.
         ...(storageIdMap === undefined
             ? {}
             : {
@@ -688,21 +685,12 @@ const runStoragePhase = async (
 
         return transferredPaths === undefined ? undefined : { transferredPaths };
     } catch (error: unknown) {
-        // The error is REPORTED, not discarded. Only one throw site inside the
-        // transfer logs before rethrowing (the per-object failure); every other
-        // reachable one — a bucket list refused because the anon key was supplied
-        // instead of the service-role key, an unreachable project URL — arrived
-        // here silently and the whole output became one fixed line, destroying the
-        // diagnostic that named the cause.
+        // The transfer logs only some of its errors before rethrowing, so report every one here.
         options.logger.error(`storage transfer failed: ${error instanceof Error ? error.message : String(error)}`);
 
         // Rows are deliberately NOT imported after a partial transfer: every path
         // column would point at an object that is not there yet, which is the
         // dangling reference the files-first ordering exists to prevent.
-        //
-        // The re-run advice does not promise a checkpoint: a failure before the
-        // first object moved has none to resume from, and the old wording told the
-        // operator to expect one anyway.
         options.logger.error("no rows were imported — fix the error above and re-run; objects that did transfer are checkpointed and will be skipped");
 
         return undefined;
@@ -1275,9 +1263,6 @@ const warnUnkeyedRows = (logger: Logger, mode: ImportMode, index: SourceIndex): 
 
 const runImportCommand = async (options: ImportCommandOptions): Promise<ImportCommandResult> => {
     const cwd = options.cwd ?? process.cwd();
-    // Route the human/progress channel once, here: every helper below is handed
-    // this same `options`, so in `--format json` mode their output goes to stderr
-    // too and stdout carries only the summary document.
     const source = await resolveImportSource(options, cwd);
 
     if (source.kind === "invalid") {

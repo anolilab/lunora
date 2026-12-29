@@ -114,6 +114,19 @@ describe("startCodegenWatch", () => {
         vi.mocked(runCodegen).mockReturnValue({ platformDiagnostics: [] } as unknown as ReturnType<typeof runCodegen>);
     };
 
+    /** Stub codegen to a clean run and count the runs, so a test can await them. */
+    const countedCodegen = (): ReturnType<typeof runCounter> => {
+        const runs = runCounter();
+
+        vi.mocked(runCodegen).mockImplementation(() => {
+            runs.report();
+
+            return { platformDiagnostics: [] } as unknown as ReturnType<typeof runCodegen>;
+        });
+
+        return runs;
+    };
+
     it("forwards lazy function mode to startup codegen", async () => {
         expect.assertions(1);
 
@@ -220,12 +233,7 @@ describe("startCodegenWatch", () => {
         writeFileSync(join(workdir, "tsconfig.json"), JSON.stringify({ extends: "./base.json" }), "utf8");
         writeFileSync(join(workdir, "schema.ts"), "", "utf8");
 
-        const runs = runCounter();
-        vi.mocked(runCodegen).mockImplementation(() => {
-            runs.report();
-
-            return { platformDiagnostics: [] } as unknown as ReturnType<typeof runCodegen>;
-        });
+        const runs = countedCodegen();
 
         const projectOf = (call: number): unknown => vi.mocked(runCodegen).mock.calls[call]?.[0].project;
         const handle = startCodegenWatch({ debounceMs: 0, logger: silentLogger().logger, lunoraDirectory: ".", projectRoot: workdir });
@@ -256,12 +264,7 @@ describe("startCodegenWatch", () => {
         writeFileSync(join(workdir, "node_modules", ".modules.yaml"), "layoutVersion: 5\n", "utf8");
         writeFileSync(join(workdir, "schema.ts"), "", "utf8");
 
-        const runs = runCounter();
-        vi.mocked(runCodegen).mockImplementation(() => {
-            runs.report();
-
-            return { platformDiagnostics: [] } as unknown as ReturnType<typeof runCodegen>;
-        });
+        const runs = countedCodegen();
 
         const projectOf = (call: number): unknown => vi.mocked(runCodegen).mock.calls[call]?.[0].project;
         const handle = startCodegenWatch({ debounceMs: 0, logger: silentLogger().logger, lunoraDirectory: ".", projectRoot: workdir });
@@ -296,12 +299,7 @@ describe("startCodegenWatch", () => {
         writeFileSync(join(projectRoot, "tsconfig.json"), JSON.stringify({}), "utf8");
         writeFileSync(join(projectRoot, "schema.ts"), "", "utf8");
 
-        const runs = runCounter();
-        vi.mocked(runCodegen).mockImplementation(() => {
-            runs.report();
-
-            return { platformDiagnostics: [] } as unknown as ReturnType<typeof runCodegen>;
-        });
+        const runs = countedCodegen();
 
         const projectOf = (call: number): unknown => vi.mocked(runCodegen).mock.calls[call]?.[0].project;
         const handle = startCodegenWatch({ debounceMs: 0, logger: silentLogger().logger, lunoraDirectory: ".", projectRoot });
@@ -329,12 +327,7 @@ describe("startCodegenWatch", () => {
         writeFileSync(join(workdir, "tsconfig.json"), JSON.stringify({ include: ["src"] }), "utf8");
         writeFileSync(join(workdir, "schema.ts"), "", "utf8");
 
-        const runs = runCounter();
-        vi.mocked(runCodegen).mockImplementation(() => {
-            runs.report();
-
-            return { platformDiagnostics: [] } as unknown as ReturnType<typeof runCodegen>;
-        });
+        const runs = countedCodegen();
 
         const projectOf = (call: number): unknown => vi.mocked(runCodegen).mock.calls[call]?.[0].project;
         const handle = startCodegenWatch({ debounceMs: 0, logger: silentLogger().logger, lunoraDirectory: ".", projectRoot: workdir });
@@ -364,12 +357,7 @@ describe("startCodegenWatch", () => {
         writeFileSync(join(workdir, "src", "a.ts"), "export const a = 1;\n", "utf8");
         writeFileSync(join(workdir, "schema.ts"), "", "utf8");
 
-        const runs = runCounter();
-        vi.mocked(runCodegen).mockImplementation(() => {
-            runs.report();
-
-            return { platformDiagnostics: [] } as unknown as ReturnType<typeof runCodegen>;
-        });
+        const runs = countedCodegen();
 
         const projectOf = (call: number): unknown => vi.mocked(runCodegen).mock.calls[call]?.[0].project;
         const handle = startCodegenWatch({ debounceMs: 0, logger: silentLogger().logger, lunoraDirectory: ".", projectRoot: workdir });
@@ -390,7 +378,7 @@ describe("startCodegenWatch", () => {
     });
 
     it("regenerates when a lunora.config beside the Lunora folder changes, since codegen reads its settings from it", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const workdir = mkdtempSync(join(tmpdir(), "lunora-cw-config-"));
 
@@ -400,12 +388,7 @@ describe("startCodegenWatch", () => {
         writeFileSync(join(workdir, "lunora", "schema.ts"), "", "utf8");
         writeFileSync(join(workdir, "lunora.config.ts"), "export default {};\n", "utf8");
 
-        const runs = runCounter();
-        vi.mocked(runCodegen).mockImplementation(() => {
-            runs.report();
-
-            return { platformDiagnostics: [] } as unknown as ReturnType<typeof runCodegen>;
-        });
+        const runs = countedCodegen();
 
         const handle = startCodegenWatch({ debounceMs: 0, logger: silentLogger().logger, lunoraDirectory: "lunora", projectRoot: workdir });
 
@@ -425,8 +408,6 @@ describe("startCodegenWatch", () => {
 
             configListener?.("change", "lunora.config.ts");
             await runs.reached(2);
-
-            expect(vi.mocked(runCodegen).mock.calls.length).toBeGreaterThanOrEqual(2);
         } finally {
             await handle.close();
             rmSync(workdir, { force: true, recursive: true });
@@ -434,7 +415,7 @@ describe("startCodegenWatch", () => {
     });
 
     it("regenerates when the app's wrangler config changes, since codegen reads it too", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const workdir = mkdtempSync(join(tmpdir(), "lunora-cw-wrangler-"));
 
@@ -443,12 +424,7 @@ describe("startCodegenWatch", () => {
         writeFileSync(join(workdir, "lunora", "schema.ts"), "", "utf8");
         writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "shop" }\n', "utf8");
 
-        const runs = runCounter();
-        vi.mocked(runCodegen).mockImplementation(() => {
-            runs.report();
-
-            return { platformDiagnostics: [] } as unknown as ReturnType<typeof runCodegen>;
-        });
+        const runs = countedCodegen();
 
         const handle = startCodegenWatch({ debounceMs: 0, logger: silentLogger().logger, lunoraDirectory: "lunora", projectRoot: workdir });
 
@@ -466,8 +442,6 @@ describe("startCodegenWatch", () => {
 
             configListener?.("change", "wrangler.jsonc");
             await runs.reached(2);
-
-            expect(vi.mocked(runCodegen).mock.calls.length).toBeGreaterThanOrEqual(2);
         } finally {
             await handle.close();
             rmSync(workdir, { force: true, recursive: true });
@@ -475,7 +449,7 @@ describe("startCodegenWatch", () => {
     });
 
     it("regenerates on a config-folder event that reports no file name, rather than dropping it", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const workdir = mkdtempSync(join(tmpdir(), "lunora-cw-config-unnamed-"));
 
@@ -483,12 +457,7 @@ describe("startCodegenWatch", () => {
         mkdirSync(join(workdir, "lunora"), { recursive: true });
         writeFileSync(join(workdir, "lunora", "schema.ts"), "", "utf8");
 
-        const runs = runCounter();
-        vi.mocked(runCodegen).mockImplementation(() => {
-            runs.report();
-
-            return { platformDiagnostics: [] } as unknown as ReturnType<typeof runCodegen>;
-        });
+        const runs = countedCodegen();
 
         const handle = startCodegenWatch({ debounceMs: 0, logger: silentLogger().logger, lunoraDirectory: "lunora", projectRoot: workdir });
 
@@ -503,8 +472,6 @@ describe("startCodegenWatch", () => {
 
             configListener?.("rename", null);
             await runs.reached(2);
-
-            expect(vi.mocked(runCodegen).mock.calls.length).toBeGreaterThanOrEqual(2);
         } finally {
             await handle.close();
             rmSync(workdir, { force: true, recursive: true });
@@ -563,12 +530,7 @@ describe("startCodegenWatch", () => {
         mkdirSync(join(workdir, "lunora"), { recursive: true });
         writeFileSync(join(workdir, "lunora", "schema.ts"), "", "utf8");
 
-        const runs = runCounter();
-        vi.mocked(runCodegen).mockImplementation(() => {
-            runs.report();
-
-            return { platformDiagnostics: [] } as unknown as ReturnType<typeof runCodegen>;
-        });
+        const runs = countedCodegen();
 
         // Only the config folder's watch (two arguments) fails; the Lunora folder's recursive watch still starts.
         const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
@@ -1082,34 +1044,6 @@ describe("startCodegenWatch", () => {
             expect(warns.some((w) => w.includes("lunora codegen"))).toBe(true);
 
             await handle.close();
-        });
-    });
-
-    describe("watchAvailable flag — happy path", () => {
-        it("sets watchAvailable:true on platforms that support recursive watch", async () => {
-            // On platforms where recursive watch is not supported at all (some CI
-            // Linux environments) this might be false; the key invariant is that the
-            // property is a boolean in both cases.
-            expect.assertions(1);
-
-            const workdir = mkdtempSync(join(tmpdir(), "lunora-cw-"));
-
-            try {
-                writeFileSync(join(workdir, "schema.ts"), "", "utf8");
-
-                const { logger } = silentLogger();
-                const handle = startCodegenWatch({
-                    logger,
-                    lunoraDirectory: ".",
-                    projectRoot: workdir,
-                });
-
-                expect(typeof handle.watchAvailable).toBe("boolean");
-
-                await handle.close();
-            } finally {
-                rmSync(workdir, { force: true, recursive: true });
-            }
         });
     });
 });

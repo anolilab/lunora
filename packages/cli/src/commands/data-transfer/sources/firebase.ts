@@ -23,7 +23,7 @@ import { createInterface } from "node:readline";
 import { LunoraError } from "@lunora/errors";
 
 import type { Logger } from "../../../util/logger";
-import { readAuthDump } from "./auth";
+import readAuthDump from "./auth";
 import type { DumpFile } from "./dump-directory";
 import { listDumpFiles, readDumpFiles } from "./dump-directory";
 import type { ImportSourceMapping, TableMapping } from "./mapping";
@@ -77,8 +77,6 @@ const bytesToBase64 = (value: { data?: number[]; type?: string } | number[], pat
  *
  * REST (`documents.list`) writes RFC-3339; the Admin SDK's `_fieldsProto` — what
  * the documented dump script reads — writes the protobuf `{ seconds, nanos }`.
- * Accepting only the first made that script fail on every collection with a
- * `createdAt`.
  *
  * Both truncate to milliseconds, and Firestore stores microseconds. That is
  * deliberate rather than overlooked: the target column is a Lunora timestamp,
@@ -108,15 +106,6 @@ const decodeTimestamp = (raw: NonNullable<FirestoreValue["timestampValue"]>, pat
  * `{ type: "Buffer", data: [...] }`.
  */
 const decodeBytes = (raw: NonNullable<FirestoreValue["bytesValue"]>, path: string): string => (typeof raw === "string" ? raw : bytesToBase64(raw, path));
-
-/**
- * Decode one typed value to plain JSON.
- *
- * `integerValue` arrives as a *string* precisely because it may exceed
- * `Number.MAX_SAFE_INTEGER`. It is kept as a string when it would not survive
- * the conversion — silently rounding a 64-bit id is the same data loss the
- * Supabase reshape rule refuses.
- */
 
 /** A `doubleValue` string Firestore can produce: a decimal or exponent number. */
 const DOUBLE_TEXT = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu;
@@ -155,6 +144,14 @@ const assertTypedValueObject = (value: unknown, path: string): void => {
     }
 };
 
+/**
+ * Decode one typed value to plain JSON.
+ *
+ * `integerValue` arrives as a *string* precisely because it may exceed
+ * `Number.MAX_SAFE_INTEGER`. It is kept as a string when it would not survive
+ * the conversion — silently rounding a 64-bit id is the same data loss the
+ * Supabase reshape rule refuses.
+ */
 const decodeValue = (value: FirestoreValue, path: string): unknown => {
     assertTypedValueObject(value, path);
 
@@ -289,11 +286,6 @@ const toDocument = (
     tableMapping: TableMapping | undefined,
     path: string,
 ): Record<string, unknown> => {
-    // `documents.list` omits `fields` entirely for a document that has none, so
-    // the presence of `name` is what identifies the wrapped form. Keying off
-    // `fields` sent an empty document down the bare branch, where `decodeValue`
-    // ran `"nullValue" in value` against the `name` string and threw
-    // "Cannot use 'in' operator" — unactionable for the operator.
     const wrapped = isWrappedDocument(raw);
     const decoded = wrapped
         ? decodeFields((raw["fields"] ?? {}) as Record<string, FirestoreValue>, path)

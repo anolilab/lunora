@@ -9,8 +9,8 @@
  * not read.
  */
 import { DEFAULT_TARGET, readProjectTarget } from "@lunora/codegen";
-import type { ManifestConfigShape } from "@lunora/config/cloudflare";
-import { buildBindingManifest, findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
+import type { ManifestConfigShape, WranglerConfig } from "@lunora/config/cloudflare";
+import { buildBindingManifest } from "@lunora/config/cloudflare";
 
 import type { Finding } from "./handler";
 
@@ -55,16 +55,14 @@ const declaredMetered = (parsed: WranglerWithEnvironments): Map<string, string[]
  * read. A project with no wrangler config, or on a non-Cloudflare target, is
  * skipped.
  */
-const checkPaidProducts = (cwd: string, findings: Finding[]): void => {
+const checkPaidProducts = (cwd: string, parsed: WranglerConfig | undefined, findings: Finding[]): void => {
     if ((readProjectTarget(cwd) ?? DEFAULT_TARGET) !== "cloudflare") {
         return;
     }
 
-    const path = findWranglerFile(cwd);
-    const parsed = path === undefined ? undefined : readWranglerJsonc<WranglerWithEnvironments>(path).parsed;
-
     if (parsed !== undefined) {
-        for (const [type, scopes] of declaredMetered(parsed)) {
+        // The same parsed JSON, read as the shape the binding manifest takes.
+        for (const [type, scopes] of declaredMetered(parsed as WranglerWithEnvironments)) {
             const product = METERED_BINDINGS[type] ?? type;
 
             findings.push({

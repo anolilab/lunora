@@ -34,8 +34,6 @@ interface FrameworkAdapter {
     adapter: string;
     /** The `create-vite` template id this overlays, e.g. `react-ts` (`npm create vite -- --template <id>`). */
     createViteTemplate: string;
-    /** Extra runtime deps beyond `lunorash` + the adapter (e.g. none for most). */
-    extraDependencies?: Record<string, string>;
     /** The Lunora-wired entry/bootstrap file(s) that replace or augment the base's entry. */
     files: ReadonlyArray<OverlayFile>;
     /** Friendly label for prompts/output. */

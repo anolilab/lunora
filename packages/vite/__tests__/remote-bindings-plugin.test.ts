@@ -158,23 +158,6 @@ describe("remote binding banner", () => {
 });
 
 describe("withRemoteBindings", () => {
-    it("sets configPath on the cloudflare options when remote is on", () => {
-        expect.assertions(1);
-
-        const options = withRemoteBindings(
-            {},
-            {
-                bindings: [],
-                cleanup: () => {},
-                configPath: "/work/wrangler.remote.jsonc",
-                enabled: true,
-                withheld: [],
-            },
-        );
-
-        expect((options as { configPath?: string }).configPath).toBe("/work/wrangler.remote.jsonc");
-    });
-
     it("is a no-op when remote mode is disabled", () => {
         expect.assertions(1);
 
@@ -183,11 +166,19 @@ describe("withRemoteBindings", () => {
         expect((options as { configPath?: string }).configPath).toBeUndefined();
     });
 
-    it("never overrides a user-supplied configPath", () => {
+    it("points the dev worker at the remote temp config when remote mode is on", () => {
+        expect.assertions(1);
+
+        const options = withRemoteBindings({}, { bindings: [], cleanup: () => {}, configPath: "/work/wrangler.remote.jsonc", enabled: true, withheld: [] });
+
+        expect((options as { configPath?: string }).configPath).toBe("/work/wrangler.remote.jsonc");
+    });
+
+    it("keeps a configPath the caller set", () => {
         expect.assertions(1);
 
         const options = withRemoteBindings(
-            { configPath: "/user/wrangler.jsonc" },
+            { configPath: "/work/mine.jsonc" },
             {
                 bindings: [],
                 cleanup: () => {},
@@ -197,7 +188,7 @@ describe("withRemoteBindings", () => {
             },
         );
 
-        expect((options as { configPath?: string }).configPath).toBe("/user/wrangler.jsonc");
+        expect((options as { configPath?: string }).configPath).toBe("/work/mine.jsonc");
     });
 });
 

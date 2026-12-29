@@ -654,7 +654,6 @@ interface RunCommandOptions {
     claims?: string;
     cwd?: string;
     fetchImpl?: FetchLike;
-    format?: OutputFormat;
     functionPath: string;
     internal?: boolean;
     logger: Logger;
@@ -1017,12 +1016,6 @@ Re-exported from `@lunora/config` — signature tracked at its source.
 ### `validateWranglerConfig` (const)
 
 Re-exported from `@lunora/config` — signature tracked at its source.
-
-### `validatorKindToSqlType` (const)
-
-```ts
-const validatorKindToSqlType: (kind: string) => ColumnSnapshot["sqlType"];
-```
 
 ## `@lunora/cli/cli`
 

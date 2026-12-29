@@ -14,12 +14,12 @@
  * `auth`: `buildCtx` passes the dispatching identity, so a
  * `.serverDefault(({ auth }) => …)` column stamps the caller, not `null`.
  */
-import type { Middleware, Policy } from "@lunora/server";
-import { definePolicies, definePolicy, defineSchema, defineTable, initLunora, rls, v } from "@lunora/server";
+import { definePolicies, definePolicy, defineSchema, defineTable, initLunora, v } from "@lunora/server";
 import { DEFAULT_TRANSACTION_LIMITS } from "@lunora/shard-engine";
 import { describe, expect, it } from "vitest";
 
 import { lunoraTest } from "../src/index";
+import rlsForTest from "./rls-for-test";
 
 const { mutation, query } = initLunora.dataModel().create();
 
@@ -32,10 +32,6 @@ const schema = defineSchema({
         title: v.string(),
     }),
 }).rls("required");
-
-/** Same permissive cast `rls-enforcement.test.ts` pins: the raw builder types `ctx.db` nominally. */
-const rlsForTest = <Context>(policies: ReadonlyArray<Policy<Context>>, options: { roles?: unknown }): Middleware<any, any> =>
-    (rls as unknown as (p: ReadonlyArray<Policy<Context>>, o: unknown) => Middleware<any, any>)(policies, options);
 
 const readNotes = definePolicy({
     on: "read",

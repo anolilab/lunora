@@ -19,9 +19,9 @@
  * the narrow list stays.
  */
 import { readdirSync } from "node:fs";
+import { join } from "node:path";
 
 import { isPlainObject } from "../../../../shared/is-plain-object";
-import join from "../path";
 
 /**
  * Directories bundlers fill with content-hashed files (Vite, Rsbuild, Astro).
