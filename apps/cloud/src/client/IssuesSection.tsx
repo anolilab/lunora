@@ -3,10 +3,11 @@ import { usePreloadedQuery, useQuery } from "@lunora/react";
 import type { ReactElement } from "react";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 
 import { api } from "../../lunora/_generated/api";
 import { AsyncList } from "./AsyncList";
+import { ColumnHeader } from "./ColumnHeader";
 import { formatDateTime } from "./format";
 import { StatusBadge, Upsell } from "./section-ui";
 import type { OrgId } from "./types";
@@ -45,15 +46,7 @@ export const IssuesSection = ({ organizationId, preloaded }: IssuesSectionProps)
                     empty="No issues yet — errors from your deployments will group here."
                     render={(rows) => (
                         <Table>
-                            <TableHeader>
-                                <TableRow>
-                                    <TableHead>Last seen</TableHead>
-                                    <TableHead>Issue</TableHead>
-                                    <TableHead>Culprit</TableHead>
-                                    <TableHead>Events</TableHead>
-                                    <TableHead>Status</TableHead>
-                                </TableRow>
-                            </TableHeader>
+                            <ColumnHeader labels={["Last seen", "Issue", "Culprit", "Events", "Status"]} />
                             <TableBody>
                                 {rows.map((issue) => (
                                     <TableRow key={issue._id}>

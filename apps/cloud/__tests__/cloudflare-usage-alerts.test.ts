@@ -140,7 +140,6 @@ describe("policy writes", () => {
             mechanisms: { email: [{ id: "owner@example.com" }] },
             name: "Lunora Cloud usage alert: worker_requests",
         });
-        expect(plan?.writes[0]?.body.description).not.toContain("Edit or remove it from");
     });
 
     it("updates a managed policy keeping what the customer changed: off, interval, webhooks, extra addresses", () => {

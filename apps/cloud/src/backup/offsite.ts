@@ -14,7 +14,7 @@
  */
 import { AwsClient } from "aws4fetch";
 
-import { stripTrailingSlashes } from "../admin/proxy";
+import stripTrailingSlashes from "../lib/strip-trailing-slashes";
 import type { MultipartBucket, UploadedPart } from "./multipart";
 import type { BackupListing } from "./sweep";
 

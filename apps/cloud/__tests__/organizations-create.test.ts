@@ -3,11 +3,7 @@ import { describe, expect, it } from "vitest";
 import { create } from "../lunora/organizations";
 import { makeCtx } from "./_helpers/fake-ctx";
 
-/**
- * `organizations.create` with an explicit `cellId` used to check only that the
- * cell was active, so a caller asking for `jurisdiction: "eu"` could still land
- * the organization on a US cell by naming it.
- */
+/** An explicit `cellId` must lie inside the requested jurisdiction. */
 const cells = [
     { _id: "cell_us", jurisdiction: "us", status: "active" },
     { _id: "cell_eu", jurisdiction: "eu", status: "active" },

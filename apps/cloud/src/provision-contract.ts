@@ -63,8 +63,8 @@ export const isStatefulType = (type: string): boolean => STATEFUL_TYPES.has(type
  * Workflow identity is the class, not the name. The provision box does not honour
  * a workflow `name` a project declares: Alchemy derives the Workflow's name from
  * the script and the class, so the name in the dashboard can differ from the
- * config. One manifest cannot show that a binding or class was renamed between
- * two deploys. A binding renamed under the same class keeps the workflow; a removed or
+ * config. That is a platform limitation; do not work around it. One manifest
+ * cannot show that a binding or class was renamed between two deploys. A binding renamed under the same class keeps the workflow; a removed or
  * renamed class is a dropped class, which the keep check refuses unless the deletion is allowed.
  * @throws {Error} naming the binding that names no class.
  */
@@ -453,10 +453,7 @@ export const BINDING_SUPPORT = {
         vectorize: "unsupported",
         vpc_network: "unsupported",
         vpc_service: "unsupported",
-        // `bound` means the box binds the Worker's exported class as a Workflow. The box
-        // ignores a workflow `name` declared in the project: Alchemy derives the name from
-        // the script and the class, so the dashboard name can differ from the config. A
-        // platform limitation, not a bug; do not work around it here.
+        // `bound` means a Workflow is bound by class, not by name (see `statefulClassesOf`).
         workflow: "bound",
     },
 } as const satisfies Record<TargetId, BindingSupportTable>;

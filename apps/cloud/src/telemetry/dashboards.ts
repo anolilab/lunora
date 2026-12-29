@@ -98,9 +98,6 @@ export const createPanel = (input: { config: PanelConfig; id: string; kind: Pane
     };
 };
 
-/** Append a panel to a board (immutably). */
-export const addPanel = (panels: ReadonlyArray<DashboardPanel>, panel: DashboardPanel): DashboardPanel[] => [...panels, panel];
-
 /** Remove the panel with `id` from a board (immutably); a no-op when absent. */
 export const removePanel = (panels: ReadonlyArray<DashboardPanel>, id: string): DashboardPanel[] => panels.filter((panel) => panel.id !== id);
 

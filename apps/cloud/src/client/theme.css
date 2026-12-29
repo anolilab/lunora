@@ -178,97 +178,7 @@
     }
 }
 
-/* ── Usage meters (included-vs-used quota bars) ───── */
-.meter {
-    margin: 12px 0;
-}
-
-.meter-head {
-    display: flex;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    justify-content: space-between;
-    margin-bottom: 6px;
-    color: var(--muted-foreground);
-}
-
-.meter-track {
-    background: var(--secondary);
-    border-radius: var(--radius-xs);
-    height: 6px;
-    overflow: hidden;
-}
-
-.meter-fill {
-    border-radius: var(--radius-xs);
-    height: 100%;
-    transition: width 240ms cubic-bezier(0.25, 0.1, 0.25, 1);
-}
-
-.meter-ok {
-    background: var(--success);
-}
-
-.meter-warn {
-    background: var(--warning);
-}
-
-.meter-over {
-    background: var(--destructive);
-}
-
-.meter-note {
-    color: var(--destructive);
-    font-family: var(--font-mono);
-    font-size: 12px;
-    margin: 6px 0 0;
-}
-
-.meter-note.warn {
-    color: var(--warning);
-}
-
-/* Zero-dep usage bar chart. */
-.usage-chart {
-    margin: 20px 0;
-}
-
-.usage-chart svg {
-    display: block;
-    height: 96px;
-    width: 100%;
-}
-
-.usage-chart rect {
-    fill: var(--aurora-violet);
-}
-
-.usage-chart-legend {
-    display: flex;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    letter-spacing: 0.04em;
-    justify-content: space-between;
-    margin-top: 8px;
-    color: var(--muted-foreground);
-}
-
-/* ── Log viewer (builds + runtime logs) ───────────── */
-.log-view {
-    background: var(--background);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    color: var(--foreground);
-    font-family: var(--font-mono);
-    font-size: 12px;
-    line-height: 1.6;
-    max-height: 480px;
-    overflow: auto;
-    padding: 14px 16px;
-    white-space: pre-wrap;
-    overflow-wrap: break-word;
-}
-
+/* Build and runtime log lines, tinted by severity. */
 .log-line.error {
     color: var(--destructive);
 }
@@ -278,18 +188,6 @@
 }
 
 /* ── ⌘K command palette ───────────────────────────── */
-.palette-overlay {
-    align-items: flex-start;
-    background: color-mix(in oklab, var(--background) 60%, transparent);
-    display: flex;
-    inset: 0;
-    justify-content: center;
-    padding-top: 14vh;
-    position: fixed;
-    z-index: 60;
-    backdrop-filter: blur(4px);
-}
-
 .palette {
     background: var(--popover);
     border: 1px solid var(--border);
@@ -299,10 +197,6 @@
     max-width: 560px;
     overflow: hidden;
     width: 92%;
-}
-
-.palette-item {
-    border-radius: 8px;
 }
 
 .palette-input {
@@ -329,6 +223,7 @@
     align-items: baseline;
     background: transparent;
     border: none;
+    border-radius: 8px;
     color: inherit;
     cursor: pointer;
     display: flex;

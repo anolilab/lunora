@@ -2,18 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { toProjectView } from "../lunora/projects";
 
-/**
- * The public projection for `projects.listByOrg`.
- *
- * This exists because of a near-miss worth pinning. `listByOrg` used to
- * `return page` — the stored rows, verbatim — which was harmless while every
- * column was public. Adding the preview-password hash and salt to the table
- * turned that same line into an exfiltration: every org member would have
- * received both over the wire, with nothing failing and nothing logged.
- *
- * A projection is only a real boundary if something asserts what it drops, so
- * these tests name the secret columns explicitly.
- */
+/** `toProjectView` must drop the preview password hash and salt, so these tests name those columns. */
 describe(toProjectView, () => {
     const unprotectedRow = {
         _creationTime: 1_700_000_000_000,

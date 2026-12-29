@@ -3,8 +3,7 @@
  * bounded by the store rather than by the Worker's memory.
  *
  * A gzip stream has no length up front, and R2's single `put` refuses a stream
- * of unknown length — which is why tenant snapshots used to be assembled in
- * memory. A multipart upload takes fixed-size parts instead, so at most one
+ * of unknown length. A multipart upload takes fixed-size parts instead, so at most one
  * part is held at a time. The same shape serves the R2 binding
  * (`createMultipartUpload` matches it as is) and the S3 API of an off-site
  * account (`./offsite.ts`).

@@ -161,10 +161,6 @@ export const CatalogSection = ({ organizationId }: { organizationId: OrgId }): R
     const projectName = (projectId: string): string => projects?.find((project) => project._id === projectId)?.name ?? "removed project";
     const openApp = catalog?.apps.find((app) => app.slug === openSlug);
 
-    const handleInstall = (slug: string): void => {
-        setOpenSlug(slug);
-    };
-
     const handleClose = (): void => {
         setOpenSlug(null);
     };
@@ -181,7 +177,7 @@ export const CatalogSection = ({ organizationId }: { organizationId: OrgId }): R
                     <CardDescription>Apps published to the official catalog. Install one into a project of this organization.</CardDescription>
                 </CardHeader>
                 <CardContent>
-                    <CatalogList apps={catalog?.apps} canInstall={canInstall} onInstall={handleInstall} projectName={projectName} />
+                    <CatalogList apps={catalog?.apps} canInstall={canInstall} onInstall={setOpenSlug} projectName={projectName} />
                     <SkippedList skipped={catalog?.skipped ?? []} />
                     <FormError message={loadError} />
                 </CardContent>

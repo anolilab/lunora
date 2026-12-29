@@ -33,9 +33,6 @@ import type { OrgId } from "./types";
  * `/orgs/$organizationId/…` — the id doubles as the URL segment, so this table is
  * both the nav bar and the command palette's "Go to" list. `to` is spelled out
  * per entry rather than templated so it stays a literal the router can type-check.
- *
- * Before the TanStack Start migration these were a `Tab` union switched by
- * `useState`; the ids are unchanged so the labels and ordering carry over.
  */
 export const TABS = [
     { id: "projects", label: "Projects", to: "/orgs/$organizationId/projects", group: "Deploy", icon: PackageIcon },
@@ -87,15 +84,7 @@ export const TABS_BY_GROUP: Readonly<Record<string, ReadonlyArray<(typeof TABS)[
     return groups;
 })();
 
-/**
- * What every dashboard section receives.
- *
- * `onOpenTab` is gone: cross-tab deep links are now plain router navigation
- * through {@link CrossTabLink}, which reads the org from the route params, so
- * nothing has to be threaded down. `focusTraceId` survives as the `?traceId=`
- * search param on the logs and traces routes — the same one-shot focus, but now
- * shareable as a URL.
- */
+/** What every dashboard section receives. `focusTraceId` is the `?traceId=` search param of the logs and traces routes. */
 export interface SectionProps<T = unknown> {
     focusTraceId?: string;
     organizationId: OrgId;

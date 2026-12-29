@@ -13,11 +13,7 @@ const UptimeSectionRoute = (): ReactElement => {
     return <UptimeSection organizationId={organizationId as OrgId} preloaded={preloaded} />;
 };
 
-/**
- * `uptime` tab. Preloads the **entitlement gate**, not the table — so the paid/unpaid
- * decision is server-rendered and there is no upsell flash. The list itself is
- * gated behind that entitlement and still arrives client-side.
- */
+/** `uptime` tab. Preloads the entitlement gate (see `-section-loader.ts`). */
 export const Route = createFileRoute("/_authed/orgs/$organizationId/uptime")({
     component: UptimeSectionRoute,
     loader: sectionLoader(api.billing.entitlements),

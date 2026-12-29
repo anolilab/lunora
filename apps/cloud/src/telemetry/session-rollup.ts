@@ -6,10 +6,6 @@
  * by `sessionId` (`gen_ai.conversation.id`) into one row per session — turn
  * count, summed token usage, first/last seen, error count, and the distinct
  * models the session touched.
- *
- * Fail-open by construction: a span with no `sessionId` is skipped (never
- * grouped), so until the framework emits `gen_ai.conversation.id` this fold
- * simply yields no sessions.
  */
 
 /** One generation turn, as {@link foldSessions} reads it (a subset of the `observations` row). */

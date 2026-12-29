@@ -4,15 +4,6 @@ import type { MutationCtx as MutationContext } from "../lunora/_generated/server
 import { fireDeployAlerts } from "../lunora/alerts";
 import { renderDeployAlert } from "../src/telemetry/alerts";
 
-/**
- * `deploy` alerts — the release path's notifications.
- *
- * Before these, a build that failed and a deployment that never reached `live`
- * were recorded in the dashboard and nowhere else: the alert rules only ever
- * evaluated telemetry the tenant's own app had to be instrumented to send, so
- * the one class of failure where the app never starts could not raise anything.
- */
-
 const rule = (over: Record<string, unknown> = {}): Record<string, unknown> => {
     return { _id: "rule1", channel: "slack", destination: "https://hooks.slack.com/x", enabled: true, name: "Releases", target: "deploy", ...over };
 };

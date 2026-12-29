@@ -19,6 +19,7 @@
  * caps how many reports a socket may send.
  */
 import { withKeyLock } from "../../../../shared/keyed-lock";
+import { periodStartOf } from "../billing/spend";
 import type { ControlPlaneStore } from "../d1-store";
 import type { ReportMessage } from "../hostd/protocol";
 
@@ -33,13 +34,6 @@ export const MAX_REPORT_SKEW_MS = 5 * 60 * 1000;
 
 /** What recording one report did. */
 export type ReportOutcome = { dropped: "duplicate" | "out-of-range" } | { recorded: number };
-
-/** Epoch ms of the first instant of `at`'s UTC month — the `platformUsage` period bucket. */
-export const periodStartOf = (at: number): number => {
-    const date = new Date(at);
-
-    return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
-};
 
 /**
  * The live deployment of every alias this box may report on: the aliases of

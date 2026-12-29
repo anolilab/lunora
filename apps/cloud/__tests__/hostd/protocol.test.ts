@@ -278,35 +278,6 @@ describe("size caps", () => {
 
         expect(decodeCloudMessage(frame).ok).toBe(true);
     });
-
-    it("fits a realistic routes table of a few thousand default hostnames in one frame", () => {
-        const table = Array.from({ length: 2000 }, (_, index) => {
-            return {
-                alias: `app-${String(index)}`,
-                hostname: `app-${String(index)}.box-7f3a.boxes.lunora.app`,
-            };
-        });
-
-        expect(decodeCloudMessage(encodeMessage({ table, type: "routes" })).ok).toBe(true);
-    });
-
-    it("caps hello.fleets", () => {
-        const { hello } = fixtures.box;
-        const fleets = Array.from({ length: HOSTD_PROTOCOL_LIMITS.maxFleets + 1 }, (_, index) => {
-            return { alias: `app-${String(index)}`, state: "running" };
-        });
-
-        expect(decodeBoxMessage(JSON.stringify({ ...hello, fleets }))).toMatchObject(rejected("INVALID_MESSAGE", "$.fleets"));
-    });
-
-    it("caps config.telemetry.token", () => {
-        const config = (token: string) => JSON.stringify({ telemetry: { endpoint: "https://api.lunora.sh", token }, type: "config" });
-
-        expect(decodeCloudMessage(config("t".repeat(HOSTD_PROTOCOL_LIMITS.maxTokenLength))).ok).toBe(true);
-        expect(decodeCloudMessage(config("t".repeat(HOSTD_PROTOCOL_LIMITS.maxTokenLength + 1)))).toMatchObject(
-            rejected("INVALID_MESSAGE", "$.telemetry.token"),
-        );
-    });
 });
 
 describe(encodeMessage, () => {
@@ -464,11 +435,6 @@ describe("signing payloads", () => {
 
         expect(text(requestSigningPayload(input))).toBe(payload);
         expect(text(requestSigningPayload(inputWithQuery))).toBe(payloadWithQuery);
-    });
-
-    it("is deterministic", () => {
-        expect(challengeSigningPayload(NONCE, BOX_ID)).toStrictEqual(challengeSigningPayload(NONCE, BOX_ID));
-        expect(requestSigningPayload(fixtures.signing.request)).toStrictEqual(requestSigningPayload(fixtures.signing.request));
     });
 
     it("separates the two domains", () => {

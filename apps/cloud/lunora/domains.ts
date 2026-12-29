@@ -335,19 +335,9 @@ export const queueCertificateReleases = async (
  * route, which performs the DNS lookups whose result this stores. A certificate
  * is recorded by {@link recordCertificate}, with its issuer, never here.
  *
- * **`internalMutation`, and that is the whole security property.** This was a
- * public mutation taking `verified` as a caller-supplied boolean, so the DNS
- * proof in the edge route was decorative: anyone who could reach RPC could skip
- * the route and assert their own verification. Combined with `add` — which
- * validates hostname SYNTAX only — and the globally unique `by_hostname` index,
- * an owner/admin of any entitled org could claim a hostname they do not own,
- * permanently lock its real owner out of the platform, mark it verified, and have
- * `routeForHostname` serve their script (or a redirect to anywhere) for traffic
- * arriving on it.
- *
- * The org check still runs, because an internal function is only as scoped as its
- * caller: the route passes the caller's `organizationId` and this confirms the
- * domain row belongs to it.
+ * `internalMutation` is the security property: the DNS proof lives in the edge
+ * route, so a public version would let a caller assert its own verification. The
+ * org check still runs, because the route passes the caller's `organizationId`.
  */
 export const markVerified = internalMutation
     .input({

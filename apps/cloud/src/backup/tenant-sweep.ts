@@ -23,6 +23,7 @@
  * `succeeded`. Retention deletes the off-site object along with the primary.
  */
 import { toSubscription } from "../../lunora/entitlements";
+import type { SubscriptionRow } from "../billing/plan-of";
 import { plansByReference } from "../billing/plan-of";
 import type { StoredAdminToken } from "../deploy/admin-token";
 import type { ControlPlaneDatabase } from "../store";
@@ -72,7 +73,7 @@ export interface TenantBackupSweepDeps {
     /** Operational log line. Receives ids and counts only — never a token or snapshot bytes. */
     log?: (line: string) => void;
     now: number;
-    /** The off-site copy; absent → primary only, exactly as before it existed. */
+    /** The off-site copy; absent → primary only. */
     offsite?: OffsiteBucket;
     /** Reach one deployment's admin API (the token unsealed in-process), or `null` when it has no usable token. */
     senderFor: (deployment: BackupTargetRow) => Promise<null | TenantSend>;
@@ -231,9 +232,6 @@ const prune = async (deps: TenantBackupSweepDeps, rows: StoredBackupRow[], liveP
 
     return pruned;
 };
-
-/** A subscription row as `toSubscription` reads it. */
-type SubscriptionRow = Parameters<typeof toSubscription>[0];
 
 /** One tick: reap dead operations, snapshot the due projects, apply retention. */
 export const runTenantBackupSweep = async (deps: TenantBackupSweepDeps): Promise<TenantBackupSweepResult> => {

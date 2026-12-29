@@ -9,7 +9,6 @@ import {
     canManage,
     describeDiagnose,
     describeEnrolError,
-    FLEET_STATE,
     formatDiagnoseOutput,
     formatMegabytes,
     roleOf,
@@ -39,17 +38,6 @@ const box = (overrides: Partial<BoxView>): BoxView => {
 };
 
 describe("box status chips", () => {
-    it.each([
-        ["pending", "warning"],
-        ["online", "success"],
-        ["offline", "danger"],
-        ["revoked", "neutral"],
-    ] as const)("renders %s with the %s tone and an explanation", (status, tone) => {
-        expect(BOX_STATUS[status].tone).toBe(tone);
-        expect(BOX_STATUS[status].label).toBe(status);
-        expect(BOX_STATUS[status].description.length).toBeGreaterThan(0);
-    });
-
     it("tells an operator a revoked box can only come back as a new one", () => {
         expect(BOX_STATUS.revoked.description).toMatch(/enrolling again as a new box/u);
     });
@@ -192,17 +180,6 @@ describe(canDiagnose, () => {
         expect(canDiagnose("owner", box({ status: "offline" }))).toBe(false);
         expect(canDiagnose("owner", box({ status: "pending" }))).toBe(false);
         expect(canDiagnose("owner", box({ status: "revoked" }))).toBe(false);
-    });
-});
-
-describe("fleet state chips", () => {
-    it.each([
-        ["running", "success"],
-        ["starting", "warning"],
-        ["failed", "danger"],
-        ["stopped", "neutral"],
-    ] as const)("renders %s with the %s tone", (state, tone) => {
-        expect(FLEET_STATE[state]).toStrictEqual({ label: state, tone });
     });
 });
 

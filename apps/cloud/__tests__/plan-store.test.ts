@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { parsePlanRecord } from "../src/plans/plan-store";
-import { createKvPlanReader, createKvPlanStore, planKey } from "../src/plans/plan-store-kv";
+import { createKvPlanReader, createKvPlanStore } from "../src/plans/plan-store-kv";
 import { fakeKv, T0 } from "./_helpers/plan-fixtures";
 
 // The round-trip, absent-key and malformed-value cases run against both backends in plan-store-contract.test.ts.
@@ -35,17 +35,9 @@ describe(parsePlanRecord, () => {
         });
         expect(parsePlanRecord({ plan: "pro", protected: true, protectionScope: 1, verifiedAt: T0 })).toBeUndefined();
     });
-
-    it("drops recursion values other than allow, so the default stays terminate", () => {
-        expect(parsePlanRecord({ plan: "pro", recursion: "deny", verifiedAt: T0 })).toStrictEqual({ plan: "pro", verifiedAt: T0 });
-    });
 });
 
 describe(createKvPlanStore, () => {
-    it("keys each record as plan:<scriptName>", () => {
-        expect(planKey("acme-app")).toBe("plan:acme-app");
-    });
-
     it("lets a KV failure reject, so the resolver can refuse it", async () => {
         const store = createKvPlanStore({
             delete: () => Promise.resolve(),

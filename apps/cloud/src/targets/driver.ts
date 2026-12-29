@@ -222,8 +222,7 @@ export interface CertificateIssuer {
 export interface TargetDriver {
     /**
      * Converge the alias's tenant onto a release (a deploy or a rollback).
-     * Idempotent and safe to retry: the same spec twice leaves one tenant on
-     * that release. Extracted from `Provisioner.deploy` (formerly `src/provision.ts`).
+     * Idempotent and safe to retry: the same spec twice leaves one tenant on that release.
      */
     deploy: (spec: TenantDeploymentSpec, options?: ConvergeOptions) => Promise<ConvergeResult>;
 

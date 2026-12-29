@@ -21,10 +21,6 @@
  * on an operator having provisioned yet another secret that, if missed, would
  * leave previews silently unprotected. Rotating the control-plane token
  * invalidates outstanding cookies, which is the correct blast radius.
- *
- * Signing, verification and cookie parsing are unit-tested; the WebCrypto calls are
- * async. The login flow (`guardProtectedPreview`) adds the one control-plane call
- * and the password prompt on top of them.
  */
 import { fromBase64Url, toBase64Url } from "../../../../shared/base64";
 import { PLAN_LOOKUP_TIMEOUT_MS } from "../plans/plan-resolver";
@@ -135,13 +131,7 @@ export const verifyPreviewToken = async (
     return claims.script === script && claims.scope === scope && typeof claims.exp === "number" && claims.exp > now;
 };
 
-/**
- * Read one cookie's value out of a `Cookie` header.
- *
- * Splits on `;` and takes the first `=` only, because a base64url payload can
- * itself contain no `=` but the joined token can — a naive `split("=")` would
- * truncate the value.
- */
+/** The preview cookie's value from a `Cookie` header. */
 export const readCookie = (header: null | string): string | undefined => {
     for (const part of (header ?? "").split(";")) {
         const trimmed = part.trim();

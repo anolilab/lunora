@@ -1,49 +1,17 @@
 /* eslint-disable sonarjs/no-hardcoded-ip -- the records under test point at fixture addresses */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { CloudflareApi, DnsRecord } from "../src/cloudflare/api";
 import { createHttpCloudflareApi } from "../src/cloudflare/api";
 import { handleBoxEnrolRoute, handleBoxRevokeRoute } from "../src/deploy/routes/boxes";
 import type { RouterEnv } from "../src/deploy/routes/shared";
 import { boxDnsFromEnv, removeBoxDns, syncBoxDns } from "../src/targets/celld-vps/dns";
-
-/** A zone held in memory behind the {@link CloudflareApi} DNS methods. */
-const memoryZone = (records: DnsRecord[] = []) => {
-    let sequence = 0;
-    const writes: string[] = [];
-    const api: CloudflareApi = {
-        createCustomHostname: () => Promise.reject(new Error("unused")),
-        deleteCustomHostname: () => Promise.reject(new Error("unused")),
-        findCustomHostname: () => Promise.reject(new Error("unused")),
-        getCustomHostname: () => Promise.reject(new Error("unused")),
-        createDnsRecord: ({ content, name, type }) => {
-            sequence += 1;
-            records.push({ content, id: `rec_${String(sequence)}`, name, type });
-            writes.push(`create ${type} ${name} ${content}`);
-
-            return Promise.resolve({ id: `rec_${String(sequence)}` });
-        },
-        deleteDnsRecord: ({ id }) => {
-            const index = records.findIndex((record) => record.id === id);
-
-            writes.push(`delete ${records[index]?.type ?? "?"} ${records[index]?.name ?? "?"}`);
-            records.splice(index, 1);
-
-            return Promise.resolve();
-        },
-        exportD1Database: () => Promise.reject(new Error("unused")),
-        listDnsRecords: ({ name }) => Promise.resolve(records.filter((record) => record.name === name)),
-        listDnsRecordsUnder: () => Promise.reject(new Error("unused")),
-    };
-
-    return { api, records, writes };
-};
+import memoryDnsZone from "./support/memory-dns-zone";
 
 const TARGET = { domain: "boxes.test", ipv4: "203.0.113.9", ipv6: "2606:4700::1111", slug: "bslug000001", zoneId: "zone_1" };
 
 describe("box DNS", () => {
     it("writes A and AAAA records for the box's wildcard and its own name, once", async () => {
-        const zone = memoryZone();
+        const zone = memoryDnsZone();
 
         await syncBoxDns(zone.api, TARGET);
         await syncBoxDns(zone.api, TARGET);
@@ -57,7 +25,7 @@ describe("box DNS", () => {
     });
 
     it("replaces a record whose address changed, and drops the family the box no longer has", async () => {
-        const zone = memoryZone();
+        const zone = memoryDnsZone();
 
         await syncBoxDns(zone.api, TARGET);
         zone.writes.length = 0;
@@ -74,7 +42,7 @@ describe("box DNS", () => {
     });
 
     it("removes only the box's address records, and tolerates them being gone", async () => {
-        const zone = memoryZone([{ content: "verification", id: "txt_1", name: "bslug000001.boxes.test", type: "TXT" }]);
+        const zone = memoryDnsZone([{ content: "verification", id: "txt_1", name: "bslug000001.boxes.test", type: "TXT" }]);
 
         await syncBoxDns(zone.api, TARGET);
         await removeBoxDns(zone.api, TARGET);

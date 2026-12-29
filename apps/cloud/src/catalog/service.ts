@@ -8,6 +8,7 @@
  * served; a listed app whose manifest fails any check is reported in `skipped` with
  * its reason; an install verifies everything it fetches before it plans anything.
  */
+import { readCappedBytes } from "../lib/read-capped-bytes";
 import type { ArtifactErrorCode, CatalogForm, CatalogManifest, Refused } from "./artifact";
 import { MAX_ARTIFACT_BYTES, refuse, verifyArchive, verifyManifestBytes } from "./artifact";
 import type { CatalogIndexEntry, IndexErrorCode } from "./catalog-index";
@@ -16,7 +17,7 @@ import { isHttpsUrl, messageOf } from "./fields";
 import type { InstallPhase, InstallPorts, InstallValues } from "./install";
 import { runInstall } from "./install";
 import type { DetachedSignature, TrustedCatalogKey } from "./signature";
-import { decodeBase64, MAX_SIGNATURE_FILE_BYTES, parseDetachedSignature } from "./signature";
+import { decodeBase64, ED25519_KEY_BYTES, MAX_SIGNATURE_FILE_BYTES, parseDetachedSignature } from "./signature";
 
 /** How long a verified index is served before it is fetched and verified again. */
 export const INDEX_TTL_MS = 5 * 60 * 1000;
@@ -26,8 +27,6 @@ const MAX_INDEX_BYTES = 1024 * 1024;
 
 /** Largest manifest accepted; a manifest lists files and carries no payload. */
 const MAX_MANIFEST_BYTES = 1024 * 1024;
-
-const ED25519_PUBLIC_KEY_BYTES = 32;
 
 /** The catalog's environment, as the control plane's Env declares it. */
 export interface CatalogEnv {
@@ -71,7 +70,7 @@ const parseKeys = (text: string): { error: string } | { keys: TrustedCatalogKey[
 
         const bytes = typeof publicKey === "string" ? decodeBase64(publicKey) : undefined;
 
-        if (bytes?.byteLength !== ED25519_PUBLIC_KEY_BYTES) {
+        if (bytes?.byteLength !== ED25519_KEY_BYTES) {
             return { error: `key ${keyId} is not the standard base64 of a raw 32-byte Ed25519 public key` };
         }
 
@@ -218,39 +217,10 @@ const fetchBounded = async (fetcher: CatalogDeps["fetch"], url: string, limit: n
         throw new FetchFailure(`${url} is over the ${String(limit)}-byte limit`);
     }
 
-    const reader = response.body?.getReader();
+    const bytes = await readCappedBytes(response.body, limit);
 
-    if (reader === undefined) {
-        return new Uint8Array(0);
-    }
-
-    const chunks: Uint8Array[] = [];
-    let total = 0;
-
-    for (;;) {
-        // eslint-disable-next-line no-await-in-loop -- a body is read in order; each chunk depends on the last
-        const { done, value } = await reader.read();
-
-        if (done) {
-            break;
-        }
-
-        total += value.byteLength;
-
-        if (total > limit) {
-            reader.cancel().catch(() => undefined);
-            throw new FetchFailure(`${url} is over the ${String(limit)}-byte limit`);
-        }
-
-        chunks.push(value);
-    }
-
-    const bytes = new Uint8Array(total);
-    let offset = 0;
-
-    for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.byteLength;
+    if (bytes === undefined) {
+        throw new FetchFailure(`${url} is over the ${String(limit)}-byte limit`);
     }
 
     return bytes;

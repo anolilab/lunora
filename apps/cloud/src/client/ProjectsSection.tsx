@@ -20,6 +20,7 @@ import type { GitProvider } from "./repo-path";
 import { RuntimeField } from "./RuntimeField";
 import { interactiveRowClassName } from "./section-styles";
 import { Field, FieldForm, FormError, RowList } from "./section-ui";
+import { slugify } from "./slugify";
 import type { OrgId, ProjectId } from "./types";
 
 interface ProjectsSectionProps {
@@ -28,30 +29,6 @@ interface ProjectsSectionProps {
     preloaded: Preloaded<ReturnOf<typeof api.projects.listByOrg>>;
 }
 
-/** Derive a url-safe slug from a free-text name (shared shape with org slugs). */
-const slugify = (value: string): string => {
-    let out = "";
-    let lastDash = false;
-
-    for (const char of value.toLowerCase()) {
-        const ok = (char >= "a" && char <= "z") || (char >= "0" && char <= "9");
-
-        if (ok) {
-            out += char;
-            lastDash = false;
-        } else if (!lastDash && out.length > 0) {
-            out += "-";
-            lastDash = true;
-        }
-    }
-
-    while (out.endsWith("-")) {
-        out = out.slice(0, -1);
-    }
-
-    return out;
-};
-
 /**
  * Projects tab: the org's projects (server-rendered, then live). The primary way
  * to add one is importing a repo from a git provider (GitHub / GitLab) via
@@ -59,14 +36,7 @@ const slugify = (value: string): string => {
  * path. Selecting a project drills into its {@link DeploymentsSection}.
  */
 
-/**
- * Which git host a project is linked to.
- *
- * The design session carried a `gitProvider` column on `projects`; this branch's
- * schema never gained one, and the only thing the UI does with it is choose a glyph.
- * Deriving it from the stored repo slug keeps the visual behaviour without a schema
- * change and a migration for one badge.
- */
+/** Which git host a project is linked to, derived from the stored repo slug (the schema has no column for it). */
 const gitProviderOf = (repo: string | undefined): "github" | "gitlab" | undefined => {
     if (repo === undefined || repo === "") {
         return undefined;

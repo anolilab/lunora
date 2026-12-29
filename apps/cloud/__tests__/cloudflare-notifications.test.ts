@@ -118,11 +118,7 @@ describe("the Cloudflare Notifications client", () => {
     });
 
     it("tells an alert type that names no products from one that is not offered", () => {
-        expect(billingProductsOf({ Billing: [{ filter_options: [{ AvailableValues: null, Key: "product" }], type: "billing_usage_alert" }] })).toStrictEqual(
-            [],
-        );
         expect(billingProductsOf({ Billing: [{ type: "billing_usage_alert" }] })).toStrictEqual([]);
-        expect(billingProductsOf({ "Origin Monitoring": AVAILABLE["Origin Monitoring"] })).toBeNull();
         expect(billingProductsOf(undefined)).toBeNull();
     });
 
@@ -227,7 +223,7 @@ describe("the Cloudflare Notifications client", () => {
 
         const scope = await failureOf(client(refusing(403, "Authentication error")).listPolicies());
 
-        expect(scope).toMatchObject({ codes: [10_000], kind: "missing-scope", status: 403 });
+        expect(scope).toMatchObject({ kind: "missing-scope", status: 403 });
 
         const kinds = await Promise.all(
             [

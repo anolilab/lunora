@@ -18,7 +18,6 @@ describe(isSensitiveKey, () => {
             "sessionId",
             "credential",
             "private_key",
-            // Previously LEAKED (bounded \btoken\b / camelCase) — must now be caught.
             "auth_token",
             "id_token",
             "authToken",

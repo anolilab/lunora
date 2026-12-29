@@ -29,7 +29,6 @@ interface ServerEventContext {
 
 /** The env this module reads. Structural, so the deploy router and the sweeps can both satisfy it. */
 export interface AnalyticsEnv extends Record<string, unknown> {
-    LUNORA_CELL?: string;
     POSTHOG_HOST?: string;
     POSTHOG_PROJECT_TOKEN?: string;
 }
@@ -63,12 +62,8 @@ export const captureServerEvent = async (
     const host = typeof environment.POSTHOG_HOST === "string" && environment.POSTHOG_HOST !== "" ? environment.POSTHOG_HOST : DEFAULT_HOST;
 
     try {
-        // `new URL` with a RELATIVE path, against a base forced to end in "/".
-        // Both halves matter: `URL` normalises however many trailing slashes the
-        // configured host carries without a regex whose backtracking is its own
-        // denial-of-service question, and a relative path preserves a host that
-        // carries one — a first-party proxy like `https://cloud.example/ph` is a
-        // supported shape, and an absolute "/i/v0/e/" would silently drop it.
+        // A relative path against a base ending in "/" keeps a proxy prefix
+        // (`https://cloud.example/ph`) without a backtracking trim regex.
         await fetch(new URL("i/v0/e/", host.endsWith("/") ? host : `${host}/`), {
             body: JSON.stringify({
                 api_key: token,
@@ -76,29 +71,13 @@ export const captureServerEvent = async (
                 event,
                 properties: {
                     ...properties,
-                    // The organization as a PostHog GROUP, matching the studio's
-                    // `group("organization", …)`, so a query can put a tenant's
-                    // deploys and its operators' screen views side by side.
+                    // Same PostHog group as the studio's, so queries can join the two.
                     $groups: { organization: context.organizationId },
-                    // Never store the control plane's own egress IP. Nothing
-                    // here is about a location, and the address of the Worker
-                    // that sent it is not the tenant's anyway — retaining it
-                    // would be collecting personal data by accident.
+                    // Never store the control plane's egress IP: it would be personal data by accident.
                     $ip: null,
-                    // Marks the event as coming from the control plane rather
-                    // than the studio, so one project can hold both without the
-                    // two sets of events being mistaken for each other.
+                    // Tells control-plane events apart from studio events.
                     $lib: "lunora-cloud-worker",
-
-                    /**
-                     * `distinct_id` here is an ORGANIZATION, not a person, so no
-                     * person profile may be created for it. Without this flag
-                     * PostHog mints a "person" whose id is a tenant id: the
-                     * person table fills with organizations, per-person queries
-                     * silently mix the two, and — the part that matters — the
-                     * platform would hold a personal-data record for something
-                     * that is not a person.
-                     */
+                    // `distinct_id` is an organization, so no person profile may be created for it.
                     $process_person_profile: false,
                     ...(context.cell === undefined ? {} : { cell: context.cell }),
                     organizationId: context.organizationId,

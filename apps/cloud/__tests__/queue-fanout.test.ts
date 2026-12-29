@@ -11,6 +11,40 @@ import { tenantResourceName } from "../src/provision-contract";
 import type { TargetFleet } from "../src/targets/driver";
 import { memoryStore } from "./support/memory-store";
 
+/** A batch for `shop`'s live release, delivered through `dispatch`. */
+const shopDeps = (dispatch: NonNullable<TargetFleet["dispatch"]>) => {
+    return {
+        dispatches: new Map([["cloudflare-wfp" as const, dispatch]]),
+        live: [
+            {
+                _id: "dep_shop",
+                adminToken: "admin",
+                alias: "shop",
+                organizationId: "org_ok",
+                projectId: "p_shop",
+                scriptName: "shop",
+                target: "cloudflare-wfp" as const,
+            },
+        ],
+        now: Date.UTC(2026, 9, 9, 12),
+        store: memoryStore({ organizations: [{ _id: "org_ok", plan: "pro" }] }),
+    };
+};
+
+/** A queue message that records its retry options, and its ack when `acked` is passed. */
+const recordingMessage = (id: string, retried: [string, unknown][], acked: string[] = []) => {
+    return {
+        ack: () => {
+            acked.push(id);
+        },
+        body: id,
+        id,
+        retry: (options?: { delaySeconds?: number }) => {
+            retried.push([id, options]);
+        },
+    };
+};
+
 describe(routeQueue, () => {
     it("routes a per-project queue to its alias's live release", () => {
         const queue = tenantResourceName("shop", { binding: "EMAILS", type: "queue_producer" });
@@ -78,25 +112,7 @@ describe(deliverQueueBatch, () => {
             };
         });
 
-        await deliverQueueBatch(
-            { messages, queue: tenantResourceName("shop", { binding: "JOBS", type: "queue_producer" }) },
-            {
-                dispatches: new Map([["cloudflare-wfp" as const, dispatch]]),
-                live: [
-                    {
-                        _id: "dep_shop",
-                        adminToken: "admin",
-                        alias: "shop",
-                        organizationId: "org_ok",
-                        projectId: "p_shop",
-                        scriptName: "shop",
-                        target: "cloudflare-wfp",
-                    },
-                ],
-                now: Date.UTC(2026, 9, 9, 12),
-                store: memoryStore({ organizations: [{ _id: "org_ok", plan: "pro" }] }),
-            },
-        );
+        await deliverQueueBatch({ messages, queue: tenantResourceName("shop", { binding: "JOBS", type: "queue_producer" }) }, shopDeps(dispatch));
 
         expect(sizes.every((bytes) => bytes <= QUEUE_FORWARD_MAX_BODY_BYTES)).toBe(true);
         expect(forwarded).toStrictEqual(["m1", "m2", "m3"]);
@@ -119,22 +135,7 @@ describe(deliverQueueBatch, () => {
                 messages: [{ ack: () => undefined, attempts: 4, body: "b", id: "m1", retry: () => undefined }],
                 queue: tenantResourceName("shop", { binding: "JOBS", type: "queue_producer" }),
             },
-            {
-                dispatches: new Map([["cloudflare-wfp" as const, dispatch]]),
-                live: [
-                    {
-                        _id: "dep_shop",
-                        adminToken: "admin",
-                        alias: "shop",
-                        organizationId: "org_ok",
-                        projectId: "p_shop",
-                        scriptName: "shop",
-                        target: "cloudflare-wfp",
-                    },
-                ],
-                now: Date.UTC(2026, 9, 9, 12),
-                store: memoryStore({ organizations: [{ _id: "org_ok", plan: "pro" }] }),
-            },
+            shopDeps(dispatch),
         );
 
         expect(forwarded).toStrictEqual([{ attempts: 4, body: "b", id: "m1" }]);
@@ -146,35 +147,13 @@ describe(deliverQueueBatch, () => {
         const retried: [string, unknown][] = [];
         const dispatch: NonNullable<TargetFleet["dispatch"]> = () => async () =>
             Response.json({ retry: ["m1", "m2", "m3"], retryDelays: { m1: 30, m3: 999_999 } });
-        const message = (id: string) => {
-            return {
-                ack: () => undefined,
-                body: id,
-                id,
-                retry: (options?: { delaySeconds?: number }) => {
-                    retried.push([id, options]);
-                },
-            };
-        };
 
         await deliverQueueBatch(
-            { messages: [message("m1"), message("m2"), message("m3")], queue: tenantResourceName("shop", { binding: "JOBS", type: "queue_producer" }) },
             {
-                dispatches: new Map([["cloudflare-wfp" as const, dispatch]]),
-                live: [
-                    {
-                        _id: "dep_shop",
-                        adminToken: "admin",
-                        alias: "shop",
-                        organizationId: "org_ok",
-                        projectId: "p_shop",
-                        scriptName: "shop",
-                        target: "cloudflare-wfp",
-                    },
-                ],
-                now: Date.UTC(2026, 9, 9, 12),
-                store: memoryStore({ organizations: [{ _id: "org_ok", plan: "pro" }] }),
+                messages: [recordingMessage("m1", retried), recordingMessage("m2", retried), recordingMessage("m3", retried)],
+                queue: tenantResourceName("shop", { binding: "JOBS", type: "queue_producer" }),
             },
+            shopDeps(dispatch),
         );
 
         expect(retried).toStrictEqual([
@@ -192,38 +171,14 @@ describe(deliverQueueBatch, () => {
             const acked: string[] = [];
             const retried: [string, unknown][] = [];
             const dispatch: NonNullable<TargetFleet["dispatch"]> = () => async () => Response.json(reply);
-            const message = (id: string) => {
-                return {
-                    ack: () => {
-                        acked.push(id);
-                    },
-                    body: id,
-                    id,
-                    retry: (options?: { delaySeconds?: number }) => {
-                        retried.push([id, options]);
-                    },
-                };
-            };
             const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
             await deliverQueueBatch(
-                { messages: [message("m1"), message("m2")], queue: tenantResourceName("shop", { binding: "JOBS", type: "queue_producer" }) },
                 {
-                    dispatches: new Map([["cloudflare-wfp" as const, dispatch]]),
-                    live: [
-                        {
-                            _id: "dep_shop",
-                            adminToken: "admin",
-                            alias: "shop",
-                            organizationId: "org_ok",
-                            projectId: "p_shop",
-                            scriptName: "shop",
-                            target: "cloudflare-wfp",
-                        },
-                    ],
-                    now: Date.UTC(2026, 9, 9, 12),
-                    store: memoryStore({ organizations: [{ _id: "org_ok", plan: "pro" }] }),
+                    messages: [recordingMessage("m1", retried, acked), recordingMessage("m2", retried, acked)],
+                    queue: tenantResourceName("shop", { binding: "JOBS", type: "queue_producer" }),
                 },
+                shopDeps(dispatch),
             );
             warn.mockRestore();
 

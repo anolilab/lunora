@@ -65,6 +65,8 @@ const TwoFactorSetupCard = (): ReactElement | null => {
     }
 
     if (state.step === "verify") {
+        const secret = totpSecret(state.totpUri);
+
         return (
             <AuthCard description={t.twoFactorScan} title={t.twoFactorSetup}>
                 <FormBanner error={state.error} />
@@ -74,10 +76,10 @@ const TwoFactorSetupCard = (): ReactElement | null => {
                  * authenticators reject a pasted `otpauth://…` string anyway —
                  * the key is the only path that reliably works.
                  */}
-                {totpSecret(state.totpUri) === undefined ? null : (
+                {secret === undefined ? null : (
                     <>
                         <p className="lunora-auth-note">{t.twoFactorSecret}</p>
-                        <code className="lunora-auth-code">{totpSecret(state.totpUri)}</code>
+                        <code className="lunora-auth-code">{secret}</code>
                     </>
                 )}
                 {state.backupCodes.length === 0 ? null : (

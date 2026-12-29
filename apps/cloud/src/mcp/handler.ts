@@ -1,11 +1,7 @@
 /**
- * The `/v1/mcp` JSON-RPC endpoint. Lives beside `mcp/tools.ts` rather than
- * inline in the router
- * factory, and dispatches a tool call to its own route handler directly — no
- * re-entry into the router (which would double-charge the rate limiter and
- * forced the router's mutable late-binding holder). The handler is built from
- * the *tool-eligible* routes only, so the `/v1/mcp` route itself is never in the
- * dispatch table (no cycle).
+ * The `/v1/mcp` JSON-RPC endpoint. A tool call goes to its route handler
+ * directly: re-entering the router would double-charge the rate limiter. Only
+ * tool-eligible routes are in the table, so `/v1/mcp` never dispatches to itself.
  *
  * Every request is gated on a valid deploy key before anything is exposed
  * (tools/list included), and each tool call re-dispatches with the caller's own
@@ -14,7 +10,7 @@
  */
 import type { RegisteredRoute } from "../deploy/route-registry";
 import { MAX_LOG_BATCH_BYTES } from "../deploy/routes/logs";
-import { readJsonObject } from "../deploy/routes/shared";
+import { readJsonObject, strictBearer } from "../deploy/routes/shared";
 import type { McpTool } from "./tools";
 import { mcpToolRoutes } from "./tools";
 
@@ -35,12 +31,6 @@ interface JsonRpcRequest {
     params?: { arguments?: Record<string, unknown>; name?: string };
 }
 
-const bearer = (request: Request): string => {
-    const authorization = request.headers.get("authorization") ?? "";
-
-    return authorization.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : "";
-};
-
 /** Build the `/v1/mcp` route handler over the tool-eligible routes. */
 export const createMcpRouteHandler = <Environment>(deps: McpHandlerDeps<Environment>): RouteHandler<Environment> => {
     const toolRoutes = mcpToolRoutes(deps.routes);
@@ -48,7 +38,7 @@ export const createMcpRouteHandler = <Environment>(deps: McpHandlerDeps<Environm
     const byName = new Map(toolRoutes.map((entry) => [entry.tool.name, entry]));
 
     return async (request, environment) => {
-        const credential = bearer(request);
+        const credential = strictBearer(request);
 
         if (!credential) {
             return deps.jsonError(401, "missing bearer credential");

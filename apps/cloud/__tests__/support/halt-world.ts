@@ -61,7 +61,7 @@ export interface HaltWorld {
 }
 
 export const world = async (organization: Row = {}, extra: { aliasOwnership?: Row[]; deployments?: Row[] } = {}): Promise<HaltWorld> => {
-    const { encrypted } = { encrypted: await encryptSecret(KEY, "s3cret") };
+    const encrypted = await encryptSecret(KEY, "s3cret");
     const database = memoryStore({
         alertRules: [
             {

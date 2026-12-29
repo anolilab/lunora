@@ -459,12 +459,7 @@ const CLAIM_SCAN = 50;
 export const claimNext = internalMutation.input({ runnerId: v.string() }).mutation(async ({ ctx: context, args: { runnerId } }): Promise<ClaimResult> => {
     const { now } = context;
 
-    // Two bounded, status-scoped reads rather than one page of EVERY build.
-    // `findMany({})` returned an arbitrary 1000-row slice across all statuses
-    // and filtered afterwards, so on any real fleet the page filled with
-    // finished builds and a queued one was simply never claimed — the queue
-    // stalled while the sweep reported success, and `expireStale` failed the
-    // build 24 hours later with no explanation.
+    // Two bounded, status-scoped reads: one unfiltered page fills with finished builds and starves the queue.
     const [pendingPage, buildingPage] = await Promise.all([
         context.db.builds.findMany({ limit: CLAIM_SCAN, orderBy: [{ createdAt: "asc" }], where: { status: "pending" } }),
         context.db.builds.findMany({ limit: CLAIM_SCAN, orderBy: [{ createdAt: "asc" }], where: { status: "building" } }),

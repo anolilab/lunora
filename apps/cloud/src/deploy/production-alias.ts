@@ -5,12 +5,10 @@
  * An alias is global: it names the tenant's Worker (the dispatch-namespace
  * script) and its public hostname `{alias}.{LUNORA_APP_DOMAIN}`, and the
  * `aliasOwnership` ledger gives each to exactly one project. A project's slug
- * is only unique inside its organization, so the first production release —
- * which used to take the wrangler `name`, then the slug — failed whenever
- * another organization already owned that label. The project now claims its
- * alias up front, from {@link productionAliasCandidates}: the slug, then the
- * slug with a short form of the organization id, then that with a random
- * suffix.
+ * is only unique inside its organization, so another organization may already own
+ * that label. The project claims its alias up front, from
+ * {@link productionAliasCandidates}: the slug, then the slug with a short form of
+ * the organization id, then that with a random suffix.
  */
 import { MAX_RELEASE_ALIAS_LENGTH } from "@lunora/config/celld";
 

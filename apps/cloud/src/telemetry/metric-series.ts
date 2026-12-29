@@ -69,16 +69,12 @@ const accumulateMetricPoints = (points: ReadonlyArray<StoredMetricPoint>, bucket
     return byKey;
 };
 
-/** Project one accumulator onto a time-ordered series of bucket means, or `undefined` when it collected nothing. */
-const projectSeries = (accumulator: Accumulator): MetricSeries | undefined => {
+/** Project one accumulator onto a time-ordered series of bucket means. */
+const projectSeries = (accumulator: Accumulator): MetricSeries => {
     const ordered = [...accumulator.buckets.entries()].toSorted((a, b) => a[0] - b[0]);
     const seriesPoints = ordered.map(([t, cell]) => {
         return { t, value: cell.sum / cell.count };
     });
-
-    if (seriesPoints.length === 0) {
-        return undefined;
-    }
 
     const firstValue = seriesPoints[0].value;
     const lastValue = seriesPoints[seriesPoints.length - 1].value;
@@ -104,15 +100,5 @@ const projectSeries = (accumulator: Accumulator): MetricSeries | undefined => {
 export const foldMetricSeries = (points: ReadonlyArray<StoredMetricPoint>, options: { bucketMs?: number } = {}): MetricSeries[] => {
     const bucketMs = Math.max(Math.trunc(options.bucketMs ?? DEFAULT_METRICS_BUCKET_MS), 1);
     const byKey = accumulateMetricPoints(points, bucketMs);
-    const series: MetricSeries[] = [];
-
-    for (const accumulator of byKey.values()) {
-        const projected = projectSeries(accumulator);
-
-        if (projected !== undefined) {
-            series.push(projected);
-        }
-    }
-
-    return series;
+    return [...byKey.values()].map((accumulator) => projectSeries(accumulator));
 };

@@ -48,7 +48,7 @@ export interface BackupSweepDeps {
     /** Injected for tests; defaults to the global. */
     fetch?: typeof globalThis.fetch;
     now: number;
-    /** The off-site copy (`./offsite.ts`); absent → primary only, exactly as before it existed. */
+    /** The off-site copy (`./offsite.ts`); absent → primary only. */
     offsite?: OffsiteBucket;
     /** Starts the export and answers a presigned URL for the dump. */
     startExport: () => Promise<{ signedUrl: string }>;
@@ -61,8 +61,8 @@ export interface BackupSweepResult {
     pruned: number;
     /** Why the primary prune failed, when it did; the dump is written and copied regardless. */
     pruneError?: string;
-    /** The key written, or null when the sweep did not write one. */
-    written: null | string;
+    /** The key written. */
+    written: string;
 }
 
 const SQL_CONTENT_TYPE = "application/sql";

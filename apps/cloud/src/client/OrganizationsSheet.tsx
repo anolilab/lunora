@@ -16,9 +16,10 @@ import { api } from "../../lunora/_generated/api";
 import type { PlanId } from "./plan-catalog";
 import { isPaidPlan, PLAN_CATALOG, planCard, planPriceId } from "./plan-catalog";
 import { Field, FieldForm, FormError } from "./section-ui";
+import { slugify } from "./slugify";
 import type { CellId, OrgId } from "./types";
 
-interface OrgSummary {
+export interface OrgSummary {
     _id: OrgId;
     name: string;
     plan: string;
@@ -32,29 +33,7 @@ interface OrganizationsSheetProps {
 }
 
 /** First letter of a name, for the square monogram logo mark. */
-const initialOf = (name: string | undefined): string => name?.trim().charAt(0).toUpperCase() ?? "•";
-
-/** Derive a url-safe slug from a free-text name (mirrors the server's own). */
-const slugify = (value: string): string => {
-    let out = "";
-    let dash = false;
-
-    for (const char of value.toLowerCase()) {
-        if ((char >= "a" && char <= "z") || (char >= "0" && char <= "9")) {
-            out += char;
-            dash = false;
-        } else if (!dash && out.length > 0) {
-            out += "-";
-            dash = true;
-        }
-    }
-
-    while (out.endsWith("-")) {
-        out = out.slice(0, -1);
-    }
-
-    return out;
-};
+export const initialOf = (name: string | undefined): string => name?.trim().charAt(0).toUpperCase() ?? "•";
 
 /**
  * A right-anchored panel over the current dashboard (no page switch) with two

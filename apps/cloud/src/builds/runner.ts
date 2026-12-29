@@ -200,17 +200,10 @@ export const UNCONFIGURED_MARKER = "is not configured:";
  * Is this failure the platform's own missing infrastructure rather than anything
  * about the user's code?
  *
- * A build cannot run until the control plane has GitHub App credentials and a
- * build container, and until then every queued build fails at the first port with
- * an `unconfigured()` error. Reporting THAT is worse than silence: the moment the
- * App credential is provisioned — which lights the reporter but not the executor
- * — every push to every connected repository would get a red `lunora/deploy`
- * check reading "build execution is not configured", and every org with a deploy
- * alert rule would be paged for it. Users would learn to ignore both, which is
- * the failure mode a notification feature never recovers from.
- *
- * The build is still marked failed and its reason still lands in `buildLogs`, so
- * an operator sees it. Only the outward notification is suppressed.
+ * Until the App credentials and build container are provisioned, every build
+ * fails this way. Reporting it would put a red check on every push and page every
+ * alert rule, and users would learn to ignore both. So only the outward
+ * notification is suppressed.
  */
 export const isUnconfiguredInfrastructure = (message: string): boolean => message.includes(UNCONFIGURED_MARKER);
 

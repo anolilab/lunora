@@ -21,12 +21,7 @@ const RECENT_LIMIT = 120;
 /** Keep two weeks of probe history; older rows are pruned. */
 const CHECK_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 
-/**
- * Oldest rows scanned per prune run. `uptimeChecks` is the fastest-growing table
- * here (deployments × probes/day), so — with no range-`where` in the D1 ctx-db —
- * the prune reads a bounded oldest-first page instead of the whole table, keeping
- * a run's memory bounded; successive 6-hourly runs chip through any backlog.
- */
+/** Rows deleted per prune run; a backlog drains over successive runs. */
 const PRUNE_SCAN_LIMIT = 2000;
 
 type UptimeCheckRow = Document_<"uptimeChecks">;

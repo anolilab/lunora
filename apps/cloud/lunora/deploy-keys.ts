@@ -340,12 +340,6 @@ export const recordIngestKey = internalMutation
         return encryptedSecret;
     });
 
-/**
- * How long a release key lives if nothing removes it: the 30-minute build lease
- * plus slack. A release normally deletes its key when it ends; this deadline is
- * what bounds a release whose Worker dies first.
- */
-
 /** The name a release key carries, so the org's key list says what it is while it exists. */
 const releaseKeyName = (buildId: string): string => `Git build release (${buildId})`;
 
@@ -408,8 +402,6 @@ export const removeReleaseKey = internalMutation
 
         await context.db.delete("deployKeys", id);
     });
-
-/** How long a catalog install's release key lives: the release lease, after which a crashed install's key is dead. */
 
 const installKeyName = (installId: string): string => `Catalog install (${installId})`;
 

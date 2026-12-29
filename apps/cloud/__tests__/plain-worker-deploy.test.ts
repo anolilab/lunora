@@ -80,7 +80,6 @@ describe("manifest validation by runtime", () => {
 
         expect(lunora).toMatchObject({ value: { manifest: { bindings: [{ binding: "SHARD", className: "ShardDO" }, DO_COUNTER] } } });
         expect(worker).toStrictEqual({ value: { assets: undefined, manifest: { bindings: [DO_COUNTER] } } });
-        // A caller that does not say is a Lunora app, as every caller was before the setting.
         expect(parsePayload({ manifest }, "app", "cloudflare-wfp")).toStrictEqual(lunora);
     });
 
@@ -145,7 +144,7 @@ describe("manifest validation by runtime", () => {
             error: expect.stringMatching(/^this Worker produces to EVENTS → events but consumes it nowhere/u) as string,
         });
         expect(parsePayload({ manifest: producerOnly }, "app", "cloudflare-workers", "worker")).toHaveProperty("error");
-        // A Lunora app's queues are its pipeline's; unchanged.
+        // A Lunora app's queues are its pipeline's.
         expect(parsePayload({ manifest: producerOnly }, "app", "cloudflare-wfp", "lunora")).toHaveProperty("value");
     });
 
@@ -190,19 +189,26 @@ describe("manifest validation by runtime", () => {
     });
 });
 
+/** A backend that keeps every deployment input and answers it with `dep_new`. */
+const recordingBackend = (version?: number) => {
+    const created: Parameters<DeployBackend["createDeployment"]>[0][] = [];
+    const backend = backendWith({
+        createDeployment: (input) => {
+            created.push(input);
+
+            return Promise.resolve({ deploymentId: "dep_new", version });
+        },
+    });
+
+    return { backend, created };
+};
+
 describe("pOST /v1/deploy with runtime worker", () => {
     it("records the runtime, binds the vars, adds no ShardDO and tags the script for the log tail", async () => {
         expect.assertions(5);
 
-        const created: Parameters<DeployBackend["createDeployment"]>[0][] = [];
+        const { backend, created } = recordingBackend(1);
         const { provisioner, specs } = capture();
-        const backend = backendWith({
-            createDeployment: (input) => {
-                created.push(input);
-
-                return Promise.resolve({ deploymentId: "dep_new", version: 1 });
-            },
-        });
         const telemetry = { endpoint: "https://otlp", token: "tok" };
         const { status } = await deploy(
             { manifest: { bindings: [DO_COUNTER], vars: { GREETING: "hi" } }, runtime: "worker" },
@@ -218,25 +224,13 @@ describe("pOST /v1/deploy with runtime worker", () => {
         expect(spec?.tags).toStrictEqual(["org:org_1", "project:proj_1", "env:production", WORKER_RUNTIME_TAG]);
     });
 
-    it("deploys a body that names no runtime as a Lunora app, as before", async () => {
+    it("deploys a body that names no runtime as a Lunora app", async () => {
         expect.assertions(3);
 
-        const created: Parameters<DeployBackend["createDeployment"]>[0][] = [];
+        const { backend, created } = recordingBackend();
         const { provisioner, specs } = capture();
 
-        await deploy(
-            { manifest: { bindings: [] } },
-            deps(
-                backendWith({
-                    createDeployment: (input) => {
-                        created.push(input);
-
-                        return Promise.resolve({ deploymentId: "dep_new" });
-                    },
-                }),
-                provisioner,
-            ),
-        );
+        await deploy({ manifest: { bindings: [] } }, deps(backend, provisioner));
 
         expect(created[0]?.runtime).toBe("lunora");
         expect(specs[0]?.manifest.bindings.map((binding) => binding.binding)).toStrictEqual(["SHARD"]);
@@ -246,15 +240,8 @@ describe("pOST /v1/deploy with runtime worker", () => {
     it("hands the classes it binds, and the ones the caller lets go, to the deployment record", async () => {
         expect.assertions(3);
 
-        const created: Parameters<DeployBackend["createDeployment"]>[0][] = [];
+        const { backend, created } = recordingBackend();
         const { provisioner } = capture();
-        const backend = backendWith({
-            createDeployment: (input) => {
-                created.push(input);
-
-                return Promise.resolve({ deploymentId: "dep_new" });
-            },
-        });
 
         await deploy({ allowDeleteClasses: ["Room"], manifest: { bindings: [DO_COUNTER] }, runtime: "worker" }, deps(backend, provisioner));
         await deploy({ manifest: { bindings: [] } }, deps(backend, provisioner));

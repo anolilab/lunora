@@ -13,14 +13,8 @@ export interface ControlPlaneDatabase {
         // `limit`/`orderBy` are pass-throughs the underlying ctx-db already honors
         // (the alert sweep bounds its recent-observation read with them).
         //
-        // `cursor` — and `continueCursor`/`isDone` coming back — exist because
-        // without them a sweep in `src/` COULD NOT drain a table even when it had
-        // to. `findMany` answers one page, capped at 1000 rows, so every fleet-wide
-        // read here stopped at that boundary and reported success: the overage
-        // reconciler under-counted usage and under-debited, the teardown sweep
-        // leaked dispatch scripts, the uptime sweep stopped probing. `lunora/`
-        // already had `collectAll` for exactly this; the structural store simply
-        // had no way to express it.
+        // `findMany` answers one page, capped at 1000 rows; draining a table needs `cursor` with
+        // `continueCursor`/`isDone` coming back.
         args?: {
             cursor?: null | string;
             limit?: number;
@@ -34,7 +28,6 @@ export interface ControlPlaneDatabase {
     patchIf: (table: string, id: string, args: { patch: Record<string, unknown>; where: Record<string, unknown> }) => Promise<{ applied: boolean }>;
 }
 
-/** Follow `continueCursor` until the store reports `isDone`. Mirrors `lunora/paginate.ts`'s `collectAll`. */
 const MAX_DRAIN_PAGES = 100;
 
 /**

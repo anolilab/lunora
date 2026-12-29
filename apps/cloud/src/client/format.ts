@@ -97,22 +97,15 @@ export const countryFlag = (code: string): string => {
 };
 
 /**
- * The shared region formatter, built once.
- *
- * `new Intl.DisplayNames(...)` rebuilds its locale data on every construction,
- * and this is called once per row of the country breakdown — so constructing it
- * inside the function turned a lookup into a per-row locale-table build.
- *
- * Lazily memoised rather than built at module scope: the constructor throws on a
- * runtime without the region table, and a module-level throw would take down the
- * whole chunk rather than degrading one column to raw country codes.
+ * The shared region formatter, built once and lazily: the constructor throws without the
+ * region table, and a module-level throw would take down the whole chunk.
  */
 let cachedRegionNames: Intl.DisplayNames | null | undefined;
 
 const regionNames = (): Intl.DisplayNames | null => {
     cachedRegionNames ??= (() => {
         try {
-            // react-doctor-disable-next-line react-doctor/js-hoist-intl -- built once, but LAZILY on purpose: `Intl.DisplayNames` throws on a runtime without the region table, and a module-scope throw would take down the whole chunk instead of degrading one column to raw country codes.
+            // react-doctor-disable-next-line react-doctor/js-hoist-intl -- built once, but lazily on purpose: the constructor throws without the region table.
             return new Intl.DisplayNames(undefined, { type: "region" });
         } catch {
             return null;
@@ -122,13 +115,7 @@ const regionNames = (): Intl.DisplayNames | null => {
     return cachedRegionNames;
 };
 
-/**
- * Human country name for an ISO code, falling back to the code itself.
- *
- * `Intl.DisplayNames` is the platform's own localized region table — shipping a
- * country-name map alongside it would be a second, staler copy of data the
- * runtime already has, in every language it already has it in.
- */
+/** Human country name for an ISO code from the platform's region table, falling back to the code. */
 export const countryName = (code: string): string => {
     if (!ISO_ALPHA_2.test(code)) {
         return code === "" ? "Unknown" : code;

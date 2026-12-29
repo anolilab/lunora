@@ -61,12 +61,9 @@ const PROVIDERS: Readonly<Record<CaptchaProvider, { global: string; script: stri
 
 const store = createStore<{ token?: string }>({});
 
-/**
- * The pending token as request headers, and clear it.
- *
- * Empty when there is no token — an app without a captcha, or a request made
- * before the user solved it, then simply sends nothing and the server decides.
- */
+const ORIGIN = /^[a-z]+:\/\/[^/]+/iu;
+const DOUBLE_SLASH = /\/{2,}/gu;
+const TRAILING_SLASH = /\/$/u;
 
 /**
  * Whether `path` is one the plugin guards.
@@ -78,10 +75,6 @@ const store = createStore<{ token?: string }>({});
  * never match, no header would ever be attached, and every sign-in would fail
  * with `MISSING_RESPONSE`.
  */
-const ORIGIN = /^[a-z]+:\/\/[^/]+/iu;
-const DOUBLE_SLASH = /\/{2,}/gu;
-const TRAILING_SLASH = /\/$/u;
-
 const isGuarded = (path: string, endpoints: ReadonlyArray<string>, basePath: string): boolean => {
     // Accept a full URL or a bare path; strip the query and the auth basePath,
     // collapse doubled slashes, drop a trailing one — as better-auth does.
@@ -102,6 +95,12 @@ interface CaptchaHeaderOptions {
     endpoints?: ReadonlyArray<string>;
 }
 
+/**
+ * The pending token as request headers, and clear it.
+ *
+ * Empty when there is no token — an app without a captcha, or a request made
+ * before the user solved it, then simply sends nothing and the server decides.
+ */
 const captchaHeaders = (path?: string, options: CaptchaHeaderOptions = {}): Record<string, string> => {
     // A path the plugin does not guard must not consume the token — see the
     // note on CAPTCHA_ENDPOINTS. Called without a path (a caller attaching it

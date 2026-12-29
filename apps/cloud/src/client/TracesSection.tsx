@@ -17,7 +17,7 @@ import { archiveContextKey } from "./archive-context-key";
 import { ColumnHeader } from "./ColumnHeader";
 import { CrossTabLink } from "./CrossTabLink";
 import { formatMs, formatTime } from "./format";
-import { Field, StatusBadge } from "./section-ui";
+import { Field, ProjectSelect, StatusBadge } from "./section-ui";
 import type { SectionProps } from "./tabs";
 import { TimeRangePicker, useTimeRange } from "./TimeRangeProvider";
 import { SpanDetail, TraceWaterfall } from "./TraceDetail";
@@ -90,17 +90,6 @@ const TraceRow = ({
 };
 
 /**
- * The open trace: its waterfall, plus the header that states what the trace cost.
- * Extracted alongside {@link TraceRow} so the span-source fallback (live D1 spans,
- * else the columnar archive) is resolved next to the markup that renders it.
- *
- * Hierarchy: the total duration is the screen's one display-size value — mono,
- * tabular, tinted destructive when the trace carries errors. Trace id, span count
- * and the archive provenance sit beneath it in the mono label voice. A deep-linked
- * trace has no rollup row yet, so its id stands in as the headline until one loads.
- */
-
-/**
  * Which spans the waterfall draws, and what that choice implies.
  *
  * Two stores answer the same question with different retention: D1 holds the hot
@@ -111,8 +100,7 @@ const TraceRow = ({
  *
  * `loading` is deliberately not "no spans yet": an empty D1 result is a real
  * answer, and only becomes a wait once the archive has also been asked and has
- * not replied. Conflating the two made a genuinely empty trace render as a
- * spinner forever.
+ * not replied.
  */
 const resolveWaterfall = (input: {
     archivedSpans: ReadonlyArray<ObservationSpan> | undefined;
@@ -133,6 +121,7 @@ const resolveWaterfall = (input: {
     };
 };
 
+/** The open trace. A deep-linked one has no rollup row yet, so its id stands in as the headline until one loads. */
 const OpenTraceCard = ({
     archivedSpans,
     d1Empty,
@@ -438,29 +427,17 @@ export const TracesSection = ({ focusTraceId, organizationId, preloaded }: Secti
                     <TimeRangePicker />
                 </CardHeader>
                 <CardContent className="flex flex-col gap-4 sm:flex-row sm:gap-6">
-                    <Field htmlFor="traces-project" label="Project">
-                        <Select
-                            onValueChange={(value) => {
-                                setProjectId(value ?? "");
-                                setDeploymentId("");
-                                setTraceId("");
-                            }}
-                            value={projectId}
-                        >
-                            <SelectTrigger className="w-full sm:w-72" id="traces-project">
-                                <SelectValue placeholder="Select a project…" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectGroup>
-                                    {(projects ?? []).map((project) => (
-                                        <SelectItem key={project._id} value={project._id}>
-                                            {project.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectGroup>
-                            </SelectContent>
-                        </Select>
-                    </Field>
+                    <ProjectSelect
+                        className="w-full sm:w-72"
+                        id="traces-project"
+                        onChange={(value) => {
+                            setProjectId(value ?? "");
+                            setDeploymentId("");
+                            setTraceId("");
+                        }}
+                        projects={projects}
+                        value={projectId}
+                    />
 
                     {projectId ? (
                         <Field htmlFor="traces-deployment" label="Deployment">

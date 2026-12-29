@@ -119,12 +119,7 @@ const SignUpCard = ({ signInHref }: SignUpCardProps = {}): ReactElement | null =
 
     return (
         <AuthCard footer={<AuthLink href={signInHref ?? viewHref(context, "signIn")}>{t.haveAccount}</AuthLink>} title={t.signUp}>
-            {/*
-             * Social buttons belong on sign-up too — OAuth is a sign-up path, not
-             * just a sign-in one, and omitting them here sends new users through a
-             * password form they never needed. This was the gap against
-             * better-auth-ui's <AuthView>.
-             */}
+            {/* OAuth is a sign-up path too, not just a sign-in one. */}
             <SocialButtons
                 onSelect={(provider) => {
                     void signInWithSocial(context, provider);

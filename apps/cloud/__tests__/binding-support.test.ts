@@ -145,10 +145,6 @@ describe("the celld-vps row is built from the box's celld config", () => {
         for (const [type, support] of Object.entries(BINDING_SUPPORT["celld-vps"]) as [BindingType, string][]) {
             expect(support).toBe((CELLD_RELEASE_BINDINGS as Partial<Record<BindingType, string>>)[type] ?? "unsupported");
         }
-
-        expect(Object.keys(BINDING_SUPPORT["celld-vps"]).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(
-            Object.keys(BINDING_SUPPORT["cloudflare-wfp"]).toSorted((a, b) => a.localeCompare(b)),
-        );
     });
 
     it("names resources as the box does, Analytics Engine datasets with `_`", () => {

@@ -26,7 +26,7 @@ export interface DetachedSignature {
     signature: string;
 }
 
-const ED25519_KEY_BYTES = 32;
+export const ED25519_KEY_BYTES = 32;
 const ED25519_SIGNATURE_BYTES = 64;
 
 const encoder = new TextEncoder();
@@ -62,7 +62,7 @@ const signedBytes = (domain: string, payload: Uint8Array): Uint8Array => {
  * Whether `signature` is a valid Ed25519 signature by `key` over `payload` under
  * `domain`. Never throws: a malformed key or signature is simply not valid.
  */
-export const verifySignature = async (key: TrustedCatalogKey, domain: string, payload: Uint8Array, signature: Uint8Array): Promise<boolean> => {
+const verifySignature = async (key: TrustedCatalogKey, domain: string, payload: Uint8Array, signature: Uint8Array): Promise<boolean> => {
     if (key.publicKey.byteLength !== ED25519_KEY_BYTES || signature.byteLength !== ED25519_SIGNATURE_BYTES) {
         return false;
     }

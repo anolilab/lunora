@@ -39,9 +39,6 @@ export const useMetricsSeries = (organizationId: OrgId, from: number, to: number
     useEffect(() => {
         let cancelled = false;
 
-        // `void` on an async IIFE rather than a `.then()` chain: these callbacks
-        // only set state, so there is no value to return from them, and the
-        // await form says "fire and forget" once instead of per link.
         void (async () => {
             try {
                 const result = await client.action(api.metrics.list, { from, organizationId, to });

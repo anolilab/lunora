@@ -61,8 +61,7 @@ interface TeardownRow {
  * that, and elects one pending row per dead alias so the destroy job runs once.
  *
  * `canConverge` says which targets this control plane can tear down right now;
- * a row of any other target stays pending, untouched, until one can — exactly
- * what the whole sweep did before targets, when the provision box was unbound.
+ * a row of any other target stays pending, untouched, until one can.
  */
 export const teardownPorts = (
     database: ControlPlaneDatabase,
@@ -560,9 +559,6 @@ const METERING_LABEL: Record<UsageFamily, string> = {
     workersCpu: "CPU metering",
 };
 
-/** The label of a family's unavailable state. */
-const meteringLabel = (family: UsageFamily): string => METERING_LABEL[family];
-
 /** The callbacks of {@link runReadbackUsageSweep}. */
 interface ReadbackSweepOptions {
     now: number;
@@ -600,14 +596,14 @@ const readFamily = async (
         return { kind: "read", unattributedQuantity: result.unattributed, ...(gap === undefined ? {} : { gap }) };
     } catch (error) {
         if (error instanceof UsageUnavailableError) {
-            const message = `${meteringLabel(family)} unavailable: ${error.message}`.slice(0, 500);
+            const message = `${METERING_LABEL[family]} unavailable: ${error.message}`.slice(0, 500);
 
             options.onUnavailable?.(target, scope, message);
 
             return { kind: "unavailable", message };
         }
 
-        options.onScopeFailed(target, family === "requests" ? scope : scopeKey, error);
+        options.onScopeFailed(target, scopeKey, error);
 
         return { kind: "failed", message: (error instanceof Error ? error.message : String(error)).slice(0, 500) };
     }

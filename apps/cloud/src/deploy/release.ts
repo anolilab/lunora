@@ -1,5 +1,6 @@
 import { LunoraError } from "@lunora/server";
 
+import { fromBase64 } from "../../../../shared/base64";
 import type { ProjectRuntime } from "../project-runtime";
 import { WORKER_RUNTIME_TAG } from "../project-runtime";
 import type { AssetsUpload, DeployKind, DeployManifest, TargetId, TenantDeploymentSpec } from "../provision-contract";
@@ -101,14 +102,7 @@ export interface DeployTelemetry {
 /** Decode the base64 bundle payload into the ArrayBuffer the driver converges, or `null` if malformed. */
 export const decodeBundle = (encoded: string): ArrayBuffer | null => {
     try {
-        const binary = atob(encoded);
-        const bytes = new Uint8Array(binary.length);
-
-        for (let index = 0; index < binary.length; index += 1) {
-            bytes[index] = binary.codePointAt(index) ?? 0;
-        }
-
-        return bytes.buffer;
+        return fromBase64(encoded).buffer;
     } catch {
         return null;
     }

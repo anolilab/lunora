@@ -135,13 +135,7 @@ const OrganizationLayout = (): ReactElement => {
 
 /**
  * Per-organization shell: breadcrumb, suspension banners, command palette and the
- * tab bar, with the active tab's route rendered through the `Outlet`.
- *
- * The former `OrganizationDashboard` held the active tab in `useState` and
- * remounted the section via a `key` that bumped on every navigation. The router
- * owns both now — the URL is the active tab, and mounting/unmounting a route
- * component is the remount — so the `seq` counter and the `SECTIONS` lookup table
- * are gone.
+ * tab bar, with the active tab's route rendered through the `Outlet`. The URL is the active tab.
  */
 export const Route = createFileRoute("/_authed/orgs/$organizationId")({
     // Membership is resolved BEFORE the tabs load. Every tab query calls

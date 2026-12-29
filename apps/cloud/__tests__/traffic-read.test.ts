@@ -309,14 +309,7 @@ describe(createTrafficReader, () => {
     });
 });
 
-/**
- * The live stream's root-span predicate. This is a regression test with a story:
- * the first cut used `=== undefined`, which reads as obviously correct and made
- * the entire panel render permanently empty against real seeded data — an absent
- * optional column comes back from the store as `null`. Nothing errored and no test
- * failed; the rows were simply invisible, which is the worst shape a bug can take
- * on a dashboard whose whole job is telling you what is happening.
- */
+/** An absent optional column comes back from the store as `null`, not `undefined`. */
 describe(isRequestSpan, () => {
     it("treats a span with no parent as a request, however absence is represented", () => {
         expect(isRequestSpan({})).toBe(true);
@@ -329,13 +322,7 @@ describe(isRequestSpan, () => {
     });
 });
 
-/**
- * Nearest-rank percentiles over the unsampled span window.
- *
- * Untested until a review pointed out that a statistic can silently become a
- * different statistic — nothing errors when a p95 quietly turns into a p50, and
- * an operator comparing it against a trace in the list below has no way to tell.
- */
+/** Nearest-rank must not drift into another statistic: a p95 that turns into a p50 raises no error. */
 describe(percentile, () => {
     const ascending = Array.from({ length: 100 }, (_, index) => index + 1);
 

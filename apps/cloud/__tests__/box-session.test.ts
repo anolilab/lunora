@@ -389,14 +389,8 @@ describe("boxSessionDO", () => {
              */
             const holdNextOrgRead = (store: ReturnType<typeof memoryStore>): { reached: Promise<void>; release: () => void } => {
                 const { get } = store;
-                let release = (): void => undefined;
-                let reach = (): void => undefined;
-                const reached = new Promise<void>((resolve) => {
-                    reach = resolve;
-                });
-                const gate = new Promise<void>((resolve) => {
-                    release = resolve;
-                });
+                const { promise: reached, resolve: reach } = Promise.withResolvers<undefined>();
+                const { promise: gate, resolve: release } = Promise.withResolvers<undefined>();
                 let armed = true;
 
                 Object.assign(store, {
@@ -406,7 +400,7 @@ describe("boxSessionDO", () => {
 
                             const snapshot = structuredClone(await get(table, id));
 
-                            reach();
+                            reach(undefined);
                             await gate;
 
                             return snapshot;
@@ -419,7 +413,7 @@ describe("boxSessionDO", () => {
                 return {
                     reached,
                     release: () => {
-                        release();
+                        release(undefined);
                     },
                 };
             };
@@ -577,14 +571,8 @@ describe("boxSessionDO", () => {
     it("never lets a superseded session's hello land over the session that replaced it", async () => {
         const { key, session, state, store } = await setup();
         const { get } = store;
-        let release = (): void => undefined;
-        let reach = (): void => undefined;
-        const reached = new Promise<void>((resolve) => {
-            reach = resolve;
-        });
-        const gate = new Promise<void>((resolve) => {
-            release = resolve;
-        });
+        const { promise: reached, resolve: reach } = Promise.withResolvers<undefined>();
+        const { promise: gate, resolve: release } = Promise.withResolvers<undefined>();
         // The older socket's auth reads the box twice: the handshake's key check, then `recordHello`'s read. Hold the second.
         let boxReads = -1;
 
@@ -596,7 +584,7 @@ describe("boxSessionDO", () => {
                     boxReads += 1;
 
                     if (boxReads === 2) {
-                        reach();
+                        reach(undefined);
                         await gate;
                     }
                 }
@@ -621,7 +609,7 @@ describe("boxSessionDO", () => {
 
         const newer = await handshake(session, state, key, "box_1", { hello: { resources: { diskFreeMb: 1, memMb: 2 } } });
 
-        release();
+        release(undefined);
         await olderAuth;
 
         expect(older.closedWith).toMatchObject({ reason: "SUPERSEDED" });
@@ -733,17 +721,11 @@ describe("boxSessionDO", () => {
 
         const challenge = socket.received()[0];
         const { get } = store;
-        let reach = (): void => undefined;
-        let release = (): void => undefined;
-        const reached = new Promise<void>((resolve) => {
-            reach = resolve;
-        });
-        const gate = new Promise<void>((resolve) => {
-            release = resolve;
-        });
+        const { promise: reached, resolve: reach } = Promise.withResolvers<undefined>();
+        const { promise: gate, resolve: release } = Promise.withResolvers<undefined>();
 
         store.get = async (table, id) => {
-            reach();
+            reach(undefined);
             await gate;
 
             return get(table, id);
@@ -754,7 +736,7 @@ describe("boxSessionDO", () => {
         await reached;
         store.get = get;
         await session.close("BOX_REVOKED", "revoked");
-        release();
+        release(undefined);
         await auth;
 
         expect(socket.attachment.closed).toBe(true);
@@ -1089,10 +1071,7 @@ describe("boxSessionDO", () => {
             const read = store.findMany.bind(store);
             let keyReads = 0;
             let held: (() => void) | undefined;
-            let reached: () => void = () => undefined;
-            const holding = new Promise<void>((resolve) => {
-                reached = resolve;
-            });
+            const { promise: holding, resolve: reached } = Promise.withResolvers<undefined>();
 
             // The first push's key read answers with the key as it was, then waits. Copies, as D1
             // answers: the fake's rows are live objects a later patch would change under the read.
@@ -1106,7 +1085,7 @@ describe("boxSessionDO", () => {
                     if (held === undefined) {
                         await new Promise<void>((resolve) => {
                             held = resolve;
-                            reached();
+                            reached(undefined);
                         });
                     }
                 }

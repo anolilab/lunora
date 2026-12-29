@@ -13,10 +13,6 @@ import type { OrgId, ProjectId } from "./types";
 /**
  * Delete a project and everything scoped to it.
  *
- * Projects could be created and renamed but never removed — the only way out was
- * deleting the whole organization, which is a far larger action than "I made this
- * by mistake" warrants.
- *
  * Type-the-name to confirm, rather than a confirm dialog. This is irreversible
  * and it tears down live deployments, so the cost of an accidental click has to
  * be higher than one keystroke; typing the name also makes it impossible to

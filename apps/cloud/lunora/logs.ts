@@ -1,4 +1,5 @@
 import { createDbStore, RateLimiter } from "@lunora/ratelimit";
+import type { Infer } from "@lunora/server";
 import { LunoraError } from "@lunora/server";
 
 import { admitTailLines, TAIL_LOG_LIMITS } from "../src/tail/ingest-budget";
@@ -86,17 +87,7 @@ const logEntry = v.object({
 });
 
 /** One decoded line, as both {@link ingest} (deploy-key) and {@link ingestInternal} (tail route) receive it. */
-interface LogEntry {
-    createdAt?: number;
-    fields?: Record<string, unknown>;
-    functionPath?: string;
-    level: LogLevel;
-    message: string;
-    shardKey?: string;
-    spanId?: string;
-    traceId?: string;
-    userId?: string;
-}
+type LogEntry = Infer<typeof logEntry>;
 
 /**
  * Insert one batch of already-authorized lines into `tenantLogs` (shared by both
@@ -354,11 +345,8 @@ export const list = query
 /** Delete log lines past retention. SYSTEM only (cron dispatch). */
 export const prune = internalMutation.mutation(async ({ ctx: context }): Promise<{ pruned: number }> => {
     const cutoff = context.now - LOG_RETENTION_MS;
-    // Filter in the QUERY, not after it: the cutoff is a `where` predicate, so every
-    // row on the page is a row to delete and the sweep can never fill its page with
-    // rows it does not want. Oldest-first keeps a backlog draining in cutoff order,
-    // and PRUNE_BATCH bounds the work one cron tick does — a table far past retention
-    // converges over several ticks instead of timing out on one.
+    // Cutoff in the query, not after it, so the page holds only rows to delete; oldest
+    // first and bounded, so a backlog drains over ticks instead of timing out on one.
     const { page: stale } = await context.db.tenantLogs.findMany({ limit: PRUNE_BATCH, orderBy: [{ createdAt: "asc" }], where: { createdAt: { lt: cutoff } } });
 
     for (const row of stale) {

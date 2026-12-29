@@ -4,17 +4,16 @@
  * requested kind to the key's ceiling, then stream the release's frames as
  * NDJSON (one JSON object per line).
  */
+import { isRecord } from "../catalog/fields";
 import { declaresOver, readCappedBytes } from "../lib/read-capped-bytes";
 import { DEFAULT_RUNTIME, isProjectRuntime, PROJECT_RUNTIMES } from "../project-runtime";
 import type { DeployKind } from "../provision-contract";
 import { deployKindWithin } from "./capability";
+import { IDENTIFIER } from "./manifest-parse";
 import type { DeployHandlerDeps } from "./release-core";
 import { startRelease } from "./release-core";
 
 const json = (status: number, data: unknown): Response => Response.json(data, { headers: { "content-type": "application/json" }, status });
-
-/** A Durable Object class name, as `manifest-parse` holds bindings' class names to. */
-const CLASS_NAME = /^[A-Za-z_]\w{0,63}$/u;
 
 /** `allowDeleteClasses`: absent, or at most 25 class names. */
 const parseAllowDeleteClasses = (value: unknown): string[] | undefined | null => {
@@ -22,7 +21,7 @@ const parseAllowDeleteClasses = (value: unknown): string[] | undefined | null =>
         return undefined;
     }
 
-    return Array.isArray(value) && value.length <= 25 && value.every((name) => typeof name === "string" && CLASS_NAME.test(name)) ? (value as string[]) : null;
+    return Array.isArray(value) && value.length <= 25 && value.every((name) => typeof name === "string" && IDENTIFIER.test(name)) ? (value as string[]) : null;
 };
 
 interface DeployBody {
@@ -62,8 +61,6 @@ interface DeployBody {
  */
 const MAX_BODY_BYTES = 100 * 1024 * 1024;
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-
 /**
  * Read the JSON body, refusing anything over {@link MAX_BODY_BYTES} — checked
  * against `content-length` first so an honest oversized upload is refused
@@ -92,15 +89,9 @@ const readBody = async (request: Request): Promise<{ body: DeployBody } | { resp
 };
 
 /**
- * Whether a value is one of the three deploy kinds.
- *
- * `body.kind` arrives as an arbitrary string and flowed straight into the
- * deployment row and the dispatch-namespace name. Unvalidated it was worse than
- * untyped: an unknown kind ranked below every key scope, so it sailed through the
- * ceiling check below — and `activate` supersedes only SAME-KIND siblings, so a
- * deployment stamped `"prod"` would never supersede the real `production` release
- * and the real one would never supersede it. Two live releases, neither aware of
- * the other.
+ * `body.kind` is untrusted wire data that lands on the row and in the namespace
+ * name. An unknown kind ranks below every key scope, so it would pass the
+ * ceiling check, and `activate` supersedes only same-kind siblings.
  */
 const isDeployKind = (value: string): value is DeployKind => value === "dev" || value === "preview" || value === "production";
 
@@ -154,13 +145,7 @@ export const handleDeployRequest = async (request: Request, deps: DeployHandlerD
         return json(400, { error: `unknown deploy kind "${kind}" — expected dev, preview or production` });
     }
 
-    // The key's `type` is a CEILING, not just a default.
-    //
-    // It was only ever used to default `kind`, so `body.kind` overrode it freely
-    // and a key issued — and shown in the UI — as `dev` or `preview` could deploy
-    // `production`: activating the project's stable-URL pointer and superseding the
-    // live release. Operators hand out "preview-only" keys on the reasonable
-    // assumption that the scope binds somewhere, and it did not.
+    // The key's `type` is a ceiling for `body.kind`, not only a default.
     if (!deployKindWithin(kind, target.type)) {
         return json(403, {
             error: `this deploy key is scoped to ${target.type} and cannot deploy ${kind}. Issue a ${kind} key, or deploy with kind "${target.type}".`,

@@ -15,34 +15,13 @@ import type { GitProvider } from "./repo-path";
 import { parseRepo, repoNameOf } from "./repo-path";
 import { RuntimeField } from "./RuntimeField";
 import { Field, FieldForm, FormError } from "./section-ui";
+import { slugify } from "./slugify";
 import type { OrgId, ProjectId } from "./types";
 
 const PROVIDERS: ReadonlyArray<{ hint: string; icon: typeof GithubIcon; id: GitProvider; name: string }> = [
     { hint: "Push-to-deploy from a GitHub repository.", icon: GithubIcon, id: "github", name: "GitHub" },
     { hint: "Connect a GitLab repository (deploy via CLI).", icon: GitlabIcon, id: "gitlab", name: "GitLab" },
 ];
-
-/** Derive a url-safe slug from a free-text name. */
-const slugify = (value: string): string => {
-    let out = "";
-    let dash = false;
-
-    for (const char of value.toLowerCase()) {
-        if ((char >= "a" && char <= "z") || (char >= "0" && char <= "9")) {
-            out += char;
-            dash = false;
-        } else if (!dash && out.length > 0) {
-            out += "-";
-            dash = true;
-        }
-    }
-
-    while (out.endsWith("-")) {
-        out = out.slice(0, -1);
-    }
-
-    return out;
-};
 
 interface ImportProjectDialogProps {
     onImported: (id: ProjectId) => void;
@@ -140,10 +119,6 @@ export const ImportProjectDialog = ({ onImported, onOpenChange, open, organizati
 
                                 void (async () => {
                                     try {
-                                        // `gitProvider` was a column the design session added to
-                                        // `projects`; this branch's schema has only `githubRepo`, and
-                                        // the provider is recoverable from the repo slug (see
-                                        // `gitProviderOf` in ProjectsSection), so it is not sent.
                                         const id = await createProject.mutate({
                                             framework: framework.trim() || undefined,
                                             githubRepo: parsed,

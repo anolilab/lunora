@@ -40,7 +40,7 @@ import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:f
 import { basename, dirname, join, relative, resolve } from "node:path";
 
 import { buildBindingManifest, collectAssets } from "./vendor/release-manifest.mjs";
-import { BuildError, findWranglerConfig, isInside, resolveWranglerBin } from "./workspace.mjs";
+import { BuildError, findWranglerConfig, isInside, isRecord, resolveWranglerBin } from "./workspace.mjs";
 
 /**
  * The shim's runtime, read now — at start-up, before any build — for the reason
@@ -130,12 +130,6 @@ for (const key of Object.keys(rawConfig)) {
 
 writeFileSync(out, JSON.stringify({ config: picked }));
 `;
-
-/**
- * @param {unknown} value Anything.
- * @returns {value is Record<string, unknown>} Whether it is a plain JSON object.
- */
-const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * Where a symlink in the assets tree leads, refused when that is outside the

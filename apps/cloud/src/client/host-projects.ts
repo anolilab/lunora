@@ -19,3 +19,6 @@ export const projectNamesByHost = (projects: ReadonlyArray<{ name: string; place
 
     return byHost;
 };
+
+/** Stable empty list for a host no project uses (a fresh `[]` per row trips react-perf). */
+export const NO_PROJECTS: ReadonlyArray<string> = [];
