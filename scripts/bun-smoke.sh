@@ -44,8 +44,9 @@ ln -s "$BUN" "$SCRATCH/bin/bun"
 ln -s bun "$SCRATCH/bin/bunx"
 export PATH="$SCRATCH/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export CI=true DO_NOT_TRACK=1
-# `pnpm run` describes itself in npm_* variables, and `lunora init` would scaffold for pnpm because of them.
-unset "${!npm_@}"
+# What `pnpm run` adds to the environment says that pnpm and Node are here: `lunora init` would scaffold for pnpm, and
+# `bun install` would not give install scripts the `node` stand-in it provides on a machine without Node.
+unset NODE INIT_CWD "${!npm_@}" "${!pnpm_@}" "${!PNPM_@}"
 
 # A home of its own, so nothing here can find or use the Cloudflare login of whoever runs it. The package cache stays shared.
 export BUN_INSTALL_CACHE_DIR="${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}"
