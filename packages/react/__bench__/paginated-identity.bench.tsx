@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import { LunoraProvider } from "../src/lunora-provider";
 import createPaginatedClient from "./paginated-client";
 import Feed from "./paginated-identity-feed";
@@ -55,11 +56,14 @@ while ((feed.current?.loaded ?? 0) < ITEMS.length) {
 }
 
 describe("usePaginatedQuery: unrelated re-render of a 500-row feed", () => {
-    test("re-render with no page change", async ({ bench }) => {
-        await bench("re-render with no page change", () => {
-            act(() => {
-                feed.current?.rerender();
-            });
-        }).run();
+    test("re-render with no page change ×100", async ({ bench }) => {
+        await bench(
+            "re-render with no page change ×100",
+            batched(100, () => {
+                act(() => {
+                    feed.current?.rerender();
+                });
+            }),
+        ).run();
     });
 });

@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import { buildPresignedUrl } from "../src/presigned-url";
 
 /**
@@ -18,9 +19,12 @@ const credentials = {
 const now = (): number => Date.UTC(2026, 9, 27, 12, 0, 0);
 
 describe("buildPresignedUrl", () => {
-    test("presign one GET", async ({ bench }) => {
-        await bench("presign one GET", async () => {
-            await buildPresignedUrl({ credentials, key: "uploads/photo.png", now });
-        }).run();
+    test("presign one GET ×100", async ({ bench }) => {
+        await bench(
+            "presign one GET ×100",
+            batchedAsync(100, async () => {
+                await buildPresignedUrl({ credentials, key: "uploads/photo.png", now });
+            }),
+        ).run();
     });
 });

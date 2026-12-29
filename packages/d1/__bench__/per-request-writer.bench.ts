@@ -1,6 +1,7 @@
 import type { DatabaseWriterLike, SchemaLike } from "@lunora/do";
 import { beforeAll, describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import { col, createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
 import { createD1CtxDb as createD1ContextDatabase } from "../src/d1-ctx-db";
 
@@ -82,24 +83,33 @@ const ready = (): Promise<void> => {
 describe("d1 — a fresh writer per request over 10k rows", () => {
     beforeAll(ready);
 
-    test("indexed count by projectId", async ({ bench }) => {
-        await bench("indexed count by projectId", async () => {
-            await ready();
-            await requestWriter().count("todos", { where: { projectId: "p5" } });
-        }).run();
+    test("indexed count by projectId ×100", async ({ bench }) => {
+        await bench(
+            "indexed count by projectId ×100",
+            batchedAsync(100, async () => {
+                await ready();
+                await requestWriter().count("todos", { where: { projectId: "p5" } });
+            }),
+        ).run();
     });
 
-    test("patch a row of a table with aggregate + rank indexes", async ({ bench }) => {
-        await bench("patch a row of a table with aggregate + rank indexes", async () => {
-            await ready();
-            await requestWriter().patch("todos", "t42", { score: clock % 997 });
-        }).run();
+    test("patch a row of a table with aggregate + rank indexes ×100", async ({ bench }) => {
+        await bench(
+            "patch a row of a table with aggregate + rank indexes ×100",
+            batchedAsync(100, async () => {
+                await ready();
+                await requestWriter().patch("todos", "t42", { score: clock % 997 });
+            }),
+        ).run();
     });
 
-    test("pinned patch, table without companions", async ({ bench }) => {
-        await bench("pinned patch, table without companions", async () => {
-            await ready();
-            await requestWriter().patch("notes", "n1", { body: String(clock) });
-        }).run();
+    test("pinned patch, table without companions ×100", async ({ bench }) => {
+        await bench(
+            "pinned patch, table without companions ×100",
+            batchedAsync(100, async () => {
+                await ready();
+                await requestWriter().patch("notes", "n1", { body: String(clock) });
+            }),
+        ).run();
     });
 });

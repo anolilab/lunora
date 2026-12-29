@@ -2,6 +2,7 @@ import type { SchemaLike } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "@lunora/shard-engine";
 import { beforeAll, describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 
 /**
@@ -85,14 +86,17 @@ beforeAll(async () => {
 });
 
 describe("findMany — keyset vs offset-style at depth 5000", () => {
-    test("keyset: page 101 via cursor seek (~50 rows walked)", async ({ bench }) => {
-        await bench("keyset: page 101 via cursor seek (~50 rows walked)", async () => {
-            await writer.findMany("todos", {
-                cursor,
-                limit: PAGE_SIZE,
-                orderBy: [{ seq: "asc" }],
-            });
-        }).run();
+    test("keyset: page 101 via cursor seek (~50 rows walked) ×100", async ({ bench }) => {
+        await bench(
+            "keyset: page 101 via cursor seek (~50 rows walked) ×100",
+            batchedAsync(100, async () => {
+                await writer.findMany("todos", {
+                    cursor,
+                    limit: PAGE_SIZE,
+                    orderBy: [{ seq: "asc" }],
+                });
+            }),
+        ).run();
     });
 
     test("offset-style: limit 5050 + JS slice (~5050 rows walked)", async ({ bench }) => {
@@ -111,12 +115,15 @@ describe("findMany — keyset vs offset-style at depth 5000", () => {
         }).run();
     });
 
-    test("control: page 1 via findMany (no cursor, ~50 rows walked)", async ({ bench }) => {
-        await bench("control: page 1 via findMany (no cursor, ~50 rows walked)", async () => {
-            await writer.findMany("todos", {
-                limit: PAGE_SIZE,
-                orderBy: [{ seq: "asc" }],
-            });
-        }).run();
+    test("control: page 1 via findMany (no cursor, ~50 rows walked) ×100", async ({ bench }) => {
+        await bench(
+            "control: page 1 via findMany (no cursor, ~50 rows walked) ×100",
+            batchedAsync(100, async () => {
+                await writer.findMany("todos", {
+                    limit: PAGE_SIZE,
+                    orderBy: [{ seq: "asc" }],
+                });
+            }),
+        ).run();
     });
 });

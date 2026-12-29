@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import type { HttpActionCtx as HttpActionContext } from "../src/index";
 import { httpAction, httpRoute, httpRouter, v } from "../src/index";
 
@@ -75,33 +76,48 @@ const outputApp = httpRouter();
 outputApp.get("/output", outputRoute);
 
 describe("hono dispatch — httpAction vs httpRoute (no validators) vs validators", () => {
-    test("httpAction (raw adapter)", async ({ bench }) => {
-        await bench("httpAction (raw adapter)", async () => {
-            await rawApp.fetch(new Request("https://x/raw"), contextEnv);
-        }).run();
+    test("httpAction (raw adapter) ×1000", async ({ bench }) => {
+        await bench(
+            "httpAction (raw adapter) ×1000",
+            batchedAsync(1000, async () => {
+                await rawApp.fetch(new Request("https://x/raw"), contextEnv);
+            }),
+        ).run();
     });
 
-    test("httpRoute plain (no validators)", async ({ bench }) => {
-        await bench("httpRoute plain (no validators)", async () => {
-            await plainApp.fetch(new Request("https://x/plain"), contextEnv);
-        }).run();
+    test("httpRoute plain (no validators) ×1000", async ({ bench }) => {
+        await bench(
+            "httpRoute plain (no validators) ×1000",
+            batchedAsync(1000, async () => {
+                await plainApp.fetch(new Request("https://x/plain"), contextEnv);
+            }),
+        ).run();
     });
 
-    test("httpRoute + searchParams (?limit=5&active=true)", async ({ bench }) => {
-        await bench("httpRoute + searchParams (?limit=5&active=true)", async () => {
-            await searchApp.fetch(new Request("https://x/search?limit=5&active=true"), contextEnv);
-        }).run();
+    test("httpRoute + searchParams (?limit=5&active=true) ×1000", async ({ bench }) => {
+        await bench(
+            "httpRoute + searchParams (?limit=5&active=true) ×1000",
+            batchedAsync(1000, async () => {
+                await searchApp.fetch(new Request("https://x/search?limit=5&active=true"), contextEnv);
+            }),
+        ).run();
     });
 
-    test("httpRoute + body (POST JSON {text})", async ({ bench }) => {
-        await bench("httpRoute + body (POST JSON {text})", async () => {
-            await bodyApp.fetch(new Request("https://x/body", { body: JSON.stringify({ text: "hi" }), method: "POST" }), contextEnv);
-        }).run();
+    test("httpRoute + body (POST JSON {text}) ×1000", async ({ bench }) => {
+        await bench(
+            "httpRoute + body (POST JSON {text}) ×1000",
+            batchedAsync(1000, async () => {
+                await bodyApp.fetch(new Request("https://x/body", { body: JSON.stringify({ text: "hi" }), method: "POST" }), contextEnv);
+            }),
+        ).run();
     });
 
-    test("httpRoute + output (parse + validate return)", async ({ bench }) => {
-        await bench("httpRoute + output (parse + validate return)", async () => {
-            await outputApp.fetch(new Request("https://x/output"), contextEnv);
-        }).run();
+    test("httpRoute + output (parse + validate return) ×1000", async ({ bench }) => {
+        await bench(
+            "httpRoute + output (parse + validate return) ×1000",
+            batchedAsync(1000, async () => {
+                await outputApp.fetch(new Request("https://x/output"), contextEnv);
+            }),
+        ).run();
     });
 });

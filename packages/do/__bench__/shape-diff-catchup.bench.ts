@@ -2,6 +2,7 @@ import type { DatabaseWriterLike, ResolvedShape } from "@lunora/shard-engine";
 import { buildShapeDiff, createShapeDiffCache, readCdcCursor, selectShapeMembers } from "@lunora/shard-engine";
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import type { BenchSql } from "./shared";
 import { makeCdcShardFixture, messagesBenchSchema } from "./shared";
 
@@ -146,9 +147,12 @@ describe("membership probe — the fused filter+hydrate read", async () => {
     const sql = await buildShard(5000, 1);
     const ids = Array.from({ length: 500 }, (_, index) => `m${String(index)}`);
 
-    test("probe 500 ids against a channel predicate", async ({ bench }) => {
-        await bench("probe 500 ids against a channel predicate", () => {
-            selectShapeMembers(sql, "messages", { channelId: "watched" }, ids);
-        }).run();
+    test("probe 500 ids against a channel predicate ×100", async ({ bench }) => {
+        await bench(
+            "probe 500 ids against a channel predicate ×100",
+            batched(100, () => {
+                selectShapeMembers(sql, "messages", { channelId: "watched" }, ids);
+            }),
+        ).run();
     });
 });

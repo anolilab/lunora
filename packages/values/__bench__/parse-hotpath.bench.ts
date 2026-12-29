@@ -25,11 +25,7 @@ import { v } from "../src/v";
  * function. That guard is a correctness fix, not overhead to remove, so the
  * object baseline is expected to stay marginally ahead — it is doing strictly
  * less work. Only a LARGE object-side gap indicates a real regression.
- *
- * Every bench runs its call {@link CALLS} times per sample (`tools/bench-batch.ts` says why).
  */
-
-const CALLS = 1000;
 
 type ParseContext = { path: (number | string)[] };
 
@@ -142,19 +138,19 @@ const recordBaseline = (input: Record<string, unknown>): Record<string, unknown>
 };
 
 describe("v.object — 5 fields", () => {
-    test(`baseline (Object.keys + toInternal + path spread per field) ×${String(CALLS)}`, async ({ bench }) => {
+    test("baseline (Object.keys + toInternal + path spread per field) ×10000", async ({ bench }) => {
         await bench(
-            `baseline (Object.keys + toInternal + path spread per field) ×${String(CALLS)}`,
-            batched(CALLS, () => {
+            "baseline (Object.keys + toInternal + path spread per field) ×10000",
+            batched(10_000, () => {
                 objectBaseline(sampleUser);
             }),
         ).run();
     });
 
-    test(`optimized (hoisted entries + mutable path) ×${String(CALLS)}`, async ({ bench }) => {
+    test("optimized (hoisted entries + mutable path) ×10000", async ({ bench }) => {
         await bench(
-            `optimized (hoisted entries + mutable path) ×${String(CALLS)}`,
-            batched(CALLS, () => {
+            "optimized (hoisted entries + mutable path) ×10000",
+            batched(10_000, () => {
                 userObject.parse(sampleUser);
             }),
         ).run();
@@ -162,28 +158,28 @@ describe("v.object — 5 fields", () => {
 });
 
 describe("v.array(v.string()) — 32 items", () => {
-    test(`baseline (entries() + push + path spread) ×${String(CALLS)}`, async ({ bench }) => {
+    test("baseline (entries() + push + path spread) ×10000", async ({ bench }) => {
         await bench(
-            `baseline (entries() + push + path spread) ×${String(CALLS)}`,
-            batched(CALLS, () => {
+            "baseline (entries() + push + path spread) ×10000",
+            batched(10_000, () => {
                 arrayBaseline(sampleStringArray);
             }),
         ).run();
     });
 
-    test(`optimized (push onto empty literal + mutable path) ×${String(CALLS)}`, async ({ bench }) => {
+    test("optimized (push onto empty literal + mutable path) ×10000", async ({ bench }) => {
         await bench(
-            `optimized (push onto empty literal + mutable path) ×${String(CALLS)}`,
-            batched(CALLS, () => {
+            "optimized (push onto empty literal + mutable path) ×10000",
+            batched(10_000, () => {
                 stringArray.parse(sampleStringArray);
             }),
         ).run();
     });
 
-    test(`regression guard (Array.from({ length }) preallocation) ×${String(CALLS)}`, async ({ bench }) => {
+    test("regression guard (Array.from({ length }) preallocation) ×10000", async ({ bench }) => {
         await bench(
-            `regression guard (Array.from({ length }) preallocation) ×${String(CALLS)}`,
-            batched(CALLS, () => {
+            "regression guard (Array.from({ length }) preallocation) ×10000",
+            batched(10_000, () => {
                 arrayFromPreallocationRegression(sampleStringArray);
             }),
         ).run();
@@ -191,19 +187,19 @@ describe("v.array(v.string()) — 32 items", () => {
 });
 
 describe("v.record(v.string(), v.string()) — 16 entries", () => {
-    test(`baseline (proto-key skip + double path spread) ×${String(CALLS)}`, async ({ bench }) => {
+    test("baseline (proto-key skip + double path spread) ×10000", async ({ bench }) => {
         await bench(
-            `baseline (proto-key skip + double path spread) ×${String(CALLS)}`,
-            batched(CALLS, () => {
+            "baseline (proto-key skip + double path spread) ×10000",
+            batched(10_000, () => {
                 recordBaseline(sampleRecord);
             }),
         ).run();
     });
 
-    test(`optimized (single push/pop per entry) ×${String(CALLS)}`, async ({ bench }) => {
+    test("optimized (single push/pop per entry) ×10000", async ({ bench }) => {
         await bench(
-            `optimized (single push/pop per entry) ×${String(CALLS)}`,
-            batched(CALLS, () => {
+            "optimized (single push/pop per entry) ×10000",
+            batched(10_000, () => {
                 stringRecord.parse(sampleRecord);
             }),
         ).run();

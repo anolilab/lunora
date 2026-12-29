@@ -1,9 +1,10 @@
 {
     "extends": "../../tsconfig.base.json",
     "compilerOptions": {
-        "outDir": "dist",
-        "rootDir": ".",
         "moduleResolution": "bundler",
+        // Only checked, never emitted: packem builds the package. An output layout would have to span
+        // the benches' `../../../tools` import, and without one TypeScript refuses their `.mjs` helper.
+        "noEmit": true,
         "types": ["node"]
     },
     "include": ["src/**/*", "__tests__/**/*", "__bench__/**/*"],

@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import type { FanOutRequest } from "../src/query-coordinator";
 import { createQueryCoordinator, createStaticShardRegistry } from "../src/query-coordinator";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
@@ -104,10 +105,13 @@ const setup4 = buildSetup(4);
 const setup64 = buildSetup(64);
 
 describe("fanOut — 4 shards", () => {
-    test("sum merge: 4 scalars", async ({ bench }) => {
-        await bench("sum merge: 4 scalars", async () => {
-            await setup4.coordinatorSum.fanOut(setup4.sumStub.namespace, buildRequest({ fanOut: { merge: { kind: "sum" }, table: "messages" } }));
-        }).run();
+    test("sum merge: 4 scalars ×100", async ({ bench }) => {
+        await bench(
+            "sum merge: 4 scalars ×100",
+            batchedAsync(100, async () => {
+                await setup4.coordinatorSum.fanOut(setup4.sumStub.namespace, buildRequest({ fanOut: { merge: { kind: "sum" }, table: "messages" } }));
+            }),
+        ).run();
     });
 
     test("topK merge: 4 shards × 50 candidates, keep top 10", async ({ bench }) => {

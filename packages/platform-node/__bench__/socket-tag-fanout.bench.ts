@@ -2,6 +2,7 @@ import { describe, test } from "vitest";
 
 import Database from "#sqlite";
 
+import { batched } from "../../../tools/bench-batch";
 import { createNodeSocketHost } from "../src/node-socket-host";
 
 /**
@@ -22,13 +23,16 @@ for (let index = 0; index < LIVE_SOCKETS; index += 1) {
 }
 
 describe("getSockets(tag) — 10 000 live sockets, 5 tagged", () => {
-    test("200 fan-outs to the tagged room", async ({ bench }) => {
-        await bench("200 fan-outs to the tagged room", () => {
-            for (let index = 0; index < FANOUTS; index += 1) {
-                if (host.socket.getSockets("room:hot").length !== TAGGED) {
-                    throw new Error(`expected ${String(TAGGED)} tagged sockets`);
+    test("200 fan-outs to the tagged room ×1000", async ({ bench }) => {
+        await bench(
+            "200 fan-outs to the tagged room ×1000",
+            batched(1000, () => {
+                for (let index = 0; index < FANOUTS; index += 1) {
+                    if (host.socket.getSockets("room:hot").length !== TAGGED) {
+                        throw new Error(`expected ${String(TAGGED)} tagged sockets`);
+                    }
                 }
-            }
-        }).run();
+            }),
+        ).run();
     });
 });

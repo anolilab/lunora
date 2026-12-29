@@ -1,5 +1,6 @@
 import { beforeAll, describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import type { RateLimitConfigMap } from "../src/index";
 import { RateLimiter } from "../src/index";
 
@@ -36,9 +37,12 @@ beforeAll(async () => {
 });
 
 describe("RateLimiter.getValue", () => {
-    test("1 lookup + projection", async ({ bench }) => {
-        await bench("1 lookup + projection", async () => {
-            await limiter.getValue("hits", { key: "user-42" });
-        }).run();
+    test("1 lookup + projection ×10000", async ({ bench }) => {
+        await bench(
+            "1 lookup + projection ×10000",
+            batchedAsync(10_000, async () => {
+                await limiter.getValue("hits", { key: "user-42" });
+            }),
+        ).run();
     });
 });

@@ -5,6 +5,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import type { MockSocket } from "../__tests__/mock-socket";
 import { createMockWebSocket } from "../__tests__/mock-socket";
 import { LunoraProvider } from "../src/lunora-provider";
@@ -78,10 +79,13 @@ const mount = (consumers: number): (() => void) => {
 describe("useQuery: one delta on a 1,000-row query", () => {
     const one = mount(1);
 
-    test("1 consumer", async ({ bench }) => {
-        await bench("1 consumer", () => {
-            one();
-        }).run();
+    test("1 consumer ×100", async ({ bench }) => {
+        await bench(
+            "1 consumer ×100",
+            batched(100, () => {
+                one();
+            }),
+        ).run();
     });
 
     const hundred = mount(100);

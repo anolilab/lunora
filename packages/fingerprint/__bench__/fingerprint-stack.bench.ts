@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import { fingerprint, fingerprintLog } from "../src/superlog";
 
 /**
@@ -29,29 +30,41 @@ const DEEP_STACK = [
 ].join("\n");
 
 describe("fingerprint — stack-aware OTLP path", () => {
-    test("deep mixed stack", async ({ bench }) => {
-        await bench("deep mixed stack", () => {
-            fingerprint({ message: "upstream timed out after 30000ms", stacktrace: DEEP_STACK, type: "GatewayTimeoutError" });
-        }).run();
+    test("deep mixed stack ×1000", async ({ bench }) => {
+        await bench(
+            "deep mixed stack ×1000",
+            batched(1000, () => {
+                fingerprint({ message: "upstream timed out after 30000ms", stacktrace: DEEP_STACK, type: "GatewayTimeoutError" });
+            }),
+        ).run();
     });
 
-    test("no stack (bucket-only)", async ({ bench }) => {
-        await bench("no stack (bucket-only)", () => {
-            fingerprint({ message: "upstream timed out after 30000ms", stacktrace: null, type: "GatewayTimeoutError" });
-        }).run();
+    test("no stack (bucket-only) ×1000", async ({ bench }) => {
+        await bench(
+            "no stack (bucket-only) ×1000",
+            batched(1000, () => {
+                fingerprint({ message: "upstream timed out after 30000ms", stacktrace: null, type: "GatewayTimeoutError" });
+            }),
+        ).run();
     });
 });
 
 describe("fingerprintLog — log entry", () => {
-    test("body-only log (no stack)", async ({ bench }) => {
-        await bench("body-only log (no stack)", () => {
-            fingerprintLog({ body: "request failed with status 500 for /api/messages", service: "worker", severity: "ERROR", stacktrace: null });
-        }).run();
+    test("body-only log (no stack) ×1000", async ({ bench }) => {
+        await bench(
+            "body-only log (no stack) ×1000",
+            batched(1000, () => {
+                fingerprintLog({ body: "request failed with status 500 for /api/messages", service: "worker", severity: "ERROR", stacktrace: null });
+            }),
+        ).run();
     });
 
-    test("log with stacktrace", async ({ bench }) => {
-        await bench("log with stacktrace", () => {
-            fingerprintLog({ body: "request failed", service: "worker", severity: "ERROR", stacktrace: DEEP_STACK });
-        }).run();
+    test("log with stacktrace ×1000", async ({ bench }) => {
+        await bench(
+            "log with stacktrace ×1000",
+            batched(1000, () => {
+                fingerprintLog({ body: "request failed", service: "worker", severity: "ERROR", stacktrace: DEEP_STACK });
+            }),
+        ).run();
     });
 });

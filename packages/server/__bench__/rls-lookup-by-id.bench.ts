@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import type { Middleware, Policy } from "../src/index";
 import { definePolicy, initLunora, rls } from "../src/index";
 
@@ -140,16 +141,22 @@ const fastWriters = { 1: makeWriter(1, true), 4: makeWriter(4, true), 16: makeWr
 
 describe("rls() get() — table discovery cost vs K policy tables", () => {
     for (const k of [1, 4, 16] as const) {
-        test(`probe path K=${String(k)}: 1 get + ${String(k)} findFirst probes`, async ({ bench }) => {
-            await bench(`probe path K=${String(k)}: 1 get + ${String(k)} findFirst probes`, async () => {
-                await handlers[k].handler(buildContext(probeWriters[k]), {});
-            }).run();
+        test(`probe path K=${String(k)}: 1 get + ${String(k)} findFirst probes ×1000`, async ({ bench }) => {
+            await bench(
+                `probe path K=${String(k)}: 1 get + ${String(k)} findFirst probes ×1000`,
+                batchedAsync(1000, async () => {
+                    await handlers[k].handler(buildContext(probeWriters[k]), {});
+                }),
+            ).run();
         });
 
-        test(`lookupById fast path K=${String(k)}: single lookup`, async ({ bench }) => {
-            await bench(`lookupById fast path K=${String(k)}: single lookup`, async () => {
-                await handlers[k].handler(buildContext(fastWriters[k]), {});
-            }).run();
+        test(`lookupById fast path K=${String(k)}: single lookup ×1000`, async ({ bench }) => {
+            await bench(
+                `lookupById fast path K=${String(k)}: single lookup ×1000`,
+                batchedAsync(1000, async () => {
+                    await handlers[k].handler(buildContext(fastWriters[k]), {});
+                }),
+            ).run();
         });
     }
 });
@@ -199,15 +206,21 @@ const eraseHandler = lunora.mutation
 const rereadEraseWriter: CountingWriter = { ...eraseWriter, deleteRereadTables: new Set(["t0"]) };
 
 describe("rls() deleteAll — 100 rows, 3 policy tables", () => {
-    test("deleteAll 100 rows — local table (verdict on the read page)", async ({ bench }) => {
-        await bench("deleteAll 100 rows — local table (verdict on the read page)", async () => {
-            await eraseHandler.handler(buildContext(eraseWriter), {});
-        }).run();
+    test("deleteAll 100 rows — local table (verdict on the read page) ×100", async ({ bench }) => {
+        await bench(
+            "deleteAll 100 rows — local table (verdict on the read page) ×100",
+            batchedAsync(100, async () => {
+                await eraseHandler.handler(buildContext(eraseWriter), {});
+            }),
+        ).run();
     });
 
-    test("deleteAll 100 rows — re-read table (global / cascade-reachable: re-locate per row)", async ({ bench }) => {
-        await bench("deleteAll 100 rows — re-read table (global / cascade-reachable: re-locate per row)", async () => {
-            await eraseHandler.handler(buildContext(rereadEraseWriter), {});
-        }).run();
+    test("deleteAll 100 rows — re-read table (global / cascade-reachable: re-locate per row) ×100", async ({ bench }) => {
+        await bench(
+            "deleteAll 100 rows — re-read table (global / cascade-reachable: re-locate per row) ×100",
+            batchedAsync(100, async () => {
+                await eraseHandler.handler(buildContext(rereadEraseWriter), {});
+            }),
+        ).run();
     });
 });

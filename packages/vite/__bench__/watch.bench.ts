@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Plugin, ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import codegenPlugin from "../src/codegen-plugin";
 import { createFixture, removeFixture, resolvedOptions } from "./fixture";
 
@@ -202,17 +203,23 @@ afterAll(() => {
 });
 
 describe("watcher handlers (synchronous part)", () => {
-    test("non-Lunora file change (src/App.tsx)", async ({ bench }) => {
-        await bench("non-Lunora file change (src/App.tsx)", () => {
-            steady.harness.watcher.emit("change", join(fixture, "src", "App.tsx"));
-        }).run();
+    test("non-Lunora file change (src/App.tsx) ×1000", async ({ bench }) => {
+        await bench(
+            "non-Lunora file change (src/App.tsx) ×1000",
+            batched(1000, () => {
+                steady.harness.watcher.emit("change", join(fixture, "src", "App.tsx"));
+            }),
+        ).run();
     });
 
-    test("Lunora function change (schedules a regeneration)", async ({ bench }) => {
+    test("Lunora function change (schedules a regeneration) ×1000", async ({ bench }) => {
         try {
-            await bench("Lunora function change (schedules a regeneration)", () => {
-                scheduling.harness.watcher.emit("change", join(schedulingFixture, "lunora", "mod0.ts"));
-            }).run();
+            await bench(
+                "Lunora function change (schedules a regeneration) ×1000",
+                batched(1000, () => {
+                    scheduling.harness.watcher.emit("change", join(schedulingFixture, "lunora", "mod0.ts"));
+                }),
+            ).run();
         } finally {
             // Its debounced regeneration would otherwise run codegen during a later row's measurement.
             scheduling.harness.close();

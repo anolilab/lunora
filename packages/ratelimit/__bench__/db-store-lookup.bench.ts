@@ -1,6 +1,7 @@
 import type { Id } from "@lunora/values";
 import { beforeAll, describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import type { RateLimitDb, RateLimitStore } from "../src/index";
 import { createDbStore } from "../src/index";
 
@@ -83,10 +84,13 @@ beforeAll(async () => {
 });
 
 describe("db store: get()+set() index lookups per consuming call", () => {
-    test("current: cached id, find in get only (1 scan)", async ({ bench }) => {
-        await bench("current: cached id, find in get only (1 scan)", async () => {
-            clock += 1;
-            await readModifyWrite(currentStore, clock);
-        }).run();
+    test("current: cached id, find in get only (1 scan) ×100", async ({ bench }) => {
+        await bench(
+            "current: cached id, find in get only (1 scan) ×100",
+            batchedAsync(100, async () => {
+                clock += 1;
+                await readModifyWrite(currentStore, clock);
+            }),
+        ).run();
     });
 });

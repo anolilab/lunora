@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import type { Middleware, Policy } from "../src/index";
 import { bindTableFacade, definePolicy, initLunora, rls } from "../src/index";
 
@@ -152,27 +153,39 @@ const rlsPredicateHandler = lunora.query.use(rlsAsAny<BenchContext>([policyPredi
 });
 
 describe("rls() middleware — per-query overhead", () => {
-    test("baseline: no RLS in the chain", async ({ bench }) => {
-        await bench("baseline: no RLS in the chain", async () => {
-            await baselineHandler.handler(buildContext(), {});
-        }).run();
+    test("baseline: no RLS in the chain ×10000", async ({ bench }) => {
+        await bench(
+            "baseline: no RLS in the chain ×10000",
+            batchedAsync(10_000, async () => {
+                await baselineHandler.handler(buildContext(), {});
+            }),
+        ).run();
     });
 
-    test("rls(true): wrapper installs, no baseWhere merged", async ({ bench }) => {
-        await bench("rls(true): wrapper installs, no baseWhere merged", async () => {
-            await rlsTrueHandler.handler(buildContext(), {});
-        }).run();
+    test("rls(true): wrapper installs, no baseWhere merged ×1000", async ({ bench }) => {
+        await bench(
+            "rls(true): wrapper installs, no baseWhere merged ×1000",
+            batchedAsync(1000, async () => {
+                await rlsTrueHandler.handler(buildContext(), {});
+            }),
+        ).run();
     });
 
-    test("rls(true) over a 60-table schema: facade rebind cost", async ({ bench }) => {
-        await bench("rls(true) over a 60-table schema: facade rebind cost", async () => {
-            await rlsTrueHandler.handler(facadeContext, {});
-        }).run();
+    test("rls(true) over a 60-table schema: facade rebind cost ×100", async ({ bench }) => {
+        await bench(
+            "rls(true) over a 60-table schema: facade rebind cost ×100",
+            batchedAsync(100, async () => {
+                await rlsTrueHandler.handler(facadeContext, {});
+            }),
+        ).run();
     });
 
-    test("rls(predicate): full WhereInput AND-merge per read", async ({ bench }) => {
-        await bench("rls(predicate): full WhereInput AND-merge per read", async () => {
-            await rlsPredicateHandler.handler(buildContext(), {});
-        }).run();
+    test("rls(predicate): full WhereInput AND-merge per read ×1000", async ({ bench }) => {
+        await bench(
+            "rls(predicate): full WhereInput AND-merge per read ×1000",
+            batchedAsync(1000, async () => {
+                await rlsPredicateHandler.handler(buildContext(), {});
+            }),
+        ).run();
     });
 });
