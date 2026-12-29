@@ -83,6 +83,13 @@ const collect = async (path: string): Promise<unknown[]> => {
     return chunks;
 };
 
+/** More parallel calls than `ctx.run*` may nest, summed over their results. */
+const fanOut = async (ctx: TestCtx, path: string): Promise<number> => {
+    const results = await Promise.all(Array.from({ length: 40 }, async () => ctx.runQuery({ __lunoraRef: path }, {})));
+
+    return (results as number[]).reduce((sum, value) => sum + value, 0);
+};
+
 describe("emitted shard — composed ctx.runQuery", () => {
     beforeAll(() => {
         register("composed:sign", "query", (ctx) => {
@@ -110,6 +117,21 @@ describe("emitted shard — composed ctx.runQuery", () => {
         register("composed:feedWrites", "stream", async function* feedWrites(ctx) {
             yield await ctx.runMutation({ __lunoraRef: "composed:noop" }, {});
         });
+
+        register("composed:slow", "query", async () => {
+            await Promise.resolve();
+
+            return 1;
+        });
+
+        // Two levels, each wider than the depth limit.
+        register("composed:fanOutInner", "query", async (ctx) => fanOut(ctx, "composed:slow"));
+        register("composed:fanOut", "query", async (ctx) => fanOut(ctx, "composed:fanOutInner"));
+        register("composed:fanOutMutation", "mutation", async (ctx) => fanOut(ctx, "composed:slow"));
+
+        register("composed:cycle", "query", async (ctx) => ctx.runQuery({ __lunoraRef: "composed:cycle" }, {}));
+        register("composed:cycleUntracked", "query", async (ctx) => ctx.runQuery({ __lunoraRef: "composed:cycleUntracked" }, {}, { untracked: true }));
+        register("composed:cycleMutation", "mutation", async (ctx) => ctx.runMutation({ __lunoraRef: "composed:cycleMutation" }, {}));
     });
 
     it("gives a query no request origin however it is reached, while the mutation keeps its own", async () => {
@@ -151,5 +173,29 @@ describe("emitted shard — composed ctx.runQuery", () => {
         expect.assertions(1);
 
         await expect(collect("composed:feed")).resolves.toStrictEqual(["chunk"]);
+    });
+
+    it.each([
+        ["composed:fanOut", 1600],
+        ["composed:fanOutMutation", 40],
+    ])("does not count parallel calls as nesting in %s", async (path, expected) => {
+        expect.assertions(1);
+
+        await expect(createShard().handleRpc(path, {})).resolves.toBe(expected);
+    });
+
+    it("does not add up the depth of concurrent requests", async () => {
+        expect.assertions(1);
+
+        const shard = createShard();
+        const results = await Promise.all(Array.from({ length: 40 }, async () => shard.handleRpc("composed:fanOutInner", {})));
+
+        expect(new Set(results)).toStrictEqual(new Set([40]));
+    });
+
+    it.each(["composed:cycle", "composed:cycleUntracked", "composed:cycleMutation"])("refuses the cycle in %s", async (path) => {
+        expect.assertions(1);
+
+        await expect(createShard().handleRpc(path, {})).rejects.toMatchObject({ code: "RUN_DEPTH_EXCEEDED" });
     });
 });

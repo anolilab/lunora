@@ -156,7 +156,7 @@ ${actionOnlyBuild.replaceAll(/^(?=.)/gmu, "    ")}${actionOnlyFields.map((field)
     const composedEventsDescriptor = hasEvents ? `\n                                events: ${eventsDescriptor.replaceAll("\n", "\n                ")},` : "";
     const queryViewEventsDelete = hasEvents ? "                    delete descriptors.events;\n" : "";
 
-    return `        private buildCtx(options: { bookmarks?: DispatchBookmark | undefined; functionPath?: string | undefined; headroom?: TransactionHeadroomTracker | undefined; identity?: SubscriptionIdentity | undefined; kind?: "query" | undefined; onRead?: ((table: string, idOrScan?: string) => void) | undefined; onReadRange?: ((range: KeyRange) => void) | undefined; readBookmark?: string | undefined; replayKey?: boolean | undefined; scope?: QueryReadScope | undefined; sensitive?: SensitiveScope | undefined; trusted?: boolean | undefined } = {}): unknown {
+    return `        private buildCtx(options: { bookmarks?: DispatchBookmark | undefined; functionPath?: string | undefined; headroom?: TransactionHeadroomTracker | undefined; identity?: SubscriptionIdentity | undefined; kind?: "query" | undefined; onRead?: ((table: string, idOrScan?: string) => void) | undefined; onReadRange?: ((range: KeyRange) => void) | undefined; readBookmark?: string | undefined; replayKey?: boolean | undefined; runDepth?: number | undefined; scope?: QueryReadScope | undefined; sensitive?: SensitiveScope | undefined; trusted?: boolean | undefined } = {}): unknown {
             const env = (this.env ?? {}) as Record<string, unknown>;
             // The caller context this ctx runs under, resolved ONCE on one
             // discriminant. When the caller threads an explicit identity
@@ -462,12 +462,26 @@ ${
 
 `
         : ""
-}            const installRun = (target: Record<string, unknown>, kind: typeof contextKind): void => {
+}            const installRun = (target: Record<string, unknown>, kind: typeof contextKind, depth: number, admitted: Record<string, unknown> = target): void => {
+                // The ctx a call made from \`target\` runs on: the same fields, with \`run*\`
+                // one level deeper. Parallel calls share it. \`admitted\` stays the ctx that
+                // opened the transaction, because \`mutationContexts\` and the deferral
+                // queues are keyed by that object.
+                let nested: Record<string, unknown> | undefined;
+                const nestedContext = (): Record<string, unknown> => {
+                    if (nested === undefined) {
+                        nested = Object.defineProperties({}, Object.getOwnPropertyDescriptors(target));
+                        installRun(nested, kind, depth + 1, admitted);
+                    }
+
+                    return nested;
+                };
+
                 target.runAction = (reference: FunctionReference, fnArgs: Record<string, unknown>) => {
                     // The callee runs inside this invocation, so its marked arguments are scrubbed here too.
                     this.admitSensitiveArgs(options.sensitive, reference.__lunoraRef, fnArgs);
 
-                    return dispatchRun("action", reference.__lunoraRef, fnArgs, target, kind${lazyFunctions ? ", undefined, captureScope" : ""});
+                    return dispatchRun("action", reference.__lunoraRef, fnArgs, nestedContext(), depth, kind${lazyFunctions ? ", undefined, captureScope" : ""});
                 };
                 // The composed mutation runs under the SAME wrapper the top-level RPC
                 // uses, so "do the transactional work in a mutation and call it from the
@@ -477,8 +491,8 @@ ${
                     // An action can start sibling mutations concurrently. Each owns its
                     // context and deferral queues; only calls from an admitted mutation
                     // inherit that mutation's transaction.
-                    const mutationCtx: Record<string, unknown> = this.mutationContexts.has(target)
-                        ? target
+                    const mutationCtx: Record<string, unknown> = this.mutationContexts.has(admitted)
+                        ? admitted
                         : (() => {
                             const mutationScheduler = withDeferredSchedules(schedulerBase, this.scheduleOutbox(), () => caller.userId, this.currentShardKey());
                             const mutationDatabase = makeDatabaseContext(mutationScheduler, "mutation");
@@ -502,13 +516,14 @@ ${
                             return composed;
                         })();
                     // A nested call rides its caller's span, which already has one.
-                    const spanCaller = mutationCtx === target ? undefined : composedCaller();
+                    const ridesSpan = mutationCtx === admitted;
+                    const spanCaller = ridesSpan ? undefined : composedCaller();
 
-                    if (mutationCtx !== target) {
-                        installRun(mutationCtx, kind);
+                    if (!ridesSpan) {
+                        installRun(mutationCtx, kind, depth + 1);
                     }
 
-                    return dispatchRun("mutation", reference.__lunoraRef, fnArgs, mutationCtx, kind, async (work) => this.runMutationTransaction(mutationCtx, work, spanCaller)${lazyFunctions ? ", captureScope" : ""});
+                    return dispatchRun("mutation", reference.__lunoraRef, fnArgs, ridesSpan ? nestedContext() : mutationCtx, depth, kind, async (work) => this.runMutationTransaction(mutationCtx, work, spanCaller)${lazyFunctions ? ", captureScope" : ""});
                 };
                 // \`ctx.runQuery(ref, args, { untracked: true })\` runs the sub-query on
                 // its OWN query context, built without the subscription's read-footprint
@@ -522,7 +537,8 @@ ${
                 // (identity, userId AND ip). Omitting it would let \`buildCtx\` fall back
                 // to the shared per-request fields, which a concurrent RPC may have
                 // re-set, and an RLS-scoped sub-query would then read as the wrong user
-                // from the wrong address. A tracked call runs on \`queryContext()\` below.
+                // from the wrong address. A tracked call runs on
+                // \`nestedContext()\` from a query, and on \`queryContext()\` below from any other kind.
                 target.runQuery = (reference: FunctionReference, fnArgs: Record<string, unknown>, runOptions?: { untracked?: boolean }) => {
                     this.admitSensitiveArgs(options.sensitive, reference.__lunoraRef, fnArgs);
 
@@ -531,8 +547,11 @@ ${
                         reference.__lunoraRef,
                         fnArgs,
                         runOptions?.untracked === true
-                            ? this.buildCtx({ bookmarks: options.bookmarks, functionPath: options.functionPath, headroom: options.headroom, identity: caller, kind: "query", readBookmark: options.readBookmark, scope: options.scope, sensitive: options.sensitive })
-                            : queryContext(),
+                            ? this.buildCtx({ bookmarks: options.bookmarks, functionPath: options.functionPath, headroom: options.headroom, identity: caller, kind: "query", readBookmark: options.readBookmark, runDepth: depth + 1, scope: options.scope, sensitive: options.sensitive, trusted: options.trusted })
+                            : kind === "query"
+                              ? nestedContext()
+                              : queryContext(),
+                        depth,
                         kind,${lazyFunctions ? "\n                        undefined,\n                        captureScope," : ""}
                     );
                 };
@@ -548,13 +567,9 @@ ${
             // that refuses a mutation or action. A new kind- or origin-dependent ctx field must
             // be overridden here too.
             // Copied by descriptor so the \`ip\` getter is carried over, not read.
-            // Built on the first composed call only; a query ctx is its own view.
+            // Built on the first composed call only; a query ctx never needs one.
             let queryView: Record<string, unknown> | undefined;
             const queryContext = (): Record<string, unknown> => {
-                if (contextKind === "query") {
-                    return ctx;
-                }
-
                 if (queryView === undefined) {
                     const descriptors: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(ctx);
 ${actionOnlyFields.map((field) => `                    delete descriptors.${field};\n`).join("")}${queryViewEventsDelete}                    // Writable and configurable, like the plain fields they replace.
@@ -569,7 +584,7 @@ ${actionOnlyFields.map((field) => `                    delete descriptors.${fiel
                         scheduler: field(schedulerBase),
                         storage: field(makeStorage()),
                     }) as Record<string, unknown>;
-                    installRun(queryView, "query");
+                    installRun(queryView, "query", 1);
                 }
 
                 return queryView;
@@ -577,7 +592,7 @@ ${actionOnlyFields.map((field) => `                    delete descriptors.${fiel
 
             // On a \`--remote-data\` mirror, the calls a rolled-back capture cannot hold back are refused here.
             this.guardRemoteSideEffects(ctx, contextKind);
-            installRun(ctx, contextKind);
+            installRun(ctx, contextKind, options.runDepth ?? 0);
 
             return ctx;
         }`;

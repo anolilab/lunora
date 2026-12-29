@@ -78,7 +78,6 @@ declare const loadFunction: (functionPath: string) => Promise<RegisteredLunoraFu
 declare const captureScope: (() => () => void) | undefined;
 declare class LunoraError extends Error { constructor(code: string, message: string); }
 const MAX_RUN_DEPTH = 32;
-let runDepth = 0;
 ${generatedDispatchRun()}`,
         );
 

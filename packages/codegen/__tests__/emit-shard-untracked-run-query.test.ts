@@ -47,7 +47,9 @@ describe("emitShard — untracked ctx.runQuery", () => {
         // mutation could compose a mutation of its own.
         // The sub-context carries the dispatch's sensitive-value scope, so a value marked
         // sensitive is scrubbed from records the untracked query writes too.
-        expect(emitted).toContain('identity: caller, kind: "query", readBookmark: options.readBookmark, scope: options.scope, sensitive: options.sensitive })');
+        expect(emitted).toContain(
+            'identity: caller, kind: "query", readBookmark: options.readBookmark, runDepth: depth + 1, scope: options.scope, sensitive: options.sensitive, trusted: options.trusted })',
+        );
         expect(emitted).toContain("const contextKind = options.kind ?? ");
     });
 
@@ -65,20 +67,20 @@ describe("emitShard — untracked ctx.runQuery", () => {
     });
 
     it("runs a tracked runQuery on a query view of the caller's ctx", () => {
-        expect.assertions(5);
+        expect.assertions(4);
 
         const emitted = shard();
 
-        expect(emitted).toContain(": queryContext(),\n                        kind,\n                    );");
-        // A query ctx is already its own view, so the hot subscription path
-        // allocates nothing.
-        expect(emitted).toContain('if (contextKind === "query") {\n                    return ctx;');
+        // A query ctx is already a query view, so it only needs its next nesting level.
+        expect(emitted).toContain(
+            ': kind === "query"\n                              ? nestedContext()\n                              : queryContext(),\n                        depth,\n                        kind,\n                    );',
+        );
         // No request origin, in `ctx.origin` or the storage signed-URL fallback,
         // so a composed query behaves as it does when called directly or live.
         expect(emitted).toContain("origin: field(undefined),");
         expect(emitted).toContain("storage: field(makeStorage()),");
         // Its own `run*` are guarded as a query's.
-        expect(emitted).toContain('installRun(queryView, "query");');
+        expect(emitted).toContain('installRun(queryView, "query", 1);');
     });
 
     it("copies the caller's ctx by descriptor so the `ip` getter is not read", () => {
@@ -94,14 +96,14 @@ describe("emitShard — untracked ctx.runQuery", () => {
 
         const emitted = shard();
 
-        expect(emitted).toContain('return dispatchRun("action", reference.__lunoraRef, fnArgs, target, kind);');
+        expect(emitted).toContain('return dispatchRun("action", reference.__lunoraRef, fnArgs, nestedContext(), depth, kind);');
         expect(emitted).not.toContain('dispatchRun("action", reference.__lunoraRef, fnArgs, queryContext()');
         // Every composed call admits the callee's sensitive arguments into the caller's scope first.
         expect(emitted.match(/this\.admitSensitiveArgs\(options\.sensitive, reference\.__lunoraRef, fnArgs\);/g)).toHaveLength(3);
         expect(emitted).toContain(
-            'return dispatchRun("mutation", reference.__lunoraRef, fnArgs, mutationCtx, kind, async (work) => this.runMutationTransaction(mutationCtx, work, spanCaller));',
+            'return dispatchRun("mutation", reference.__lunoraRef, fnArgs, ridesSpan ? nestedContext() : mutationCtx, depth, kind, async (work) => this.runMutationTransaction(mutationCtx, work, spanCaller));',
         );
         expect(emitted).not.toContain('dispatchRun("mutation", reference.__lunoraRef, fnArgs, target, kind,');
-        expect(emitted).toContain("installRun(ctx, contextKind);");
+        expect(emitted).toContain("installRun(ctx, contextKind, options.runDepth ?? 0);");
     });
 });

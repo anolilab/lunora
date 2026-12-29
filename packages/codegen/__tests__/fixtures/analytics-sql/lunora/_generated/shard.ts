@@ -200,16 +200,18 @@ const refuseFetch = (): never => {
 
 // Bound in-process `ctx.run*` composition depth so a self- or cyclically-
 // referencing call fails loudly with a clear error instead of overflowing the
-// stack. Tracked across the awaited handler chain (one DO invocation is
-// single-threaded), so the counter reflects true nesting depth.
+// stack. The depth belongs to the calling `ctx` (see `installRun`), not to the
+// module: a count of running calls would refuse a wide `Promise.all` of
+// `ctx.run*` and add up the calls of every concurrent request.
 const MAX_RUN_DEPTH = 32;
-let runDepth = 0;
 
 const dispatchRun = async (
     expected: FunctionKind,
     functionPath: string,
     args: Record<string, unknown>,
     ctx: unknown,
+    // How many `ctx.run*` calls deep the calling ctx already is.
+    depth: number,
     // The kind of the context making the call, and — for a mutation target — the
     // transaction wrapper to run it under. Both are supplied by `buildCtx`, which
     // is the only place that knows which dispatch this `ctx` belongs to. Widened
@@ -241,29 +243,23 @@ const dispatchRun = async (
         throw new Error(`ctx.run${expected[0]!.toUpperCase()}${expected.slice(1)}: "${functionPath}" is registered as a ${registered.kind}, not a ${expected}`);
     }
 
-    if (runDepth >= MAX_RUN_DEPTH) {
+    if (depth >= MAX_RUN_DEPTH) {
         throw new LunoraError("RUN_DEPTH_EXCEEDED", `ctx.run*: composition depth limit (${MAX_RUN_DEPTH}) exceeded — likely a cyclic runQuery/runMutation`);
     }
 
-    runDepth += 1;
-
-    try {
-        // A mutation composed from an action (or an http action) is the shape the
-        // docs prescribe for atomicity — "do the transactional reads and writes in
-        // a mutation and call it from the action". It only holds if the composed
-        // dispatch gets the same BEGIN/COMMIT span and single-writer gate the
-        // top-level mutation path gets; without it every write autocommits and a
-        // mid-handler throw leaves the earlier ones durable. A `runMutation` from
-        // inside a mutation rides the enclosing span instead of opening a second
-        // one (see `runMutationTransaction`).
-        if (runTransactional) {
-            return await runTransactional(async () => registered.handler(ctx, args));
-        }
-
-        return await registered.handler(ctx, args);
-    } finally {
-        runDepth -= 1;
+    // A mutation composed from an action (or an http action) is the shape the
+    // docs prescribe for atomicity — "do the transactional reads and writes in
+    // a mutation and call it from the action". It only holds if the composed
+    // dispatch gets the same BEGIN/COMMIT span and single-writer gate the
+    // top-level mutation path gets; without it every write autocommits and a
+    // mid-handler throw leaves the earlier ones durable. A `runMutation` from
+    // inside a mutation rides the enclosing span instead of opening a second
+    // one (see `runMutationTransaction`).
+    if (runTransactional) {
+        return runTransactional(async () => registered.handler(ctx, args));
     }
+
+    return registered.handler(ctx, args);
 };
 
 /**
@@ -1040,7 +1036,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             }
         }
 
-        private buildCtx(options: { bookmarks?: DispatchBookmark | undefined; functionPath?: string | undefined; headroom?: TransactionHeadroomTracker | undefined; identity?: SubscriptionIdentity | undefined; kind?: "query" | undefined; onRead?: ((table: string, idOrScan?: string) => void) | undefined; onReadRange?: ((range: KeyRange) => void) | undefined; readBookmark?: string | undefined; replayKey?: boolean | undefined; scope?: QueryReadScope | undefined; sensitive?: SensitiveScope | undefined; trusted?: boolean | undefined } = {}): unknown {
+        private buildCtx(options: { bookmarks?: DispatchBookmark | undefined; functionPath?: string | undefined; headroom?: TransactionHeadroomTracker | undefined; identity?: SubscriptionIdentity | undefined; kind?: "query" | undefined; onRead?: ((table: string, idOrScan?: string) => void) | undefined; onReadRange?: ((range: KeyRange) => void) | undefined; readBookmark?: string | undefined; replayKey?: boolean | undefined; runDepth?: number | undefined; scope?: QueryReadScope | undefined; sensitive?: SensitiveScope | undefined; trusted?: boolean | undefined } = {}): unknown {
             const env = (this.env ?? {}) as Record<string, unknown>;
             // The caller context this ctx runs under, resolved ONCE on one
             // discriminant. When the caller threads an explicit identity
@@ -1407,12 +1403,26 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 ctx.analyticsSql = analyticsSql;
             }
 
-            const installRun = (target: Record<string, unknown>, kind: typeof contextKind): void => {
+            const installRun = (target: Record<string, unknown>, kind: typeof contextKind, depth: number, admitted: Record<string, unknown> = target): void => {
+                // The ctx a call made from `target` runs on: the same fields, with `run*`
+                // one level deeper. Parallel calls share it. `admitted` stays the ctx that
+                // opened the transaction, because `mutationContexts` and the deferral
+                // queues are keyed by that object.
+                let nested: Record<string, unknown> | undefined;
+                const nestedContext = (): Record<string, unknown> => {
+                    if (nested === undefined) {
+                        nested = Object.defineProperties({}, Object.getOwnPropertyDescriptors(target));
+                        installRun(nested, kind, depth + 1, admitted);
+                    }
+
+                    return nested;
+                };
+
                 target.runAction = (reference: FunctionReference, fnArgs: Record<string, unknown>) => {
                     // The callee runs inside this invocation, so its marked arguments are scrubbed here too.
                     this.admitSensitiveArgs(options.sensitive, reference.__lunoraRef, fnArgs);
 
-                    return dispatchRun("action", reference.__lunoraRef, fnArgs, target, kind);
+                    return dispatchRun("action", reference.__lunoraRef, fnArgs, nestedContext(), depth, kind);
                 };
                 // The composed mutation runs under the SAME wrapper the top-level RPC
                 // uses, so "do the transactional work in a mutation and call it from the
@@ -1422,8 +1432,8 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                     // An action can start sibling mutations concurrently. Each owns its
                     // context and deferral queues; only calls from an admitted mutation
                     // inherit that mutation's transaction.
-                    const mutationCtx: Record<string, unknown> = this.mutationContexts.has(target)
-                        ? target
+                    const mutationCtx: Record<string, unknown> = this.mutationContexts.has(admitted)
+                        ? admitted
                         : (() => {
                             const mutationScheduler = withDeferredSchedules(schedulerBase, this.scheduleOutbox(), () => caller.userId, this.currentShardKey());
                             const mutationDatabase = makeDatabaseContext(mutationScheduler, "mutation");
@@ -1448,13 +1458,14 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                             return composed;
                         })();
                     // A nested call rides its caller's span, which already has one.
-                    const spanCaller = mutationCtx === target ? undefined : composedCaller();
+                    const ridesSpan = mutationCtx === admitted;
+                    const spanCaller = ridesSpan ? undefined : composedCaller();
 
-                    if (mutationCtx !== target) {
-                        installRun(mutationCtx, kind);
+                    if (!ridesSpan) {
+                        installRun(mutationCtx, kind, depth + 1);
                     }
 
-                    return dispatchRun("mutation", reference.__lunoraRef, fnArgs, mutationCtx, kind, async (work) => this.runMutationTransaction(mutationCtx, work, spanCaller));
+                    return dispatchRun("mutation", reference.__lunoraRef, fnArgs, ridesSpan ? nestedContext() : mutationCtx, depth, kind, async (work) => this.runMutationTransaction(mutationCtx, work, spanCaller));
                 };
                 // `ctx.runQuery(ref, args, { untracked: true })` runs the sub-query on
                 // its OWN query context, built without the subscription's read-footprint
@@ -1468,7 +1479,8 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 // (identity, userId AND ip). Omitting it would let `buildCtx` fall back
                 // to the shared per-request fields, which a concurrent RPC may have
                 // re-set, and an RLS-scoped sub-query would then read as the wrong user
-                // from the wrong address. A tracked call runs on `queryContext()` below.
+                // from the wrong address. A tracked call runs on
+                // `nestedContext()` from a query, and on `queryContext()` below from any other kind.
                 target.runQuery = (reference: FunctionReference, fnArgs: Record<string, unknown>, runOptions?: { untracked?: boolean }) => {
                     this.admitSensitiveArgs(options.sensitive, reference.__lunoraRef, fnArgs);
 
@@ -1477,8 +1489,11 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                         reference.__lunoraRef,
                         fnArgs,
                         runOptions?.untracked === true
-                            ? this.buildCtx({ bookmarks: options.bookmarks, functionPath: options.functionPath, headroom: options.headroom, identity: caller, kind: "query", readBookmark: options.readBookmark, scope: options.scope, sensitive: options.sensitive })
-                            : queryContext(),
+                            ? this.buildCtx({ bookmarks: options.bookmarks, functionPath: options.functionPath, headroom: options.headroom, identity: caller, kind: "query", readBookmark: options.readBookmark, runDepth: depth + 1, scope: options.scope, sensitive: options.sensitive, trusted: options.trusted })
+                            : kind === "query"
+                              ? nestedContext()
+                              : queryContext(),
+                        depth,
                         kind,
                     );
                 };
@@ -1494,13 +1509,9 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             // that refuses a mutation or action. A new kind- or origin-dependent ctx field must
             // be overridden here too.
             // Copied by descriptor so the `ip` getter is carried over, not read.
-            // Built on the first composed call only; a query ctx is its own view.
+            // Built on the first composed call only; a query ctx never needs one.
             let queryView: Record<string, unknown> | undefined;
             const queryContext = (): Record<string, unknown> => {
-                if (contextKind === "query") {
-                    return ctx;
-                }
-
                 if (queryView === undefined) {
                     const descriptors: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(ctx);
                     delete descriptors.analyticsSql;
@@ -1516,7 +1527,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                         scheduler: field(schedulerBase),
                         storage: field(makeStorage()),
                     }) as Record<string, unknown>;
-                    installRun(queryView, "query");
+                    installRun(queryView, "query", 1);
                 }
 
                 return queryView;
@@ -1524,7 +1535,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
 
             // On a `--remote-data` mirror, the calls a rolled-back capture cannot hold back are refused here.
             this.guardRemoteSideEffects(ctx, contextKind);
-            installRun(ctx, contextKind);
+            installRun(ctx, contextKind, options.runDepth ?? 0);
 
             return ctx;
         }

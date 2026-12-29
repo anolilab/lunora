@@ -55,7 +55,7 @@ describe("emitShard — transactional ctx.runMutation", () => {
         expect(methodBody(emitted, "public override async handleRpc(")).toContain("await this.runMutationTransaction(ctx, async () => {");
         expect(methodBody(emitted, "protected override async runReactor(")).toContain("await this.runMutationTransaction(ctx, async () =>");
         expect(emitted).toContain(
-            'dispatchRun("mutation", reference.__lunoraRef, fnArgs, mutationCtx, kind, async (work) => this.runMutationTransaction(mutationCtx, work, spanCaller))',
+            'dispatchRun("mutation", reference.__lunoraRef, fnArgs, ridesSpan ? nestedContext() : mutationCtx, depth, kind, async (work) => this.runMutationTransaction(mutationCtx, work, spanCaller))',
         );
     });
 
@@ -86,7 +86,7 @@ describe("emitShard — transactional ctx.runMutation", () => {
 
         const emitted = shard();
 
-        expect(emitted).toContain("return await runTransactional(async () => registered.handler(ctx, args));");
+        expect(emitted).toContain("return runTransactional(async () => registered.handler(ctx, args));");
     });
 });
 
@@ -187,8 +187,8 @@ describe("emitShard — ctx.run* caller guard", () => {
 
         const emitted = shard();
 
-        expect(emitted).toContain('dispatchRun("action", reference.__lunoraRef, fnArgs, target, kind)');
-        expect(emitted).toContain('dispatchRun("mutation", reference.__lunoraRef, fnArgs, mutationCtx, kind,');
+        expect(emitted).toContain('dispatchRun("action", reference.__lunoraRef, fnArgs, nestedContext(), depth, kind)');
+        expect(emitted).toContain('dispatchRun("mutation", reference.__lunoraRef, fnArgs, ridesSpan ? nestedContext() : mutationCtx, depth, kind,');
         // `runQuery` passes it too: it hands the callee a query context, so the
         // caller's kind cannot be recovered from the ctx it is handed.
         expect(methodBody(emitted, "private buildCtx(")).toContain("                        kind,\n                    );");
