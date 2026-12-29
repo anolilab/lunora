@@ -140,9 +140,11 @@ const examples: Example[] = [
     },
 ];
 
-const sourceUrl = (directory: string): string => `https://github.com/anolilab/lunora/tree/alpha/examples/${directory}`;
+const examplesUrl = "https://github.com/anolilab/lunora/tree/alpha/examples";
+
+const sourceUrl = (directory: string): string => `${examplesUrl}/${directory}`;
 
 const deployUrl = (directory: string): string => `https://deploy.workers.cloudflare.com/?url=${sourceUrl(directory)}`;
 
-export { deployUrl, examples, sourceUrl };
+export { deployUrl, examples, examplesUrl, sourceUrl };
 export type { Example };

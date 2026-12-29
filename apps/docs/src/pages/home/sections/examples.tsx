@@ -1,21 +1,19 @@
 import { ExternalLink } from "lucide-react";
 import type { FC } from "react";
 
+import { deployUrl, examplesUrl, sourceUrl } from "@/data/examples";
 import { Action } from "@/kit/action";
 import { Kicker, Shell } from "@/kit/layout";
 
 /**
  * The runnable examples, straight from `examples/README.md`.
  *
- * Only the five the README gives a deploy button are listed. The other eight
- * exist and are worth reading, but the repo has not wired them for one-click
- * deploy — offering a button that lands on a broken provision is worse than
- * linking the source, so those live behind the "all thirteen" link below.
+ * Only the five the README gives a deploy button are listed: a button that lands
+ * on a broken provision is worse than a source link.
  *
- * `open: true` is the README's own warning, repeated because it matters more
- * here than there: these three deliberately ship no auth, so a deployed
- * instance is usable by anyone who has the URL. Someone clicking Deploy on a
- * marketing page has not read the README.
+ * `open: true` is the README's own warning, repeated because someone clicking
+ * Deploy on a marketing page has not read it: these three deliberately ship no
+ * auth, so anyone who has the URL can use a deployed instance.
  */
 const examples: { blurb: string; name: string; open?: boolean; shows: string; slug: string }[] = [
     {
@@ -53,11 +51,6 @@ const examples: { blurb: string; name: string; open?: boolean; shows: string; sl
     },
 ];
 
-const REPO_TREE = "https://github.com/anolilab/lunora/tree/alpha/examples";
-
-/** The deploy flow clones the repo, provisions what `wrangler.jsonc` declares, and ships it. */
-const deployUrl = (slug: string): string => `https://deploy.workers.cloudflare.com/?url=${REPO_TREE}/${slug}`;
-
 const Examples: FC = () => (
     <Shell className="pt-14">
         <div className="mb-10 flex flex-col gap-3">
@@ -86,7 +79,7 @@ const Examples: FC = () => (
                         <Action href={deployUrl(example.slug)} variant="primary">
                             Deploy
                         </Action>
-                        <Action href={`${REPO_TREE}/${example.slug}`} variant="ghost">
+                        <Action href={sourceUrl(example.slug)} variant="ghost">
                             Source
                             <ExternalLink className="size-3.5" />
                         </Action>
@@ -101,7 +94,7 @@ const Examples: FC = () => (
                         Auth, payments, push notifications, an offline outbox, semantic search, shared cursors, Expo, and the smallest possible CRUD round-trip.
                     </p>
                 </div>
-                <Action className="mt-auto" href={REPO_TREE} variant="ghost">
+                <Action className="mt-auto" href={examplesUrl} variant="ghost">
                     All examples
                     <ExternalLink className="size-3.5" />
                 </Action>

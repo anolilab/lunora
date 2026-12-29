@@ -23,16 +23,10 @@ import InstallCommand from "@/pages/start/install-command";
  * `/start` — every way `lunora init` can start a project.
  *
  * The list mirrors `FRAMEWORK_CHOICES` in
- * `packages/cli/src/commands/init/handler.ts`, which is what the CLI validates
- * against. Keep the two in step: this page listed eight kits when the binary
- * offered sixteen, and told every reader to pass `--template`, which is wrong
- * for the create-vite overlays — those take `--vite` and have no template
- * directory at all. A starter page printing a flag the CLI rejects is worse
- * than no starter page.
- *
- * The overlay list comes from `ADAPTERS` in `init/overlay/adapters.ts`, not from
- * `FRAMEWORK_CHOICES`: the picker omits `vanilla`, but `--vite vanilla` is valid
- * and was missing here.
+ * `packages/cli/src/commands/init/handler.ts`, which the CLI validates against.
+ * The overlay list comes from `ADAPTERS` in `init/overlay/adapters.ts` instead:
+ * the picker omits `vanilla`, but `--vite vanilla` is valid. Overlays take
+ * `--vite`, not `--template`: they have no template directory.
  */
 
 interface Kit {
@@ -172,7 +166,7 @@ const Start: FC = () => (
             <Shell className="py-20">
                 <div className="flex flex-col gap-3">
                     <Kicker size="micro">Templates · -t</Kicker>
-                    <h2 className="text-h2 font-semibold tracking-tight text-ink">Thirteen whole projects</h2>
+                    <h2 className="text-h2 font-semibold tracking-tight text-ink">Fourteen whole projects</h2>
                     <p className="max-w-xl text-sm leading-relaxed text-ink-muted">
                         Each one is a complete app in <code className="font-mono text-ink-muted">templates/</code>, fetched at init and wired to the same typed,
                         live-syncing backend. Only the frontend changes.

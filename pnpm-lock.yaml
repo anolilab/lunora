@@ -722,9 +722,6 @@ catalogs:
     picomatch:
       specifier: ^4.0.7
       version: 4.0.7
-    rimraf:
-      specifier: 6.1.6
-      version: 6.1.6
     semver:
       specifier: ^7.8.6
       version: 7.8.6
@@ -778,9 +775,6 @@ catalogs:
     '@visulima/error':
       specifier: 6.1.1
       version: 6.1.1
-    '@visulima/tabular':
-      specifier: 4.1.0
-      version: 4.1.0
     '@visulima/vis':
       specifier: 6.8.0
       version: 6.8.0
@@ -1017,18 +1011,12 @@ catalogs:
     '@marsidev/react-turnstile':
       specifier: 1.7.0
       version: 1.7.0
-    '@radix-ui/react-icons':
-      specifier: 1.3.2
-      version: 1.3.2
     '@radix-ui/react-presence':
       specifier: ^1.1.15
       version: 1.1.15
     '@radix-ui/react-slot':
       specifier: ^1.5.4
       version: 1.5.4
-    '@react-three/fiber':
-      specifier: 9.8.2
-      version: 9.8.2
     '@rolldown/plugin-babel':
       specifier: 0.3.2
       version: 0.3.2
@@ -1074,15 +1062,6 @@ catalogs:
     '@types/react-dom':
       specifier: ^19.3.0
       version: 19.3.0
-    '@types/three':
-      specifier: 0.187.0
-      version: 0.187.0
-    '@unpic/react':
-      specifier: 1.0.2
-      version: 1.0.2
-    '@vidstack/react':
-      specifier: 1.15.7
-      version: 1.15.7
     '@vitejs/plugin-react':
       specifier: 6.3.1
       version: 6.3.1
@@ -1098,15 +1077,9 @@ catalogs:
     clsx:
       specifier: ^2.1.1
       version: 2.1.1
-    cmdk:
-      specifier: ^1.1.1
-      version: 1.1.1
     date-fns:
       specifier: ^4.4.0
       version: 4.4.0
-    embla-carousel-react:
-      specifier: 8.6.0
-      version: 8.6.0
     eslint:
       specifier: 10.17.0
       version: 10.17.0
@@ -1191,18 +1164,9 @@ catalogs:
     react-hook-inview:
       specifier: 4.6.0
       version: 4.6.0
-    react-icon-cloud:
-      specifier: 4.1.7
-      version: 4.1.7
     react-remove-scroll:
       specifier: 2.7.2
       version: 2.7.2
-    rimraf:
-      specifier: 6.1.6
-      version: 6.1.6
-    secretlint:
-      specifier: 15.1.0
-      version: 15.1.0
     shiki:
       specifier: ^4.7.0
       version: 4.7.0
@@ -1218,9 +1182,6 @@ catalogs:
     tailwindcss-animate:
       specifier: 1.0.7
       version: 1.0.7
-    three:
-      specifier: 0.188.0
-      version: 0.188.0
     unplugin-fonts:
       specifier: 2.1.0
       version: 2.1.0
@@ -1414,9 +1375,6 @@ importers:
       '@types/node':
         specifier: catalog:types
         version: 26.6.12
-      '@visulima/tabular':
-        specifier: catalog:prod
-        version: 4.1.0
       '@visulima/vis':
         specifier: catalog:prod
         version: 6.8.0(patch_hash=894c9fa1641911a2028aba8be11623f27f0aff11598b381b1579f655f863dcae)(@grpc/grpc-js@1.14.7)(@grpc/proto-loader@0.8.1)(@shikijs/langs@4.7.0)(@shikijs/themes@4.7.0)(ai@7.1.16(zod@4.6.7))(diff@9.0.0)(fb-watchman@2.0.4)(graphology-types@0.24.8)(marked@18.4.2)(mysql2@3.27.0(@types/node@26.6.12))(pg@8.23.1)(shiki@4.7.0)
@@ -1495,9 +1453,6 @@ importers:
       react-doctor:
         specifier: catalog:lint
         version: 0.9.23(@opentelemetry/core@2.12.2(@opentelemetry/api@1.10.0))(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(oxlint-tsgolint@7.1.2000)(react@19.3.1)(supports-color@10.2.2)
-      rimraf:
-        specifier: catalog:node
-        version: 6.1.6
       semver:
         specifier: catalog:node
         version: 7.8.6
@@ -1914,18 +1869,12 @@ importers:
       '@marsidev/react-turnstile':
         specifier: catalog:web
         version: 1.7.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@radix-ui/react-icons':
-        specifier: catalog:web
-        version: 1.3.2(react@19.3.1)
       '@radix-ui/react-presence':
         specifier: catalog:web
         version: 1.1.15(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@radix-ui/react-slot':
         specifier: catalog:web
         version: 1.5.4(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@react-three/fiber':
-        specifier: catalog:web
-        version: 9.8.2(aa2feee002d8f53826941bafba271a14)
       '@rolldown/plugin-babel':
         specifier: catalog:web
         version: 0.3.2(@babel/core@8.1.9)(@babel/runtime@8.1.8)(rolldown@1.5.1)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
@@ -1962,15 +1911,6 @@ importers:
       '@types/react-dom':
         specifier: catalog:web
         version: 19.3.0(@types/react@19.3.4)
-      '@types/three':
-        specifier: catalog:web
-        version: 0.187.0
-      '@unpic/react':
-        specifier: catalog:web
-        version: 1.0.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@vidstack/react':
-        specifier: catalog:web
-        version: 1.15.7(@types/react@19.3.4)(react@19.3.1)
       '@vitejs/plugin-react':
         specifier: catalog:web
         version: 6.3.1(@rolldown/plugin-babel@0.3.2(@babel/core@8.1.9)(@babel/runtime@8.1.8)(rolldown@1.5.1)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)))(babel-plugin-react-compiler@1.0.0)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
@@ -1986,18 +1926,12 @@ importers:
       clsx:
         specifier: catalog:web
         version: 2.1.1
-      cmdk:
-        specifier: catalog:web
-        version: 1.1.1(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       date-fns:
         specifier: catalog:web
         version: 4.4.0
       effect:
         specifier: catalog:cloudflare
         version: 4.2.1
-      embla-carousel-react:
-        specifier: catalog:web
-        version: 8.6.0(react@19.3.1)
       fast-glob:
         specifier: catalog:web
         version: 3.3.3
@@ -2052,9 +1986,6 @@ importers:
       react-hook-inview:
         specifier: catalog:web
         version: 4.6.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      react-icon-cloud:
-        specifier: catalog:web
-        version: 4.1.7(react@19.3.1)
       react-remove-scroll:
         specifier: catalog:web
         version: 2.7.2(@types/react@19.3.4)(react@19.3.1)
@@ -2070,9 +2001,6 @@ importers:
       tailwindcss-animate:
         specifier: catalog:web
         version: 1.0.7(tailwindcss@4.3.5)
-      three:
-        specifier: catalog:web
-        version: 0.188.0
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -2176,15 +2104,9 @@ importers:
       prettier:
         specifier: catalog:web
         version: 3.10.3
-      rimraf:
-        specifier: catalog:web
-        version: 6.1.6
       satori:
         specifier: catalog:og
         version: 0.67.1
-      secretlint:
-        specifier: catalog:web
-        version: 15.1.0(supports-color@10.2.2)
       tailwind-csstree:
         specifier: catalog:web
         version: 0.4.4(@eslint/css@2.0.1)
@@ -3402,9 +3324,6 @@ importers:
 
   packages/advisor:
     dependencies:
-      '@lunora/errors':
-        specifier: workspace:*
-        version: link:../errors
       '@lunora/server':
         specifier: workspace:*
         version: link:../server
@@ -8928,10 +8847,6 @@ packages:
     resolution: {integrity: sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw==}
     engines: {node: '>=12'}
 
-  '@csstools/convert-colors@2.0.1':
-    resolution: {integrity: sha512-lKYHgl0GbLX/e5P3xu0dA5nmvUWGaD5QuBX2f0y/uReRHAAycK2DMEK5yYprXrRMTQ4rxN4NQmmKl6Uylretlw==}
-    engines: {node: '>=6.0.0'}
-
   '@csstools/css-parser-algorithms@4.0.3':
     resolution: {integrity: sha512-EpCfUDaJtwohPHC7egoXxPGT/R1/WyyAhw87MKB/7BPPZvZU+IcEqo4er5FpLnby2Gvwt9Lpxy+WNEDyFjoXtA==}
     engines: {node: '>=20.19.0'}
@@ -8950,9 +8865,6 @@ packages:
 
   '@devframes/hub-ui-onboard@1.5.0':
     resolution: {integrity: sha512-iyeabF8E+IlE/JSRqOZ+lsnn8UY8ocADVxS/+KVVz/i1c7Fge38p0ltryVpJEfx8V7OXqLRW1U7pILN3IbZYLQ==}
-
-  '@dimforge/rapier3d-compat@0.12.0':
-    resolution: {integrity: sha512-uekIGetywIgopfD97oDL5PfeezkFpNhwlzlaEYNOA0N6ghdsOvh/HYjSMek5Q2O1PYvRSDFcqFVJl4r4ZBwOow==}
 
   '@distilled.cloud/acme@1.0.0-rc.23':
     resolution: {integrity: sha512-RF3fiPyhl+jZIV3R6AEP94chdd5G0JHJap8E4ammY3/GXzQaH8Jmvl5RU8qMSKjOeU8yYjx/pVr+xwSS8ZRGvw==}
@@ -12350,11 +12262,6 @@ packages:
       '@types/react-dom':
         optional: true
 
-  '@radix-ui/react-icons@1.3.2':
-    resolution: {integrity: sha512-fyQIhGDhzfc9pK2kH6Pl9c4BDJGfMkPqkyIgYDthyNYoNg3wVhoJMMh19WS4Up/1KMPFVpNsT2q3WmXn2N1m6g==}
-    peerDependencies:
-      react: 19.3.1
-
   '@radix-ui/react-id@1.1.7':
     resolution: {integrity: sha512-ICEg/x/GDpc8SP9eG2ToFr9Ah9FWP6hUUwdmFwV4Hal+ZThoC5jjfruWMt17T9RJXnRxDajoJKR+D+f/xplgkQ==}
     peerDependencies:
@@ -12867,31 +12774,6 @@ packages:
       react-native: 0.88.2
     peerDependenciesMeta:
       '@types/react':
-        optional: true
-
-  '@react-three/fiber@9.8.2':
-    resolution: {integrity: sha512-6s0ejw0bT1myQ/aLLugcil8/zBmNnnHw/AISWF1yfDLOxfX3yYaTS+0IkpJITEnm/SSMLtxje6CJDt0i5Wu1Sw==}
-    peerDependencies:
-      expo: '>=43.0'
-      expo-asset: '>=8.4'
-      expo-file-system: '>=11.0'
-      expo-gl: '>=11.0'
-      react: 19.3.1
-      react-dom: 19.3.1
-      react-native: 0.88.2
-      three: '>=0.156'
-    peerDependenciesMeta:
-      expo:
-        optional: true
-      expo-asset:
-        optional: true
-      expo-file-system:
-        optional: true
-      expo-gl:
-        optional: true
-      react-dom:
-        optional: true
-      react-native:
         optional: true
 
   '@redis/bloom@6.4.0':
@@ -13931,46 +13813,6 @@ packages:
 
   '@sec-ant/readable-stream@0.4.1':
     resolution: {integrity: sha512-831qok9r2t8AlxLko40y2ebgSDhenenCatLVeW/uBtnHPyhHOvG0C7TvfgecV+wHzIm5KUICgzmVpWS+IMEAeg==}
-
-  '@secretlint/config-creator@15.1.0':
-    resolution: {integrity: sha512-yZWAz8MK1jV8s4tXIPzARe9F7udfPQPa9lBwdXyEMr0V5h/cIA5HiNck2S5ar9ouiMFpeelKHKeoCHo4v10+aw==}
-    engines: {node: '>=22.18.0'}
-
-  '@secretlint/config-loader@15.1.0':
-    resolution: {integrity: sha512-CVTRMgQ2OxiTJHK2+xXgvWBHZl/fufcwhqpH50Ezs20A3e6KXpFzhYBi+iTjZPkpy0eoPOhMw1y7m9wUWHn3qQ==}
-    engines: {node: '>=22.18.0'}
-
-  '@secretlint/core@15.1.0':
-    resolution: {integrity: sha512-HV6W5bj++fhv4Jt49btgiDDl9NWm2A1ctOgPpyZbAvowUNtZ67aJfC9qtw5uyO2mX1E4/Ccw01H/w3aOQPprsQ==}
-    engines: {node: '>=22.18.0'}
-
-  '@secretlint/formatter@15.1.0':
-    resolution: {integrity: sha512-ZakkOlEVoH8buC2QnAiQWaiqiYysGt5pLyfSpdMwXaN7fsW83lTck+6aFEHPYVkhFUlCHpmIfZTs1JY4AanCfA==}
-    engines: {node: '>=22.18.0'}
-
-  '@secretlint/node@15.1.0':
-    resolution: {integrity: sha512-H8AAq7unznxPUCbpyuEfj/q8tVgcJmA88cheJWLbUJi5wI5ULMaPBXK0kMiw052FuCy6d7WShU4WBlyPEk4xrg==}
-    engines: {node: '>=22.18.0'}
-
-  '@secretlint/profiler@15.1.0':
-    resolution: {integrity: sha512-oyMgswL3BbZDKCR2d92B41bLB1qglze9tl/HDfabl0jIjVMVlmhoXlZrdofzD/0XcTlPdgh/W0aIpi0mrcLy0w==}
-    engines: {node: '>=22.18.0'}
-
-  '@secretlint/resolver@15.1.0':
-    resolution: {integrity: sha512-1npiB8VtyzfIo+RhP+hFwV9USLtjH0rvWIErfVzBObzbYWxw6+MFmaNFwgyLCclO1VXG3SEFhxLEW4rr6A9PNg==}
-    engines: {node: '>=22.18.0'}
-
-  '@secretlint/source-creator@15.1.0':
-    resolution: {integrity: sha512-xAClF42Mh4F1ubMyfa+NmIA3J5R5Vj2+69p1PwEsj3CG0VzBlG7hHAJGlPh2UGFV8yyTW1yjCt9TmniGcSZ9Ow==}
-    engines: {node: '>=22.18.0'}
-
-  '@secretlint/types@15.1.0':
-    resolution: {integrity: sha512-5BK7yGI/2Vaz5M8FYqSCVvBwIAXitPFy4WOgkFS9uQMsdk2iZdqYJ51+3DWx8e+R05Q46wqQ0yVS3q5WzliGsg==}
-    engines: {node: '>=22.18.0'}
-
-  '@secretlint/walker@15.1.0':
-    resolution: {integrity: sha512-JpDEhcQBxrB2qpOtCHcvZ3IIkpjCZX0WWeKnzRGyb4m3Fo9Yq/LPH3rEO0DS4eUwUcpDnoTQ7P1nQPAaF2oG5Q==}
-    engines: {node: '>=22.18.0'}
 
   '@sentry/conventions@0.16.0':
     resolution: {integrity: sha512-fO9PLmHdVURcSPUpWCItWAtgKiMwGdJHbovoSEyLplX5sxs2ugvI4CBPTrkkgqhObnZOD0CnWBKDzSVQYBKEyQ==}
@@ -15209,9 +15051,6 @@ packages:
       '@vue/compiler-sfc':
         optional: true
 
-  '@textlint/regexp-string-matcher@2.0.4':
-    resolution: {integrity: sha512-wK/RrUO/UsfxKa/Flhu2583n2Om38w4Ds5uh4nMedIX/+wL1uL9FH8vgK9YDlsO4jNkp5LbjTp5XDnQTd1VYPg==}
-
   '@tiptap/core@3.35.3':
     resolution: {integrity: sha512-19yPUOZOP9lw3Jyok97qTHFM4mFgan7RoNmT8HXo4aPiH66opOzTSPDMwKhCkUBnDuS5/GEH9kjD8E8AFThXRQ==}
     peerDependencies:
@@ -15413,9 +15252,6 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@tweenjs/tween.js@23.1.3':
-    resolution: {integrity: sha512-vJmvvwFxYuGnF2axRtPYocag6Clbb5YS7kLL+SO/TeVFzHqDIWrNKYtcsPMibjDx9O+bu+psAy9NKfWklassUA==}
-
   '@tybys/wasm-util@0.10.5':
     resolution: {integrity: sha512-dOGOPxlaNV+G046mZzN+9C0dAcQZeSKcXiVaM0TYy/LM4ttTmgSBDxYfovcYI8Em3+eAbiAYpvWLOv8+ZVRJKA==}
 
@@ -15565,11 +15401,6 @@ packages:
     peerDependencies:
       '@types/react': ^19.3.0
 
-  '@types/react-reconciler@0.28.9':
-    resolution: {integrity: sha512-HHM3nxyUZ3zAylX8ZEyrDNd2XZOnQ0D5XfunJF5FLQnZbHHYq4UWvW1QfelQNXv1ICNkwYhfxjwfnqivYB6bFg==}
-    peerDependencies:
-      '@types/react': '*'
-
   '@types/react@19.3.4':
     resolution: {integrity: sha512-T+yZThgNTZ3fbdj82vUZZMO8JtHd6YiHXHhd65LkIyi8wrWmc3rMXgQsFM0M7AqNqkr+A0Yvvg9+Do6MlK5GbA==}
 
@@ -15588,12 +15419,6 @@ packages:
   '@types/ssh2@1.15.6':
     resolution: {integrity: sha512-oGdxhBqcRTwSTKFm+9EiKzkNVYRLEFkcW44lhguvBalGJbWfGnDt/ezwSUZc+SF9m9bMc3VyklNAtp7zICjS5w==}
 
-  '@types/stats.js@0.17.4':
-    resolution: {integrity: sha512-jIBvWWShCvlBqBNIZt0KAshWpvSjhkwkEu4ZUcASoAvhmrgAUI2t1dXrjSL4xXVLB4FznPrIsX3nKXFl/Dt4vA==}
-
-  '@types/three@0.187.0':
-    resolution: {integrity: sha512-v+vKNarUtk4n2QRZ4+CN5ygMM0ARUjXjIQl0R/unMUfmStFeVqGbgqarbrpoGTXRZoulSH16ePrVJVxPJEbMUA==}
-
   '@types/trusted-types@2.0.7':
     resolution: {integrity: sha512-ScaPdn1dQczgbl0QFTeTOmVHFULt394XJgOQNoyVhZ6r2vLnMLJfBPd53SB52T/3G36VI1/g2MZaX0cwDuXsfw==}
 
@@ -15611,9 +15436,6 @@ packages:
 
   '@types/validate-npm-package-name@4.0.2':
     resolution: {integrity: sha512-lrpDziQipxCEeK5kWxvljWYhUvOiB2A9izZd9B2AFarYAkqZshb4lPbRs7zKEic6eGtH8V/2qJW+dPp9OtF6bw==}
-
-  '@types/webxr@0.5.24':
-    resolution: {integrity: sha512-h8fgEd/DpoS9CBrjEQXR+dIDraopAEfu4wYVNY2tEPwk60stPWhvZMf4Foo5FakuQ7HFZoa8WceaWFervK2Ovg==}
 
   '@types/whatwg-mimetype@3.0.2':
     resolution: {integrity: sha512-c2AKvDT8ToxLIOUlN51gTiHXflsfIFisS4pO7pDPoKouJCESkhZnEy623gwP9laCy5lnLDAw1vAzu2vM2YLOrA==}
@@ -15828,19 +15650,6 @@ packages:
       webpack:
         optional: true
 
-  '@unpic/core@1.0.3':
-    resolution: {integrity: sha512-aum9YNVUGso7MjGLD0Rp/08kywCGLqZ03/q6VQBFFakDBOXWEc8D4kPGcZ8v5wEnGRex3lE+++bOuucBp3KJ/w==}
-
-  '@unpic/react@1.0.2':
-    resolution: {integrity: sha512-5RmRfELwTF8w+4zjtQGqjpvX+RU2VLvis3xDCS1O2uWk0PZN2cvatL+3/KAR3mshAuRrkFGTX1XwyAezSXaoCA==}
-    peerDependencies:
-      next: ^13.0.0 || ^14.0.0 || ^15.0.0 || ^16.0.0
-      react: 19.3.1
-      react-dom: 19.3.1
-    peerDependenciesMeta:
-      next:
-        optional: true
-
   '@unrs/resolver-binding-android-arm-eabi@1.13.0':
     resolution: {integrity: sha512-60E5mvmIiW+i1E/HYeSX4iE4A8s9NJSGYPu7UM0DJght1c2tTkWwuyDyAwzsEXhKM/XbbndfnTiXdfrf27d2hw==}
     cpu: [arm]
@@ -15971,14 +15780,6 @@ packages:
   '@vercel/oidc@6.0.4':
     resolution: {integrity: sha512-hB5/ECra9GkJ4hVlw4aAglLe5B6HTMBcRAJqGUmWD3SoEuSksrKwjajAmnWguNPxMMioMuXN2H6rFlahV4AcaQ==}
     engines: {node: '>= 22'}
-
-  '@vidstack/react@1.15.7':
-    resolution: {integrity: sha512-+pJ5Jp1OynNXG8Wc0QHdUihID8Hf3Ul6tjXPH+4UwGW6DCQOxzDkuQDCw/QTjGdeYGqksC58YXUfdm0STgdjEA==}
-    engines: {node: '>=18'}
-    deprecated: 'Vidstack is deprecated and gets security fixes only until January 2028. Use Video.js 10: https://videojs.org/docs/framework/react/guides/migrate-from-vidstack?utm_source=vidstack (coding agents: run npx @videojs/cli agents skills, then follow the guide''s AI Quickstart)'
-    peerDependencies:
-      '@types/react': ^18.0.0 || ^19.0.0
-      react: 19.3.1
 
   '@visulima/ansi@4.2.0':
     resolution: {integrity: sha512-dclgHxVVsbwmhJIjG5moN9Vi22pnkXWojEM7t7knSVJfqEWru7AmOZpq5kyGf8SuOs1W0WPutzUgP8NHei+Q7A==}
@@ -18197,10 +17998,6 @@ packages:
     resolution: {integrity: sha512-QxD8cf2eVqJOOz63z6JIN9BzvVs/dlySa5HGSBH5xtR8dPteIRQnBxxKqkNTiT6jbDTF6jAfrd4oMcND9RGbQg==}
     engines: {node: '>=0.6'}
 
-  binaryextensions@6.11.0:
-    resolution: {integrity: sha512-sXnYK/Ij80TO3lcqZVV2YgfKN5QjUWIRk/XSm2J/4bd/lPko3lvk0O4ZppH6m+6hB2/GTu+ptNwVFe1xh+QLQw==}
-    engines: {node: '>=4'}
-
   bindings@1.5.0:
     resolution: {integrity: sha512-p2q/t/mhvuOj/UeLlV6566GD/guowlr0hHxClI0W9m7MWYkL1F0hLo+0Aexs9HSPCtR1SXQ0TD3MMKrXZajbiQ==}
 
@@ -18224,9 +18021,6 @@ packages:
 
   boolbase@1.0.0:
     resolution: {integrity: sha512-JZOSA7Mo9sNGB8+UjSgzdLtokWAky1zbztM3WRLCbZ70/3cTANmQmOdR7y2g+J0e2WXywy1yS468tY+IruqEww==}
-
-  boundary@2.0.0:
-    resolution: {integrity: sha512-rJKn5ooC9u8q13IMCrW0RSp31pxBCHE3y9V/tp3TdWSLf8Em3p6Di4NBpfzbJge9YjjFEsD0RtFEjtvHL5VyEA==}
 
   bowser@2.15.1:
     resolution: {integrity: sha512-ma47ABeUiTsmG4McKDtGCgQSiTCatM97Mlbn13K42N1kPSFE14oN3WFMjtyL4KubhGvQTqYheKl4Qx2bJtMXLQ==}
@@ -18512,12 +18306,6 @@ packages:
   clsx@2.1.1:
     resolution: {integrity: sha512-eYm0QWBtUrBWZWG0d386OGAw16Z995PiOVo2B7bjWSbHedGl5e0ZWaq65kOGgUSNesEIDkB9ISbTg/JK9dhCZA==}
     engines: {node: '>=6'}
-
-  cmdk@1.1.1:
-    resolution: {integrity: sha512-Vsv7kFaXm+ptHDMZ7izaRsP70GgrW9NBNGswt9OZaVBLlE0SNpDq8eu/VGXyF9r7M0azK3Wy7OlYXsuyYLFzHg==}
-    peerDependencies:
-      react: 19.3.1
-      react-dom: 19.3.1
 
   cn@0.2.6:
     resolution: {integrity: sha512-+i4L0zUGgRcEnhsxueVrP7iBGxBx5iD0WOTYg1MwFEu2ZyCmH5Ov2V1cul2Ht5UchRQQgftCf4be/RxspuW6QQ==}
@@ -19399,10 +19187,6 @@ packages:
     resolution: {integrity: sha512-OQQCmsS2M+MdgUwnnxyZGz3DNg1kng4o2g0eA+bcZb1LANDMRXOX+nFW8dxxaiHHdhX7sTwuj1sb0v3mpTSwyg==}
     engines: {node: '>=22.19.0'}
 
-  editions@6.22.0:
-    resolution: {integrity: sha512-UgGlf8IW75je7HZjNDpJdCv4cGJWIi6yumFdZ0R7A8/CIhQiWUjyGLCxdHpd8bmyD1gnkfUNK0oeOXqUS2cpfQ==}
-    engines: {ecmascript: '>= es5', node: '>=4'}
-
   editorconfig@3.0.2:
     resolution: {integrity: sha512-T0ix8GhtxyKVfUFEcvdNDt3YGqlwkFHbD4/5bgFUDgFmxhI/cSRAeJ87/Sz//Cq8Eam6JX/e23RkoFO71P7aAA==}
     engines: {node: '>=20'}
@@ -19416,19 +19200,6 @@ packages:
 
   electron-to-chromium@1.5.513:
     resolution: {integrity: sha512-JVZ/CPo464h3W7kSoNzxEa4ddkBcHN+7g7Fb0TggXL/pWBDrAVqs01AH3eYrvUIsRxARl05Y2C42QYVVqFgYvA==}
-
-  embla-carousel-react@8.6.0:
-    resolution: {integrity: sha512-0/PjqU7geVmo6F734pmPqpyHqiM99olvyecY7zdweCw+6tKEXnrE90pBiBbMMU8s5tICemzpQ3hi5EpxzGW+JA==}
-    peerDependencies:
-      react: 19.3.1
-
-  embla-carousel-reactive-utils@8.6.0:
-    resolution: {integrity: sha512-fMVUDUEx0/uIEDM0Mz3dHznDhfX+znCCDCeIophYb1QGVM7YThSWX+wz11zlYwWFOr74b4QLGg0hrGPJeG2s4A==}
-    peerDependencies:
-      embla-carousel: 8.6.0
-
-  embla-carousel@8.6.0:
-    resolution: {integrity: sha512-SjWyZBHJPbqxHOzckOfo8lHisEaJWmwd23XppYFYVh10bU66/Pn5tkVkbkCMZVdbUE5eTCI2nD8OyIP4Z+uwkA==}
 
   emoji-regex-xs@2.0.1:
     resolution: {integrity: sha512-1QFuh8l7LqUcKe24LsPUNzjrzJQ7pgRwp1QMcZ5MX6mFplk2zQ08NVCM84++1cveaUUYtcCYHmeFEuNg16sU4g==}
@@ -20856,10 +20627,6 @@ packages:
     resolution: {integrity: sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw==}
     engines: {node: 18 || 20 || >=22}
 
-  glob@15.0.9:
-    resolution: {integrity: sha512-EhPyXcDQZ2vj4bNPJp4+W69z70+i0WgA5CwgQhvGfJ7liP7r2hFHBC3n9W6eS/dxWqOgvWLHDw26W/PO7LVsAA==}
-    engines: {node: 20 || >=22}
-
   glob@7.2.3:
     resolution: {integrity: sha512-nFR0zLpU2YCaRxwoCJvL6UvCH2JFyFVIvwTLsIf21AuHlMskA1hhTdk+LlYJtOlYt9v6dvszD2BGRqBL+iQK9Q==}
     deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
@@ -21548,18 +21315,9 @@ packages:
     peerDependencies:
       ws: '*'
 
-  istextorbinary@9.5.0:
-    resolution: {integrity: sha512-5mbUj3SiZXCuRf9fT3ibzbSSEWiy63gFfksmGfdOzujPjW3k+z8WvIBxcJHBoQNlaZaiyB25deviif2+osLmLw==}
-    engines: {node: '>=4'}
-
   iterator.prototype@1.1.5:
     resolution: {integrity: sha512-H0dkQoCa3b2VEeKQBOxFph+JAbcrQdE7KC0UkqwpLmv2EC4P41QXP+rqo9wYodACiG5/WM5s9oDApTU8utwj9g==}
     engines: {node: '>= 0.4'}
-
-  its-fine@2.1.1:
-    resolution: {integrity: sha512-C5ZoVkeqSt0Aje0tzESO+iT/EQpNFNL39GkP7mCACtoZUFD6GcyerFCr6kp0ZtiII4W9HoYkY48Soy5xE/uHKw==}
-    peerDependencies:
-      react: 19.3.1
 
   jest-get-type@29.6.3:
     resolution: {integrity: sha512-zrteXnqYxfQh7l5FHyL38jL39di8H8rHoecLH3JNxH3BwOrBsNeabdap5e0I23lD4HHI8W5VFBZqG4Eaq5LNcw==}
@@ -22053,10 +21811,6 @@ packages:
   mdn-data@2.38.1:
     resolution: {integrity: sha512-Szm3orFLXzfE0+i+lTqxl37von6JY7Du5PRj7Lw6ScS4NiLVK5565eWJ9JkpImJ26OWkXXgX6r4Q51SZYcLHCw==}
 
-  media-captions@1.0.4:
-    resolution: {integrity: sha512-cyDNmuZvvO4H27rcBq2Eudxo9IZRDCOX/I7VEyqbxsEiD2Ei7UYUhG/Sc5fvMZjmathgz3fEK7iAKqvpY+Ux1w==}
-    engines: {node: '>=16'}
-
   media-icons@1.1.5:
     resolution: {integrity: sha512-zu3CjKRs63ybLLWPomRRgTDyYiSrk2bRRgw97ZmN3FGXuo9qUUhBSfYwnjmvSdLG2JOJfAwzDz99bPATSY81DQ==}
     engines: {node: '>=16'}
@@ -22085,9 +21839,6 @@ packages:
 
   merge@2.1.1:
     resolution: {integrity: sha512-jz+Cfrg9GWOZbQAnDQ4hlVnQky+341Yk5ru8bZSe6sIDTCIg8n9i/u7hSQGSVOF3C7lH6mGtqjkiT9G4wFLL0w==}
-
-  meshoptimizer@1.1.1:
-    resolution: {integrity: sha512-oRFNWJRDA/WTrVj7NWvqa5HqE1t9MYDj2VaWirQCzCCrAd2GHrqR/sQezCxiWATPNlKTcRaPRHPJwIRoPBAp5g==}
 
   metro-babel-transformer@0.87.4:
     resolution: {integrity: sha512-wnQfywqATGmvHhi5oOntoGWZKbp5Xd7VPhoQ2In5cD5hKw+JbB1CjxTF7TFSJ03MjsSnKbNLS+Zo18OkUIK6NA==}
@@ -22967,9 +22718,6 @@ packages:
     resolution: {integrity: sha512-R4nPAVTAU0B9D35/Gk3uJf/7XYbQcyohSKdvAxIRSNghFl4e71hVoGnBNQz9cWaXxO2I10KTC+3jMdvvoKw6dQ==}
     engines: {node: '>=6'}
 
-  package-json-from-dist@1.0.1:
-    resolution: {integrity: sha512-UEZIS3/by4OC8vL3P2dTXRETpebLI2NiI5vIrjaD/5UtrkFX/tNbwjTSRAGC/+7CAo2pIcBaRgWmcBBHcsaCIw==}
-
   package-manager-detector@1.10.0:
     resolution: {integrity: sha512-FlC7wr4YYRfVyk1E3u3qwi7Vh6qVvPowYkHQSDEoSKCN0o0F7w0TzNfJSBb/1rwEQbU3c96Exx/2vMYiCIx+wQ==}
 
@@ -23067,10 +22815,6 @@ packages:
   path-scurry@3.0.3:
     resolution: {integrity: sha512-Ie3c3F+7WJOUCr0r8V8uEunY5Sj4PGFDoBZvFw7JmHJs/+H5GZK+GsIM8tHMcZy7c27Zj+U1NOcVzqlC7tBJpg==}
     engines: {node: 18 || 20 || >=22}
-
-  path-scurry@4.1.4:
-    resolution: {integrity: sha512-BbWFe6YCp4XxBVXBsoZwkQWr+hvVJnfVQNIQ8uE1OqLklAdM2WMRtY4qrMQZHyLT7bQPrkoA4HZB7grXy9vCRw==}
-    engines: {node: 20 || >=22}
 
   path-to-regexp@6.3.0:
     resolution: {integrity: sha512-Yhpw4T9C6hPpgPeA28us07OJeqZ5EzQTkbfwuhsUg0c237RomFoETJgmp2sa3F/41gfLE6G5cqcYwznmeEeOlQ==}
@@ -23463,10 +23207,6 @@ packages:
     resolution: {integrity: sha512-K5zQjDllxWkf7Z5xJdV0/B0WTNqx6vxG70zJE4N0kBs4LovmEYWJzQGxC9bS9RAKu3bgM40lrd5zoLJ12MQ5BA==}
     engines: {node: '>= 0.10'}
 
-  rc-config-loader@5.0.1:
-    resolution: {integrity: sha512-oZvBKbSLROCA2zceOJ2btgkSv94Ft81NkdavA1NZUVkS65JAmAXZZcawBlm0fXfV19sTH46winE/YfpwXemOlA==}
-    engines: {node: '>=22.18.0'}
-
   rc9@3.1.0:
     resolution: {integrity: sha512-ufjkNVzbRHKcCOmTahZkmVsyc3W+MSk3jY03m+a7tGHkIsdVMG9l10/3HvFbWkkKzY5VFp3pkRsIo/UYgmFL7Q==}
 
@@ -23493,11 +23233,6 @@ packages:
     peerDependencies:
       react: 19.3.1
       react-dom: 19.3.1
-
-  react-icon-cloud@4.1.7:
-    resolution: {integrity: sha512-E5k93BlO7dNLmFZPd0JlJ1dO6pUI86IarVEXo3bkQg6oFqqwKv3XFkEKRl2iaxB9K2uOvOvoCJu2kjkoQWI6Mg==}
-    peerDependencies:
-      react: 19.3.1
 
   react-is@16.13.1:
     resolution: {integrity: sha512-24e6ynE2H+OKt4kqsOvNd8kBpV65zoxbA4BVsEOB3ARVWQki/DHzaUoC5KuON/BiccDaCCTZBuOcfZs70kR8bQ==}
@@ -23581,15 +23316,6 @@ packages:
       react: 19.3.1
     peerDependenciesMeta:
       '@types/react':
-        optional: true
-
-  react-use-measure@2.1.7:
-    resolution: {integrity: sha512-KrvcAo13I/60HpwGO5jpW7E9DfusKyLPLvuHlUyP5zqnmAPhNc6qTRjUQrdTADl0lpPpDVU2/Gg51UlOGHXbdg==}
-    peerDependencies:
-      react: 19.3.1
-      react-dom: 19.3.1
-    peerDependenciesMeta:
-      react-dom:
         optional: true
 
   react@19.3.1:
@@ -23835,11 +23561,6 @@ packages:
     resolution: {integrity: sha512-g6QUff04oZpHs0eG5p83rFLhHeV00ug/Yf9nZM6fLeUrPguBTkTQOdpAWWspMh55TZfVQDPaN3NQJfbVRAxdIw==}
     engines: {iojs: '>=1.0.0', node: '>=0.10.0'}
 
-  rimraf@6.1.6:
-    resolution: {integrity: sha512-pM3zwgzD1R0teSBwc/fPtyCmfdrU/xz6eS/3zK0obbTmDV1Pg50ep2qnSiXO4On71AMBgsSSrnET5U12OtYdlw==}
-    engines: {node: 20 || >=22}
-    hasBin: true
-
   rolldown-string@0.3.1:
     resolution: {integrity: sha512-dv8GOXkYqUQdI0rsXB8hmzO95pKWSuX2eg5/JSJa9czfEVIFuKNR7ZJDfat8LlmD35RAhWY+evS7/wXXqFDfSg==}
     engines: {node: '>=20.19.0'}
@@ -24042,11 +23763,6 @@ packages:
 
   scule@1.3.0:
     resolution: {integrity: sha512-6FtHJEvt+pVMIB9IBY+IcCJ6Z5f1iQnytgyfKMhDKgmzYG+TeH/wx1y3l27rshSbLiSanrR9ffZDrEsmjlQF2g==}
-
-  secretlint@15.1.0:
-    resolution: {integrity: sha512-MFjpYAxiTeoAfYWfRgbyQU+/OplSgKdzwU0Annult1UFD2y8fY1tSWV/w1Qr4Vt/NyCO/hAXLl5l6+B7J4oPaw==}
-    engines: {node: '>=22.18.0'}
-    hasBin: true
 
   section-matter@1.0.0:
     resolution: {integrity: sha512-vfD3pmTzGpufjScBh50YHKzEu2lxBWhVEHsNGoEXmCmn2hKGfeNLYMzCJpe8cD7gqX7TJluOVpBkAequ6dgMmA==}
@@ -24534,9 +24250,6 @@ packages:
   structured-headers@0.4.1:
     resolution: {integrity: sha512-0MP/Cxx5SzeeZ10p/bZI0S6MpgD+yxAhi1BOQ34jgnMXsCq3j1t6tQnZu+KdlL7dvJTLT3g9xN8tl10TqgFMcg==}
 
-  structured-source@4.0.0:
-    resolution: {integrity: sha512-qGzRFNJDjFieQkl/sVOI2dUjHKRyL9dAJi2gCPGJLbJHBIkyOHxjuocpIEfbLioX+qSJpvbYdT49/YCdMznKxA==}
-
   stubborn-fs@2.0.0:
     resolution: {integrity: sha512-Y0AvSwDw8y+nlSNFXMm2g6L51rBGdAQT20J3YSOqxC53Lo3bjWRtr2BKcfYoAf352WYpsZSTURrA0tqhfgudPA==}
 
@@ -24569,11 +24282,6 @@ packages:
   supports-preserve-symlinks-flag@1.0.0:
     resolution: {integrity: sha512-ot0WnXS9fgdkgIcePe6RHNk1WA8+muPa6cSjeR3V8K27q9BB1rTE3R1p7Hv0z1ZyAc8s6Vvv8DIyWf681MAt0w==}
     engines: {node: '>= 0.4'}
-
-  suspend-react@0.1.3:
-    resolution: {integrity: sha512-aqldKgX9aZqpoDp3e8/BZ8Dm7x1pJl+qI3ZKxDN0i/IQTWUwBx/ManmlVJ3wowqbno6c2bmiIfs+Um6LbsjJyQ==}
-    peerDependencies:
-      react: 19.3.1
 
   svelte-check@4.8.1:
     resolution: {integrity: sha512-+EYF9/vsTxIbJypB+1mFz1BU7hCPWphsk+Nl9Ox/x98I6lHvwIdeK6D0mNCUXl2U42BKIpycqvgLWVaMS7zOOg==}
@@ -24679,13 +24387,6 @@ packages:
 
   text-decoder@1.2.7:
     resolution: {integrity: sha512-vlLytXkeP4xvEq2otHeJfSQIRyWxo/oZGEbXrtEEF9Hnmrdly59sUbzZ/QgyWuLYHctCHxFF4tRQZNQ9k60ExQ==}
-
-  textextensions@6.11.0:
-    resolution: {integrity: sha512-tXJwSr9355kFJI3lbCkPpUH5cP8/M0GGy2xLO34aZCjMXBaK3SoPnZwr/oWmo1FdCnELcs4npdCIOFtq9W3ruQ==}
-    engines: {node: '>=4'}
-
-  three@0.188.0:
-    resolution: {integrity: sha512-GaivmqgAanchd5Jcw3qV2BY6HwWjkJsYDIuG7MHFNAiVFqrJJjgUtZR+wfCNNIfoWb7pFGcI5nywzfeyvCamYg==}
 
   throat@5.0.0:
     resolution: {integrity: sha512-fcwX4mndzpLQKBS1DVYhGAcYaYt7vsHNIvQV+WXMvnow5cgjPphq5CaayLaGsjRdSCKZFNGt7/GYAuXaNOiYCA==}
@@ -25038,9 +24739,6 @@ packages:
     resolution: {integrity: sha512-gptHNQghINnc/vTGIk0SOFGFNXw7JVrlRUtConJRlvaw6DuX0wO5Jeko9sWrMBhh+PsYAZ7oXAiOnf/UKogyiw==}
     engines: {node: '>= 10.0.0'}
 
-  unpic@4.2.2:
-    resolution: {integrity: sha512-z6T2ScMgRV2y2H8MwwhY5xHZWXhUx/YxtOCGJwfURSl7ypVy4HpLIMWoIZKnnxQa/RKzM0kg8hUh0paIrpLfvw==}
-
   unpipe@1.0.0:
     resolution: {integrity: sha512-pjy2bYhSsufwWlKwPc+l3cN7+wuJlK6uz0YdJEOlQDbl6jo/YlPi4mb8agUkVC8BF7V8NuzeyPNqRksA3hztKQ==}
     engines: {node: '>= 0.8'}
@@ -25287,10 +24985,6 @@ packages:
   verkit@0.5.0:
     resolution: {integrity: sha512-u4J1hr6Y+C/hit34GwL3eIcUf3wngT8TlYUjK7tk0jxydKLAq3sYvifjdTDA6U3KCKRcQCQDGf/srjxfZF3l7g==}
     engines: {node: '>=18.12.0'}
-
-  version-range@4.15.0:
-    resolution: {integrity: sha512-Ck0EJbAGxHwprkzFO966t4/5QkRuzh+/I1RxhLgUKKwEn+Cd8NwM60mE3AqBZg5gYODoXW0EFsQvbZjRlvdqbg==}
-    engines: {node: '>=4'}
 
   vfile-location@5.0.4:
     resolution: {integrity: sha512-vEvxatYZCIpNvzGk2UD+u4I/sZkSKoOsdRCbkOIsN73QpJbriJ1qvvBAL1PeI0y55Leoqf7pORbaSPpG/smmOg==}
@@ -28106,8 +27800,6 @@ snapshots:
     dependencies:
       '@jridgewell/trace-mapping': 0.3.9
 
-  '@csstools/convert-colors@2.0.1': {}
-
   '@csstools/css-parser-algorithms@4.0.3(@csstools/css-tokenizer@4.0.3)':
     dependencies:
       '@csstools/css-tokenizer': 4.0.3
@@ -28123,8 +27815,6 @@ snapshots:
       nostics: 1.4.0
       package-manager-detector: 1.10.0
       tinyexec: 1.6.0
-
-  '@dimforge/rapier3d-compat@0.12.0': {}
 
   '@distilled.cloud/acme@1.0.0-rc.23(effect@4.2.1)':
     dependencies:
@@ -31417,10 +31107,6 @@ snapshots:
       '@types/react': 19.3.4
       '@types/react-dom': 19.3.0(@types/react@19.3.4)
 
-  '@radix-ui/react-icons@1.3.2(react@19.3.1)':
-    dependencies:
-      react: 19.3.1
-
   '@radix-ui/react-id@1.1.7(@types/react@19.3.4)(react@19.3.1)':
     dependencies:
       '@radix-ui/react-use-layout-effect': 1.1.6(@types/react@19.3.4)(react@19.3.1)
@@ -32005,30 +31691,6 @@ snapshots:
       react-native: 0.88.2(@babel/core@8.1.9)(@types/react@19.3.4)(react@19.3.1)(supports-color@10.2.2)
     optionalDependencies:
       '@types/react': 19.3.4
-
-  '@react-three/fiber@9.8.2(aa2feee002d8f53826941bafba271a14)':
-    dependencies:
-      '@babel/runtime': 7.29.20
-      '@types/webxr': 0.5.24
-      base64-js: 1.5.1
-      buffer: 6.0.3
-      its-fine: 2.1.1(@types/react@19.3.4)(react@19.3.1)
-      react: 19.3.1
-      react-use-measure: 2.1.7(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      scheduler: 0.28.0
-      suspend-react: 0.1.3(react@19.3.1)
-      three: 0.188.0
-      use-sync-external-store: 1.7.0(react@19.3.1)
-      zustand: 5.1.0(@types/react@19.3.4)(immer@11.2.15)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))
-    optionalDependencies:
-      expo: 58.1.4(@babel/core@8.1.9)(react-dom@19.3.1(react@19.3.1))(react-native@0.88.2(@babel/core@8.1.9)(@types/react@19.3.4)(react@19.3.1)(supports-color@10.2.2))(react@19.3.1)(supports-color@10.2.2)(typescript@6.0.3)
-      expo-asset: 58.0.21(expo@58.1.4(@babel/core@8.1.9)(react-dom@19.3.1(react@19.3.1))(react-native@0.88.2(@babel/core@8.1.9)(@types/react@19.3.4)(react@19.3.1)(supports-color@10.2.2))(react@19.3.1)(supports-color@10.2.2)(typescript@6.0.3))(react-native@0.88.2(@babel/core@8.1.9)(@types/react@19.3.4)(react@19.3.1)(supports-color@10.2.2))(react@19.3.1)(supports-color@10.2.2)(typescript@6.0.3)
-      expo-file-system: 58.0.18(expo@58.1.4(@babel/core@8.1.9)(react-dom@19.3.1(react@19.3.1))(react-native@0.88.2(@babel/core@8.1.9)(@types/react@19.3.4)(react@19.3.1)(supports-color@10.2.2))(react@19.3.1)(supports-color@10.2.2)(typescript@6.0.3))(react-native@0.88.2(@babel/core@8.1.9)(@types/react@19.3.4)(react@19.3.1)(supports-color@10.2.2))
-      react-dom: 19.3.1(react@19.3.1)
-      react-native: 0.88.2(@babel/core@8.1.9)(@types/react@19.3.4)(react@19.3.1)(supports-color@10.2.2)
-    transitivePeerDependencies:
-      - '@types/react'
-      - immer
 
   '@redis/bloom@6.4.0(@redis/client@6.4.0(@opentelemetry/api@1.10.0))':
     dependencies:
@@ -32682,69 +32344,6 @@ snapshots:
       '@scure/base': 1.2.6
 
   '@sec-ant/readable-stream@0.4.1': {}
-
-  '@secretlint/config-creator@15.1.0(supports-color@10.2.2)':
-    dependencies:
-      '@secretlint/core': 15.1.0(supports-color@10.2.2)
-      '@secretlint/types': 15.1.0
-    transitivePeerDependencies:
-      - supports-color
-
-  '@secretlint/config-loader@15.1.0(supports-color@10.2.2)':
-    dependencies:
-      '@secretlint/core': 15.1.0(supports-color@10.2.2)
-      '@secretlint/profiler': 15.1.0
-      '@secretlint/resolver': 15.1.0
-      '@secretlint/types': 15.1.0
-      debug: 4.4.3(supports-color@10.2.2)
-      rc-config-loader: 5.0.1(supports-color@10.2.2)
-    transitivePeerDependencies:
-      - supports-color
-
-  '@secretlint/core@15.1.0(supports-color@10.2.2)':
-    dependencies:
-      '@secretlint/profiler': 15.1.0
-      '@secretlint/types': 15.1.0
-      '@textlint/regexp-string-matcher': 2.0.4
-      debug: 4.4.3(supports-color@10.2.2)
-      picomatch: 4.0.7
-      structured-source: 4.0.0
-    transitivePeerDependencies:
-      - supports-color
-
-  '@secretlint/formatter@15.1.0(supports-color@10.2.2)':
-    dependencies:
-      '@secretlint/resolver': 15.1.0
-      '@secretlint/types': 15.1.0
-      debug: 4.4.3(supports-color@10.2.2)
-      js-yaml: 4.3.3
-    transitivePeerDependencies:
-      - supports-color
-
-  '@secretlint/node@15.1.0(supports-color@10.2.2)':
-    dependencies:
-      '@secretlint/config-loader': 15.1.0(supports-color@10.2.2)
-      '@secretlint/core': 15.1.0(supports-color@10.2.2)
-      '@secretlint/formatter': 15.1.0(supports-color@10.2.2)
-      '@secretlint/profiler': 15.1.0
-      '@secretlint/source-creator': 15.1.0
-      '@secretlint/types': 15.1.0
-      debug: 4.4.3(supports-color@10.2.2)
-    transitivePeerDependencies:
-      - supports-color
-
-  '@secretlint/profiler@15.1.0': {}
-
-  '@secretlint/resolver@15.1.0': {}
-
-  '@secretlint/source-creator@15.1.0':
-    dependencies:
-      '@secretlint/types': 15.1.0
-      istextorbinary: 9.5.0
-
-  '@secretlint/types@15.1.0': {}
-
-  '@secretlint/walker@15.1.0': {}
 
   '@sentry/conventions@0.16.0': {}
 
@@ -34593,8 +34192,6 @@ snapshots:
       - '@vue/compiler-dom'
       - '@vue/server-renderer'
 
-  '@textlint/regexp-string-matcher@2.0.4': {}
-
   '@tiptap/core@3.35.3(@tiptap/pm@3.35.3)':
     dependencies:
       '@tiptap/pm': 3.35.3
@@ -34789,8 +34386,6 @@ snapshots:
   '@tsrs/win32-x64@7.1.0':
     optional: true
 
-  '@tweenjs/tween.js@23.1.3': {}
-
   '@tybys/wasm-util@0.10.5':
     dependencies:
       tslib: 2.9.1
@@ -34959,10 +34554,6 @@ snapshots:
     dependencies:
       '@types/react': 19.3.4
 
-  '@types/react-reconciler@0.28.9(@types/react@19.3.4)':
-    dependencies:
-      '@types/react': 19.3.4
-
   '@types/react@19.3.4':
     dependencies:
       csstype: 3.2.4
@@ -34982,17 +34573,6 @@ snapshots:
     dependencies:
       '@types/node': 18.19.130
 
-  '@types/stats.js@0.17.4': {}
-
-  '@types/three@0.187.0':
-    dependencies:
-      '@dimforge/rapier3d-compat': 0.12.0
-      '@tweenjs/tween.js': 23.1.3
-      '@types/stats.js': 0.17.4
-      '@types/webxr': 0.5.24
-      fflate: 0.8.4
-      meshoptimizer: 1.1.1
-
   '@types/trusted-types@2.0.7':
     optional: true
 
@@ -35005,8 +34585,6 @@ snapshots:
   '@types/use-sync-external-store@0.0.6': {}
 
   '@types/validate-npm-package-name@4.0.2': {}
-
-  '@types/webxr@0.5.24': {}
 
   '@types/whatwg-mimetype@3.0.2': {}
 
@@ -35334,16 +34912,6 @@ snapshots:
       - rollup
       - unloader
 
-  '@unpic/core@1.0.3':
-    dependencies:
-      unpic: 4.2.2
-
-  '@unpic/react@1.0.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
-    dependencies:
-      '@unpic/core': 1.0.3
-      react: 19.3.1
-      react-dom: 19.3.1(react@19.3.1)
-
   '@unrs/resolver-binding-android-arm-eabi@1.13.0':
     optional: true
 
@@ -35439,13 +35007,6 @@ snapshots:
     dependencies:
       '@vercel/cli-config': 0.6.1
       '@vercel/cli-exec': 2.0.2
-
-  '@vidstack/react@1.15.7(@types/react@19.3.4)(react@19.3.1)':
-    dependencies:
-      '@floating-ui/dom': 1.8.1
-      '@types/react': 19.3.4
-      media-captions: 1.0.4
-      react: 19.3.1
 
   '@visulima/ansi@4.2.0': {}
 
@@ -37695,10 +37256,6 @@ snapshots:
 
   big-integer@1.6.52: {}
 
-  binaryextensions@6.11.0:
-    dependencies:
-      editions: 6.22.0
-
   bindings@1.5.0:
     dependencies:
       file-uri-to-path: 1.0.0
@@ -37732,8 +37289,6 @@ snapshots:
       - supports-color
 
   boolbase@1.0.0: {}
-
-  boundary@2.0.0: {}
 
   bowser@2.15.1: {}
 
@@ -38008,18 +37563,6 @@ snapshots:
       - encoding
 
   clsx@2.1.1: {}
-
-  cmdk@1.1.1(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
-    dependencies:
-      '@radix-ui/react-compose-refs': 1.1.7(@types/react@19.3.4)(react@19.3.1)
-      '@radix-ui/react-dialog': 1.3.6(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@radix-ui/react-id': 1.1.7(@types/react@19.3.4)(react@19.3.1)
-      '@radix-ui/react-primitive': 2.2.4(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      react: 19.3.1
-      react-dom: 19.3.1(react@19.3.1)
-    transitivePeerDependencies:
-      - '@types/react'
-      - '@types/react-dom'
 
   cn@0.2.6: {}
 
@@ -38739,10 +38282,6 @@ snapshots:
       tar: 8.1.12
       undici: 8.14.1
 
-  editions@6.22.0:
-    dependencies:
-      version-range: 4.15.0
-
   editorconfig@3.0.2:
     dependencies:
       '@one-ini/wasm': 0.2.1
@@ -38755,18 +38294,6 @@ snapshots:
   effect@4.2.1: {}
 
   electron-to-chromium@1.5.513: {}
-
-  embla-carousel-react@8.6.0(react@19.3.1):
-    dependencies:
-      embla-carousel: 8.6.0
-      embla-carousel-reactive-utils: 8.6.0(embla-carousel@8.6.0)
-      react: 19.3.1
-
-  embla-carousel-reactive-utils@8.6.0(embla-carousel@8.6.0):
-    dependencies:
-      embla-carousel: 8.6.0
-
-  embla-carousel@8.6.0: {}
 
   emoji-regex-xs@2.0.1: {}
 
@@ -40553,11 +40080,6 @@ snapshots:
       minipass: 7.1.3
       path-scurry: 3.0.3
 
-  glob@15.0.9:
-    dependencies:
-      minimatch: 11.0.20
-      path-scurry: 4.1.4
-
   glob@7.2.3:
     dependencies:
       fs.realpath: 1.0.0
@@ -41290,12 +40812,6 @@ snapshots:
     dependencies:
       ws: 8.23.1
 
-  istextorbinary@9.5.0:
-    dependencies:
-      binaryextensions: 6.11.0
-      editions: 6.22.0
-      textextensions: 6.11.0
-
   iterator.prototype@1.1.5:
     dependencies:
       define-data-property: 1.1.4
@@ -41304,13 +40820,6 @@ snapshots:
       get-proto: 1.0.1
       has-symbols: 1.1.0
       set-function-name: 2.0.2
-
-  its-fine@2.1.1(@types/react@19.3.4)(react@19.3.1):
-    dependencies:
-      '@types/react-reconciler': 0.28.9(@types/react@19.3.4)
-      react: 19.3.1
-    transitivePeerDependencies:
-      - '@types/react'
 
   jest-get-type@29.6.3: {}
 
@@ -41897,8 +41406,6 @@ snapshots:
 
   mdn-data@2.38.1: {}
 
-  media-captions@1.0.4: {}
-
   media-icons@1.1.5: {}
 
   media-typer@1.1.1: {}
@@ -41916,8 +41423,6 @@ snapshots:
   merge2@1.4.1: {}
 
   merge@2.1.1: {}
-
-  meshoptimizer@1.1.1: {}
 
   metro-babel-transformer@0.87.4(supports-color@10.2.2):
     dependencies:
@@ -43564,8 +43069,6 @@ snapshots:
 
   p-try@2.2.0: {}
 
-  package-json-from-dist@1.0.1: {}
-
   package-manager-detector@1.10.0: {}
 
   package-name-regex@2.0.6: {}
@@ -43650,8 +43153,6 @@ snapshots:
     dependencies:
       lru-cache: 11.6.4
       minipass: 7.1.3
-
-  path-scurry@4.1.4: {}
 
   path-to-regexp@6.3.0: {}
 
@@ -44093,14 +43594,6 @@ snapshots:
       iconv-lite: 0.7.3
       unpipe: 1.0.0
 
-  rc-config-loader@5.0.1(supports-color@10.2.2):
-    dependencies:
-      debug: 4.4.3(supports-color@10.2.2)
-      js-yaml: 4.3.3
-      json5: 2.2.3
-    transitivePeerDependencies:
-      - supports-color
-
   rc9@3.1.0:
     dependencies:
       defu: 6.1.7
@@ -44157,11 +43650,6 @@ snapshots:
     dependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
-
-  react-icon-cloud@4.1.7(react@19.3.1):
-    dependencies:
-      '@csstools/convert-colors': 2.0.1
-      react: 19.3.1
 
   react-is@16.13.1: {}
 
@@ -44261,12 +43749,6 @@ snapshots:
       tslib: 2.9.1
     optionalDependencies:
       '@types/react': 19.3.4
-
-  react-use-measure@2.1.7(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
-    dependencies:
-      react: 19.3.1
-    optionalDependencies:
-      react-dom: 19.3.1(react@19.3.1)
 
   react@19.3.1: {}
 
@@ -44607,11 +44089,6 @@ snapshots:
       unist-util-visit: 5.2.0
 
   reusify@1.1.0: {}
-
-  rimraf@6.1.6:
-    dependencies:
-      glob: 15.0.9
-      package-json-from-dist: 1.0.1
 
   rolldown-string@0.3.1(rolldown@1.5.1):
     dependencies:
@@ -44978,18 +44455,6 @@ snapshots:
       regexp-ast-analysis: 0.7.1
 
   scule@1.3.0: {}
-
-  secretlint@15.1.0(supports-color@10.2.2):
-    dependencies:
-      '@secretlint/config-creator': 15.1.0(supports-color@10.2.2)
-      '@secretlint/formatter': 15.1.0(supports-color@10.2.2)
-      '@secretlint/node': 15.1.0(supports-color@10.2.2)
-      '@secretlint/profiler': 15.1.0
-      '@secretlint/resolver': 15.1.0
-      '@secretlint/walker': 15.1.0
-      debug: 4.4.3(supports-color@10.2.2)
-    transitivePeerDependencies:
-      - supports-color
 
   section-matter@1.0.0:
     dependencies:
@@ -45627,10 +45092,6 @@ snapshots:
 
   structured-headers@0.4.1: {}
 
-  structured-source@4.0.0:
-    dependencies:
-      boundary: 2.0.0
-
   stubborn-fs@2.0.0:
     dependencies:
       stubborn-utils: 1.0.2
@@ -45661,10 +45122,6 @@ snapshots:
       supports-color: 7.2.0
 
   supports-preserve-symlinks-flag@1.0.0: {}
-
-  suspend-react@0.1.3(react@19.3.1):
-    dependencies:
-      react: 19.3.1
 
   svelte-check@4.8.1(picomatch@4.0.7)(svelte@5.63.0(@typescript-eslint/types@8.76.0))(typescript@6.0.3):
     dependencies:
@@ -45804,12 +45261,6 @@ snapshots:
       b4a: 1.9.1
     transitivePeerDependencies:
       - react-native-b4a
-
-  textextensions@6.11.0:
-    dependencies:
-      editions: 6.22.0
-
-  three@0.188.0: {}
 
   throat@5.0.0: {}
 
@@ -46264,8 +45715,6 @@ snapshots:
 
   universalify@2.0.1: {}
 
-  unpic@4.2.2: {}
-
   unpipe@1.0.0: {}
 
   unplugin-fonts@2.1.0(@nuxt/kit@4.7.1(@nuxt/schema@4.7.1)(confbox@0.3.2)(dotenv@18.0.10)(giget@3.3.2)(jiti@2.7.0)(magic-string@1.5.2)(mlly@1.8.2)(oxc-parser@0.157.0)(rolldown@1.5.1)(unplugin@3.8.0(@rsbuild/core@2.3.10(core-js@3.52.0))(@rspack/core@2.3.7(@swc/helpers@0.5.24))(esbuild@0.28.2)(rolldown@1.5.1)(rollup@4.71.1)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))))(@rsbuild/core@2.3.10(core-js@3.52.0))(@rspack/core@2.3.7(@swc/helpers@0.5.24))(esbuild@0.28.2)(postcss@8.5.35)(rolldown@1.5.1)(rollup@4.71.1)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)):
@@ -46529,8 +45978,6 @@ snapshots:
   vary@1.1.2: {}
 
   verkit@0.5.0: {}
-
-  version-range@4.15.0: {}
 
   vfile-location@5.0.4:
     dependencies:

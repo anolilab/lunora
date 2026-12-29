@@ -1,29 +1,10 @@
 /**
  * Relatedness for docs pages, taken from the links the authors already wrote.
  *
- * The first version of this listed a page's folder siblings. That is cheap and
- * always wrong in the same way: `packages/auth` and `packages/browser` share a
- * folder and nothing else, while `concepts/schema` — which half the site links
- * to — never appeared beside any of them.
- *
- * Frontmatter was the other option, and it is worse in practice: 150 pages,
- * none of which carry a `related` field, so the feature would ship empty and
- * decay from there. The cross-links are already in the prose, on 116 of those
- * 150 pages, and they were written by someone deciding this page is worth
- * reading next.
- *
- * Outbound beats inbound. "This page sent you there" is a stronger claim than
- * "something over there mentions this", and a hub page like the package index
- * is linked from everywhere without being a good next read for any of it.
- *
- * Frontmatter `related` beats both. It holds what used to be the page's
- * "## See also" list — 462 hand-picked links across 115 pages, lifted into the
- * frontmatter so one section can carry them instead of two. An author naming
- * the next page is better evidence than any traversal, so those come first and
- * keep the gloss they were written with.
- *
- * The twenty pages whose list did not migrate cleanly still render their own
- * "## See also", so their links stay excluded here rather than printing twice.
+ * Order: frontmatter `related` (hand-picked, keeps its gloss), then outbound
+ * links, then inbound. Outbound beats inbound because hub pages are linked from
+ * everywhere without being a good next read. Links a page already lists under
+ * its own "## See also" are excluded so they do not print twice.
  */
 
 // Vite replaces this with the matched files at build time, so the bundled

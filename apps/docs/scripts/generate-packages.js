@@ -18,30 +18,15 @@ import { fileURLToPath } from "node:url";
 
 import { format, resolveConfig } from "prettier";
 
-import { CATEGORY_COLORS, CATEGORY_TITLES, categorySlugForPackageDir, categoryTitleForSlug, humanizeSlug } from "./package-categories.js";
+import { CATEGORY_COLORS, CATEGORY_TITLES, categorySlugForPackageDir, categoryTitleForSlug, humanizeSlug, slugFromNpmName } from "./package-categories.js";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const webRoot = resolve(scriptDir, "..");
 const repoRoot = resolve(webRoot, "..", "..");
 
-// Category tag slug → display name and display name → accent color both live
-// in package-categories.js, shared with copy-package-docs.js so the packages
-// index and the docs sidebar cannot drift apart.
-const categoryColors = CATEGORY_COLORS;
-
 // Load curated metadata
 const metadataPath = join(webRoot, "src", "data", "packages-metadata.json");
 const metadata = JSON.parse(readFileSync(metadataPath, "utf-8"));
-
-// Derive the docs/showcase slug from an npm name.
-// "@lunora/server" → "server"; the unscoped umbrella "lunora" → "lunora".
-function slugFromNpmName(npmName) {
-    if (npmName.startsWith("@lunora/")) {
-        return npmName.slice("@lunora/".length);
-    }
-
-    return npmName;
-}
 
 // Discover workspace packages by scanning the flat packages/ directory.
 // Lunora has no category sub-folders — every package is `packages/<name>/`.
@@ -110,40 +95,13 @@ function discoverPackages() {
             name: displayName,
             description,
             category,
-            accentColor: categoryColors[category] || "sky-sapphire",
+            accentColor: CATEGORY_COLORS[category] || "sky-sapphire",
             ...(hasDocs ? { docsPath: `/docs/packages/${slug}` } : {}),
             features,
         });
     }
 
     return packages;
-}
-
-// Add external packages from metadata (not in the monorepo, like packem)
-function addExternalPackages(packages) {
-    const discoveredSlugs = new Set(packages.map((p) => p.slug));
-
-    for (const [slug, meta] of Object.entries(metadata)) {
-        if (discoveredSlugs.has(slug)) {
-            continue;
-        }
-
-        // External packages must have full metadata including category and npmName
-        if (!meta.category || !meta.npmName) {
-            continue;
-        }
-
-        packages.push({
-            slug,
-            npmName: meta.npmName,
-            name: meta.displayName || humanizeSlug(slug),
-            description: meta.description || "",
-            category: meta.category,
-            accentColor: categoryColors[meta.category] || "sky-sapphire",
-            docsPath: `/docs/packages/${slug}`,
-            features: meta.features || [],
-        });
-    }
 }
 
 // Sort packages: by category order, then alphabetically within category
@@ -190,7 +148,7 @@ ${categories.map((c) => `    ${JSON.stringify(c)},`).join("\n")}
 
 export type Category = (typeof categories)[number];
 
-const categoryColors: Record<string, AccentColor> = ${JSON.stringify(categoryColors, null, 4)};
+const categoryColors: Record<string, AccentColor> = ${JSON.stringify(CATEGORY_COLORS, null, 4)};
 
 export const packages: PackageInfo[] = [
 ${packages
@@ -226,7 +184,6 @@ export function getPackagesByCategory(category: string): PackageInfo[] {
 
 // Main
 const packages = discoverPackages();
-addExternalPackages(packages);
 const sorted = sortPackages(packages);
 
 const outputPath = join(webRoot, "src", "data", "packages.ts");

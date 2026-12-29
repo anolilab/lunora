@@ -7,11 +7,9 @@ import DocsHub from "@/pages/docs-hub";
  * The `/docs` landing page.
  *
  * This is an index route, so it wins over the `/docs/$` splat for the exact
- * path. The prose that used to live at `/docs` now lives at `/docs/overview`
- * (`src/content/docs/overview.mdx`) — an index-named MDX file would still be
- * indexed by Fumadocs, still appear in the sidebar and in `/llms.txt`, and
- * still resolve to `/docs`, where this hub is served instead. Renaming it keeps
- * the page readable rather than shadowed.
+ * path. The overview prose lives at `/docs/overview`
+ * (`src/content/docs/overview.mdx`) because an index-named MDX file is indexed
+ * by Fumadocs (sidebar, `/llms.txt`) yet shadowed by this hub at `/docs`.
  */
 export const Route = createFileRoute("/docs/")({
     component: () => <DocsHub />,

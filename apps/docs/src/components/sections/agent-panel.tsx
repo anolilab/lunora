@@ -5,6 +5,7 @@ import { motion, useReducedMotion } from "motion/react";
 import type { FC } from "react";
 import { useEffect, useRef, useState } from "react";
 
+import CodeText from "@/components/sections/code-text";
 import { posthog } from "@/lib/posthog";
 import { cn } from "@/lib/utils";
 
@@ -14,56 +15,13 @@ import { cn } from "@/lib/utils";
  * by a border-x box with rounded corner nodes. Aurora-tinted.
  */
 
-const KEYWORD = /^(?:import|from|const|export|async|await|function|return|new|default)$/;
-const STRING = /^["'`]/;
-const PUNCT = /^[{}()[\].,;:=><!]+$/;
-const SPLIT_WS = /(\s+)/;
-
-const tokenTone = (segment: string): string => {
-    if (KEYWORD.test(segment)) {
-        return "text-accent-2";
-    }
-
-    if (STRING.test(segment)) {
-        return "text-accent-3";
-    }
-
-    if (PUNCT.test(segment)) {
-        return "text-ink-faint";
-    }
-
-    return "text-ink-muted";
-};
-
-const CodeText: FC<{ line: string }> = ({ line }) => {
-    if (!line.trim()) {
-        return <span className="whitespace-pre"> </span>;
-    }
-
-    return (
-        <span className="whitespace-pre">
-            {line.split(SPLIT_WS).map((segment, index) => {
-                if (!segment) {
-                    return null;
-                }
-
-                return (
-                    <span className={tokenTone(segment)} key={index}>
-                        {segment}
-                    </span>
-                );
-            })}
-        </span>
-    );
-};
-
 const Code: FC<{ lines: string[] }> = ({ lines }) => (
     <pre className="overflow-x-auto px-2 py-4 font-mono text-[13px] leading-[1.55]">
         <code>
             {lines.map((line, index) => (
                 <div className="flex" key={index}>
                     <span className="mr-5 inline-block w-6 shrink-0 text-right text-ink-faint select-none">{index + 1}</span>
-                    <CodeText line={line} />
+                    <CodeText text={line} />
                 </div>
             ))}
         </code>

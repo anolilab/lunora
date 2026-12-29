@@ -10,9 +10,7 @@ import { siteConfig } from "~/site.config";
  * over a megabyte, so nothing reads it whole: it gets chunked, and a chunk that
  * has drifted from its heading needs to still say where it came from. An
  * absolute URL survives that, and it is what a model cites when it answers from
- * this content. The path used to sit in the heading as a site-relative string,
- * which is neither citable nor resolvable once the file is read away from the
- * site.
+ * this content.
  */
 export const getLLMText = async (page: InferPageType<typeof source>): Promise<string> => {
     const processed = await page.data.getText("processed");

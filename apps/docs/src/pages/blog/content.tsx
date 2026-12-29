@@ -50,9 +50,14 @@ const EMPTY_TOC: TOCItemType[] = [];
 const CopyLinkButton: FC<{ url: string }> = ({ url }) => {
     const [copied, setCopied] = useState(false);
 
-    const onCopy = (): void => {
+    const onCopy = async (): Promise<void> => {
+        try {
+            await navigator.clipboard.writeText(url);
+        } catch {
+            return;
+        }
+
         setCopied(true);
-        navigator.clipboard.writeText(url).catch(() => {});
         globalThis.setTimeout(setCopied, 1500, false);
     };
 
@@ -60,7 +65,7 @@ const CopyLinkButton: FC<{ url: string }> = ({ url }) => {
         <button
             aria-label="Copy link"
             className="flex size-9 items-center justify-center border border-hairline text-ink-muted transition-colors hover:border-hairline-strong hover:text-ink"
-            onClick={onCopy}
+            onClick={() => void onCopy()}
             type="button"
         >
             {copied ? <Check className="size-4 text-emerald-400" /> : <Link2 className="size-4" />}

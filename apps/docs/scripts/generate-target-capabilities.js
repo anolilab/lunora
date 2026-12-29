@@ -597,15 +597,4 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     await main();
 }
 
-export {
-    buildPage,
-    CLOUD_DOCS_DIR,
-    CONTRACT_PATH,
-    markerEnd,
-    markerStart,
-    MODULE_SOURCES,
-    PAGES,
-    readContract,
-    targetCapabilitiesTable,
-    tokenPermissionsTable,
-};
+export { buildPage, CLOUD_DOCS_DIR, CONTRACT_PATH, markerStart, PAGES, readContract, targetCapabilitiesTable, tokenPermissionsTable };

@@ -88,11 +88,7 @@ const RELATED_LIMIT = 6;
  * The pages worth reading next.
  *
  * Ordered by `relatedSlugs`, which reads the cross-links the authors already
- * wrote, and topped up with folder siblings only when a page links nowhere —
- * 8 of the 150 pages. Siblings alone was the first rule and it paired pages
- * that share a directory and nothing else: `packages/auth` beside
- * `packages/browser`, while `concepts/schema`, which half the site links to,
- * never appeared next to any of them.
+ * wrote, and topped up with folder siblings only when a page links nowhere.
  */
 const relatedTo = (slugs: string[]): RelatedTopic[] => {
     const here = slugs.join("/");
@@ -258,8 +254,7 @@ const Page = () => {
     }, [data.slugs]);
 
     // "Docs / <section>". `slugs` is the path already joined ("concepts/schema"),
-    // not an array — destructuring it yields its first *character*, which is how
-    // this first rendered as "DOCS / G".
+    // not an array — destructuring it yields its first *character*.
     //
     // The last segment is the page itself and is dropped: its title is the
     // heading directly beneath the trail, so keeping it would say it twice.

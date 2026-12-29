@@ -35,7 +35,6 @@ interface Download {
 }
 
 interface LogoBlock {
-    dark?: boolean;
     downloads: Download[];
     logo: ReactNode;
     title: string;
