@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import { LunoraProvider } from "../src/lunora-provider";
 import createPaginatedClient from "./paginated-client";
 import Feed from "./paginated-feed";
@@ -72,11 +73,14 @@ if (commits === commitsBefore) {
 }
 
 describe("usePaginatedQuery: one frame on a 20-page feed", () => {
-    test("head-page frame", async ({ bench }) => {
-        await bench("head-page frame", () => {
-            act(() => {
-                head.callback(evaluate(head.opts));
-            });
-        }).run();
+    test("head-page frame ×100", async ({ bench }) => {
+        await bench(
+            "head-page frame ×100",
+            batched(100, () => {
+                act(() => {
+                    head.callback(evaluate(head.opts));
+                });
+            }),
+        ).run();
     });
 });

@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batched, batchedAsync } from "../../../tools/bench-batch";
 import { createSocketHarness, fnRef, jsonResponse } from "../__tests__/lib/harness";
 import { LunoraClient } from "../src/lunora-client";
 
@@ -73,19 +74,25 @@ describe("live query: 1,000-row result", () => {
     const single = setup(1);
     const nextUpdate = updateFrames(single);
 
-    test("row update delta, 1 subscriber", async ({ bench }) => {
-        await bench("row update delta, 1 subscriber", () => {
-            single.receive(nextUpdate());
-        }).run();
+    test("row update delta, 1 subscriber ×100", async ({ bench }) => {
+        await bench(
+            "row update delta, 1 subscriber ×100",
+            batched(100, () => {
+                single.receive(nextUpdate());
+            }),
+        ).run();
     });
 
     const many = setup(100);
     const nextManyUpdate = updateFrames(many);
 
-    test("row update delta, 100 subscribers on the same query", async ({ bench }) => {
-        await bench("row update delta, 100 subscribers on the same query", () => {
-            many.receive(nextManyUpdate());
-        }).run();
+    test("row update delta, 100 subscribers on the same query ×100", async ({ bench }) => {
+        await bench(
+            "row update delta, 100 subscribers on the same query ×100",
+            batched(100, () => {
+                many.receive(nextManyUpdate());
+            }),
+        ).run();
     });
 
     const snapshot = setup(1);
@@ -100,25 +107,28 @@ describe("live query: 1,000-row result", () => {
 
     const optimistic = setup(1, async () => jsonResponse({ error: { code: "CONFLICT", message: "lost" } }, { status: 409 }));
 
-    test("optimistic update + rollback", async ({ bench }) => {
-        await bench("optimistic update + rollback", async () => {
-            await optimistic.client
-                .mutation(
-                    fnRef("todos:toggle"),
-                    {},
-                    {
-                        optimisticUpdate: (store) => {
-                            const current = store.getQuery(LIST, {}) as Record<string, unknown>[];
+    test("optimistic update + rollback ×100", async ({ bench }) => {
+        await bench(
+            "optimistic update + rollback ×100",
+            batchedAsync(100, async () => {
+                await optimistic.client
+                    .mutation(
+                        fnRef("todos:toggle"),
+                        {},
+                        {
+                            optimisticUpdate: (store) => {
+                                const current = store.getQuery(LIST, {}) as Record<string, unknown>[];
 
-                            store.setQuery(
-                                LIST,
-                                {},
-                                current.map((entry, index) => (index === 500 ? { ...entry, done: !entry["done"] } : entry)),
-                            );
+                                store.setQuery(
+                                    LIST,
+                                    {},
+                                    current.map((entry, index) => (index === 500 ? { ...entry, done: !entry["done"] } : entry)),
+                                );
+                            },
                         },
-                    },
-                )
-                .catch(() => undefined);
-        }).run();
+                    )
+                    .catch(() => undefined);
+            }),
+        ).run();
     });
 });

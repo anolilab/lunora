@@ -1,6 +1,7 @@
 import type { AggregateIndexDefinitionLike, DatabaseWriterLike, RankIndexDefinitionLike, SchemaLike } from "@lunora/do";
 import { beforeAll, describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import { col, createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
 import { createD1CtxDb as createD1ContextDatabase, runD1AggregateMigrations, runD1RankMigrations } from "../src/d1-ctx-db";
 
@@ -63,11 +64,14 @@ beforeAll(async () => {
 });
 
 describe("d1 write — sync existence cache", () => {
-    test("warm insert (cached existence — zero sqlite_master probes)", async ({ bench }) => {
-        await bench("warm insert (cached existence — zero sqlite_master probes)", async () => {
-            warmSeq += 1;
-            await warm.insert("todos", { _id: `w${String(warmSeq)}`, priority: "medium", projectId: "p1", seq: warmSeq }, { allowExplicitId: true });
-        }).run();
+    test("warm insert (cached existence — zero sqlite_master probes) ×100", async ({ bench }) => {
+        await bench(
+            "warm insert (cached existence — zero sqlite_master probes) ×100",
+            batchedAsync(100, async () => {
+                warmSeq += 1;
+                await warm.insert("todos", { _id: `w${String(warmSeq)}`, priority: "medium", projectId: "p1", seq: warmSeq }, { allowExplicitId: true });
+            }),
+        ).run();
     });
 
     test("cold insert (cache miss — pays the existence probes)", async ({ bench }) => {

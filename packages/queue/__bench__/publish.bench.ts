@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import { createTopicContext } from "../src/topics";
 import type { QueueBindingLike } from "../src/types";
 
@@ -36,10 +37,13 @@ describe("topic publish", () => {
     for (const count of [1, 5, 10, 25]) {
         const topic = topicWith(count);
 
-        test(`publish to ${String(count)} subscriptions`, async ({ bench }) => {
-            await bench(`publish to ${String(count)} subscriptions`, async () => {
-                await topic.publish(payload);
-            }).run();
+        test(`publish to ${String(count)} subscriptions ×1000`, async ({ bench }) => {
+            await bench(
+                `publish to ${String(count)} subscriptions ×1000`,
+                batchedAsync(1000, async () => {
+                    await topic.publish(payload);
+                }),
+            ).run();
         });
     }
 });
@@ -48,10 +52,13 @@ describe("topic publishBatch (20 messages)", () => {
     for (const count of [1, 10, 25]) {
         const topic = topicWith(count);
 
-        test(`publishBatch to ${String(count)} subscriptions`, async ({ bench }) => {
-            await bench(`publishBatch to ${String(count)} subscriptions`, async () => {
-                await topic.publishBatch(batch);
-            }).run();
+        test(`publishBatch to ${String(count)} subscriptions ×1000`, async ({ bench }) => {
+            await bench(
+                `publishBatch to ${String(count)} subscriptions ×1000`,
+                batchedAsync(1000, async () => {
+                    await topic.publishBatch(batch);
+                }),
+            ).run();
         });
     }
 });

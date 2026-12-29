@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import { EventLog } from "../src/event-log";
 
 /*
@@ -20,15 +21,21 @@ for (let index = 0; index < ENTRY_COUNT; index += 1) {
 const watermark = log.nextSeq - TAIL;
 
 describe(`EventLog tail read (${String(ENTRY_COUNT)} entries, last ${String(TAIL)})`, () => {
-    test("getSince(watermark)", async ({ bench }) => {
-        await bench("getSince(watermark)", () => {
-            log.getSince(watermark);
-        }).run();
+    test("getSince(watermark) ×10000", async ({ bench }) => {
+        await bench(
+            "getSince(watermark) ×10000",
+            batched(10_000, () => {
+                log.getSince(watermark);
+            }),
+        ).run();
     });
 
-    test("getFrom(watermark)", async ({ bench }) => {
-        await bench("getFrom(watermark)", () => {
-            log.getFrom(watermark);
-        }).run();
+    test("getFrom(watermark) ×10000", async ({ bench }) => {
+        await bench(
+            "getFrom(watermark) ×10000",
+            batched(10_000, () => {
+                log.getFrom(watermark);
+            }),
+        ).run();
     });
 });

@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import type { MaskPolicies, Middleware } from "../src/index";
 import { initLunora, mask } from "../src/index";
 
@@ -61,8 +62,8 @@ const mixed = maskedRead({
 });
 
 describe("mask() on a 1000-row findMany page", () => {
-    test("redact-only (3 columns)", async ({ bench }) => {
-        await bench("redact-only (3 columns)", redactOnly).run();
+    test("redact-only (3 columns) ×100", async ({ bench }) => {
+        await bench("redact-only (3 columns) ×100", batchedAsync(100, redactOnly)).run();
     });
 
     test("redact + hash + custom (3 columns)", async ({ bench }) => {

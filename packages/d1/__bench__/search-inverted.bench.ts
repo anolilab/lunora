@@ -3,6 +3,7 @@ import type { SqlDialect } from "@lunora/sql-store";
 import { backfillSqlSearchIndexes, createSqlCtxDb } from "@lunora/sql-store";
 import { beforeAll, describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import { col, createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
 import type { D1Exec } from "../src/d1-ctx-db";
 import sqliteDialect from "../src/sqlite-dialect";
@@ -199,20 +200,26 @@ describe("search — write cost", () => {
         }).run();
     });
 
-    test("patch the indexed field (re-indexes)", async ({ bench }) => {
-        await bench("patch the indexed field (re-indexes)", async () => {
-            counter += 1;
+    test("patch the indexed field (re-indexes) ×100", async ({ bench }) => {
+        await bench(
+            "patch the indexed field (re-indexes) ×100",
+            batchedAsync(100, async () => {
+                counter += 1;
 
-            await patchIndexedTarget.patch("docs", "d000001", { body: bodyFor(counter) });
-        }).run();
+                await patchIndexedTarget.patch("docs", "d000001", { body: bodyFor(counter) });
+            }),
+        ).run();
     });
 
-    test("patch an unrelated field (should not re-index)", async ({ bench }) => {
-        await bench("patch an unrelated field (should not re-index)", async () => {
-            counter += 1;
+    test("patch an unrelated field (should not re-index) ×100", async ({ bench }) => {
+        await bench(
+            "patch an unrelated field (should not re-index) ×100",
+            batchedAsync(100, async () => {
+                counter += 1;
 
-            await patchUnrelatedTarget.patch("docs", "d000002", { title: `t${String(counter)}` });
-        }).run();
+                await patchUnrelatedTarget.patch("docs", "d000002", { title: `t${String(counter)}` });
+            }),
+        ).run();
     });
 });
 

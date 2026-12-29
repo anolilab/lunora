@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 
 /**
@@ -54,29 +55,32 @@ describe("rankPage hydration — per-row N+1 vs single IN(...) batch", () => {
         }).run();
     });
 
-    test("in-batch: single IN(...) query + id->doc re-projection", async ({ bench }) => {
-        await bench("in-batch: single IN(...) query + id->doc re-projection", () => {
-            const rows = harness.raw(`SELECT id, _creationTime, __doc__ FROM "messages" WHERE id IN (${placeholders})`, ...pageIds);
+    test("in-batch: single IN(...) query + id->doc re-projection ×100", async ({ bench }) => {
+        await bench(
+            "in-batch: single IN(...) query + id->doc re-projection ×100",
+            batched(100, () => {
+                const rows = harness.raw(`SELECT id, _creationTime, __doc__ FROM "messages" WHERE id IN (${placeholders})`, ...pageIds);
 
-            const byId = new Map<string, Record<string, unknown>>();
+                const byId = new Map<string, Record<string, unknown>>();
 
-            for (const row of rows) {
-                byId.set(row["id"] as string, row);
-            }
-
-            const docs: Record<string, unknown>[] = [];
-
-            for (const id of pageIds) {
-                const row = byId.get(id);
-
-                if (row) {
-                    docs.push(row);
+                for (const row of rows) {
+                    byId.set(row["id"] as string, row);
                 }
-            }
 
-            if (docs.length !== PAGE_SIZE) {
-                throw new Error("bench invariant: incomplete page");
-            }
-        }).run();
+                const docs: Record<string, unknown>[] = [];
+
+                for (const id of pageIds) {
+                    const row = byId.get(id);
+
+                    if (row) {
+                        docs.push(row);
+                    }
+                }
+
+                if (docs.length !== PAGE_SIZE) {
+                    throw new Error("bench invariant: incomplete page");
+                }
+            }),
+        ).run();
     });
 });

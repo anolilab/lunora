@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { load } from "sqlite-vec";
 import { describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import { sqliteVectorStore } from "../src/rag/sqlite-vector-store";
 
 /*
@@ -42,15 +43,21 @@ const scanned = await build(false);
 const query = { embed: async () => [0.3, 0.8, -0.2], filter: { tenant: "t3" }, input: "q", topK: 5 };
 
 describe("filtered rag retrieval, 5,000 vectors", () => {
-    test("ann over-fetch", async ({ bench }) => {
-        await bench("ann over-fetch", async () => {
-            await indexed.query(query);
-        }).run();
+    test("ann over-fetch ×1000", async ({ bench }) => {
+        await bench(
+            "ann over-fetch ×1000",
+            batchedAsync(1000, async () => {
+                await indexed.query(query);
+            }),
+        ).run();
     });
 
-    test("brute-force scan", async ({ bench }) => {
-        await bench("brute-force scan", async () => {
-            await scanned.query(query);
-        }).run();
+    test("brute-force scan ×1000", async ({ bench }) => {
+        await bench(
+            "brute-force scan ×1000",
+            batchedAsync(1000, async () => {
+                await scanned.query(query);
+            }),
+        ).run();
     });
 });

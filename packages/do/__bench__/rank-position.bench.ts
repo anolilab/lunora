@@ -1,6 +1,7 @@
 import type { DatabaseWriterLike, RankIndexDefinitionLike, SchemaLike } from "@lunora/shard-engine";
 import { beforeAll, describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import { makeWriter } from "./shared";
 
 /**
@@ -90,10 +91,13 @@ beforeAll(async () => {
 });
 
 describe("rank() — indexed vs emulated scan", () => {
-    test("indexed: rank() via companion table seek", async ({ bench }) => {
-        await bench("indexed: rank() via companion table seek", async () => {
-            await indexedWriter.rank("messages", "byChannel", { row: TARGET_ID });
-        }).run();
+    test("indexed: rank() via companion table seek ×100", async ({ bench }) => {
+        await bench(
+            "indexed: rank() via companion table seek ×100",
+            batchedAsync(100, async () => {
+                await indexedWriter.rank("messages", "byChannel", { row: TARGET_ID });
+            }),
+        ).run();
     });
 
     test("emulated: findMany(channel) + JS index-of", async ({ bench }) => {

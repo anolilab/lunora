@@ -1,6 +1,7 @@
 import type { AggregateIndexDefinitionLike, DatabaseWriterLike, SchemaLike } from "@lunora/do";
 import { beforeAll, describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import { col, createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
 import { createD1CtxDb as createD1ContextDatabase, runD1AggregateMigrations } from "../src/d1-ctx-db";
 
@@ -87,10 +88,13 @@ beforeAll(async () => {
 });
 
 describe("d1 count() — indexed vs scan", () => {
-    test("indexed: count by projectId (companion lookup)", async ({ bench }) => {
-        await bench("indexed: count by projectId (companion lookup)", async () => {
-            await indexedWriter.count("todos", { where: { projectId: "p5" } });
-        }).run();
+    test("indexed: count by projectId (companion lookup) ×1000", async ({ bench }) => {
+        await bench(
+            "indexed: count by projectId (companion lookup) ×1000",
+            batchedAsync(1000, async () => {
+                await indexedWriter.count("todos", { where: { projectId: "p5" } });
+            }),
+        ).run();
     });
 
     test("scan: count by projectId (SELECT COUNT(*) … WHERE)", async ({ bench }) => {
@@ -99,15 +103,21 @@ describe("d1 count() — indexed vs scan", () => {
         }).run();
     });
 
-    test("indexed: count whole table (empty-by counter)", async ({ bench }) => {
-        await bench("indexed: count whole table (empty-by counter)", async () => {
-            await indexedWriter.count("todos");
-        }).run();
+    test("indexed: count whole table (empty-by counter) ×1000", async ({ bench }) => {
+        await bench(
+            "indexed: count whole table (empty-by counter) ×1000",
+            batchedAsync(1000, async () => {
+                await indexedWriter.count("todos");
+            }),
+        ).run();
     });
 
-    test("scan: count whole table (SELECT COUNT(*))", async ({ bench }) => {
-        await bench("scan: count whole table (SELECT COUNT(*))", async () => {
-            await scanWriter.count("todos");
-        }).run();
+    test("scan: count whole table (SELECT COUNT(*)) ×1000", async ({ bench }) => {
+        await bench(
+            "scan: count whole table (SELECT COUNT(*)) ×1000",
+            batchedAsync(1000, async () => {
+                await scanWriter.count("todos");
+            }),
+        ).run();
     });
 });

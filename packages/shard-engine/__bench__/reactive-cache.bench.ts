@@ -7,11 +7,7 @@ import { ReactiveCache, reactiveCacheKey } from "../src/reactive-cache";
 /**
  * `miss` minus `baseline` is what the cache wrapper itself costs; `hit` skips the handler. The handler is a
  * small work-unit so hit and miss differ measurably without the handler dominating the miss path.
- *
- * Every bench runs its call {@link CALLS} times per sample (`tools/bench-batch.ts` says why).
  */
-
-const CALLS = 1000;
 
 const SYNTHETIC_WORK_SIZE = 100;
 
@@ -46,19 +42,19 @@ beforeAll(async () => {
 });
 
 describe("ReactiveCache.run — hit vs miss vs no-cache", () => {
-    test(`hit: cache.run returns memoized result ×${String(CALLS)}`, async ({ bench }) => {
+    test("hit: cache.run returns memoized result ×10000", async ({ bench }) => {
         await bench(
-            `hit: cache.run returns memoized result ×${String(CALLS)}`,
-            batchedAsync(CALLS, async () => {
+            "hit: cache.run returns memoized result ×10000",
+            batchedAsync(10_000, async () => {
                 await primedCache.run(primedKey, createDependencyTracker().collect(), syntheticHandler);
             }),
         ).run();
     });
 
-    test(`miss: cache.run runs handler + stores result (eviction-forced) ×${String(CALLS)}`, async ({ bench }) => {
+    test("miss: cache.run runs handler + stores result (eviction-forced) ×10000", async ({ bench }) => {
         await bench(
-            `miss: cache.run runs handler + stores result (eviction-forced) ×${String(CALLS)}`,
-            batchedAsync(CALLS, async () => {
+            "miss: cache.run runs handler + stores result (eviction-forced) ×10000",
+            batchedAsync(10_000, async () => {
                 missCounter += 1;
                 const key = reactiveCacheKey("miss:handler", { n: missCounter }, null);
 
@@ -67,10 +63,10 @@ describe("ReactiveCache.run — hit vs miss vs no-cache", () => {
         ).run();
     });
 
-    test(`baseline: handler invoked directly (no cache wrapper) ×${String(CALLS)}`, async ({ bench }) => {
+    test("baseline: handler invoked directly (no cache wrapper) ×10000", async ({ bench }) => {
         await bench(
-            `baseline: handler invoked directly (no cache wrapper) ×${String(CALLS)}`,
-            batchedAsync(CALLS, async () => {
+            "baseline: handler invoked directly (no cache wrapper) ×10000",
+            batchedAsync(10_000, async () => {
                 await syntheticHandler();
             }),
         ).run();

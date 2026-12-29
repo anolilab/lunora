@@ -1,6 +1,7 @@
 import { describe, test } from "vitest";
 
 import type { SpanEvent } from "../../../shared/span-event";
+import { batched } from "../../../tools/bench-batch";
 import { SpanBuffer } from "../src/span-buffer";
 
 /*
@@ -38,17 +39,26 @@ let next = 500;
 
 const MISSING_TRACE_ID = traceId(1_000_000);
 
+/** Uses every answer: a lookup nobody reads is optimized away, and the bench then times an empty loop. */
+let misses = 0;
+
 describe("SpanBuffer (full ring of 500)", () => {
-    test("hasTrace miss", async ({ bench }) => {
-        await bench("hasTrace miss", () => {
-            full.hasTrace(MISSING_TRACE_ID);
-        }).run();
+    test("hasTrace miss ×100000", async ({ bench }) => {
+        await bench(
+            "hasTrace miss ×100000",
+            batched(100_000, () => {
+                misses += Number(!full.hasTrace(MISSING_TRACE_ID));
+            }),
+        ).run();
     });
 
-    test("push (evicts the oldest)", async ({ bench }) => {
-        await bench("push (evicts the oldest)", () => {
-            full.push(span(next));
-            next += 1;
-        }).run();
+    test("push (evicts the oldest) ×10000", async ({ bench }) => {
+        await bench(
+            "push (evicts the oldest) ×10000",
+            batched(10_000, () => {
+                full.push(span(next));
+                next += 1;
+            }),
+        ).run();
     });
 });

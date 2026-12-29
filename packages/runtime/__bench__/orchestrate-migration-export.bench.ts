@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import { createQueryCoordinator, createStaticShardRegistry } from "../src/query-coordinator";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
 
@@ -69,16 +70,19 @@ const export4 = buildExportSetup(4, 250);
 const export16 = buildExportSetup(16, 62);
 
 describe("orchestrateMigration — admin RPC fan-out", () => {
-    test("4 shards", async ({ bench }) => {
-        await bench("4 shards", async () => {
-            await migrate4.coordinator.orchestrateMigration(migrate4.namespace, {
-                args: { direction: "up", id: "backfill" },
-                // The benched registries hold real shard keys; no fallback wanted.
-                defaultShardKey: null,
-                functionPath: "__lunora_admin__:runMigration",
-                table: "todos",
-            });
-        }).run();
+    test("4 shards ×100", async ({ bench }) => {
+        await bench(
+            "4 shards ×100",
+            batchedAsync(100, async () => {
+                await migrate4.coordinator.orchestrateMigration(migrate4.namespace, {
+                    args: { direction: "up", id: "backfill" },
+                    // The benched registries hold real shard keys; no fallback wanted.
+                    defaultShardKey: null,
+                    functionPath: "__lunora_admin__:runMigration",
+                    table: "todos",
+                });
+            }),
+        ).run();
     });
 
     test("16 shards", async ({ bench }) => {
