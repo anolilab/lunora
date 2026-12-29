@@ -131,8 +131,24 @@ async fn send(request: reqwest::RequestBuilder, method: &str, path: &str) -> Res
     Ok(body)
 }
 
+/// The objects a `DeleteObjects` answer says are still there: each one's key and S3 error code. S3 answers 200 all the
+/// same, and lists them in quiet mode too.
+fn kept_objects(answer: &str) -> Vec<(String, String)> {
+    answer
+        .split("<Error>")
+        .skip(1)
+        .map(|rest| {
+            let error = rest.split("</Error>").next().unwrap_or(rest);
+            let text = |tag| tag_values(error, tag).first().copied().map(decode_xml).unwrap_or_default();
+
+            (text("Key"), text("Code"))
+        })
+        .collect()
+}
+
 /// Delete every object under `prefix` (which must end in `/`); how many were deleted.
-/// `BUCKET_FAILED` when the bucket refuses a list or a delete.
+/// `BUCKET_FAILED` when the bucket refuses a list or a delete. An object it keeps does not stop the others from
+/// being deleted, so a second call has only the kept ones left to do.
 pub async fn delete_prefix(prefix: &str, bucket: &BucketConfig, credentials: &BTreeMap<String, String>, client: &reqwest::Client) -> Result<u64, JobError> {
     if !prefix.ends_with('/') || prefix == "/" {
         return Err(failed(format!("refusing to delete prefix {}: it must name a directory", serde_json::to_string(prefix).unwrap_or_default())));
@@ -142,6 +158,8 @@ pub async fn delete_prefix(prefix: &str, bucket: &BucketConfig, credentials: &BT
     let bucket = bucket_of(bucket)?;
     let path = bucket.base_url().path().trim_end_matches('/').to_owned();
     let mut deleted = 0;
+    let mut kept = 0;
+    let mut first_kept = None;
     let mut token: Option<String> = None;
 
     for _ in 0..MAX_PAGES {
@@ -170,8 +188,11 @@ pub async fn delete_prefix(prefix: &str, bucket: &BucketConfig, credentials: &BT
 
             let request = client.post(delete.sign(PRESIGN_FOR)).header("content-md5", content_md5).header("content-type", "application/xml").body(body);
 
-            send(request, "POST", &path).await?;
-            deleted += batch.len() as u64;
+            let refused = kept_objects(&send(request, "POST", &path).await?);
+
+            deleted += batch.len().saturating_sub(refused.len()) as u64;
+            kept += refused.len() as u64;
+            first_kept = first_kept.or_else(|| refused.into_iter().next());
         }
 
         token = listing
@@ -179,7 +200,15 @@ pub async fn delete_prefix(prefix: &str, bucket: &BucketConfig, credentials: &BT
             .then(|| decode_xml(tag_values(&listing, "NextContinuationToken").first().copied().unwrap_or_default()));
 
         if token.as_deref().is_none_or(str::is_empty) {
-            return Ok(deleted);
+            let Some((key, code)) = first_kept else {
+                return Ok(deleted);
+            };
+
+            return Err(failed(format!(
+                "the bucket kept {kept} of the {} objects under {prefix}; {}: {code}",
+                deleted + kept,
+                serde_json::to_string(&key).unwrap_or_default()
+            )));
         }
     }
 
@@ -208,9 +237,11 @@ mod tests {
     }
 
     /// A bucket at `{origin}/s3/customer-bucket` listing `PAGE` keys a page, checking each delete's body and MD5.
-    async fn fake_s3(objects: Vec<String>) -> (TestServer, Arc<Mutex<Vec<String>>>) {
+    /// The keys in the second list are locked: a delete answers 200 and an `<Error>` for each, as S3 does.
+    async fn fake_s3(objects: Vec<String>, locked: &[&str]) -> (TestServer, Arc<Mutex<Vec<String>>>, Arc<Mutex<Vec<String>>>) {
         let objects = Arc::new(Mutex::new(objects));
-        let store = Arc::clone(&objects);
+        let locked = Arc::new(Mutex::new(locked.iter().map(|&key| key.to_owned()).collect::<Vec<_>>()));
+        let (store, kept) = (Arc::clone(&objects), Arc::clone(&locked));
         let server = serve(move |request| {
             let query = query_of(request);
             let mut objects = store.lock().unwrap();
@@ -229,9 +260,17 @@ mod tests {
                 let keys: Vec<String> = tag_values(body, "Key").into_iter().map(decode_xml).collect();
 
                 assert!(keys.len() <= DELETE_BATCH);
-                objects.retain(|key| !keys.contains(key));
 
-                return respond(200, "<DeleteResult/>");
+                let kept = kept.lock().unwrap();
+                let errors: String = keys
+                    .iter()
+                    .filter(|key| kept.contains(key))
+                    .map(|key| format!("<Error><Key>{}</Key><Code>AccessDenied</Code><Message>Access Denied</Message></Error>", encode_xml(key)))
+                    .collect();
+
+                objects.retain(|key| !keys.contains(key) || kept.contains(key));
+
+                return respond(200, format!("<DeleteResult>{errors}</DeleteResult>"));
             }
 
             let prefix = query.get("prefix").cloned().unwrap_or_default();
@@ -250,7 +289,7 @@ mod tests {
         })
         .await;
 
-        (server, objects)
+        (server, objects, locked)
     }
 
     fn bucket(server: &TestServer) -> BucketConfig {
@@ -276,7 +315,7 @@ mod tests {
 
         objects.extend(["fleets/my-app/a&b <c>.json".to_owned(), "fleets/my-app-2/keep.json".to_owned(), "fleets/other/keep.json".to_owned()]);
 
-        let (server, remaining) = fake_s3(objects).await;
+        let (server, remaining, _) = fake_s3(objects, &[]).await;
         let deleted = delete_prefix("fleets/my-app/", &bucket(&server), &credentials(), &crate::daemon::http::client()).await.unwrap();
 
         assert_eq!(deleted, 1501);
@@ -290,6 +329,28 @@ mod tests {
         assert_eq!(query_of(&requests[0]).get("list-type").map(String::as_str), Some("2"));
         assert!(!query_of(&requests[0]).contains_key("encoding-type"));
         assert!(query_of(&requests[3]).get("continuation-token").is_some_and(|token| token.starts_with("fleets/my-app/")));
+    }
+
+    #[tokio::test]
+    async fn fails_naming_an_object_the_bucket_kept_and_deletes_the_rest() {
+        let kept = "fleets/my-app/a&b.json";
+        let mut objects: Vec<String> = (0..1500).map(|index| format!("fleets/my-app/cells/{index}.db")).collect();
+
+        objects.push(kept.to_owned());
+
+        let (server, remaining, locked) = fake_s3(objects, &[kept]).await;
+        let (bucket, client) = (bucket(&server), crate::daemon::http::client());
+        let error = delete_prefix("fleets/my-app/", &bucket, &credentials(), &client).await.unwrap_err();
+
+        assert_eq!(error, failed("the bucket kept 1 of the 1501 objects under fleets/my-app/; \"fleets/my-app/a&b.json\": AccessDenied"));
+        // The pages after the one it was on are deleted all the same.
+        assert_eq!(*remaining.lock().unwrap(), [kept]);
+
+        // The job run again finds only what is left.
+        assert_eq!(delete_prefix("fleets/my-app/", &bucket, &credentials(), &client).await.unwrap_err().code, codes::BUCKET_FAILED);
+        locked.lock().unwrap().clear();
+        assert_eq!(delete_prefix("fleets/my-app/", &bucket, &credentials(), &client).await, Ok(1));
+        assert!(remaining.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

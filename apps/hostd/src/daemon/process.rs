@@ -260,28 +260,24 @@ impl SupervisedProcess {
 
     /// The child is gone (`how`: what happened to it); restart it with backoff unless it was stopped.
     fn on_exit(self: &Arc<Self>, how: &str) {
-        let delay = {
-            let mut inner = lock(&self.inner);
+        let mut inner = lock(&self.inner);
 
-            if !inner.wanted {
-                return;
-            }
+        // A `stop` and a `start` while the exited child's last lines were read already replaced it: a restart would
+        // run a second child beside the one `stop` knows.
+        if !inner.wanted || inner.child.is_some() || inner.restart.is_some() {
+            return;
+        }
 
-            if inner.started_at.is_some_and(|started| started.elapsed() >= self.options.backoff.stable) {
-                inner.failures = 0;
-            }
+        if inner.started_at.is_some_and(|started| started.elapsed() >= self.options.backoff.stable) {
+            inner.failures = 0;
+        }
 
-            let delay = self.options.backoff.delay(inner.failures);
+        let delay = self.options.backoff.delay(inner.failures);
 
-            inner.failures += 1;
-            inner.restarts += 1;
-            delay
-        };
-
-        self.options.logger.warn(&format!("{} {how}; restarting in {} ms", self.options.name, delay.as_millis()));
+        inner.failures += 1;
+        inner.restarts += 1;
 
         let process = Arc::clone(self);
-        let mut inner = lock(&self.inner);
         let restart = tokio::spawn(async move {
             tokio::time::sleep(delay).await;
 
@@ -293,11 +289,10 @@ impl SupervisedProcess {
         });
 
         // Recorded before the timer can fire (it needs this lock), so a `stop` always finds it to abort.
-        if inner.wanted {
-            inner.restart = Some(restart.abort_handle());
-        } else {
-            restart.abort();
-        }
+        inner.restart = Some(restart.abort_handle());
+        drop(inner);
+
+        self.options.logger.warn(&format!("{} {how}; restarting in {} ms", self.options.name, delay.as_millis()));
     }
 }
 
@@ -532,6 +527,47 @@ mod tests {
 
             assert!(!child.running(), "round {round}: a child runs after stop");
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_start_while_an_exited_childs_output_drains_leaves_one_child() {
+        let directory = tempfile::tempdir().unwrap();
+        let spawned = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&spawned);
+        let child = SupervisedProcess::new(SupervisedOptions {
+            // The first run exits and leaves a process holding its output; the next one stays up.
+            args: vec!["-c".into(), "if mkdir ran 2>/dev/null; then sleep 30 & exit 0; fi; exec sleep 30".into()],
+            backoff: FAST,
+            cwd: Some(directory.path().to_string_lossy().into_owned()),
+            env: path_only(),
+            launch: ChildLaunch::DIRECT,
+            logger: Logger::silent(),
+            name: "test".into(),
+            on_line: None,
+            on_spawn: Some(Arc::new(move |pid| record.lock().unwrap().push(pid))),
+            program: "/bin/sh".into(),
+        });
+
+        child.start();
+
+        let mut exited = lock(&child.inner).child.as_ref().unwrap().exited.clone();
+
+        exited.wait_for(|done| *done).await.unwrap();
+        child.stop(Duration::ZERO).await;
+        child.start();
+        // The clock is paused: it only moves once every task waits, through the first child's drain (a second per
+        // stream) and any restart that drain scheduled.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+
+        let (running, restarts) = (spawned.lock().unwrap().clone(), child.restarts());
+
+        child.stop(Duration::ZERO).await;
+
+        for pid in &running {
+            signal_group(*pid, libc::SIGKILL);
+        }
+
+        assert_eq!((running.len(), restarts), (2, 0));
     }
 
     #[tokio::test]
