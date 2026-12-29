@@ -97,7 +97,7 @@ const say = (line: string): void => {
 
 // --- Cloudflare resources ---------------------------------------------------
 
-/** The uuid of the D1 database named `name` on the account, or `undefined`. */
+/** Look up the D1 database named `name` on the account: its uuid, or not found — with `error` when the account could not be read. */
 const d1IdFor = (name: string): { found: true; uuid: string } | { error?: string; found: false } => {
     const list = wrangler(["d1", "list", "--json"]);
 
@@ -105,7 +105,15 @@ const d1IdFor = (name: string): { found: true; uuid: string } | { error?: string
         return { error: firstLine(list.stderr), found: false };
     }
 
-    const existing = (JSON.parse(list.stdout) as { name: string; uuid: string }[]).find((entry) => entry.name === name);
+    let databases: { name: string; uuid: string }[];
+
+    try {
+        databases = JSON.parse(list.stdout) as { name: string; uuid: string }[];
+    } catch {
+        return { error: `\`wrangler d1 list --json\` did not print JSON: ${firstLine(list.stdout)}`, found: false };
+    }
+
+    const existing = databases.find((entry) => entry.name === name);
 
     return existing === undefined ? { found: false } : { found: true, uuid: existing.uuid };
 };

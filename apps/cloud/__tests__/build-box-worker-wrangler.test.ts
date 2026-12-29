@@ -132,6 +132,27 @@ describe("build box worker runtime against the pinned wrangler", () => {
         expect(config).not.toHaveProperty("env");
     });
 
+    it("lists the release's bindings by code unit, whatever the box's locale collates first", () => {
+        expect.assertions(1);
+
+        const { body } = releaseFromConfig({
+            config: {
+                kv_namespaces: [
+                    { binding: "alpha", id: "k1" },
+                    { binding: "KV_A", id: "k2" },
+                    { binding: "Zeta", id: "k3" },
+                    { binding: "KVB", id: "k4" },
+                ],
+                main: "index.js",
+            },
+            configPath: "wrangler.toml",
+            log: () => {},
+        });
+        const { bindings } = body["manifest"] as { bindings: { binding: string }[] };
+
+        expect(bindings.map((entry) => entry.binding)).toStrictEqual(["KVB", "KV_A", "Zeta", "alpha"]);
+    });
+
     it("translates it into the release a Lunora deploy would carry, plus its vars", async () => {
         expect.assertions(1);
 

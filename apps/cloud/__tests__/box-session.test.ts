@@ -801,6 +801,22 @@ describe("boxSessionDO", () => {
         expect(lines).toStrictEqual(["stopping fleet"]);
     });
 
+    it("answers BOX_OFFLINE for a job whose socket the runtime already closed, and frees its slot", async () => {
+        const { key, session, state } = await setup();
+        const socket = await handshake(session, state, key, "box_1");
+        const client = boxSession(namespaceOver(session), "box_1");
+
+        // As in workerd before `webSocketClose` runs: the socket is still listed, and `send` throws.
+        socket.send = () => {
+            throw new TypeError("Can't call WebSocket send() after close().");
+        };
+
+        for (let index = 0; index <= MAX_JOBS_IN_FLIGHT; index += 1) {
+            // eslint-disable-next-line no-await-in-loop -- one job after another: each must have given its slot back
+            await expect(client.dispatch({ kind: "diagnose" })).resolves.toMatchObject({ error: { code: "BOX_OFFLINE" }, ok: false });
+        }
+    });
+
     it("refuses a job the protocol would reject before sending anything", async () => {
         const { key, session, state } = await setup();
         const socket = await handshake(session, state, key, "box_1");
@@ -871,6 +887,64 @@ describe("boxSessionDO", () => {
 
         expect(socket.received().at(-1)).toMatchObject({ code: "BOX_REVOKED", type: "error" });
         expect(store.tables["boxes"]?.[0]).toMatchObject({ status: "revoked" });
+    });
+
+    describe("a revoke a status write overtook: status online, revokedAt set", () => {
+        const overtaken = { revokedAt: 1, status: "online" };
+
+        it("cuts the box off on the next tick", async () => {
+            const { key, session, state, store } = await setup();
+            const socket = await handshake(session, state, key, "box_1");
+
+            await store.patch("boxes", "box_1", overtaken);
+            await session.alarm();
+
+            expect(socket.received().at(-1)).toMatchObject({ code: "BOX_REVOKED", type: "error" });
+        });
+
+        it("pushes it no routes", async () => {
+            const { key, session, state, store } = await setup();
+            const socket = await handshake(session, state, key, "box_1");
+            const sentBefore = socket.sent.length;
+
+            await store.patch("boxes", "box_1", overtaken);
+
+            await expect(session.pushRoutes()).resolves.toBe(false);
+            expect(socket.sent).toHaveLength(sentBefore);
+        });
+
+        it("sends it no config", async () => {
+            const { key, session, state, store } = await setup();
+            const { patch } = store;
+
+            // The revoke lands after the routes went out, before the config's own read of the row.
+            store.patch = async (table, id, fields) => {
+                await patch(table, id, "routesWithheld" in fields ? { ...fields, ...overtaken } : fields);
+            };
+
+            const socket = await handshake(session, state, key, "box_1");
+
+            expect(socket.received().map((frame) => frame.type)).toStrictEqual(["challenge", "routes"]);
+        });
+
+        it("records none of its reports", async () => {
+            const { key, session, state, store } = await setup();
+
+            store.tables["projects"] = [{ _id: "proj_1", organizationId: "org_1", placementRef: "box_1" }];
+            store.tables["deployments"] = [{ _id: "dep_1", alias: "web", projectId: "proj_1", status: "live" }];
+
+            const socket = await handshake(session, state, key, "box_1");
+            const windowStart = Math.floor(Date.now() / 60_000) * 60_000 - 60_000;
+
+            await store.patch("boxes", "box_1", overtaken);
+            await session.webSocketMessage(
+                socket,
+                JSON.stringify({ perAlias: [{ alias: "web", errors: 0, requests: 4 }], type: "report", windowEnd: windowStart + 60_000, windowStart }),
+            );
+
+            expect(store.tables["platformUsage"]).toBeUndefined();
+            expect([...state.values.keys()].filter((name) => name.startsWith("report:"))).toStrictEqual([]);
+        });
     });
 
     it("cuts a box off on the next tick once its row is gone — its organization was purged", async () => {

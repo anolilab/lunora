@@ -51,7 +51,7 @@ const MAX_DRAIN_PAGES = 100;
  * into a truncated read rather than an infinite scheduled invocation.
  */
 export const drainTable = async <TRow>(
-    database: ControlPlaneDatabase,
+    database: Pick<ControlPlaneDatabase, "findMany">,
     table: string,
     args: { limit?: number; orderBy?: Record<string, "asc" | "desc">[]; where?: Record<string, unknown> } = {},
     /** Called when the read stopped at the page cap with rows left, for a reader that must not take a truncated read for the whole. */

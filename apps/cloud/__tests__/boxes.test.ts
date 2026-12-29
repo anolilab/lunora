@@ -1,7 +1,7 @@
 /* eslint-disable sonarjs/no-hardcoded-ip -- the subject under test is which IP addresses a box may publish; every literal is a fixture */
 import { describe, expect, it } from "vitest";
 
-import { authorizeDiagnose, createEnrolment, enrol, get, list, rename, revoke } from "../lunora/boxes";
+import { authorizeDiagnose, createEnrolment, enrol, get, identity, list, ownsDeployment, rename, revoke, setDesiredRelease } from "../lunora/boxes";
 import { isPublicIpv4, isPublicIpv6 } from "../src/boxes/addresses";
 import { fromBase64Url, isBoxPublicKey, toBase64Url, verifyBoxSignature } from "../src/boxes/encoding";
 import { installCommandFor, isEnrolmentTokenShape, mintBoxSlug } from "../src/boxes/enrolment";
@@ -415,5 +415,58 @@ describe("boxes reads and writes are org-scoped", () => {
         await revoke.handler(ctx, { id: "box_1" as never, organizationId: "org_1" as never });
 
         expect(ops.filter((op) => op.kind === "patch")).toStrictEqual([]);
+    });
+});
+
+describe("a box whose session wrote `online` after its revoke", () => {
+    // `revokedAt` is set and `status` is stale: the state until the session puts the revocation back.
+    const revoked = box({ revokedAt: NOW });
+    const world = () =>
+        makeCtx({
+            boxes: [revoked],
+            deployments: [{ _id: "dep_1", organizationId: "org_1", projectId: "prj_1", target: "celld-vps" }],
+            hostdReleases: RELEASES,
+            members: [owner("org_1")],
+            projects: [{ _id: "prj_1", organizationId: "org_1", placementRef: "box_1" }],
+        });
+
+    it("is revoked to the routes that check its signature", async () => {
+        const { ctx } = world();
+
+        await expect(identity.handler(ctx, { boxId: "box_1" as never })).resolves.toMatchObject({ revoked: true });
+        await expect(ownsDeployment.handler(ctx, { boxId: "box_1" as never, deploymentId: "dep_1" as never })).resolves.toBe(false);
+    });
+
+    it("takes no diagnose job and no release, and reads as revoked", async () => {
+        const { ctx } = world();
+        const args = { id: "box_1" as never, organizationId: "org_1" as never };
+
+        await expect(authorizeDiagnose.handler(ctx, args)).rejects.toMatchObject({ code: "CONFLICT" });
+        await expect(setDesiredRelease.handler(ctx, { releaseId: "hostd-v1_2_0" })).resolves.toStrictEqual({ boxes: [], held: [] });
+        await expect(get.handler(ctx, args)).resolves.toMatchObject({ outdated: false, status: "revoked" });
+    });
+
+    it("cannot be enrolled again with its used token", async () => {
+        const { ctx } = makeCtx(
+            {
+                boxEnrolments: [{ _id: "enr_1", boxId: "box_1", expiresAt: NOW + 1, hashedToken: "hash", name: "edge", organizationId: "org_1", usedAt: NOW }],
+                boxes: [revoked],
+            },
+            { now: NOW },
+        );
+
+        await expect(enrol.handler(ctx, enrolArgs("hash") as never)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+});
+
+describe("boxes.setDesiredRelease", () => {
+    it("reaches the boxes past the first page of a fleet-wide rollout", async () => {
+        const { ctx } = makeCtx(
+            { boxes: [box(), box({ _id: "box_2", slug: "second" }), box({ _id: "box_3", slug: "third" })], hostdReleases: RELEASES },
+            { pageSize: 1 },
+        );
+        const { boxes } = await setDesiredRelease.handler(ctx, { releaseId: "hostd-v1_2_0" });
+
+        expect(boxes.map((target) => target.boxId)).toStrictEqual(["box_1", "box_2", "box_3"]);
     });
 });

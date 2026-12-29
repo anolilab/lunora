@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { loadBox, markOffline, recordHello, sessionBoxOf } from "../src/boxes/session-store";
+import { loadBox, markOffline, recordHello, routesForBox, sessionBoxOf, updateFleets } from "../src/boxes/session-store";
+import { FAKE_PAGE_SIZE, fakeControlPlaneDb } from "./_helpers/fake-control-plane-db";
 import type { MemoryStore } from "./support/memory-store";
 import { memoryStore } from "./support/memory-store";
 
@@ -53,6 +54,36 @@ describe("box session writes against a concurrent revoke", () => {
 
     it("refuses the handshake for a row whose revocation a status write overtook", () => {
         expect(sessionBoxOf({ _id: "box_1", organizationId: "org_1", publicKey: "pk", revokedAt: NOW, slug: "s", status: "online" })?.revoked).toBe(true);
+    });
+});
+
+describe(updateFleets, () => {
+    it("leaves the fleets of a box alone whose revocation a status write overtook", async () => {
+        const store = memoryStore({ boxes: [{ _id: "box_1", fleets: [], organizationId: "org_1", revokedAt: NOW, slug: "s", status: "online" }] });
+
+        await updateFleets(store, "box_1", () => [{ alias: "web", deploymentId: "dep_1", state: "running" }]);
+
+        expect(store.tables["boxes"]?.[0]?.["fleets"]).toStrictEqual([]);
+    });
+});
+
+describe(routesForBox, () => {
+    it("routes a live alias behind more than a page of the project's older releases", async () => {
+        const store = fakeControlPlaneDb({
+            deployments: [
+                ...Array.from({ length: FAKE_PAGE_SIZE }, (_, index) => {
+                    return { _id: `dep_${String(index)}`, alias: "web", projectId: "proj_1", status: "superseded" };
+                }),
+                { _id: "dep_live", alias: "web", projectId: "proj_1", status: "live" },
+            ],
+            organizations: [{ _id: "org_1", plan: "free" }],
+            projects: [{ _id: "proj_1", organizationId: "org_1", placementRef: "box_1" }],
+        });
+
+        await expect(routesForBox(store, { _id: "box_1", slug: "bslug000001" }, "boxes.test", NOW)).resolves.toStrictEqual({
+            table: [{ alias: "web", hostname: "web.bslug000001.boxes.test" }],
+            withheld: [],
+        });
     });
 });
 

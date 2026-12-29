@@ -178,6 +178,11 @@ export const handleDomainVerifyRoute = async (request: Request, environment: Rou
             txtToken: domain.txtToken,
         });
 
+        // The resolver did not answer, so nothing was learned: the stored verdict stands, and the caller tries again.
+        if (result.verified === undefined) {
+            return Response.json({ ...result, verified: false });
+        }
+
         await context.runMutation(internal.domains.markVerified, { id: body.id, organizationId, verified: result.verified });
 
         // A domain the suspension edge-blocked is restored by the edge-block sweep on

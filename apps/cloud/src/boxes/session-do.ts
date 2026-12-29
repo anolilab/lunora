@@ -35,10 +35,11 @@ import { fleetsAfterJob, jobMovesFleets } from "./fleets";
 import { versionKey } from "./hostd-releases";
 import type { JobOutcome } from "./jobs";
 import { JobRegistry, MAX_JOBS_IN_FLIGHT } from "./jobs";
+import { isRevoked } from "./revocation";
 import type { SessionAttachment, SessionEffect } from "./session";
 import { livenessOf, openSession, receiveFrame, REVOKED_MESSAGE } from "./session";
 import type { BoxSession } from "./session-client";
-import { isRevoked, loadBox, markOffline, markSeen, recordHello, routesForBox, SEEN_WRITE_INTERVAL_MS, sessionBoxOf, updateFleets } from "./session-store";
+import { loadBox, markOffline, markSeen, recordHello, routesForBox, SEEN_WRITE_INTERVAL_MS, sessionBoxOf, updateFleets } from "./session-store";
 import { boxDomainOf, manifestUrlOf } from "./urls";
 import { MAX_REPORT_AGE_MS, recordBoxReport } from "./usage";
 
@@ -282,7 +283,7 @@ export class BoxSessionDO extends DurableObject<BoxSessionEnvironment> implement
         const known = database !== undefined && boxId !== undefined;
         const box = known ? await loadBox(database, boxId) : null;
 
-        if (known && (box === null || box.status === "revoked")) {
+        if (known && (box === null || isRevoked(box))) {
             for (const socket of sockets.filter((candidate) => attachmentOf(candidate).closed !== true)) {
                 refuseSocket(socket, "BOX_REVOKED", REVOKED_MESSAGE);
             }
@@ -358,7 +359,12 @@ export class BoxSessionDO extends DurableObject<BoxSessionEnvironment> implement
             timeoutMs: Math.min(MAX_JOB_TIMEOUT_MS, Math.max(MIN_JOB_TIMEOUT_MS, options.timeoutMs ?? MAX_JOB_TIMEOUT_MS)),
         });
 
-        socket.send(frame);
+        try {
+            socket.send(frame);
+        } catch {
+            // The runtime closed the socket before its close event ran: no `result` will come.
+            this.jobs.failOwner(socket, "BOX_OFFLINE", "the socket the job was sent on closed");
+        }
 
         const settled = await outcome;
 
@@ -440,7 +446,7 @@ export class BoxSessionDO extends DurableObject<BoxSessionEnvironment> implement
         try {
             const box = await loadBox(database, boxId);
 
-            if (box === null) {
+            if (box === null || isRevoked(box)) {
                 return false;
             }
 
@@ -647,7 +653,7 @@ export class BoxSessionDO extends DurableObject<BoxSessionEnvironment> implement
         try {
             const box = await loadBox(database, boxId);
 
-            if (box === null || box.status === "revoked") {
+            if (box === null || isRevoked(box)) {
                 return;
             }
 
@@ -822,7 +828,7 @@ export class BoxSessionDO extends DurableObject<BoxSessionEnvironment> implement
 
             const box = await loadBox(database, boxId);
 
-            if (box === null || box.status === "revoked") {
+            if (box === null || isRevoked(box)) {
                 return;
             }
 

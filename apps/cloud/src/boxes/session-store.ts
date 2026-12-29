@@ -15,7 +15,9 @@ import { organizationServing } from "../billing/spend";
 import type { ControlPlaneStore } from "../d1-store";
 import type { BoxResources, BoxVersions, FleetSummary, RouteEntry } from "../hostd/protocol";
 import { HOSTD_PROTOCOL_LIMITS, isHostname } from "../hostd/protocol";
+import { drainTable } from "../store";
 import { normaliseFleets } from "./fleets";
+import { isRevoked } from "./revocation";
 import type { SessionBox } from "./session";
 
 /** The `boxes` columns a session reads. `.global()` rows answer SQL NULL for an unset column. */
@@ -36,13 +38,6 @@ export const SEEN_WRITE_INTERVAL_MS = 60_000;
 
 export const loadBox = async (database: ControlPlaneStore, boxId: string): Promise<null | StoredBox> =>
     (await database.get("boxes", boxId)) as null | StoredBox;
-
-/**
- * `revokedAt` is the authority, not `status`: a session's status write can land after a revoke
- * it read before, and the store has no conditional patch to stop it. The write never touches
- * `revokedAt`, so it still says the box is revoked.
- */
-export const isRevoked = (box: StoredBox): boolean => box.status === "revoked" || box.revokedAt != null;
 
 /** Put back a revocation that landed between a session's read and its status write. */
 const keepRevoked = async (database: ControlPlaneStore, boxId: string): Promise<void> => {
@@ -111,7 +106,7 @@ export const updateFleets = async (
 ): Promise<void> => {
     const box = await loadBox(database, boxId);
 
-    if (box === null || box.status === "revoked") {
+    if (box === null || isRevoked(box)) {
         return;
     }
 
@@ -164,13 +159,15 @@ interface DomainRow {
 /** The `hostname → alias` routes of one project: its live aliases at the box's default hostname, and its verified custom domains. */
 const projectRoutes = async (database: ControlPlaneStore, project: ProjectRow, defaultHost: (alias: string) => string): Promise<[string, string][]> => {
     const { _id: projectId } = project;
-    const [{ page: deployments }, { page: domains }] = await Promise.all([
-        database.findMany("deployments", { where: { projectId } }),
+    const [deployments, { page: domains }] = await Promise.all([
+        // Drained: superseded and recently destroyed releases keep their rows, and a live alias
+        // missed past the first page leaves the table — which stops its fleet on the box.
+        drainTable<{ alias?: null | string; status: string }>(database, "deployments", { where: { projectId } }),
         database.findMany("domains", { where: { projectId } }),
     ]);
     const routes: [string, string][] = [];
 
-    for (const { alias, status } of deployments as { alias?: null | string; status: string }[]) {
+    for (const { alias, status } of deployments) {
         if (alias != null && ROUTED_STATUSES.has(status) && isReleaseAlias(alias) && isHostname(defaultHost(alias))) {
             routes.push([defaultHost(alias), alias]);
         }

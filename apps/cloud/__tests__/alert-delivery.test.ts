@@ -13,6 +13,7 @@ import type { AlertDelivery } from "../src/telemetry/alerts";
 import type { DeliverRowsDeps } from "../src/telemetry/deliver-rows";
 import { deliverAlertRows } from "../src/telemetry/deliver-rows";
 import { ORG_ADMINS_DESTINATION, orgAdminEmails } from "../src/telemetry/recipients";
+import { FAKE_PAGE_SIZE, fakeControlPlaneDb } from "./_helpers/fake-control-plane-db";
 import { makeCtx, owner } from "./_helpers/fake-ctx";
 import { memoryStore } from "./support/memory-store";
 
@@ -39,6 +40,19 @@ describe(orgAdminEmails, () => {
         expect.assertions(1);
 
         await expect(orgAdminEmails(memoryStore({ members }), "org_1", lookup)).resolves.toStrictEqual(["admin@example.com", "owner@example.com"]);
+    });
+
+    it("finds an admin past the first page of a large organization's members", async () => {
+        expect.assertions(1);
+
+        const crowd = Array.from({ length: FAKE_PAGE_SIZE }, (_, index) => {
+            return { _id: `c${String(index)}`, organizationId: "org_1", role: "member", userId: `u_${String(index)}` };
+        });
+
+        await expect(orgAdminEmails(fakeControlPlaneDb({ members: [...crowd, ...members] }), "org_1", lookup)).resolves.toStrictEqual([
+            "admin@example.com",
+            "owner@example.com",
+        ]);
     });
 
     it("finds nobody for an organization with no owner or admin", async () => {

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { FAILURES_BEFORE_UNVERIFIED, reconcileDomain } from "../src/domains/check";
 import { expireUnverifiedDomains, projectDomainsChanged, projectPlatformTargets, runDomainSweep } from "../src/domains/sweep";
 import type { DnsAnswer } from "../src/domains/verify";
+import { createDohResolver, verifyDomain } from "../src/domains/verify";
 import type { ControlPlaneDatabase } from "../src/store";
 
 const NOW = 1_700_000_000_000;
@@ -162,6 +163,41 @@ describe(expireUnverifiedDomains, () => {
     });
 });
 
+describe(createDohResolver, () => {
+    it.each([
+        ["a 429", () => Promise.resolve(new Response("slow down", { status: 429 }))],
+        ["a 503", () => Promise.resolve(new Response(null, { status: 503 }))],
+        ["a network error", () => Promise.reject(new TypeError("network connection lost"))],
+        ["a body that is not JSON", () => Promise.resolve(new Response("<html>"))],
+    ])("tells %s apart from an answer without the record", async (_name, fetchImpl) => {
+        await expect(createDohResolver(fetchImpl)("app.example.com", "TXT")).resolves.toBeUndefined();
+    });
+
+    it("answers no records for a name that has none", async () => {
+        await expect(createDohResolver(() => Promise.resolve(Response.json({ Status: 3 })))("app.example.com", "TXT")).resolves.toStrictEqual([]);
+    });
+});
+
+describe(verifyDomain, () => {
+    const verdictOf = async (answers: { CNAME: DnsAnswer[] | undefined; TXT: DnsAnswer[] | undefined }): Promise<boolean | undefined> => {
+        const result = await verifyDomain("app.example.com", { platformTargets: [APP], resolve: async (_name, type) => answers[type], txtToken: "tok" });
+
+        return result.verified;
+    };
+
+    it("does not judge a domain on a lookup that went unanswered", async () => {
+        await expect(verdictOf({ CNAME: undefined, TXT: undefined })).resolves.toBeUndefined();
+        await expect(verdictOf({ CNAME: cname(APP), TXT: undefined })).resolves.toBeUndefined();
+        await expect(verdictOf({ CNAME: undefined, TXT: txt("tok") })).resolves.toBeUndefined();
+    });
+
+    it("still fails a domain one answered lookup shows without its record", async () => {
+        await expect(verdictOf({ CNAME: undefined, TXT: [] })).resolves.toBe(false);
+        await expect(verdictOf({ CNAME: cname("elsewhere.example"), TXT: undefined })).resolves.toBe(false);
+        await expect(verdictOf({ CNAME: cname(APP), TXT: txt("other") })).resolves.toBe(false);
+    });
+});
+
 describe(runDomainSweep, () => {
     it("verifies a pending domain whose records now point at the platform, and announces it", async () => {
         const database = fakeDatabase({
@@ -285,6 +321,24 @@ describe(runDomainSweep, () => {
         });
 
         expect(pushRoutes).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps a verified domain verified through an outage of the DNS resolver, however long", async () => {
+        const database = fakeDatabase({
+            domains: [domainRow({ _id: "dom_1", verifiedAt: 5 })],
+            notificationChannels: [{ _id: "chan", enabled: true, events: ["domain.failed"], kind: "slack", organizationId: "org" }],
+            projects: [{ _id: "proj", name: "Acme", organizationId: "org" }],
+        });
+        const resolve = createDohResolver(() => Promise.resolve(new Response(null, { status: 503 })));
+
+        for (let tick = 0; tick <= FAILURES_BEFORE_UNVERIFIED; tick += 1) {
+            // eslint-disable-next-line no-await-in-loop -- one sweep after another, as the hourly ticks run
+            await runDomainSweep(database, { now: NOW + tick, platformTargets: apexTargets, resolve });
+        }
+
+        expect(database.rows["domains"]?.[0]).toMatchObject({ verifiedAt: 5 });
+        expect(database.rows["domains"]?.[0]?.["failedChecks"]).toBeUndefined();
+        expect(database.rows["notificationDeliveries"] ?? []).toHaveLength(0);
     });
 
     it("leaves a domain whose project has no reachable placement unjudged", async () => {

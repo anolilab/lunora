@@ -349,6 +349,40 @@ describe(runTenantBackupSweep, () => {
         expect(patched.map((entry) => entry.patch["status"])).toStrictEqual(["failed", "succeeded"]);
     });
 
+    it("keeps a row that could not be written from aborting the rest of the tick, retention included", async () => {
+        const { database, deleted, inserted, patched } = recordingDb({
+            deployments: [deployment("dep_a", "p_a"), deployment("dep_b", "p_b")],
+            projects: [{ _id: "p_a" }, { _id: "p_b" }],
+            tenantBackups: [{ _id: "old", alias: "alias-p_a", createdAt: NOW - 400 * DAY_MS, organizationId: "org_1", projectId: "p_a", status: "failed" }],
+        });
+        const { insert } = database;
+        const send: TenantSend = () => Promise.resolve(new Response(SECRET_SNAPSHOT));
+        const logs: string[] = [];
+
+        database.insert = async (table, document) => {
+            if (document["projectId"] === "p_a") {
+                throw new Error("D1_ERROR: network connection lost");
+            }
+
+            return insert(table, document);
+        };
+
+        const result = await runTenantBackupSweep({
+            bucket: memoryBucket().bucket,
+            database,
+            log: (line) => logs.push(line),
+            now: NOW,
+            senderFor: () => Promise.resolve(send),
+        });
+
+        expect(result).toMatchObject({ failed: 1, succeeded: 1 });
+        expect(inserted.map((entry) => entry.document["projectId"])).toStrictEqual(["p_b"]);
+        // No row was written for the first project, so there is none to mark failed.
+        expect(patched.map((entry) => entry.patch["status"])).toStrictEqual(["succeeded"]);
+        expect(logs).toStrictEqual(["[tenant-backup] alias-p_a failed: D1_ERROR: network connection lost"]);
+        expect(deleted).toStrictEqual(["old"]);
+    });
+
     it("skips projects with a recent snapshot and reaps a stale running row", async () => {
         const { database, inserted, patched } = recordingDb({
             deployments: [deployment("dep_a", "p_a")],

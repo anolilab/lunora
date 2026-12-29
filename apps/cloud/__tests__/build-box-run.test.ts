@@ -110,4 +110,11 @@ describe("build box run", () => {
 
         await expect(isAlive(grandchild)).resolves.toBe(false);
     });
+
+    it("reports a command a signal killed as failed, the way a shell does", async () => {
+        expect.assertions(2);
+
+        await expect(run("sh", ["-c", "kill -KILL $$"], { label: "the build" }, () => {})).resolves.toBe(137);
+        await expect(run("sh", ["-c", "kill -TERM $$"], { label: "the build" }, () => {})).resolves.toBe(143);
+    });
 });

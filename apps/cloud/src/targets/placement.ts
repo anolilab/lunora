@@ -33,6 +33,7 @@
  */
 import { LunoraError } from "@lunora/server";
 
+import { isRevoked } from "../boxes/revocation";
 import { lookupAccount } from "../cloudflare-accounts/store";
 import type { AccountTargetId, BoxTargetId, CellTargetId, TargetDescriptor, TargetId } from "../provision-contract";
 import { storedTarget, TARGET_IDS, TARGETS } from "../provision-contract";
@@ -139,6 +140,7 @@ export interface PlacementHost<H extends Host> {
 interface BoxRow {
     _id: string;
     organizationId: string;
+    revokedAt?: null | number;
     slug: string;
     status: string;
 }
@@ -170,7 +172,7 @@ export const PLACEMENT_HOSTS: { readonly [P in HostedOn]: PlacementHost<HostOf[P
         lookup: async (read, ref) => {
             const row = (await read("boxes", ref)) as BoxRow | null;
 
-            return row === null ? null : { host: { id: row._id, slug: row.slug }, organizationId: row.organizationId, revoked: row.status === "revoked" };
+            return row === null ? null : { host: { id: row._id, slug: row.slug }, organizationId: row.organizationId, revoked: isRevoked(row) };
         },
         paceKey: (host) => host.id,
         qualifiesResourceRef: false,

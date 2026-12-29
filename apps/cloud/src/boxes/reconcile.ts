@@ -25,6 +25,7 @@ import type { ControlPlaneDatabase } from "../store";
 import { drainTable } from "../store";
 import type { BoxDnsReconcileResult, BoxDnsZone } from "../targets/celld-vps/dns";
 import { reconcileBoxDns } from "../targets/celld-vps/dns";
+import { isRevoked } from "./revocation";
 
 /**
  * Whether an hourly tick at `scheduledTime` is one the six-hourly trigger
@@ -45,6 +46,7 @@ interface SweepBoxRow {
     ipv4?: null | string;
     ipv6?: null | string;
     organizationId: string;
+    revokedAt?: null | number;
     slug: string;
     status: string;
 }
@@ -116,7 +118,7 @@ export const runBoxSweep = async (ports: BoxSweepPorts): Promise<BoxSweepResult>
         boxes = await drainTable<SweepBoxRow>(ports.database, "boxes");
 
         return boxes
-            .filter((box) => box.status !== "revoked" && !retiredIds.has(box._id))
+            .filter((box) => !isRevoked(box) && !retiredIds.has(box._id))
             .map((box) => {
                 return { boxId: box._id, slug: box.slug, ...(box.ipv4 == null ? {} : { ipv4: box.ipv4 }), ...(box.ipv6 == null ? {} : { ipv6: box.ipv6 }) };
             });
