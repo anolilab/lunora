@@ -219,6 +219,24 @@ const editFile = (path: string, pattern: RegExp, replacement: string): void => {
 };
 
 /**
+ * An {@link editFile} to repeat: the change once, then the same content saved again. For `editUntil`, since a watcher opened a
+ * moment ago can miss one write.
+ */
+const editOnce = (...edit: Parameters<typeof editFile>): (() => void) => {
+    const [path] = edit;
+    let edited: string | undefined;
+
+    return () => {
+        if (edited === undefined) {
+            editFile(...edit);
+            edited = readFileSync(path, "utf8");
+        } else {
+            writeFileSync(path, edited, "utf8");
+        }
+    };
+};
+
+/**
  * A request on a connection of its own. A reload closes the previous listener, and a pooled keep-alive socket to it can be
  * handed to the next request before the client has seen it close.
  */
@@ -688,15 +706,13 @@ describe("lunora dev --target node", () => {
 
             const afterDevVariables = dev.next("node: reloaded");
             // The start may have added a generated secret to the file; only the one line changes.
-            editFile(join(workdir, ".dev.vars"), /API_KEY=first/u, "API_KEY=second");
-            await afterDevVariables;
+            await editUntil(afterDevVariables, editOnce(join(workdir, ".dev.vars"), /API_KEY=first/u, "API_KEY=second"));
 
             await expect(readEnv(dev.origin)).resolves.toStrictEqual({ secret: "second", stage: "one" });
 
             const afterConfig = dev.next("node: reloaded");
             // The start may have reformatted the file, so the match allows any spacing.
-            editFile(join(workdir, "wrangler.jsonc"), /"STAGE":\s*"one"/u, `"STAGE": "two"`);
-            await afterConfig;
+            await editUntil(afterConfig, editOnce(join(workdir, "wrangler.jsonc"), /"STAGE":\s*"one"/u, `"STAGE": "two"`));
 
             await expect(readEnv(dev.origin)).resolves.toStrictEqual({ secret: "second", stage: "two" });
         } finally {
@@ -749,8 +765,7 @@ describe("lunora dev --target node", () => {
 
             const reloaded = dev.next("node: reloaded");
 
-            editFile(join(workdir, ".dev.vars"), /127\.0\.0\.1/u, "db.example.com");
-            await reloaded;
+            await editUntil(reloaded, editOnce(join(workdir, ".dev.vars"), /127\.0\.0\.1/u, "db.example.com"));
 
             expect(readDevServerState(workdir)?.externalSql).toStrictEqual(["HYPERDRIVE (Hyperdrive)"]);
         } finally {
@@ -771,8 +786,7 @@ describe("lunora dev --target node", () => {
 
             // No new file can land in the state directory, so the record keeps saying the session writes locally.
             chmodSync(join(workdir, ".lunora"), 0o555);
-            editFile(join(workdir, ".dev.vars"), /127\.0\.0\.1/u, "db.example.com");
-            await settled;
+            await editUntil(settled, editOnce(join(workdir, ".dev.vars"), /127\.0\.0\.1/u, "db.example.com"));
 
             expect(dev.errors.join("\n")).toMatch(/reload refused, still serving the previous version/u);
             expect(readDevServerState(workdir)?.externalSql).toStrictEqual([]);
@@ -1112,7 +1126,7 @@ describe("lunora dev --target node", () => {
             // The file system's own events are left out: a watcher can report a write made just before it started, and that arms a
             // reload of its own. What is counted here is the stamp's.
             // eslint-disable-next-line unicorn/prefer-event-target -- the stand-in replaces an `FSWatcher`, which is an EventEmitter the worker calls `on` on
-            vi.mocked(watch).mockImplementation((() => Object.assign(new EventEmitter(), { close: () => undefined })) as unknown);
+            vi.mocked(watch).mockImplementation((() => Object.assign(new EventEmitter(), { close: () => undefined })) as unknown as typeof watch);
 
             const setTimeoutCalls = vi.spyOn(globalThis, "setTimeout");
             // Only the reload debounce is counted, by its delay: `scheduleReload` arms it, and nothing else in the worker waits 100 ms.
@@ -1322,8 +1336,7 @@ describe("lunora dev --target node", () => {
 
                 const reloaded = dev.next("node: reloaded");
 
-                editFile(join(workdir, "lunora", "_generated", "crons.ts"), /0 \* \* \* \*/gu, "30 * * * *");
-                await reloaded;
+                await editUntil(reloaded, editOnce(join(workdir, "lunora", "_generated", "crons.ts"), /0 \* \* \* \*/gu, "30 * * * *"));
 
                 expect(schedules()).toStrictEqual(["30 * * * *"]);
             } finally {
@@ -1489,8 +1502,7 @@ describe("lunora dev --target node", () => {
             try {
                 const failed = dev.next("reload failed");
 
-                editFile(join(workdir, "src", "worker.ts"), /^/u, `throw new Error("entry refused to load");\n`);
-                await failed;
+                await editUntil(failed, editOnce(join(workdir, "src", "worker.ts"), /^/u, `throw new Error("entry refused to load");\n`));
 
                 // The stack names where the throw happened, not only its message.
                 expect(dev.errors.join("\n")).toMatch(/entry refused to load[\s\S]*worker\.ts/u);
@@ -1647,8 +1659,7 @@ describe("lunora dev --target node", () => {
             try {
                 const failed = dev.next("reload failed");
 
-                editFile(join(workdir, "wrangler.jsonc"), /"main":\s*"src\/worker\.ts"/u, `"main": "src/later.ts"`);
-                await failed;
+                await editUntil(failed, editOnce(join(workdir, "wrangler.jsonc"), /"main":\s*"src\/worker\.ts"/u, `"main": "src/later.ts"`));
 
                 const reloaded = dev.next("node: reloaded");
 
