@@ -758,6 +758,7 @@ interface ShardDOState {
         name?: string;
     };
     setWebSocketAutoResponse?: (pair: WebSocketRequestResponsePair) => void;
+    socketsHibernate?: boolean;
     storage: {
         getBookmarkForTime?: (time: Date | number) => Promise<string>;
         getCurrentBookmark?: () => Promise<string>;

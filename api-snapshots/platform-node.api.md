@@ -511,6 +511,7 @@ interface NodeShardState {
         server: unknown;
     };
     runShared?: <T>(function_: () => Promise<T>) => Promise<T>;
+    socketsHibernate: false;
     storage: {
         delete: (key: string | ReadonlyArray<string>) => Promise<boolean>;
         deleteAlarm: () => Promise<void>;

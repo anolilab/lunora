@@ -456,8 +456,10 @@ const defineHostContractSuite = (name: string, factory: ConformanceHostFactory, 
                     expect.assertions(1);
 
                     const attachment = { roomId: "room-1", roles: ["admin"] };
-                    const handle = host.socket.accept(rawSocket(host), attachment);
+                    const handle = host.socket.accept(rawSocket(host), { roomId: "room-1", roles: [] });
 
+                    // What the socket was last given, not what it was accepted with.
+                    handle.serializeAttachment(attachment);
                     host.simulateRecycle();
                     // The argument is a fallback for ids a host never tracked, so a decoy
                     // keeps a host that does not persist attachments from passing.

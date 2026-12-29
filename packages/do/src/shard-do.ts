@@ -1005,6 +1005,12 @@ interface ShardDOState {
      * older runtimes, present on the real `DurableObjectState`.
      */
     setWebSocketAutoResponse?: (pair: WebSocketRequestResponsePair) => void;
+
+    /**
+     * `false` on a host whose sockets end with the process that holds them (`@lunora/platform-node`). Nothing then has to be kept
+     * with a socket for a wake that cannot come, which on every live frame costs more than the frame itself.
+     */
+    socketsHibernate?: boolean;
     storage: {
         /** Native PITR (≤30 days): bookmark for a past `time`. Absent in local dev. */
         getBookmarkForTime?: (time: Date | number) => Promise<string>;
@@ -2775,6 +2781,9 @@ abstract class ShardDO {
      */
     private readonly socketHost: SocketHost;
 
+    /** Whether a socket can outlive this instance's memory, as Cloudflare's do; see {@link ShardDOState.socketsHibernate}. */
+    private readonly socketsHibernate: boolean;
+
     /**
      * The once-per-instance shard-init run, memoized. Absent until the first
      * dispatch on this instance; absent again after an eviction drops the heap,
@@ -2982,6 +2991,9 @@ abstract class ShardDO {
      * encode it once. Weak, so it dies with the flush that produced the outcome.
      */
     private encodedOutcomes = new WeakMap<SubscriptionOutcome, string>();
+
+    /** The response body of each result {@link ShardDO.reactiveCache} has answered with, dropped along with the result. */
+    private readonly cachedReadBodies = new WeakMap<object, string>();
 
     /**
      * The most recent telemetry sink seen while building a ctx — the flush handle
@@ -3897,6 +3909,7 @@ abstract class ShardDO {
         // seam; `fetch`/`alarm` delegate through it.
         this.shardHost = createShardHost(state as never);
         this.socketHost = createSocketHost(state as never);
+        this.socketsHibernate = state.socketsHibernate !== false;
         this.secretValues = createSecretValueHost(state.storage as never, env);
         this.runner = new ShardRunner(this.shardHost, this.socketHost, {
             handlers: {
@@ -6521,7 +6534,10 @@ abstract class ShardDO {
             return;
         }
 
-        this.persistIdempotentResult(encodeDispatchResult(result));
+        // Encoded only for a dispatch that keeps it: a copy of the whole result is most of what a large read costs.
+        if (this.currentRequestMutationId !== undefined) {
+            this.persistIdempotentResult(encodeDispatchResult(result));
+        }
 
         if (mutatorClass?.kind === "next") {
             this.advanceClientMutationWatermark();
@@ -7775,13 +7791,10 @@ abstract class ShardDO {
             tracker,
         };
 
-        // Detect a cache hit cheaply by diffing the cache's lifetime hit
-        // counter across the `run` call — a hit means the callback (and thus
-        // the dep stamps) never ran, so the read set comes from the cached
-        // entry's own deps, not this tracker. The request log reads both fields
-        // afterwards; capturing them here keeps the dispatch site oblivious to
-        // whether the cache is even enabled.
-        const hitsBefore = this.reactiveCache.stats().hits;
+        // Whether the callback ran. On a hit it does not, so the read set comes from the cached entry's own deps, not this
+        // tracker. The dispatch reads both fields of `attribution` afterwards; capturing them here keeps the dispatch site
+        // oblivious to whether the cache is even enabled.
+        let ran = false;
 
         // Scope the cache entry to the caller's FULL context, resolved as ONE
         // object on one pass over the per-request state. Everything a cache HIT
@@ -7855,6 +7868,8 @@ abstract class ShardDO {
         // `ReactiveCache.run` awaits `run()`, then calls `ranges`, then reads `deps`. `tracker.collect()` hands it
         // a live `Set`, so stamping here lands in time.
         const runWithRangeFallback = async (): Promise<R> => {
+            ran = true;
+
             const result = await run(scope);
 
             // Before the entry is stored, so the key every LATER dispatch of
@@ -7889,7 +7904,7 @@ abstract class ShardDO {
         if (attribution) {
             // `attribution` is an out-parameter by design — the per-dispatch
             // sink `beginDispatch` minted and the dispatch tail reads back.
-            Object.assign(attribution, { cacheHit: this.reactiveCache.stats().hits > hitsBefore, readTables: tablesFromDeps(tracker.collect()) });
+            Object.assign(attribution, { cacheHit: !ran, readTables: tablesFromDeps(tracker.collect()) });
         }
 
         return result;
@@ -9529,6 +9544,16 @@ abstract class ShardDO {
                 this.recordPostDispatchBookkeeping(result, mutatorClass);
             }
 
+            // Encoded before anything below records the call as served, so a value the codec refuses fails it instead. The
+            // idempotency cache stores the encoded form too, and `buildDispatchResponse` never encodes, so nothing is encoded twice.
+            //
+            // A MUTATION has already encoded this exact value inside its transaction (`commitMutationBookkeeping`), so this
+            // pass is a pure re-derivation that cannot fail: an unencodable return rolled back and never reached here. An
+            // action/query encodes for the first time here, which is fine: it committed nothing transactionally.
+            const cachedBody = dispatchAttribution.cacheHit === true ? this.cachedReadBody(result) : undefined;
+            const encodeResult = this.isMutationFunction(payload.functionPath) ? encodeDispatchResult : encodeReadResult;
+            const encodedResult = cachedBody === undefined ? encodeResult(result) : undefined;
+
             // Custom-mutator watermark WRITE: advance the per-client high-water
             // mark to this sequence now that the authoritative writes committed.
             // No-op unless this dispatch was classified `"next"` above.
@@ -9582,21 +9607,10 @@ abstract class ShardDO {
             // mutator echoes the applied `lastMutationId` so the client can drop
             // the pending optimistic overlay as soon as the ack lands (the poke
             // frame carries the same watermark for passive subscribers).
-            // Encode the result to wire form exactly here (the fresh path). The
-            // idempotency cache also stores the encoded form (see
-            // `persistIdempotentResult`), so `respondFromIdempotencyCache` /
-            // `buildDispatchResponse` never re-encode — no double-encoding.
-            //
-            // A MUTATION has already encoded this exact value inside its
-            // transaction (`commitMutationBookkeeping`), so this pass is a pure
-            // re-derivation that cannot fail: an unencodable return rolled back
-            // and never reached here. An action/query encodes for the first time
-            // here, which is fine — it committed nothing transactionally, and the
-            // coded error names the value either way.
-            const response = this.buildDispatchResponse(
-                mutatorClass,
-                this.isMutationFunction(payload.functionPath) ? encodeDispatchResult(result) : encodeReadResult(result),
-            );
+            const response =
+                cachedBody === undefined
+                    ? this.buildDispatchResponse(mutatorClass, encodedResult)
+                    : new Response(cachedBody, { headers: { "content-type": "application/json", ...bookmarkHeaders(this.currentResponseBookmark) } });
 
             await this.flushChangedTables();
 
@@ -19843,10 +19857,11 @@ abstract class ShardDO {
         this.clearResultDigestsBeforeSend(ws, subId);
 
         const delivered = frames.map((frame) => this.sendFrame(ws, frame, { subId, permit })).every(Boolean);
+        const baseline = delivered ? this.boundedBaseline(this.socketIndex.socketMemos(ws), subId, json) : (existing?.lastJson ?? UNDELIVERED_BASELINE);
 
         // Recorded after the send, never before, so it can only describe a value the client was sent. A failed
         // or partial run leaves the client's value unknown, so its digest goes rather than staying a value behind.
-        this.stageResultDigest(ws, subId, json, delivered);
+        this.stageResultDigest(ws, subId, json, { baseline, delivered });
 
         const guardedFailure = this.deliveryAuthorization !== undefined && !delivered;
         if (guardedFailure && existing !== undefined && this.socketIndex.memo(ws, subId) === existing) {
@@ -19863,11 +19878,31 @@ abstract class ShardDO {
             // Tracks `lastJson`: an undelivered value leaves the baseline, and so
             // its generation, where the last delivered one put it.
             generation: delivered ? generation : (existing?.generation ?? generation),
-            lastJson: delivered ? this.boundedBaseline(this.socketIndex.socketMemos(ws), subId, json) : (existing?.lastJson ?? UNDELIVERED_BASELINE),
+            lastJson: baseline,
             ranges: outcome.ranges,
             tables: outcome.tables,
         });
         this.persistSubscriptionTables(ws, subId);
+    }
+
+    /**
+     * The response body for a `result` the reactive cache answered with. The cache hands out the same object until a write
+     * drops it, so the body is built on the first hit and sent again on each later one. `undefined` for a result that has to
+     * go the usual way: not an object, or for a caller that sent a mutation id and is owed a cursor beside the result.
+     */
+    private cachedReadBody(result: unknown): string | undefined {
+        if (typeof result !== "object" || result === null || this.currentRequestMutationId !== undefined) {
+            return undefined;
+        }
+
+        let body = this.cachedReadBodies.get(result);
+
+        if (body === undefined) {
+            body = JSON.stringify({ result: encodeReadResult(result) });
+            this.cachedReadBodies.set(result, body);
+        }
+
+        return body;
     }
 
     /**
@@ -19994,9 +20029,13 @@ abstract class ShardDO {
         return this.deliveryAuthorization !== undefined && memo.lastJson === UNDELIVERED_BASELINE;
     }
 
-    /** Record what `subId`'s client holds after a send of `json`: at the end of a running refresh visit, else at once. */
-    private stageResultDigest(ws: ShardSocketLike, subId: string, json: string, delivered: boolean): void {
-        const digest = delivered ? this.digestResult(ws, json) : undefined;
+    /**
+     * Record what `subId`'s client holds after a send of `json`: at the end of a running refresh visit, else at once. Where no
+     * socket outlives this memory, that is only of use for a value the memo could not keep as its `baseline`.
+     */
+    private stageResultDigest(ws: ShardSocketLike, subId: string, json: string, sent: { baseline: string; delivered: boolean }): void {
+        const needed = sent.delivered && (this.socketsHibernate || sent.baseline === UNDELIVERED_BASELINE);
+        const digest = needed ? this.digestResult(ws, json) : undefined;
         const salted = digest === undefined ? undefined : { digest, salt: this.currentResultSalt(ws) ?? "" };
         const visit = this.resultDigestVisits.get(ws);
 
