@@ -1315,6 +1315,16 @@ describe("lunora deploy --target node", () => {
             }
         });
 
+        it("bundles an app for Bun whose wrangler alias puts a shim in place of a ws add-on", async () => {
+            expect.assertions(1);
+
+            writeFixture(workdir, { wrangler: { alias: { bufferutil: "./src/shim.ts" } } });
+            writeFileSync(join(workdir, "src", "shim.ts"), "export const mask = () => undefined;\n", "utf8");
+            writeFileSync(join(workdir, "src", "worker.ts"), `import "bufferutil";\n${readFileSync(join(workdir, "src", "worker.ts"), "utf8")}`, "utf8");
+
+            await expect(deploy(workdir, { runtime: "bun" })).resolves.toMatchObject({ code: 0 });
+        });
+
         it("serves an app that imports ws, whose optional add-ons it does not install", async () => {
             expect.assertions(2);
 
