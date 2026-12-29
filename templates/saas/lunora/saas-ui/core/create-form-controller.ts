@@ -56,16 +56,7 @@ interface FormOptions<TFields extends string> {
     /** Called after a submit resolves without throwing. */
     onSuccess?: (values: Record<TFields, string>) => void;
 
-    /**
-     * Clear the fields after a successful submit, before `onSuccess` runs.
-     *
-     * Lives here because both ports otherwise hand-roll it, and each hand-rolls it
-     * badly: React has to close over the very `const` the hook is declaring (which
-     * React Compiler rejects — the binding is in TDZ when the factory runs), and
-     * Svelte reaches back through the store for the controller it just made. A
-     * form that empties itself after a create is form behaviour, so it belongs in
-     * the controller that owns the fields.
-     */
+    /** Clear the fields after a successful submit, before `onSuccess` runs. */
     resetOnSuccess?: boolean;
 }
 
