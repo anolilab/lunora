@@ -395,6 +395,20 @@ describe("domains.recordCertificate / removalTarget / remove", () => {
             await expect(routeForHostname.handler(ctx, { hostname: "app.example.com" })).resolves.toStrictEqual({ suspended: true });
         });
 
+        it("throws a failed organization read instead of answering that a healthy org is suspended", async () => {
+            const { ctx } = makeCtx(
+                {
+                    domains: [{ _id: "dom_1", hostname: "app.example.com", organizationId: "org_1", projectId: "proj_1", verifiedAt: 1 }],
+                    organizations: [{ _id: "org_1", plan: "free" }],
+                },
+                { now: Date.now() },
+            );
+
+            vi.spyOn(ctx.db, "get").mockRejectedValueOnce(new Error("storage read failed"));
+
+            await expect(routeForHostname.handler(ctx, { hostname: "app.example.com" })).rejects.toThrow("storage read failed");
+        });
+
         it("routes a serving org's domain only to a project of that org", async () => {
             const domains = [{ _id: "dom_1", hostname: "app.example.com", organizationId: "org_1", projectId: "proj_1", verifiedAt: 1 }];
             const route = async (projectOrg: string) =>

@@ -281,7 +281,17 @@ describe(verifyCatalogIndex, () => {
 
     it("refuses an artifact URL that is not https", async () => {
         const key = await makeKey("k1");
-        const indexBytes = indexFor([{ artifactUrl: "http://catalog.example.com/x.zip", manifestSha256: "b".repeat(64), slug: "counter", version: "1.0.0" }]);
+        const indexBytes = indexFor([
+            {
+                artifactUrl: "http://catalog.example.com/x.zip",
+                manifestSha256: "b".repeat(64),
+                manifestUrl: "https://catalog.example.com/x.manifest.json",
+                name: "Counter",
+                signatureUrl: "https://catalog.example.com/x.manifest.sig",
+                slug: "counter",
+                version: "1.0.0",
+            },
+        ]);
 
         const result = await verifyCatalogIndex({
             indexBytes,
@@ -290,7 +300,7 @@ describe(verifyCatalogIndex, () => {
             signature: { keyId: "k1", signature: await sign(key, INDEX_SIGNING_DOMAIN, indexBytes) },
         });
 
-        expect(result).toMatchObject({ error: { code: "INVALID_INDEX" }, ok: false });
+        expect(result).toMatchObject({ error: { code: "INVALID_INDEX", message: "app counter needs an https artifactUrl" }, ok: false });
     });
 
     it("refuses an index older than the replay window", async () => {

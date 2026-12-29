@@ -1,3 +1,4 @@
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import type { MultipartBucket, MultipartUpload, UploadedPart } from "../../src/backup/multipart";
 
 /**
@@ -102,7 +103,7 @@ const s3Error = (status: number, code: string): Response => new Response(element
 const listObjects = (objects: Map<string, StoredObject>, url: URL, pageSize: number): Response => {
     const prefix = url.searchParams.get("prefix") ?? "";
     const start = Number(url.searchParams.get("continuation-token") ?? "0");
-    const matching = [...objects.keys()].filter((name) => name.startsWith(prefix)).toSorted((a, b) => a.localeCompare(b));
+    const matching = [...objects.keys()].filter((name) => name.startsWith(prefix)).toSorted(compareCodeUnits);
     const page = matching.slice(start, start + pageSize);
     const truncated = start + page.length < matching.length;
     const contents = page.map((name) =>

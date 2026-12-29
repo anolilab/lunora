@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../../lunora/_generated/api";
 import type { ObservationSpan, WaterfallSpan } from "../telemetry/trace-tree";
 import { buildTraceTree } from "../telemetry/trace-tree";
+import { archiveContextKey } from "./archive-context-key";
 import { ColumnHeader } from "./ColumnHeader";
 import { CrossTabLink } from "./CrossTabLink";
 import { formatMs, formatTime } from "./format";
@@ -230,17 +231,17 @@ interface ArchiveBackfill {
  * columnar archive (`traces.listArchived`, an action).
  *
  * The result is keyed by the browse context, so a response that arrives after
- * the user changed deployment or range is ignored rather than rendered — the
+ * the user changed deployment, filter or range is ignored rather than rendered — the
  * same staleness guard the per-trace archive fetch uses, and the reason neither
  * needs a reset effect. Fails open to an empty list: an unconfigured archive
  * should read as "nothing older", not as an error.
  */
-const useArchiveBackfill = (context: { deploymentId: string; from: number; organizationId: OrgId; to: number }): ArchiveBackfill => {
+const useArchiveBackfill = (context: { deploymentId: string; errorOnly: boolean; from: number; organizationId: OrgId; to: number }): ArchiveBackfill => {
     const client = useLunora();
-    const { deploymentId, from, organizationId, to } = context;
+    const { errorOnly, from, organizationId, to } = context;
     const [olderArchive, setOlderArchive] = useState<{ key: string; traces: ArchivedTraceRow[] } | undefined>(undefined);
     const [loadingOlder, setLoadingOlder] = useState(false);
-    const archiveKey = `${deploymentId}:${String(from)}:${String(to)}`;
+    const archiveKey = archiveContextKey(context);
 
     const loadOlderFromArchive = (): void => {
         setLoadingOlder(true);
@@ -249,7 +250,7 @@ const useArchiveBackfill = (context: { deploymentId: string; from: number; organ
             // flag afterwards runs on exactly the same paths — and React Compiler cannot
             // lower a `finally`, which would opt this hook out of memoization entirely.
             try {
-                const rows = await client.action(api.traces.listArchived, { from, organizationId, to });
+                const rows = await client.action(api.traces.listArchived, { errorOnly, from, organizationId, to });
 
                 setOlderArchive({ key: archiveKey, traces: rows });
             } catch {
@@ -350,7 +351,7 @@ const ArchiveFooter = ({
     if (!loaded) {
         return (
             <Button className="self-start" disabled={loading} onClick={onLoad} size="sm" variant="outline">
-                {loading ? "[Loading…]" : "Load older from archive"}
+                {loading ? "[Loading…]" : "Load older from archive (all deployments)"}
             </Button>
         );
     }
@@ -411,7 +412,7 @@ export const TracesSection = ({ focusTraceId, organizationId, preloaded }: Secti
     const d1Empty = traceId !== "" && spans?.length === 0;
     const archivedSpans = useArchivedSpans({ hotSpansEmpty: d1Empty, organizationId, traceId });
 
-    const { loadOlderFromArchive, loadingOlder, olderTraces } = useArchiveBackfill({ deploymentId, from, organizationId, to });
+    const { loadOlderFromArchive, loadingOlder, olderTraces } = useArchiveBackfill({ deploymentId, errorOnly, from, organizationId, to });
 
     const { archivedIds, archivedRows, rows } = mergeTraceRows(traces, olderTraces);
 

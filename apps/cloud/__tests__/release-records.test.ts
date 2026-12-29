@@ -45,7 +45,7 @@ const makeCtx = (
     };
     const matches = (row: Row, where: Row): boolean => Object.entries(where).every(([key, value]) => row[key] === value);
     const findMany = (table: string) => (args?: { where?: Row }) =>
-        Promise.resolve({ page: (tables[table] ?? []).filter((row) => matches(row, args?.where ?? {})) });
+        Promise.resolve({ continueCursor: null, isDone: true, page: (tables[table] ?? []).filter((row) => matches(row, args?.where ?? {})) });
 
     // `activate`/`rollback` carry `.use(rateLimit("machine"))`, and `.handler`
     // runs the middleware chain — so the double also has to satisfy the limiter's

@@ -900,10 +900,9 @@ export const SUPERSEDED_RETENTION = 3;
  */
 export const pruneSuperseded = internalMutation.mutation(async ({ ctx: context }): Promise<{ pruned: number }> => {
     const { now } = context;
-    // Filter in the QUERY, not after it. `findMany({})` returns one 1000-row page, so
-    // filtering afterwards meant live/failed/destroyed rows could fill the page and
-    // starve the superseded ones this prune exists to collect.
-    const { page: superseded } = await context.db.deployments.findMany({ where: { status: "superseded" } });
+    // Filtered in the query, so live and destroyed rows are not read, and drained: the releases
+    // kept per alias stay `superseded`, so with enough aliases they alone fill a page.
+    const superseded = await collectAll<DeploymentRow>((cursor) => context.db.deployments.findMany({ cursor, where: { status: "superseded" } }));
 
     const byProjectKind = new Map<string, DeploymentRow[]>();
 
@@ -938,9 +937,9 @@ export const pruneSuperseded = internalMutation.mutation(async ({ ctx: context }
  */
 export const cleanupExpiredPreviews = internalMutation.mutation(async ({ ctx: context }): Promise<{ destroyed: number }> => {
     const { now } = context;
-    const { page } = await context.db.deployments.findMany({ where: { kind: "preview" } });
-
-    const expired = page.filter((deployment) => deployment.status !== "destroyed" && deployment.expiresAt != null && deployment.expiresAt < now);
+    // Filtered in the query: destroyed previews are kept, so they would fill the page and hide the
+    // expired ones. Every row read here is destroyed below, so a backlog past one page drains over later runs.
+    const { page: expired } = await context.db.deployments.findMany({ where: { expiresAt: { lt: now }, kind: "preview", status: { ne: "destroyed" } } });
 
     // One name lookup per project, all at once, rather than one per expired preview.
     const projectIds = [...new Set(expired.map((deployment) => deployment.projectId))];

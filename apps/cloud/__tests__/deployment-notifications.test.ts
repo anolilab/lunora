@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Id } from "../lunora/_generated/dataModel";
 import type { MutationCtx } from "../lunora/_generated/server";
 import { activate, cleanupExpiredPreviews, updateStatus } from "../lunora/deployments";
+import { matches } from "./_helpers/fake-ctx";
 import withRateLimitStore from "./support/rate-limit-db";
 
 type Row = Record<string, unknown>;
@@ -28,7 +29,7 @@ const makeCtx = (
     const filtered = (source: Row[], args?: { where?: Row }): { page: Row[] } => {
         const where = args?.where ?? {};
 
-        return { page: source.filter((row) => Object.entries(where).every(([key, value]) => row[key] === value)) };
+        return { page: source.filter((row) => matches(row, where)) };
     };
 
     const database = {
