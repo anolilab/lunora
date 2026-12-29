@@ -35,8 +35,6 @@
     "packages/config/__tests__/studio-host/middleware.test.ts",
     "packages/config/__tests__/studio-host/transport-guard.test.ts",
     "packages/container/__tests__/__stubs__/cloudflare-workers.ts",
-    "packages/do/__tests__/shard-do.idempotency.test.ts",
-    "packages/do/__tests__/tracing.test.ts",
     "packages/hyperdrive/__tests__/global-mysql.integration.test.ts",
     "packages/observability/__tests__/metric-buffer.test.ts",
     "packages/ratelimit/__tests__/ip-rate-limit-key.test.ts",
@@ -51,6 +49,5 @@
     "packages/studio/__tests__/features/traces/traces-panel.test.tsx",
     "packages/studio/__tests__/setup-reactflow.ts",
     "packages/svelte/__tests__/auth-gate-contract.test.ts",
-    "packages/vue/__tests__/auth-gates.test.ts",
-    "shared/sql-assistant.ts"
+    "packages/vue/__tests__/auth-gates.test.ts"
 ]
