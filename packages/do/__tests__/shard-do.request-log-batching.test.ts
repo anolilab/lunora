@@ -18,8 +18,8 @@ const rowCount = (database: ReturnType<typeof createSqliteExec>): number => {
 
 /**
  * Successful request-log rows are buffered in production and written as one
- * batch every 64 dispatches (fewer when a lower metrics flush interval is configured)
- * or one second after the first one, before any error row, and before every read of
+ * batch every `min(metricsFlushEvery(), 64)` dispatches (64 by default) or one second
+ * after the first one, before any error row, and before every read of
  * `__lunora_reqlog__`. A development environment
  * writes through. This suite pins the order, the flush points, and that a batch
  * of successes, like a single success, never marks the table changed: only an
@@ -80,6 +80,15 @@ class BufferShard extends ShardDO {
         super.recordChangedTable(table);
     }
 }
+
+/** Dispatches counted in the durable metric tables; 0 while nothing has created them. */
+const metricRequests = (database: ReturnType<typeof createSqliteExec>): number => {
+    try {
+        return readFunctionMetricsTotals(database.sql).requests;
+    } catch {
+        return 0;
+    }
+};
 
 const ADMIN_TOKEN = "s3cret-admin";
 
@@ -251,21 +260,13 @@ describe("shardDO request-log batching", () => {
         await withShard({}, async (shard, database) => {
             await dispatchMany(shard, 3);
 
-            const metricRequests = (): number => {
-                try {
-                    return readFunctionMetricsTotals(database.sql).requests;
-                } catch {
-                    return 0;
-                }
-            };
-
             expect(rowCount(database)).toBe(0);
-            expect(metricRequests()).toBe(0);
+            expect(metricRequests(database)).toBe(0);
 
             shard.flushBeforeClose();
 
             expect(paths(database)).toStrictEqual(["q:0", "q:1", "q:2"]);
-            expect(metricRequests()).toBe(3);
+            expect(metricRequests(database)).toBe(3);
         });
     });
 
@@ -392,6 +393,59 @@ describe("shardDO request-log batching", () => {
             vi.advanceTimersByTime(1);
 
             expect(paths(database)).toStrictEqual(["q:lonely"]);
+        });
+    });
+
+    it("writes the metric counters of a finished burst with the log batch, so a shard that goes quiet keeps them", async () => {
+        expect.assertions(2);
+
+        await withShard({}, async (shard, database) => {
+            await dispatchMany(shard, 20);
+
+            expect(metricRequests(database)).toBe(0);
+
+            vi.advanceTimersByTime(1000);
+
+            expect(metricRequests(database)).toBe(20);
+        });
+    });
+
+    it("leaves fewer than eight counters, and any configured interval, to the next metric write", async () => {
+        expect.assertions(4);
+
+        await withShard({}, async (shard, database) => {
+            await dispatchMany(shard, 7);
+            vi.advanceTimersByTime(1000);
+
+            expect(rowCount(database)).toBe(7);
+            expect(metricRequests(database)).toBe(0);
+        });
+
+        await withShard({ LUNORA_METRICS_FLUSH_EVERY: "50" }, async (shard, database) => {
+            await dispatchMany(shard, 20);
+            vi.advanceTimersByTime(1000);
+
+            expect(rowCount(database)).toBe(20);
+            expect(metricRequests(database)).toBe(0);
+        });
+    });
+
+    it("holds the metric counters back while the host refuses the log batch, then writes both", async () => {
+        expect.assertions(3);
+
+        await withShard({}, async (shard, database, probe) => {
+            // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
+            probe.refuseInsert = (attempt) => attempt === 1;
+
+            await dispatchMany(shard, 20);
+            vi.advanceTimersByTime(1000);
+
+            expect(metricRequests(database)).toBe(0);
+
+            vi.advanceTimersByTime(1000);
+
+            expect(rowCount(database)).toBe(20);
+            expect(metricRequests(database)).toBe(20);
         });
     });
 

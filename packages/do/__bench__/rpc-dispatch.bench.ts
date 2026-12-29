@@ -4,7 +4,7 @@ import { beforeAll, describe, test } from "vitest";
 import { batchedAsync } from "../../../tools/bench-batch";
 import type { QueryReadScope } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
-import { FLUSH_CYCLE, freezeDate, makeCdcShardFixture, messagesBenchSchema } from "./shared";
+import { FLUSH_CYCLE, FLUSH_CYCLE_ENV, freezeDate, makeCdcShardFixture, messagesBenchSchema } from "./shared";
 
 /**
  * One `/rpc` dispatch through `ShardDO.fetch`, end to end on a CDC shard over
@@ -66,7 +66,7 @@ let sent = 0;
 beforeAll(async () => {
     const { state } = makeCdcShardFixture(messagesBenchSchema);
 
-    shard = new RpcBenchShard(state, {});
+    shard = new RpcBenchShard(state, FLUSH_CYCLE_ENV);
 
     for (let index = 0; index < 200; index += 1) {
         // eslint-disable-next-line no-await-in-loop -- sequential seed keeps the fixture deterministic

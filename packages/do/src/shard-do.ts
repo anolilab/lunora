@@ -3662,7 +3662,7 @@ abstract class ShardDO {
     /**
      * Successful request-log rows not yet written, in dispatch order, each already
      * deploy-attributed and timestamped at its dispatch. Written as one batch once it
-     * holds {@link REQUEST_LOG_MAX_BATCH} entries (fewer when a lower metrics flush interval is configured) or
+     * holds `min(metricsFlushEvery(), REQUEST_LOG_MAX_BATCH)` entries or
      * {@link REQUEST_LOG_FLUSH_DELAY_MS} after the first entry arrived, whichever
      * comes first, and before any error or container row and every read of
      * `__lunora_reqlog__` (see {@link ShardDO.flushRequestLog}). So a success row is
@@ -14642,12 +14642,7 @@ abstract class ShardDO {
         // their own write, which carries the batch with it.
         let deferred = false;
 
-        // Unlike the metric counters, waiting rows are written by a timer and survive a host refusal, so without a
-        // configured interval a burst may fill the whole batch: the one-second window bounds what an eviction loses.
-        if (
-            !buffered ||
-            this.pendingRequestLog.length >= Math.min(this.functionMetrics.configuredFlushEvery() ?? REQUEST_LOG_MAX_BATCH, REQUEST_LOG_MAX_BATCH)
-        ) {
+        if (!buffered || this.pendingRequestLog.length >= Math.min(this.functionMetrics.metricsFlushEvery(), REQUEST_LOG_MAX_BATCH)) {
             deferred = this.writePendingRequestLog(config.retention);
         } else if (this.pendingRequestLog.length > 0) {
             this.armRequestLogTimer();
@@ -14705,6 +14700,9 @@ abstract class ShardDO {
 
             return true;
         }
+
+        // Only now: a metric delta the host refuses is dropped, and it has just accepted these rows.
+        this.functionMetrics.flushAfterBurst();
 
         return false;
     }
