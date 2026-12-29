@@ -438,12 +438,20 @@ export const decodeTracePayloadProto = (bytes: Uint8Array): OtlpTracePayload => 
     return { resourceSpans } as OtlpTracePayload;
 };
 
+/** A LogRecord's timestamps, by field number: the event's own, and when the collector saw it. */
+const LOG_TIME_FIELDS: ReadonlyMap<number, string> = new Map([
+    [1, "timeUnixNano"],
+    [11, "observedTimeUnixNano"],
+]);
+
 const readLogRecord = (reader: Reader): Record<string, unknown> => {
     const record: Record<string, unknown> = { attributes: [] as KeyValue[] };
 
     eachField(reader, (field, wire) => {
-        if (field === 1 && wire === WIRE_FIXED64) {
-            record.timeUnixNano = reader.fixed64String();
+        const time = LOG_TIME_FIELDS.get(field);
+
+        if (time !== undefined && wire === WIRE_FIXED64) {
+            record[time] = reader.fixed64String();
         } else if (field === 2 && wire === WIRE_VARINT) {
             record.severityNumber = reader.varintNumber();
         } else if (field === 3 && wire === WIRE_LEN) {

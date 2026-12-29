@@ -127,21 +127,26 @@ const reapStale = async (database: ControlPlaneDatabase, rows: StoredBackupRow[]
 const snapshotOne = async (deps: TenantBackupSweepDeps, deployment: BackupTargetRow & { alias: string }): Promise<boolean> => {
     const { bucket, database, now } = deps;
     const key = tenantBackupKey(deployment.organizationId, deployment.alias, now);
-    const id = String(
-        await database.insert("tenantBackups", {
-            alias: deployment.alias,
-            createdAt: now,
-            deploymentId: deployment._id,
-            key,
-            operation: "backup",
-            organizationId: deployment.organizationId,
-            projectId: deployment.projectId, // secret-scanner:allow -- domain field name
-            status: "running",
-            trigger: "scheduled",
-        }),
-    );
+    // Unset while the row is not written: a failed insert leaves nothing to mark failed.
+    let recorded: string | undefined;
 
     try {
+        const id = String(
+            await database.insert("tenantBackups", {
+                alias: deployment.alias,
+                createdAt: now,
+                deploymentId: deployment._id,
+                key,
+                operation: "backup",
+                organizationId: deployment.organizationId,
+                projectId: deployment.projectId, // secret-scanner:allow -- domain field name
+                status: "running",
+                trigger: "scheduled",
+            }),
+        );
+
+        recorded = id;
+
         const send = await deps.senderFor(deployment);
 
         if (!send) {
@@ -167,7 +172,10 @@ const snapshotOne = async (deps: TenantBackupSweepDeps, deployment: BackupTarget
         const reason = describe(error);
 
         deps.log?.(`[tenant-backup] ${deployment.alias} failed: ${reason}`);
-        await database.patch("tenantBackups", id, { completedAt: Date.now(), error: reason, status: "failed" }).catch(() => undefined);
+
+        if (recorded !== undefined) {
+            await database.patch("tenantBackups", recorded, { completedAt: Date.now(), error: reason, status: "failed" }).catch(() => undefined);
+        }
 
         return false;
     }

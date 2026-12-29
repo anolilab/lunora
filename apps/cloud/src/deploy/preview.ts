@@ -14,11 +14,15 @@ const slugify = (input: string): string => {
         value = value.slice(1);
     }
 
+    // Capped between the two trims: the cut can land on a dash, and an alias may not end in
+    // one. The leading trim comes first, because these names identify previews that exist.
+    value = value.slice(0, 40);
+
     while (value.endsWith("-")) {
         value = value.slice(0, -1);
     }
 
-    return value.slice(0, 40);
+    return value;
 };
 
 /** Deterministic dispatch-namespace script id for a project's branch preview. */
