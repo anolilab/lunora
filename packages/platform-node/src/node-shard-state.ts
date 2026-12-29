@@ -37,6 +37,8 @@ export interface NodeShardState {
      * `ShardHost.runShared`: one shared connection has no input gate, so a query has to wait for an open mutation here.
      */
     runShared?: <T>(function_: () => Promise<T>) => Promise<T>;
+    /** A connection ends with the process that holds it, so `ShardDO` keeps nothing with a socket for a later wake. */
+    socketsHibernate: false;
     storage: {
         delete: (key: string | ReadonlyArray<string>) => Promise<boolean>;
         deleteAlarm: () => Promise<void>;
@@ -96,6 +98,7 @@ export const createNodeShardState = (shard: NodeShard, onBlockConcurrency?: (wor
         // `ShardDO` reads `id.name` to detect the root shard (`__root__`), so
         // this has to carry the real key rather than an opaque id.
         id: { name: shard.shardKey },
+        socketsHibernate: false,
         storage: {
             delete: (key: string | ReadonlyArray<string>) => (Array.isArray(key) ? shard.kv.deleteMany(key) : shard.kv.delete(key as string)),
             deleteAlarm: async () => {
