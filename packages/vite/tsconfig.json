@@ -2,9 +2,10 @@
     "extends": "../../tsconfig.base.json",
     "compilerOptions": {
         "moduleResolution": "bundler",
+        // Only checked, never emitted: packem builds the package. An output layout would have to span
+        // the benches' `../../../tools` import, and without one TypeScript refuses their `.mjs` helper.
+        "noEmit": true,
         "types": ["node"]
-        // No `outDir`/`rootDir` (matching `@lunora/errors`): `lint:types` is `--noEmit` and the real
-        // build is packem, and a set `rootDir` raises TS6059 for the benches' `../../../tools` import.
     },
     "include": ["src/**/*", "__tests__/**/*", "__bench__/**/*"],
     "exclude": ["__tests__/fixtures/**", "**/__fixtures__/**"]
