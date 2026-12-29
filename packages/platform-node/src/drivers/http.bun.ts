@@ -13,7 +13,6 @@ import { serve } from "bun";
 import type { DrainOptions, DrainResult } from "../drain-deadline";
 import { settlesBefore, startDrainDeadline } from "../drain-deadline";
 import type { NodeClientEnd, NodeSocketTransport, OutboundFrame } from "../node-socket-pair";
-import { takeUpgradeClient } from "../node-socket-pair";
 import { describeRequest, drainTimedOut, isEventStream, logHandlerFailure, MAX_INBOUND_FRAME_BYTES, readChunks, requestUrl, urlHost } from "./http-shared";
 import type { StartHttpListener } from "./http-types";
 
@@ -170,7 +169,7 @@ interface RunningRequest {
 }
 
 // eslint-disable-next-line @typescript-eslint/require-await -- `Bun.serve` listens before it returns; the Node driver has to wait for that
-const startHttpListener: StartHttpListener = async ({ fetch, host, origin: configured, port }) => {
+const startHttpListener: StartHttpListener = async ({ fetch, host, origin: configured, port, takeUpgradeClient }) => {
     const running = new Set<RunningRequest>();
     /** Event streams still open: endless by design, so a drain does not wait for them. */
     let eventStreams = 0;

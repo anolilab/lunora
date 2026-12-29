@@ -13,7 +13,6 @@ import { WebSocketServer } from "ws";
 
 import type { DrainOptions, DrainResult } from "../drain-deadline";
 import { settlesBefore, startDrainDeadline } from "../drain-deadline";
-import { takeUpgradeClient } from "../node-socket-pair";
 import { describeRequest, drainTimedOut, isEventStream, logHandlerFailure, MAX_INBOUND_FRAME_BYTES, readChunks, requestUrl, urlHost } from "./http-shared";
 import type { StartHttpListener } from "./http-types";
 
@@ -271,7 +270,7 @@ const writeRefusal = async (response: Response, socket: Duplex): Promise<void> =
 
 /** Serve `options.fetch` over `node:http`. Resolves once the server is listening. */
 const startHttpListener: StartHttpListener = async (options) => {
-    const { host, origin: configured } = options;
+    const { host, origin: configured, takeUpgradeClient } = options;
 
     // `noServer`: the HTTP listener owns the upgrade, so the worker's own checks run before any handshake is written.
     const webSockets = new WebSocketServer({ maxPayload: MAX_INBOUND_FRAME_BYTES, noServer: true });

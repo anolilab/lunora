@@ -246,6 +246,8 @@ const writeFixture = (root: string, options: FixtureOptions = {}): void => {
 
 export const greeting = query.query(async (): Promise<string> => "from the container");
 
+export const all = query.query(async ({ ctx }) => ctx.db.query("notes").take(10));
+
 export const add = mutation.input({ text: v.string() }).mutation(async ({ args, ctx }) => ctx.db.insert("notes", { text: args.text }));
 `,
         "utf8",
@@ -517,6 +519,53 @@ describe("lunora deploy --target node", () => {
                 await expect(callFunction(origin, "notes:greeting")).resolves.toStrictEqual({ result: "from the container" });
                 // A write lands in the shard's SQLite under LUNORA_DATA_DIR, so the request reached a real ShardDO.
                 await expect(callFunction(origin, "notes:add", { text: "hello" })).resolves.toStrictEqual({ result: expect.any(String) });
+            } finally {
+                run.child.kill("SIGTERM");
+                await run.exited;
+            }
+        });
+
+        // Against the built platform-node, not its source: a build that splits the listener from the upgrades it completes serves every
+        // request and no socket.
+        it("pushes a write to a live subscriber over its WebSocket", async () => {
+            expect.assertions(2);
+
+            const run = startServer(artifact, dataDirectory());
+
+            try {
+                const origin = await run.listening;
+                const socket = new WebSocket(`${origin.replace("http", "ws")}/_lunora/ws`);
+                const frames: string[] = [];
+                const subscribed = Promise.withResolvers<undefined>();
+                const pushed = Promise.withResolvers<undefined>();
+
+                socket.addEventListener("message", (event) => {
+                    const frame = JSON.parse(String(event.data)) as { data?: { text: string }[]; type: string };
+
+                    if (frame.type !== "data") {
+                        return;
+                    }
+
+                    frames.push((frame.data ?? []).map((note) => note.text).join(","));
+                    (frames.length === 1 ? subscribed : pushed).resolve(undefined);
+                });
+                socket.addEventListener("open", () => {
+                    socket.send(JSON.stringify({ caps: [], clientId: "test", id: "connect", type: "connect" }));
+                    socket.send(JSON.stringify({ id: "sub_1", query: { args: {}, functionPath: "notes:all", table: "notes:all" }, type: "subscribe" }));
+                });
+                socket.addEventListener("error", () => {
+                    subscribed.reject(new Error("the WebSocket handshake failed"));
+                });
+
+                await subscribed.promise;
+
+                await expect(callFunction(origin, "notes:add", { text: "live" })).resolves.toStrictEqual({ result: expect.any(String) });
+
+                await pushed.promise;
+
+                expect(frames).toStrictEqual(["", "live"]);
+
+                socket.close();
             } finally {
                 run.child.kill("SIGTERM");
                 await run.exited;

@@ -12,6 +12,7 @@
 import startHttpListener from "#http";
 
 import type { NodeHttpServer } from "./drivers/http-types";
+import { takeUpgradeClient } from "./node-socket-pair";
 
 /** The origin of a configured public base URL. Only http and https are served, so anything else is a configuration error. */
 const publicOrigin = (value: string): string => {
@@ -42,7 +43,7 @@ export const createNodeHttpServer = async (options: NodeHttpServerOptions): Prom
         );
     }
 
-    return startHttpListener({ fetch: options.fetch, host, origin: configured, port: options.port ?? 0 });
+    return startHttpListener({ fetch: options.fetch, host, origin: configured, port: options.port ?? 0, takeUpgradeClient });
 };
 
 /** Options for {@link createNodeHttpServer}. */

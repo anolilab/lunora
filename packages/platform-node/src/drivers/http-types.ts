@@ -1,4 +1,5 @@
 import type { DrainOptions, DrainResult } from "../drain-deadline";
+import type { NodeClientEnd } from "../node-socket-pair";
 
 /** A listening server. */
 export interface NodeHttpServer {
@@ -25,6 +26,12 @@ export interface HttpListenerOptions {
     origin: string | undefined;
     /** `0` for a free ephemeral port. */
     port: number;
+
+    /**
+     * The client end an accepted upgrade's response carries. Handed in, not imported: the pending upgrades live in a module-level
+     * map, and a driver is built as a file of its own, so an import would give it a second, always empty copy.
+     */
+    takeUpgradeClient: (response: Response) => NodeClientEnd | undefined;
 }
 
 /**
