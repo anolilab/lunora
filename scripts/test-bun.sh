@@ -11,10 +11,24 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUN="${BUN:-$(command -v bun)}"
+BUN="${BUN:-$(command -v bun || true)}"
+
+if [[ -z "$BUN" ]]; then
+    echo "ERROR: no bun on PATH. Install it, or name one: BUN=/path/to/bun pnpm run test:bun" >&2
+    exit 1
+fi
+
 export LUNORA_TEST_RUNTIME=bun
 
 run_suite() {
+    # vitest passes over a file filter that matches nothing as long as another one matches, so a renamed suite would just stop running.
+    for argument in "${@:2}"; do
+        if [[ "$argument" != -* && ! -f "$REPO_ROOT/packages/$1/$argument" ]]; then
+            echo "ERROR: packages/$1/$argument does not exist, so update the suites listed in $0" >&2
+            exit 1
+        fi
+    done
+
     echo "==> $1 on Bun $("$BUN" --version)"
     # `native`: Vite's own config loader hooks `import.meta.resolve` in a way Bun does not support, and Bun reads TypeScript itself.
     (cd "$REPO_ROOT/packages/$1" && "$BUN" --bun node_modules/vitest/vitest.mjs run --configLoader native "${@:2}")

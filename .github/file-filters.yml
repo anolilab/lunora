@@ -342,6 +342,7 @@ templates:
     - "packages/**"
     - "shared/**"
     - "scripts/template-build-smoke.sh"
+    - "scripts/pack-workspace.mjs"
     - "pnpm-lock.yaml"
     - "pnpm-workspace.yaml"
     # `test:templates` is a root script.
@@ -364,6 +365,7 @@ templates_expo:
     - "packages/**"
     - "shared/**"
     - "scripts/template-build-smoke.sh"
+    - "scripts/pack-workspace.mjs"
     - "pnpm-lock.yaml"
     - "pnpm-workspace.yaml"
     # `test:templates` is a root script.

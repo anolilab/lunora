@@ -12,6 +12,17 @@ export const expectEqual = (actual, expected, what) => {
     console.log("    ok: %s", what);
 };
 
+/** What `messages:list` returns for `channelId`, asked for without a client. */
+export const listMessages = async (url, channelId) => {
+    const response = await fetch(`${url}/_lunora/rpc`, {
+        body: JSON.stringify({ args: { channelId }, functionPath: "messages:list" }),
+        headers: { "content-type": "application/json" },
+        method: "POST",
+    });
+
+    return (await response.json()).result;
+};
+
 /** Whether a WebSocket frame is a subscription's result holding the message `text`. The channel's name holds it too. */
 const deliversMessage = (frame, text) => {
     const { data, type } = JSON.parse(frame);
@@ -40,19 +51,18 @@ export const checkClient = async (project, url, text) => {
     const { LunoraClient } = await import(Bun.resolveSync("@lunora/client", project));
     // Counted on the socket itself, so an answer the client polled over HTTP does not pass.
     let pushes = 0;
-    const NativeWebSocket = globalThis.WebSocket;
 
-    globalThis.WebSocket = class extends NativeWebSocket {
+    class CountingWebSocket extends WebSocket {
         constructor(...parameters) {
             super(...parameters);
             this.addEventListener("message", (event) => {
                 pushes += deliversMessage(event.data, text) ? 1 : 0;
             });
         }
-    };
+    }
 
     const writer = new LunoraClient({ url });
-    const reader = new LunoraClient({ url });
+    const reader = new LunoraClient({ url, WebSocket: CountingWebSocket });
     const channelId = `smoke-${text}`;
 
     try {
@@ -74,6 +84,5 @@ export const checkClient = async (project, url, text) => {
     } finally {
         writer.close();
         reader.close();
-        globalThis.WebSocket = NativeWebSocket;
     }
 };

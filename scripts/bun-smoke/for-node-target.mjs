@@ -2,21 +2,13 @@
  * Make the standalone scaffold in the working directory servable by `--target node`: the template also binds two Durable Objects
  * only Cloudflare has (the shard registry and the admin-token revocations), which that target refuses on any runtime.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { editFile } from "./edit-file.mjs";
 
-const removeAll = (path, patterns) => {
-    let text = readFileSync(path, "utf8");
-
-    for (const pattern of patterns) {
-        if (!pattern.test(text)) {
-            throw new Error(`${path} has nothing matching ${pattern}; the template changed, so update this script`);
-        }
-
-        text = text.replace(pattern, "");
-    }
-
-    writeFileSync(path, text);
-};
+const removeAll = (path, patterns) =>
+    editFile(
+        path,
+        patterns.map((pattern) => [pattern, ""]),
+    );
 
 removeAll("wrangler.jsonc", [
     /\{\s*"name": "SHARD_REGISTRY",\s*"class_name": "ShardRegistryDO"\s*\},?/u,

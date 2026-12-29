@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 
-import { checkClient, expectEqual } from "./client-check.mjs";
+import { checkClient, expectEqual, listMessages } from "./client-check.mjs";
 
 const project = process.argv[2];
 
@@ -22,7 +22,7 @@ const url = `http://127.0.0.1:${port}`;
 const data = mkdtempSync(join("..", "data-"));
 
 const start = async () => {
-    const child = spawn("bun", ["server.mjs"], {
+    const child = spawn("bun", ["--no-install", "server.mjs"], {
         env: { ...process.env, HOST: "127.0.0.1", LUNORA_DATA_DIR: data, LUNORA_ORIGIN_URL: url, PORT: String(port) },
         stdio: ["ignore", "pipe", "inherit"],
     });
@@ -67,15 +67,10 @@ const withServer = async (work) => {
 expectEqual(await withServer(async () => checkClient(project, url, "first-run")), 0, "SIGTERM drained the server and it exited 0");
 
 await withServer(async () => {
-    const response = await fetch(`${url}/_lunora/rpc`, {
-        body: JSON.stringify({ args: { channelId: "smoke-first-run" }, functionPath: "messages:list" }),
-        headers: { "content-type": "application/json" },
-        method: "POST",
-    });
-    const { result } = await response.json();
+    const { messages } = await listMessages(url, "smoke-first-run");
 
     expectEqual(
-        result.messages.map((message) => message.text),
+        messages.map((message) => message.text),
         ["first-run"],
         "the data is there after a restart",
     );

@@ -3,18 +3,10 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
-import { checkClient, expectEqual } from "./client-check.mjs";
+import { checkClient, expectEqual, listMessages } from "./client-check.mjs";
+import { editFile } from "./edit-file.mjs";
 
 const lunora = (...parameters) => execFileSync("bun", ["x", "lunora", ...parameters], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
-const list = async (url) => {
-    const response = await fetch(`${url}/_lunora/rpc`, {
-        body: JSON.stringify({ args: { channelId: "reload" }, functionPath: "messages:list" }),
-        headers: { "content-type": "application/json" },
-        method: "POST",
-    });
-
-    return (await response.json()).result?.channelId;
-};
 
 /** Resolves once the dev server logs that it serves an edit, and rejects when it logs that it cannot, or exits. */
 const reloaded = async ({ logFile, pid }) => {
@@ -62,10 +54,10 @@ try {
     const file = "lunora/messages.ts";
     const source = readFileSync(file, "utf8");
 
-    writeFileSync(file, source.replace("return { channelId: args.channelId, messages };", "return { channelId: `edited ${args.channelId}`, messages };"));
+    editFile(file, [["return { channelId: args.channelId, messages };", "return { channelId: `edited ${args.channelId}`, messages };"]]);
 
     await reloaded(state);
-    expectEqual(await list(url), "edited reload", "an edited function is served after a reload");
+    expectEqual((await listMessages(url, "reload")).channelId, "edited reload", "an edited function is served after a reload");
     writeFileSync(file, source);
 } catch (error) {
     console.error(lunora("dev", "logs"));

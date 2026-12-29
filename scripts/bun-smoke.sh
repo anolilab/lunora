@@ -20,7 +20,13 @@ REAL_HOME="$HOME"
 DOCKER_BIN="$(dirname "$(command -v docker || echo /usr/bin/docker)")"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUN="${BUN:-$(command -v bun)}"
+BUN="${BUN:-$(command -v bun || true)}"
+
+if [[ -z "$BUN" ]]; then
+    echo "ERROR: no bun on PATH. Install it, or name one: BUN=/path/to/bun $0" >&2
+    exit 1
+fi
+
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/lunora-bun-XXXXXX")"
 
 cleanup() {
@@ -67,13 +73,26 @@ bun "$REPO_ROOT/scripts/bun-smoke/use-tarballs.mjs" "$SCRATCH/overrides.json"
 
 echo "==> bun install"
 bun install
-test -f bun.lock
+
+# An override that did not apply means this run tests the published package, yet looks like success.
+leaked="$(grep -oE '\["(@lunora/[a-z0-9-]+|lunorash)@[0-9][^"]*"' bun.lock || true)"
+
+if [[ -n "$leaked" ]]; then
+    echo "ERROR: these base packages came from the registry instead of the packed tarballs:" >&2
+    echo "$leaked" >&2
+    exit 1
+fi
 
 echo "==> codegen, typecheck, doctor"
 bun run codegen
 bun x tsc --noEmit
 bun x lunora doctor --format json > "$SCRATCH/doctor.json" || true
 grep -q '"runtime-bun-ok"' "$SCRATCH/doctor.json"
+
+echo "==> bun test"
+cp "$REPO_ROOT/scripts/bun-smoke/messages.test.ts" .
+bun test messages.test.ts
+rm messages.test.ts
 
 # The template is a demo without auth, which the open-shard gate refuses to deploy.
 echo "==> lunora deploy --dry-run"

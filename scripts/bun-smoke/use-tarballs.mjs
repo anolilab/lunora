@@ -16,6 +16,7 @@ for (const group of ["dependencies", "devDependencies"]) {
 
 manifest.devDependencies["@lunora/client"] = overrides["@lunora/client"];
 manifest.devDependencies["@lunora/platform-node"] = overrides["@lunora/platform-node"];
+manifest.devDependencies["@lunora/testing"] = overrides["@lunora/testing"];
 manifest.devDependencies.esbuild = "^0.28.0";
 manifest.overrides = overrides;
 writeFileSync("package.json", `${JSON.stringify(manifest, undefined, 4)}\n`);
