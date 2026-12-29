@@ -1,4 +1,6 @@
+import { LunoraError } from "@lunora/errors";
 import type { Validator } from "@lunora/values";
+import { encodeWire } from "@lunora/wire";
 
 import applyOutput from "../apply-output";
 import { admitSensitiveArgs, validateArgs } from "../functions";
@@ -14,6 +16,7 @@ import type {
     ArgsValidator,
     ExposeConfig,
     FunctionKind,
+    GuardedHalves,
     InferArgs,
     MutationCtx as MutationContext,
     QueryCtx as QueryContext,
@@ -26,6 +29,7 @@ import type {
     ActionBuilder,
     DataModelInit,
     EmptyArgs,
+    Guard,
     InternalActionBuilder,
     InternalMutationBuilder,
     InternalQueryBuilder,
@@ -40,6 +44,8 @@ interface BuilderState {
     args: ArgsValidator;
     /** Public-surface tag set by `.expose({ rest: true })`; stamped onto the registered function as `fn.expose`. */
     expose?: ExposeConfig;
+    /** The `.guard()` checks of a query, in order; they run before `middlewares`. */
+    guards?: ReadonlyArray<Guard>;
     /** Accumulated `.meta(...)` payload; merged across calls, surfaced to middleware as `ctx.meta` and to tooling via `procedureMeta(fn)`. */
     meta?: Record<string, unknown>;
     middlewares: ReadonlyArray<Middleware<unknown, unknown>>;
@@ -122,6 +128,57 @@ const makeHandler =
 
         return (output ? applyOutput(output, result) : result) as Awaited<R>;
     };
+
+/** The merged return values of `guards`, once each has let the caller through. */
+const runGuards = async (guards: ReadonlyArray<Guard>, context: unknown, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const grant: Record<string, unknown> = {};
+
+    for (const guard of guards) {
+        // eslint-disable-next-line no-await-in-loop -- in order: a later guard may rely on an earlier one having refused
+        const returned: unknown = await guard({ args, ctx: context as QueryContext });
+
+        if (returned !== undefined && (typeof returned !== "object" || returned === null || Array.isArray(returned))) {
+            throw new LunoraError("INTERNAL", "a .guard() must return an object for the handler's `grant`, or nothing. To refuse the caller, throw.");
+        }
+
+        Object.assign(grant, returned);
+    }
+
+    // Callers with an equal grant share a result, which takes a grant that can be compared. Said on every call, not only once the
+    // query is live.
+    try {
+        encodeWire(grant);
+    } catch (error) {
+        throw new LunoraError(
+            "WIRE_ENCODE_FAILED",
+            `.guard() returned a value that cannot be sent: ${error instanceof Error ? error.message : String(error)}`,
+            {
+                cause: error,
+            },
+        );
+    }
+
+    return Object.freeze(grant);
+};
+
+/** The `guarded` halves of a query with guards, and the `handler` that runs both. */
+const makeGuardedHandlers = <R>(
+    state: BuilderState,
+    guards: ReadonlyArray<Guard>,
+    userHandler: (options: { args: Record<string, unknown>; ctx: unknown; grant: Readonly<Record<string, unknown>> }) => Promise<R> | R,
+): { guarded: GuardedHalves; handler: (context: unknown, rawArgs: Record<string, unknown>) => Promise<unknown> } => {
+    const guard: GuardedHalves["guard"] = async (context, rawArgs) => {
+        const parsed = validateArgs(state.args, rawArgs);
+
+        admitSensitiveArgs(context, state.args, parsed);
+
+        return runGuards(guards, withCallContext(context, state.meta, parsed, 0), parsed);
+    };
+    const body: GuardedHalves["body"] = async (context, rawArgs, grant) =>
+        makeHandler(state.args, state.middlewares, ({ args, ctx }) => userHandler({ args, ctx, grant }), state.output, state.meta)(context, rawArgs);
+
+    return { guarded: { body, guard }, handler: async (context, rawArgs) => body(context, rawArgs, await guard(context, rawArgs)) };
+};
 
 /**
  * Wrap a streaming user handler in the same arg-validation + middleware shell
@@ -333,6 +390,20 @@ const makeBuilder = (kind: FunctionKind, state: BuilderState, visibility?: "inte
     return {
         __lunoraProcedure: kind,
         ...(visibility ? { __lunoraVisibility: visibility } : {}),
+        ...(kind === "query"
+            ? {
+                  guard: (guard: Guard) => {
+                      if (state.middlewares.length > 0) {
+                          throw new LunoraError(
+                              "INTERNAL",
+                              ".guard() must come before every .use() step. A .use() step wraps the handler, not the guard, so one in front of it would look as if it covered the check too. Move .guard() up, or do the step's work inside the guard.",
+                          );
+                      }
+
+                      return makeBuilder(kind, { ...state, guards: [...(state.guards ?? []), guard] }, visibility);
+                  },
+              }
+            : {}),
         input: (validators: ArgsValidator) => makeBuilder(kind, { ...state, args: { ...state.args, ...validators } }, visibility),
         [kind]: <R>(userHandler: (options: { args: Record<string, unknown>; ctx: unknown }) => Promise<R> | R) => {
             const rls = collectRls(state.middlewares);
@@ -342,7 +413,9 @@ const makeBuilder = (kind: FunctionKind, state: BuilderState, visibility?: "inte
             return {
                 args: state.args,
                 ...(state.expose ? { expose: state.expose } : {}),
-                handler: makeHandler(state.args, state.middlewares, userHandler, state.output, state.meta),
+                ...(state.guards === undefined
+                    ? { handler: makeHandler(state.args, state.middlewares, userHandler, state.output, state.meta) }
+                    : makeGuardedHandlers(state, state.guards, userHandler)),
                 kind,
                 ...(maskedTables ? { maskedTables } : {}),
                 ...(perDispatch ? { perDispatch } : {}),
@@ -357,7 +430,7 @@ const makeBuilder = (kind: FunctionKind, state: BuilderState, visibility?: "inte
         // as a frozen copy (see `freezeMeta`).
         meta: (value: Record<string, unknown>) => makeBuilder(kind, { ...state, meta: freezeMeta({ ...state.meta, ...value }) }, visibility),
         output: (validator: Validator) => makeBuilder(kind, { ...state, output: validator }, visibility),
-        ...(kind === "query"
+        ...(kind === "query" && state.guards === undefined
             ? {
                   stream: <R>(
                       userHandler: (options: {
@@ -440,7 +513,14 @@ export type {
     ActionBuilder,
     DataModelInit,
     EmptyArgs,
+    GrantOf,
+    Guard,
+    GuardedContext,
+    GuardedQueryBuilder,
+    GuardOptions,
+    GuardResult,
     InternalActionBuilder,
+    InternalGuardedQueryBuilder,
     InternalMutationBuilder,
     InternalQueryBuilder,
     LunoraBuilders,

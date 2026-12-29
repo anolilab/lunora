@@ -321,6 +321,30 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `GrantOf` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `Guard` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `GuardOptions` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `GuardResult` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `GuardedContext` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `GuardedQueryBuilder` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `HttpActionCtx` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -422,6 +446,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `InternalActionBuilder` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `InternalGuardedQueryBuilder` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -6675,6 +6703,30 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `GrantOf` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `Guard` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `GuardOptions` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `GuardResult` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `GuardedContext` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `GuardedQueryBuilder` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `HttpActionCtx` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -6776,6 +6828,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `InternalActionBuilder` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `InternalGuardedQueryBuilder` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -9626,6 +9682,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `GlobalTableReader` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `GuardedHalves` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 

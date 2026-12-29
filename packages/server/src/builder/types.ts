@@ -87,6 +87,86 @@ export type PolicyMiddleware<Required = unknown> = <Context extends Required & {
  */
 export type MiddlewareContext<Context, Args extends ArgsValidator> = Context & { readonly args: Readonly<InferArgs<Args>> };
 
+/** What a guard gets: the call's validated arguments and the query's whole context, caller included. */
+export interface GuardOptions<Args = Record<string, unknown>, Context = QueryContext> {
+    readonly args: Args;
+    readonly ctx: Context;
+}
+
+/** What a guard may return: an object to grant, or nothing. */
+// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- a guard that only throws is declared to return void, which is not assignable to undefined
+export type GuardResult = object | void;
+
+/**
+ * Decides whether a caller may run a query, by throwing when not. What it returns is the `grant` the handler receives: a small
+ * object of values the wire codec accepts, such as `{ role: "admin" }`.
+ */
+export type Guard<Args = Record<string, unknown>, Context = QueryContext, Grant extends GuardResult = GuardResult> = (
+    options: GuardOptions<Args, Context>,
+) => Grant | Promise<Grant>;
+
+/** What a guard adds to the `grant`: its return value, or nothing when it returns none. */
+export type GrantOf<Returned> = Returned extends object ? Returned : unknown;
+
+/** The context behind a guard, without the caller: the result is shared by everyone the guard lets through with an equal grant. */
+export type GuardedContext<Context> = Omit<Context, "auth" | "ip">;
+
+/**
+ * A query builder after `.guard()`. Its handler gets the `grant` and no caller. A `.use()` step still gets the whole context: an
+ * `rls()` policy has to read who is asking, and a query that does is run for each caller rather than shared.
+ */
+export interface GuardedQueryBuilder<Context, Args extends ArgsValidator, Grant, Output = undefined> {
+    readonly __lunoraProcedure: "query";
+
+    /** See {@link QueryBuilder.expose}. */
+    expose: (config: ExposeConfig) => GuardedQueryBuilder<Context, Args, Grant, Output>;
+
+    /** A further guard. They run in order, and a later grant wins over an equal key of an earlier one. */
+    guard: <Returned extends GuardResult>(
+        check: Guard<InferArgs<Args>, Context, Returned>,
+    ) => GuardedQueryBuilder<Context, Args, Grant & GrantOf<Returned>, Output>;
+    input: <A extends ArgsValidator>(validators: A) => GuardedQueryBuilder<Context, A & Args, Grant, Output>;
+
+    /** See {@link QueryBuilder.meta}. */
+    meta: (value: Record<string, unknown>) => GuardedQueryBuilder<Context, Args, Grant, Output>;
+    output: <V extends Validator>(validator: V) => GuardedQueryBuilder<Context, Args, Grant, Infer<V>>;
+    query: [Output] extends [undefined]
+        ? <R>(
+              handler: (options: { args: InferArgs<Args>; ctx: GuardedContext<Context>; grant: Readonly<Grant> }) => Promise<R> | R,
+          ) => RegisteredQuery<Args, Awaited<R>>
+        : (
+              handler: (options: { args: InferArgs<Args>; ctx: GuardedContext<Context>; grant: Readonly<Grant> }) => Output | Promise<Output>,
+          ) => RegisteredQuery<Args, Output>;
+    use: <ContextOut>(middleware: Middleware<MiddlewareContext<Context, Args>, ContextOut>) => GuardedQueryBuilder<ContextOut, Args, Grant, Output>;
+
+    /** See {@link QueryBuilder.x402}. */
+    x402: (config: X402ProcedureConfig) => GuardedQueryBuilder<Context, Args, Grant, Output>;
+}
+
+/** {@link GuardedQueryBuilder} for an internal query. */
+export interface InternalGuardedQueryBuilder<Context, Args extends ArgsValidator, Grant, Output = undefined> {
+    readonly __lunoraProcedure: "query";
+    readonly __lunoraVisibility: "internal";
+
+    /** See {@link GuardedQueryBuilder.guard}. */
+    guard: <Returned extends GuardResult>(
+        check: Guard<InferArgs<Args>, Context, Returned>,
+    ) => InternalGuardedQueryBuilder<Context, Args, Grant & GrantOf<Returned>, Output>;
+    input: <A extends ArgsValidator>(validators: A) => InternalGuardedQueryBuilder<Context, A & Args, Grant, Output>;
+
+    /** See {@link QueryBuilder.meta}. */
+    meta: (value: Record<string, unknown>) => InternalGuardedQueryBuilder<Context, Args, Grant, Output>;
+    output: <V extends Validator>(validator: V) => InternalGuardedQueryBuilder<Context, Args, Grant, Infer<V>>;
+    query: [Output] extends [undefined]
+        ? <R>(
+              handler: (options: { args: InferArgs<Args>; ctx: GuardedContext<Context>; grant: Readonly<Grant> }) => Promise<R> | R,
+          ) => RegisteredInternalQuery<Args, Awaited<R>>
+        : (
+              handler: (options: { args: InferArgs<Args>; ctx: GuardedContext<Context>; grant: Readonly<Grant> }) => Output | Promise<Output>,
+          ) => RegisteredInternalQuery<Args, Output>;
+    use: <ContextOut>(middleware: Middleware<MiddlewareContext<Context, Args>, ContextOut>) => InternalGuardedQueryBuilder<ContextOut, Args, Grant, Output>;
+}
+
 /**
  * `Output` carries the type declared by `.output(validator)`. It defaults to
  * the `undefined` sentinel meaning "not declared": in that state the terminal
@@ -106,6 +186,28 @@ export interface QueryBuilder<Context, Args extends ArgsValidator, Output = unde
      * generated OpenAPI describes it. Default-closed: omit to keep it RPC-only.
      */
     expose: (config: ExposeConfig) => QueryBuilder<Context, Args, Output>;
+
+    /**
+     * Check the caller before the handler runs. The guard throws to refuse, or returns a `grant` for the handler:
+     *
+     * ```ts
+     * const member = async ({ args, ctx }: GuardOptions<{ channelId: string }>) => {
+     *     const row = await ctx.db.query("members").withIndex("by_channel_user", (q) => q.eq("channelId", args.channelId).eq("userId", ctx.auth.userId ?? "")).first();
+     *
+     *     if (!row) throw new LunoraError("FORBIDDEN", "join the channel first");
+     *
+     *     return { role: row.role };
+     * };
+     *
+     * export const list = query.input({ channelId: v.string() }).guard(member).query(async ({ args, ctx, grant }) => …);
+     * ```
+     *
+     * The handler's `ctx` has no `auth` and no `ip`, because its result is meant for everyone the guard lets through with an
+     * equal grant. Put whatever the rows depend on into the grant.
+     *
+     * It comes before every `.use()` step: those wrap the handler, not the guard, and one in front of the guard is refused.
+     */
+    guard: <Returned extends GuardResult>(check: Guard<InferArgs<Args>, Context, Returned>) => GuardedQueryBuilder<Context, Args, GrantOf<Returned>, Output>;
     input: <A extends ArgsValidator>(validators: A) => QueryBuilder<Context, A & Args, Output>;
 
     /**
@@ -228,6 +330,11 @@ export interface ActionBuilder<Context, Args extends ArgsValidator, Output = und
 export interface InternalQueryBuilder<Context, Args extends ArgsValidator, Output = undefined> {
     readonly __lunoraProcedure: "query";
     readonly __lunoraVisibility: "internal";
+
+    /** See {@link QueryBuilder.guard}. */
+    guard: <Returned extends GuardResult>(
+        check: Guard<InferArgs<Args>, Context, Returned>,
+    ) => InternalGuardedQueryBuilder<Context, Args, GrantOf<Returned>, Output>;
     input: <A extends ArgsValidator>(validators: A) => InternalQueryBuilder<Context, A & Args, Output>;
 
     /** See {@link QueryBuilder.meta}. */

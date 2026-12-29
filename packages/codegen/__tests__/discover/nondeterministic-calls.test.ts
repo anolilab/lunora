@@ -254,6 +254,36 @@ describe("discoverNondeterministicCalls", () => {
         expect(calls).toStrictEqual([]);
     });
 
+    it("records a clock read in a guard, in place, named, or from another file", () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(workdir, "lunora", "access.ts"),
+            `export const trial = ({ ctx }: any) => { if (ctx.auth.exp < Date.now()) throw new Error(); };\n`,
+            "utf8",
+        );
+        writeFileSync(
+            join(workdir, "lunora", "feed.ts"),
+            `import { query } from "@lunora/server";
+import { trial } from "./access.js";
+const paid = ({ ctx }: any) => { if (ctx.auth.exp < new Date().getTime()) throw new Error(); };
+export const inPlace = query.guard(() => { if (Date.now() > 5) throw new Error(); }).query(async () => 1);
+export const named = query.guard(paid).query(async () => 1);
+export const imported = query.input({}).guard(trial).query(async () => 1);
+`,
+            "utf8",
+        );
+
+        const calls = discoverNondeterministicCalls(project, join(workdir, "lunora"));
+
+        expect(calls.map(({ callee, exportName, line }) => [exportName, callee, line])).toStrictEqual([
+            ["inPlace", "Date.now", 4],
+            ["named", "new Date", 3],
+            // The clock is in the other file, so the step that uses it is named.
+            ["imported", "Date.now", 6],
+        ]);
+    });
+
     it("records nothing for a deterministic mutation", () => {
         expect.assertions(1);
 

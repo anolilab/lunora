@@ -185,6 +185,18 @@ describe("lazy metadata discovery", () => {
         expect(premium?.expose).toEqual({ rest: true, cache: { maxAge: 60, scope: "public", credentialHeaders: ["x-api-key"] } });
     });
 
+    it("reads the metadata of a query with a guard", () => {
+        expect.assertions(1);
+
+        write(
+            "posts.ts",
+            `import { query } from "@lunora/server";
+            export const premium = query.expose({ rest: true }).guard(({ ctx }) => { if (!ctx.auth.userId) throw new Error(); }).query(() => 1);`,
+        );
+
+        expect(discover().find((definition) => definition.exportName === "premium")?.expose).toStrictEqual({ rest: true });
+    });
+
     it.each([
         "expose(config)",
         "expose({ rest: enabled })",

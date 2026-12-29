@@ -61,6 +61,51 @@ Each middleware sees the context the previous one produced, so widenings
 accumulate in order down the chain. The type flows too: a downstream handler's
 `ctx` type reflects every field added upstream.
 
+## Checking who may read: `.guard()`
+
+A query often has two parts: a check of who is asking, and rows that are the same
+for everyone who passes. `.guard()` keeps them apart:
+
+```ts
+import { LunoraError } from "@lunora/errors";
+import type { GuardOptions } from "lunorash/server";
+import { query, type QueryCtx, v } from "./_generated/server";
+
+const member = async ({ args, ctx }: GuardOptions<{ channelId: string }, QueryCtx>) => {
+    const row = await ctx.db
+        .query("members")
+        .withIndex("by_channel_user", (q) => q.eq("channelId", args.channelId).eq("userId", ctx.auth.userId ?? ""))
+        .first();
+
+    if (!row) throw new LunoraError("FORBIDDEN", "join the channel first");
+
+    return { role: row.role };
+};
+
+export const list = query
+    .input({ channelId: v.string().max(128) })
+    .guard(member)
+    .query(async ({ args, ctx, grant }) => {
+        // `grant` is what the guard returned. There is no `ctx.auth` here.
+        const where = grant.role === "admin" ? { channelId: args.channelId } : { channelId: args.channelId, hidden: false };
+
+        return ctx.db.messages.findMany({ where });
+    });
+```
+
+- The guard throws to refuse the caller. What it returns, if anything, is an
+  object the handler receives as `grant`.
+- The handler's `ctx` has no `auth` and no `ip`. Its result is meant for everyone
+  with an equal grant, so whatever the rows depend on belongs in the grant.
+- Several `.guard()` steps run in order, and their grants are merged.
+- It comes before every `.use()` step, which wraps the handler and not the guard.
+  A guard behind a `.use()` is refused when the module loads.
+- In a guard, read the time as `ctx.now`, never `Date.now()`, and return only
+  values that can be sent to a client.
+
+Guards are for queries. In a mutation or an action, check at the top of the
+handler or in a `.use()` step.
+
 ## Composing concerns
 
 Stack `.use(...)` calls to layer concerns; they run outermost-first:

@@ -896,6 +896,67 @@ interface GlobalTableReader<Row = Record<string, unknown>, SearchIndexes extends
 }
 ```
 
+### `GrantOf` (type)
+
+```ts
+type GrantOf<Returned> = Returned extends object ? Returned : unknown;
+```
+
+### `Guard` (type)
+
+```ts
+type Guard<Args = Record<string, unknown>, Context = QueryCtx, Grant extends GuardResult = GuardResult> = (options: GuardOptions<Args, Context>) => Grant | Promise<Grant>;
+```
+
+### `GuardOptions` (interface)
+
+```ts
+interface GuardOptions<Args = Record<string, unknown>, Context = QueryCtx> {
+    readonly args: Args;
+    readonly ctx: Context;
+}
+```
+
+### `GuardResult` (type)
+
+```ts
+type GuardResult = object | void;
+```
+
+### `GuardedContext` (type)
+
+```ts
+type GuardedContext<Context> = Omit<Context, "auth" | "ip">;
+```
+
+### `GuardedQueryBuilder` (interface)
+
+```ts
+interface GuardedQueryBuilder<Context, Args extends ArgsValidator, Grant, Output = undefined> {
+    readonly __lunoraProcedure: "query";
+    expose: (config: ExposeConfig) => GuardedQueryBuilder<Context, Args, Grant, Output>;
+    guard: <Returned extends GuardResult>(check: Guard<InferArgs<Args>, Context, Returned>) => GuardedQueryBuilder<Context, Args, Grant & GrantOf<Returned>, Output>;
+    input: <A extends ArgsValidator>(validators: A) => GuardedQueryBuilder<Context, A & Args, Grant, Output>;
+    meta: (value: Record<string, unknown>) => GuardedQueryBuilder<Context, Args, Grant, Output>;
+    output: <V extends Validator>(validator: V) => GuardedQueryBuilder<Context, Args, Grant, Infer<V>>;
+    query: [
+        Output
+    ] extends [
+        undefined
+    ] ? <R>(handler: (options: {
+        args: InferArgs<Args>;
+        ctx: GuardedContext<Context>;
+        grant: Readonly<Grant>;
+    }) => Promise<R> | R) => RegisteredQuery<Args, Awaited<R>> : (handler: (options: {
+        args: InferArgs<Args>;
+        ctx: GuardedContext<Context>;
+        grant: Readonly<Grant>;
+    }) => Output | Promise<Output>) => RegisteredQuery<Args, Output>;
+    use: <ContextOut>(middleware: Middleware<MiddlewareContext<Context, Args>, ContextOut>) => GuardedQueryBuilder<ContextOut, Args, Grant, Output>;
+    x402: (config: X402ProcedureConfig) => GuardedQueryBuilder<Context, Args, Grant, Output>;
+}
+```
+
 ### `HttpActionCtx` (type)
 
 ```ts
@@ -1155,6 +1216,33 @@ interface InternalActionBuilder<Context, Args extends ArgsValidator, Output = un
 }
 ```
 
+### `InternalGuardedQueryBuilder` (interface)
+
+```ts
+interface InternalGuardedQueryBuilder<Context, Args extends ArgsValidator, Grant, Output = undefined> {
+    readonly __lunoraProcedure: "query";
+    readonly __lunoraVisibility: "internal";
+    guard: <Returned extends GuardResult>(check: Guard<InferArgs<Args>, Context, Returned>) => InternalGuardedQueryBuilder<Context, Args, Grant & GrantOf<Returned>, Output>;
+    input: <A extends ArgsValidator>(validators: A) => InternalGuardedQueryBuilder<Context, A & Args, Grant, Output>;
+    meta: (value: Record<string, unknown>) => InternalGuardedQueryBuilder<Context, Args, Grant, Output>;
+    output: <V extends Validator>(validator: V) => InternalGuardedQueryBuilder<Context, Args, Grant, Infer<V>>;
+    query: [
+        Output
+    ] extends [
+        undefined
+    ] ? <R>(handler: (options: {
+        args: InferArgs<Args>;
+        ctx: GuardedContext<Context>;
+        grant: Readonly<Grant>;
+    }) => Promise<R> | R) => RegisteredInternalQuery<Args, Awaited<R>> : (handler: (options: {
+        args: InferArgs<Args>;
+        ctx: GuardedContext<Context>;
+        grant: Readonly<Grant>;
+    }) => Output | Promise<Output>) => RegisteredInternalQuery<Args, Output>;
+    use: <ContextOut>(middleware: Middleware<MiddlewareContext<Context, Args>, ContextOut>) => InternalGuardedQueryBuilder<ContextOut, Args, Grant, Output>;
+}
+```
+
 ### `InternalMutationBuilder` (interface)
 
 ```ts
@@ -1185,6 +1273,7 @@ interface InternalMutationBuilder<Context, Args extends ArgsValidator, Output = 
 interface InternalQueryBuilder<Context, Args extends ArgsValidator, Output = undefined> {
     readonly __lunoraProcedure: "query";
     readonly __lunoraVisibility: "internal";
+    guard: <Returned extends GuardResult>(check: Guard<InferArgs<Args>, Context, Returned>) => InternalGuardedQueryBuilder<Context, Args, GrantOf<Returned>, Output>;
     input: <A extends ArgsValidator>(validators: A) => InternalQueryBuilder<Context, A & Args, Output>;
     meta: (value: Record<string, unknown>) => InternalQueryBuilder<Context, Args, Output>;
     output: <V extends Validator>(validator: V) => InternalQueryBuilder<Context, Args, Infer<V>>;
@@ -2158,6 +2247,7 @@ interface ProtectPublicOptions<Context> {
 interface QueryBuilder<Context, Args extends ArgsValidator, Output = undefined> {
     readonly __lunoraProcedure: "query";
     expose: (config: ExposeConfig) => QueryBuilder<Context, Args, Output>;
+    guard: <Returned extends GuardResult>(check: Guard<InferArgs<Args>, Context, Returned>) => GuardedQueryBuilder<Context, Args, GrantOf<Returned>, Output>;
     input: <A extends ArgsValidator>(validators: A) => QueryBuilder<Context, A & Args, Output>;
     meta: (value: Record<string, unknown>) => QueryBuilder<Context, Args, Output>;
     output: <V extends Validator>(validator: V) => QueryBuilder<Context, Args, Infer<V>>;
@@ -2300,6 +2390,7 @@ interface RegisteredFunction<A extends ArgsValidator, R, Kind extends FunctionKi
         readonly name: string;
     };
     readonly expose?: ExposeConfig;
+    readonly guarded?: GuardedHalves;
     readonly handler: (context: unknown, args: InferArgs<A>) => Promise<R> | R;
     readonly kind: Kind;
     readonly lifecycle?: LifecycleEventKind;
@@ -6431,6 +6522,15 @@ Re-exported from `@lunora/server` — signature tracked in that section.
 ### `GlobalTableReader` (interface)
 
 Re-exported from `@lunora/server` — signature tracked in that section.
+
+### `GuardedHalves` (interface)
+
+```ts
+interface GuardedHalves {
+    readonly body: (context: unknown, args: Record<string, unknown>, grant: Readonly<Record<string, unknown>>) => Promise<unknown>;
+    readonly guard: (context: unknown, args: Record<string, unknown>) => Promise<Readonly<Record<string, unknown>>>;
+}
+```
 
 ### `IndexDefinition` (interface)
 

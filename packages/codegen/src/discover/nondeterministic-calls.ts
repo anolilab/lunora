@@ -189,7 +189,7 @@ const isContextRandom = (call: CallExpression, contextNames: ReadonlySet<string>
 };
 
 /** Non-deterministic call IRs lexically inside one resolved procedure handler. */
-const callsInHandler = (procedure: ExportedProcedureHandler & { kind: "mutation" | "query" }, file: string): NondeterministicCallIR[] => {
+const callsInHandler = (procedure: Omit<ExportedProcedureHandler, "guards"> & { kind: "mutation" | "query" }, file: string): NondeterministicCallIR[] => {
     const found: NondeterministicCallIR[] = [];
 
     const contextNames = contextNamesOf(procedure.handler);
@@ -219,16 +219,27 @@ const callsInHandler = (procedure: ExportedProcedureHandler & { kind: "mutation"
 
 /** Non-deterministic call IRs across every exported query/mutation in one file. */
 const callsInSourceFile = (sourceFile: SourceFile, relativePath: string): NondeterministicCallIR[] =>
-    exportedProcedureHandlers(sourceFile).flatMap(({ exportName, handler, kind }) =>
+    exportedProcedureHandlers(sourceFile).flatMap(({ exportName, guards, handler, kind }) => {
         // `action(...)` / `stream(...)` run once and may use ambient APIs.
-        kind === "query" || kind === "mutation" ? callsInHandler({ exportName, handler, kind }, relativePath) : [],
-    );
+        if (kind !== "query" && kind !== "mutation") {
+            return [];
+        }
+
+        // A guard's verdict is reused until what it read changes, and a clock it asked behind the shard's back never does.
+        const inGuards = guards.flatMap(({ check, step }) =>
+            callsInHandler({ exportName, handler: check, kind }, relativePath).map((call) =>
+                check.getSourceFile() === sourceFile ? call : { ...call, line: step.getStartLineNumber() },
+            ),
+        );
+
+        return [...inGuards, ...callsInHandler({ exportName, handler, kind }, relativePath)];
+    });
 
 /**
  * Discover non-deterministic API calls (`Date.now`, `new Date()`, `Date()`,
  * `Math.random`, `crypto.randomUUID`, `crypto.getRandomValues` — including
  * `globalThis`/`self`/`window`-prefixed receivers — and `fetch`) lexically inside
- * the handler body of every exported `query(...)` / `mutation(...)` registration
+ * the handler body, and the `.guard()` functions, of every exported `query(...)` / `mutation(...)` registration
  * under the lunora source directory — the `nondeterministic_query_mutation` lint
  * input. `action(...)` (and `stream(...)`) registrations are intentionally
  * skipped: actions run exactly once and may use ambient APIs freely.

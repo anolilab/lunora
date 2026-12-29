@@ -26,7 +26,11 @@ const calleeOf = (access: TsNode, property: string): string => {
 };
 
 /** `ctx.<property>` access records lexically inside one resolved query/mutation handler. */
-const accessesInHandler = (procedure: ExportedProcedureHandler & { kind: "mutation" | "query" }, file: string, property: string): ContextPropertyCallIR[] => {
+const accessesInHandler = (
+    procedure: Omit<ExportedProcedureHandler, "guards"> & { kind: "mutation" | "query" },
+    file: string,
+    property: string,
+): ContextPropertyCallIR[] => {
     const found: ContextPropertyCallIR[] = [];
 
     // Renamed (`c.sql`) and destructured (`const { sql } = ctx`) surfaces resolve by symbol.

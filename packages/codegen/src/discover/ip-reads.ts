@@ -48,17 +48,17 @@ const isAddressFreeMiddleware = (argument: TsNode | undefined): boolean => {
     );
 };
 
-/** Whether `node` is a builder `.use(middleware)` call. */
-const isUseCall = (node: TsNode): node is CallExpression => {
+/** Whether `node` is a builder call of `step`, such as `.use(middleware)`. */
+const isStepCall = (node: TsNode, step: "guard" | "use"): node is CallExpression => {
     const callee = Node.isCallExpression(node) ? node.getExpression() : undefined;
 
     if (Node.isElementAccessExpression(callee)) {
         const key = callee.getArgumentExpression();
 
-        return (Node.isStringLiteral(key) || Node.isNoSubstitutionTemplateLiteral(key)) && key.getLiteralText() === "use";
+        return (Node.isStringLiteral(key) || Node.isNoSubstitutionTemplateLiteral(key)) && key.getLiteralText() === step;
     }
 
-    return Node.isPropertyAccessExpression(callee) && callee.getName() === "use";
+    return Node.isPropertyAccessExpression(callee) && callee.getName() === step;
 };
 
 /** Whether one use of the ctx identifier `identifier` stays within what this analysis can read (a property or an alias). */
@@ -193,13 +193,43 @@ const isNestedCallbackRest = (node: TsNode, root: TsNode): boolean => {
     return callback?.getAncestors().some((ancestor) => ancestor !== root && isFunctionLike(ancestor) && ancestor.getAncestors().includes(root)) === true;
 };
 
+/**
+ * Whether the guard of a `.guard(argument)` step cannot read the address. One written in place is part of the registration and
+ * read with it. A named one is read here, and has to take its options apart in its parameter, or its ctx could not be followed.
+ */
+const isAddressFreeGuard = (argument: TsNode | undefined, visiting: Set<ts.Node>): boolean => {
+    if (argument === undefined || isFunctionLike(argument)) {
+        return argument !== undefined;
+    }
+
+    const guard = appFunctionOf(argument);
+    const parameter = guard?.getParameters()[0];
+
+    if (guard === undefined || (parameter !== undefined && !Node.isObjectBindingPattern(parameter.getNameNode()))) {
+        return false;
+    }
+
+    if (visiting.has(guard.compilerNode)) {
+        return true;
+    }
+
+    visiting.add(guard.compilerNode);
+
+    // eslint-disable-next-line @typescript-eslint/no-use-before-define -- a guard's body is read by the same walk as the registration
+    return !mayReadIpIn(guard, undefined, visiting);
+};
+
 const mayReadIpIn = (root: TsNode, contextParameter: ParameterDeclaration | undefined, visiting: Set<ts.Node>): boolean => {
     for (const node of root.getDescendants()) {
         if (namesIp(node) && !isNestedCallbackRest(node, root)) {
             return true;
         }
 
-        if (isUseCall(node) && !isAddressFreeMiddleware(node.getArguments()[0])) {
+        if (isStepCall(node, "use") && !isAddressFreeMiddleware(node.getArguments()[0])) {
+            return true;
+        }
+
+        if (isStepCall(node, "guard") && !isAddressFreeGuard(node.getArguments()[0], visiting)) {
             return true;
         }
 
@@ -224,7 +254,8 @@ const mayReadIpIn = (root: TsNode, contextParameter: ParameterDeclaration | unde
  *
  * It says "reads" when the source names `ip` on anything, destructures a rest (which could hold it), indexes the ctx by
  * a computed key, passes the ctx (or a piece it cannot follow) to a function whose body it cannot read or onto another
- * caller (`ctx.runQuery`), or uses a `.use()` middleware that is not a framework one known not to key on the address.
+ * caller (`ctx.runQuery`), uses a `.use()` middleware that is not a framework one known not to key on the address, or a
+ * `.guard()` it cannot read.
  * A ctx handed to an app helper is followed into the helper's body, which is read the same way.
  * The shard learns the same fact at runtime, from the first read; this is what it knows before one.
  * @returns whether the registration may read the caller's address
