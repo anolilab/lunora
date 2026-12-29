@@ -289,8 +289,8 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
 
         let running = true;
         const entry: OpenRequest = {
-            // Bun forgets the address of a request once its response is written or its client is gone.
-            isOpen: () => running || listener.requestIP(incoming) !== null,
+            // Bun forgets the address of a request once its response is written.
+            isOpen: () => !incoming.signal.aborted && (running || listener.requestIP(incoming) !== null),
             label: () => describeRequest(incoming.method, targetOf(incoming.url)),
         };
 

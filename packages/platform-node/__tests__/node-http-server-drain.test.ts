@@ -357,6 +357,37 @@ describe("createNodeHttpServer drain", () => {
         }
     });
 
+    it("does not wait for a handler whose client has gone", async () => {
+        expect.assertions(1);
+
+        const arrived = Promise.withResolvers<AbortSignal>();
+        const server = await createNodeHttpServer({
+            fetch: async (request) => {
+                arrived.resolve(request.signal);
+
+                return new Promise<Response>(() => {});
+            },
+        });
+
+        try {
+            const client = await openConnection(server.origin);
+
+            client.send("/stuck");
+
+            const signal = await arrived.promise;
+            const gone = new Promise((resolve) => {
+                signal.addEventListener("abort", resolve, { once: true });
+            });
+
+            client.socket.destroy();
+            await gone;
+
+            await expect(server.drain()).resolves.toStrictEqual({ failed: [], pending: [], timedOut: false });
+        } finally {
+            await server.close();
+        }
+    });
+
     it("refuses an invalid timeout before it stops anything, so the server keeps serving", async () => {
         expect.assertions(2);
 
