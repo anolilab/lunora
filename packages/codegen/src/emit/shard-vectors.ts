@@ -60,7 +60,7 @@ const emitVectorFragments = (
             // the object so \`rls()\` / \`mask()\` can re-read each match through the
             // \`ctx.db\` they build; the same trusted-dispatch rule as \`ctx.db\`.
             const bareVectors = vectorSync?.vectors ?? vectorsStub;
-            const vectors = guardVectors(markUnvouchableReads(bareVectors, options.onRead, ["getByIds", "query"]), schema, options.trusted !== true);
+            const vectors = guardVectors(markUnvouchableReads(bareVectors, onUntrackedRead, ["getByIds", "query"]), schema, options.trusted !== true);
 `
         : "";
 

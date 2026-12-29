@@ -171,7 +171,9 @@ class ReactiveCache {
      * the callback and handing the same set in here — the cache stores the
      * reference verbatim, so the caller MUST stop mutating it after this
      * call returns. `ranges` is a thunk for the same reason `deps` is a live
-     * set: the footprint is only final once the callback has run.
+     * set: the footprint is only final once the callback has run. So is `keep`,
+     * which says whether the result may be stored at all: `false` when it holds
+     * something no invalidation would ever announce.
      *
      * The callback is awaited inside the cache so concurrent callers for the
      * same key still race the underlying handler — a real Convex-style
@@ -180,7 +182,13 @@ class ReactiveCache {
      * two callers arrive on the same tick. The single-DO concurrency model
      * makes that race vanishingly rare in practice.
      */
-    public async run<R>(key: string, deps: Set<string>, run: () => Promise<R>, ranges: () => ReadonlyArray<KeyRange> = () => []): Promise<R> {
+    public async run<R>(
+        key: string,
+        deps: Set<string>,
+        run: () => Promise<R>,
+        ranges: () => ReadonlyArray<KeyRange> = () => [],
+        keep: () => boolean = () => true,
+    ): Promise<R> {
         const existing = this.entries.get(key);
 
         if (existing) {
@@ -210,7 +218,7 @@ class ReactiveCache {
         // computed); only memoizing it is unsafe, because we cannot tell whether
         // the interleaved write touched what the handler read. Skip the store and
         // let the next call miss.
-        if (this.generation !== generationAtEntry) {
+        if (this.generation !== generationAtEntry || !keep()) {
             return result;
         }
 

@@ -1401,6 +1401,12 @@ interface QueryReadScope {
      * observation.
      */
     markIpRead: () => void;
+
+    /**
+     * Record that this dispatch read something no write on this shard announces: the time, a random value, object storage, a KV
+     * value, a secret, a flag, a vector match. {@link ShardDO.runCachedQuery} then answers with the result and does not keep it.
+     */
+    markUntracked: () => void;
     /** Dependency tracker for this dispatch — the `onRead` channel. */
     tracker: DependencyTracker;
 }
@@ -7757,10 +7763,14 @@ abstract class ShardDO {
         const tracker = createDependencyTracker();
         const footprint = createReadFootprint();
         let ipRead = false;
+        let untracked = false;
         const scope: QueryReadScope = {
             footprint,
             markIpRead: () => {
                 ipRead = true;
+            },
+            markUntracked: () => {
+                untracked = true;
             },
             tracker,
         };
@@ -7867,8 +7877,13 @@ abstract class ShardDO {
             return result;
         };
 
-        const result = await this.reactiveCache.run(reactiveCacheKey(functionPath, args, identity), tracker.collect(), runWithRangeFallback, () =>
-            flattenReadRanges(footprint.ranges()),
+        const result = await this.reactiveCache.run(
+            reactiveCacheKey(functionPath, args, identity),
+            tracker.collect(),
+            runWithRangeFallback,
+            () => flattenReadRanges(footprint.ranges()),
+            // Another shard's write to a `.global()` table reaches this one only while a live query keeps it polling for them.
+            () => !untracked && !setsIntersect(tablesFromDeps(tracker.collect()), this.globalTables()),
         );
 
         if (attribution) {

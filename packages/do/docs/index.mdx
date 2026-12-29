@@ -78,7 +78,18 @@ export const ShardDO = createShardDO({
 
 `reactiveCache` is per-shard and in-memory: it is lost on DO restart and on
 hibernation, so a cold shard re-runs the query. Only registered
-`query` functions are memoized — a `mutation` or `action` always runs. Live
+`query` functions are memoized — a `mutation` or `action` always runs. A result
+is kept only while the shard hears of everything it was built from, so a query
+that read one of these runs on every call:
+
+- a `.global()` table, which other shards write to
+- `ctx.now`, `ctx.random()` or `ctx.newId()`
+- `ctx.storage` contents or metadata, `ctx.kv`, `ctx.secrets`, `ctx.flags`,
+  `ctx.vectors` or scheduled jobs
+
+A query that calls `Date.now()` or `Math.random()` directly is not detected and
+can be answered with an old result: use `ctx.now` and `ctx.random()`. A cached
+answer runs no handler, so it writes no `ctx.log` lines either. Live
 counters (`hits`, `misses`, `evictions`, `entries`, `bytes`) show up on the
 studio's metrics panel.
 
