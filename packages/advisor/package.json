@@ -59,6 +59,7 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
+        "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
         "@lunora/server": "^1.0.0-alpha.323",
         "@visulima/cron-parser": "catalog:tooling"
     },
