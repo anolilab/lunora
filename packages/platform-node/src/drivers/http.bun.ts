@@ -207,7 +207,6 @@ class BunSocketTransport implements NodeSocketTransport {
 
 /** A request whose handler is running, or whose response may still be on its way out. */
 interface OpenRequest {
-    answered: Promise<void>;
     /** Whether the client is still owed something. */
     isOpen: () => boolean;
     label: () => string;
@@ -277,7 +276,7 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
     };
 
     /** Track `incoming` until its response is written. Nothing reports that, so finished ones are dropped as others arrive. */
-    const track = (incoming: Request, listener: Server<BunSocketTransport>): { answer: () => void; entry: OpenRequest } => {
+    const track = (incoming: Request, listener: Server<BunSocketTransport>): { answered: () => void; entry: OpenRequest } => {
         if (requests.size >= sweepAt) {
             for (const entry of requests) {
                 if (!entry.isOpen()) {
@@ -289,12 +288,7 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
         }
 
         let running = true;
-        let finish: () => void = () => {};
-        const answered = new Promise<void>((resolve) => {
-            finish = resolve;
-        });
         const entry: OpenRequest = {
-            answered,
             // Bun forgets the address of a request once its response is written or its client is gone.
             isOpen: () => running || listener.requestIP(incoming) !== null,
             label: () => describeRequest(incoming.method, targetOf(incoming.url)),
@@ -303,9 +297,8 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
         requests.add(entry);
 
         return {
-            answer: () => {
+            answered: () => {
                 running = false;
-                finish();
             },
             entry,
         };
@@ -315,7 +308,7 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
         // Bun's own error page, on by default outside production, would show the client source and a stack.
         development: false,
         fetch: async (incoming, listener) => {
-            const { answer: answered, entry } = track(incoming, listener);
+            const { answered, entry } = track(incoming, listener);
 
             try {
                 let refused: Promise<void> | undefined;
@@ -431,8 +424,6 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
             let expired = false;
 
             const flushed = async (): Promise<void> => {
-                await Promise.all(inFlight.map(async (entry) => entry.answered));
-
                 while (!expired && unfinished().length > 0) {
                     // eslint-disable-next-line no-await-in-loop -- a poll
                     await new Promise((resolve) => {
