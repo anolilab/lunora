@@ -382,6 +382,20 @@ const forwardedQueueNames = (bindings) => {
 };
 
 /**
+ * `shared/compare-code-units.ts`, copied: the image holds only this directory.
+ * @param {string} left One string.
+ * @param {string} right The other.
+ * @returns {number} Negative, zero or positive, by UTF-16 code unit.
+ */
+const compareCodeUnits = (left, right) => {
+    if (left === right) {
+        return 0;
+    }
+
+    return left < right ? -1 : 1;
+};
+
+/**
  * Translate a resolved wrangler config into the release a deploy needs —
  * exactly the body `lunora cloud deploy --out` writes, plus `vars` — and the
  * queue-name map the shim embeds. Refuses, by name, anything that would deploy
@@ -417,8 +431,9 @@ const releaseFromConfig = ({ config, configPath, log }) => {
     const binding = assets === undefined ? undefined : assetsBinding(assets);
     const bindings = binding === undefined ? [...manifest.bindings] : [...manifest.bindings, binding];
 
-    // In the manifest's own order (type, then binding), so the release stays diff-stable.
-    bindings.sort((a, b) => a.type.localeCompare(b.type) || a.binding.localeCompare(b.binding));
+    // In the manifest's own order (type, then binding, by code unit), so the release stays
+    // diff-stable. Never `localeCompare`: that order depends on the box's locale.
+    bindings.sort((a, b) => compareCodeUnits(a.type, b.type) || compareCodeUnits(a.binding, b.binding));
 
     return {
         ...(assets === undefined ? {} : { assets }),
