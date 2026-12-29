@@ -160,7 +160,7 @@
         "features": ["Durable Object shard host", "Hibernated socket host", "Jurisdiction pinning"]
     },
     "platform-node": {
-        "description": "The Node host: the platform contracts over better-sqlite3 and an in-process socket registry.",
+        "description": "The Node and Bun host: the platform contracts over SQLite and an in-process socket registry.",
         "displayName": "Node Host",
         "features": ["Durable shard, alarm & socket state", ".global() tables, workflows, fs-backed R2", "Experimental dev/test target"]
     },

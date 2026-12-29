@@ -44,7 +44,11 @@ You have two ways on:
 
 - Install Node 22.15 or later beside Bun. You keep using Bun for everything else.
 - Serve the app on the self-host target instead: `lunora dev --target node` runs
-  it inside the CLI's own process, on Bun.
+  it inside the CLI's own process, on Bun. A scaffolded app needs
+  [two bindings removed](#from-a-scaffolded-app) first.
+
+The same message appears under `bunx --bun` on a machine that has Node, because
+`--bun` hides it. Leave the flag out there.
 
 `lunora deploy` works without Node. It skips one pre-deploy check, which loads
 the modules your Worker imports on demand in a local workerd, and says so.
@@ -62,6 +66,26 @@ It is the same host the [Node target](/docs/packages/platform-node) uses, with
 the same limits. For Bun it reads SQLite through `bun:sqlite` and serves through
 `Bun.serve`, so the image holds one file, `server.mjs`, and installs and compiles
 nothing. It runs as the image's `bun` user (uid 1000).
+
+Start the server with `--no-install`, as the image does, when you run
+`server.mjs` yourself. Without a `node_modules` directory, Bun otherwise looks up
+a package the code only tries to load in the npm registry, and runs what it finds.
+
+### From a scaffolded app
+
+The templates are made for Cloudflare and bind Durable Objects that only exist
+there, so a fresh `lunora init` app does not build for the Node target yet.
+Remove both of these, where the template has them:
+
+| Durable Object                               | In `wrangler.jsonc`                        | In the Worker entry                                        |
+| -------------------------------------------- | ------------------------------------------ | ---------------------------------------------------------- |
+| `ShardRegistryDO` (binding `SHARD_REGISTRY`) | its binding, and its name in `migrations`  | the `.shardRegistry(...)` call and the class's `export`    |
+| `AdminRevocationDO` (`ADMIN_REVOCATIONS`)    | its binding, and its entry in `migrations` | the `.adminRevocations(...)` call and the class's `export` |
+
+The standalone template also has no auth, so the deploy refuses its open shards
+until you add some. `--allow-open-shards` accepts them for a demo.
+
+### One container per volume
 
 Run one container per data volume. Shard locks, sockets and the scheduler live
 in that one process, so a second one on the same files would fire every cron
@@ -86,6 +110,9 @@ Jobs that are scheduled and have not run yet are not part of an export.
 
 ## Known differences
 
+- **Silent responses.** A response that sends nothing for 255 seconds is ended on
+  Bun. Event streams and WebSockets have no limit, and neither has the time your
+  function takes to answer.
 - **Heap profiles.** Bun's inspector has no heap sampling, so
   `lunora profile --type heap` answers `NOT_IMPLEMENTED`. CPU profiles work.
 - **Double-quoted names in SQL.** A double-quoted name that matches no column is
