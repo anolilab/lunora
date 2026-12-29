@@ -494,7 +494,10 @@ const mockLunora = async (page: MockablePage, options: MockLunoraOptions = {}): 
                     liveQueries.set(id, { functionPath: message.query?.functionPath ?? "", id, send });
                     send(JSON.stringify({ id, type: "ack" }));
 
-                    const data = resolveAnswer(message.query?.functionPath ?? "", message.query?.args ?? {}) ?? [];
+                    const functionPath = message.query?.functionPath ?? "";
+                    const answer = resolveAnswer(functionPath, message.query?.args ?? {});
+                    // Only an answer nobody gave becomes an empty list: a function may answer `null` on purpose.
+                    const data = typeof functions[functionPath] === "function" ? answer : (answer ?? []);
 
                     send(JSON.stringify({ cursor: checkpoint, data, id, type: "data" }));
 

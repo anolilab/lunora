@@ -35,11 +35,13 @@ const ssrOrigin = (): Plugin => {
 
             const origin = `http://localhost:${config.server.port ?? 3000}`;
 
-            // Assign INTO `define` rather than replacing it: `ResolvedConfig.define`
-            // is a readonly property. Vite has always populated it by this point,
-            // so the guard is only here to satisfy its optional type.
-            if (config.define) {
-                config.define["import.meta.env.VITE_LUNORA_URL"] = JSON.stringify(origin);
+            // The server environments only: `localhost` in the client bundle would send a
+            // browser on another machine to itself, and the client falls back to its page
+            // origin. A new object each, because Vite may share one `define` between them.
+            for (const [name, environment] of Object.entries(config.environments)) {
+                if (name !== "client") {
+                    environment.define = { ...environment.define, "import.meta.env.VITE_LUNORA_URL": JSON.stringify(origin) };
+                }
             }
         },
         name: "lunora-ssr-origin",

@@ -193,19 +193,18 @@ export default {
         // a second request could see `auth` truthy while the first request's
         // migration is still in flight.
         authReady ??= (async () => {
-            try {
-                auth = buildAuth(env);
-                await ensureMigrated(buildMigrationAuth(env));
+            auth = buildAuth(env);
+            await ensureMigrated(buildMigrationAuth(env));
 
-                return auth;
-            } catch (error) {
-                // A memoised rejection would fail every later request in this isolate.
-                auth = undefined;
-                authReady = undefined;
+            return auth;
+        })().catch((error: unknown) => {
+            // A memoised rejection would fail every later request in this isolate. Reset on the
+            // promise: a synchronous throw above would run before `authReady` is assigned.
+            auth = undefined;
+            authReady = undefined;
 
-                throw error;
-            }
-        })();
+            throw error;
+        });
         const readyAuth = await authReady;
 
         const authResponse = await handleAuthRequest(readyAuth, request);

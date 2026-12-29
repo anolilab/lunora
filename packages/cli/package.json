@@ -102,6 +102,7 @@
     },
     "devDependencies": {
         "@codspeed/vitest-plugin": "catalog:test",
+        "@electric-sql/pglite": "catalog:sql",
         "@lunora/do": "^1.0.0-alpha.365",
         "@lunora/payment": "^1.0.0-alpha.295",
         "@lunora/platform-node": "^0.1.0-alpha.5",

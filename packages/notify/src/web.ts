@@ -228,16 +228,19 @@ const subscribeToPush = async (options: SubscribeToPushOptions): Promise<Subscri
         const registerOptions = options.scope === undefined ? undefined : { scope: options.scope };
 
         registration = await navigator.serviceWorker.register(options.serviceWorkerUrl, registerOptions);
-
-        // `register()` resolves while the worker is still installing, and
-        // `pushManager.subscribe()` rejects without an active one.
-        await waitForActive(registration);
     }
 
     const permission = await Notification.requestPermission();
 
     if (permission !== "granted") {
         throw new Error(`@lunora/notify: notification permission was not granted (got "${permission}")`);
+    }
+
+    if (options.serviceWorkerUrl !== undefined) {
+        // `register()` resolves while the worker is still installing, and
+        // `pushManager.subscribe()` rejects without an active one. Waited for only after
+        // the prompt, which browsers show for a few seconds after the user's click.
+        await waitForActive(registration);
     }
 
     // Reuse an existing subscription only when it was minted with the CURRENT VAPID
