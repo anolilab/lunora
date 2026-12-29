@@ -3,6 +3,7 @@ import type { FSWatcher } from "node:fs";
 import {
     appendFileSync,
     chmodSync,
+    existsSync,
     mkdirSync,
     mkdtempSync,
     readFileSync,
@@ -538,19 +539,28 @@ describe("lunora dev --target node", () => {
         const dev = await startDev(workdir, { platform });
 
         try {
-            const reloaded = dev.next("node: reloaded");
+            const save = (greeting: string): void => {
+                writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource(greeting), "utf8");
+            };
 
-            writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource("v2"), "utf8");
-            // Logged as an error, which the milestone logger does not resolve on.
-            await vi.waitFor(() => {
-                expect(dev.errors.join(" ")).toContain("Nothing is serving until a reload succeeds");
-            });
+            // Saved again on every try, as `editUntil` does: a watcher opened a moment ago can miss one write. The error is not a
+            // milestone the logger resolves on, and neither is which save a reload picked up.
+            await vi.waitFor(
+                () => {
+                    save("v2");
 
-            await editUntil(reloaded, () => {
-                writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource("v3"), "utf8");
-            });
+                    expect(dev.errors.join(" ")).toContain("Nothing is serving until a reload succeeds");
+                },
+                { interval: 250, timeout: 25_000 },
+            );
+            await vi.waitFor(
+                async () => {
+                    save("v3");
 
-            await expect(callQuery(dev.origin, "notes:greeting")).resolves.toStrictEqual({ result: "v3" });
+                    await expect(callQuery(dev.origin, "notes:greeting")).resolves.toStrictEqual({ result: "v3" });
+                },
+                { interval: 250, timeout: 25_000 },
+            );
         } finally {
             await expect(dev.stop()).resolves.toMatchObject({ code: 0 });
         }
@@ -604,7 +614,8 @@ describe("lunora dev --target node", () => {
                 writeFileSync(join(workdir, "lunora", "notes.ts"), notesSource("v2"), "utf8");
             });
 
-            expect(hostCloses).toHaveBeenCalledTimes(1);
+            // Not a count: `editUntil` may have saved twice, and each reload closes the host before it.
+            expect(hostCloses).toHaveBeenCalledWith();
             await expect(callQuery(dev.origin, "notes:greeting")).resolves.toStrictEqual({ result: "v2" });
         } finally {
             await expect(dev.stop()).resolves.toMatchObject({ code: 0 });
@@ -1101,7 +1112,7 @@ describe("lunora dev --target node", () => {
             // The file system's own events are left out: a watcher can report a write made just before it started, and that arms a
             // reload of its own. What is counted here is the stamp's.
             // eslint-disable-next-line unicorn/prefer-event-target -- the stand-in replaces an `FSWatcher`, which is an EventEmitter the worker calls `on` on
-            vi.mocked(watch).mockImplementation((() => Object.assign(new EventEmitter(), { close: () => undefined })) as unknown as typeof watch);
+            vi.mocked(watch).mockImplementation((() => Object.assign(new EventEmitter(), { close: () => undefined })) as unknown);
 
             const setTimeoutCalls = vi.spyOn(globalThis, "setTimeout");
             // Only the reload debounce is counted, by its delay: `scheduleReload` arms it, and nothing else in the worker waits 100 ms.
@@ -1136,13 +1147,26 @@ describe("lunora dev --target node", () => {
             try {
                 const failed = dev.next("reload failed");
 
-                renameSync(join(workdir, "src", "helper.ts"), join(workdir, "src", "helper.moved"));
-                await failed;
+                const helper = join(workdir, "src", "helper.ts");
+                const moved = join(workdir, "src", "helper.moved");
+                // The move once, then a touch per try: a watcher opened a moment ago can miss the first event.
+                const move = (from: string, to: string, touched: string): void => {
+                    if (existsSync(from)) {
+                        renameSync(from, to);
+                    } else {
+                        utimesSync(touched, new Date(), new Date());
+                    }
+                };
+
+                await editUntil(failed, () => {
+                    move(helper, moved, join(workdir, "src", "worker.ts"));
+                });
 
                 const reloaded = dev.next("node: reloaded");
 
-                renameSync(join(workdir, "src", "helper.moved"), join(workdir, "src", "helper.ts"));
-                await reloaded;
+                await editUntil(reloaded, () => {
+                    move(moved, helper, helper);
+                });
 
                 await expect(callQuery(dev.origin, "notes:greeting")).resolves.toStrictEqual({ result: "v1" });
             } finally {
@@ -1628,8 +1652,9 @@ describe("lunora dev --target node", () => {
 
                 const reloaded = dev.next("node: reloaded");
 
-                writeAlternateEntry(workdir, "later.ts", "later");
-                await reloaded;
+                await editUntil(reloaded, () => {
+                    writeAlternateEntry(workdir, "later.ts", "later");
+                });
 
                 await expect(readWhich(dev.origin)).resolves.toBe("later");
             } finally {

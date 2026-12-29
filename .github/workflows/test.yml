@@ -34,6 +34,7 @@
             "studio_size": "${{ steps.changes.outputs.studio_size }}"
             "worker_startup": "${{ steps.changes.outputs.worker_startup }}"
             "sdks": "${{ steps.changes.outputs.sdks }}"
+            "bun": "${{ steps.changes.outputs.bun }}"
             "celld": "${{ steps.changes.outputs.celld }}"
             "hostd": "${{ steps.changes.outputs.hostd }}"
         "steps":
@@ -516,6 +517,13 @@
         "if": "needs.files-changed.outputs.celld == 'true' && github.event_name != 'merge_group'"
         "needs": "files-changed"
         "uses": "./.github/workflows/test-celld.yml"
+
+    # The job body lives in test-bun.yml, shared with nightly.yml.
+    "test-bun":
+        "name": "Bun"
+        "if": "needs.files-changed.outputs.bun == 'true' && github.event_name != 'merge_group'"
+        "needs": "files-changed"
+        "uses": "./.github/workflows/test-bun.yml"
 
     # The hostd lane (apps/hostd/tests/lane.rs and lane_upgrade.rs, `#[ignore]`d and gated
     # behind LUNORA_HOSTD_TESTS=1): the Rust daemon (apps/hostd), built in
@@ -1291,6 +1299,7 @@
                 "test-coverage-shards",
                 "test-coverage-merge",
                 "test-workerd",
+                "test-bun",
                 "test-celld",
                 "test-hostd",
                 "test-mysql",

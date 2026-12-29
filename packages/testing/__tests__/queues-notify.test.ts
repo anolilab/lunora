@@ -250,7 +250,7 @@ describe("recording ctx.queues", () => {
             t.mutation(async (ctx) => {
                 await (ctx as unknown as WithQueues).queues.jobs.send({ callback: () => undefined }, { contentType: "v8" });
             }),
-        ).rejects.toThrow(/could not be cloned/u);
+        ).rejects.toThrow(/ctx\.queues send to "jobs"/u);
         expect(t.queues.sent("jobs")).toHaveLength(1);
     });
 

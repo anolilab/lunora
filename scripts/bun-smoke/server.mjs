@@ -1,0 +1,72 @@
+/** Run the generated Bun server in the working directory, use it, stop it with SIGTERM, and find the data there after a restart. */
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { checkClient, expectEqual } from "./client-check.mjs";
+
+const project = process.argv[2];
+
+expectEqual(existsSync("node_modules"), false, "the server's directory has no node_modules");
+
+const port = await new Promise((resolve) => {
+    const probe = createServer().listen(0, "127.0.0.1", () => {
+        const { port: free } = probe.address();
+
+        probe.close(() => resolve(free));
+    });
+});
+const url = `http://127.0.0.1:${port}`;
+const data = mkdtempSync(join(tmpdir(), "lunora-bun-data-"));
+
+const start = async () => {
+    const child = spawn("bun", ["server.mjs"], {
+        env: { ...process.env, HOST: "127.0.0.1", LUNORA_DATA_DIR: data, LUNORA_ORIGIN_URL: url, PORT: String(port) },
+        stdio: ["ignore", "pipe", "inherit"],
+    });
+    const exited = new Promise((resolve) => {
+        child.once("exit", resolve);
+    });
+
+    await new Promise((resolve, reject) => {
+        let output = "";
+
+        child.stdout.on("data", (chunk) => {
+            output += chunk;
+
+            if (output.includes("lunora: listening on")) {
+                resolve();
+            }
+        });
+        exited.then((code) => reject(new Error(`the server exited with ${code} before listening`)));
+    });
+
+    return async () => {
+        child.kill("SIGTERM");
+
+        return exited;
+    };
+};
+
+const stopFirst = await start();
+
+await checkClient(project, url, "first-run");
+expectEqual(await stopFirst(), 0, "SIGTERM drained the server and it exited 0");
+
+const stopSecond = await start();
+const response = await fetch(`${url}/_lunora/rpc`, {
+    body: JSON.stringify({ args: { channelId: "smoke-first-run" }, functionPath: "messages:list" }),
+    headers: { "content-type": "application/json" },
+    method: "POST",
+});
+const { result } = await response.json();
+
+expectEqual(
+    result.messages.map((message) => message.text),
+    ["first-run"],
+    "the data is there after a restart",
+);
+await stopSecond();
+process.exit(0);

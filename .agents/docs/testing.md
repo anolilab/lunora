@@ -17,6 +17,7 @@ every layer its kind of change touches has passed.
 | workerd             | `pnpm run test:workerd`                           | Durable Object storage, D1 and SQL dialect, alarms                      |
 | Generated output    | `pnpm run api:check`, `dist:check`, `lint:package-json` | Public surface, bundle cleanliness, manifest key order            |
 | Templates and SDKs  | `pnpm run test:templates`, `bash sdks/run-all.sh` | Scaffolds that install and build; the eight non-JS SDK conformance suites |
+| Bun                 | `pnpm run test:bun`                               | The host, CLI and testing suites run by Bun, then a Bun-only scaffold    |
 | Cross-process       | `pnpm run test:celld`, `pnpm run e2e`             | Platform and engine behaviour against a live host, the Playwright flows |
 
 ## Which layers a change needs
@@ -26,6 +27,9 @@ every layer its kind of change touches has passed.
   add a property test. See the convention below.
 - **SQL, storage, or a Durable Object:** `pnpm run test:workerd`. The local
   unit run uses `node:sqlite`, which accepts SQL that workerd rejects.
+- **`@lunora/platform-node`, or how the CLI spawns, watches or serves:**
+  `pnpm run test:bun` with a built tree. The host has a driver per runtime, and
+  the Node run never loads the Bun one.
 - **A public export, config key, or generated file:** `api:check` against a
   fresh build, and the golden fixtures it changes. An app's or example's own `_generated/` is gitignored, so there is nothing to regenerate by hand.
 - **A `package.json`:** `lint:package-json`. No other gate reads key order.

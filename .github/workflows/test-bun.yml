@@ -1,0 +1,72 @@
+"name": "Bun"
+
+# The one body of the `test-bun` job that test.yml (behind its paths filter) and nightly.yml (unconditionally) both call, so the two
+# cannot drift. `scripts/test-bun.sh` is what runs, so a red leg reproduces with `pnpm run test:bun`.
+#
+# Two releases: the oldest one supported, which is MINIMUM_BUN_VERSION in packages/cli/src/util/runtime-support.ts, and the one the
+# generated image pins (BUN_IMAGE in packages/cli/src/commands/deploy/node-container.ts). Bump each with its constant, and the
+# checksum from the release's SHASUMS256.txt.
+#
+# No `concurrency` here: a callee holding its caller's group deadlocks.
+"on": # yamllint disable-line rule:truthy
+    "workflow_call": # yamllint disable-line rule:empty-values
+
+"permissions":
+    "contents": "read" # to fetch code (actions/checkout)
+
+"jobs":
+    "suites":
+        "name": "bun ${{ matrix.bun }}"
+        "runs-on": "ubuntu-latest"
+        "timeout-minutes": 30
+        "strategy":
+            "fail-fast": false
+            "matrix":
+                "include":
+                    - "bun": "1.4.5"
+                      "sha256": "94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb"
+                      "image": "0"
+                    - "bun": "1.5.0"
+                      "sha256": "a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e"
+                      "image": "1"
+        "steps":
+            - "name": "Harden Runner"
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
+              "with":
+                  "egress-policy": "audit"
+
+            - "name": "Git checkout"
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
+
+            # Node and pnpm build and pack the workspace. What is tested runs on Bun: the suites check it per worker, and the smoke
+            # refuses to start while a `node` is on its PATH.
+            - "name": "Setup resources and environment"
+              "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
+              "with":
+                  "node-version": "22.24.0"
+                  "cache-prefix": "test-bun"
+                  "install-node-gyp": "true"
+                  "skip-playwright": "true"
+                  "enable-nx-cache": "false"
+                  "npm-version": "11"
+                  "run-npm-audit": "false"
+                  "run-signatures-audit": "false"
+
+            - "name": "Install Bun"
+              "env":
+                  "BUN_VERSION": "${{ matrix.bun }}"
+                  "BUN_SHA256": "${{ matrix.sha256 }}"
+              "run": |
+                  curl -fsSL --retry 3 -o bun.zip "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-x64.zip"
+                  echo "${BUN_SHA256}  bun.zip" | sha256sum --check --strict
+                  unzip -q bun.zip -d "${RUNNER_TEMP}"
+                  rm bun.zip
+                  echo "BUN=${RUNNER_TEMP}/bun-linux-x64/bun" >> "$GITHUB_ENV"
+
+            - "name": "Build packages"
+              "run": "pnpm run build:packages"
+
+            - "name": "Run the suites and the Bun-only smoke"
+              "env":
+                  "LUNORA_SMOKE_IMAGE": "${{ matrix.image }}"
+              "run": "pnpm run test:bun"
