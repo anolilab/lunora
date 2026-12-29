@@ -19,17 +19,17 @@ interface BenchmarkRow {
 }
 
 const BENCHMARK_ROWS: BenchmarkRow[] = [
-    { json: 315_391, name: "Hyper", params: 320_472, post: 239_696, runtime: "Bun" },
-    { json: 308_082, name: "Elysia", params: 265_747, post: 204_336, runtime: "Bun" },
-    { json: 235_287, name: "Hono", params: 232_215, post: 194_819, runtime: "Bun" },
-    { json: 117_669, name: "Fastify", params: 143_106, post: 109_531, runtime: "Node" },
-    { json: 104_942, name: "Express", params: 64_762, post: 67_528, runtime: "Node" },
-    { json: 64_696, name: "Lunora", params: 60_038, post: 50_124, runtime: "Bun", subject: true },
-    { json: 34_674, name: "Lunora", params: 32_638, post: 24_451, runtime: "Node", subject: true },
+    { json: 194_772, name: "Hyper", params: 182_221, post: 155_733, runtime: "Bun" },
+    { json: 187_691, name: "Elysia", params: 165_114, post: 140_659, runtime: "Bun" },
+    { json: 178_272, name: "Hono", params: 162_541, post: 142_879, runtime: "Bun" },
+    { json: 125_168, name: "Fastify", params: 118_767, post: 92_060, runtime: "Node" },
+    { json: 86_214, name: "Express", params: 78_021, post: 55_988, runtime: "Node" },
+    { json: 74_701, name: "Lunora", params: 69_658, post: 48_020, runtime: "Bun", subject: true },
+    { json: 25_816, name: "Lunora", params: 21_207, post: 17_499, runtime: "Node", subject: true },
 ];
 
 const BENCHMARK_METHOD =
-    "Median of five 3-second runs, one server process, 64 connections. Bun 1.5.0 and Node 26.15.1 in a 6-core Linux container on an Apple M5 Max, 29 December 2026. Lunora runs as a self-hosted server here, not on Cloudflare.";
+    "Median of five 5-second runs, one server process, 64 connections. Bun 1.5.0 and Node 26.13.1 on an idle Linux machine with an AMD Ryzen 5 7500F, 29 December 2026. Lunora runs as a self-hosted server here, not on Cloudflare.";
 
 export type { BenchmarkRow };
 export { BENCHMARK_METHOD, BENCHMARK_ROWS };
