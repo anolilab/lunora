@@ -151,6 +151,26 @@ const isDisconnected = (outgoing: ServerResponse): boolean => outgoing.destroyed
 
 const labelOf = (incoming: IncomingMessage): string => describeRequest(incoming.method ?? "GET", incoming.url ?? "/");
 
+/** How many turns of the microtask queue a body gets to show that its first chunk was all of it. One built from a string needs a few. */
+const END_OF_BODY_TURNS = 8;
+
+const microtaskTurns = async (turns: number): Promise<undefined> => {
+    for (let turn = 0; turn < turns; turn += 1) {
+        // eslint-disable-next-line no-await-in-loop -- each await is one turn
+        await Promise.resolve();
+    }
+
+    return undefined;
+};
+
+/** Whether `next`, the read after the first chunk, finds the end of the body without waiting for anything outside the process. */
+const endsHere = async (next: Promise<ReadableStreamReadResult<Uint8Array>>): Promise<boolean> => {
+    // A failed read is awaited again by the caller, which is where it counts.
+    const result = await Promise.race([next.catch(() => undefined), microtaskTurns(END_OF_BODY_TURNS)]);
+
+    return result?.done === true;
+};
+
 const writeResponse = async (response: Response, outgoing: ServerResponse, onEventStream: () => void): Promise<void> => {
     // An unhandled 'error' event throws, and a socket write error must not take the process down. Destroying the response is what
     // fires 'close', which cancels the body and ends any wait for drain below.
@@ -180,13 +200,12 @@ const writeResponse = async (response: Response, outgoing: ServerResponse, onEve
         headers["set-cookie"] = cookies;
     }
 
-    outgoing.writeHead(response.status, headers);
-
     if (isEventStream(response)) {
         onEventStream();
     }
 
     if (response.body === null) {
+        outgoing.writeHead(response.status, headers);
         outgoing.end();
 
         return;
@@ -200,11 +219,26 @@ const writeResponse = async (response: Response, outgoing: ServerResponse, onEve
         reader.cancel().catch(() => undefined);
     });
 
+    let next = await reader.read();
+    /** The read after the first, started early to see whether there is a second chunk at all. */
+    let ahead = next.done ? undefined : reader.read();
+
+    // One packet, with its length, where a head, a chunk and the end of the chunks would be two.
+    if (!next.done && ahead !== undefined && (await endsHere(ahead))) {
+        if (headers["transfer-encoding"] === undefined) {
+            headers["content-length"] ??= String(next.value.byteLength);
+        }
+
+        outgoing.writeHead(response.status, headers);
+        outgoing.end(next.value);
+
+        return;
+    }
+
+    outgoing.writeHead(response.status, headers);
+
     // Each chunk must be written before the next is read: this loop is the
     // backpressure, so the reads cannot run ahead of the socket.
-
-    let next = await reader.read();
-
     while (!next.done && !outgoing.destroyed) {
         if (!outgoing.write(next.value)) {
             // eslint-disable-next-line no-await-in-loop -- waiting for the socket to drain is the point
@@ -222,7 +256,8 @@ const writeResponse = async (response: Response, outgoing: ServerResponse, onEve
         }
 
         // eslint-disable-next-line no-await-in-loop -- sequential by design, see above
-        next = await reader.read();
+        next = await (ahead ?? reader.read());
+        ahead = undefined;
     }
 
     outgoing.end();

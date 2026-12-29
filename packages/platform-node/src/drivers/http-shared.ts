@@ -6,19 +6,27 @@ import type { DrainResult } from "../drain-deadline";
 /** A host as it appears in a URL: an IPv6 literal such as `::1` needs brackets, `[::1]`, or the origin is not a valid URL. */
 const urlHost = (host: string): string => (host.includes(":") && !host.startsWith("[") ? `[${host}]` : host);
 
+/** A target that is a path with an optional query: not `//host`, not a backslash variant of it, and with no fragment to drop. */
+const PLAIN_TARGET = /^\/(?![/\\])[^#]*$/u;
+
 /**
  * The request URL on `origin`, built from the path and query of the request target only. An absolute-form target
  * (`GET http://evil.example/x`), a protocol-relative one (`//evil.example/x`) or a backslash variant resolves to another
  * authority, so that scheme and authority are discarded: the origin always comes from the server, never the client.
  */
-const requestUrl = (target: string | undefined, origin: string): URL => {
+const requestUrl = (target: string | undefined, origin: string): string => {
+    // Appended to an origin, a plain path cannot name another authority, and whoever takes the URL parses it anyway.
+    if (target !== undefined && PLAIN_TARGET.test(target)) {
+        return origin + target;
+    }
+
     const parsed = new URL(target ?? "/", origin);
     const url = new URL(origin);
 
     url.pathname = parsed.pathname;
     url.search = parsed.search;
 
-    return url;
+    return url.href;
 };
 
 /** The method and path of a request for a log line. Never the query string: it can carry a token or a signed URL's signature. */
