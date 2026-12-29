@@ -422,6 +422,9 @@ bun:
     - "pnpm-lock.yaml"
     - "pnpm-workspace.yaml"
     - "package.json"
+    # What builds the packages it packs, and what they compile against.
+    - "vis.config.ts"
+    - "tsconfig.base.json"
     - "scripts/test-bun.sh"
     - "scripts/bun-smoke.sh"
     - "scripts/bun-smoke/**"
