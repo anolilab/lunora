@@ -184,9 +184,7 @@ describe("emitShard — ctx.ip marks the reactive-cache read scope", () => {
 });
 
 describe("emitShard — a read the shard cannot watch marks the reactive-cache read scope", () => {
-    const emitted = emitShard({ hasFlags: true, hasScheduler: true, hasStorage: true, schema: { tables: [], vectorIndexes: [] } } as Parameters<
-        typeof emitShard
-    >[0]);
+    const emitted = emitShard({ hasFlags: true, schema: { tables: [], vectorIndexes: [] } });
 
     it("reports external reads to the scope of a cached dispatch as well as to a live query's footprint", () => {
         expect.assertions(3);

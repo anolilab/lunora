@@ -204,9 +204,6 @@ ${actionOnlyBuild.replaceAll(/^(?=.)/gmu, "    ")}${actionOnlyFields.map((field)
 
                 return caller.identity;
             };
-            // Where a read this shard cannot watch is reported: to a live query's footprint, or to the scope of a cached
-            // dispatch, whose result is then not kept, since nothing here would ever drop it.
-            const onUntrackedRead = options.onRead ?? options.scope?.markUntracked;
             const readUserId = (): string | undefined => {
                 noteCallerRead();
 
@@ -218,6 +215,9 @@ ${actionOnlyBuild.replaceAll(/^(?=.)/gmu, "    ")}${actionOnlyFields.map((field)
 
                 return caller.ip;
             };${serviceCallerReader}
+            // Where a read this shard cannot watch is reported: to a live query's footprint, or to the scope of a cached
+            // dispatch, whose result is then not kept, since nothing here would ever drop it.
+            const onUntrackedRead = options.onRead ?? options.scope?.markUntracked;
 ${vectorsBuild}${everyContextBuild}${containersBuild}${workflowsBuild}${queuesBuild}${topicsBuild}${agentsBuild}
             // Which dispatch this ctx belongs to. Drives the two deferral facades
             // below and the \`ctx.run*\` caller guard; a ctx built for an
@@ -362,16 +362,10 @@ ${notifyBuild}
             // advisor flags \`Date.now()\`. Actions may still use ambient \`Date.now()\`.
             const now = Date.now();
             // A value that is new for each call, so a result that used one is not kept for the next.
-            const perCall = <T>(draw: () => T): (() => T) => {
-                const markUntracked = options.scope?.markUntracked;
+            const perCall = <T>(draw: () => T) => (): T => {
+                options.scope?.markUntracked();
 
-                return markUntracked === undefined
-                    ? draw
-                    : () => {
-                          markUntracked();
-
-                          return draw();
-                      };
+                return draw();
             };
 
             // A reactor run is driven by the writer's inline refresh, not replayed by the writer, so it must not

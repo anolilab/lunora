@@ -1088,9 +1088,6 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
 
                 return caller.identity;
             };
-            // Where a read this shard cannot watch is reported: to a live query's footprint, or to the scope of a cached
-            // dispatch, whose result is then not kept, since nothing here would ever drop it.
-            const onUntrackedRead = options.onRead ?? options.scope?.markUntracked;
             const readUserId = (): string | undefined => {
                 noteCallerRead();
 
@@ -1102,6 +1099,9 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
 
                 return caller.ip;
             };
+            // Where a read this shard cannot watch is reported: to a live query's footprint, or to the scope of a cached
+            // dispatch, whose result is then not kept, since nothing here would ever drop it.
+            const onUntrackedRead = options.onRead ?? options.scope?.markUntracked;
 
             const secrets = markUnvouchableReads(createSecrets(env), options.scope?.markUntracked, ["get"]);
 
@@ -1304,16 +1304,10 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             // advisor flags `Date.now()`. Actions may still use ambient `Date.now()`.
             const now = Date.now();
             // A value that is new for each call, so a result that used one is not kept for the next.
-            const perCall = <T>(draw: () => T): (() => T) => {
-                const markUntracked = options.scope?.markUntracked;
+            const perCall = <T>(draw: () => T) => (): T => {
+                options.scope?.markUntracked();
 
-                return markUntracked === undefined
-                    ? draw
-                    : () => {
-                          markUntracked();
-
-                          return draw();
-                      };
+                return draw();
             };
 
             // A reactor run is driven by the writer's inline refresh, not replayed by the writer, so it must not

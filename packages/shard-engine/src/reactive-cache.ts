@@ -218,7 +218,11 @@ class ReactiveCache {
         // computed); only memoizing it is unsafe, because we cannot tell whether
         // the interleaved write touched what the handler read. Skip the store and
         // let the next call miss.
-        if (this.generation !== generationAtEntry || !keep()) {
+        if (this.generation !== generationAtEntry) {
+            return result;
+        }
+
+        if (!keep()) {
             return result;
         }
 
