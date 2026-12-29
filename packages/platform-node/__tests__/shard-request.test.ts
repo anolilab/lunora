@@ -108,9 +108,11 @@ describe(createShardFetch, () => {
 
             return new Response(await request.text());
         }
-    }
 
-    markTakesShardRequest(Marked.prototype);
+        static {
+            markTakesShardRequest(this.prototype);
+        }
+    }
 
     class Overriding extends Marked {
         public override async fetch(request: Request): Promise<Response> {
