@@ -2,6 +2,7 @@ import type { Plugin } from "vite";
 import { resolveConfig } from "vite";
 import { afterAll, beforeAll, describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import { lunora } from "../src/index";
 import { createFixture, removeFixture } from "./fixture";
 
@@ -97,21 +98,30 @@ afterAll(() => {
 });
 
 describe(`per-module hooks (${String(ID_COUNT)} ids)`, () => {
-    test("resolveId", async ({ bench }) => {
-        await bench("resolveId", async () => {
-            await run(resolveIdHooks, (id) => [id, undefined, {}]);
-        }).run();
+    test("resolveId ×100", async ({ bench }) => {
+        await bench(
+            "resolveId ×100",
+            batchedAsync(100, async () => {
+                await run(resolveIdHooks, (id) => [id, undefined, {}]);
+            }),
+        ).run();
     });
 
-    test("load", async ({ bench }) => {
-        await bench("load", async () => {
-            await run(loadHooks, (id) => [id, {}]);
-        }).run();
+    test("load ×100", async ({ bench }) => {
+        await bench(
+            "load ×100",
+            batchedAsync(100, async () => {
+                await run(loadHooks, (id) => [id, {}]);
+            }),
+        ).run();
     });
 
-    test("transform", async ({ bench }) => {
-        await bench("transform", async () => {
-            await run(transformHooks, (id) => ["export {};", id, {}]);
-        }).run();
+    test("transform ×100", async ({ bench }) => {
+        await bench(
+            "transform ×100",
+            batchedAsync(100, async () => {
+                await run(transformHooks, (id) => ["export {};", id, {}]);
+            }),
+        ).run();
     });
 });
