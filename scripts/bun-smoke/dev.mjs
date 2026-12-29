@@ -16,9 +16,17 @@ const list = async (url) => {
     return (await response.json()).result?.channelId;
 };
 
-/** Resolves once the dev server logs that it serves an edit, and rejects when it logs that it cannot. */
-const reloaded = async (logFile) => {
+/** Resolves once the dev server logs that it serves an edit, and rejects when it logs that it cannot, or exits. */
+const reloaded = async ({ logFile, pid }) => {
     const tail = spawn("tail", ["-n", "+1", "-f", logFile], { stdio: ["ignore", "pipe", "inherit"] });
+    // The server is no child of this process, so its exit can only be looked for. The log is let go then, which ends the loop below.
+    const watchdog = setInterval(() => {
+        try {
+            process.kill(pid, 0);
+        } catch {
+            tail.kill();
+        }
+    }, 1000);
 
     try {
         for await (const line of createInterface({ input: tail.stdout })) {
@@ -30,7 +38,10 @@ const reloaded = async (logFile) => {
                 throw new Error(line);
             }
         }
+
+        throw new Error("the dev server exited before it had reloaded");
     } finally {
+        clearInterval(watchdog);
         tail.kill();
     }
 };
@@ -53,7 +64,7 @@ try {
 
     writeFileSync(file, source.replace("return { channelId: args.channelId, messages };", "return { channelId: `edited ${args.channelId}`, messages };"));
 
-    await reloaded(state.logFile);
+    await reloaded(state);
     expectEqual(await list(url), "edited reload", "an edited function is served after a reload");
     writeFileSync(file, source);
 } catch (error) {
