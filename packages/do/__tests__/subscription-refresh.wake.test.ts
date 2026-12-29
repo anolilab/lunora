@@ -1370,3 +1370,55 @@ describe("result digests after a hibernation wake", () => {
         expect(ws.attachment?.subResults).toEqual({});
     });
 });
+
+describe("a host whose sockets end with its process", () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    const open = async (env: Record<string, unknown> = {}): Promise<{ shard: WakeShard; ws: FakeWebSocket }> => {
+        const shard = new WakeShard({ ...createFakeState(), socketsHibernate: false }, env);
+        const ws = createFakeWebSocket();
+
+        shard.outcomes.set("feed:list", { result: [{ _id: "a", n: 1 }], tables: new Set(["feed"]) });
+        shard.registerSocket(ws);
+        await shard.driveMessage(ws, { id: "sub-feed", query: { functionPath: "feed:list", table: "feed" }, type: "subscribe" });
+
+        return { shard, ws };
+    };
+
+    it("writes nothing to a socket's attachment for the updates it is sent", async () => {
+        expect.assertions(3);
+
+        const { shard, ws } = await open();
+        const { writes } = ws;
+
+        ws.sent.length = 0;
+
+        for (const n of [2, 3]) {
+            shard.outcomes.set("feed:list", { result: [{ _id: "a", n }], tables: new Set(["feed"]) });
+            // eslint-disable-next-line no-await-in-loop -- one update after the other
+            await shard.write("feed");
+        }
+
+        expect(ws.sent).toHaveLength(2);
+        expect(ws.writes).toBe(writes);
+        expect(ws.attachment?.subResults).toBeUndefined();
+    });
+
+    it("still answers an unchanged result it has no room to remember with settled", async () => {
+        expect.assertions(2);
+
+        const { shard, ws } = await open({ LUNORA_SUBSCRIPTION_MEMO_MAX_CHARS: "5" });
+
+        ws.sent.length = 0;
+        await shard.write("feed");
+
+        expect(ws.sent.map((frame) => (JSON.parse(frame) as { type: string }).type)).toStrictEqual(["settled"]);
+
+        shard.outcomes.set("feed:list", { result: [{ _id: "a", n: 2 }], tables: new Set(["feed"]) });
+        await shard.write("feed");
+
+        expect((JSON.parse(ws.sent[1] ?? "{}") as { type?: string }).type).toBe("data");
+    });
+});

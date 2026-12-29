@@ -13,15 +13,11 @@
  * way around that: a TCP socket cannot outlive the process holding it.
  * - **Durable state** (attachment + tags, keyed by socket id) lives in
  * `_lunora_sockets` on the same `better-sqlite3` connection as the rest of the
- * shard, so it survives both a `simulateRecycle()` and a genuine process
- * restart.
- *
- * That second half is what the contract actually asks for. `SocketHost`'s
- * guarantee 2 is "arbitrary JSON state serialized with the socket must survive
- * recycling and be readable on wake" — a guarantee about the *state*, not about
- * the connection. A client that reconnects after a restart and presents its
- * socket id gets its subscription state back, which is the behavior the engine
- * reassociates on.
+ * shard. An attachment is written when its socket is accepted and when a
+ * recycle drops the runtime state, not on each change in between: the shard
+ * changes it on the path that sends live updates, and while the runtime state
+ * exists nothing reads the row. A process that dies takes the connection with
+ * it, and a client that comes back opens a new socket.
  *
  * Ids are `crypto.randomUUID()` rather than a counter. A counter restarts at 1
  * on every process start and would collide with ids already in the table —
@@ -48,6 +44,9 @@ import { toArrayBuffer } from "./to-array-buffer";
 /** Internal record for one accepted (or restored) socket. */
 interface NodeSocket {
     attachment: unknown;
+
+    /** Whether `attachment` has changed on a live connection since it was written to the socket's row. */
+    attachmentChanged: boolean;
     handle: SocketHandle;
     id: string;
     /** The raw object passed to `accept`, for `handleFor` lookups. */
@@ -287,7 +286,8 @@ export const createNodeSocketHost = (database: SqliteDatabase): NodeSocketHost =
         transport.deserializeAttachment = () => state.attachment;
         transport.serializeAttachment = (value) => {
             state.attachment = value;
-            persistAttachment(state.id, value);
+            // Written by `simulateRecycle`: this runs for each live frame, and the row has no reader before that.
+            state.attachmentChanged = true;
         };
 
         return bindHandle(state, raw as SocketHandle);
@@ -416,6 +416,7 @@ export const createNodeSocketHost = (database: SqliteDatabase): NodeSocketHost =
 
             const state: NodeSocket = {
                 attachment,
+                attachmentChanged: false,
                 handle: undefined as unknown as SocketHandle,
                 id,
                 raw,
@@ -507,6 +508,7 @@ export const createNodeSocketHost = (database: SqliteDatabase): NodeSocketHost =
             const persisted = row?.attachment === null ? undefined : row?.attachment;
             const state: NodeSocket = {
                 attachment: persisted === undefined ? attachment : deserialize(persisted),
+                attachmentChanged: false,
                 handle: undefined as unknown as SocketHandle,
                 id,
                 raw: undefined,
@@ -534,6 +536,12 @@ export const createNodeSocketHost = (database: SqliteDatabase): NodeSocketHost =
             return createHandle(state);
         },
         simulateRecycle: () => {
+            for (const state of runtimeSockets.values()) {
+                if (state.attachmentChanged) {
+                    persistAttachment(state.id, state.attachment);
+                }
+            }
+
             runtimeSockets.clear();
             socketsByTag.clear();
             byRaw = new WeakMap();

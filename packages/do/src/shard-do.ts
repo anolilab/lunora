@@ -1005,6 +1005,12 @@ interface ShardDOState {
      * older runtimes, present on the real `DurableObjectState`.
      */
     setWebSocketAutoResponse?: (pair: WebSocketRequestResponsePair) => void;
+
+    /**
+     * `false` on a host whose sockets end with the process that holds them (`@lunora/platform-node`). Nothing then has to be kept
+     * with a socket for a wake that cannot come, which on every live frame costs more than the frame itself.
+     */
+    socketsHibernate?: boolean;
     storage: {
         /** Native PITR (≤30 days): bookmark for a past `time`. Absent in local dev. */
         getBookmarkForTime?: (time: Date | number) => Promise<string>;
@@ -2769,6 +2775,9 @@ abstract class ShardDO {
      */
     private readonly socketHost: SocketHost;
 
+    /** Whether a socket can outlive this instance's memory, as Cloudflare's do; see {@link ShardDOState.socketsHibernate}. */
+    private readonly socketsHibernate: boolean;
+
     /**
      * The once-per-instance shard-init run, memoized. Absent until the first
      * dispatch on this instance; absent again after an eviction drops the heap,
@@ -3891,6 +3900,7 @@ abstract class ShardDO {
         // seam; `fetch`/`alarm` delegate through it.
         this.shardHost = createShardHost(state as never);
         this.socketHost = createSocketHost(state as never);
+        this.socketsHibernate = state.socketsHibernate !== false;
         this.secretValues = createSecretValueHost(state.storage as never, env);
         this.runner = new ShardRunner(this.shardHost, this.socketHost, {
             handlers: {
@@ -19828,10 +19838,11 @@ abstract class ShardDO {
         this.clearResultDigestsBeforeSend(ws, subId);
 
         const delivered = frames.map((frame) => this.sendFrame(ws, frame, { subId, permit })).every(Boolean);
+        const baseline = delivered ? this.boundedBaseline(this.socketIndex.socketMemos(ws), subId, json) : (existing?.lastJson ?? UNDELIVERED_BASELINE);
 
         // Recorded after the send, never before, so it can only describe a value the client was sent. A failed
         // or partial run leaves the client's value unknown, so its digest goes rather than staying a value behind.
-        this.stageResultDigest(ws, subId, json, delivered);
+        this.stageResultDigest(ws, subId, json, { baseline, delivered });
 
         const guardedFailure = this.deliveryAuthorization !== undefined && !delivered;
         if (guardedFailure && existing !== undefined && this.socketIndex.memo(ws, subId) === existing) {
@@ -19848,7 +19859,7 @@ abstract class ShardDO {
             // Tracks `lastJson`: an undelivered value leaves the baseline, and so
             // its generation, where the last delivered one put it.
             generation: delivered ? generation : (existing?.generation ?? generation),
-            lastJson: delivered ? this.boundedBaseline(this.socketIndex.socketMemos(ws), subId, json) : (existing?.lastJson ?? UNDELIVERED_BASELINE),
+            lastJson: baseline,
             ranges: outcome.ranges,
             tables: outcome.tables,
         });
@@ -19979,9 +19990,13 @@ abstract class ShardDO {
         return this.deliveryAuthorization !== undefined && memo.lastJson === UNDELIVERED_BASELINE;
     }
 
-    /** Record what `subId`'s client holds after a send of `json`: at the end of a running refresh visit, else at once. */
-    private stageResultDigest(ws: ShardSocketLike, subId: string, json: string, delivered: boolean): void {
-        const digest = delivered ? this.digestResult(ws, json) : undefined;
+    /**
+     * Record what `subId`'s client holds after a send of `json`: at the end of a running refresh visit, else at once. Where no
+     * socket outlives this memory, that is only of use for a value the memo could not keep as its `baseline`.
+     */
+    private stageResultDigest(ws: ShardSocketLike, subId: string, json: string, sent: { baseline: string; delivered: boolean }): void {
+        const needed = sent.delivered && (this.socketsHibernate || sent.baseline === UNDELIVERED_BASELINE);
+        const digest = needed ? this.digestResult(ws, json) : undefined;
         const salted = digest === undefined ? undefined : { digest, salt: this.currentResultSalt(ws) ?? "" };
         const visit = this.resultDigestVisits.get(ws);
 
