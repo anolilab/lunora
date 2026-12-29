@@ -829,6 +829,43 @@ describe("shardDO __root__ 1 GB warning", () => {
         warn.mockRestore();
     });
 
+    it("reads the size on a sample of dispatches and still warns after the file crosses 1 GiB", async () => {
+        expect.assertions(3);
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const state = createFakeState({ idName: ROOT_SHARD_NAME });
+        let size = 0;
+        let reads = 0;
+
+        Object.defineProperty(state.storage.sql, "databaseSize", {
+            get: () => {
+                reads += 1;
+
+                return size;
+            },
+        });
+
+        const shard = new TestShard(state, {});
+
+        await driveRpc(shard);
+
+        size = ROOT_DO_SIZE_WARN_BYTES;
+
+        for (let index = 1; index < 256; index += 1) {
+            // eslint-disable-next-line no-await-in-loop -- the dispatches are counted in order
+            await driveRpc(shard);
+        }
+
+        expect(reads).toBe(1);
+        expect(rootWarnings(warn)).toHaveLength(0);
+
+        await driveRpc(shard);
+
+        expect(rootWarnings(warn)).toHaveLength(1);
+
+        warn.mockRestore();
+    });
+
     it("stays quiet on non-root DOs even at the same size", async () => {
         expect.assertions(1);
 

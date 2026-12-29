@@ -1630,6 +1630,9 @@ const REQUEST_LOG_FLUSH_DELAY_MS = 1000;
  */
 const REQUEST_LOG_MAX_BATCH = 64;
 
+/** Dispatches between two reads of the root shard's size; the first dispatch of an instance always reads it. */
+const ROOT_SIZE_CHECK_EVERY = 256;
+
 /** A buffered request-log row; `retried` once the host refused it and it was put back. */
 interface PendingRequestLogRow {
     isError: boolean;
@@ -3659,7 +3662,7 @@ abstract class ShardDO {
     /**
      * Successful request-log rows not yet written, in dispatch order, each already
      * deploy-attributed and timestamped at its dispatch. Written as one batch once it
-     * holds `min(metricsFlushEvery(), REQUEST_LOG_MAX_BATCH)` entries or
+     * holds {@link REQUEST_LOG_MAX_BATCH} entries (fewer when a lower metrics flush interval is configured) or
      * {@link REQUEST_LOG_FLUSH_DELAY_MS} after the first entry arrived, whichever
      * comes first, and before any error or container row and every read of
      * `__lunora_reqlog__` (see {@link ShardDO.flushRequestLog}). So a success row is
@@ -3678,6 +3681,9 @@ abstract class ShardDO {
 
     /** Armed when the first entry enters an empty {@link ShardDO.pendingRequestLog}; any write of the buffer clears it. */
     private requestLogTimer: ReturnType<typeof setTimeout> | undefined;
+
+    /** Successful dispatches seen by {@link ShardDO.maybeWarnRootSize}. */
+    private rootSizeChecks = 0;
 
     /**
      * Per-function counters and the coalesced durable delta. Built from thunks,
@@ -11571,6 +11577,15 @@ abstract class ShardDO {
             return;
         }
 
+        // The size is two PRAGMA statements on the Node host, and a file does not reach 1 GiB between two samples.
+        const sampled = this.rootSizeChecks % ROOT_SIZE_CHECK_EVERY === 0;
+
+        this.rootSizeChecks += 1;
+
+        if (!sampled) {
+            return;
+        }
+
         const size = this.shardHost.sql.databaseSize;
 
         if (typeof size !== "number" || size < ROOT_DO_SIZE_WARN_BYTES) {
@@ -14627,7 +14642,12 @@ abstract class ShardDO {
         // their own write, which carries the batch with it.
         let deferred = false;
 
-        if (!buffered || this.pendingRequestLog.length >= Math.min(this.functionMetrics.metricsFlushEvery(), REQUEST_LOG_MAX_BATCH)) {
+        // Unlike the metric counters, waiting rows are written by a timer and survive a host refusal, so without a
+        // configured interval a burst may fill the whole batch: the one-second window bounds what an eviction loses.
+        if (
+            !buffered ||
+            this.pendingRequestLog.length >= Math.min(this.functionMetrics.configuredFlushEvery() ?? REQUEST_LOG_MAX_BATCH, REQUEST_LOG_MAX_BATCH)
+        ) {
             deferred = this.writePendingRequestLog(config.retention);
         } else if (this.pendingRequestLog.length > 0) {
             this.armRequestLogTimer();

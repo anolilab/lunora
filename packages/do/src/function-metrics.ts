@@ -328,6 +328,11 @@ class FunctionMetrics {
      * and minute-boundary crossings still flush immediately. Set 1 to write every dispatch.
      */
     public metricsFlushEvery(): number {
+        return this.configuredFlushEvery() ?? DEFAULT_METRICS_FLUSH_EVERY;
+    }
+
+    /** The configured interval when it is usable, `undefined` when {@link DEFAULT_METRICS_FLUSH_EVERY} applies. */
+    public configuredFlushEvery(): number | undefined {
         // A bare number in wrangler config arrives as a number, not a string.
         const raw = ((this.host.env() ?? {}) as { LUNORA_METRICS_FLUSH_EVERY?: unknown }).LUNORA_METRICS_FLUSH_EVERY;
         let value = Number.NaN;
@@ -338,7 +343,7 @@ class FunctionMetrics {
             value = Number(raw);
         }
 
-        return Number.isInteger(value) && value >= 1 ? value : DEFAULT_METRICS_FLUSH_EVERY;
+        return Number.isInteger(value) && value >= 1 ? value : undefined;
     }
 
     /** Fold one completed dispatch into {@link FunctionMetrics.pendingFunctionMetrics}. */

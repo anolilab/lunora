@@ -1096,6 +1096,48 @@ const buildRequestLogRow = (entry: AppendRequestLogEntry, captureRaw = false): R
 /** The host's transient "not this instant" refusal: retryable, and raised before the statement ran. */
 const isShardRefusal = (error: unknown): boolean => isLunoraError(error) && error.code === "SHARD_UNAVAILABLE";
 
+const REQUEST_LOG_COLUMNS = [
+    "ts",
+    "function_path",
+    "shard_key",
+    "user_id",
+    "identity",
+    "args",
+    "outcome",
+    "error_message",
+    "error_fingerprint",
+    "trace_id",
+    "deployment_id",
+    "version_tag",
+    "duration_ms",
+    "tables_read",
+    "tables_written",
+    "cache_hit",
+    "subscriptions_rerun",
+    "data_source_env",
+    "data_source_seq",
+];
+
+const INSERT_REQUEST_LOG_ROW = `INSERT INTO "${REQUEST_LOG_TABLE}" (${REQUEST_LOG_COLUMNS.join(", ")}) VALUES (${REQUEST_LOG_COLUMNS.map(() => "?").join(", ")})`;
+
+const INSERT_REQUEST_LOG_BATCH = `INSERT INTO "${REQUEST_LOG_TABLE}" (${REQUEST_LOG_COLUMNS.join(", ")})
+    SELECT ${REQUEST_LOG_COLUMNS.map((_, index) => `json_extract(value, '$[${String(index)}]')`).join(", ")} FROM json_each(?) ORDER BY key`;
+
+/** Insert `rows` as one statement: all of them land, or none do. A single row gains nothing from it and stays unwritten. */
+const insertRequestLogBatch = (sql: SqlExec, rows: ReadonlyArray<RequestLogRowValues>): "refused" | "unwritten" | "written" => {
+    if (rows.length === 1) {
+        return "unwritten";
+    }
+
+    try {
+        runSql(sql, INSERT_REQUEST_LOG_BATCH, JSON.stringify(rows));
+    } catch (error) {
+        return isShardRefusal(error) ? "refused" : "unwritten";
+    }
+
+    return "written";
+};
+
 /**
  * Insert built rows (see {@link buildRequestLogRow}) in order, so `seq` follows
  * it, then trim the log to the most recent `retention` rows (default
@@ -1106,10 +1148,14 @@ const isShardRefusal = (error: unknown): boolean => isLunoraError(error) && erro
  * batches successful dispatches, so calls are rare, and a windowed trim let a
  * burst inside one minute grow the table far past `retention`.
  *
- * One statement per row rather than one multi-row `INSERT`: one bound parameter
- * per column (19 today) would cross workerd's 100-parameter ceiling at six rows.
+ * A batch goes in as one statement, so a host that commits per statement (Node)
+ * pays for one commit rather than one per row. The rows travel as one JSON
+ * parameter: a parameter per column (19 today) would cross workerd's 100-parameter
+ * ceiling at six rows.
  *
- * Not atomic: no synchronous transaction works on every host (`ShardHost.transaction`
+ * When that statement fails (one bad row, or a batch over the host's value size
+ * limit) none of it landed, and the rows are inserted one by one instead. That part
+ * is not atomic: no synchronous transaction works on every host (`ShardHost.transaction`
  * is async, and a Durable Object rejects raw `BEGIN`/`COMMIT`). So a failing insert
  * does not stop the rest: every row is attempted, an error row behind a failed
  * success still lands, the trim always runs, and the first failure is rethrown
@@ -1143,16 +1189,15 @@ const appendRequestLogRows = (sql: SqlExec, rows: ReadonlyArray<RequestLogRowVal
     }
 
     let failure: { error: unknown } | undefined;
+    const batch = insertRequestLogBatch(sql, rows);
 
-    for (const [index, row] of rows.entries()) {
+    if (batch === "refused") {
+        return 0;
+    }
+
+    for (const [index, row] of (batch === "written" ? [] : rows).entries()) {
         try {
-            runSql(
-                sql,
-                `INSERT INTO "${REQUEST_LOG_TABLE}"
-                    (ts, function_path, shard_key, user_id, identity, args, outcome, error_message, error_fingerprint, trace_id, deployment_id, version_tag, duration_ms, tables_read, tables_written, cache_hit, subscriptions_rerun, data_source_env, data_source_seq)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                ...row,
-            );
+            runSql(sql, INSERT_REQUEST_LOG_ROW, ...row);
         } catch (error) {
             if (isShardRefusal(error)) {
                 return index;

@@ -570,8 +570,8 @@ can join a request to its spans.
 
 :::note[Successful requests are written in batches]
 In production the shard keeps successful dispatches in memory and writes them to
-the durable request log in one batch: once eight have collected (the metric
-tables' interval, `LUNORA_METRICS_FLUSH_EVERY`, capped at 64), or one second after
+the durable request log in one batch: once 64 have collected (or
+`LUNORA_METRICS_FLUSH_EVERY`, when you set it lower), or one second after
 the first one arrived, whichever comes first. An error is written at once, together
 with the successes waiting before it, and every read of the log (the Requests and
 Issues views, the SQL console) writes the waiting rows first. A live Requests view

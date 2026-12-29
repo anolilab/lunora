@@ -584,7 +584,8 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
                     if (query.trimStart().startsWith("INSERT")) {
                         inserts += 1;
 
-                        if (inserts === 3) {
+                        // The batch statement, then the third row of the one-by-one fallback.
+                        if (inserts === 1 || inserts === 4) {
                             throw new Error("disk full");
                         }
                     }
