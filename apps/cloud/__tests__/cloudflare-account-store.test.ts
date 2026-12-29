@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { CloudflareAccountTable } from "../src/cloudflare-accounts/store";
-import { ACCOUNT_TOKEN_CIPHER_VERSION, cloudflareAccountStore, sealAccountToken, unsealAccount } from "../src/cloudflare-accounts/store";
+import { ACCOUNT_TOKEN_CIPHER_VERSION, accountTableIn, cloudflareAccountStore, sealAccountToken, unsealAccount } from "../src/cloudflare-accounts/store";
 import { encryptSecret } from "../src/secrets/crypto";
+import { fakeControlPlaneDb } from "./_helpers/fake-control-plane-db";
 
 const KEY = "22".repeat(32);
 const TOKEN = "cf-token-that-must-never-leak-0123456789";
@@ -44,7 +45,17 @@ describe(cloudflareAccountStore, () => {
 
         expect(metered.map((account) => account._id)).toStrictEqual(["cfa_1", "cfa_2"]);
         expect(findMany).toHaveBeenCalledTimes(1);
-        expect(findMany).toHaveBeenCalledWith({ where: { cellId: "cell_1" } });
+        expect(findMany).toHaveBeenCalledWith({ cursor: null, where: { cellId: "cell_1" } });
+    });
+
+    it("meters the accounts past the first page of a cell", async () => {
+        const database = fakeControlPlaneDb(
+            { cloudflareAccounts: Array.from({ length: 3 }, (_, index) => row({ _id: `cfa_${String(index)}` })) },
+            {},
+            { pageSize: 2 },
+        );
+
+        await expect(cloudflareAccountStore(accountTableIn(database)).meteredFor("cell_1")).resolves.toHaveLength(3);
     });
 
     it("unseals a connected account's token, and refuses one that is no longer connected", async () => {
