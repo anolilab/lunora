@@ -186,12 +186,7 @@ fn read_boolean(value: &Value, path: &str) -> Read<bool> {
     value.as_bool().map_or_else(|| fail(path, "must be a boolean"), Ok)
 }
 
-/// A JSON number as JavaScript reads it: `1`, `1.0` and `1e0` are the same double.
-fn as_double(value: &Value) -> Option<f64> {
-    value.as_f64()
-}
-
-/// A safe integer of at least `min`, as `Number.isSafeInteger` decides one (so `2.0` counts).
+/// A safe integer of at least `min`, as `Number.isSafeInteger` decides one (so `2.0` and `2e0` count).
 pub fn read_integer(value: &Value, path: &str, min: u64) -> Read<u64> {
     let fail_integer = || fail(path, &format!("must be an integer >= {min}"));
 
@@ -201,7 +196,7 @@ pub fn read_integer(value: &Value, path: &str, min: u64) -> Read<u64> {
         return if (integer as f64) <= MAX_SAFE_INTEGER && integer >= min { Ok(integer) } else { fail_integer() };
     }
 
-    match as_double(value) {
+    match value.as_f64() {
         // A negative zero is a safe integer, 0; any other negative number is below every `min`.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         Some(number) if number.is_finite() && number.fract() == 0.0 && number.abs() <= MAX_SAFE_INTEGER && number >= 0.0 && (number as u64) >= min => {
@@ -212,7 +207,7 @@ pub fn read_integer(value: &Value, path: &str, min: u64) -> Read<u64> {
 }
 
 fn read_non_negative_number(value: &Value, path: &str) -> Read<f64> {
-    match as_double(value) {
+    match value.as_f64() {
         Some(number) if number.is_finite() && number >= 0.0 => Ok(number),
         _ => fail(path, "must be a finite number >= 0"),
     }

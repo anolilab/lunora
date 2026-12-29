@@ -427,6 +427,7 @@ impl Inner {
         }
     }
 
+    /// Resolve the bucket endpoint and read the resolvers again, and swap the sets when either changed.
     async fn refresh(&self) -> Result<(), String> {
         let (host, port) = bucket_endpoint_of(&self.bucket)?;
         let (ipv4, ipv6) = sorted((self.system.resolve)(host).await?);
@@ -515,11 +516,6 @@ impl EgressFirewall {
         }
 
         Ok(())
-    }
-
-    /// Resolve the bucket endpoint and read the resolvers again, and swap the sets when either changed.
-    pub async fn refresh(&self) -> Result<(), String> {
-        self.inner.refresh().await
     }
 
     /// Stop refreshing. The table stays: a stale one only blocks.
@@ -716,13 +712,13 @@ mod tests {
         let firewall = firewall(Some("https://store.example:9000"), system);
 
         firewall.install().await.unwrap();
-        firewall.refresh().await.unwrap();
+        firewall.inner.refresh().await.unwrap();
 
         assert_eq!(applied.lock().unwrap().len(), 1);
         assert!(applied.lock().unwrap()[0].contains("elements = { 192.0.2.1 . 9000, 192.0.2.2 . 9000 }"));
 
         resolved.lock().unwrap().0 = vec!["192.0.2.3".to_owned()];
-        firewall.refresh().await.unwrap();
+        firewall.inner.refresh().await.unwrap();
         firewall.stop();
 
         assert_eq!(applied.lock().unwrap().len(), 2);

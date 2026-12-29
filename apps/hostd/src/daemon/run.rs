@@ -24,7 +24,7 @@ use super::signed_fetch::SignedFetch;
 use super::state::{FleetRecord, HostdState, fleet_summaries, load_state, save_state};
 use super::supervisor::{Credentials, FleetLaunch, FleetPorts, StderrSource, Supervisor};
 use super::upgrade::{UpgradeOptions, UpgradeOutcome, run_upgrade};
-use super::{BoxFuture, http, now_ms};
+use super::{BoxFuture, http, lock, now_ms};
 use crate::release::{Platform, ReleaseComponent};
 use crate::wire::types::{BoxMessage, BoxResources, FleetState, HelloMessage, RouteEntry};
 use crate::wire::{LIMITS, PROTOCOL_VERSION};
@@ -58,10 +58,6 @@ impl DaemonOptions {
     pub fn new(config: HostdConfig, logger: Logger) -> Self {
         Self { config, isolation: None, log_flush: FLUSH_INTERVAL, logger, report_tick: REPORT_TICK, trusted_keys: crate::release::trusted_keys().clone() }
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Free space under `path`, in whole MiB; 0 when it cannot be read (`diagnose` shows a missing data directory).

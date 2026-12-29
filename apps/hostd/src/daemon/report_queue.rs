@@ -25,14 +25,6 @@ impl ReportQueue {
         Self::default()
     }
 
-    pub fn len(&self) -> usize {
-        self.pending.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.pending.is_empty()
-    }
-
     pub fn push(&mut self, reports: impl IntoIterator<Item = ReportMessage>) {
         self.pending.extend(reports);
         self.trim();
@@ -113,7 +105,7 @@ mod tests {
             REPORTS_PER_DRAIN
         );
         assert_eq!(queue.drain(|_| false, T0 + 10 * MINUTE), 0);
-        assert_eq!(queue.len(), 8 - REPORTS_PER_DRAIN);
+        assert_eq!(queue.pending.len(), 8 - REPORTS_PER_DRAIN);
         assert_eq!(sent, (0..REPORTS_PER_DRAIN as u64).map(|index| T0 + index * MINUTE).collect::<Vec<_>>());
     }
 
@@ -134,7 +126,7 @@ mod tests {
         queue.push([report(T0)]);
         queue.drain(|_| false, T0 + 25 * 60 * MINUTE);
 
-        assert!(queue.is_empty());
+        assert!(queue.pending.is_empty());
     }
 
     #[test]
@@ -143,7 +135,7 @@ mod tests {
 
         queue.push((0..MAX_PENDING as u64 + 10).map(|index| report(T0 + index * MINUTE)));
 
-        assert_eq!(queue.len(), MAX_PENDING);
+        assert_eq!(queue.pending.len(), MAX_PENDING);
         assert_eq!(queue.pending.front().map(|report| report.window_start), Some(T0 + 10 * MINUTE));
     }
 }

@@ -10,6 +10,10 @@
 //! OpenSSL 3, util-linux `script`) says so and passes without running where it is
 //! missing, as on macOS; Linux CI runs them all.
 
+// Not `mod support`: its fakes need the `test-fakes` feature, and the release workflow runs these tests without it.
+#[path = "support/release.rs"]
+mod release;
+
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -17,11 +21,10 @@ use std::sync::OnceLock;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use ed25519_dalek::SigningKey;
-use lunora_hostd::release::{Platform, key_id_of, public_pem, sign_manifest, validate_manifest};
+use lunora_hostd::release::{Platform, key_id_of};
 use regex::Regex;
+use release::{TestReleaseFiles, gzip, public_pem, release_key, sign_test_release, trusted_keys};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 /// The `PATH` the script runs with: system directories only.
 const PATH: &str = "/usr/local/bin:/usr/bin:/bin";
@@ -70,16 +73,6 @@ fn install_script() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("install/install.sh")
 }
 
-/// The tests' release key: fixed rather than generated per run, so the build that trusts it keeps
-/// its target directory from run to run and cargo rebuilds it incrementally. No shipped build trusts it.
-fn key() -> SigningKey {
-    SigningKey::from_bytes(&[0x4c; 32])
-}
-
-fn key_id() -> String {
-    key_id_of(&key().verifying_key().to_bytes())
-}
-
 /// `lunora-hostd` 1.0.0, debug, trusting the test key: built once per run into a target directory
 /// of its own (`build.rs` reads `LUNORA_HOSTD_TRUSTED_KEYS` and `LUNORA_HOSTD_VERSION`).
 fn hostd_binary() -> &'static Path {
@@ -91,7 +84,7 @@ fn hostd_binary() -> &'static Path {
         let keys = target.join("trusted-release-keys.json");
 
         std::fs::create_dir_all(&target).expect("the test build's target directory");
-        std::fs::write(&keys, format!("{}\n", json!({ "keys": { key_id(): public_pem(&key().verifying_key()) } }))).expect("the test build's keys");
+        std::fs::write(&keys, format!("{}\n", json!({ "keys": trusted_keys(&release_key()) }))).expect("the test build's keys");
 
         let status = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
             .args(["build", "--locked", "--quiet", "--bin", "lunora-hostd", "--manifest-path"])
@@ -108,34 +101,8 @@ fn hostd_binary() -> &'static Path {
     })
 }
 
-fn sha256(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
-}
-
-fn gzip(bytes: &[u8]) -> Vec<u8> {
-    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-
-    encoder.write_all(bytes).expect("gzip into memory");
-    encoder.finish().expect("gzip into memory")
-}
-
 fn script(printed: &str) -> Vec<u8> {
     format!("#!/bin/sh\necho \"{printed}\"\n").into_bytes()
-}
-
-/// The manifest entry pinning `bytes` at `url` for both platforms.
-fn pin_artifact(url: &str, bytes: &[u8], compression: Option<&str>) -> Value {
-    let pinned = |platform: &str| {
-        let mut artifact = json!({ "platform": platform, "sha256": sha256(bytes), "size": bytes.len(), "url": url });
-
-        if let Some(compression) = compression {
-            artifact["compression"] = json!(compression);
-        }
-
-        artifact
-    };
-
-    json!([pinned("linux-arm64"), pinned("linux-x64")])
 }
 
 /// One box: its release directory (the GitHub Releases `fetch` copies from) and its file system.
@@ -171,10 +138,14 @@ impl TestBox {
     /// Source install.sh, replace what needs root or the network, and run `body`: the exit code and everything printed.
     fn run(&self, body: &str, environment: &[(&str, &str)]) -> (Option<i32>, String) {
         let platform = Platform::current().map_or("linux-x64", Platform::as_str);
+        let key = release_key();
         let lines = [
             "set -euo pipefail".to_owned(),
             format!("source \"{}\"", install_script().display()),
-            format!("trusted_key() {{ if [ \"$1\" = \"{}\" ]; then printf '%s\\n' \"$TEST_PEM\"; else return 1; fi; }}", key_id()),
+            format!(
+                "trusted_key() {{ if [ \"$1\" = \"{}\" ]; then printf '%s\\n' \"$TEST_PEM\"; else return 1; fi; }}",
+                key_id_of(&key.verifying_key().to_bytes())
+            ),
             format!("fetch() {{ cp -- \"$TEST_RELEASES/${{1#{DOWNLOADS}/}}\" \"$2\"; }}"),
             "as_hostd() { \"$@\"; }".to_owned(),
             format!("INSTALL_DIR=\"{}\"", self.path.join("opt").display()),
@@ -187,7 +158,7 @@ impl TestBox {
             .args(["-c", &lines.join("\n")])
             .env_clear()
             .env("PATH", PATH)
-            .env("TEST_PEM", public_pem(&key().verifying_key()).trim())
+            .env("TEST_PEM", public_pem(&key).trim())
             .env("TEST_RELEASES", &self.releases)
             .envs(environment.iter().copied())
             .stdin(Stdio::null())
@@ -203,21 +174,17 @@ impl TestBox {
 }
 
 /// A test release of `version`: the signed envelope and its three files.
-fn release(version: &str) -> (Value, Vec<(&'static str, Vec<u8>)>) {
+fn signed_release(version: &str) -> (Value, Vec<(&'static str, Vec<u8>)>) {
     let hostd = std::fs::read(hostd_binary()).expect("the test build of lunora-hostd");
     let (caddy, celld) = (script("v2.11.6 h1:test"), gzip(&script("celld 0.6.0")));
-    let base = format!("{DOWNLOADS}/hostd-v{version}");
-    let manifest = json!({
-        "caddy": { "artifacts": pin_artifact(&format!("{base}/caddy"), &caddy, None), "modules": ["github.com/mholt/caddy-ratelimit"], "version": "v2.11.6" },
-        "celld": { "artifacts": pin_artifact(&format!("{base}/celld"), &celld, Some("gzip")), "version": "v0.6.0" },
-        "createdAt": "2026-10-03T12:00:00.000Z",
-        "hostd": { "artifacts": pin_artifact(&format!("{base}/lunora-hostd"), &hostd, None), "version": version },
-        "releaseId": format!("hostd-v{}", version.replace('.', "_")),
-        "schema": 1,
-    });
-    let envelope = sign_manifest(&validate_manifest(&manifest).expect("a valid test manifest"), &key());
+    let envelope = sign_test_release(
+        &release_key(),
+        &format!("hostd-v{}", version.replace('.', "_")),
+        &format!("{DOWNLOADS}/hostd-v{version}"),
+        &TestReleaseFiles { caddy: (&caddy, None, "v2.11.6"), celld: (&celld, Some("gzip"), "v0.6.0"), hostd: (&hostd, None, version) },
+    );
 
-    (serde_json::to_value(envelope).expect("an envelope serializes"), vec![("caddy", caddy), ("celld", celld), ("lunora-hostd", hostd)])
+    (envelope, vec![("caddy", caddy), ("celld", celld), ("lunora-hostd", hostd)])
 }
 
 const INSTALL_TOOLS: &[Tool] = &[BASH_4, GNU_STAT, SHA256SUM, OPENSSL_3];
@@ -229,7 +196,7 @@ fn verifies_the_manifest_with_openssl_then_has_lunora_hostd_install_it_beside_no
     }
 
     let test_box = TestBox::new();
-    let (envelope, files) = release("1.0.0");
+    let (envelope, files) = signed_release("1.0.0");
 
     test_box.publish("hostd-v1.0.0", &envelope, &files);
 
@@ -256,7 +223,7 @@ fn refuses_a_manifest_changed_after_signing_before_running_anything_from_it() {
     }
 
     let test_box = TestBox::new();
-    let (mut envelope, files) = release("1.0.0");
+    let (mut envelope, files) = signed_release("1.0.0");
 
     envelope["manifest"]["createdAt"] = json!("2026-10-04T12:00:00.000Z");
     test_box.publish("hostd-v1.0.0", &envelope, &files);
@@ -275,7 +242,7 @@ fn refuses_a_lunora_hostd_whose_bytes_the_manifest_does_not_pin() {
     }
 
     let test_box = TestBox::new();
-    let (envelope, mut files) = release("1.0.0");
+    let (envelope, mut files) = signed_release("1.0.0");
 
     files[2].1.extend_from_slice(b"# tampered\n");
     test_box.publish("hostd-v1.0.0", &envelope, &files);

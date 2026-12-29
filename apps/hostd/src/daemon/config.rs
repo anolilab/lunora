@@ -221,10 +221,6 @@ fn is_control_plane_origin(value: &Value) -> bool {
     })
 }
 
-fn is_optional_string(value: &Value) -> bool {
-    is_string(value)
-}
-
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
@@ -275,8 +271,8 @@ pub fn parse_config(raw: &Value) -> Result<HostdConfig, ConfigError> {
         box_id: text(read_field(raw, "boxId", |value| value.as_str().is_some_and(is_protocol_id), "a box id", "$")?),
         bucket: BucketConfig {
             name: text(read_field(bucket, "name", is_string, "a bucket name", "$.bucket")?),
-            endpoint: read_optional(bucket, "endpoint", is_optional_string, "a URL", "$.bucket")?.map(text),
-            region: read_optional(bucket, "region", is_optional_string, "a region", "$.bucket")?.map(text),
+            endpoint: read_optional(bucket, "endpoint", is_string, "a URL", "$.bucket")?.map(text),
+            region: read_optional(bucket, "region", is_string, "a region", "$.bucket")?.map(text),
         },
         caddy: read_caddy(raw)?,
         control_plane: text(read_field(raw, "controlPlane", is_control_plane_origin, "an https origin with no path (http only on loopback)", "$")?),

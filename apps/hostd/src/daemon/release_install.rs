@@ -32,6 +32,7 @@ use super::log::Logger;
 use super::release_files::swap_into_place;
 use crate::release::{Artifact, Envelope, Platform, ReleaseComponent, compare_versions, verify_artifact};
 use crate::wire::types::BoxVersions;
+use crate::wire::validate::is_protocol_id;
 
 /// `binary args`'s first output line, or `None` when it does not run (or exits non-zero, or hangs).
 /// Every `None` is logged with the stage that failed, so a CI log can tell a missing binary from a hang.
@@ -102,10 +103,6 @@ pub async fn installed_versions(install_dir: &str) -> BoxVersions {
     BoxVersions { caddy: version_token(caddy.as_deref()), celld: version_token(celld.as_deref()), hostd: crate::VERSION.to_owned() }
 }
 
-fn is_release_id(name: &str) -> bool {
-    crate::wire::validate::is_protocol_id(name)
-}
-
 /// The release `{installDir}/current` points at.
 pub fn current_release(install_dir: &str) -> Option<String> {
     let target = fs::read_link(Path::new(install_dir).join(CURRENT_RELEASE_LINK)).ok()?;
@@ -128,8 +125,8 @@ pub fn prune_releases(install_dir: &str, keep: &HashSet<String>) -> std::io::Res
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
 
-        // `file_type` does not follow a link, as `withFileTypes` does not.
-        if entry.file_type()?.is_dir() && is_release_id(&name) && !keep.contains(&name) && entry.path().join("manifest.json").exists() {
+        // `file_type` does not follow a link, so a linked release directory is never removed.
+        if entry.file_type()?.is_dir() && is_protocol_id(&name) && !keep.contains(&name) && entry.path().join("manifest.json").exists() {
             fs::remove_dir_all(entry.path())?;
         }
     }

@@ -197,9 +197,6 @@ mod tests {
         fs::remove_dir_all(base.join("fleet-my-app")).unwrap();
         cgroups.release("my-app");
         cgroups.release("never-attached");
-
-        assert_eq!(cgroups.path_of("my-app"), base.join("fleet-my-app"));
-        assert_eq!(cgroups.base, base);
     }
 
     #[test]
@@ -221,6 +218,5 @@ mod tests {
         assert_eq!(fleet_memory_max(2048 * MIB, None), 1536 * MIB);
         assert_eq!(fleet_memory_max(600 * MIB, None), 256 * MIB);
         assert_eq!(fleet_memory_max(2048 * MIB, Some(700)), 700 * MIB);
-        assert_eq!(fleet_cgroup_name("a"), "fleet-a");
     }
 }

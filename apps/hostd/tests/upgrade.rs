@@ -108,7 +108,7 @@ impl Fixture {
         }
     }
 
-    /// Sign `manifest` and publish the envelope at `release_id`.
+    /// Publish the signed `envelope` at `release_id`.
     fn publish(&self, envelope: &Value, release_id: &str) {
         self.plane.set_manifest(release_id, envelope);
     }
