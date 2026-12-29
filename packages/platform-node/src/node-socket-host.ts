@@ -38,8 +38,8 @@ import { deserialize, serialize } from "node:v8";
 import { LunoraError } from "@lunora/errors";
 import type { SocketHandle, SocketHost } from "@lunora/platform";
 import { findSocketTagBudgetViolation } from "@lunora/platform";
-import type Database from "better-sqlite3";
 
+import type { SqliteDatabase } from "./drivers/sqlite-types";
 import type { NodeServerEnd } from "./node-socket-pair";
 import { createNodeSocketPair, NodeClientEnd, upgradeMarkerFor } from "./node-socket-pair";
 import { toArrayBuffer } from "./to-array-buffer";
@@ -114,7 +114,7 @@ export interface NodeSocketHost {
 }
 
 /** Build the socket registry, persisting attachments and tags to `database`. */
-export const createNodeSocketHost = (database: Database.Database): NodeSocketHost => {
+export const createNodeSocketHost = (database: SqliteDatabase): NodeSocketHost => {
     database.exec("CREATE TABLE IF NOT EXISTS _lunora_sockets (id TEXT PRIMARY KEY, attachment BLOB, tags TEXT NOT NULL DEFAULT '[]')");
 
     const upsertRow = database.prepare<[string, Buffer | null, string]>(

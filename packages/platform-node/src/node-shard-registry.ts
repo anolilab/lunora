@@ -36,10 +36,12 @@ import { join } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
 import type { DirectShardDirectory, ShardHost, ShardStub, SocketHost } from "@lunora/platform";
-import Database from "better-sqlite3";
+
+import Database from "#sqlite";
 
 import type { DrainOptions, DrainResult } from "./drain-deadline";
 import { settlesBefore, startDrainDeadline } from "./drain-deadline";
+import type { SqliteDatabase } from "./drivers/sqlite-types";
 import type { NodeShardKvStore } from "./node-kv-store";
 import { createNodeShardKvStore } from "./node-kv-store";
 import { createNodeShardHost } from "./node-shard-host";
@@ -143,7 +145,7 @@ const shardKeyForFile = (directory: string, entry: string): string => {
  * skipping it would lose its alarm without a trace.
  */
 const hasPersistedAlarm = (path: string, key: string): boolean => {
-    let database: Database.Database | undefined;
+    let database: SqliteDatabase | undefined;
 
     try {
         database = new Database(path, { fileMustExist: true, readonly: true });

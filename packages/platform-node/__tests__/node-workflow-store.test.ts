@@ -2,8 +2,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+import Database from "#sqlite";
 
 import { createNodeWorkflowStore } from "../src/node-workflow-store";
 

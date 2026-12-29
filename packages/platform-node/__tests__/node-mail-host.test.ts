@@ -5,9 +5,11 @@ import { join } from "node:path";
 import type { MailTransport, SendPayload } from "@lunora/mail";
 import { MailSendError, shouldCaptureMail } from "@lunora/mail";
 import { defineQueue } from "@lunora/queue";
-import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import Database from "#sqlite";
+
+import type { SqliteDatabase } from "../src/drivers/sqlite-types";
 import { createNodeMailHost } from "../src/node-mail-host";
 import { createNodePlatform } from "../src/node-platform";
 import { createNodeQueueHost } from "../src/node-queue-host";
@@ -92,7 +94,7 @@ describe(createNodeMailHost, () => {
         }
     });
 
-    const freshDatabase = (): Database.Database => {
+    const freshDatabase = (): SqliteDatabase => {
         directory = mkdtempSync(join(tmpdir(), "lunora-mail-"));
 
         return new Database(join(directory, "mail.sqlite3"));
@@ -473,7 +475,7 @@ describe(createNodeMailHost, () => {
     });
 
     describe("second review", () => {
-        const countRows = (database: Database.Database, table: string): unknown => database.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get();
+        const countRows = (database: SqliteDatabase, table: string): unknown => database.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get();
 
         it("sends one copy when overlapping polls claim two rows with the same idempotency key", async () => {
             expect.assertions(2);

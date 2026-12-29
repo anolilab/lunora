@@ -32,7 +32,8 @@
  */
 
 import type { StoredRun, WorkflowStore } from "@visulima/workflow";
-import type Database from "better-sqlite3";
+
+import type { SqliteDatabase } from "./drivers/sqlite-types";
 
 /** `definitionId` of the row `terminate` leaves behind. */
 const TERMINATED_DEFINITION_ID = "@lunora/platform-node:terminated";
@@ -70,7 +71,7 @@ interface RunRow {
  * Build a durable {@link WorkflowStore} over a `better-sqlite3` connection.
  * Pass the result as `createNodeWorkflowHost({ store })`.
  */
-export const createNodeWorkflowStore = (database: Database.Database): NodeWorkflowStore => {
+export const createNodeWorkflowStore = (database: SqliteDatabase): NodeWorkflowStore => {
     database.pragma("journal_mode = WAL");
     database.exec(`CREATE TABLE IF NOT EXISTS _lunora_workflow_runs (
         run_id TEXT PRIMARY KEY,

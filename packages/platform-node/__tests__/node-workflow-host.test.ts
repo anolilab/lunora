@@ -6,8 +6,9 @@ import { setImmediate as nextMacrotask } from "node:timers/promises";
 import { branch, createWorkflowContext, defineWorkflow, NonRetryableError } from "@lunora/workflow";
 import type { WorkflowStore } from "@visulima/workflow";
 import { MemoryStore } from "@visulima/workflow";
-import Database from "better-sqlite3";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+
+import Database from "#sqlite";
 
 import { createNodeWorkflowHost } from "../src/node-workflow-host";
 import { createNodeWorkflowStore } from "../src/node-workflow-store";

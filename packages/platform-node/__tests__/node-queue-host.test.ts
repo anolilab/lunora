@@ -4,9 +4,11 @@ import { join } from "node:path";
 
 import type { MessageBatchLike } from "@lunora/platform";
 import { createTopicContext, defineQueue, defineSubscription, defineTopic, queueBindingName } from "@lunora/queue";
-import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 
+import Database from "#sqlite";
+
+import type { SqliteDatabase } from "../src/drivers/sqlite-types";
 import { createNodeQueueHost } from "../src/node-queue-host";
 
 // Every case that polls at an offset injects `now`: `send` stamps `visible_at` from
@@ -20,7 +22,7 @@ describe("createNodeQueueHost", () => {
         }
     });
 
-    const freshDatabase = (): Database.Database => {
+    const freshDatabase = (): SqliteDatabase => {
         directory = mkdtempSync(join(tmpdir(), "lunora-queue-"));
 
         return new Database(join(directory, "queue.sqlite3"));

@@ -1,7 +1,8 @@
 import { awaitWsDrain } from "@lunora/shard-engine";
-import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WebSocket } from "ws";
+
+import Database from "#sqlite";
 
 import { createNodeSocketHost } from "../src/node-socket-host";
 import { createNodeSocketPair } from "../src/node-socket-pair";

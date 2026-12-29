@@ -2,9 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import Database from "#sqlite";
+
+import type { SqliteDatabase, SqliteStatement } from "../src/drivers/sqlite-types";
 import { createNodeSchedulerHost } from "../src/node-scheduler-host";
 import { createNodeShardHost } from "../src/node-shard-host";
 
@@ -30,10 +32,10 @@ const forwardExcept = <T extends object>(target: T, override: PropertyKey, repla
  * failures left: a stand-in for a SQLite error (a locked or corrupt file) on the
  * scheduler's timer path.
  */
-const withFailingCronRead = (database: Database.Database): { database: Database.Database; failNext: (count: number) => void } => {
+const withFailingCronRead = (database: SqliteDatabase): { database: SqliteDatabase; failNext: (count: number) => void } => {
     let failures = 0;
 
-    const prepare = (source: string): Database.Statement => {
+    const prepare = (source: string): SqliteStatement => {
         const statement = database.prepare(source);
 
         if (source !== CRON_ROW_READ) {
@@ -455,7 +457,7 @@ describe("createNodeSchedulerHost", () => {
             // Another process's declare runs in the gap after A reads the declared set. The gap
             // only exists when that read is outside A's write transaction: inside it, B could not
             // write until A committed, so the race cannot start there.
-            const all = (statement: Database.Statement) => (): unknown[] => {
+            const all = (statement: SqliteStatement) => (): unknown[] => {
                 const result = statement.all();
 
                 if (racing) {
@@ -469,7 +471,7 @@ describe("createNodeSchedulerHost", () => {
 
                 return result;
             };
-            const databaseA = forwardExcept(realA, "prepare", (source: string): Database.Statement => {
+            const databaseA = forwardExcept(realA, "prepare", (source: string): SqliteStatement => {
                 const statement = realA.prepare(source);
 
                 return source === CRON_SET_READ ? forwardExcept(statement, "all", all(statement)) : statement;

@@ -37,7 +37,8 @@ import { LunoraError } from "@lunora/errors";
 import type { MessageBatchLike, MessageLike, MessageSendRequestLike, QueueBindingLike, QueueContentType, QueueSendOptions } from "@lunora/platform";
 import type { QueueDefinition } from "@lunora/queue";
 import { isQueueDefinition, queueBindingName, queueDefaultName } from "@lunora/queue";
-import type Database from "better-sqlite3";
+
+import type { SqliteDatabase } from "./drivers/sqlite-types";
 
 /** Cloudflare's defaults for the tuning a queue does not set. */
 const DEFAULTS = {
@@ -229,7 +230,7 @@ const allowReservedQueueName = <Options extends object>(options: Options): Optio
 };
 
 /** The queue names each database connection's hosts declared, so a second host cannot take one. */
-const declaredOnConnection = new WeakMap<Database.Database, Set<string>>();
+const declaredOnConnection = new WeakMap<SqliteDatabase, Set<string>>();
 
 /** One declared queue, resolved from its `defineQueue` result. */
 interface CompiledQueue {
@@ -301,7 +302,7 @@ interface NodeQueueHost<Queues extends Record<string, { isLunoraQueue: true }>> 
  * producer binding per queue, and `poll()` to drive the consumer.
  */
 export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueue: true }>>(
-    database: Database.Database,
+    database: SqliteDatabase,
     options: NodeQueueHostOptions<Queues>,
 ): NodeQueueHost<Queues> => {
     database.pragma("journal_mode = WAL");

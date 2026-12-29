@@ -12,7 +12,8 @@
 import { deserialize, serialize } from "node:v8";
 
 import type { ShardKvListOptions, ShardKvStore } from "@lunora/platform";
-import type Database from "better-sqlite3";
+
+import type { SqliteDatabase, SqliteStatement } from "./drivers/sqlite-types";
 
 /**
  * `ShardKvListOptions` plus the paging options `DurableObjectStorage.list` has. The contract leaves
@@ -135,7 +136,7 @@ const validateListOptions = (options: NodeShardKvListOptions): void => {
 };
 
 /** Build a `ShardKvStore` over a `better-sqlite3` table in the shard's database. */
-const createNodeShardKvStore = (database: Database.Database): NodeShardKvStore => {
+const createNodeShardKvStore = (database: SqliteDatabase): NodeShardKvStore => {
     database.exec("CREATE TABLE IF NOT EXISTS _lunora_kv (key TEXT PRIMARY KEY, value BLOB NOT NULL)");
 
     const getStatement = database.prepare<[string], { value: Buffer }>("SELECT value FROM _lunora_kv WHERE key = ?");
@@ -146,7 +147,7 @@ const createNodeShardKvStore = (database: Database.Database): NodeShardKvStore =
     // `key` is a TEXT PRIMARY KEY with the default BINARY collation, so every listing walks the primary-key
     // index in UTF-8 byte order, the order Cloudflare documents for `list()`. One statement per bound
     // shape, prepared on first use; a LIMIT of -1 is none.
-    const listStatements = new Map<string, Database.Statement<unknown[], KvRow>>();
+    const listStatements = new Map<string, SqliteStatement<unknown[], KvRow>>();
 
     const rowsFor = (options: NodeShardKvListOptions): KvRow[] => {
         const range = prefixRange(options.prefix ?? "");

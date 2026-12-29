@@ -177,7 +177,7 @@ type NodeGlobalContextDatabaseOptions = Omit<SqlCtxDbOptions, "dialect" | "exec"
 
 ```ts
 interface NodeGlobalStore {
-    database: Database.Database;
+    database: SqliteDatabase;
     dispose: () => void;
     exec: SqlCtxExec;
     migrate: (schema: SchemaLike, options?: {
@@ -637,7 +637,7 @@ const createNodeHyperdrive: (url?: string | undefined) => NodeHyperdriveBinding;
 ### `createNodeMailHost` (const)
 
 ```ts
-const createNodeMailHost: (database: Database.Database, options?: NodeMailHostOptions) => NodeMailHost;
+const createNodeMailHost: (database: SqliteDatabase, options?: NodeMailHostOptions) => NodeMailHost;
 ```
 
 ### `createNodePlatform` (const)
@@ -661,7 +661,7 @@ const createNodeProfileHandler: ({ token }: NodeProfileHandlerOptions) => NodePr
 ```ts
 const createNodeQueueHost: <Queues extends Record<string, {
     isLunoraQueue: true;
-}>>(database: Database.Database, options: NodeQueueHostOptions<Queues>) => NodeQueueHost<Queues>;
+}>>(database: SqliteDatabase, options: NodeQueueHostOptions<Queues>) => NodeQueueHost<Queues>;
 ```
 
 ### `createNodeR2Bucket` (const)
@@ -673,7 +673,7 @@ const createNodeR2Bucket: (options: NodeR2BucketOptions) => R2BucketLike;
 ### `createNodeSchedulerHost` (const)
 
 ```ts
-const createNodeSchedulerHost: (database: Database.Database, options?: NodeSchedulerHostOptions) => NodeSchedulerHost;
+const createNodeSchedulerHost: (database: SqliteDatabase, options?: NodeSchedulerHostOptions) => NodeSchedulerHost;
 ```
 
 ### `createNodeSecretBindings` (const)
@@ -691,7 +691,7 @@ const createNodeShardHost: (options?: NodeShardHostOptions) => NodeShardHostPart
 ### `createNodeShardKvStore` (const)
 
 ```ts
-const createNodeShardKvStore: (database: Database.Database) => NodeShardKvStore;
+const createNodeShardKvStore: (database: SqliteDatabase) => NodeShardKvStore;
 ```
 
 ### `createNodeShardNamespace` (const)
@@ -715,13 +715,13 @@ const createNodeShardState: (shard: NodeShard, onBlockConcurrency?: (work: Promi
 ### `createNodeSocketHost` (const)
 
 ```ts
-const createNodeSocketHost: (database: Database.Database) => NodeSocketHost;
+const createNodeSocketHost: (database: SqliteDatabase) => NodeSocketHost;
 ```
 
 ### `createNodeSqlExec` (const)
 
 ```ts
-const createNodeSqlExec: (database: Database.Database) => SqlCtxExec;
+const createNodeSqlExec: (database: SqliteDatabase) => SqlCtxExec;
 ```
 
 ### `createNodeWorkflowHost` (const)
@@ -735,7 +735,7 @@ const createNodeWorkflowHost: <Workflows extends Record<string, {
 ### `createNodeWorkflowStore` (const)
 
 ```ts
-const createNodeWorkflowStore: (database: Database.Database) => NodeWorkflowStore;
+const createNodeWorkflowStore: (database: SqliteDatabase) => NodeWorkflowStore;
 ```
 
 ### `drainTogether` (const)
@@ -787,7 +787,7 @@ interface NodeServerEnd {
 ```ts
 interface NodeShardHostParts {
     alarmsSettled: () => Promise<unknown> | undefined;
-    database: Database.Database;
+    database: SqliteDatabase;
     dispose: () => void;
     drain: () => Promise<void>;
     host: ShardHost;
@@ -817,4 +817,62 @@ interface NodeWorkflowStore extends WorkflowStore {
 
 ```ts
 type OutboundFrame = Parameters<SocketHandle["send"]>[0];
+```
+
+### `SqliteDatabase` (interface)
+
+```ts
+interface SqliteDatabase {
+    close: () => unknown;
+    exec: (source: string) => unknown;
+    function: (name: string, implementation: (...parameters: never[]) => unknown) => unknown;
+    readonly inTransaction: boolean;
+    readonly name: string;
+    readonly open: boolean;
+    pragma: (source: string, options?: {
+        simple?: boolean;
+    }) => unknown;
+    prepare: <BindParameters extends Record<string, unknown> | unknown[] = unknown[], Row = unknown>(source: string) => SqliteStatement<BindParameters extends unknown[] ? BindParameters : [
+        BindParameters
+    ], Row>;
+    transaction: <Arguments extends unknown[], Result>(work: (...parameters: Arguments) => Result) => SqliteTransaction<Arguments, Result>;
+}
+```
+
+### `SqliteRunResult` (interface)
+
+```ts
+interface SqliteRunResult {
+    changes: number;
+    lastInsertRowid: bigint | number;
+}
+```
+
+### `SqliteStatement` (interface)
+
+```ts
+interface SqliteStatement<BindParameters extends unknown[] = unknown[], Row = unknown> {
+    all: (...parameters: BindParameters) => Row[];
+    columns: () => {
+        name: string;
+    }[];
+    get: (...parameters: BindParameters) => Row | undefined;
+    iterate: (...parameters: BindParameters) => IterableIterator<Row>;
+    raw: (toggle?: boolean) => unknown;
+    readonly reader: boolean;
+    readonly readonly: boolean;
+    run: (...parameters: BindParameters) => SqliteRunResult;
+    readonly source: string;
+}
+```
+
+### `SqliteTransaction` (interface)
+
+```ts
+interface SqliteTransaction<Arguments extends unknown[], Result> {
+    (...parameters: Arguments): Result;
+    deferred: (...parameters: Arguments) => Result;
+    exclusive: (...parameters: Arguments) => Result;
+    immediate: (...parameters: Arguments) => Result;
+}
 ```

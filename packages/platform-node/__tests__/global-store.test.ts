@@ -6,8 +6,9 @@ import { sqliteDialect } from "@lunora/d1";
 import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
 import type { SqlCtxExec } from "@lunora/sql-store";
 import { createSqlCtxDb } from "@lunora/sql-store";
-import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import Database from "#sqlite";
 
 import { createNodeGlobalStore, createNodeSqlExec } from "../src/node-global-store";
 

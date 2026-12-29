@@ -1,4 +1,16 @@
+import { fileURLToPath } from "node:url";
+
 import { getVitestConfig } from "../../tools/get-vitest-config";
+
+const runtime = process.versions["bun"] === undefined ? "node" : "bun";
+
+/**
+ * The driver sources for the runtime the tests run on. `package.json` maps the same names to `dist/`, by import condition, which
+ * would test the last build instead of the source.
+ */
+export const driverAliases = {
+    "#sqlite": fileURLToPath(new URL(`src/drivers/sqlite.${runtime}.ts`, import.meta.url)),
+};
 
 /**
  * Lower floors than the repo default, deliberately — same rationale as
@@ -11,4 +23,7 @@ import { getVitestConfig } from "../../tools/get-vitest-config";
  * TCK exercises indirectly; raise these floors as the host hardens past spike
  * stage.
  */
-export default getVitestConfig({ test: { environment: "node" } }, { branches: 60, functions: 80, lines: 84, statements: 84 });
+export default getVitestConfig(
+    { resolve: { alias: driverAliases }, test: { environment: "node" } },
+    { branches: 60, functions: 80, lines: 84, statements: 84 },
+);
