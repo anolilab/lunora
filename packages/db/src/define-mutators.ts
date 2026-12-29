@@ -82,9 +82,9 @@ interface ClientMutatorDef<TArgs, TCollections extends CollectionMap = Collectio
     serverRef: string;
 }
 
-/** Resolve a mutator reference (or a raw path string) to the dispatch path. */
 const MUTATOR_REF_ERROR = "defineMutator: `serverRef` must be a generated mutator reference (api.mutators.*) or a 'namespace:fn' string";
 
+/** Resolve a mutator reference (or a raw path string) to the dispatch path. */
 const mutatorPath = (serverRef: AnyMutatorReference | string): string => {
     // The string branch is validated too: `""` would otherwise dispatch to an empty
     // function path at push time instead of failing at declaration.

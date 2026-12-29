@@ -1,9 +1,4 @@
-/**
- * SLO presentation shared by the health panel and its digest.
- *
- * Its own module so the badge tone for a level and the rendering of a rate stay
- * one decision, rather than a copy in each surface.
- */
+/** SLO presentation shared by the health panel and its digest. */
 type SloLevel = "crit" | "ok" | "warn";
 
 /** Map an SLO level to a Badge variant, so a breach reads red at a glance. */
@@ -25,13 +20,8 @@ const ratePercent = (numerator: number, denominator: number): string => {
 /**
  * Classify a 0..1 rate against its warn/crit thresholds.
  *
- * `NaN` reads "ok": callers derive the rate as `errors / calls`, so `0 / 0` means
- * no traffic at all, which is not a breach. Spelled out because it used to fall out
- * of `NaN >= x` being false — the same edge `ratePercent` answers with an em-dash,
- * so the two were handling it by accident and differently.
- *
- * `Infinity` (errors against zero recorded calls) deliberately still breaches: there
- * ARE errors, and the missing denominator is not a reason to call that healthy.
+ * `NaN` reads "ok": `0 / 0` errors per call means no traffic, not a breach.
+ * `Infinity` (errors against zero recorded calls) deliberately still breaches.
  */
 const rateLevel = (rate: number, warn: number, crit: number): SloLevel => {
     if (Number.isNaN(rate)) {

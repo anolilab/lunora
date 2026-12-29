@@ -54,13 +54,13 @@ const shimPath = join(repoRoot, "registry", "postgres.d.ts");
  */
 const probeDirectory = join(testDirectory, "__postgres-shim-probes__");
 
+/** The probe that must COMPILE, not merely agree — see the test that names it. */
+const ACCEPTANCE_PROBE = "accepts-the-client.ts";
+
 /**
  * One probe per claim the stub makes about postgres.js. Each is compiled under
  * both variants; only the resulting error CODES are compared.
  */
-/** The probe that must COMPILE, not merely agree — see the test that names it. */
-const ACCEPTANCE_PROBE = "accepts-the-client.ts";
-
 const PROBES: Record<string, string> = {
     /** The acceptance `PostgresJsLike` promises: a real client goes into `fromPostgresJs` with no cast. */
     [ACCEPTANCE_PROBE]: `import postgres from "postgres";
@@ -275,11 +275,8 @@ describe("registry/postgres.d.ts vs the real postgres package", () => {
     it("accepts a real client into fromPostgresJs with no cast, on both sides", () => {
         expect.assertions(2);
 
-        // Agreement alone does not cover this: regress `PostgresJsLike` to an
-        // arrow property and BOTH sides report TS2345 — parity holds while the
-        // acceptance #746 restored is gone, along with the reason the cast could
-        // be deleted from the live-driver test. So assert the verdict, not just
-        // that the two runs share it.
+        // Parity alone passes when both sides fail (an arrow-property `PostgresJsLike.unsafe` does that), so
+        // assert the verdict.
         expect(real.codes[ACCEPTANCE_PROBE]).toStrictEqual([]);
         expect(shim.codes[ACCEPTANCE_PROBE]).toStrictEqual([]);
     });

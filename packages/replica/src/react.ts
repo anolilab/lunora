@@ -36,15 +36,6 @@ const stableParamsKey = (params?: ReadonlyArray<unknown>): string =>
  * when the mirror actually advances (or `sql`/`params` change) — not on
  * every unrelated re-render.
  *
- * This intentionally does NOT cache query results inside {@link LocalMirror}
- * itself: an LRU-capped cache in the mirror core evicts still-mounted hooks'
- * entries once more than the cap's worth of distinct live queries are open
- * on one mirror, which makes `getSnapshot` return a fresh (non-identical)
- * object on the next read — `useSyncExternalStore` then force-re-renders,
- * re-inserts, evicts another entry, and so on without bound. Keying the
- * external-store snapshot on the version primitive instead of a cached
- * query result has no such cap, so it can't loop.
- *
  * The hook works with React 18+ concurrent features, Suspense, and
  * server-side rendering. During SSR the same value is returned as on
  * the client (the mirror's current state at render time).
@@ -89,10 +80,7 @@ const stableParamsKey = (params?: ReadonlyArray<unknown>): string =>
 const useLocalQuery = <T = Record<string, unknown>>(mirror: LocalMirror, sql: string, params?: ReadonlyArray<unknown>): LocalQueryResult<T> => {
     const subscribe = (onStoreChange: () => void): (() => void) => mirror.onChange(onStoreChange);
 
-    // `mirror.version` is a plain number — unconditionally `Object.is`-stable
-    // across calls with no intervening `applyDiff`/`clearData`. No cap, no
-    // eviction, so it can never make `useSyncExternalStore` see a spurious
-    // change.
+    // Must stay a primitive that is stable between changes, or `useSyncExternalStore` re-renders without end.
     const getSnapshot = (): number => mirror.version;
 
     const version = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

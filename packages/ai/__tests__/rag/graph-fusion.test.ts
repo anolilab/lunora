@@ -171,15 +171,7 @@ describe("rag graph leg", () => {
     });
 });
 
-/**
- * Filter isolation across the third leg.
- *
- * `retrieve()` narrows the vector and lexical legs to the caller's filter with
- * `rlsFilter` merged over it. The graph leg used to be handed nothing, so a
- * traversal seeded from a document the caller may see could return that
- * document's neighbours from any other tenant — a filter two legs honour and the
- * third ignores is not a filter.
- */
+/** The graph leg gets the same filter as the other legs: one that the third leg ignores is not a filter. */
 describe("rag graph leg filter isolation", () => {
     it("passes the effective filter (caller filter + rlsFilter) to the graph store", async () => {
         expect.assertions(2);
@@ -263,17 +255,7 @@ describe("rag graph leg filter isolation", () => {
     });
 });
 
-/**
- * Importance weighting is ONE multiplication, however many legs there are.
- *
- * `retrieve()` used to fold one leg in at a time — vector, then lexical, then
- * graph — and every `hybridRank` call both multiplies `importance` into the
- * score and sorts by it. So each pass after the first derived its ranks from an
- * ordering importance had already weighted, then weighted it again: a source
- * demoted to importance 0.1 lost a further ~5% on every extra pass, with the
- * penalty growing in the number of legs. The legs are collected and fused once
- * now.
- */
+/** Importance weighting is ONE multiplication, however many legs there are. */
 describe("rag fusion applies importance once", () => {
     it("scores a demoted source by a single importance multiplication across three legs", async () => {
         expect.assertions(4);
@@ -294,12 +276,9 @@ describe("rag fusion applies importance once", () => {
         const light = result.chunks.find((entry) => entry.id === "light#0");
 
         expect(light?.importance).toBe(0.1);
-        // Rank 0 of the vector leg and in no other, weighted exactly once:
-        // (1/60) * 0.1. Folding the legs in one at a time first demoted it to
-        // rank 3 of an already-weighted ordering, scoring (1/63) * 0.1.
+        // Rank 0 of the vector leg and in no other, weighted once: (1/60) * 0.1.
         expect(light?.score).toBeCloseTo(0.1 / 60, 10);
-        // Full-weight chunks are untouched either way — the drift was specific
-        // to the chunks importance had moved.
+        // Full-weight chunks keep their own rank's score.
         expect(result.chunks.find((entry) => entry.id === "h1#0")?.score).toBeCloseTo(1 / 61, 10);
         // All three legs still reach the ranking.
         expect(result.chunks.map((entry) => entry.id).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["g#0", "h1#0", "h2#0", "light#0", "x#0"]);

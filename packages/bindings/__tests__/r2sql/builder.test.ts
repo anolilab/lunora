@@ -47,9 +47,7 @@ describe("select builder SQL", () => {
 
         // `AND` binds tighter than `OR`, so joining raw fragments with a bare
         // ` AND ` re-parses `a OR b` + `c` as `a OR (b AND c)` — a filter that
-        // matches rows the caller excluded. Every in-repo caller happens to pass
-        // `=`/`IN`/`LIKE`, which is why it stayed latent on the public
-        // `ctx.r2sql` surface.
+        // matches rows the caller excluded.
         expect(from("s.orders").where("region = 'N' OR region = 'S'").where("total > 0").toSQL()).toBe(
             "SELECT * FROM s.orders WHERE (region = 'N' OR region = 'S') AND (total > 0)",
         );
@@ -135,8 +133,7 @@ describe("select builder SQL", () => {
     it("rejects a non-integer / non-positive / over-ceiling limit eagerly (R2 SQL: 1–10,000)", () => {
         expect.assertions(4);
 
-        // Previously stored unvalidated, rendering `LIMIT 3.5` / `LIMIT 0` /
-        // `LIMIT 50000` that R2 SQL rejects as an opaque remote error.
+        // Eager, because R2 SQL only rejects these as an opaque remote error.
         expect(() => from("s.orders").limit(3.5)).toThrow(/between 1 and 10000/);
         expect(() => from("s.orders").limit(0)).toThrow(RangeError);
         expect(() => from("s.orders").limit(-1)).toThrow(RangeError);

@@ -7,12 +7,6 @@
  * envelope (`{ success, result, errors }`) into an {@link R2SqlResult}. The
  * factory deliberately lives in `@lunora/bindings/r2sql` (not Studio) so the Studio data
  * panel and the `@lunora/advisor` runtime lints can share one client.
- *
- * Surfaces: `query(sql)` / `explain(sql)` (raw escape hatches, typed rows);
- * `from<Row>(table)` (the chainable {@link SelectBuilder} — window functions,
- * `DISTINCT`, `QUALIFY`, set operations); and `showDatabases()` /
- * `showTables(ns)` / `describe(table)` (Iceberg schema-discovery, the same
- * surface Studio uses to render tables).
  */
 
 import { LunoraError } from "@lunora/errors";

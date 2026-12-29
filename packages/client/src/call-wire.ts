@@ -12,10 +12,8 @@ import { slotError, undecodableResultError, withResponseHeaders } from "./wire-e
  * with `label` (e.g. `args for 'messages:send'`) turns it into an actionable message
  * while preserving the original via `cause`.
  *
- * The client's broader-payload sibling of `packages/wire/src/wire-codec.ts`'s
- * `encodeArgsOrThrow`, which the call-envelope producers share: this one also
- * labels a whisper payload and a shape's args, neither of which is a function's
- * `args`, so it keeps its own free-form `label`.
+ * Takes a free-form `label`, unlike `@lunora/wire`'s `encodeArgsOrThrow`, because
+ * whisper payloads and shape args are not a function's `args`.
  */
 const encodeCallArgs = (payload: unknown, label: string): unknown => {
     try {
@@ -52,10 +50,8 @@ const isSlotEnvelope = (body: unknown): body is { error?: unknown; result?: unkn
  * failing call. A slot the server never returned surfaces as an error rather
  * than a silent `undefined` success.
  *
- * So does a slot whose `error` key holds no readable envelope: it used to read
- * as a MISSING error (`{ error: null }` is falsy) and be handed back as
- * `{ ok: true, value: undefined }` — a failed call reported to the caller as a
- * committed one.
+ * So does a slot whose `error` key holds no readable envelope: `{ error: null }`
+ * is falsy, but the call failed and must not read as committed.
  *
  * A failed slot carries the batch reply's headers, the same as a single call's
  * error, so a `Retry-After` on the reply reaches the caller of each failed call.

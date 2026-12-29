@@ -238,10 +238,6 @@ interface FunctionScanAttribution {
  * time series. Durations are wall-clock milliseconds of the handler call itself
  * (before the subscription write-flush), so `totalDurationMs / calls` is the
  * mean and `maxDurationMs` the slowest single call.
- *
- * `scans` and `scannedTables` carry the causal full-scan attribution (added by
- * PLAN3 1.2). They're additive: older consumers ignore them, and a worker that
- * predates the feature simply reports `scans: 0` / `scannedTables: []`.
  */
 interface FunctionCallStat {
     /** Total dispatches, successful or failed. */
@@ -251,8 +247,7 @@ interface FunctionCallStat {
      * Subset of `calls` that failed on an optimistic-concurrency (OCC) write
      * conflict — the true write-contention signal (a CAS that lost to a
      * concurrent commit). A conflicted dispatch also counts in `errors`, so
-     * `conflicts` never exceeds `errors`. `0` on a function that never contended
-     * or a worker predating the feed.
+     * `conflicts` never exceeds `errors`. `0` on a function that never contended.
      */
     conflicts: number;
     /** Subset of `calls` that threw. */
@@ -271,7 +266,7 @@ interface FunctionCallStat {
     /**
      * Per-table full-scan attribution, busiest scan first — the causal evidence
      * for the "missing index" insight. Empty when the function never
-     * full-scanned a table (the indexed case) or on a worker predating 1.2.
+     * full-scanned a table (the indexed case).
      */
     scannedTables: FunctionScanAttribution[];
     /** Total full-table scans across every dispatch (sum of `scannedTables[].scans`). */
@@ -1057,16 +1052,8 @@ const DOC_COLUMN = "__doc__";
  * this returns it as-is. {@link expandDocumentRows} is where the format is
  * interpreted, and it is where the decode happens.
  *
- * The admin RPC now wire-encodes every result on the way out (`adminResponse`
- * in `shard-do.ts`), matching what the WS subscription push has always done, so
- * a real `bigint`/`ArrayBuffer` reaching that boundary is encoded exactly once
- * and `LunoraClient`'s `decodeWire(body.result)` turns it back. That was NOT
- * true when this store first shipped — the admin POST was the one result path
- * that skipped `encodeWire`, so anything decoded here reached a bare
- * `JSON.stringify` and threw on a bigint. An earlier version of this comment
- * still described that world and said decoding here was forbidden; it is now the
- * opposite, and passing an ALREADY-tagged value through is the bug (the encoder
- * escapes it a second time and the grid renders the tag).
+ * The admin RPC wire-encodes every result on the way out, so an already-tagged value passed through here is
+ * escaped a second time and the grid renders the tag.
  * @returns the parsed object, or `undefined` when parsing fails or the result is not a plain object
  */
 const safeParseObject = (text: string): Record<string, unknown> | undefined => {
@@ -1263,10 +1250,8 @@ const RANGE_OPERATORS: ReadonlySet<FilterOperator> = new Set<FilterOperator>(["g
  *
  * `eq ""`/`ne ""` are kept: an empty string is a real value to compare against.
  *
- * Only a "delete matching" request carrying nothing but such a clause changes
- * outcome: it used to delete every row the clause happened to match while
- * passing the predicate-required guard; now the admin argument parser drops the
- * clause too, so the guard sees the missing predicate and refuses.
+ * A "delete matching" request carrying only such a clause therefore reaches the predicate-required guard
+ * with no predicate and is refused.
  * @returns `true` when the clause is an empty input the builder drops
  */
 const isVacuousFilterClause = (clause: FilterClause): boolean =>

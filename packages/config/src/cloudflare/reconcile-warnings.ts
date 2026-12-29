@@ -146,8 +146,6 @@ const orphanedWorkflowWarnings = (inferred: InferredBindings, parsed: WranglerSh
     }
 
     const exportedClasses = Object.entries(parsed.exports ?? {}).flatMap(([className, entry]) => (entry?.type === "workflow" ? [className] : []));
-    // `flatMap` with an in-body guard rather than `filter().map()`: a filter
-    // predicate does not narrow the element type for the map that follows.
     // A binding with `script_name` targets another Worker's workflow, not ours.
     const boundClasses = (parsed.workflows ?? []).flatMap((entry) =>
         entry.class_name === undefined || entry.script_name !== undefined ? [] : [entry.class_name],
@@ -234,15 +232,6 @@ const orphanedEntryWarnings = (inferred: InferredBindings, parsed: WranglerShape
     ...orphanedWorkflowWarnings(inferred, parsed),
     ...orphanedQueueWarnings(inferred, parsed),
 ];
-
-/**
- * Hints for capabilities used but not safely auto-provisionable — only emitted
- * when the corresponding binding is actually **missing**. `parsed` (the existing
- * `wrangler.jsonc`, when one was read) suppresses a hint whose binding is already
- * configured, so a correctly-wired project starts the dev server clean.
- *
- * Storage is silent once any `r2_buckets` binding exists (lunora can't pick the bucket name, but if one is already declared there's nothing to add). Auth is silent once sessions have a store — a `DB` D1 binding (the default, D1-backed) or an exported `SessionDO` (DO-backed); only a project with neither has nowhere to put sessions, so only that case warns. Scheduler keys on the `SchedulerDO` export, the safe binding signal. Payment has no binding at all — state rides the app's existing `ShardDO` via `ctx.db`; its only need is the provider secret pair, which lives in `.dev.vars` (not `wrangler.jsonc`), so the reminder fires whenever payment is used and nothing here can confirm it away.
- */
 
 /**
  * True when `.dev.vars` already carries a complete secret pair for any supported

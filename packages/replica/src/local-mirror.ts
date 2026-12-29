@@ -54,13 +54,9 @@ interface LocalMirrorOptions {
      *
      * On first use the mirror creates any missing tables automatically
      * based on the columns observed in the first diff/row applied.
-     * If you want a fixed schema, pass it here with explicit column
-     * definitions in `columns`.
      */
     readonly tables?: Record<string, MirrorTableDef>;
 }
-
-// ── LocalMirror ──────────────────────────────────────────────────────────
 
 /** Default {@link LocalMirrorOptions.maxEventLogEntries}. */
 const DEFAULT_MAX_EVENT_LOG_ENTRIES = 1000;
@@ -92,42 +88,19 @@ const OWNER_META_PREFIX = "owner:";
 const ownerKey = (table: string): string => OWNER_META_PREFIX + foldIdentifier(table);
 
 /**
- * Bump this when a change to `#ensureTableSchema`'s type-mapping makes
- * tables created by an older version stale.
+ * Bump this when `#ensureTableSchema`'s type mapping or the meta records change in a way that makes
+ * an existing file stale: `#reconcileSchemaVersion` then drops every mirrored table.
  *
- * Version 2: column affinity is inferred from the first observed value
- * (INTEGER/REAL/TEXT) instead of declaring every non-PK column TEXT. TEXT
- * affinity coerces bound integers/reals to text, so `ORDER BY`/comparisons/
- * `SUM`/`AVG` over a numeric column silently returned wrong results on a
- * version-1 mirror. `#reconcileSchemaVersion` drops every mirrored table
- * when the stored version doesn't match this constant, so a stale mirror
- * re-seeds itself (with correct affinities) from the next `applyDiff`
- * instead of staying wrong forever.
- *
- * Version 3: the primary-key column's affinity is now inferred from the
- * first observed id too, instead of always being declared TEXT. A version-2
- * mirror with a numeric primary key sorted and range-filtered it
- * lexicographically (`ORDER BY id` put 10 before 9, `WHERE id > 5` compared
- * strings), so older mirrors re-seed once on next open.
- *
- * Version 4: a column with no observed non-null value is declared with NO type
- * at all instead of falling back to `TEXT`. The affinity is inferred once, at
- * CREATE, and never revisited — so a numeric column whose first frame carried
- * `null` was pinned to `TEXT` forever and coerced every later number to text
- * (`ORDER BY n` put 10 before 5, `WHERE n > 6` matched nothing). A typeless
- * column has BLOB affinity: SQLite stores what it is given without coercion, so
- * the numbers that arrive later compare and sort as numbers with no migration.
- *
- * Version 5: an owner record is keyed on the table's folded name, where it was keyed on the spelling the table was
- * registered under. A file that holds records of the older key beside the new could name one query's rows as another's,
- * so it is started cold, and a build of the older format that reads a newer file starts cold too.
+ * Column affinity is fixed at CREATE and never revisited, so a column with no observed non-null
+ * value is declared with NO type (BLOB affinity, no coercion) rather than `TEXT`, which would turn
+ * later numbers into text. Owner records are keyed on the table's folded name.
  */
 const MIRROR_SCHEMA_VERSION = 5;
 
 /**
  * SQLite column type affinity declared for a mirrored table's column, or
  * `undefined` for a column whose affinity is not known yet (declared typeless —
- * see {@link MIRROR_SCHEMA_VERSION} version 4).
+ * see {@link MIRROR_SCHEMA_VERSION}).
  */
 type ColumnAffinity = "INTEGER" | "REAL" | "TEXT";
 
@@ -276,7 +249,7 @@ class LocalMirror {
     }
 
     /**
-     * Subscribe to data-change notifications. Fires after every {@link applyDiff}.
+     * Subscribe to data-change notifications. Fires after every change to the mirror.
      * Returns an unsubscribe function.
      */
     public onChange(callback: ChangeSubscriber): () => void {
@@ -286,8 +259,6 @@ class LocalMirror {
             this.#changeListeners.delete(callback);
         };
     }
-
-    // ── Public API ─────────────────────────────────────────────────────
 
     /**
      * The in-memory event log tracking every diff applied to this mirror.
@@ -506,8 +477,6 @@ class LocalMirror {
         this.#changeListeners.clear();
     }
 
-    // ── Schema helpers ─────────────────────────────────────────────────
-
     /**
      * Register a table schema so the mirror can create the table on
      * first use. Merges into any definition already registered for `name`
@@ -534,8 +503,6 @@ class LocalMirror {
         return [...this.#tables.values()].map((definition) => definition.name);
     }
 
-    // ── Internal ───────────────────────────────────────────────────────
-
     /**
      * List every mirrored data table — i.e. every table in `sqlite_master`
      * EXCLUDING the mirror's own reserved-prefix bookkeeping tables
@@ -557,21 +524,9 @@ class LocalMirror {
     }
 
     /**
-     * Drop every mirrored data table when the persisted schema version
-     * doesn't match {@link MIRROR_SCHEMA_VERSION}, so a mirror created
-     * before column-affinity inference (every column declared TEXT) forgets
-     * its stale schema and re-seeds itself — with correct affinities — from
-     * the next `applyDiff` instead of silently returning wrong numeric
-     * comparisons forever.
-     *
-     * The version lives in the meta table (part of the mirror's persisted
-     * identity), so this is a real migration, not a no-op in-memory flag:
-     * a brand-new adapter (nothing stored yet) and a stale one (an older
-     * version stored) both take the drop path once; a mirror already on the
-     * current version returns immediately without touching any table.
-     *
-     * A caller-supplied `stamp` (a persisted file's owner and app version) takes
-     * the same path when it differs from the stored one.
+     * Drop every mirrored table when the stored schema version differs from
+     * {@link MIRROR_SCHEMA_VERSION}, or a supplied `stamp` differs from the stored one.
+     * The next `applyDiff` re-seeds them.
      */
     #reconcileSchemaVersion(stamp: string | undefined): void {
         const rows = this.#db.query<{ key: string; value: string }>(`SELECT key, value FROM ${MIRROR_META_TABLE}`);

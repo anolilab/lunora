@@ -1,7 +1,7 @@
 import { createConfig } from "@anolilab/eslint-config";
 
-// Self-contained flat config for @lunora/scheduler. Each package owns its own
-// setup (no shared local preset); rules build on @anolilab/eslint-config.
+// Self-contained flat config. Each package owns its own setup (no shared local
+// preset); rules build on @anolilab/eslint-config.
 export default createConfig(
     {
         // Enable type-aware linting and let @anolilab read the tsconfig. This gates

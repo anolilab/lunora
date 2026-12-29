@@ -1,47 +1,14 @@
 import { Node, Project, ts } from "ts-morph";
 
 /**
- * AST-based reader for the named VALUE exports of a TypeScript/TSX barrel.
- *
- * Shared by this package's `adapter-export-parity.test.ts` and auth-ui's
- * `__tests__/core/port-parity.test.ts` — both used to hand-roll the same
- * `EXPORT_BLOCK_RE = /export\s*\{([^}]*)\}/g` + "as alias" regex pair to
- * answer the same question ("what does this barrel actually export?"). Repo
- * convention (AGENTS.md's "no `.js` extensions" note) is an AST-aware
- * codemod over a regex for exactly this class of problem: the regex only
- * ever matched `export { ... }` blocks, so it was silently blind to
- * `export * from "./x"`. Every barrel either test reads happens to use
- * explicit `export { ... }` today, which is why the regex "worked" — right
- * up until the day one of them is refactored to a star re-export, at which
- * point it would under-report with no error at all. `ts-morph`'s
- * `getExportedDeclarations()` resolves star re-exports, `export { x } from`,
- * and `export { a as b }` aliases uniformly, to the name an importer would
- * actually write, so there is nothing left for a barrel shape to hide from.
- *
- * Lives here (`@lunora/client`) rather than in either consumer's own
- * `__tests__` tree for the same reason the adapter manifest itself does —
- * see that file's header comment: `@lunora/client` is the shared, no-new-
- * dependency-edge core the adapters already sit on, so a second package
- * reading this one's test helper by relative path (no dependency edge
- * either) generalizes the same pattern rather than picking a side.
+ * The named VALUE exports of a TypeScript/TSX barrel, read through the AST so that
+ * `export * from` and `export { a as b }` resolve to the names an importer writes.
  */
 
-// One `Project` reused across calls: ts-morph's parse/bind cost is real, and
-// both consuming test files call this once per (feature, adapter) cell, many
-// of which share the same underlying `index.ts`. `addSourceFileAtPath` is
-// idempotent — a repeat path returns the already-parsed `SourceFile` — so
-// reuse doubles as a cache.
+// One `Project` across calls: `addSourceFileAtPath` is idempotent, so it doubles as a parse cache.
 //
-// `jsx`/`experimentalDecorators` matter even though this helper never reads a
-// component's JSX body: `getExportedDeclarations()` has to resolve through
-// whatever `export { x } from "./y"` points at, and several barrels
-// (`packages/react/src/index.ts` re-exporting `Authenticated` from
-// `auth-gates.tsx`, `useLunora` from `lunora-provider.tsx`) point at `.tsx`.
-// Without a `jsx` compiler option, the checker fails to resolve the target
-// declaration at all — not a parse error, no diagnostic, just an export name
-// present in the map with a silently empty declaration list — so the name
-// was dropped as if it were type-only. `experimentalDecorators` covers the
-// Angular port's decorator-based files the same way.
+// Barrels re-export from `.tsx` and decorator-based files. Without `jsx`/`experimentalDecorators`
+// the checker yields an empty declaration list with no diagnostic, and the name is silently dropped.
 const project = new Project({
     compilerOptions: { experimentalDecorators: true, jsx: ts.JsxEmit.ReactJSX },
     skipAddingFilesFromTsConfig: true,

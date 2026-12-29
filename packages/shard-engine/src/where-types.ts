@@ -1,13 +1,5 @@
 /**
- * The structural `where`-tree types shared across the DO ORM, plus the reserved
- * relation-EXISTS marker key.
- *
- * The string `compileWhere` that once lived here is gone — both ORM cores
- * (`@lunora/sql-store`'s global store and `@lunora/do`'s JSON-blob store) now
- * build every `WHERE` through the single drizzle compiler `compileWhereSql`
- * (`where-sql.ts`). What remains is the small set of types that compiler and its
- * callers walk: the {@link WhereInput} tree, the per-field {@link FieldOperators}
- * shape, and the {@link RELATION_EXISTS_KEY} marker the relation push-down emits.
+ * The structural `where`-tree types shared across the DO ORM, plus the reserved relation-EXISTS marker key.
  */
 
 /**

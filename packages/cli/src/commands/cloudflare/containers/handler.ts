@@ -7,11 +7,7 @@ import type { OutputFormat } from "../../../util/output-format";
 import type { SpawnDescriptor, Spawner } from "../../../util/spawn";
 import { defaultSpawner } from "../../../util/spawn";
 
-/**
- * The `wrangler containers` subcommands we forward. Image management (`build`,
- * `push`, `images`) is the deploy-adjacent set the docs lean on; instance
- * management (`list`, `info`, `delete`) rounds out day-2 operations.
- */
+/** The `wrangler containers` subcommands we forward. */
 const SUBCOMMANDS = new Set(["build", "delete", "images", "info", "list", "push"]);
 
 /** Subcommands that drive the local Docker engine and need it running. */
@@ -88,8 +84,6 @@ const runContainersCommand = async (options: ContainersCommandOptions): Promise<
 
         options.logger.error(message);
 
-        // Same class as an unknown `--format`: a flag value this subcommand
-        // cannot honour is a usage error, not a runtime failure.
         return { code: EXIT_CODE.USAGE, error: message };
     }
 
@@ -130,8 +124,6 @@ const runContainersCommand = async (options: ContainersCommandOptions): Promise<
     const spawner = options.spawner ?? defaultSpawner;
     const result = await spawner(descriptor);
 
-    // A read subcommand forwarded with `--json` writes wrangler's own document to
-    // stdout, so this run's stdout is already spoken for.
     return { code: result.code, delegated: json, descriptor };
 };
 

@@ -12,12 +12,7 @@ import type { Subscription } from "./types";
 // Only subscriptions in these states confer entitlements.
 const ACTIVE_STATES: ReadonlySet<Subscription["state"]> = new Set<Subscription["state"]>(["active", "trialing"]);
 
-/**
- * Every price/product id a subscription bills. `priceIds` when the adapter carried the whole set
- * (a multi-item Stripe subscription: base plan + add-on + metered price), else the single
- * `priceId` — which is what every other provider has and what a row written before `priceIds`
- * existed carries. Testing only `priceId` denied the add-on to the customer paying for it.
- */
+/** Every billed price id: `priceIds` when the adapter carried the full set, else `priceId`, which is all a row stored without `priceIds` has. */
 const priceIdsOf = (subscription: Subscription): ReadonlyArray<string> => subscription.priceIds ?? [subscription.priceId];
 
 const isActive = (subscription: Subscription): boolean => ACTIVE_STATES.has(subscription.state);

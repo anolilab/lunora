@@ -9,13 +9,10 @@
  * them ships that mismatch to production, which is the failure the whole target
  * seam exists to prevent.
  *
- * Shared rather than copied. The callers are `commands/codegen/handler.ts`,
- * `commands/deploy/handler.ts`, `commands/verify/handler.ts` and the dev
- * watcher in `util/codegen-watch.ts`; `@lunora/vite`'s codegen plugin renders
- * the same diagnostics through its own `advisoryLine`. A reporting rule copied
- * per caller is a rule that one caller ends up without — `verify` was that
- * caller: it resolves and validates the deploy target, runs codegen with it,
- * and used to drop the diagnostics on the floor.
+ * Callers: `commands/codegen/handler.ts`, `commands/deploy/handler.ts`,
+ * `commands/verify/handler.ts` and the dev watcher in `util/codegen-watch.ts`.
+ * `@lunora/vite`'s codegen plugin renders the same diagnostics through its own
+ * `advisoryLine`.
  *
  * Two further `runCodegen` calls deliberately stay silent, and both are covered
  * elsewhere: `dev`'s pre-sidecar warm-up (the codegen watcher it starts reports
@@ -29,16 +26,9 @@ import type { Logger } from "./logger";
 /**
  * Log every diagnostic, and hand the caller ALL of them, partitioned by level.
  *
- * Error-level diagnostics fail. They carry `level: "error"` because each
- * "drops or misdirects an emitted surface" (see `PlatformDiagnostic`), and
- * reporting that as a warning with a zero exit is how an app ends up built
- * against a surface its target cannot serve while CI stays green.
- *
- * Returning only the FIRST error was the same class of bug one level down: the
- * console got the whole list while `lunora verify --format json` — the
- * documented CI gate — put one message in its `errors` array and dropped the
- * rest, so a pipeline reading that output saw an incomplete picture of why the
- * app cannot run on its target.
+ * Error-level diagnostics fail: each drops or misdirects an emitted surface
+ * (see `PlatformDiagnostic`), so a warning with a zero exit would keep CI green
+ * over an app its target cannot serve.
  * @param diagnostics What `runCodegen` returned.
  * @param logger Where the lines go.
  * @returns every error-level and warn-level message; both empty when nothing was reported.

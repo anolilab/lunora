@@ -116,15 +116,10 @@ interface AssistantValue {
     /**
      * Whether the page showing has somewhere to put a statement.
      *
-     * A boolean rather than the callback it replaced. The panel is shell-wide and
-     * the editor is not — on the Issues page a reply may well contain SQL, and
-     * offering to insert it somewhere the operator cannot see would be a button
-     * that silently does nothing — so the page still has to say. But *where* it
-     * goes is the page's business, not the provider's: storing a closure here made
-     * this state unserialisable, needed a mirrored ref at the registration site to
-     * avoid pinning the sink to one render's tab, and let two mounted editors
-     * clobber each other's sink. A boolean is idempotent, so the worst a double
-     * registration can do is set true twice.
+     * The panel is shell-wide and the editor is not: offering to insert SQL where the
+     * operator cannot see it would be a button that silently does nothing. A boolean,
+     * not a sink callback, because where the statement goes is the page's business, and
+     * a double registration can only set true twice.
      */
     readonly hasEditor: boolean;
 
@@ -192,10 +187,8 @@ interface AssistantValue {
      * offered; an errored probe stays unavailable for the same reason.
      *
      * Owned HERE rather than by each surface, and asked ONCE for the shell. Every
-     * entry point must gate on it: a button that opens a panel which then reports
-     * it cannot work is the exact failure `aiAvailable` was added to prevent, and
-     * before this the four shell-wide entry points reintroduced it — they gated on
-     * "is a provider mounted", which is a different question.
+     * entry point must gate on it, not on "is a provider mounted": a button that
+     * opens a panel which then reports it cannot work is a dead control.
      */
     readonly unavailable: boolean;
 }

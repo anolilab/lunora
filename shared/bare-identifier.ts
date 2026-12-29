@@ -6,8 +6,6 @@
  * statement — which makes it the one injection surface these stores have. Like
  * `shared/quote-identifier.ts`, this is a security-relevant primitive and must
  * have exactly ONE definition rather than byte-identical copies that can drift.
- * It exists because there were three: `@lunora/ai/rag`, `@lunora/notify` and
- * `@lunora/hyperdrive` each carried their own regex.
  *
  * The allowlist is deliberately narrower than what SQL permits — no quoting, no
  * schema qualification, no Unicode. A caller who needs one of those should be

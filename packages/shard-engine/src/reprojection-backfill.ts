@@ -2,8 +2,8 @@
  * Backfill for rows the `v.bigint()` / `v.bytes()` storage codec left
  * unqueryable.
  *
- * Between `ab0afaf00` and the SQL-comparable projection (`sql-projection.ts`),
- * the row store wrote both kinds as a **wire-tagged array left in place** at
+ * Legacy rows, written before the SQL-comparable projection (`sql-projection.ts`),
+ * hold both kinds as a **wire-tagged array left in place** at
  * `$.field`. Such a row still READS correctly — `decodeDocJson` accepts every
  * format this store has written — but the stored text is an array, so
  * `json_extract` never matches it: `filter`/`withIndex` miss it, `ORDER BY`
@@ -48,9 +48,8 @@ const WIRE_TAG = (encodeWire(0n) as unknown[])[0] as string;
  * Field names on `definition` that could hold a projected value.
  *
  * Reads the **effective** kind (`mayHoldProjectedValue`), so
- * `v.optional(v.bigint())` counts. Dispatching on the declared `kind` missed it,
- * which made `countLegacyRows` report 0 for an affected table — a completeness
- * check telling an operator their data was clean when it was not. It also counts
+ * `v.optional(v.bigint())` counts: on the declared `kind`, `countLegacyRows`
+ * would report an affected table as clean. It also counts
  * `v.any()` / `v.union()` / `v.from()`, which commit to no type and can hold a
  * `bigint` the projection then projects on runtime type.
  *
@@ -95,11 +94,9 @@ const reprojectionTables = (schema: SchemaLike): string[] =>
  * rewrite every shard. Testing only the sentinel would do exactly that.
  *
  * Walks the document's own top-level members rather than extracting at a path
- * per field, which is what keeps the statement a fixed width: four bound
- * parameters and one `EXISTS`, whatever the column count. Extracting per field
- * cost five placeholders each and OR'd a clause each, so a table with 21
- * `v.bigint()`/`v.bytes()` columns exceeded Workerd's 100-parameter cap — and
- * its 100-term `OR` would have hit the expression-depth ceiling on the way.
+ * per field, which keeps the statement a fixed width: four bound parameters and
+ * one `EXISTS`, whatever the column count. Extracting per field would outgrow
+ * Workerd's 100-parameter cap and its expression-depth ceiling on wide tables.
  *
  * Walking also removes the JSON-path grammar from the question entirely. A
  * field name is compared as `json_each`'s `key`, a plain string, so a field

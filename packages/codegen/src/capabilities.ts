@@ -181,11 +181,7 @@ type CapabilityDescriptor = (
     CapabilityBase;
 
 /**
- * The canonical capability list. **Order is load-bearing** — every consumer
- * emits in row order (see the module doc). The `appMethod` rows reproduce the
- * original `LONG_TAIL` builder sequence (ai, aiSearch, analytics, analyticsSql, artifacts, browser,
- * hyperdrive, images, kv, payment, x402, r2sql — `.vectors()` follows them, emitted off the
- * declaration), and the same order places the `ctx.*` fields and the ShardDO wiring.
+ * The canonical capability list. **Order is load-bearing** — every consumer emits in row order (see the module doc).
  */
 const CAPABILITY_ROWS = [
     // The `accessContext()` middleware imports the `/context` subpath, NOT the

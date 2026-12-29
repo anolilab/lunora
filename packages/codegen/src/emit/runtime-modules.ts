@@ -4,45 +4,11 @@ import { isShardByTable } from "../ir";
 import { baseSpecifiers, GENERATED_HEADER } from "./shared";
 
 /**
- * Emit `_generated/crons.ts` from the discovered cron jobs.
- *
- * `LUNORA_CRON_TRIGGERS` is the deduplicated schedule array — what lands in
- * wrangler's `triggers.crons` (the vite plugin reconciles it into
- * `wrangler.jsonc`, and {@link emitWranglerCronTriggers} renders the same list
- * for the CLI / docs).
- *
- * `LUNORA_CRONS` is the dispatcher map keyed by cron expression, each value a
- * list of `{ name, functionPath, args }`. Cloudflare's `scheduled()` handler
- * receives only the cron string, so multiple jobs sharing one expression must
- * all fire — hence a list per key rather than a single entry.
- *
- * Jobs arrive pre-sorted by name (deterministic output); the trigger array
- * preserves first-seen order of distinct expressions.
- *
- * Cloudflare caps a Worker at **3 Cron Triggers** (i.e. 3 distinct cron
- * expressions). Because the dispatcher fires every job sharing an expression,
- * many jobs can ride a single trigger — only the count of *distinct* schedules
- * matters. `lunora codegen` warns when that count exceeds the limit; for
- * finer-grained scheduling use Durable Object alarms (`@lunora/scheduler`),
- * which have no such cap.
- */
-
-/**
  * Emit `_generated/scheduler.ts` — the `SchedulerDO` class re-export, or `""`
  * when the app has no scheduler (the file is not written then).
  *
- * It exists so the class-A composed entry has something to FORWARD. wrangler
- * binds only what the worker entry exports, and `@lunora/vite` generates that
- * entry, so a Vite-first app had no file to add the re-export to and
- * `ctx.scheduler.runAfter` / `runAt` were unreachable.
- *
- * Emitted off the same `hasScheduler` that decides whether the builder even HAS
- * a `.scheduler()` method, and that is the whole point: the plugin composes the
- * call and the re-export off THIS FILE's existence, so the two cannot disagree.
- * Keying the plugin on the `wrangler.jsonc` binding instead let a project
- * declare the binding with no scheduler code and get
- * `TypeError: ….scheduler is not a function` at worker boot, from inside a
- * virtual module.
+ * `@lunora/vite` composes the `.scheduler()` call and the worker entry's re-export off THIS FILE's
+ * existence (not the wrangler binding), so it is emitted off the same `hasScheduler` as the builder method.
  *
  * `@lunora/scheduler` stays scoped — the umbrella ships no `./scheduler`
  * subpath — and `assertRequiredPackages` already demands the dependency off the
@@ -176,6 +142,14 @@ const emitDurableObjects = (useUmbrella: boolean): string => `${GENERATED_HEADER
 export { mergeDurableObjects, roleNamespace } from "${baseSpecifiers(useUmbrella).do}";
 `;
 
+/**
+ * Emit `_generated/crons.ts` from the discovered cron jobs.
+ *
+ * `LUNORA_CRON_TRIGGERS` is the deduplicated schedule array, in first-seen order,
+ * that lands in wrangler's `triggers.crons`. `LUNORA_CRONS` is the dispatcher map
+ * keyed by cron expression; `scheduled()` receives only the cron string, so every
+ * job sharing one must fire, hence a list per key.
+ */
 const emitCrons = (crons: ReadonlyArray<CronJobIR>): string => {
     const byExpression = new Map<string, CronJobIR[]>();
 
@@ -304,12 +278,7 @@ export const LUNORA_VECTOR_INDEXES: ReadonlyArray<LunoraVectorIndex> = [${body}]
 `;
 };
 
-/**
- * Render the deduplicated cron schedules as a JSON fragment suitable for
- * splicing into `wrangler.jsonc`'s `triggers.crons`. The vite plugin uses this
- * (plus the parsed wrangler config) to reconcile generated triggers without the
- * user hand-editing the file.
- */
+/** The deduplicated cron expressions, in first-seen order. */
 const emitWranglerCronTriggers = (crons: ReadonlyArray<CronJobIR>): string[] => [...new Set(crons.map((cron) => cron.cron))];
 
 export { emitAdminRevocations, emitCrons, emitDurableObjects, emitScheduler, emitShardRegistry, emitVectors, emitWranglerCronTriggers };

@@ -190,10 +190,6 @@ export interface WorkflowsRestClient {
  * snake_case payload into the camelCase shapes the studio renders.
  */
 export const createWorkflowsRestClient = (config: WorkflowsRestConfig): WorkflowsRestClient => {
-    // Bind the global `fetch` to `globalThis` so calling it through this captured
-    // reference cannot trip "Illegal invocation" in receiver-strict runtimes
-    // (where `fetch` must run with the global as its `this`). An injected
-    // `config.fetch` is used as-is — the caller owns its binding.
     const request = async (path: string, init?: RequestInit): Promise<Record<string, unknown>> => {
         const outcome = await cloudflareRestRequest({
             accountId: config.accountId,
@@ -252,12 +248,8 @@ export const createWorkflowsRestClient = (config: WorkflowsRestConfig): Workflow
             };
         },
         setInstanceStatus: async ({ action, instanceId, workflowName }) => {
-            // The lifecycle action lives on the instance's `/status` SUB-resource,
-            // not on the instance itself — Cloudflare's API reference:
-            // PATCH /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}/status
-            // (https://developers.cloudflare.com/api/resources/workflows/subresources/instances/subresources/status/methods/edit/).
-            // The instance path has no PATCH handler, so pausing/resuming/restarting/terminating
-            // from the studio reached an endpoint that could never act on it.
+            // The lifecycle action lives on the `/status` SUB-resource (PATCH .../instances/{instance_id}/status), not on the instance:
+            // https://developers.cloudflare.com/api/resources/workflows/subresources/instances/subresources/status/methods/edit/
             const body = await request(`/${encodeURIComponent(workflowName)}/instances/${encodeURIComponent(instanceId)}/status`, {
                 body: JSON.stringify({ status: action }),
                 method: "PATCH",

@@ -1,10 +1,6 @@
 /**
  * Type-level assertion helpers shared by this package's compile-time tests.
  *
- * Extracted because the third copy arrived: each one dragged its own
- * `no-unnecessary-type-parameters` suppression, so the suppression was spreading
- * with the duplication rather than sitting in the one place the idiom lives.
- *
  * Not a test file — no `.test.ts` suffix, so vitest does not collect it. It is
  * compiled by `tsc --noEmit` through the package tsconfig's `__tests__/**`
  * include, exactly like its consumers.

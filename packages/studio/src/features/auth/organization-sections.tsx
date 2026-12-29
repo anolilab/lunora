@@ -8,20 +8,8 @@ import type { Column, DialogState } from "./organization-primitives";
 import { ManagedTable, SectionCard } from "./organization-primitives";
 import type { Row } from "./types";
 
-/*
- * The organization page's four sections.
- *
- * One module rather than four files: they share an identical shape (a
- * `SectionCard`, a toolbar button that opens a dialog, a `ManagedTable`) and the
- * same props vocabulary, so splitting them further would mean four near-identical
- * import headers for no gain in navigability. The page above them is now a header
- * plus these four plus its dialogs.
- */
-
 /**
  * The organization's members: add, invite, and change a member's role.
- *
- * Reports its intents through `onDialog`; it owns no state of its own.
  */
 const OrganizationMembers = ({
     actionBusy,
@@ -117,8 +105,6 @@ const OrganizationMembers = ({
 /**
  * The organization's teams: create, rename, and pick which team's membership
  * the next section shows.
- *
- * Reports its intents through `onDialog`; it owns no state of its own.
  */
 const OrganizationTeams = ({
     onConfirmDeleteTeam,
@@ -212,8 +198,6 @@ const OrganizationTeams = ({
 
 /**
  * Membership of the selected team.
- *
- * Reports its intents through `onDialog`; it owns no state of its own.
  */
 const OrganizationTeamMembers = ({
     actionBusy,
@@ -284,8 +268,6 @@ const OrganizationTeamMembers = ({
 /**
  * Custom roles, when the deployment's organization plugin has dynamic access
  * control enabled.
- *
- * Reports its intents through `onDialog`; it owns no state of its own.
  */
 const OrganizationRoles = ({
     onConfirmDeleteRole,

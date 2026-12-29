@@ -10,10 +10,7 @@ import { ShardDO } from "../src/shard-do";
  * The feature's whole hazard is a window: an eviction empties every memory
  * table, and until the init hooks refill them a handler would read empty. The
  * base class closes that window by awaiting `ensureShardInit()` at every runtime
- * entry point, so this suite's job is to prove (a) each entry point really does
- * gate, (b) init runs strictly before the work that triggered it, (c) it runs
- * exactly once per instance even under concurrent entry, and (d) a failing hook
- * is contained rather than taking the dispatch — or the instance — with it.
+ * entry point.
  */
 interface FakeWebSocket {
     attachment: SocketAttachment | undefined;

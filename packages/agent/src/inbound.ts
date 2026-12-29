@@ -133,14 +133,9 @@ const dispatchAgentEmail = (targets: ReadonlyArray<AgentEmailTarget>, options: D
                     continue;
                 }
 
-                // Mappers are evaluated in order and the first non-null one wins, so
-                // the awaits are intentionally sequential (not a parallelizable fan-out
-                // — a later mapper must not run once one has claimed the message).
-                // eslint-disable-next-line no-await-in-loop -- ordered first-match-wins routing; see comment above
+                // eslint-disable-next-line no-await-in-loop -- ordered first-match-wins: a later mapper must not run once one has claimed
                 const run = await mapper(email);
 
-                // A mapper returns null/undefined to decline the message — let a
-                // later agent claim it (or drop it if none does).
                 if (run === null || run === undefined) {
                     continue;
                 }
@@ -187,29 +182,11 @@ const dispatchAgentEmail = (targets: ReadonlyArray<AgentEmailTarget>, options: D
         },
         maxRawBytes: options.maxRawBytes,
         parse: async (raw) => parseInboundEmail(raw, { trustedAuthservIds: options.trustedAuthservIds }),
-        // SECURITY: fails closed BEFORE any mapper sees the message, because a
-        // claimed message starts a durable run whose tools execute RLS-bypassed.
-        // Cloudflare Email Routing authenticates the recipient domain, never the
-        // sender, so `from`/subject/body are attacker-chosen.
-        //
-        // `authenticatesFrom` is `@lunora/mail`'s single implementation of the
-        // rule (it owns `InboundAuthResult`, so it owns what counts as an aligned
-        // pass) — deliberately NOT re-derived here. This predicate was hand-rolled
-        // in three places and one copy dropped the alignment half, accepting any
-        // passing clause whatever domain it vouched for; there is now one to get
-        // wrong. See its docblock for why alignment and "every clause" are both
-        // load-bearing.
-        //
-        // The verdicts it reads come only from a topmost `Authentication-Results`
-        // header whose authserv-id is trusted (`parse` above), so a header the
-        // sender wrote under its own id vouches for nothing. One written under the
-        // trusted id is stopped only by the receiving host stamping its own header
-        // on top, as Cloudflare Email Routing does.
-        //
-        // The header above tells mappers not to trust `email.from`. That is
-        // advice each mapper has to remember; this is the guard every agent
-        // routes through, so a mapper that forgets is not the only thing
-        // standing between a forged sender and a privileged run.
+        // SECURITY: fails closed BEFORE any mapper sees the message, because a claimed message starts a durable run whose
+        // tools execute RLS-bypassed. Delegates to `@lunora/mail`'s `authenticatesFrom` (not re-derived here), which reads
+        // only a topmost `Authentication-Results` header under a trusted authserv-id (`parse` above). A header the sender
+        // wrote under that id is stopped only by the receiving host stamping its own header on top, as Cloudflare Email
+        // Routing does.
         verify: authenticatesFrom,
     });
 

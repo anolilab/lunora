@@ -8,9 +8,6 @@ import { createFakeClient } from "./fake-client";
 const msgRef = { __lunoraRef: "messages:subscribe" } as unknown as FunctionReference;
 const args = { channelId: "c1" } as unknown;
 
-// Solid (`createEffect`/`onMount`) and Angular (`shouldOpenSubscription`/
-// `PLATFORM_ID`) are SSR-safe by construction — do not port this guard there
-// (plan 282 §1/§8).
 describe(useSubscription, () => {
     // `useSubscription` gates its live subscription on a browser `window`
     // (SSR guard); the vitest env is `node` (no `window`), so define one for

@@ -1,16 +1,6 @@
 /**
- * The `this`-free half of the admin read surface.
- *
- * Every reader here takes the `SqlExec` it needs as an argument and touches no
- * instance state — they were free functions living as private methods on an
- * 11k-line class. Lifting them out is behaviour-preserving by construction:
- * the class keeps one-line delegations, nothing in the frozen surface moves
- * (all nine were `private`, which `api-snapshots/do.api.md` does not record),
- * and no test names them — the admin suite drives every one through `fetch`.
- *
- * The readers that DO touch `this` stay on the class. Threading their state out
- * would mean publishing a wide parameter bag to buy the same line count, which
- * is the trade a previous split of this file measured and rejected.
+ * The `this`-free half of the admin read surface: every reader takes the `SqlExec` it needs as an argument. Readers
+ * that touch `this` stay on the class.
  */
 import type { AlertRule, AlertsResult, AuthMetrics, IssuesResult, RequestLogResult } from "@lunora/observability";
 import { ensureRequestLogTable, findDanglingReferences, readAlerts, readAuthMetrics, readErrorIssues, readRequestLog } from "@lunora/observability";
@@ -127,6 +117,7 @@ const ALERT_DELIVERIES_READ_LIMIT = 50;
 /** Resolve a `getAlerts` admin read: the declared rules, every incident they notified and the recent firings with their delivery state. */
 const readAdminAlerts = (sql: SqlExec, rules: ReadonlyArray<AlertRule>): AlertsResult => readAlerts(sql, rules, ALERT_DELIVERIES_READ_LIMIT);
 
+/** The auth attempt/failure rollup. Best-effort: a SQL failure returns all-zero metrics rather than breaking the studio. */
 const readAdminAuthMetrics = (sql: SqlExec): { result: unknown; tables: Set<string> } => {
     let result: AuthMetrics;
 
@@ -309,21 +300,6 @@ const readAdminStorageOrphans = (
 
     return { result, tables: new Set([ADMIN_WILDCARD]) };
 };
-
-/**
- * Resolve a `getAuthMetrics` admin read: the durable app-level auth
- * attempt/failure counters + minute-bucketed history the studio SLO panel
- * charts (PLAN3 §2.3). Auth runs as a top-level `/api/auth/*` worker route,
- * NOT through lunora functions, so the worker records each attempt against
- * the root shard via `recordAuthEvent` and this read surfaces the rollup.
- *
- * Best-effort: a SQL failure (e.g. a test double without a real `sql`
- * handle) returns an empty all-zero {@link AuthMetrics} rather than throwing,
- * so the SLO signal is simply absent instead of breaking the studio.
- * Carries the {@link ADMIN_WILDCARD} like the other counter reads so a live
- * subscription re-runs on every write-flush (the per-socket JSON memo still
- * suppresses byte-identical pushes).
- */
 
 /**
  * Resolve the durable app-signal reads that aren't bound to a user table —

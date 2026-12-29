@@ -3,46 +3,16 @@
  * every `@lunora/platform` contract over Workers, Durable Objects, and
  * `SchedulerDO`.
  *
- * # Why this module exists
+ * Two factories, split by lifetime: {@link createShardPlatform} for one Durable Object instance (from its
+ * `DurableObjectState`), {@link createWorkerPlatform} for the Worker (from its `env` bindings).
  *
- * The adapters live in `./cloudflare-host`, because that is where the Durable
- * Object code they wrap lives. But wiring them up is the caller's job,
- * and that job has sharp edges: five separate factories, two different argument
- * shapes (`state` for some, `state.storage` for others), no scheduler at all,
- * and no association between a host and the capability matrix that describes
- * it. Every consumer re-derives the same assembly.
+ * `ShardDO` and `SessionDO` in `@lunora/do` do not use these yet: they call `createShardHost`, `createSocketHost`
+ * and `createShardKvStore` directly.
  *
- * These two roots are that assembly written down once. **They are not yet what
- * the shipped Durable Objects call**: `ShardDO` still calls `createShardHost` /
- * `createSocketHost` directly (`packages/do/src/shard-do.ts`), and `SessionDO`
- * calls `createShardKvStore` directly (`packages/do/src/session-do.ts`), so
- * outside this package's own tests the roots are used by new code and by
- * anyone writing their own DO — not by `@lunora/do`. Moving those two onto
- * these factories is a `@lunora/do` change, and until it lands the sentence
- * above describes the intent rather than the call graph.
- *
- * There are **two** factories, because a Worker has exactly two lifetimes worth
- * distinguishing:
- *
- * - {@link createShardPlatform} — everything scoped to one Durable Object
- * instance, built from its `DurableObjectState`.
- * - {@link createWorkerPlatform} — everything scoped to the Worker, built from
- * its `env` bindings.
- *
- * Splitting on lifetime rather than on contract is what keeps the interface
- * small: a caller inside a DO never has to think about namespaces or origins,
- * and a caller in the Worker entry never has to hold a `DurableObjectState` it
- * does not have.
- *
- * # What is deliberately not here
- *
- * The contracts themselves are not re-exported — import those from
- * `@lunora/platform`, which is zero-dependency and safe on every runtime. And
- * the scheduler is INJECTED, not constructed: building it needs
- * `@lunora/scheduler`, an edge this package must not take. The worker entry
- * that has scheduler wiring builds a host with `createSchedulerHost` from
- * `@lunora/scheduler` and passes it in; everyone else omits it and
- * {@link WorkerPlatform.scheduler} is `undefined`, which callers already handle.
+ * The contracts are not re-exported — import those from `@lunora/platform`. The scheduler is INJECTED, not
+ * constructed: building it needs `@lunora/scheduler`, an edge this package must not take. A worker entry with
+ * scheduler wiring passes in a `createSchedulerHost` host; without it {@link WorkerPlatform.scheduler} is
+ * `undefined`.
  */
 
 import type { PlatformCapabilities, SchedulerHost, SecretValueHost, ShardDirectory, ShardHost, ShardKvStore, SocketHost } from "@lunora/platform";

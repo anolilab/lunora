@@ -120,9 +120,6 @@ const createToolServer = async (
             }
 
             try {
-                // ToolResult is structurally a CallToolResult; the assertion bridges
-                // the SDK's open-ended index signature (passthrough zod schema),
-                // which a closed interface can't satisfy by inference alone.
                 const approve = humanApprovalFor(server, extra, options.elicitWrites === true);
 
                 return await (approve === undefined ? tool.handle(rawArguments ?? {}) : tool.handle(rawArguments ?? {}, { approve }));

@@ -1,9 +1,6 @@
 /**
  * Translate fumadocs search results into {@link DocsSearchHit}s.
  *
- * (Named for what it maps, not for fumadocs' `SortedResult` type — nothing here
- * sorts.)
- *
  * Both docs backends produce this shape — the docs site gets it in-process from
  * its Orama index, a remote reader gets the same objects as JSON from
  * `/api/search` — so the mapping lives here once and both call it. Keeping it

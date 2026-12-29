@@ -85,12 +85,8 @@ const matchesOperator = (operator: string, operand: unknown, value: unknown): bo
             return Array.isArray(operand) && operand.includes(value);
         }
 
-        // A row whose field is ABSENT does not satisfy a negative predicate.
-        // `undefined !== "acme"` is true, so without this gate a chunk indexed
-        // with no `tenant` key passes `{ tenant: { $ne: "acme" } }` and its full
-        // text reaches fusion — the cross-tenant leak this module's header says
-        // it fails closed against. Vectorize likewise matches only rows that
-        // HAVE the field.
+        // An ABSENT field fails a negative predicate: `undefined !== "acme"` is true, so
+        // without this a chunk with no `tenant` key would pass `$ne` and leak across tenants.
         case "$ne": {
             return value !== undefined && value !== operand;
         }

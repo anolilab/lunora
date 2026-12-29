@@ -52,21 +52,9 @@ const makeFixtureWorkdir = (fixtureRoot: string): string => {
  * tree it was written for. Discovery skips `_generated/`, so the committed output
  * never feeds back into the run that regenerates it.
  *
- * `hyperdrive-shape` is `delta-sync` with the `.global()` table moved to the
- * Hyperdrive backend. The two backends emit different code in exactly the places
- * the shape overrides live, and only the D1 spelling was ever compiled — which is
- * how `readGlobalChangedTables` came to hand the narrower Hyperdrive thunk an
- * inline object literal carrying a `bookmark` it does not declare, emitting a
- * `shard.ts` that fails `tsc` for every Hyperdrive-global app with a shape.
- *
- * It exists because feature coverage here is per-emission-gate, not per-line:
- * the local-first sync overrides (`resolveShape`, `readGlobalShapeRows`,
- * `readGlobalChangedTables`) are emitted only when a project declares BOTH
- * `defineShape`s and `.global()` tables, and no fixture, example or template
- * did — so the whole delta-sync subsystem shipped with zero generated output
- * behind it. That is how the global writers came to be built without the shard's
- * `cdc` flag: the substring tests construct the writers directly with CDC on, so
- * the one thing nobody asserted was what codegen actually wires.
+ * `hyperdrive-shape` is `delta-sync` with the `.global()` table moved to the Hyperdrive backend: the two
+ * backends emit different shape-override code, and the overrides (`resolveShape`, `readGlobalShapeRows`,
+ * `readGlobalChangedTables`) are emitted only when a project has both `defineShape`s and `.global()` tables.
  *
  * `sdk-surface` commits ONLY `openrpc.json`: it is the second spec
  * `sdks/generated-check.sh` generates every SDK target from, one function per

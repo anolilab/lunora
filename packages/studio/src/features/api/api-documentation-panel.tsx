@@ -252,8 +252,6 @@ const ApiDocsPanel = ({ functions, initialShardKey }: ApiDocsPanelProps): ReactE
 
     const functionList = functions ?? [];
 
-    // Group function descriptors by their file segment, files sorted, functions
-    // sorted within each file — a stable, scannable rail.
     const grouped = groupByFile(functionList);
 
     const tableNames = (tables ?? []).map((table) => table.name).toSorted((a, b) => a.localeCompare(b));

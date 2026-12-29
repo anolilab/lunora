@@ -22,10 +22,7 @@ type OutputFormat = "json" | "pretty";
  * - `code` is the exit code the process will terminate with.
  * - `data` is the command's own payload, and is absent when the run produced
  * none — which is what a failure before any work looks like.
- * - `error` is the single-line reason for a non-zero `code`. It is the half that
- * makes a FAILURE machine-readable: before the envelope, a failed command wrote
- * nothing at all to stdout and the reason could only be scraped out of English
- * prose on stderr.
+ * - `error` is the single-line reason for a non-zero `code`.
  *
  * `defineHandler` serializes exactly these keys, once, after the body returns —
  * so a body may return a richer result for its in-process callers without

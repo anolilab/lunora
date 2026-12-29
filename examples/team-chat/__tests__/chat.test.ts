@@ -233,11 +233,6 @@ describe("team chat membership", () => {
         // resolution. Two sends inside one tick have no discriminator left, and the
         // relative order of these two is genuinely undefined.
         //
-        // It used to look stable only because the index could not satisfy the
-        // ORDER BY and SQLite sorted into a temp B-tree that happened to preserve
-        // insertion order. Indexing the sort keys made that an index walk, and the
-        // accident went away.
-        //
         // `_creationTime` is deliberately NOT the fix: it records when a row was
         // MADE, and the docs are explicit that stamp order and commit order can
         // disagree. A table that needs write order declares `.commitOrdered()` and

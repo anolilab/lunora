@@ -54,12 +54,8 @@ interface IndexedDbPersistenceOptions {
     storeName?: string;
 }
 
-// The offline outbox owns the `lunora-outbox` database outright (schema v1). The
-// read cache lives in its OWN `lunora-query-cache` database — do NOT co-locate the
-// two stores in one DB: IndexedDB's version is per-database, so sharing one DB
-// forces the two independently-toggleable adapters to keep a single version
-// constant in sync (they didn't, which threw `VersionError` once both were enabled
-// by default).
+// The outbox owns this database; the read cache uses its own. IndexedDB versions are per-database, so
+// sharing one would force both independently toggled adapters onto one version (else `VersionError`).
 const DEFAULT_DATABASE = "lunora-outbox";
 const DEFAULT_STORE = "offline-mutations";
 /** Secondary index on the mutation id — the store's primary key is an autoincrement seq that preserves FIFO order. */

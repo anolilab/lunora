@@ -113,15 +113,6 @@ const hotShard: Lint = {
         // and shouldn't dilute the total.
         const active = (context.shardTraffic ?? []).filter((shard) => shard.requests > 0);
 
-        // Partition by shard group BEFORE computing shares. Each `.shardBy(...)`
-        // function's shards are their own distribution, so a shard's share must be
-        // measured against ITS group's total — not the combined traffic of every
-        // group. On a multi-group feed (the whole deployment's shard set), summing
-        // across groups dilutes a genuinely hot shard below the threshold (three
-        // single-shard groups each look like ~33%) and lets the active-count gate
-        // be met by shards from unrelated groups. `undefined` and `""` (both
-        // "ungrouped / whole deployment") collapse to one bucket so they neither
-        // split nor collide on the `hot_shard:<group>:<shardKey>` cacheKey.
         return [...groupByShardGroup(active)].flatMap(([groupKey, groupShards]) => hotShardsInGroup(hotShard, groupKey, groupShards));
     },
     source: "runtime",

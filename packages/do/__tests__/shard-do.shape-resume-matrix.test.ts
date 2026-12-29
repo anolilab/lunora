@@ -17,8 +17,7 @@
  * - **Resume** — `pokeStart.baseCheckpoint` is a number (`=== shape.sinceSeq`); `rowsPatch` holds only the diff ops for `(sinceSeq, cursor]`; the `pokePart` carries no `reset`.
  * - **Reseed** — `pokeStart.baseCheckpoint` is `undefined`; `rowsPatch` holds the full current membership as inserts, and the `pokePart` is flagged `reset: true`.
  *
- * Each `it.each` row covers one cell of the matrix. This file pins CURRENT behaviour so plan-072's
- * `buildShapeDiff` optimisation has a safety-net before and after.
+ * Each `it.each` row covers one cell of the matrix.
  */
 
 import type { SocketAttachment, SqlExec } from "@lunora/shard-engine";
@@ -34,10 +33,6 @@ import { shapeTestEnv, signCheckpoint } from "./_helpers/shape-checkpoint";
 /** The signature a checkpoint on `messagesByChannel(c1)` carries when the shard signed it for `userId` (anonymous when absent). */
 const signMessages = (cursor: number, epoch: string, userId?: string): string | undefined =>
     signCheckpoint({ args: { channelId: "c1" }, cursor, effectiveWhere: { channelId: "c1" }, epoch, name: "messagesByChannel", table: "messages", userId });
-
-// ---------------------------------------------------------------------------
-// Wire-frame helpers
-// ---------------------------------------------------------------------------
 
 interface ParsedFrame {
     baseCheckpoint?: number;
@@ -90,10 +85,6 @@ const allPokeOps = (sent: string[]): ParsedFrame["rowsPatch"] => {
 /** Return `true` when the socket received a final `ack` frame (subscribe succeeded). */
 const gotAck = (sent: string[]): boolean => sent.some((raw) => (JSON.parse(raw) as ParsedFrame).type === "ack");
 
-// ---------------------------------------------------------------------------
-// Fake socket and state factories (mirrors shard-do.shape-poke.test.ts)
-// ---------------------------------------------------------------------------
-
 interface FakeSocket {
     attachment: SocketAttachment | undefined;
     deserializeAttachment: () => unknown;
@@ -118,10 +109,6 @@ const createFakeSocket = (): FakeSocket => {
     };
 };
 
-// ---------------------------------------------------------------------------
-// Test shard: resolves `messagesByChannel(channelId)` shapes only.
-// ---------------------------------------------------------------------------
-
 /**
  * `ShardDO` subclass that resolves the single `messagesByChannel` shape used
  * across every matrix case. `handleRpc` is a required abstract stub that the
@@ -142,10 +129,6 @@ class MatrixShapeShard extends ShardDO {
         return { effectiveWhere: { channelId: args["channelId"] }, table: "messages" };
     }
 }
-
-// ---------------------------------------------------------------------------
-// Matrix definition
-// ---------------------------------------------------------------------------
 
 type HarnessLike = ReturnType<typeof createSqliteExec>;
 
@@ -342,10 +325,6 @@ const matrix: MatrixRow[] = [
         expectedOpsLen: 1, // full seed: m1
     },
 ];
-
-// ---------------------------------------------------------------------------
-// Matrix tests
-// ---------------------------------------------------------------------------
 
 describe("seedOpLogShape resume-vs-reseed decision matrix", () => {
     it.each(matrix)("$label", async ({ addressReader, cdcMigrate, expectedOpsLen, expectResume, setup, signedFor, sinceEpochFn, sinceSeq }) => {

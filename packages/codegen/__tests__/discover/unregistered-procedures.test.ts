@@ -270,10 +270,7 @@ describe("discoverUnregisteredProcedures", () => {
 
         const remediation = (exportName: string): string | undefined => run().find((finding) => finding.metadata["exportName"] === exportName)?.remediation;
 
-        // The remediation is meant to be pasted, and it used to hard-code
-        // `query.….query(handler)` for every kind — telling an action author to
-        // write a query. A stream is the case a `kind` alone cannot express:
-        // `.stream()` is a terminal on the QUERY builder.
+        // `.stream()` is a terminal on the query builder, so `kind` alone cannot pick the remediation.
         expect(remediation("viaFactoryQuery")).toContain("query.input({ … }).query(handler)");
         expect(remediation("viaFactoryAction")).toContain("action.input({ … }).action(handler)");
         expect(remediation("viaFactoryStream")).toContain("query.input({ … }).stream(handler)");
@@ -306,12 +303,6 @@ describe("discoverUnregisteredProcedures", () => {
         write("srv.d.ts", SERVER);
         writeOtherKinds(write, load);
 
-        // #651 was reported for procedures, but it was never only procedures:
-        // every `define*` discoverer walks exported declarations and skips
-        // anything whose initializer is not literally its own call, so a factory
-        // is dropped in silence the same way. `mutators.ts:153`,
-        // `shapes.ts:146`, `workflows.ts:208`, `queues.ts:131`,
-        // `agents.ts:144`, `containers.ts:281`, `migrations.ts:132`.
         const reported = run([], OTHER_REGISTRATIONS)
             .filter((finding) => finding.name === "procedure_not_registered")
             .map((finding) => finding.metadata["exportName"]);

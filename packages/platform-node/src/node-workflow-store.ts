@@ -117,9 +117,7 @@ export const createNodeWorkflowStore = (database: Database.Database): NodeWorkfl
          WHERE status IN ('suspended', 'waiting') AND wake_at IS NOT NULL AND wake_at <= ?
          ORDER BY wake_at LIMIT ?`,
     );
-    // One statement, so two processes on the same file cannot both win: the
-    // conflicting UPDATE only fires when the current lease has expired or the
-    // caller already holds it.
+    // The conflict UPDATE fires only on an expired lease or the caller's own.
     const acquireStatement = database.prepare<[string, string, number, number]>(
         `INSERT INTO _lunora_workflow_leases (run_id, token, expires_at) VALUES (?, ?, ?)
          ON CONFLICT (run_id) DO UPDATE SET token = excluded.token, expires_at = excluded.expires_at

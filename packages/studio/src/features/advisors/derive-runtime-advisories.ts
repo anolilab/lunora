@@ -154,14 +154,10 @@ const declaredIndexesFor = (table: string, indexes: ReadonlyArray<TableIndexInfo
  *
  * Pure and side-effect-free, so the panel can call it inside a `useMemo` and it
  * unit-tests without a client.
- *
  */
 const deriveRuntimeAdvisories = (inputs: RuntimeAdvisoryInputs): AdvisorRow[] => {
     const inDoIndexHits = reconcileIndexHits(inputs.declaredIndexes ?? [], inputs.indexHits ?? []);
     const inDoTableScans = aggregateTableScans(inputs.functions ?? []);
-    // The cross-shard traffic feed now flows in (was omitted while the studio
-    // held only one shard's snapshot); the worker's shard-traffic fan-out builds
-    // it on demand, so `hot_shard` fires on a genuine cross-shard skew.
     const inDoShardTraffic = inputs.shardTraffic ?? [];
 
     // When AE metrics are supplied, each non-empty AE array takes precedence over

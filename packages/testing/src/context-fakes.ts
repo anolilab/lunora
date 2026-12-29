@@ -135,18 +135,11 @@ const createRecordingSpan = (): { handle: SpanHandle; recorded: RecordedWideEven
             recorded.links.push({ spanId: link.spanId, traceId: link.traceId });
         },
         recordEvaluation: (evaluation) => {
-            // Merged into the recorded attributes exactly as production does, so a
-            // test asserting on `gen_ai.evaluation.<name>.score` sees the same keys
-            // the collector would. Reuses this package's own `evaluationAttributes`
-            // rather than the bundler-inlined `shared/` copy — same contract, no
-            // extra import path for the harness to carry.
+            // Merged into the attributes as production does, so tests see the collector's keys.
             Object.assign(recorded.attributes, evaluationAttributes(evaluation));
         },
         recordException: (error) => {
-            // Mirrors the production recorder's attribute set, `exception.stacktrace`
-            // included: a test that asserts on the harness's exception events should
-            // see the same shape a collector would, or it silently passes against a
-            // narrower record than the one that ships.
+            // Same attribute set as the production recorder, `exception.stacktrace` included.
             const attributes: LogFields = {
                 "exception.message": error instanceof Error ? error.message : String(error),
                 // NOTE: production prefers a `LunoraError`'s stable `code` here (via

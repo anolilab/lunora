@@ -60,8 +60,6 @@ import { reportToolCall } from "./tool-metrics";
 import { errorFromThrown, errorResult } from "./tool-result";
 import type { ToolAnnotations, ToolInputSchema, ToolResult } from "./tool-types";
 
-/** A tool handler: receives the call's `arguments` bag, returns an MCP tool result. */
-
 /**
  * The x402 vocabulary this module needs, declared here rather than imported.
  *
@@ -107,6 +105,7 @@ interface ChargeMiddleware {
 /** The factory `@lunora/x402/charge` exports, as this module uses it. */
 type CreateChargeMiddleware = (config: X402ChargeSettings & { price: X402Price }, context: { resource: string }) => Promise<ChargeMiddleware>;
 
+/** A tool handler: receives the call's `arguments` bag, returns an MCP tool result. */
 type ToolHandler = (arguments_: Record<string, unknown>) => Promise<ToolResult> | ToolResult;
 
 /** Registration shape for a free tool. */
@@ -234,8 +233,6 @@ const argumentsRejection = async (entry: RegisteredTool, name: string, arguments
     return result.valid ? undefined : errorResult("BAD_REQUEST", `invalid arguments for tool "${name}": ${result.errorMessage}`);
 };
 
-/** Default server identity when the caller doesn't supply one. */
-
 /**
  * Load the x402 charge factory on first use.
  *
@@ -262,6 +259,7 @@ const loadChargeMiddleware = async (): Promise<CreateChargeMiddleware> => {
     }
 };
 
+/** Default server identity when the caller doesn't supply one. */
 const DEFAULT_SERVER_INFO = { name: "lunora-paid-mcp", version: "0.0.0" } as const;
 
 /**
@@ -408,11 +406,6 @@ const createPaidMcpServer = (config: PaidMcpServerConfig): PaidMcpServer => {
     // eviction, so a transient facilitator outage retries on the next call.
     const gateFor = (name: string, price: X402Price): Promise<ChargeMiddleware> =>
         memoizePromise(middlewareByTool, name, async () => {
-            // `@lunora/x402` is an OPTIONAL peer, imported only when a paid tool
-            // is actually charged. A static import would put its dependency tree
-            // (viem, the Solana kit, the x402 packages — tens of megabytes) into
-            // every install of every consumer of this package, including the CLI,
-            // which never charges anything.
             const create = await loadChargeMiddleware();
 
             return create({ ...config.charge, price }, { resource: name });

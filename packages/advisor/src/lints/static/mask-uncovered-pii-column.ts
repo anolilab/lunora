@@ -50,7 +50,6 @@ const maskUncoveredPiiColumn: Lint = {
         "Add `.use(mask(policies))` to the procedure's builder chain — e.g. `c.use(mask(myMasks)).query(...)` — so its returned rows redact the same columns as the rest of the app. If this procedure is intentionally privileged (e.g. an admin export), declare it with `internalQuery` / `internalMutation` / `internalAction` instead of the public builder so the intent is explicit.",
     // eslint-disable-next-line sonarjs/cognitive-complexity -- the procedure/table/column cross-reference reads clearest as one linear pass; splitting it would obscure the flow.
     run: (context) => {
-        // No mask procedure evidence supplied → nothing to assert.
         if (context.maskProcedures === undefined) {
             return [];
         }
@@ -72,7 +71,6 @@ const maskUncoveredPiiColumn: Lint = {
             }
         }
 
-        // No statically-discoverable masked columns → nothing to flag.
         if (maskedColumnsByTable.size === 0) {
             return [];
         }
@@ -80,7 +78,6 @@ const maskUncoveredPiiColumn: Lint = {
         const findings = [];
 
         for (const procedure of context.maskProcedures) {
-            // Already masks → skip.
             if (procedure.usesMask) {
                 continue;
             }
@@ -90,7 +87,6 @@ const maskUncoveredPiiColumn: Lint = {
                 continue;
             }
 
-            // Collect the mask-covered tables this procedure reads.
             const touched = new Set<string>();
 
             for (const table of procedure.tablesRead) {

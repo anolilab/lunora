@@ -16,10 +16,6 @@
  * });
  * ```
  *
- * It closes the same split `.global({ backend: "hyperdrive" })` already closed
- * for full-text search: an app that moved its relational tier to its own
- * Postgres kept getting pulled back to a Cloudflare binding for vectors alone.
- *
  * **Provisioning is lazy**, mirroring the global store's `ensureMigrated`: the
  * extension, the table, the ANN index and the two filter indexes are created on
  * first use and cached as the
@@ -268,14 +264,8 @@ const assertContainmentFilter = (filter: Record<string, unknown>, name: string):
             return;
         }
 
-        // A `Map`, a `Set`, a `Date`, a class instance — anything whose own
-        // enumerable entries are not its contents — serialises to something
-        // other than its fields, and `Object.entries` is `[]` for it, so the
-        // walk below inspects nothing and rejects nothing. `{"tenant": new Map()}`
-        // stringifies to `{"tenant":{}}`, which JSONB containment matches for
-        // EVERY row that has metadata: the filter fails open, across tenants.
-        // Reject by prototype rather than by walking own entries, since walking
-        // is exactly what cannot see this.
+        // A `Map`, `Set`, `Date` or class instance has no own entries to walk yet stringifies to `{}`, which
+        // matches every row (fail-open, across tenants): reject by prototype.
         if (!isPlainObject(value)) {
             reject(`is a ${constructorName(value)}, whose fields JSON does not preserve`, path);
         }

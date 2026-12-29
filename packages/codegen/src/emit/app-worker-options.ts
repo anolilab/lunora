@@ -157,11 +157,7 @@ const buildAgentWorkflowLines = (options: ResolvedAppOptions): string[] =>
 
 /** The Cloudflare Access wiring of `buildWorkerOptions`: the resolver, and the get-session probe in front of any auth handler. */
 const buildAccessWorkerLines = (options: ResolvedAppOptions): string[] =>
-    // Cloudflare Access — runs AFTER the auth block so it can compose ahead of
-    // the better-auth resolver rather than clobber it. With `.auth()` present,
-    // a request carrying a verified Access JWT is authenticated by Access and
-    // everyone else falls through to the app session; without it, Access is the
-    // sole resolver.
+    // Must be emitted after the auth block, so it composes ahead of its resolver instead of clobbering it.
     options.hasAccess
         ? [
               `        if (this.accessSelector) {
@@ -181,8 +177,6 @@ ${
         }`,
           ]
         : [];
-
-/** The per-capability blocks of `buildWorkerOptions` (the worker-side fan-out). */
 
 /** The six admin planes' wiring: each routes by table when the schema names more than one database, or reads the one binding. */
 const GLOBAL_PLANE_CALLS = {
@@ -792,9 +786,6 @@ const buildBaseWorkerOptions = (options: ResolvedAppOptions): string[] => [
         : [`            jurisdiction: false,`]),
     ...buildStudioDocumentLines(options),
     ...buildQueueConsumerLines(options),
-    // Spread so an unset `.httpRouter()` leaves the key absent rather than
-    // explicitly `undefined` — `createWorker` treats the two the same, but the
-    // emitted options object reads as "not configured" either way.
     ...buildHttpRouterLines(options),
     ...buildLiveStreamRouteLines(options),
     `            routes: this.routeMap,`,

@@ -2,18 +2,10 @@
  * The Prisma-style relation operator names, and the shape test that recognises a
  * relation node in a `where` tree.
  *
- * Lives here rather than in a package because three unrelated call sites need
- * it and none of them may depend on the others: the engine's predicate compiler
- * (`@lunora/shard-engine`), the RLS write-policy check and the mask where-scope
- * guard (both `@lunora/server`, which does not depend on the engine). Each had
- * grown its own copy of the same five names.
- *
- * That mattered because the copies are not equivalent in consequence. The mask
- * guard uses this to decide whether to DESCEND into a node; a name it does not
- * know is a node it walks straight past, which reopens the value oracle that
- * guard exists to close — silently, on the new operator only, with every
- * existing test still green. Adding a sixth operator has to be a one-line data
- * change, and this is the one line.
+ * In `shared/` because `@lunora/shard-engine`'s predicate compiler and
+ * `@lunora/server`'s RLS and mask guards both need it. The mask guard descends
+ * only into operators it knows, so a name missing here silently reopens its value
+ * oracle: adding an operator must be a change to this one list.
  */
 
 /** The five relation operators. `@lunora/shard-engine` keys its per-operator metadata off this set, so the two cannot drift. */

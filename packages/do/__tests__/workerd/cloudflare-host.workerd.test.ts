@@ -133,7 +133,7 @@ const createCloudflareHost = (): ConformanceHost => {
  * `it`, but the body runs inside a fresh Durable Object. Each test gets its own
  * object so SQL tables, sockets, and alarms from one never bleed into the next.
  *
- * The real vitest `TestContext` is forwarded into `body` (plan 268, W2): the
+ * The real vitest `TestContext` is forwarded into `body`: the
  * suite's dynamic-skip legs call `context.skip()`, which only works against
  * the context the runner itself created for this test — a context this
  * wrapper invented would not be wired to anything the runner recognizes.

@@ -6,23 +6,9 @@ import type { ShardNamespaceLike } from "../src/resolve-shard";
 import { createRestRateLimit } from "../src/rest-routes";
 
 /**
- * Who is allowed to say what the caller's IP is.
- *
- * `cf-connecting-ip` is a header a client cannot write only ON Cloudflare, where
- * the edge stamps it over anything the client sent. On any other host — the
- * `target: "node"` deployments `@lunora/platform-node` now supports, a container,
- * a bare process — nothing overwrites it, so it is just a header the client
- * typed. Trusting it there hands an attacker a fresh rate-limit bucket per
- * request (rotate `Cf-Connecting-IP: <a fresh address per request>` and the REST limit never binds)
- * and lets them forge `ctx.ip` for any procedure that keys on it.
- *
- * `@lunora/auth` already gates its own reads of that header on the runtime; these
- * pin the same gate on the two runtime reads. BOTH directions matter: a fix that
- * simply stopped reading the header would silently break the Cloudflare path,
- * which is the one deployment where it is trustworthy.
- *
- * The runtime suite runs under `environment: "node"`, so OFF-Cloudflare is the
- * ambient default and the on-edge cases stub `navigator` explicitly.
+ * `cf-connecting-ip` is trustworthy only on Cloudflare, where the edge overwrites what the client
+ * sent; elsewhere it mints rate-limit buckets and forges `ctx.ip`. Both directions are pinned.
+ * The suite runs under `environment: "node"`, so on-edge cases stub `navigator`.
  */
 const CLOUDFLARE_NAVIGATOR = { userAgent: "Cloudflare-Workers" };
 

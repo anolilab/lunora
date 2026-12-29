@@ -155,8 +155,7 @@ const setup = async (env: Record<string, unknown> = {}) => {
                     ? {}
                     : {
                           sinceCheckpoint: resume.checkpoint,
-                          // What a client that predates the signature (or an attacker) sends: its own fingerprint, which the shard
-                          // used to take as proof. It must now change nothing.
+                          // A client's (or attacker's) own fingerprint must prove nothing.
                           sinceClaims: claimsFingerprint(userId, undefined),
                           sinceEpoch: resume.epoch,
                           ...(signed ? { sinceCheckpointSig: resume.sig } : {}),

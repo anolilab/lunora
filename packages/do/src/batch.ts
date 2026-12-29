@@ -1,10 +1,4 @@
-/**
- * DO-side helpers for the batch RPC transport (plan 088). Extracted from
- * `shard-do.ts` (a very large file) as a cohesive, `this`-free unit: turning a
- * forwarded {@link BatchEntry} into the synthetic single-call `/rpc` request the
- * DO replays through its existing dispatch core. `shard-do.ts`'s `handleBatchRpc`
- * owns the (stateful) `this.fetch` loop; the pure request-shaping lives here.
- */
+/** Pure request-shaping for the batch RPC transport; `ShardDO.handleBatchRpc` owns the stateful `this.fetch` loop. */
 
 import type { BatchEntry } from "../../../shared/batch-wire";
 import { WANT_ERROR_DETAIL_HEADER } from "../../../shared/error-detail";

@@ -1,13 +1,4 @@
-/**
- * D1 binding of the shared `@lunora/sql-store` core.
- *
- * The dialect-parameterized store core now lives in `@lunora/sql-store`
- * (`createSqlCtxDb` + the `runSql*Migrations`/CDC helpers + `decodeGlobalRow`).
- * This module is the thin D1 wrapper: it injects the {@link sqliteDialect} so
- * the historical `createD1CtxDb` / `runD1*Migrations` surface keeps working
- * unchanged for D1 callers (the codegen-emitted worker, the studio introspector,
- * admin export/import, and the test suite).
- */
+/** D1 binding of the `@lunora/sql-store` core: every helper here is bound to {@link sqliteDialect}. */
 // eslint-disable-next-line unicorn/prevent-abbreviations -- the filename: `ctx-db` names this module family across d1, sql-store and shard-engine, and 70 imports use it
 import type { SchemaLike } from "@lunora/shard-engine";
 import { DEFAULT_GLOBAL_DATABASE } from "@lunora/shard-engine";
@@ -72,10 +63,7 @@ const readD1CdcChanges = (exec: SqlCtxExec, options: { limit?: number; sinceSeq?
  * Delete `.global()` changelog entries older than `retentionMs`, if this writer
  * wins the fleet's sweep lease. See `sweepSqlCdcRetention`.
  *
- * Replaces the seq-based `trimD1CdcChanges`, which took a checkpoint no caller
- * could compute: the log is shared across every shard and region, so no single
- * caller knows a `seq` that is safe for all of them. A time window is a bound
- * they can all reason about, and the lease is what stops them racing.
+ * Bounded by time, not `seq`: every shard and region shares the log, so no caller knows a `seq` safe for all of them.
  */
 const sweepD1CdcRetention = (exec: SqlCtxExec, retentionMs: number, now: number): Promise<void> => sweepSqlCdcRetention(exec, sqliteDialect, retentionMs, now);
 

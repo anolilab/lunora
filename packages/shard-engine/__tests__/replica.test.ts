@@ -814,10 +814,8 @@ describe("read replicas", () => {
     it("refuses to replicate at all when no control-channel secret is configured", async () => {
         expect.assertions(2);
 
-        // The relay channel tolerates a missing secret for back-compat; this one
-        // hands back every row of the shard, and the feature is new, so an
-        // unconfigured deployment gets no replication rather than an
-        // unauthenticated snapshot endpoint.
+        // This channel hands back every row of the shard, so a missing secret must disable
+        // replication rather than expose an unauthenticated snapshot endpoint.
         owner.env = {};
 
         const replica = createReplicaLink(host);

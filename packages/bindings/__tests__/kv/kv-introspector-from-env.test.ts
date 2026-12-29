@@ -84,8 +84,7 @@ describe("createKvIntrospectorFromEnv", () => {
 
     // KV resolves `expiration` + `expirationTtl` by taking the TTL and dropping
     // the absolute timestamp — so forwarding both silently gives the caller an
-    // expiry it never asked for. `createKv` already rejects the pair; the admin
-    // introspector used to forward it.
+    // expiry it never asked for.
     it("rejects putValue carrying both expiration and expirationTtl", async () => {
         expect.assertions(2);
 

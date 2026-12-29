@@ -37,13 +37,8 @@ const STATUS_RING: Readonly<Record<TableStatus, string>> = {
 };
 
 /**
- * Map a snapshot's shard mode onto the diagram's storage tier.
- *
- * A prefix test, not `=== "global"`: a current snapshot encodes the BACKEND
- * (`global:d1` / `global:hyperdrive`), because those are two different physical
- * stores, while a snapshot written before that says bare `global`. Both are the
- * global tier, and an equality check against the old spelling would render every
- * global table in the ledger as a shard table.
+ * Map a snapshot's shard mode onto the diagram's storage tier. A prefix test: snapshots store
+ * `global:<backend>`, but ones stored earlier say bare `global`, and both are the global tier.
  */
 const tierOf = (shardMode: string): StorageTier => (shardMode === "global" || shardMode.startsWith("global:") ? "global" : "shard");
 

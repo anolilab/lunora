@@ -3,8 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { EventLogEntry } from "../src/index";
 import { EventEmitter, EventLog, EventSource, InMemorySnapshotStore, SubscriptionManager, UNHANDLED } from "../src/index";
 
-// ─── EventEmitter ─────────────────────────────────────────────────────
-
 describe(EventEmitter, () => {
     it("emits to registered handlers", () => {
         expect.assertions(1);
@@ -170,8 +168,6 @@ describe(EventEmitter, () => {
     });
 });
 
-// ─── EventSource ──────────────────────────────────────────────────────
-
 describe(EventSource, () => {
     it("starts with the initial state", () => {
         expect.assertions(2);
@@ -280,9 +276,7 @@ describe(EventSource, () => {
         const iterator = source.events()[Symbol.asyncIterator]();
 
         // Park the generator in its "stream future entries" phase first, so the
-        // entries below can only reach it through the live notification — the
-        // one `replayFromLog` never emitted, which made every replayed entry
-        // invisible to a generator the method contract promises to feed.
+        // entries below can only reach it through the live notification.
         source.applyEvent("ok", "a");
 
         await expect(iterator.next()).resolves.toMatchObject({ value: { payload: "a" } });
@@ -413,8 +407,6 @@ describe(EventSource, () => {
     });
 });
 
-// ─── EventSource — events() async iterator ─────────────────────────────
-
 describe("eventSource.events()", () => {
     it("yields past entries immediately", async () => {
         expect.assertions(1);
@@ -466,8 +458,6 @@ describe("eventSource.events()", () => {
         expect(collected).toEqual([{ type: "inc" }, { type: "inc" }]);
     });
 });
-
-// ─── EventSource — unknownEventHandling ─────────────────────────────────
 
 describe("eventSource unknownEventHandling", () => {
     it("warn logs and skips unknown events (default)", () => {
@@ -574,8 +564,6 @@ describe("eventSource unknownEventHandling", () => {
     });
 });
 
-// ─── SubscriptionManager ─────────────────────────────────────────────
-
 describe(SubscriptionManager, () => {
     it("onStateChange notifies on notifyState", () => {
         expect.assertions(1);
@@ -679,8 +667,6 @@ describe(SubscriptionManager, () => {
         expect(subs.size).toBe(0);
     });
 });
-
-// ─── InMemorySnapshotStore ────────────────────────────────────────────
 
 describe(InMemorySnapshotStore, () => {
     it("save and load round-trip", async () => {

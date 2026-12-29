@@ -1,11 +1,6 @@
 /**
  * Pure helpers for resolving a dispatch's trace context and classifying span
  * errors.
- *
- * Split out of `shard-do.ts` for the same reason `parseLogArgs`/`isLogFields`
- * were: these are module-level, `this`-free functions, and that file is already
- * ~8.5k lines. Keeping them here makes them directly unit-testable and keeps the
- * shard class to code that actually needs its state.
  */
 import { isLunoraError } from "@lunora/errors";
 

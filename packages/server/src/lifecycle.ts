@@ -29,11 +29,8 @@
  * optional client `context`, `userId`); richer identity claims are on
  * `ctx.auth`. Hooks are internal — a client can never invoke one directly.
  *
- * Both sides fire **once per socket, unconditionally** — `onConnect` the instant
- * the socket opens (the client announces every connection, with or without a
- * registered `context`) and `onDisconnect` the instant it closes. Registering a
- * connection `context` on the client is optional: it only enriches the event and
- * is replayed to `onDisconnect`; it is never required to make either hook run.
+ * A client `context` is optional: it only enriches the event (and is replayed to
+ * `onDisconnect`), so both hooks fire without one.
  */
 
 import type { LifecycleEvent, MutationCtx as MutationContext, RegisteredLifecycleHook, ShardInitEvent } from "./types";
@@ -104,14 +101,10 @@ const onDisconnect = (handler: LifecycleHandler): RegisteredLifecycleHook<"disco
  * rebuild, not a migration; use `defineMigration` for anything that should
  * happen once.
  *
- * **No caller identity.** The hook dispatches as a trusted system call with no
- * request identity — `ctx.auth` is anonymous and RLS does not apply even under
- * `.rls("required")`, the tier a migration runs in. Only init hooks and reactors
- * get it: a cron tick, a scheduled function and an internal procedure all run
- * RLS-guarded. RLS scopes rows
- * to a user and an init hook has none, so `ctx.db` here sees every row: scope
- * your reads yourself. (`onConnect`/`onDisconnect` are the opposite case — they
- * carry the socket's verified identity and stay RLS-guarded.)
+ * **No caller identity.** A trusted system call: `ctx.auth` is anonymous and RLS
+ * does not apply, even under `.rls("required")`, so `ctx.db` sees every row and
+ * you scope reads yourself. (`onConnect`/`onDisconnect` carry the socket's
+ * verified identity and stay RLS-guarded.)
  *
  * A throw is logged and does NOT fail the dispatch that woke the shard — an init
  * hook that cannot rebuild presence must not take the whole shard down with it.

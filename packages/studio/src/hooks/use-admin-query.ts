@@ -128,11 +128,6 @@ interface UseClientQueryOptions {
 // why the gate below excludes `test`: a suite that mounts a panel once per case
 // trips this constantly, and a diagnostic that cries wolf teaches people to
 // ignore the one time it is right.
-//
-// An earlier version of this comment claimed 25×/s "is never legitimate, because
-// TanStack dedupes identical in-flight reads". Dedupe only covers reads that
-// overlap; sequential mounts each awaited to completion never do, which is
-// exactly the case a test suite produces.
 const RPC_LOOP_WINDOW_MS = 1000;
 const RPC_LOOP_THRESHOLD = 25;
 const rpcCallTimes = new Map<string, number[]>();
@@ -225,9 +220,7 @@ function useClientQuery<T>(queryKey: QueryKey, queryFunction: () => Promise<T>, 
 
 /**
  * Read a reserved admin RPC through TanStack Query — the studio's single data
- * primitive, replacing the per-panel `useState` + `useEffect` + `try/catch`
- * fetch (whose unstable-dependency footgun caused the studio's render-loop bug)
- * and the former hand-rolled live-admin subscription hook.
+ * primitive.
  *
  * The admin RPCs are intercepted inside the Durable Object and gated by the
  * server's `LUNORA_ADMIN_TOKEN` (sent as the client's bearer; the WS leg rides

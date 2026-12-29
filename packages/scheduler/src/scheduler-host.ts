@@ -131,11 +131,8 @@ const createSchedulerHost = (options: SchedulerHostOptions): SchedulerHost => {
         },
 
         schedule: async (functionPath, args, scheduleOptions): Promise<ScheduledJob> => {
-            // `runAt` is generic over its target so it can infer the arg shape
-            // from a typed `FunctionReference` / `WorkflowReference`. The neutral
-            // contract deals in an opaque path plus a `Record`, which is that
-            // generic already erased — so it is bypassed once, here at the
-            // boundary, rather than leaking an `as never` onto every argument.
+            // `runAt` infers the arg shape from a typed reference; this contract has already erased it to a path
+            // and a `Record`, so bypass the generic once here instead of an `as never` on every argument.
             const runAt = scheduler.runAt as (
                 date: number,
                 target: string,
@@ -143,12 +140,7 @@ const createSchedulerHost = (options: SchedulerHostOptions): SchedulerHost => {
                 options?: { retry?: ScheduleOptions["retry"]; shardKey?: string },
             ) => Promise<string>;
 
-            // A single absolute instant, which is how the contract reads once
-            // `at`/`delayMs` are collapsed — one path, not a branch per shape.
             const scheduledFor = resolveScheduledFor(scheduleOptions);
-            // `runAt` resolves the id (the `ctx.scheduler` contract); the
-            // instant it fires at is the one we just handed it, so the
-            // contract's `ScheduledJob` is assembled here rather than read back.
             const id = await runAt(scheduledFor, functionPath, args, {
                 retry: scheduleOptions?.retry,
                 shardKey: scheduleOptions?.shardKey,

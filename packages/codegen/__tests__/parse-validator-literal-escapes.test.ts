@@ -1,10 +1,5 @@
 /**
- * Regression: a legitimate `v.literal(...)` whose value carries an escape, a
- * backtick (no-substitution template), or single quotes must NOT abort the whole
- * codegen run. Before the fix, `parseBuilderMember` captured the raw source text
- * (`"it\"s"`, `` `admin` ``) and `literalToType` threw an INTERNAL error because
- * `LITERAL_VALUE_RE` rejected any backslash/backtick. Now string/template
- * literals are normalized to canonical JSON at parse time and emit cleanly.
+ * A `v.literal(...)` with an escape, a backtick or single quotes must not abort codegen; it is normalized to canonical JSON.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -63,8 +58,7 @@ describe("v.literal() with escapes/backticks/single-quotes in codegen", () => {
         // A single-quoted string literal → canonical JSON `"single"`.
         expect(result[0]?.args.c).toEqual({ kind: "literal", literalValue: '"single"' });
 
-        // Emit must not throw (the pre-fix INTERNAL crash) and must carry the
-        // literal types verbatim into the generated FunctionReference.
+        // Emit must not throw and must carry the literal types verbatim into the generated FunctionReference.
         const rendered = emitApi({ functions: result });
 
         expect(rendered).toContain(String.raw`"it\"s"`);

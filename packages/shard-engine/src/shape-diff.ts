@@ -1,13 +1,7 @@
 /**
  * The op-log shape diff: metadata scan first, documents last.
  *
- * Host-neutral by construction — it reads through `SqlExec` and nothing else, so
- * it lives here rather than on the Durable Object class that used to own it.
- * That placement was not cosmetic: on the DO the whole pipeline was three methods
- * that touched no instance state (each carrying a lint suppression saying so),
- * the per-flush cache's internals had to become cross-package public API for
- * them to reach it, and benchmarking a pure function needed a subclass and a
- * double cast through `unknown`.
+ * Host-neutral: it reads through `SqlExec` and nothing else.
  */
 
 import type { SqlExec } from "./ctx-db";
@@ -20,8 +14,6 @@ import type { ShapeRowOp } from "./shape-global-diff";
 import { projectColumns } from "./shape-global-diff";
 import type { ResolvedShape } from "./types";
 
-/** How a shape diff reads changed keys — injectable so a host can wrap the single changelog read (and a test can count it). */
-
 /**
  * The changed-key read {@link buildShapeDiff} runs, injectable so a host can
  * route it through its own seam. Exported for the two in-repo callers and
@@ -29,6 +21,20 @@ import type { ResolvedShape } from "./types";
  * not a surface anyone outside builds against.
  */
 type ReadShapeCdcKeys = (sql: SqlExec, table: string, sinceSeq: number, upTo: number) => CdcChangeKey[];
+
+/**
+ * Thrown by {@link buildShapeDiff} when a non-member key's base state cannot be
+ * established (its op-log history was trimmed, or its payload compacted away). A
+ * caller re-seeds the subscriber in full on it: naming the key instead could
+ * disclose a row outside the subscriber's scope, since a `delete` for it is
+ * indistinguishable from one for a row the subscriber held.
+ */
+class ShapeDiffUnresolvableError extends Error {
+    public constructor() {
+        super("shape diff base state is not recoverable from the op log");
+        this.name = "ShapeDiffUnresolvableError";
+    }
+}
 
 /**
  * Build the row-ops for a shape over the op range `(sinceSeq, upTo]` — the
@@ -60,21 +66,6 @@ type ReadShapeCdcKeys = (sql: SqlExec, table: string, sinceSeq: number, upTo: nu
  * and the resolved predicate rather than by the socket asking — so N subscribers
  * of one shape cost one scan and one probe, not N of each.
  */
-
-/**
- * Thrown by {@link buildShapeDiff} when a non-member key's base state cannot be
- * established (its op-log history was trimmed, or its payload compacted away). A
- * caller re-seeds the subscriber in full on it: naming the key instead could
- * disclose a row outside the subscriber's scope, since a `delete` for it is
- * indistinguishable from one for a row the subscriber held.
- */
-class ShapeDiffUnresolvableError extends Error {
-    public constructor() {
-        super("shape diff base state is not recoverable from the op log");
-        this.name = "ShapeDiffUnresolvableError";
-    }
-}
-
 const buildShapeDiff = (
     sql: SqlExec,
     resolved: ResolvedShape,

@@ -12,13 +12,8 @@
 //   node scripts/no-nul-bytes.mjs <paths...>   staged files (vis-staged convention)
 //   node scripts/no-nul-bytes.mjs              the whole tracked tree
 //
-// The staged mode is the fast one that gives the author the error at commit
-// time. It cannot converge the tree on its own, though: it only ever sees files
-// someone staged, so anything committed before this guard existed — or through
-// a path that skips the hook — stays invisible. Six files were in exactly that
-// state, two of which a later commit modified without the guard ever running on
-// them. The argv-less mode is the sweep that closes it, run from `postinstall`
-// alongside the other repo-invariant checks.
+// The staged mode only sees staged files, and some commits skip the hook, so `postinstall` runs the
+// argv-less sweep alongside the other repo-invariant checks.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 

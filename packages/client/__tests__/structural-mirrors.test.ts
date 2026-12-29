@@ -1,24 +1,7 @@
 /**
- * Drift gate for the structural mirrors of two types this package OWNS.
- *
- * Several packages deliberately re-declare `FunctionReference` (and the
- * scheduler's `ScheduleRecord`) instead of importing them, so no runtime
- * dependency edge is created. Nothing compared the copies, and both had rotted
- * in the one way a mirror can rot silently.
- *
- * `@lunora/scheduler` / `@lunora/workflow` mirrored a `_args` phantom that
- * codegen has never emitted. Their `ArgsOf` read it through an OPTIONAL property,
- * which every object type satisfies, so `A` inferred as `unknown` and every
- * scheduled/workflow call took any args at all — silently, because a
- * vacuously-true conditional cannot fail loudly.
- *
- * The `ScheduleRecord` copies required `functionPath`, which the producer omits
- * for a workflow-targeted job, and dropped `workflow` entirely.
- *
- * These are source-text comparisons rather than type-level ones on purpose: the
- * whole point of the mirrors is that these packages cannot import each other, so
- * there is no program in which both types exist. Reading the declarations off
- * disk is the only check available that fails when EITHER side moves.
+ * Drift gate for the mirrors of `FunctionReference` and `ScheduleRecord`. The mirroring packages cannot
+ * import each other, so the declarations are read from disk and compared as source text. Drift can be
+ * silent: a conditional type reading an optional property is vacuously true and never fails to compile.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";

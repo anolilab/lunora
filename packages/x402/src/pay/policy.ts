@@ -6,21 +6,6 @@
  * fail-closed by construction: `assertBoundedPolicy` refuses to build a wallet
  * whose policy has no bound at all, and every enforcement path blocks the payment
  * (returns an empty list, or aborts) rather than letting an unchecked one through.
- *
- * Enforcement maps onto `@x402/core`'s client seams. `buildSpendPolicy` becomes a
- * `PaymentPolicy` that runs at selection and filters the server's offered
- * requirements down to the ones in an allowed asset, within the per-call cap for
- * that asset's decimals, and on the recipient / network allowlists — if nothing
- * survives, the client has no requirement to sign. The asset gate comes first
- * because the server chooses which token contract a payment transfers, so a USD cap
- * is only a bound once the asset it prices is pinned (see {@link AllowedAsset}).
- * `buildPaymentGuard` becomes a `BeforePaymentCreationHook` that runs on the one
- * selected requirement and enforces the stateful per-run cap and the async
- * confirmation gate before any signature — reserving the amount atomically as
- * soon as the cap check passes, so the reservation itself *is* the record (no
- * separate after-hook, and no check-then-act window between the check and the
- * debit). `releaseSpendOnFailure` becomes an `OnPaymentCreationFailureHook` that
- * frees a reservation if the signature itself later fails.
  */
 import { LunoraError } from "@lunora/errors";
 import type { BeforePaymentCreationHook, OnPaymentCreationFailureHook, PaymentPolicy } from "@x402/core/client";
@@ -402,20 +387,10 @@ const buildPaymentGuard = (policy: SpendPolicy, state: SpendState): BeforePaymen
         state.add(amount);
         runDecimals = asset.decimals;
 
-        // Only ONE of the release sites below can fire per invocation: the decline
-        // branch RETURNS (it never reaches the catch), and only the throw branch
-        // reaches the catch. `@x402/core` runs this before-hook OUTSIDE the `try`
-        // that fires `onPaymentCreationFailure`, so a release here and a later
-        // `releaseSpendOnFailure` never both run for the same amount. `SpendState.
-        // release` clamps at 0 either way, so it stays fail-safe.
+        // A release here and a later `releaseSpendOnFailure` cannot double-count: `release` clamps at 0.
         try {
             if (policy.onPaymentRequired !== undefined) {
-                // Exact `true`, never truthiness: this is a SPEND approval, and
-                // the policy check below treats the mere presence of
-                // `onPaymentRequired` as satisfying "bounded spend". A confirmation
-                // hook returning its UI result object (`{ confirmed: false }`, a
-                // dialog handle) would otherwise auto-approve every payment on a
-                // wallet whose owner believes it is gated.
+                // Exact `true`: a SPEND approval, so a truthy UI result such as `{ confirmed: false }` must not pass.
                 const approved: unknown = await policy.onPaymentRequired(requirement);
 
                 if (approved !== true) {

@@ -1,14 +1,8 @@
 /**
  * Model cost estimation without an AI Gateway.
  *
- * Per-request dollar cost previously reached a span only when a Cloudflare AI
- * Gateway put it in `providerMetadata`. Run the same model through
- * `@ai-sdk/openai` directly, or on any non-Cloudflare host, and spend
- * visibility silently disappeared — inside a telemetry stack that is otherwise
- * host-neutral by design.
- *
- * This derives cost from token usage and a price table instead, so the number
- * is there either way.
+ * Derives cost from token usage and a price table, so spend is visible on any
+ * host, not only behind a Cloudflare AI Gateway.
  *
  * **An estimate is never presented as a measurement.** A provider-reported cost
  * always wins, and a span carrying an estimate is tagged

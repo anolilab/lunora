@@ -35,10 +35,6 @@ type Resolution = { call: CallExpression } | { deadEnd: Node };
  * relays (e.g. re-bundling into a fresh object first) may not resolve, but they
  * always **fail safe**: the function is skipped, never mis-attributed.
  */
-// `resolveExpression` and `resolveDeclaration` are mutually recursive, so one
-// reference is necessarily forward whatever the order — the single disable
-// below covers it (the project's `func-style` rule rules out hoisted `function`
-// declarations that would otherwise avoid it).
 const resolveExpression = (node: Node, depth = 0): Resolution | undefined => {
     if (depth > RE_EXPORT_RESOLVE_LIMIT) {
         return undefined;
@@ -72,15 +68,8 @@ const resolveDeclaration = (declaration: Node, depth: number): Resolution | unde
     }
 
     if (Node.isShorthandPropertyAssignment(declaration)) {
-        // `{ check }` shorthand — resolve the local `check` it refers to.
-        //
-        // Must go through the shorthand's VALUE symbol. Its name node looks like
-        // the local binding but TypeScript answers that identifier with the
-        // shorthand property's own symbol, so resolving the name node walked
-        // straight back to this same ShorthandPropertyAssignment and ping-ponged
-        // until the hop bound cut it off — every shorthand-bundled function
-        // silently missing from `api.ts`, with only the bound preventing an
-        // infinite recursion.
+        // `{ check }` shorthand: resolve the local through the VALUE symbol, since the name node answers
+        // with the shorthand property's own symbol.
         const value = declaration.getValueSymbol()?.getValueDeclaration();
 
         return value ? resolveDeclaration(value, depth + 1) : undefined;

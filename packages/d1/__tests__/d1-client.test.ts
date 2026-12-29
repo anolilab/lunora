@@ -148,9 +148,6 @@ describe("d1Client", () => {
         expect(session.prepare).toHaveBeenCalledTimes(2);
     });
 
-    // Finding 5: the LRU eviction/MRU-bump machine is now shared by D1Session and
-    // D1Client via `prepareCached`; pin the eviction branch (previously untested)
-    // so a future refactor can't silently drop the bound.
     it("evicts the least-recently-used statement once the cache capacity is exceeded", () => {
         expect.assertions(2);
 

@@ -74,14 +74,8 @@ describe("createWorker (workerd)", () => {
     it("propagates the shard's x-d1-bookmark response header back to the client (stub-level contract)", async () => {
         expect.assertions(1);
 
-        // `createWorker` rebuilds the outbound RPC URL as
-        // `https://shard.internal/rpc`, dropping any query string from the
-        // inbound request. That means we can't ask the DO to emit a
-        // bookmark via the public RPC path — but we *can* verify the
-        // propagation contract by going through the stub directly. The
-        // production code then sets the inbound response header in
-        // `createWorker.ts` lines 127-134, which the createWorker mocks
-        // suite already exercises with a hand-rolled stub.
+        // `createWorker` rebuilds the RPC URL without the inbound query string, so the DO
+        // cannot be asked for a bookmark over public RPC: check the contract at the stub.
         const stub = env.SHARD.get(env.SHARD.idFromName("__root__"));
         const direct = await stub.fetch("https://shard.internal/rpc?reply-bookmark=bm-99", {
             body: JSON.stringify({}),

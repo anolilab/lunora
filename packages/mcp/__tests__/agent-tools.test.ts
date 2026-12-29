@@ -113,9 +113,6 @@ describe(agentToolDefinitions, () => {
         expect(tools[0]?.inputSchema.required).toStrictEqual(["prompt"]);
     });
 
-    // A client that badges (or confirms) from `annotations` saw nothing here, so
-    // the one tool that starts a durable, billed run was the one it never
-    // prompted for.
     it("annotates agent_<name> as a non-read-only side effect and the status tool as read-only", () => {
         expect.assertions(2);
 
@@ -305,11 +302,6 @@ describe(callAgentTool, () => {
 });
 
 describe("awaiting_input is a stopped state", () => {
-    // `AgentThreadStatus` is "awaiting_input" | "cancelled" | "error" | "idle" |
-    // "running". Treating `awaiting_input` as still-running burned the whole
-    // `maxWaitMs` budget — one admin query per poll — on every human-in-the-loop
-    // pause, then returned `status: "running"` with a hint to poll a tool that
-    // would answer `awaiting_input` forever. MCP has no way to supply the input.
     it("returns immediately instead of polling out the budget", async () => {
         expect.assertions(4);
 

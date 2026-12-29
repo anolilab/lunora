@@ -18,8 +18,7 @@ export const schema = defineSchema({
 
 // The shape every starter template ships: an anonymous `export default
 // defineSchema(...)` (no `const schema = …` binding) imported from the `lunorash`
-// umbrella. Regression for the scaffold failure
-// `schema-extension merge failed for "ratelimit": no-define-schema`.
+// umbrella.
 const DEFAULT_EXPORT_SCHEMA = `import { defineSchema, defineTable, v } from "lunorash/server";
 
 export default defineSchema({
@@ -52,10 +51,6 @@ describe("insertSchemaExtension", () => {
     it("refuses a key already bound by an unmarked import", () => {
         expect.assertions(1);
 
-        // The idempotency gate read only the managed marker, which no template
-        // carries — so `lunora add ratelimit` in a standalone project emitted a
-        // SECOND `import { ratelimit }` and wrote a hard `SyntaxError: Identifier
-        // 'ratelimit' has already been declared`, while reporting success.
         expect(insertSchemaExtension(HAND_WIRED_SCHEMA, "ratelimit")).toStrictEqual({ ok: false, reason: "already-applied" });
     });
 

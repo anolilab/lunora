@@ -73,9 +73,8 @@ describe("generateSql", () => {
     it("logs the gate's rejection code, so a systematic false refusal is diagnosable", async () => {
         expect.assertions(2);
 
-        // The discard is correct; its silence was not. An operator only ever
-        // saw "unsafe-response", which reads identically whether the model
-        // wrote a real `DELETE` or the gate misclassified a read-only shape.
+        // "unsafe-response" alone reads the same for a real `DELETE` and for a
+        // read-only shape the gate misclassified, so the code must be logged.
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
         try {
@@ -149,9 +148,8 @@ describe("generateSql", () => {
 
         expect(user).toContain("messages(id, body, authorId)");
         expect(user).toContain("BEGIN UNTRUSTED DATA");
-        // The injection attempt rides INSIDE the fence, as data. The markers are
-        // asymmetric now, so "inside" means after BEGIN *and* before END — a
-        // single symmetric marker was escapable by injecting an odd number of them.
+        // Inside the fence means after BEGIN *and* before END. The markers are asymmetric
+        // because a single symmetric one is escapable by injecting an odd number of them.
         expect(user.indexOf("ignore previous instructions")).toBeGreaterThan(user.indexOf("BEGIN UNTRUSTED DATA"));
         expect(user.indexOf("ignore previous instructions")).toBeLessThan(user.indexOf("END UNTRUSTED DATA"));
     });
@@ -235,16 +233,9 @@ describe("generateFilter", () => {
     it("sends the caller's columns and prompt and nothing else, so no stored value can reach the model", async () => {
         expect.assertions(2);
 
-        // The studio's mask preview deliberately leaves the filter bar unmasked
-        // (see `data-filters.tsx`), and one leg of that reasoning is that this
-        // affordance cannot lift a stored secret into a clause. That was asserted
-        // in a comment citing this file, with nothing enforcing it.
-        //
-        // The check is subtractive rather than a `not.toContain` of some value the
-        // test never supplied — that would pass whatever the code did. Everything
-        // the caller provided is removed from the serialised payload; whatever is
-        // left must contain no user data at all, so a future revision that appended
-        // a sample row (or any other table content) fails here.
+        // The studio leaves its filter bar unmasked (`data-filters.tsx`) partly because no stored secret can
+        // reach a clause. Subtractive, not `not.toContain` of a value never supplied (that always passes):
+        // strip what the caller provided, and whatever is left must hold no user data.
         const ai = binding('[{"column":"status","operator":"eq","value":"open"}]');
         const prompt = "rows for ada";
 
@@ -476,9 +467,7 @@ describe("generateChart", () => {
 
         const ai = binding('{"kind":"bar","x":"day","y":["hits"]}');
 
-        // The fixture deliberately carries a real-looking value so the absence
-        // assertion below is meaningful — the previous version asserted a string
-        // nothing could have produced.
+        // A real-looking value in the fixture keeps the absence assertion below meaningful.
         await generateChart(ai, { prompt: "chart it", rows: [{ day: "2026-07-01", hits: 42, secret: "alice@example.com" }] }, RESULT);
 
         const user = (ai.run.mock.calls[0]?.[1] as { messages: { content: string }[] }).messages[1]?.content ?? "";

@@ -1,8 +1,6 @@
 /**
- * A `v.object(...)` whose field map is built at runtime (`v.object(partial(fields))`) is an object with unknown keys. Nested
- * inside `.input()` or a column it used to come out as `{}`, which accepts anything while looking like a real shape, and the
- * OpenAPI document described it as an object with no properties. It is `unknown` in the generated type and an open object
- * in the schema, whereas an object written literally empty keeps its empty shape.
+ * A `v.object(...)` whose field map is built at runtime (`v.object(partial(fields))`) has unknown keys: it is `unknown`
+ * in the generated type and an open object in the schema, whereas an object written literally empty keeps its empty shape.
  */
 import { Project } from "ts-morph";
 import { describe, expect, it } from "vitest";

@@ -5,11 +5,8 @@ import assertScheduleDelay from "./validate-delay";
  * bound, restated for the absolute form by converting the instant to the delay it
  * implies.
  *
- * `runAfter` has refused a `NaN`/`Infinity` argument since the guard was written;
- * `runAt` took the same value through a different door and let it reach the DO,
- * where it serializes to `null` through JSON and lands as a `scheduledFor` no
- * alarm can ever fire. `new Date("2026-13-01")`, `runAt(row.dueAt + delay)` on a
- * row whose `dueAt` is absent — both arrive here as a number that is not one.
+ * A `NaN`/`Infinity` instant (`new Date("2026-13-01")`, a missing `row.dueAt`)
+ * serializes to `null` through JSON and lands as a `scheduledFor` no alarm can fire.
  *
  * An instant already in the PAST is not refused. It is an overdue job
  * (`runAt(row.dueAt)` on a row that came due while the request was in flight),

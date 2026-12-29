@@ -1,11 +1,9 @@
 /**
  * Cache headers for the studio's static assets and its SPA document, applied by
  * both hosts (the Vite middleware and the CLI `lunora dev` server) so they
- * cannot drift — like `transport-guard.ts`, this was consolidated after the
- * hosts diverged: the entry + stylesheet sit at stable, unhashed URLs, so a
- * host that sends no cache headers lets the browser heuristically cache them
- * and shadow a picked-up `@lunora/studio` rebuild until a hard reload (this
- * once masked a fixed render loop behind a stale bundle).
+ * cannot drift. The entry + stylesheet sit at stable, unhashed URLs, so without
+ * revalidation the browser heuristically caches them and shadows a
+ * `@lunora/studio` rebuild until a hard reload.
  *
  * Both functions WRITE the response rather than returning a decision for the
  * host to apply: a host applying it would keep its own copy of the header

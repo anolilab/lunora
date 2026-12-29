@@ -90,14 +90,9 @@ const jwtOptions = (options: VerifyAccessJwtOptions): JwtVerifierOptionsOf<Acces
  * otherwise. Validating here makes a misconfigured deployment fail at factory
  * build time instead of degrading to silent-anonymous on every request.
  *
- * **Presence of the key is the signal, not its value.** `createAccessResolver()`
- * names neither key and means "no JWT fallback". `createAccessResolver({ teamDomain:
- * env.CF_ACCESS_TEAM_DOMAIN, aud: env.CF_ACCESS_AUD })` names both and means "verify JWTs" — so
- * when those secrets are unset in some environment and both values arrive `undefined`, that
- * is a broken deployment and it throws, exactly as it did before a missing config
- * became a legal mode. Reading the *values* instead would turn that worker into
- * one that boots happily and resolves every caller to anonymous, with nothing in
- * the logs pointing at Access.
+ * **Presence of the key is the signal, not its value.** Naming `teamDomain` / `aud` means "verify JWTs",
+ * even when both arrive `undefined` from unset secrets. Reading the values instead would boot such a
+ * deployment happily and resolve every caller to anonymous, with nothing logged.
  */
 const assertJwtFallbackOptions = (options: AccessJwtFallbackOptions | undefined): RequestVerifyOptions | undefined => {
     if (options === undefined) {

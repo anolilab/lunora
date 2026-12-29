@@ -1,25 +1,11 @@
 /**
- * Plan 207 step 3: the per-transaction meter used to live entirely in the
- * shared `this.currentTransactionHeadroom` instance field — minted at the top
- * of `handleFetchCloudflare`'s `/rpc` dispatch, read back (via
- * `transactionHeadroom()`) when `buildCtx` builds the handler's `ctx.db`, and
- * cleared unconditionally in `finally`. Two overlapping dispatches on one DO
- * race that field: if dispatch B finishes (and clears the field) while
- * dispatch A is still parked mid-handler, A's LATER `ctx.db` writes would read
- * the field AFTER B's clear and run completely unmetered.
+ * Per-dispatch state is value-threaded through `handleRpc` into `buildCtx`, not
+ * read back from a shared instance field that a sibling dispatch clears. Each
+ * test parks a slow dispatch, runs a complete fast one inside that window, and
+ * pins one such value:
  *
- * The fix value-threads each dispatch's tracker as an explicit parameter
- * through `handleRpc` into `buildCtx`, so a dispatch's own metering never
- * depends on the shared field still holding the right value by the time its
- * handler actually runs. This test drives exactly that interleaving and
- * proves dispatch A (the slow one) is STILL metered against its own tracker
- * after dispatch B has completed and cleared the shared field out from under
- * it — the failure mode this fix exists to close.
- *
- * The outbound D1 bookmark is the same shape of bug on the write side, so its
- * regression lives here too: an action reports its `.global()` write's bookmark,
- * parks on outbound I/O, and a sibling dispatch runs start to finish inside that
- * window. The bookmark is threaded the same way for the same reason.
+ * - the transaction-headroom tracker: the slow dispatch stays metered.
+ * - the outbound D1 bookmark: an action keeps its `.global()` write's bookmark.
  */
 import type { SchemaLike, SqlExec, TransactionHeadroomTracker } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "@lunora/shard-engine";

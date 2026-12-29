@@ -1,8 +1,8 @@
 /**
  * A cyrb53 string hash — fast, well-distributed, 53-bit, with good avalanche
  * behaviour. Public-domain (bryc). Two independent accumulators seeded from
- * `seed` are mixed and combined; we down-fold the 53-bit result to an unsigned
- * 32-bit integer for faker's seed.
+ * `seed` are mixed and combined. Returns the full 53-bit value; callers fold it
+ * to the range they need.
  */
 // eslint-disable-next-line import/prefer-default-export -- named export: the package index re-exports it by name, per the repo's no-default-mixing convention
 export const cyrb53 = (text: string, seed = 0): number => {

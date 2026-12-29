@@ -71,15 +71,7 @@ const DEFAULT_AUTH_UI_ITEM: AuthUiItem = "auth-ui-react";
 const isReactNativeProject = (dependencies: Readonly<Record<string, string>>): boolean =>
     Object.hasOwn(dependencies, "react-native") || Object.hasOwn(dependencies, "@lunora/react-native") || Object.hasOwn(dependencies, "expo");
 
-/**
- * The single refusal for "auth-UI in a React Native project", shared by `lunora
- * add` and `lunora init`'s feature offer.
- *
- * One message, one rule: `init --add auth-ui` defaulted an undetected project to
- * `auth-ui-react` and copied ~85 DOM files into an Expo app, exiting 0, while
- * `lunora add auth-ui` in that same project refused. The two front doors must
- * agree, so neither owns its own copy of the sentence.
- */
+/** The one refusal for "auth-UI in a React Native project", shared by `lunora add` and `lunora init`'s feature offer so both front doors agree. */
 const AUTH_UI_REACT_NATIVE_REFUSAL =
     "auth-ui has no React Native port — the screens render DOM elements and a stylesheet, which Metro has nothing to mount. Build the screens with React Native primitives against the same better-auth client (`@lunora/react-native/auth`); `lunora add auth` still installs the server half.";
 

@@ -19,7 +19,7 @@
  *
  * Shapes are declared in `lunora/shapes.ts`.
  *
- * Three ways to write the predicate, cheapest first:
+ * Four ways to write the predicate, cheapest first:
  *
  * ```ts
  * // 1. Owner-scoped — the table declares `.ownedBy("userId")`; no predicate needed.
@@ -45,7 +45,7 @@
  *
  * // 4. Governed by RLS. `use` names the same `rls(...)` guards a query would
  * //    `.use(...)`; their read policies AND-compose with `where`.
- * export const channelMessages = defineShape({
+ * export const memberMessages = defineShape({
  *     args: { channelId: v.string() },
  *     table: "messages",
  *     use: [memberOfChannel],

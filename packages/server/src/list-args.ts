@@ -1,10 +1,9 @@
 /**
  * The shared convention for a paginated list endpoint.
  *
- * Every `.expose({ rest: true })` list query used to hand-roll its own
- * filter/sort/page arguments, so no two endpoints agreed on a spelling and the
- * generated OpenAPI documented whatever each author happened to invent.
- * {@link defineListArgs} makes that one declaration:
+ * {@link defineListArgs} declares a list endpoint's filter/sort/page arguments
+ * once, so endpoints agree on a spelling and the OpenAPI output matches what is
+ * accepted:
  *
  * ```ts
  * // Curried on the document type — the extra `()` is what binds `Doc`, so
@@ -66,8 +65,7 @@ const DEFAULT_MAX_LIMIT = 100;
  * Each element becomes one bound parameter in the compiled statement, so an
  * uncapped array turns a single ~1 MB request body into a statement with hundreds
  * of thousands of parameters — past SQLite's variable ceiling, and expensive well
- * before that. `limit` being carefully clamped while this stayed open was the
- * larger hole of the two.
+ * before that.
  */
 const DEFAULT_MAX_IN_VALUES = 100;
 
@@ -179,18 +177,10 @@ interface ValidatorInternals {
 }
 
 /**
- * Whether a filter column holds string values, unwrapping a leading
- * `v.optional(...)`.
- *
- * An enum column — `v.union(v.literal("open"), v.literal("closed"))`, kind
- * `"union"` — is as string-typed as `v.string()` is, and a bare
- * `v.literal("x")` likewise. Judging those by their own `kind` alone stripped
- * `contains` from an enum filter, and because a stripped operator leaves an
- * empty predicate behind, the request then returned the UNFILTERED set instead
- * of failing. A union counts when every member is itself string-typed
- * (`v.null()` members are transparent, so a nullable string union still
- * qualifies) — a mixed union does not, since `contains` would then reach
- * non-string values.
+ * Whether a filter column holds string values, unwrapping a leading `v.optional(...)`:
+ * string kinds, string literals, and unions whose members are all string-typed
+ * (`v.null()` is transparent). A false negative strips `contains` and leaves an
+ * empty predicate, which returns the UNFILTERED set instead of failing.
  */
 const isStringColumn = (validator: Validator): boolean => {
     const unwrapped = optionalInner(validator) ?? validator;

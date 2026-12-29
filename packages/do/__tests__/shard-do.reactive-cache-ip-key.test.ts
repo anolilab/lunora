@@ -1,16 +1,6 @@
 /**
- * `ctx.ip` and the reactive cache key.
- *
- * `runCachedQuery` scopes each entry to the caller's full identity — userId plus
- * the `getIdentity()` claims — precisely so that ambient per-request state one
- * caller's rows were computed under is never handed to another. `ctx.ip` is
- * ambient per-request state of exactly the same kind, and it was left out: two
- * anonymous callers both collapse to the `null` identity bucket, so under
- * `.reactiveCache(true)` the second is served the first's answer — including
- * the first caller's address.
- *
- * Every registered `query` reaching `POST /rpc` routes through `runCachedQuery`,
- * so this is not confined to one socket's refresh.
+ * `ctx.ip` is ambient per-request state, so it must widen the reactive cache key: anonymous callers all share the `null`
+ * identity bucket, and the cache would serve one caller's address to another.
  */
 import { describe, expect, it, vi } from "vitest";
 

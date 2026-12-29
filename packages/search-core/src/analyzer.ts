@@ -118,12 +118,11 @@ const HAS_CJK = /[\p{Script_Extensions=Han}\p{Script_Extensions=Hiragana}\p{Scri
 /**
  * Re-cut a token run's CJK stretches into overlapping bigrams.
  *
- * `[\p{L}\p{N}]+` has no word boundary to find in unspaced text, so
- * `北京大学は東京にある` came out as ONE token and only a PREFIX of the whole
- * clause could ever match it — searching `大学` found nothing. Overlapping
- * bigrams are the standard fallback (`北京`, `京大`, `大学`, …): both sides run
- * through the same function, so a two-character query lands on exactly one
- * bigram and a longer one on a run of them.
+ * `[\p{L}\p{N}]+` finds no word boundary in unspaced text, so a whole clause
+ * would be one token that only a prefix could match. Overlapping bigrams are the
+ * standard fallback (`北京`, `京大`, `大学`, …): both sides run through the same
+ * function, so a two-character query lands on exactly one bigram and a longer
+ * one on a run of them.
  *
  * Only the CJK stretches are re-cut. A mixed run like `iphone15プロ` keeps
  * `iphone15` whole and bigrams only `プロ`, and a single CJK character (already

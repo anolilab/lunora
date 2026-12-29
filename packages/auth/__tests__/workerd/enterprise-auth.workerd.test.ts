@@ -1,17 +1,7 @@
 /**
- * Real-workerd boot spike for the enterprise-auth plugins (plan 166, Phase 0).
- *
- * The plan assumed the two halves could be de-risked separately — "OIDC is
- * edge-safe, SAML is the risk". At the module level that split does not exist:
- * `@better-auth/sso`'s `dist/index.mjs` statically imports `samlify` and
- * `node:crypto`'s `X509Certificate`, so configuring only the OIDC mode still
- * loads the SAML dependency tree (`samlify` → `xml-crypto` / `node-rsa` /
- * `@xmldom/xmldom`, with module-scope `require("fs")`).
- *
- * This suite therefore answers the load question for BOTH halves: does a worker
- * that imports and constructs these plugins boot in workerd at all? It does not
- * attempt a SAML ACS verify or measure its CPU cost — that stays the separate
- * Phase-0 question, and is only worth asking if this passes.
+ * `@better-auth/sso` statically imports `samlify` and `node:crypto`'s `X509Certificate`, so an OIDC-only setup
+ * loads the SAML tree too. This boots a worker importing both plugins in workerd; no SAML ACS verify or CPU cost
+ * is measured.
  */
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";

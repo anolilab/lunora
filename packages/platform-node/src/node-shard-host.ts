@@ -6,10 +6,9 @@
  * This is the same contract `@lunora/platform-cloudflare`'s `createShardHost`
  * satisfies over `DurableObjectState.storage`, and the same shape
  * `@lunora/platform`'s `node:sqlite` reference host satisfies for the TCK.
- * This version hardens toward a real implementation: a `better-sqlite3`
- * database backed by a real file (not `:memory:`), so state survives a
- * `close()`/reopen against the same path — the closest a single Node process
- * gets to Cloudflare's Durable Object recycle-and-rehydrate cycle.
+ * The database is a real file when a path is given, so state survives a
+ * `close()`/reopen — the closest a single Node process gets to a Durable Object
+ * recycle-and-rehydrate cycle.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -69,14 +68,8 @@ const normalizeBinding = (value: unknown): SqliteBindable =>
  * Build the `ShardSqlExec` (sync) executor over one `better-sqlite3`
  * connection.
  *
- * Unlike the `node:sqlite` reference host — which sniffs `select` off the
- * trimmed, lowercased query text to decide `.all()` vs `.run()` — this uses
- * `Statement.reader`, better-sqlite3's own classification of whether a
- * prepared statement produces rows. That is more correct (a `WITH … INSERT`
- * CTE, or `RETURNING`, is a writer that still lacks a leading `select`) and it
- * is the kind of hardening a real implementation earns over its own reference
- * host — a text-sniffing heuristic was good enough to unblock a TCK run, not
- * to ship.
+ * Picks `.all()` vs `.run()` by `Statement.reader`, not by sniffing for a leading
+ * `select`: a `WITH … INSERT` or `RETURNING` statement is a writer without one.
  */
 const createSql = (database: Database.Database, assertOwnTurn: (action: string) => void): ShardSqlExec => {
     return {
@@ -179,11 +172,6 @@ const createSql = (database: Database.Database, assertOwnTurn: (action: string) 
  * A caller that supplies no `onAlarm` still gets the durable timestamp and the
  * `get()`-clears-on-fire transition; it simply has nowhere for the wakeup to
  * land.
- *
- * Two things follow from owning delivery that a host leaning on a runtime gets
- * for free, and this one used to get wrong: a handler that throws is
- * re-delivered with backoff rather than dropped, and an alarm mutation made
- * inside a `transaction` lands with that transaction rather than ahead of it.
  */
 const createAlarms = (
     database: Database.Database,
@@ -204,10 +192,8 @@ const createAlarms = (
      *
      * The durable row is written through the caller's open transaction and
      * rolls back with it, but the in-memory timestamp and the `setTimeout` are
-     * process state with no rollback of their own — arming them eagerly left a
-     * shard that fired an alarm this process still believed in and no restart
-     * would ever re-deliver. Deferring the arm to commit makes the two halves
-     * agree; `get()` still reads the pending value, because a transaction must
+     * process state with no rollback of their own, so arming waits for the
+     * commit. `get()` still reads the pending value, because a transaction must
      * observe its own writes.
      */
     let pending: undefined | { at: number | undefined };
@@ -299,11 +285,8 @@ const createAlarms = (
     /**
      * Re-arm a consumed alarm whose handler threw, with backoff. A throwing
      * handler must not become an unhandled rejection that takes the process
-     * down, but it must not lose the wakeup either. workerd isolates a throwing
-     * `alarm()` AND re-delivers it with backoff; a host that only isolated it
-     * deleted the row before delivery and then swallowed the rejection, so
-     * nothing re-armed and the loop that alarm drives (a TTL sweep, a
-     * global-shape poll, a scheduler GC) stopped for good.
+     * down, but it must not lose the wakeup either: the row is already deleted,
+     * and workerd likewise re-delivers a throwing `alarm()` with backoff.
      */
     // `onSettled` runs once the retry is decided and, when there is one, written: a drain waits for it, so a shutdown cannot
     // close the database between a failed delivery (whose row was already consumed) and the row that retries it.
@@ -563,10 +546,7 @@ const createAlarms = (
 
     const alarms: ShardAlarms = {
         delete: () => {
-            // The connection's own open state IS closed-ness (see the module
-            // docstring below and `dispose`'s callback comment) — checked
-            // BEFORE any mutation, so a closed platform's alarm state is never
-            // touched by a call that is about to throw.
+            // Checked before any mutation, so a closed platform's alarm state is never touched by a call that throws.
             if (!database.open) {
                 throw new Error("platform closed: cannot delete an alarm");
             }
@@ -765,6 +745,7 @@ interface NodeShardHostParts {
     drain: () => Promise<void>;
     host: ShardHost;
     pendingAlarms: () => number;
+    /** How many `waitUntil` promises are unsettled, so a registry drain can tell an idle shard from one that gained work after its own drain resolved. */
     pendingBackground: () => number;
     /** Stop arming and claiming alarms, leaving the durable row for a restart. One-way: a closing registry calls it. */
     suspendAlarms: () => void;
@@ -851,13 +832,7 @@ const composeNodeShardHost = (database: Database.Database, options: NodeShardHos
     /**
      * Background work handed to `waitUntil`, held until it settles.
      *
-     * Retaining the promise is the whole job: a Node process has no
-     * request/response boundary to extend past, so the only thing the contract's
-     * `waitUntil` can meaningfully do here is make sure the work is not
-     * dropped*. A bare no-op left a rejected background promise with no
-     * handler attached, which Node surfaces as an unhandled rejection and — on
-     * the default `--unhandled-rejections=throw` — kills the process. The set
-     * also gives `drain()` something to await on shutdown.
+     * Held so `drain()` can await it and a rejection has a handler (an unhandled one kills the process).
      */
     const background = new Set<Promise<unknown>>();
 
@@ -1123,8 +1098,6 @@ const composeNodeShardHost = (database: Database.Database, options: NodeShardHos
         }
     };
 
-    // How many `waitUntil` promises are unsettled, so a registry drain can tell an idle shard from one that gained work after
-    // its own drain resolved.
     return {
         alarmsSettled: () => (deliveries.size === 0 ? undefined : Promise.allSettled(deliveries)),
         database,
@@ -1142,66 +1115,23 @@ const composeNodeShardHost = (database: Database.Database, options: NodeShardHos
  * Build a `ShardHost` over a real `better-sqlite3` database.
  *
  * `runSerialized` and `transaction` share **one** boundary lock, because they
- * write **one** `better-sqlite3` connection. `transaction` issues raw
- * `BEGIN`/`COMMIT`/`ROLLBACK` — legal here (unlike inside a Cloudflare Durable
- * Object, where the runtime forbids it and callers must use
- * `storage.transaction`) because better-sqlite3 is a plain embedded database
- * with no platform-level transaction primitive layered over it.
- *
- * ## Why one lane and not two
- *
- * This host shipped with two private tail chains, one per entry point, so each
- * serialized against itself and neither against the other. `runSerialized`
- * issues no `BEGIN` of its own, so one of its closures overlapping a bare
- * `transaction()` wrote straight into that transaction's span. `assertOwnTurn`
- * below catches the write — it is the only reason this host never silently lost
- * one the way an unguarded connection would — but catching it is not the same
- * as preventing it, and the refusal lands in the wrong place:
- *
- * 1. A `runSerialized` closure writes a row. Nothing is open, so it commits.
- * 2. It awaits (a scheduler hop, an `onShardInit` read, any real I/O).
- * 3. A bare `transaction()` runs `BEGIN` while it is parked. `transaction` is
- * a public contract surface, and `./node-shard-state` re-exports it as the
- * `storage.transaction` member `ShardDO` documents as "the platform
- * primitive", so a subclass reaches one without going through the engine.
- * 4. The closure resumes and its next write is refused with
- * `SHARD_UNAVAILABLE`, so `runSerialized` **rejects** — with step 1 already
+ * write **one** connection. With a lock each, a bare `transaction()` could
+ * `BEGIN` while a `runSerialized` closure is parked on an `await`; that closure's
+ * next write is then refused, rejecting it with its earlier writes already
  * durable.
  *
- * The boundary the contract promises is atomic-or-nothing to its caller tore in
- * half: a rejection the caller will retry, on top of a write the retry now
- * re-applies. That is `runSerialized`'s "no two closures interleave" guarantee
- * broken by a `transaction` it was never serialized against.
+ * The lock is re-entrant because the engine stacks the two:
+ * `ShardRunner.runInTransaction` is `runSerialized(() => transaction(work))`
+ * (`@lunora/shard-engine`), and `ShardDO.fetch` widens a mutation carrying
+ * `x-lunora-mutation-id` into a further `runSerialized` span (`@lunora/do`), which
+ * would deadlock a plain FIFO chain. `AsyncLocalStorage` detects re-entrancy
+ * because its store follows one call's own await chain; a held boolean also reads
+ * `true` for an unrelated second top-level `transaction()`, which would nest a raw
+ * `BEGIN`.
  *
- * ## Why the lock is re-entrant, and why `AsyncLocalStorage` is what makes it so
- *
- * The engine composes the two, and stacks them: `ShardRunner.runInTransaction`
- * is `runSerialized(() => transaction(work))` (`@lunora/shard-engine`), and
- * `ShardDO.fetch` widens a mutation dispatch carrying `x-lunora-mutation-id`
- * into a *further* `runSerialized` span around it (`@lunora/do`). Under two
- * plain FIFO chains that outer span is already fatal on this host — the inner
- * `runSerialized` waits on a `tail` that only settles when the outer closure it
- * is running inside resolves, and because nothing ever resets that `tail`, the
- * shard's write lane is wedged for the life of the process rather than for the
- * life of the request.
- *
- * So the lock is skipped for a boundary opened from inside a boundary, and
- * `AsyncLocalStorage` is the only thing that can tell that case from the one
- * that must queue: its store follows a single call's own await chain without
- * leaking into a sibling chain. A held boolean cannot — it reads `true` for an
- * unrelated *second top-level* `transaction()` too, which would then nest a raw
- * `BEGIN` on a connection already inside one. This is the same distinction
- * workerd's `blockConcurrencyWhile` draws natively with "does not queue events
- * initiated as part of the callback itself", which is what
- * `@lunora/platform-cloudflare` leans on for the identical composition.
- *
- * The returned `dispose()` is this host's lifecycle owner: it clears the
- * pending alarm `setTimeout` (so it can never fire against a connection this
- * call is about to close) and then closes the database. Call it whenever a
- * caller is done with the host — composition roots (`createNodePlatform`,
- * the conformance host) route their own `close()`/`cleanup()` through it
- * rather than closing `database` directly, so the alarm timer and the
- * connection are always retired together.
+ * The returned `dispose()` clears the pending alarm `setTimeout` and then closes
+ * the database. Composition roots route their `close()`/`cleanup()` through it
+ * rather than closing `database` directly, so timer and connection retire together.
  */
 const createNodeShardHost = (options: NodeShardHostOptions = {}): NodeShardHostParts => {
     const database = new Database(options.path ?? ":memory:");

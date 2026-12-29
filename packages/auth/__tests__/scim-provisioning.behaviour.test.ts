@@ -18,8 +18,7 @@ import createDoStorage from "./helpers/do-storage";
  * request reaches SCIM and that credentials are enforced. It never proved provisioning
  * itself does anything, so this suite asserts the rows an IdP's calls actually move.
  *
- * Two of those answers are not what this feature's docs originally claimed, which is
- * exactly why they are pinned here: deactivating a user does **not** ban the account
+ * Two constraints are pinned here: deactivating a user does **not** ban the account
  * (1.7 keeps SCIM state in its own projection and never writes `banned`), and `DELETE`
  * removes the SCIM resource while leaving the account row in place.
  *
@@ -72,8 +71,7 @@ let auth: ReturnType<typeof createAuth>;
  *
  * Uses the package's own DDL rather than a local mirror of it — that helper emits the
  * UNIQUE indexes better-auth expresses outside the column definitions, so this suite
- * runs against the same constraints a real deployment has. An earlier local copy here
- * created columns only, which would have let a duplicate-provisioning bug pass.
+ * runs against the same constraints a real deployment has.
  */
 const materialiseSchema = (options: Parameters<typeof authDoSchemaStatements>[0]): void => {
     for (const statement of authDoSchemaStatements(resolveAuthOptions(options))) {

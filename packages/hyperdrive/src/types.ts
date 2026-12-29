@@ -126,19 +126,9 @@ export interface NodePgLike {
  * The adapter uses the `.unsafe(text, params)` escape hatch so callers keep
  * full control of the parameter list.
  *
- * **`unsafe` is declared with METHOD syntax, and that is load-bearing.** Under
- * `strictFunctionTypes` an arrow PROPERTY is checked contravariantly in its
- * parameters, so a driver whose `unsafe` takes a MUTABLE array — which real
- * postgres.js does (`parameters?: ParameterOrJSON<never>[]`) — is not assignable
- * to one declared `params?: ReadonlyArray<unknown>`. As an arrow property this
- * projection could therefore never accept the package it projects: every
- * consumer got
- * `TS2345: Argument of type 'Sql<{}>' is not assignable to parameter of type
- * 'PostgresJsLike'`, and this repo's own test reached for
- * `as unknown as PostgresJsLike` to get past it. Method syntax is checked
- * bivariantly, which is what a structural projection of someone else's type
- * needs — `readonly unknown[]` and postgres.js's mutable array relate in one
- * direction, which is all bivariance asks for.
+ * **`unsafe` is declared with METHOD syntax, and that is load-bearing.** Method parameters are checked
+ * bivariantly; an arrow property is contravariant under `strictFunctionTypes`, so real postgres.js, whose
+ * `unsafe` takes a mutable array, would not be assignable to `params?: ReadonlyArray<unknown>`.
  */
 export interface PostgresJsLike {
     /** postgres.js's `sql.begin(fn)`: reserves one connection and runs `fn` inside `BEGIN` … `COMMIT`. */
@@ -173,9 +163,7 @@ export interface PostgresJsLike {
  * not a `QueryValues`, and a `string` is not an array).
  *
  * `unknown` is the narrowest supertype of `QueryValues` that does not restate
- * mysql2's union here. Restating it would be the vacuous shim all over again —
- * a local copy that drifts from the package it mirrors and makes the gate pass
- * while a consumer fails.
+ * mysql2's union, which would drift from the driver.
  *
  * The looseness is confined to the INPUT position: this types the driver a
  * caller hands to `fromMysql2`, not what anyone passes to

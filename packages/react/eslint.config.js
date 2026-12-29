@@ -1,14 +1,8 @@
 import { createConfig } from "@anolilab/eslint-config";
 
-// Self-contained flat config for @lunora/react. Each package owns its own
-// setup (no shared local preset); rules build on @anolilab/eslint-config.
 export default createConfig(
     {
-        // Enable type-aware linting AND let @anolilab read the tsconfig. Reading the
-        // tsconfig is what gates correct behaviour: `jsx: "react-jsx"` flips the React
-        // preset to the automatic runtime (react-in-jsx-scope off + jsx-runtime applied),
-        // and type-aware rules (no-unsafe-*, no-unnecessary-condition, require-await) only
-        // run with real type info. Without tsconfigPath both silently misfire.
+        // Reading the tsconfig is what flips the React preset to the automatic JSX runtime (`jsx: "react-jsx"`).
         typescript: { tsconfigPath: "tsconfig.json" },
         // Prettier owns formatting; disable @stylistic to avoid the two-formatter ping-pong.
         stylistic: false,

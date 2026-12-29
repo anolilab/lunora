@@ -78,8 +78,6 @@ describe("discoverMailRecipientAccesses", () => {
     it("attributes a send bound to a local const to the exported handler, not the local", () => {
         expect.assertions(1);
 
-        // The `ctx.mail.send(...)` call is nested in `const messageId = …`; enclosingExportName
-        // must walk past that local binding to the exported `notify`, not report "messageId".
         write(
             "local-const.ts",
             `export const notify = mutation(async ({ ctx, args }) => { const messageId = await ctx.mail.send({ to: args.email }); return messageId; });`,

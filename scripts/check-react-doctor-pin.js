@@ -3,20 +3,14 @@
  * Hold `.github/workflows/react-doctor.yml`'s pinned tool version equal to
  * `react-doctor` in `catalog:lint`.
  *
- * The action installs the tool itself from its `version` input; the repo
- * installs it from the catalog. Nothing tied the two together, and they have now
- * drifted twice — first two minors apart, which made CI report a dozen
- * `react-compiler-no-manual-memoization` findings that did not exist on the
- * installed version, then 0.9.11 against a 0.9.13 catalog. Both times the
- * symptom was the same and the worst possible one for a linter: CI and a local
- * run disagreeing about what the codebase says, with no way to tell which is
- * right without reading two files nobody thinks to compare.
+ * The action installs the tool itself from its `version` input while the repo
+ * installs it from the catalog, so a mismatch makes CI and a local run disagree
+ * about what the codebase says.
  *
  * A regex, not a YAML parse: the one line this needs is unambiguous, and the
  * workflow is quoted-key YAML that a naive parse would have to be taught. The
  * failure mode of the regex is "cannot find the pin", which this reports as an
- * error rather than passing vacuously — the shape that let the original drift
- * through.
+ * error rather than passing vacuously.
  */
 
 import { readFileSync } from "node:fs";

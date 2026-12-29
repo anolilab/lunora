@@ -62,13 +62,8 @@ interface DailySchedule {
 }
 
 /**
- * Hourly recurrence at a fixed minute past the hour.
- *
- * `crons.interval({ hours: 1 })` compiles to the same expression, but the
- * asymmetry of having `daily`/`weekly`/`monthly` and no `hourly` is its own
- * papercut — and unlike the interval form this one lets
- * the caller place the job off the hour boundary, which is how you stop a
- * dozen hourly jobs from stampeding at `:00`.
+ * Hourly recurrence at a fixed minute past the hour. Unlike `crons.interval({ hours: 1 })`, this lets the
+ * caller place the job off the hour boundary, so hourly jobs do not all stampede at `:00`.
  */
 interface HourlySchedule {
     /** 0–59. */
@@ -134,12 +129,8 @@ const WEEKDAY_INDEX: Record<WeeklySchedule["dayOfWeek"], number> = {
 const HOURS_PER_DAY = 24;
 
 /**
- * Appended to every interval error that a daily-or-longer schedule would fix.
- *
- * `{ hours: 24 }` is the ordinary Convex idiom for "once a day", and the
- * natural next guess once it is rejected — `{ days: 1 }` — is not a unit
- * either. An error that only restates the constraint therefore sends people in
- * a circle, so both messages name the method they actually want.
+ * Appended to every interval error that a daily-or-longer schedule would fix. `{ hours: 24 }` (the Convex
+ * idiom) invites `{ days: 1 }`, which is not a unit either, so the errors name the method to use.
  */
 const DAILY_SCHEDULE_HINT =
     " For a daily or longer schedule use crons.daily(name, { hourUTC, minuteUTC }, …), crons.weekly(name, { dayOfWeek, hourUTC, minuteUTC }, …) or crons.monthly(name, { day, hourUTC, minuteUTC }, …).";
@@ -207,11 +198,7 @@ const compileInterval = (schedule: IntervalSchedule, jobName?: string): string =
     const unit = units[0] as "hours" | "minutes" | "seconds";
     const value = schedule[unit] as number;
 
-    // An interval renders as a cron STEP within its field's period, so hours
-    // tops out at 23: `*/24` in a 0–23 field would mean "every 24th hour of a
-    // 24-hour day", which is not a recurrence. Named separately from the generic
-    // range check because `{ hours: 24 }` is the ordinary Convex idiom for
-    // "once a day" and deserves to be told where daily actually lives.
+    // A cron step stays within its field, so hours tops out at 23: `*/24` in a 0–23 field is not a recurrence.
     if (unit === "hours" && value >= HOURS_PER_DAY) {
         throw new LunoraError(
             "INTERNAL",
@@ -219,12 +206,7 @@ const compileInterval = (schedule: IntervalSchedule, jobName?: string): string =
         );
     }
 
-    // Cloudflare Cron Triggers have a one-minute floor: the platform only
-    // understands the standard 5-field (minute-granularity) grammar, so a
-    // 6-field seconds-leading expression compiles cleanly, survives codegen,
-    // and lands in the user's committed wrangler.jsonc — then fails only at
-    // `wrangler deploy`, with an error naming neither the job nor the file.
-    // Reject it here instead, where the job name is still in scope.
+    // Sub-minute crons are refused here, where the job name is in scope; see `IntervalSchedule.seconds`.
     if (unit === "seconds") {
         throw new LunoraError(
             "INTERNAL",

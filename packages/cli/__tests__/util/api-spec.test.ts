@@ -13,7 +13,6 @@ describe("parseApiSpec", () => {
     it("accepts every documented spec value", () => {
         expect.assertions(4);
 
-        // The four documented values: both | none | openapi | openrpc.
         expect(API_SPEC_VALUES).toStrictEqual(["both", "none", "openapi", "openrpc"]);
         expect(parseApiSpec("openapi")).toBe("openapi");
         expect(parseApiSpec("openrpc")).toBe("openrpc");

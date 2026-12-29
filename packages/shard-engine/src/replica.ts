@@ -358,28 +358,12 @@ const replicaControlRefusal = (host: ReplicaOwnerHost): Response | undefined => 
  * the frame, then answer a pull or a bootstrap. Stateless — an owner keeps no
  * per-replica bookkeeping, because a replica's position lives with the replica
  * and the changelog it reads is the one the shard already keeps.
- *
- * A section band for what follows, not a docblock: `replicaResponse` sits at the
- * top of the section and documents itself.
  */
 
 /**
- * The outbound bracket for every control-channel body, matched by the
- * {@link decodeWire} in {@link ShardReplica.pull} / {@link ShardReplica.bootstrap}.
- *
- * The documents in these frames came back out of `decodeDocJson`, so a
- * `v.bigint()` column is a REAL `bigint` here and `v.bytes()` a REAL
- * `ArrayBuffer`. Uncoded, the first throws `TypeError: Do not know how to
- * serialize a BigInt` inside `Response.json` — which is precisely the failure
- * {@link servePull}'s docblock describes: a thrown response reaches the follower
- * as a bare non-2xx, its pull path reads that as "owner unreachable", and it
- * retries the identical doomed round trip for the life of the DO without ever
- * latching `divergent`. The second flattens to `{}`, which the follower then
- * writes into its copy of the shard.
- *
- * The same bracket `shard-do.ts`'s `adminResponse` puts around the admin plane,
- * and identical in effect: both codecs are the identity on a pure-JSON body, so
- * the frames carrying no document keep their bytes.
+ * The outbound bracket for every control-channel body, matched by the {@link decodeWire} in
+ * {@link ShardReplica.pull} / {@link ShardReplica.bootstrap}. Documents here hold real `bigint` and
+ * `ArrayBuffer` values: uncoded, the first throws inside `Response.json` and the second flattens to `{}`.
  */
 const replicaResponse = (body: ReplicaBootstrapResult | ReplicaPullResult): Response => Response.json(encodeWire(body));
 

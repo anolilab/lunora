@@ -219,13 +219,9 @@ const toAdvisorMutators = (mutators: ReadonlyArray<MutatorIR>): AdvisorMutatorDe
     });
 
 /**
- * Named inputs for {@link lintSchema}. Every feeder is a discrete key rather than
- * a positional argument: the feeder list grows every few releases and many IR
- * types are structurally similar (`{file, exportName, line}`-shaped evidence),
- * so a positional call was a silent-transposition hazard — swapping two adjacent
- * arguments could typecheck yet feed the wrong evidence to the wrong lint and
- * corrupt a security advisory. `schema` is the only required field; every other
- * feeder defaults to "not analyzed" when omitted.
+ * Named inputs for {@link lintSchema}. Named keys because many evidence types are structurally similar,
+ * so positional arguments could be swapped and still typecheck. Only `schema` is required; an omitted
+ * feeder means "not analyzed".
  */
 interface LintSchemaOptions {
     adminRoutes?: ReadonlyArray<AdminRouteIR>;
@@ -304,11 +300,6 @@ interface LintSchemaOptions {
  * both `runAdvisor` and `scoreAdvisor` take. Shared by {@link lintSchema} so the
  * lint run and the scored map always see byte-identical evidence.
  *
- * Exported instead of a `mapSchema(options)` convenience that lints *and* scores:
- * such a wrapper would either re-run every rule or need a `findings` escape hatch
- * nothing could validate against its `options`, so mismatched findings would
- * silently produce a wrong map. Two lines at the call site buys that away:
- *
  * ```ts
  * const context = toAdvisorContext(options);
  * const map = scoreAdvisor(context.procedureProtections ?? [], runAdvisor(context, { source: "static" }));
@@ -329,22 +320,10 @@ const toAdvisorContext = (options: LintSchemaOptions): LintContext => {
 };
 
 /**
- * Run the static lints against a discovered {@link SchemaIR} and the reads/writes/calls
- * found in function bodies: query reads feed `filter_without_index`, insert writes
- * feed `table_without_insert`, authApi calls feed `auth_api_call_without_headers`,
- * rls procedure snapshots feed `rls_uncovered_table`, mask procedure
- * snapshots feed `mask_uncovered_pii_column`, and per-column mask strategies
- * feed `mask_weak_hash_strategy_on_pii`, and each `mask(...)` call's `indexFields`
- * feeds `mask_index_fields_undeclared`; declared containers
- * feed the `container_*` lints; declared workflows (with their durable step labels)
- * + `ctx.workflows.get(...)` call sites feed the `workflow_unused` /
- * `workflow_unknown_target` / duplicate-step-name lints; non-deterministic
- * calls inside query/mutation handlers feed the `nondeterministic_query_mutation` lint
- * (all default empty for callers that don't analyze functions/containers/workflows,
- * except `queries` and `findReads`, which stay absent so `duplicate_index` treats unknown reads as unknown).
- * The IR types are structurally identical to the advisor's evidence types so they
- * pass straight through without conversion. Returns the findings; surfacing them
- * (console, error overlay, studio Advisors table) is the caller's choice.
+ * Run the static lints against a discovered {@link SchemaIR} and the evidence found in
+ * function bodies. `queries` and `findReads` stay absent when not analyzed, so
+ * `duplicate_index` treats unknown reads as unknown. Returns the findings; surfacing
+ * them is the caller's choice.
  */
 export const lintSchema = (options: LintSchemaOptions): Finding[] => runAdvisor(toAdvisorContext(options), { source: "static" });
 

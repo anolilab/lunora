@@ -16,8 +16,8 @@ import { callTool, toolDefinitions } from "./tools";
  * Server name advertised in the MCP `initialize` handshake. The version defaults
  * to the `package.json` bundled at build time, which is stamped before
  * semantic-release bumps the manifest and so can lag one release behind on
- * Workers (it was `0.0.0` there before). The Node entry passes the installed
- * manifest's exact version via `version`.
+ * Workers. The Node entry passes the installed manifest's exact version via
+ * `version`.
  */
 const SERVER_NAME = "lunora";
 
@@ -73,9 +73,6 @@ const createLunoraMcpServer = async (options: LunoraMcpServerOptions): Promise<S
         const input = rawArguments ?? {};
         const tool = definitions.find((definition) => definition.name === name)?.name;
 
-        // ToolResult is structurally a CallToolResult; the assertion bridges the
-        // SDK's open-ended index signature (passthrough zod schema) which a
-        // closed interface can't satisfy by inference alone.
         return reportToolCall(options.onToolCall, tool, async (): Promise<CallToolResult> =>
             isAgentToolName(name, agents)
                 ? await callAgentTool(agentClient(), name, input, {

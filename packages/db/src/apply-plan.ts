@@ -84,7 +84,7 @@ export interface ChangePlan {
  * would make the real `ctx.db` un-assignable to `PlanWriter` (`string` is not
  * assignable to `string & { __table }`), and every caller would need a cast at the
  * call site instead. `never` accepts any branded id, which keeps `applyPlanToDb(ctx.db,
- * plan)` cast-free for the caller and confines the two `as never` casts to this module.
+ * plan)` cast-free for the caller and confines the `as never` casts to this module.
  *
  * The trade-off is real: argument checking inside `applyPlanToDb` is erased, so a plan
  * naming a table the schema doesn't have is a runtime error. Use `ctx.db.asId(table,

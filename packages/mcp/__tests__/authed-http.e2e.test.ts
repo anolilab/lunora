@@ -16,7 +16,7 @@ import { createAuthedMcpFetchHandler, mcpTokenScopes } from "../src/authed-http"
  * authorization server, real JWTs signed by the `jwt()` plugin's keys, real JWKS
  * verification. `authed-http.test.ts` covers this package's own contract with a
  * gate double; this suite is what proves the *documented* wiring actually admits
- * a correctly minted token and refuses everything else (plan 461 workstream A).
+ * a correctly minted token and refuses everything else.
  *
  * Tokens are minted through the provider's own token endpoint with the
  * `client_credentials` grant. That is not the grant an interactive MCP client
@@ -340,9 +340,8 @@ describe("createAuthedMcpFetchHandler behind real better-auth", () => {
         expect(byScope).not.toHaveBeenCalled();
     });
 
-    // The regression this suite exists for: better-auth's `requireMcpAuth` falls back
-    // to `audience = baseURL`, which no `mcp()` token carries, so the wiring the docs
-    // used to show refused every request. Lunora's wrapper makes that unwritable.
+    // Why `resource` is required: better-auth's `requireMcpAuth` falls back to
+    // `audience = baseURL`, which no `mcp()` token carries, so every request is refused.
     it("refuses to build the gate when `resource` is left off requireMcpAuth", () => {
         expect.assertions(1);
 
@@ -363,9 +362,8 @@ describe("createAuthedMcpFetchHandler behind real better-auth", () => {
         await expect(registerClient(buildAuth({ scopes: undefined }), MCP_SCOPES)).rejects.toMatchObject({ body: { error: "invalid_scope" } });
     });
 
-    // Plan 461 D: with `stepUp`, a read-only token sees the write and agent tools,
-    // and a call to one is answered with the RFC 6750 step-up challenge, not a tool
-    // error.
+    // With `stepUp`, a read-only token sees the write and agent tools, and a call to
+    // one is answered with the RFC 6750 step-up challenge, not a tool error.
     describe("step-up for writes", () => {
         /**
          * The documented step-up wiring: side-effecting tools always listed, the scope

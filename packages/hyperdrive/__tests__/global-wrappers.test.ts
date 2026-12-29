@@ -102,14 +102,7 @@ describe("createMysqlGlobalCtxDb", () => {
     });
 });
 
-/**
- * A UNIQUE index declared in `definition.indexes` has to cover its column in
- * FULL, exactly as a `.unique()` column does. It did not: `indexRef` consulted
- * only the validator's own flag, so a declared unique index on a plain text
- * field kept `LONGTEXT` + a `(191)` key prefix and enforced uniqueness of the
- * first 191 characters — the same false `ER_DUP_ENTRY` that bounding
- * `.unique()` columns was meant to end, reachable through the other producer.
- */
+/** A declared UNIQUE index covers its column in full, as `.unique()` does; a 191-char prefix gives a false `ER_DUP_ENTRY`. */
 describe("mySQL unique indexes cover the whole value", () => {
     const schemaWithUniqueIndex = {
         tables: {

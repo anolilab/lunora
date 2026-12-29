@@ -211,11 +211,7 @@ describe("emitApp — admin export/sync/apply wiring (.global())", () => {
     });
 });
 
-// Issue #600: on a database that has never been migrated, `/api/auth/*` 500s
-// with `no such table: rateLimit` — better-auth's durable rate limiter runs
-// ahead of every handler. The cause is the cold-start window: `auth` used to be
-// assigned BEFORE `ensureMigrated` resolved, so a concurrent request saw a
-// non-null `auth` and served auth against tables that did not exist yet.
+// A request must not see `auth` before its migration has resolved: the tables would not exist yet.
 describe("emitApp — auth cold start", () => {
     it("assigns `auth` only once the migration has resolved", () => {
         expect.assertions(1);
@@ -227,14 +223,7 @@ describe("emitApp — auth cold start", () => {
         expect(migration).toBeLessThan(assignment);
     });
 
-    // The other half of the same window, and the opposite ordering constraint:
-    // `ensureMigrated` ends with better-auth's `invalidateSchemaChecks(database)`,
-    // which reads a `WeakMap` entry only `createSchemaCheck` writes and returns
-    // silently when there is none. The adapter-backed request instance is the only
-    // thing that registers one, so constructing it AFTER the migration left that
-    // invalidation inert and a pre-migration mismatch verdict cached for the life
-    // of the isolate. Constructing it first — while still assigning it after —
-    // makes the invalidation land.
+    // Only the adapter-backed instance registers the schema check that `ensureMigrated` invalidates.
     it("constructs the request instance before the migration, so the schema-check invalidation lands", () => {
         expect.assertions(2);
 

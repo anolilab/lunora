@@ -32,24 +32,14 @@ export const createNodeConformanceHost = (): ConformanceHost => {
     const { readFrames, restoreSocket, simulateRecycle, socket } = createNodeSocketHost(database);
 
     /**
-     * Job ids this host actually delivered.
-     *
-     * The TCK's "dispatches a scheduled job at least once" leg exists because a
-     * host can expire a timer without ever invoking its delivery path — which is
-     * exactly what this host used to do, and why plan 267 rated its scheduler
-     * `unsupported`. Recording ids from a real `onDispatch` is what lets the
-     * suite tell delivery apart from expiry, so this wiring is the evidence for
-     * the `deadLetter` member being declared at all.
+     * Job ids recorded from a real `onDispatch`, so the TCK can tell delivery
+     * apart from a timer that only expired.
      */
     const dispatched = new Set<string>();
 
     /**
-     * Dispatches per function path — what `cronTicks` answers from.
-     *
-     * A cron tick has no job row and no per-tick id, so the id set above cannot
-     * see one: every tick of a given cron reuses the same key. Counting by
-     * function path is what lets the TCK's cron leg tell "ticked once a second"
-     * apart from "fired immediately because its delay overflowed `setTimeout`".
+     * Dispatches per function path, for `cronTicks`: a cron tick has no job row
+     * or per-tick id, so `dispatched` cannot see it.
      */
     const dispatchesByPath = new Map<string, number>();
     const {
@@ -64,26 +54,15 @@ export const createNodeConformanceHost = (): ConformanceHost => {
     });
 
     /**
-     * Terminal teardown: closes the shard's `better-sqlite3` connection,
-     * clears every scheduler job timer, and closes the registry. Doubles as
-     * `cleanup` (the suite's per-test reset) and `disposeTerminally` (the
-     * post-dispose leg's opt-in hook) because, unlike Cloudflare's DO-backed
-     * host, this one has no distinct "soft reset" — every dispose here is
-     * terminal, so the same function answers both.
+     * Terminal teardown. Doubles as `cleanup` and `disposeTerminally` because,
+     * unlike Cloudflare's DO-backed host, this one has no "soft reset": every
+     * dispose is terminal.
      */
     const cleanup = (): void => {
-        // Route through the same disposers `createNodePlatform`'s `close()`
-        // uses, mirroring the reference host's `cleanup` (`clearTimeout` on
-        // the alarm, plus every scheduled job's timer) rather than just
-        // `database.close()`. A bare `database.close()` left the alarm
-        // timeout and every armed scheduler job timer alive — handles that
-        // keep the event loop open — which is what produced the "worker
-        // process failed to exit gracefully" / up-to-10s delay closing out
-        // a TCK run.
-        // Scheduler first, matching `createNodePlatform.close()`: `disposeShard`
-        // closes the connection, and a job timer that fired in the window
-        // would find it closed. Both are guarded, but ordering makes the
-        // guard the backstop rather than the mechanism.
+        // The same disposers `createNodePlatform`'s `close()` runs: a bare
+        // `database.close()` leaves the alarm and job timers keeping the event
+        // loop alive. Scheduler first, so no job timer fires on a closed
+        // connection.
         disposeScheduler();
         disposeShard();
         registry.close();

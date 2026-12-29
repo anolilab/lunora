@@ -84,10 +84,7 @@ describe("generateValue — a one-sided bound outside the default window", () =>
     ])("draws %s from an interval that is not empty", (_label, base, constraints, min, max) => {
         expect.assertions(2);
 
-        // Completing the missing side with the raw default crossed the declared
-        // one — `v.bigint().max(-1)` resolved to `min: 0, max: -1` — so the
-        // generator drew from an empty interval and answered with the bound it
-        // was told to stay under, for every row.
+        // Completing the missing side with the raw default would cross the declared one and give an empty interval.
         const values = seedColumn(withConstraints(base, constraints), "amount");
 
         expect(values.filter((value) => !Number.isInteger(Number(value)) || value < min || value > max)).toStrictEqual([]);
@@ -177,9 +174,6 @@ describe("generateValue — v.date() / v.timestamp()", () => {
     ])("anchors a v.%s() column on the caller's `now` rather than a generator-local window", (kind, validator) => {
         expect.assertions(2);
 
-        // Regression: this arm drew from faker's hard-coded 1980–2020 window and
-        // ignored `now` entirely, so `expiresAt: v.timestamp()` seeded 2012 while
-        // `expiresAt: v.timestamp().unique()` (which uses `now`) seeded 2026.
         const value = generateValue(validator, "expiresAt", `${kind}-input`, NOW) as number;
 
         expect(value).toBeLessThanOrEqual(NOW);
@@ -201,9 +195,6 @@ describe("generateValue — refined string columns", () => {
     it("refuses a pattern-constrained column by name instead of seeding a value its own validator rejects", () => {
         expect.assertions(2);
 
-        // The `.unique()` twin (`stringDeal`) and the `v.from()` arm both refuse
-        // loudly for this reason; the ordinary path used to emit a bare lorem
-        // word — `sku` → "audeo", `safeParse().ok === false`.
         const sku = v.string().pattern(/^SKU-\d{4}$/u);
 
         expect(() => generateValue(sku, "sku", "input", NOW)).toThrow(/sku/u);
@@ -222,9 +213,7 @@ describe("generateValue — refined string columns", () => {
     ])("generates a conforming value for a declared format on %s, whose name no heuristic matches", (field, validator, probe) => {
         expect.assertions(1);
 
-        // A declared format outranks the field-name heuristics: neither
-        // `homepage` nor `contact` matches a keyword, so both used to fall
-        // through to `copycat.word` — "tremo", "audeo".
+        // A declared format outranks the field-name heuristics.
         expect(probe(generateValue(validator, field, `${field}-input`, NOW) as string)).toBe("https:");
     });
 });
@@ -248,10 +237,7 @@ describe("generateValue — a declared format under declared length bounds", () 
     ])("seeds %s that the column's own validator accepts", (_label, field, validator, min, max) => {
         expect.assertions(2);
 
-        // The length axis used to be a blind `slice`/`padEnd` applied AFTER the
-        // format generator ran, so an address in a `max(20)` column arrived with
-        // its domain cut off mid-word and a URL in a `max(8)` one arrived as the
-        // bare scheme — values the column rejects on the very next insert.
+        // Cutting or padding after the format generator runs would break the format.
         const values = seedColumn(validator, field);
 
         expect(values.filter((value) => !validator.safeParse(value).ok)).toStrictEqual([]);

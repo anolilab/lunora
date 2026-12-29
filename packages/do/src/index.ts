@@ -8,11 +8,6 @@ export { MERGED_ROLES, mergeDurableObjects, roleNamespace } from "./merge-durabl
 // own tests — not re-exported, mirroring `external-source-diff`'s module-private
 // `projectExternalSourceRow`.
 export { serveRelationFanout } from "./relation-fanout";
-// The search core moved out of this package. It used to be re-exported from
-// here so `@lunora/sql-store` could reuse it, which turned two dozen internal
-// contracts into permanent public API for no reason other than cross-package
-// reach. `guardWriter` left for the same reason and now lives in
-// `@lunora/shard-engine`, which re-exports it.
 export type { SessionRecord } from "./session-do";
 export { SESSION_DO_TTL_DEFAULT, SessionDO } from "./session-do";
 export type {
@@ -55,9 +50,6 @@ export { createShardPlatform, createWorkerPlatform } from "@lunora/platform-clou
 // Every re-export below must have a named consumer (the codegen emitter's
 // import builders, or an import site in this repo). Additions require one;
 // drive-by re-exports are how 230 unused names got frozen here (plan 286).
-//
-// The 237 that had no consumer were removed; everything they named is still
-// exported by `@lunora/shard-engine`, which is where to import it from.
 export type { ExportRow, ImportShardResult } from "@lunora/shard-engine";
 export type { DataMigrationLike, MigrationRunResult } from "@lunora/shard-engine";
 export type { KeyRange } from "@lunora/shard-engine";
@@ -107,14 +99,6 @@ export { assertShapeShardable } from "@lunora/shard-engine";
 // (`packages/codegen/src/emit/shard.ts`).
 export type { ExternalSourceLike, SourceClientLike, WhereInput } from "@lunora/shard-engine";
 
-// Observability is NOT re-exported from here. It lives in `@lunora/observability`
-// and consumers import it from there directly.
-//
-// Re-exporting it would put this package back in the middle of a dependency it
-// does not own: every symbol that package adds would silently widen this one's
-// frozen surface, and a second host would reach telemetry *through* the
-// Cloudflare package — the exact coupling the extraction removed.
-// The reactive engine lives in `@lunora/shard-engine` (host-neutral: it touches
-// only SQL and the schema, never a Durable Object). Only the names codegen emits
-// against are re-exported here — plan 114 §5.2's freeze covers that emitted set,
-// not the engine's whole barrel.
+// Observability is not re-exported: consumers import `@lunora/observability` directly, so its surface never widens
+// this one. The reactive engine lives in `@lunora/shard-engine`; only the names codegen emits against are
+// re-exported here.

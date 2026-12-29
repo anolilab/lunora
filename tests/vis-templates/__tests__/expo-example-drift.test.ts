@@ -53,8 +53,6 @@ describe.each([
     test("reads the session from the request headers, never from a ?token= URL parameter", () => {
         const source = readFileSync(join(directory, SERVER_ENTRY), "utf8");
 
-        // A bearer in the URL lands in access logs and Referer headers. The native client
-        // sends it as the upgrade's Authorization header, and the session comes from there.
         expect(source, `${label}/${SERVER_ENTRY} reads a session token from the URL`).not.toMatch(/searchParams\.get\("token"\)/);
         expect(source, `${label}/${SERVER_ENTRY} no longer resolves the session from the request headers`).toMatch(
             /getSession\(\{ headers: identityRequest\.headers \}\)/,

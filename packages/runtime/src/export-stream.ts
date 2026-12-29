@@ -1,13 +1,7 @@
 /**
- * The NDJSON export pipeline, extracted from `create-worker.ts`. Produces export
- * rows for a deployment — shard-local rows (fanned out via the coordinator's
- * `orchestrateExport`) first, then `.global()` (D1) rows (streamed from the
- * `exportGlobals` helper). `prepareExportRows` is the entry the admin export
- * endpoint uses (it settles the fan-out before committing a status, then
- * streams the rows back as NDJSON); `streamExportRows` wraps it for the
- * scheduled R2 backup, which writes them to the backup store. The pipeline is parameterised by
- * `WorkerOptions`, so it imports only that type (erased at build) from
- * `create-worker` — no runtime values cross the edge.
+ * The NDJSON export pipeline: shard-local rows (fanned out via the coordinator's `orchestrateExport`)
+ * first, then `.global()` (D1) rows (streamed from `exportGlobals`). Only the `WorkerOptions` type is
+ * imported from `create-worker`, so no runtime values cross that edge.
  */
 import type { WorkerOptions } from "./create-worker";
 import { LunoraError } from "./errors";
@@ -48,9 +42,9 @@ const partitionExportTables = (options: WorkerOptions, tables: ReadonlyArray<str
  * A shard that failed aborts the whole export. The rows it holds are simply
  * absent from the roll-up, and there is no way to say so in-band: the NDJSON
  * body is a row per line with no envelope, so a shorter file is
- * indistinguishable from a smaller deployment. Skipping the shard therefore
- * handed the caller an incomplete snapshot labelled complete — one the scheduled
- * backup then wrote a manifest for. Throwing is the one signal a consumer cannot
+ * indistinguishable from a smaller deployment, so skipping the shard would hand
+ * the caller an incomplete snapshot labelled complete, and the scheduled backup
+ * would write a manifest for it. Throwing is the one signal a consumer cannot
  * mistake for success: the backup writes nothing, and the admin endpoint, which
  * awaits this before committing a status, answers 502.
  */

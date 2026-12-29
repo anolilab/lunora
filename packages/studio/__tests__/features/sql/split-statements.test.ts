@@ -45,9 +45,7 @@ describe("splitStatements", () => {
     it("finds the boundary when a literal holds an astral character", () => {
         expect.assertions(2);
 
-        // Same code-unit/code-point defect as the gate's: an emoji shifted the
-        // mask, so the splitter saw one statement where there are two and handed
-        // the whole thing to a single runSql.
+        // The mask must index by code unit, or an emoji shifts it and hides the boundary.
         const statements = splitStatements("SELECT '😀';SELECT 2");
 
         expect(statements.map((statement) => statement.sql)).toStrictEqual(["SELECT '😀'", "SELECT 2"]);
@@ -79,10 +77,7 @@ describe("splitStatements", () => {
     it("treats a comment after the last statement as noise, not a statement of its own", () => {
         expect.assertions(2);
 
-        // The tail after the final `;` is whitespace and a comment. It used to be
-        // classified as its own statement, come back `SQL_EMPTY`, and surface on
-        // the Run path as a refused statement reading "the query is empty" — for
-        // text the operator wrote as a note.
+        // A trailing comment classified as a statement would be refused as an empty query.
         const statements = splitStatements("SELECT 1;\n-- a closing note");
 
         expect(statements.map((statement) => statement.sql)).toStrictEqual(["SELECT 1"]);
@@ -92,9 +87,7 @@ describe("splitStatements", () => {
     it("passes a semicolon in a literal through to a runnable statement", () => {
         expect.assertions(2);
 
-        // The split and the gate now agree. They did not: the classifier scanned
-        // raw text for `;`, so this legal read-only query reached the server as a
-        // single statement and was refused there as a batch.
+        // The split and the gate must agree: a `;` inside a literal is not a boundary.
         const [statement] = splitStatements("SELECT ';' AS a");
 
         expect(statement?.sql).toBe("SELECT ';' AS a");

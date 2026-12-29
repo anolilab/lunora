@@ -14,7 +14,8 @@ import { ShardDO } from "../src/shard-do";
  * - **High fanout** — 500 sockets, 1 sub each, all on the matching table.
  * - **Selective fanout** — 500 sockets but most subscribe to a different
  * table, exercising the cheap-reject branch in `matchesSubscription`.
- * - **Filter by args** — 100 sockets where the args narrow to ~10% match.
+ * - **Filter by args** — 100 sockets where the args narrow to a single match.
+ * - **Delete with no row** — 100 sockets on the broadcast-all fallback path.
  *
  * The DO state is a hand-rolled fake: no Workers runtime needed, the bench
  * stays a pure node process and isolates the hot loop.

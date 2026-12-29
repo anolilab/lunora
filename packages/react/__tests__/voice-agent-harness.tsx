@@ -108,8 +108,7 @@ const renderVoice = ({ gateMic, reference = "agents:supportVoice", wsUrl }: Voic
     let socketHandle: FakeSocket | undefined;
     let micHandle: MicHandle | undefined;
     let speakerHandle: SpeakerHandle | undefined;
-    // Every URL the primitive asked for, in order. The harness used to drop its
-    // `url` argument, which left the whole endpoint derivation asserted by nothing.
+    // Every URL the primitive asked for, in order.
     const openedUrls: string[] = [];
     const sockets: FakeSocket[] = [];
     const micGates: MicGate[] = [];

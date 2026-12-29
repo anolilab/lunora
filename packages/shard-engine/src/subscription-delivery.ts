@@ -3,14 +3,6 @@
  * (`subscriptionListDeltas` + its row-indexing helpers), the frame renderer that
  * chooses between deltas and a snapshot (`subscriptionFrames`), and the
  * best-effort sender (`trySendFrame`).
- *
- * Extracted from `shard-do.ts` as a cohesive unit — these are pure functions
- * with no `this`/instance state: they turn a previous-vs-next query result into
- * the frames a client merges in place, and push them onto a hibernatable
- * `WebSocket`, reporting whether each frame left the socket so the caller can
- * protect its diff baseline. `shard-do.ts` imports these and re-exports
- * `subscriptionListDeltas` so existing import sites (the index barrel, tests)
- * are unchanged.
  */
 
 import { encodeWire, isPlainObject, needsWireEncoding, stableStringify } from "@lunora/wire";
@@ -147,7 +139,7 @@ const collectDeleteDeltas = (previous: RowIndex, next: RowIndex, deltaTable: str
 /**
  * Collect `insert`/`update` deltas for every next row that is new or whose body
  * changed, in next order. Each next row is fingerprinted with a SINGLE
- * `JSON.stringify` (finding #6) reused for both the `prev !== next` compare and
+ * `JSON.stringify` reused for both the `prev !== next` compare and
  * the `row` slot of the frame; each prev row is fingerprinted once too. Frames
  * are byte-identical to `JSON.stringify({key, op, row, table})`.
  */
@@ -161,12 +153,8 @@ const collectUpsertDeltas = (previous: RowIndex, next: RowIndex, deltaTable: str
         // wire-encode it before fingerprinting/framing — `JSON.stringify` alone
         // throws on a bigint and drops a buffer to `{}`. `previousRow` comes from
         // the already-encoded baseline (see the `data`-frame `json`), so it is NOT
-        // re-encoded. For a pure-JSON row `encodeWire` is structurally identical,
-        // so the fingerprint compare and the frame stay byte-identical.
-        // "For a pure-JSON row `encodeWire` is structurally identical" (above) is
-        // exactly what `needsWireEncoding` decides, so ask instead of rebuilding
-        // the row every time. This runs per row per refresh — a 200-row
-        // subscription re-encoded all 200 to find one changed row.
+        // re-encoded. `needsWireEncoding` skips rebuilding pure-JSON rows (this
+        // runs per row per refresh); their bytes are identical either way.
         const nextFingerprint = JSON.stringify(needsWireEncoding(nextRow) ? encodeWire(nextRow) : nextRow);
         const previousFingerprint = previousRow === undefined ? undefined : JSON.stringify(previousRow);
 
@@ -297,10 +285,6 @@ const clientOrderMatches = (previous: RowIndex, next: RowIndex, framed: Readonly
  * full new `row`; delete omits it (matching the wire contract `@lunora/client`
  * parses). Deltas are ordered deletes-then-inserts/updates so the client never
  * sees a transient over-length page.
- *
- * Per-row serialization is done exactly **once** per refresh (finding #6): each
- * row is stringified a single time into a fingerprint reused for both the
- * `prev !== next` change-detection compare and the frame body.
  * @returns the changed rows with their frame bodies, or `undefined` when the change is not expressible as row deltas
  */
 const collectFramedDeltas = (previousJson: string, nextResult: unknown, table: string): FramedDelta[] | undefined => {
@@ -514,10 +498,6 @@ interface SubscriptionFrameInput {
  * after its first snapshot goes out as deltas — would never see a frame-carried
  * watermark again (plan 266 finding d).
  *
- * The `cursor`/`epoch` suffix is the opposite: it rides ONLY the final frame of
- * a delta run, so a client cannot ACK a checkpoint it has only half received.
- * See the loop below.
- *
  * A `{ page, … }` result is only ever diffed for a socket that announced
  * {@link PAGE_DELTA_CAPABILITY} — see {@link SubscriptionFrameInput.pageDeltas}
  * for why that gate is a correctness requirement and not a tuning knob.
@@ -571,12 +551,7 @@ const subscriptionFrames = (input: SubscriptionFrameInput): string[] => {
 
         total += delta.length;
 
-        // The running total only grows, so once it reaches the snapshot the
-        // snapshot has already won and the remaining envelopes would be built
-        // only to be thrown away. Bailing here is not a different rule — it is
-        // the same comparison, decided as early as it can be — and it matters
-        // most in exactly the case this function exists to catch: a near-total
-        // change, where otherwise every row allocates a frame that loses.
+        // The total only grows, so stop as soon as it reaches the snapshot size.
         if (total >= snapshot.length) {
             return [snapshot];
         }

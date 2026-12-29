@@ -82,8 +82,7 @@ export const ScheduledJobs = ({ cancelJob, instance, loadJobs }: ScheduledJobsPr
         return sortByDue(records);
     });
 
-    // The live WebSocket push (left exactly as-is) writes here; it takes
-    // precedence over the one-shot read once the first push lands.
+    // The live WebSocket push writes here.
     const [liveJobs, setLiveJobs] = useState<ScheduleRecord[] | undefined>(undefined);
     const [actionError, setActionError] = useState<string | undefined>(undefined);
 
@@ -103,9 +102,6 @@ export const ScheduledJobs = ({ cancelJob, instance, loadJobs }: ScheduledJobsPr
     // Polling fallback for the custom-loader case (no WS to subscribe to).
     useAutoRefresh(() => jobsQuery.poll(), !livePush);
 
-    // Cancelling is available when the host supplies a canceller, or when the
-    // panel is sourcing jobs from the client (then the client can cancel too).
-    // A custom `loadJobs` without a `cancelJob` stays read-only.
     const cancelImpl = jobCanceller(client, cancelJob, loadJobs, instance);
 
     // The live push wins once it lands; otherwise the polled one-shot read.

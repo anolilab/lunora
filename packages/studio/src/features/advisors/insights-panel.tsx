@@ -302,9 +302,7 @@ export const InsightsPanel = ({ initialShardKey, loadShardTraffic }: InsightsPan
 
             if (tableNames.length > 0) {
                 try {
-                    // One RPC for every table instead of one per table — the
-                    // fan-out this collapses used to cost a full admin RPC PER
-                    // table on every shard change and `visibilitychange` refresh.
+                    // One RPC for every table instead of one per table.
                     const batched = (await client.query(LIST_TABLES_INDEXES, { tables: tableNames }, callOptions(shard))) as TablesIndexesResult;
 
                     if (latestEnumeratedShard.current !== shard) {
@@ -339,8 +337,7 @@ export const InsightsPanel = ({ initialShardKey, loadShardTraffic }: InsightsPan
 
     // Drive the imperative enumeration + traffic fan-out on the debounced shard —
     // the live reads (metrics/function-stats/advisories) re-fetch via their own
-    // cache key. Previously the panel only reloaded on mount + visibility change, so
-    // typing a different shard key never re-fetched the enumeration either.
+    // cache key.
     // `enumerateShard` is an effect event, so it's deliberately omitted below —
     // listing it would be listing a value that's stable by construction and
     // exists precisely so it ISN'T a reactive dependency.
@@ -355,10 +352,8 @@ export const InsightsPanel = ({ initialShardKey, loadShardTraffic }: InsightsPan
     // worker has reloaded with the new `LUNORA_ADVISORIES`) re-pulls everything,
     // so advisories land fresh without a manual Refresh.
     //
-    // The refresh itself is an EFFECT EVENT: it reads five values that change on
-    // nearly every render, and listing them as deps tore down and re-registered
-    // the `visibilitychange` listener each time. An effect event always sees the
-    // latest values without being a dep, so the listener is bound once.
+    // The refresh is an effect event: it reads the latest values without their being deps, so the
+    // `visibilitychange` listener is bound once.
     const refreshOnVisible = useEffectEvent((): void => {
         metricsQuery.refetch();
         functionsQuery.refetch();
@@ -391,10 +386,7 @@ export const InsightsPanel = ({ initialShardKey, loadShardTraffic }: InsightsPan
         [navigate],
     );
 
-    // Memoized, not a bare call: `insights` and `runtimeRows` below are deps of
-    // the `rows` memo, so a fresh array identity on every render made that memo
-    // inert — `deriveRuntimeAdvisories` re-ran the whole lint set, and every
-    // action element was rebuilt, on each render of the panel.
+    // Memoized: `insights` and `runtimeRows` below are deps of the `rows` memo, which needs stable array identities.
     const insights = useMemo(() => deriveInsights(metrics, functions), [functions, metrics]);
 
     // Tables the `missing-index` insight already reports on. The runtime

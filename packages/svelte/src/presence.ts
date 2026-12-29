@@ -87,7 +87,6 @@ interface PresenceHandle<L extends ListPresentReference> {
     teardown: () => void;
 }
 
-/** Best-effort unique id for a presence session. */
 const DEFAULT_INTERVAL_MS = 10_000;
 
 const createPresenceHandle = <H extends HeartbeatReference, L extends ListPresentReference>(
@@ -136,16 +135,8 @@ const createPresenceHandle = <H extends HeartbeatReference, L extends ListPresen
 
     let stopRoomWiring: (() => void) | undefined;
 
-    // The heartbeat, interval, visibility listener, connection-context, and
-    // live subscription below are all client-only side effects. During SSR
-    // (this package pairs with `@lunora/nuxt`'s server rendering) a
-    // component's init runs inside `renderToString` with no `window`: firing a
-    // heartbeat there writes a ghost presence row under a throwaway session
-    // id, and the render scope never stops — so the auto-`onDestroy` below
-    // never fires and every server render would leak a live `setInterval`
-    // handle (SVELTE-01). Skip the whole client wiring server-side, mirroring
-    // `@lunora/vue`'s `use-presence.ts` guard; the returned store stays inert
-    // until the component hydrates.
+    // Client-only: a server render has no `onDestroy`, so wiring up there would write a
+    // ghost presence row and leak the interval. The stores stay inert until hydration.
     if (isBrowser()) {
         // A room change tears the previous room's interval and connection context down before the
         // next room is armed, so neither outlives the room it belongs to.

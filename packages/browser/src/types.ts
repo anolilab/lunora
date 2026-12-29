@@ -300,11 +300,8 @@ export interface BrowserLike {
      * The Browser Rendering session this browser is attached to, when the
      * runtime exposes it.
      *
-     * Optional because this is a structural projection, not a re-declaration of
-     * the upstream Playwright type — but without it there is no way to learn
-     * the id of a session you just held open with `launch(fn, { keepAlive })`,
-     * which makes {@link Browser.connect} unreachable except by guessing from
-     * {@link Browser.sessions}.
+     * Optional because this is a structural projection of the Playwright type. Needed
+     * to re-attach with {@link Browser.connect} after `launch(fn, { keepAlive })`.
      */
     sessionId?: () => string | undefined;
 }

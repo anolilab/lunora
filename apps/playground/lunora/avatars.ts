@@ -19,8 +19,6 @@ const AVATAR_CONTENT_TYPES = new Set(["image/avif", "image/gif", "image/jpeg", "
  * under the caller's user id so we don't collide across tenants. This is an
  * `action` because minting an upload URL (`generateUploadUrl`) is a write-side
  * capability — queries/mutations only get the read-only storage surface.
- *
- * `.use(rateLimit(...))` caps how fast a caller can mint upload URLs.
  */
 export const uploadAvatar = action
     .input({

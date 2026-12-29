@@ -19,10 +19,8 @@ export type OverlayPluginOptions = NonNullable<Parameters<typeof errorOverlayPlu
  * A class-A app (TanStack Start, vinext, React Router, SolidStart) has no
  * hand-written worker entry — that is what makes it class A — so it never calls
  * the generated `defineApp()` builder and never reaches `createShardDO(config)`.
- * The composed entry emitted `createShardDO()` bare, which left `cdc` and the
- * whole reactive query cache unreachable for every class-A template no matter
- * what the app wanted. `vite.config.ts` is the one place such an app configures
- * Lunora, so it is where these land — the same route the
+ * `vite.config.ts` is the one place such an app configures Lunora, so `cdc` and
+ * the reactive query cache are configured there — the same route the
  * allowUnauthenticatedShardAccess option of {@link LunoraPluginOptions} already
  * takes into the same emitted entry.
  *
@@ -135,11 +133,8 @@ export interface ResolvedLunoraPluginOptions {
      * Where codegen writes `_generated/*`, always `<schemaDir>/_generated`.
      *
      * NOT a user option: codegen hardcodes that path (`run-codegen` joins
-     * `lunoraDirectory` with `"_generated"`), so a settable override was a no-op
-     * everywhere except `frameworkComposePlugin`, which uses it as the composed
-     * class-A worker's import base — where a non-default value pointed the
-     * emitted imports at a directory nothing writes and broke class-A dev and
-     * build. Derived, so the import base cannot disagree with the emitter.
+     * `lunoraDirectory` with `"_generated"`). Derived, so the composed class-A
+     * worker's import base cannot disagree with the emitter.
      */
     generatedDir: string;
 

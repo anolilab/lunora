@@ -15,10 +15,10 @@
  * sends the frame.
  */
 
-/** Minimal Durable Object stub surface an internal tier needs to POST a control frame to a sibling. */
 import type { PinJurisdiction } from "../../../shared/jurisdiction-pin";
 import { pinToJurisdiction } from "../../../shared/jurisdiction-pin";
 
+/** Minimal Durable Object stub surface an internal tier needs to POST a control frame to a sibling. */
 interface SiblingStub {
     fetch: (url: string, init?: RequestInit) => Promise<Response>;
 }

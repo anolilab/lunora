@@ -137,10 +137,8 @@ const identifierText = (name: string): TextFragment => rawText(quoteIdentifier(n
 /**
  * The text builder used by the Durable Object's reads.
  *
- * Mirrors {@link drizzleFragments} operation for operation — the text each emits
- * is asserted byte-identical in `__tests__/where-fragments.test.ts` over every
- * operator and a generated predicate corpus, because "it produces the same SQL"
- * is the entire basis for using this instead.
+ * Mirrors {@link drizzleFragments} operation for operation: identical SQL is the basis for using this instead,
+ * and `__tests__/where-fragments.test.ts` pins it.
  */
 const textFragments: WhereFragments<TextFragment> = {
     binary: (reference, comparator, value) => joinText(reference, " ".concat(comparator, " "), bound(value)),

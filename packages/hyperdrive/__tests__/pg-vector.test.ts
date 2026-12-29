@@ -98,8 +98,7 @@ describe("createPgVectorIndex", () => {
         // Cloudflare: "larger negative values … denote more similar vectors …
         // a score of -1000 is more similar than -500". `<#>` already returns
         // -(a·b), so it passes straight through. Negating it would leave this
-        // ordering assertion passing while every score came back inverted —
-        // which is exactly how the bug shipped the first time.
+        // ordering assertion passing while every score came back inverted.
         expect(result.matches.map((match) => match.id)).toStrictEqual(["big", "small"]);
         expect(result.matches[0]?.score).toBeCloseTo(-9, 5);
     });
@@ -121,21 +120,9 @@ describe("createPgVectorIndex", () => {
     });
 
     /**
-     * The regression that matters most and is the least visible.
-     *
-     * pgvector applies `WHERE` AFTER scanning the HNSW index, so when the planner
-     * picks that index a selective filter starves the page — the caller gets fewer
-     * than `topK` rows, with no error. `query` avoids it by resolving the filter in
-     * a materialized CTE and ordering exactly over what survives.
-     *
-     * SCALE IS THE TEST. At a few hundred rows the planner prefers a bitmap scan
-     * plus an exact sort, which is correct and hides the defect entirely — two
-     * earlier versions of this test passed against the broken code for that reason.
-     * 6 000 rows over 40 namespaces is where the cost model flips to the ANN scan.
-     *
-     * Verified against the pre-fix query shape at this size: `topK: 5` returned 1
-     * row. Note the inversion — a SMALLER `topK` is more broken, so the default
-     * shape (`DEFAULT_TOP_K`, a sharded table, no explicit topK) is the worst case.
+     * pgvector applies `WHERE` after the HNSW scan, so a selective filter can starve the page. SCALE IS THE TEST:
+     * only around 6 000 rows over 40 namespaces does the planner prefer the ANN index over an exact sort, which
+     * hides the defect. A smaller `topK` is more broken, so the default shape is the worst case.
      */
     it("returns a full page when a filter is selective and the table is big enough to prefer the ANN index", async () => {
         expect.assertions(4);

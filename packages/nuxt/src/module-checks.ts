@@ -4,21 +4,12 @@ import { join } from "node:path";
 import { codeOnly, withoutComments } from "../../../shared/code-only";
 
 /**
- * Wrapper snippet shown in every `worker.ts` warning — kept as one constant so
- * the messages below stay byte-identical.
- *
- * It COMPOSES Nitro's handler rather than re-exporting its `default`. Nitro's
- * handler does export `scheduled` / `queue` / `email`, but each only fires the
- * matching `cloudflare:*` Nitro hook, which nothing here listens on — so a
- * re-export produces a worker where Cloudflare finds those entrypoints, calls
- * them successfully, and Lunora's own never run.
+ * Wrapper snippet shown in every `worker.ts` warning. It composes Nitro's handler
+ * instead of re-exporting `default`: Nitro's `scheduled` / `queue` / `email` only
+ * fire empty `cloudflare:*` hooks, so Lunora's would never run, and a queue
+ * consumer that returns without throwing ACKS its batch. Mirrors
+ * `templates/nuxt/worker.ts`.
  */
-// All three event entrypoints, not just `scheduled`. Nitro exports `scheduled`,
-// `queue` and `email`, and each only fires an empty `cloudflare:*` hook, so a
-// bare `export { default } from` swallows every one of them. Handing the user a
-// snippet that fixes one and warns about the other two invites exactly the
-// silent loss the warning describes — a queue consumer that returns without
-// throwing ACKS its batch. Mirrors `templates/nuxt/worker.ts`.
 const WORKER_TS_SNIPPET =
     'import nitro from "./.output/server/index.mjs"; import app, { ShardDO } from "./lunora/server"; export { ShardDO }; export default { ...nitro, email: (m, e, x) => app.email?.(m, e, x), queue: (b, e, x) => app.queue?.(b, e, x), scheduled: (c, e, x) => app.scheduled(c, e, x) };';
 

@@ -9,8 +9,7 @@ import type { EmbedFunction, VectorizeIndexLike, VectorMetric } from "./types";
  * bound is the one that applies here.
  *
  * The same number `createVectors` enforces on the user path, and the same one
- * the limits documentation publishes: a lower one here truncated a studio query
- * the app's own `ctx.vectors.query` would have served in full. (Legacy V1
+ * the limits documentation publishes. (Legacy V1
  * indexes really do cap at 20 and reject more remotely, but a binding handle
  * does not expose its index version, so V2's limit is what both paths enforce.)
  */
@@ -102,9 +101,7 @@ export const createVectorAdminIntrospector = (options: VectorAdminIntrospectorOp
                         processedUpToMutation: details.processedUpToMutation === undefined ? undefined : String(details.processedUpToMutation),
                         // Cloudflare renamed the row count between API generations
                         // (`vectorsCount` on the beta `VectorizeIndex`, `vectorCount`
-                        // on the current `Vectorize`). Reading only the beta spelling
-                        // left the studio's count column empty against every real
-                        // binding.
+                        // on the current `Vectorize`), so read both.
                         vectorsCount: details.vectorCount ?? details.vectorsCount,
                     };
                 } catch {
@@ -140,9 +137,8 @@ export const createVectorAdminIntrospector = (options: VectorAdminIntrospectorOp
             throw new LunoraError("INTERNAL", `@lunora/bindings/vectors: no embedder registered for index "${name}" — it lists read-only`);
         }
 
-        // Rejected, not clamped. A silent `Math.min` returned a short page that
-        // looked like an exhausted index, so the caller could not tell the
-        // difference — and it disagreed with the user path, which throws.
+        // Rejected, not clamped: a short page looks like an exhausted index, and
+        // the user path throws too.
         if (topK !== undefined && (!Number.isInteger(topK) || topK < 1 || topK > MAX_TOP_K)) {
             throw new RangeError(`@lunora/bindings/vectors: topK must be an integer in [1, ${String(MAX_TOP_K)}] (got ${String(topK)})`);
         }

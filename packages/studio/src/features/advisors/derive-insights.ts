@@ -185,34 +185,11 @@ const deriveInsights = (
         });
     }
 
-    // TODO(stranded-rows): a sibling `stranded-rows` insight — a table the schema
-    // declares `.shardBy()` that still holds rows in `__root__`. Those are the
-    // pre-migration copies the app can no longer read (admin ops are addressed to
-    // a SHARD, not routed by the schema, which is why the Studio's Data page can
-    // still clear them), and they keep counting against the 10 GiB ceiling.
-    //
-    // NOT built yet, deliberately: `lunora deploy`'s schema-drift gate already
-    // classifies a shard-mode change as `breaking` and blocks the deploy
-    // (`shared/schema-snapshot.ts`, `changedShardMode`), so rows cannot be
-    // stranded without someone passing `--allow-schema-drift` on purpose. That is
-    // prevention, and it strictly beats detection-after-the-fact.
-    //
-    // BUILD IT WHEN either becomes true:
-    //   - `--allow-schema-drift` turns habitual (CI pipelines pinning it, support
-    //     threads recommending it) — the gate is then bypassed as a matter of
-    //     routine and stops being the guard this comment leans on; or
-    //   - a second consumer needs per-table shard mode client-side, so the cost
-    //     below is shared rather than paid for one advisory.
-    //
-    // COST, measured 2026-08-28: the studio cannot see `shardMode` today.
-    // `listTables` (which this panel already calls per shard, and which returns
-    // the `{ name, rowCount }` half of the answer) reads SQLite physically —
-    // `listTables(sql)` in `@lunora/do`'s admin path, no schema in scope. Only the
-    // schema snapshot JSON carries shard mode, via schemaVersions → schemaVersion
-    // → parse, which is two extra round-trips on every Advisors load. The cheaper
-    // shape is an optional `shardMode` on `TableInfo`, filled by the codegen ShardDO
-    // subclass (which does hold the schema) and left absent by the base class, so
-    // an older worker degrades to "no finding" rather than a wrong one.
+    // TODO(stranded-rows): flag a `.shardBy()` table that still holds rows in `__root__` (pre-migration copies
+    // the app cannot read, which still count against the 10 GiB ceiling). Not built because `lunora deploy`'s
+    // schema-drift gate blocks shard-mode changes; build it if `--allow-schema-drift` turns habitual or another
+    // consumer needs per-table shard mode. The studio cannot see `shardMode`: `listTables` reads SQLite only, so
+    // the cheap shape is an optional `TableInfo.shardMode` filled by the codegen ShardDO subclass.
 
     if (metrics?.cache) {
         const { evictions, hits, misses } = metrics.cache;

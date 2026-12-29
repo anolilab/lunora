@@ -190,10 +190,7 @@ describe("lunora CLI entry", () => {
     });
 
     describe("option-after-positional parsing", () => {
-        // cerebro 3 parses space-separated options that appear after a positional
-        // argument correctly (the 2.1.5 quirk that swallowed them into the
-        // positional array is fixed, so the CLI no longer reorders argv). These
-        // tests pin that behaviour from the public CLI surface.
+        // Pins option-after-positional parsing from the public CLI surface.
         let workdir: string;
 
         beforeEach(() => {

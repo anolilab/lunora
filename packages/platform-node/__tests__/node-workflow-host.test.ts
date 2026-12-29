@@ -501,10 +501,7 @@ describe.each(STORES)("createNodeWorkflowHost — $name", ({ make: freshStore })
 
         await expect(instance.status()).resolves.toStrictEqual({ status: "terminated" });
 
-        // Let the in-flight activation finish. Its `save` used to land after the
-        // tombstone and un-terminate the run, output and all. It now finds the
-        // run gone, so whether it settles or rejects is the engine's business —
-        // what matters is that the terminal state holds.
+        // Whether the activation settles or rejects is the engine's business; the terminal state must hold.
         release();
         await sending.catch(() => undefined);
 

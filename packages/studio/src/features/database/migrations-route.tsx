@@ -9,19 +9,7 @@ import { SchemaHistoryPanel } from "./schema-history";
 /** The three readings this page offers, in tab order. */
 type MigrationsPane = "changes" | "data" | "diagram";
 
-/**
- * One tab's classes, active or not.
- *
- * Mono caps keeps the strip in the tertiary register — it names the views, it is
- * not the content. The refinements over a plain underline: tracking pulled back
- * from `widest` (at 11px mono that read as shouting), the active rule in the
- * aurora accent rather than flat foreground, and a hover wash so the inactive
- * tabs are visibly hittable rather than dead text. `focus-visible` restores the
- * keyboard ring that `outline-none` removes.
- *
- * Module scope, not a closure inside the component: it reads nothing but its
- * argument, so rebuilding it per render is pure waste.
- */
+/** One tab's classes; `focus-visible` restores the keyboard ring that `outline-none` removes. */
 const tabClass = (active: boolean): string =>
     cn(
         "-mb-px border-b-2 px-3 py-2.5 font-mono text-[11px] tracking-wider uppercase transition-colors outline-none",
@@ -30,24 +18,14 @@ const tabClass = (active: boolean): string =>
     );
 
 /**
- * The Migrations page: one flat row of tabs over three readings of migration
- * state — the schema canvas, the schema diff, and hand-written data migrations.
+ * The Migrations page: tabs over three readings of migration state (schema canvas,
+ * schema diff, data migrations). Only the active one is mounted.
  *
- * Previously these were sections STACKED down a scrolling page, and they starved
- * each other: the canvas and the change list fought for the same vertical space,
- * and the data-migrations form sat below a fold nobody reached. Only one of the
- * three is ever the thing you are looking at, so only one is mounted, and it
- * gets the full height.
+ * Schema and data migrations stay separate, not one timeline: schema is applied at
+ * runtime from `defineSchema`, `defineMigration` is hand-written data movement, and
+ * interleaving them would imply a causal link the data does not carry.
  *
- * Schema and data migrations remain separate readings, not one merged timeline —
- * schema is applied at runtime from `defineSchema`, while `defineMigration` is
- * hand-written data movement, and interleaving them would imply a causal link
- * the data does not carry. Tabs keep them distinct while letting them share the
- * viewport.
- *
- * A real component rather than inline JSX in the router, so its labels can go
- * through `useT()` — `buildRouter` is a plain function and cannot call hooks,
- * which is how these headings once shipped hard-coded in English.
+ * A component, not inline router JSX, because `buildRouter` cannot call `useT()`.
  */
 const MigrationsRoutePanel = ({ initialShardKey }: { readonly initialShardKey?: string }): ReactElement => {
     const t = useT();

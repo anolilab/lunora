@@ -665,15 +665,8 @@ describe("createWorker — storage admin signed URL", () => {
 });
 
 /**
- * An unresolvable `?bucket=` used to be indistinguishable from no bucket at all:
- * both fell through to the default. A typo, a case difference, and a bucket the
- * app declares but this environment does not bind all landed the operator —
- * or `lunora import --with-storage --bucket X`, which forwards the name verbatim
- * — on the DEFAULT bucket, including for `delete`. The route now refuses an
- * unknown name the way `kv-admin-routes` refuses an unknown namespace binding.
- *
- * Every driver is exercised, not just delete: the picker they share is what
- * broke, so a fix proven on one route says nothing about the other four.
+ * An unknown `?bucket=` is refused, never read as the default bucket (which would also misdirect `delete`).
+ * Every driver shares the bucket picker, so each route is tested.
  */
 describe("createWorker — storage admin unknown bucket", () => {
     const BUCKETS = ["default", "avatars"];

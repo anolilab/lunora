@@ -1,9 +1,6 @@
 import { defineSchema, defineTable, v } from "@lunora/server";
 
-// A default export, like every template and example — the generated `shard.ts`
-// imports it as `import schema from "../schema.js"`, so a named-only export
-// leaves the emitted code unresolvable (which is invisible until something
-// compiles it, as nothing did).
+// A default export: the generated `shard.ts` imports it as one, so a named-only export does not resolve.
 export default defineSchema({
     // Shard-local (`.shardBy`): rows live in one DO, so a shape over this table is
     // served from that DO's own op-log via the CDC poke path.
@@ -29,17 +26,8 @@ export default defineSchema({
         .ownedBy("ownerId")
         .index("by_owner", ["ownerId"]),
 
-    // `.source(...)`: rows are ingested by the shard's poll loop from an external
-    // database reached through a wrangler Hyperdrive binding. Here so the ingest
-    // seam is COMPILED — `ShardDOConfig.sourceClient` and the `defineApp()` builder
-    // method that fills it. Without a sourced fixture the whole feature was inert:
-    // the config field and the poll loop shipped, nothing on the builder could
-    // reach them, and every tick recorded "no sourceClient resolved for binding".
-    //
-    // `refresh: "manual"` deliberately: an auto-refresh source arms a poll alarm in
-    // the emitted constructor, and this fixture's `shard.ts` is also instantiated
-    // by the dispatch tests, which must not start ingesting. Every emission this
-    // fixture exists to pin is gated on the table being sourced, not on its cadence.
+    // `.source(...)`, so the ingest seam (`ShardDOConfig.sourceClient` and its builder method) is compiled.
+    // `refresh: "manual"`: an auto source arms a poll alarm in the constructor, and dispatch tests instantiate `shard.ts`.
     contacts: defineTable({
         boardId: v.string(),
         email: v.string(),

@@ -3,11 +3,7 @@ import { sep } from "node:path";
 /**
  * Is `candidate` the directory `root` itself, or something under it?
  *
- * The check every "this path came from data, keep it inside that directory"
- * guard needs, written once. Four of them had been hand-rolled — a Convex
- * snapshot's blob ids, an upload walk, the doctor's shadowed-CLI check, and a
- * backup manifest's `file` — three of which are security guards, all with the
- * same two subtleties to get wrong.
+ * The one guard for "this path came from data, keep it inside that directory".
  *
  * **Compare with a separator, not by raw prefix.** `/backups-evil/x` starts
  * with `/backups` and is not inside it. And do not append a separator when

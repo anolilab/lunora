@@ -77,12 +77,10 @@ const DIGEST_WIDTH = 17;
  * context's allocator, and its derived form (workflow, digest and counter) appends
  * to a parent id the host issued at whatever length it likes. So even the shortest
  * derived suffix, `-x-<24-hex digest>-c0`, puts a 71-character parent over, and `+ "-compensate"`
- * pushes a rollback over sooner still. Every one of those is a hard `create` rejection, and neither surfaces
- * as one. For a CHILD, the spawn `Promise.all` sits outside {@link createParallel}'s
- * try, so the rejection is not a `BranchJoinFailure` and the group-saga rollback is
- * skipped entirely. For a ROLLBACK, {@link compensateCompleted} logs it and moves
- * on, and the completed branch is never rolled back — on a saga that took payment,
- * that unrun rollback is the refund.
+ * pushes a rollback over sooner still. A rejected CHILD create sits outside
+ * {@link createParallel}'s try, so it skips the group-saga rollback; a rejected
+ * ROLLBACK create is only logged by {@link compensateCompleted}, leaving the
+ * completed branch in place.
  *
  * The fold keeps a digest of the WHOLE input (siblings of one over-long parent stay
  * distinct rather than truncating to the same head) and keeps `suffix` intact so it
@@ -90,8 +88,7 @@ const DIGEST_WIDTH = 17;
  * the same instance instead of spawning a second one.
  *
  * The CHARACTER class is deliberately NOT enforced. Only a suffix of ours is ours to
- * constrain — hence `-compensate` and not the `<childId>:compensate` that shipped
- * once and made the whole group-saga feature inert, since `:` is outside
+ * constrain — hence `-compensate`, never `:compensate`, since `:` is outside
  * `^[a-zA-Z0-9_][a-zA-Z0-9-_]*$`. The ids themselves belong to the host:
  * `@lunora/platform-node` runs this same orchestrator on `@visulima/workflow`, whose
  * `generateRunId` mints `<definitionId>:<uuid>` and accepts no override, so
@@ -239,28 +236,17 @@ const describeSerializationFailure = (error: unknown): string => {
  * Swap an outcome the event channel cannot carry for a bounded failure that it
  * can.
  *
- * Cloudflare caps an event payload at {@link MAX_EVENT_PAYLOAD_BYTES}. A branch
- * whose output is over it had `sendEvent` reject on every retry of the signal
- * step; the failure was swallowed as best-effort, the child completed, and the
- * parent then hibernated on its join until the branch `timeout` (Cloudflare's
- * default is 24 hours) before compensating a branch that had actually
- * succeeded. Reporting the size failure instead fails the group in seconds with
- * a message that names the branch and the byte count.
+ * Cloudflare caps an event payload at {@link MAX_EVENT_PAYLOAD_BYTES} (1 MiB),
+ * and an undeliverable signal leaves the parent hibernating until the branch
+ * `timeout`. Measured on the serialised form, because that is what goes on the
+ * wire, for values and error messages alike.
  *
- * Measured on the serialised form, because that is what the host puts on the
- * wire, and applied to the error path too — an oversized error message is just
- * as undeliverable as an oversized value.
+ * The same bound covers the ATTACH path, where the outcome is the spawn step's
+ * return: the host's per-step state cap is the same 1 MiB, and a step return it
+ * cannot serialise aborts the whole instance.
  *
- * The same bound covers the ATTACH path, where the outcome is not sent as an
- * event but returned as the spawn step's value: the host's per-step state cap is
- * the same 1 MiB, and a step return it cannot serialise aborts the instance
- * outright rather than failing one branch.
- *
- * An outcome that cannot be serialised AT ALL (a cyclic object, a `BigInt`, a
- * throwing `toJSON`) is the same failure one step earlier: the measurement
- * itself throws, `signalBranchParentSafe` swallows it as best-effort, and the
- * parent again hibernates to its join timeout on a branch that finished. So it
- * gets the same treatment — a bounded error outcome the event channel can carry.
+ * An outcome that cannot be serialised at all (a cycle, a `BigInt`, a throwing
+ * `toJSON`) becomes a bounded error outcome too.
  */
 
 const boundOutcome = (outcome: BranchOutcome): BranchOutcome => {
@@ -359,9 +345,7 @@ const attachedOutcome = async (instance: WorkflowInstanceLike): Promise<BranchOu
 /**
  * Read a spawn step's memoized value back as a branch outcome.
  *
- * The value is whatever the spawn step returned on its first (durable) run.
- * A parent that was already in flight when this shape changed replays a plain
- * child-id string, which is not an outcome — it joins on the event as before.
+ * A step can also return `undefined` or `null`: the child was still running, so it joins on the event.
  */
 const spawnedOutcome = (value: unknown): BranchOutcome | undefined => {
     if (typeof value !== "object" || value === null) {
@@ -473,10 +457,8 @@ const compensateCompleted = async (
  * compensation workflow is spawned (durable, replay-safe, in reverse declaration
  * order) with {@link BranchCompensationParams} — before the group failure is
  * thrown. "Already-completed" means completed at the instant of failure, in any
- * order: a sibling that finished ahead of an earlier-declared one used to be
- * invisible to the loop and its rollback was silently skipped. A group where no
- * branch sets `compensateWith` behaves exactly as a plain fail-fast fan-out, so the
- * feature is zero-overhead until opted into.
+ * order. A group where no branch sets `compensateWith` behaves exactly as a plain
+ * fail-fast fan-out, so the feature is zero-overhead until opted into.
  */
 const createParallel = (deps: FanOutDeps): WorkflowParallelFunction => {
     const run = async (branches: ReadonlyArray<WorkflowBranch>): Promise<unknown[]> => {
@@ -557,15 +539,7 @@ const createParallel = (deps: FanOutDeps): WorkflowParallelFunction => {
             ),
         );
 
-        // 2. Join: hibernate until each branch signals back. CONCURRENT, not a
-        //    declaration-order loop — a loop observes branch #1's failure only after
-        //    branch #0's join returns, so a group whose first branch runs for an hour
-        //    is not fail-fast, and a sibling that finished out of declaration order
-        //    was absent from `completed` and never compensated. Both are documented
-        //    guarantees. `Promise.all` rejects on the first branch to fail in
-        //    WALL-CLOCK order and handles the later rejections itself, and each join
-        //    records its own completion as it lands, so `completed` is the true
-        //    already-finished set at the instant of failure.
+        // 2. Join concurrently: each join records `completed` as it lands, so a failure sees every finished sibling.
         const results: unknown[] = Array.from({ length: planned.length });
         const completed: ({ output: unknown; plan: PlannedBranch } | undefined)[] = Array.from({ length: planned.length });
 

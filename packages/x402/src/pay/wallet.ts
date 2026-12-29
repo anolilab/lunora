@@ -6,20 +6,6 @@
  * (wired to `ctx.secrets.get` at the call site) — a private key is a secret, never
  * a plain var. The right scheme family is registered on the client by the
  * configured network: `@x402/evm` (viem) for `eip155:*`, `@x402/svm` for Solana.
- *
- * Custody status today. Raw-key custody is fully wired on both families. On EVM a
- * `ctx.secrets` private key becomes a viem `LocalAccount` (a structural
- * `ClientEvmSigner`); on SVM a `ctx.secrets` secret key becomes a `@solana/kit`
- * `KeyPairSigner` (a structural `ClientSvmSigner`/`TransactionSigner`). The
- * `"signer"` escape hatch lets a caller hand in a signer they built themselves —
- * any custody provider (Turnkey, Privy, an AWS/GCP KMS `toAccount`, CDP's viem
- * adapter, …) adapted to the structural EVM/SVM signer — so `@lunora/x402` needs
- * no per-provider SDK. CDP-managed custody is wired on EVM via the optional
- * `@coinbase/cdp-sdk` peer: the SDK gets-or-creates a named server account and
- * signs the x402 EIP-712 authorization with it, so the key never leaves Coinbase.
- * CDP on Solana is not yet wired (the CDP Solana account is not a `@solana/kit`
- * signer); it fails loudly, pointing at the escape hatch. (`@coinbase/x402` is a
- * facilitator-auth helper, not a signer provider — CDP custody is `@coinbase/cdp-sdk`.)
  */
 import { LunoraError } from "@lunora/errors";
 import type { x402Client } from "@x402/core/client";

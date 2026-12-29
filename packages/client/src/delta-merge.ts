@@ -12,13 +12,9 @@
  * a single row change (`insert` / `update` / `delete`) keyed by row id, so the
  * client can splice it into the cached list result without a full re-send.
  *
- * Historically the client treated the `delta` field as an opaque blob and
- * replaced the whole cached value with it on every message — which only made
- * sense for the rare delta payloads that already carried the full result. This
- * module lets the client recognise a structured delta and merge it into the
- * existing list (preserving order, no dup/loss), falling back to full
- * replacement when the payload isn't a recognisable row delta or can't be
- * applied cleanly against the current cached shape.
+ * This module merges a structured delta into the cached list (preserving order,
+ * no dup/loss), falling back to full replacement when the payload isn't a
+ * recognisable row delta or can't be applied cleanly against the cached shape.
  *
  * The list shape and the insert-position rule come from `shared/page-result.ts`
  * rather than being defined here: the server runs the SAME functions to decide

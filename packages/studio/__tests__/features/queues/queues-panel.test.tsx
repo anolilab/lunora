@@ -160,12 +160,6 @@ describe("queuesPanel", () => {
         expect(screen.getByTestId("queues-error").textContent).toContain("QUEUE_REPLAY_FAILED");
     });
 
-    // Every other destructive action in the studio (storage delete, migrations,
-    // export/import, PITR restore, …) is gated behind the shared `ConfirmButton`
-    // component before it fires. `clearQueueMessages` matches that: the "Clear
-    // log" button in queues-panel.tsx is a `ConfirmButton`, so the first click
-    // only reveals the confirm/cancel prompt and `onClear` (which invokes
-    // `clearQueueMessages`) fires only from the `queues-clear-confirm` click.
     it("does not clear on the first click; only the confirm click invokes clearQueueMessages", async () => {
         expect.hasAssertions();
 
@@ -215,10 +209,8 @@ describe("queuesPanel", () => {
         });
     });
 
-    // The panel holds ONE page of the log (`DEFAULT_MESSAGE_LIMIT`), while the
-    // clear empties the whole reserved table — up to `QUEUE_RETENTION` rows. The
-    // confirm used to quote the page length, which is a number it never measured
-    // and is smaller than what the click destroys whenever the log is full.
+    // The panel holds one page of the log (`DEFAULT_MESSAGE_LIMIT`), but clear empties the whole
+    // reserved table (up to `QUEUE_RETENTION` rows), so the confirm must not quote the page length.
     it("confirms by scope, not by the loaded page's length", async () => {
         expect.assertions(1);
 

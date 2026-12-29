@@ -49,12 +49,6 @@ interface RegenerateSchedulerOptions {
 
 /**
  * The dev watcher's two timers and the budget that bounds them.
- *
- * Pulled out of `configureServer` because the three pieces of state are only
- * meaningful together: the debounce that coalesces a burst of saves, the recheck
- * that compensates for the events the hook's settle window drops, and the rerun
- * counter that stops a non-idempotent hook from spinning the pair forever. They
- * are also the only state in that hook with a lifetime — hence `dispose`.
  */
 const createRegenerateScheduler = (
     options: RegenerateSchedulerOptions,

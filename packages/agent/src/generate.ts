@@ -76,9 +76,6 @@ const resolveAgentModel = (model: AgentModelInput, env: Record<string, unknown>)
             );
         }
 
-        // Pass `env` so an opt-in Cloudflare AI Gateway (LUNORA_AI_GATEWAY_*)
-        // routes this Workers AI model, letting the gateway compute token +
-        // dollar-cost telemetry. No gateway vars → unchanged (direct Workers AI).
         return ai.model(model);
     }
 

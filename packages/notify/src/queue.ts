@@ -51,13 +51,6 @@ interface PushBroadcastPageOutcome {
      * finished (no further pages, or `filter.limit` is spent). Enqueue it
      * verbatim — it carries the next page's cursor AND, when the job set
      * `filter.limit`, the REMAINING budget.
-     *
-     * This replaces the raw `nextCursor` the runner used to return. Rebuilding
-     * the filter at the call site (`{ ...job.filter, after: nextCursor }`)
-     * forwarded the ORIGINAL `limit` to every message, so a `limit` documented
-     * as an overall audience cap (see {@link SubscriptionFilter.limit}, which
-     * `broadcast` honours as one) became a per-message cap and the walk reached
-     * the entire audience anyway.
      */
     nextFilter?: SubscriptionFilter;
 

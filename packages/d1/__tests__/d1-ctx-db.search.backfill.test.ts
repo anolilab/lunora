@@ -11,12 +11,6 @@ import { createD1Exec } from "./_helpers/node-sqlite-d1";
 /**
  * The backfill's own behaviour, against a real SQLite engine without fts5 — so
  * the portable inverted companion is the one being filled.
- *
- * These cover what the "does the companion have rows?" heuristic used to get
- * wrong: a companion that writes have already populated still needs indexing, a
- * run that stops mid-table must resume rather than declare victory, and running
- * it twice must not double the stored occurrence counts (which would silently
- * skew every relevance score).
  */
 
 const col = (kind: string): ValidatorLike => {

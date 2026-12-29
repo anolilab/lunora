@@ -108,10 +108,7 @@ const parseStorageMetadataRow = (line: string, where: string): StorageMetadataRo
         throw new LunoraError("INTERNAL", `${where}: \`size\` must be a non-negative integer`);
     }
 
-    // `contentType` is the only metadata field that becomes a request header, so
-    // a CR/LF in it crashes the HTTP client with an opaque "Invalid header
-    // value" instead of naming the offending line the way every other field
-    // does.
+    // `contentType` is the only metadata field that becomes a request header.
     if (storageDocument.contentType !== undefined && (typeof storageDocument.contentType !== "string" || !isHeaderSafe(storageDocument.contentType))) {
         throw new LunoraError("INTERNAL", `${where}: \`contentType\` must be a string with no control characters`);
     }

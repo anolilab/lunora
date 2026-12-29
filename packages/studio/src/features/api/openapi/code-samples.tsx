@@ -77,9 +77,7 @@ interface CodeSamplesProps {
 /**
  * The right-rail request samples: a small language switcher (cURL / JavaScript /
  * Lunora client) over the selected operation and the arguments in the console's
- * editor, each copy-paste ready. Mirrors the
- * code panel in Scalar's three-column layout, but rendered with the studio's own
- * primitives — no embedded Vue app.
+ * editor, each copy-paste ready.
  */
 const CodeSamples = ({ operation, server }: CodeSamplesProps): ReactElement => {
     const t = useT();

@@ -3,20 +3,9 @@ import { describe, expect, it } from "vitest";
 import { createNodeShardHost } from "../src/node-shard-host";
 
 /**
- * Plan 267 §4/§5 (S4): `transaction` runs raw `BEGIN`/`COMMIT`/`ROLLBACK`
- * against a single shared connection. Two overlapping `transaction()` calls
- * used to race that connection directly — the second `BEGIN` while the first
- * was still open either threw `cannot start a transaction within a
- * transaction` or, worse, silently interleaved commits/rollbacks.
- *
- * The first fix gave `transaction` a private serialization lane of its own,
- * which closed the `transaction`-vs-`transaction` pair and left the **cross**
- * pair — `runSerialized` against `transaction` — unsynchronized. That is what
- * the second half of this file covers, plus the two compositions the engine
- * actually issues, which a shared lane has to keep working. Every cross-pair
- * test here fails on the two-lane host, one of them by deadlocking, so each
- * carries an explicit timeout: a deadlock has to surface as a red test rather
- * than a suite that never finishes.
+ * `transaction` and `runSerialized` share one re-entrant lane over the single
+ * connection. A regression there can deadlock, so the cross-pair tests carry an
+ * explicit timeout to fail red instead of hanging.
  */
 describe("createNodeShardHost transaction concurrency", () => {
     const createGate = (): { open: () => void; wait: Promise<void> } => {
@@ -162,12 +151,9 @@ describe("createNodeShardHost transaction concurrency", () => {
         try {
             host.sql.exec("CREATE TABLE rows_ (id TEXT PRIMARY KEY)");
 
-            // The shape a `blockConcurrencyWhile` span takes on this host: two
-            // writes with real work between them. On the two-lane host the
-            // second write lands after an unrelated `BEGIN` has opened on the
-            // other lane, so `assertOwnTurn` refuses it and the whole boundary
-            // rejects — with the FIRST write already committed. A caller that
-            // retries the rejection then re-applies it.
+            // The shape of a `blockConcurrencyWhile` span: two writes with real work
+            // between them. A `BEGIN` opening in that gap would reject the boundary
+            // with the first write already committed.
             const resume = createGate();
             const entered = createGate();
             const serialized = host.runSerialized(async () => {
@@ -181,9 +167,8 @@ describe("createNodeShardHost transaction concurrency", () => {
                 return "whole";
             });
 
-            // Started WITHOUT awaiting the boundary, and holding its `BEGIN`
-            // open PAST the point where the boundary resumes — the overlap the
-            // second lane permitted.
+            // Started WITHOUT awaiting the boundary, and holding its `BEGIN` open
+            // PAST the point where the boundary would resume.
             await entered.wait;
 
             const hold = createGate();
@@ -252,7 +237,7 @@ describe("createNodeShardHost transaction concurrency", () => {
                 host.sql.exec("INSERT INTO rows_ (id) VALUES ('B')");
             });
 
-            // The boundary is queued (or, on a two-lane host, already refused) before the transaction ends.
+            // The boundary is queued before the transaction ends.
             await settle();
 
             release();
@@ -261,8 +246,7 @@ describe("createNodeShardHost transaction concurrency", () => {
 
             await serialized;
 
-            // On the two-lane host this row never existed: the write was
-            // refused inside the foreign `BEGIN` and the boundary rejected.
+            // The boundary's write waits for the rollback rather than joining it.
             expect(
                 host.sql
                     .exec<{ id: string }>("SELECT id FROM rows_ ORDER BY id")
@@ -281,9 +265,8 @@ describe("createNodeShardHost transaction concurrency", () => {
         const { dispose, host } = createNodeShardHost();
 
         try {
-            // `ShardRunner.runInTransaction` verbatim. A shared lane that was
-            // not re-entrant would deadlock here, which is the reason this host
-            // grew a second lane in the first place.
+            // `ShardRunner.runInTransaction` verbatim: a shared lane that is not
+            // re-entrant deadlocks here.
             const result = await host.runSerialized(async () =>
                 host.transaction(async () => {
                     host.sql.exec("CREATE TABLE rows_ (id TEXT PRIMARY KEY)");
@@ -314,12 +297,8 @@ describe("createNodeShardHost transaction concurrency", () => {
             // Both compositions the engine stacks on a mutation carrying an
             // `x-lunora-mutation-id` header: `ShardDO.fetch` widens the dispatch
             // into a `runSerialized` span, and `ShardRunner.runInTransaction`
-            // inside it is itself `runSerialized(() => transaction(work))`.
-            //
-            // The two-lane host hangs here forever — the inner `runSerialized`
-            // waits on a `tail` that only settles when the outer closure
-            // awaiting it resolves — and because nothing resets that `tail`, the
-            // wedge outlives the request.
+            // inside it is itself `runSerialized(() => transaction(work))`. The
+            // inner calls must run in place, not queue behind the outer one.
             const result = await host.runSerialized(async () =>
                 host.runSerialized(async () =>
                     host.transaction(async () => {

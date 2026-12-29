@@ -18,22 +18,6 @@ export type { AgentToolEvent, AgentToolEventsApi, AgentToolEventsOptions, AgentT
 export { agentToolEvents } from "./agent-tool-events";
 export type { AuthGateResult, AuthOptions, AuthResult } from "./auth";
 export { auth, authGate } from "./auth";
-
-/**
- * The Angular adapter for Lunora.
- *
- * Thin, idiomatic glue over the framework-neutral `@lunora/client`. Angular
- * signals map directly onto Lunora's per-subscription deltas, so a live query is
- * just a `signal` the WebSocket writes to.
- *
- * `provideLunora` / `LUNORA_CLIENT` / `injectLunoraClient` are the injectable
- * provider carrying one `LunoraClient` (opens its socket lazily), wired once in the
- * application config. `liveQuery` is a live-query `signal` that opens a
- * subscription and updates on every delta, torn down automatically on
- * `DestroyRef.onDestroy`. `mutate` runs a mutation (optimistic updates + offline
- * queue pass through to the client). `connectionStatus` is a `signal` of the
- * aggregate live-socket status.
- */
 export type { ProvideLunoraExtras, ProvideLunoraOptions } from "./client";
 export { injectLunoraClient, LUNORA_CLIENT, provideLunora } from "./client";
 export type { ConnectionStatusOptions } from "./connection-status";

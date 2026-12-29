@@ -112,11 +112,6 @@ describe("createCaptureSink", () => {
     it("says so, once, when there is nowhere to record — never a silent sentinel", async () => {
         expect.assertions(4);
 
-        // The sibling RPC-failure branch below logs; this one returned the same
-        // `uncaptured` sentinel with nothing in the tail. Capture turns on for any
-        // env var matching dev/local/test, so a deploy that ships `NODE_ENV=test`,
-        // or a dev box with no `LUNORA_ADMIN_TOKEN`, swallowed every verification
-        // link, password reset and OTP without a word.
         const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
         const sink = createCaptureSink({
             SHARD: {
@@ -144,8 +139,7 @@ describe("createCaptureSink", () => {
         expect.assertions(2);
 
         const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
-        // 401 (wrong admin token) with a non-JSON body: previously `.json()` threw
-        // or a success id was returned even though nothing was recorded.
+        // 401 (wrong admin token) with a non-JSON body.
         const fetch = vi.fn<() => Promise<{ json: () => Promise<unknown>; ok: boolean; status: number }>>(async () => {
             return {
                 json: async () => {

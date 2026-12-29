@@ -1,16 +1,7 @@
 import { stableStringify } from "@lunora/wire";
 import { describe, expect, it } from "vitest";
 
-/**
- * Plan 355 regression: `stableStringify` used to collapse `undefined`, `null`,
- * `NaN`, `Infinity`, and `-Infinity` all into the same `"null"` string (`JSON
- * .stringify` maps every non-finite number to `null`). That silently colluded
- * distinct cache keys — see `packages/flags/src/flags.ts`'s memo key and
- * `packages/observability/src/metric-buffer.ts`'s series key, both of which key
- * caches on this encoder. This file guards the fix at the encoder level; the two
- * call sites have their own regression tests (`flags.test.ts`,
- * `metric-buffer.test.ts` in `@lunora/observability`).
- */
+// Non-finite numbers must not collapse to "null", or distinct contexts share one cache key.
 describe("stableStringify non-finite number tagging", () => {
     it("encodes NaN, Infinity, -Infinity, and null as four distinct strings", () => {
         expect.assertions(1);

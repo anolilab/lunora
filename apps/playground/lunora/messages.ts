@@ -41,8 +41,6 @@ export const list = query.input({ channelId: v.id("channels"), limit: v.optional
  * mutation handler must be deterministic, so the caller stamps the timestamp
  * (the client's optimistic row, or the welcome workflow's step). Forwarding the
  * client's own value also makes the optimistic and persisted rows agree on it.
- *
- * `.use(rateLimit(...))` caps abusive senders before the write runs.
  */
 export const send = mutation
     .input({

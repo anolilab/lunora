@@ -40,10 +40,7 @@ export const FIREFOX_EXAMPLES: readonly string[] = ["todo-app"];
  *
  * Read by BOTH halves on purpose — the Playwright config, to decide whether to
  * start that example's dev server, and the spec, to skip its tests with a
- * reason the reporter counts. Before that, the config quietly dropped the whole
- * project and logged a `console.warn`: three tests then existed in no run, no
- * report and no required check, and the gate went green having executed them
- * zero times.
+ * reason the reporter counts.
  */
 export const CLOUDFLARE_AUTH_AVAILABLE = process.env.CI !== "true" || Boolean(process.env.CLOUDFLARE_API_TOKEN);
 

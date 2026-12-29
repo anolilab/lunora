@@ -66,9 +66,7 @@ const runLogsCommand = async (options: LogsCommandOptions): Promise<LogsCommandR
     // Default the environment from the `.lunora/project.json` link when the
     // caller didn't pass `--env`, so a linked checkout tails the right env.
     const env = options.env ?? readLinkedProject(cwd)?.env;
-    // Through the canonical resolver, so a project that declares its target in
-    // `lunora.config.*` is tailed on that host: resolving the flag alone sent a
-    // celld project to `wrangler tail` whenever `--target` was omitted.
+    // The canonical resolver honours the target declared in `lunora.config.*`.
     const resolved = resolveTargetOrError(cwd, options.target);
 
     if (resolved.target === undefined) {
@@ -121,13 +119,7 @@ const runLogsCommand = async (options: LogsCommandOptions): Promise<LogsCommandR
 
 /** `lunora logs [worker]` handler (lazy-loaded via the command's `loader`). */
 const execute: CommandHandler<LogsOptions> = defineHandler<LogsOptions>(async ({ argument, cwd, format, logger, options }) => {
-    // `--durable` switches from tailing a live Worker to reading the persisted
-    // `ctx.log` archive (pipelineLogSink → R2) back via R2 SQL — a different data
-    // path with its own credentials, so it forks here before touching wrangler.
-    // `--local` reads the RUNNING dev server's own capture — the one source that
-    // needs no deploy, and so the one the inner loop actually reaches for. Checked
-    // first only because it is the cheaper, more common case; the three sources are
-    // independent and never combine.
+    // `--local` and `--durable` read different sources with their own credentials, so the command forks before wrangler.
     if (options.local === true && options.durable === true) {
         logger.error("logs: --local and --durable are different sources — pass one, not both");
 

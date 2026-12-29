@@ -15,19 +15,10 @@ interface NavLabels {
 
 /**
  * Every navigation string in one place, resolved against the active locale.
- *
- * Lifted out of `StudioLayoutShell` because ~150 lines of translation calls
- * buried the ~40 lines of behaviour that component actually has. Nothing here is
- * logic — it is the studio's copy, and it reads better as a table than as a
- * preamble to a layout.
  */
 const useNavLabels = (): NavLabels => {
     const t = useT();
 
-    // `tabLabel` is MEMOISED, unlike its two siblings: the shell feeds it to the
-    // document-title effect as a dependency, so a fresh object every render would
-    // re-set `document.title` on every render. `t` is stable per locale, so this
-    // rebuilds exactly when the locale changes.
     // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- identity is behaviour: the shell feeds this object to the document-title effect as a dependency, so a fresh one re-sets `document.title` every render
     const tabLabel = useMemo(() => {
         return {

@@ -11,8 +11,6 @@
  * @module
  */
 
-// ── Global ───────────────────────────────────────────────────────────────────
-
 /**
  * A server-authoritative (global) sequence number.
  *
@@ -23,8 +21,6 @@
  */
 // eslint-disable-next-line sonarjs/redundant-type-aliases -- Public API alias that gives the sequence-number namespace a distinct, searchable name.
 export type GlobalSeq = number;
-
-// ── Client ───────────────────────────────────────────────────────────────────
 
 /**
  * A client-originated composite sequence number designed to survive rebase.
@@ -61,8 +57,6 @@ export const isGlobalSeq = (seq: Seq): seq is GlobalSeq => typeof seq === "numbe
  */
 export const isClientSeq = (seq: Seq): seq is ClientSeq => typeof seq !== "number" && "rebaseGeneration" in seq;
 
-// ── InputEvent ───────────────────────────────────────────────────────────────
-
 /**
  * An event that has **not** yet been assigned a sequence number.
  *
@@ -86,8 +80,6 @@ export interface InputEvent<Type extends string = string, Payload = unknown> {
     /** Event type discriminator (e.g. `"chat.messageSent"`). */
     readonly type: Type;
 }
-
-// ── Guards ───────────────────────────────────────────────────────────────────
 
 /**
  * Type guard: check whether `value` is an {@link InputEvent}.

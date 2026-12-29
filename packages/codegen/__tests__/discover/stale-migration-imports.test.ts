@@ -39,9 +39,6 @@ describe(discoverStaleMigrationImports, () => {
         ["firebase", "firebase"],
         ["firebase/firestore", "firebase"],
         ["@firebase/app", "firebase"],
-        // The server-side SDK a migrated backend actually imported. The matcher
-        // is exact-or-`prefix/`, so this does NOT fall out of the `firebase`
-        // entry and needs its own prefix — it was missed until it was listed.
         ["firebase-admin", "firebase"],
         ["firebase-admin/auth", "firebase"],
         ["firebase-admin/firestore", "firebase"],

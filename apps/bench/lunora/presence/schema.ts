@@ -22,21 +22,23 @@
  * Indexes:
  *
  *   - `byTenantRoomSession` — drives the heartbeat upsert lookup (one row per
- *     `(tenantId, roomId, sessionId)`), so re-heartbeats patch instead of
+ *     `(tenantId, roomId, sessionId)`), so re-heartbeats replace it instead of
  *     churning. `sessionId` is client-supplied and `listPresent` exposes it to
  *     every room subscriber, so it is NOT an ownership key on its own — the
- *     heartbeat handler additionally rejects a patch whose existing row belongs
+ *     heartbeat handler additionally rejects a heartbeat whose existing row belongs
  *     to a different `userId`, so a participant can't reuse another visible
  *     `sessionId` to hijack their presence row. Its `(tenantId, roomId)` prefix
- *     also serves the `listPresent` and targeted-`sweep` per-room scans, so no
- *     separate room index is needed (a standalone one would be a redundant prefix).
+ *     also serves the targeted-`sweep` per-room scan, so no separate room index is
+ *     needed (a standalone one would be a redundant prefix).
+ *   - `byTenantRoomLastSeen` — `listPresent`'s index: the room's live rows,
+ *     newest first.
  *
  * Expiry: `.ttl("lastSeen", …)` has each Durable Object's alarm delete its own
  * expired rows. That is what reaches every shard — an organization's rooms live
  * in its shard, while a cron could only run `sweep` on the root one. It
  * also matches by `lastSeen` alone, so it reaches rows written before `tenantId`
  * existed, which every tenant-prefixed lookup misses. The engine keeps its own
- * index on `lastSeen` for the alarm, so the table declares none.
+ * `lastSeen` index for the alarm, separate from the ones declared here.
  */
 import { definePlugin, defineSchemaExtension, defineTable, v } from "lunorash/server";
 
@@ -78,7 +80,7 @@ export const presence = definePlugin("presence", {
                 userId: v.optional(v.string()),
             })
                 // The `(tenantId, roomId)` prefix also covers the per-room
-                // `listPresent`/`sweep` scans — a separate room index would be redundant.
+                // `sweep` scan — a separate room index would be redundant.
                 .index("byTenantRoomSession", ["tenantId", "roomId", "sessionId"])
                 // `listPresent` ranges over live rows here, newest first, so a busy room's cap keeps the newest members.
                 .index("byTenantRoomLastSeen", ["tenantId", "roomId", "lastSeen"])

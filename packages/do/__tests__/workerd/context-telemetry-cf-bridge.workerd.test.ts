@@ -1,24 +1,9 @@
 /**
- * Real-workerd validation for the opt-in Cloudflare custom-spans bridge in
- * {@link createTracer} (trace-fusion piece 2, shipped disabled by #174).
- *
- * The unit suite (`../context-telemetry-cf-bridge.test.ts`) proves the bridge's
- * WIRING against a FAKE `tracing` object in plain Node — it does not prove that
- * `import { tracing } from "cloudflare:workers"` / `tracing.enterSpan` actually
- * exist and run inside a real `workerd` Durable Object. That is exactly the #174
- * caveat this file closes: it drives `createTracer` with the REAL
- * `resolveHostTracing` (a guarded dynamic `import("cloudflare:workers")`,
- * mirroring `shard-do.ts`) both at worker top-level and INSIDE a live DO via
- * `runInDurableObject`, and asserts the bridge is additive — our recorded
- * `SpanEvent`s stay intact whether the CF bridge fires or not.
- *
- * What this harness CAN observe: whether `tracing`/`enterSpan` resolve, that a
- * traced body runs without throwing, that `span.isTraced` is a boolean, and that
- * OUR recorded span tree (parent/child via threaded `parentSpanId`) is unchanged.
- * What it CANNOT observe: Cloudflare's own EXPORTED span tree — there is no
- * collector/tail-worker attached in the pool, so CF's parent-linking of the
- * custom span under the DO's ambient span is not directly introspectable here.
- * Those assertions are called out inline.
+ * The opt-in Cloudflare custom-spans bridge in {@link createTracer} against real `workerd`. The unit suite
+ * (`../context-telemetry-cf-bridge.test.ts`) proves the wiring against a fake `tracing`; this proves that
+ * `cloudflare:workers` `tracing.enterSpan` exists and runs, at top level and inside a live DO, and that our
+ * recorded `SpanEvent`s stay intact. Cloudflare's own EXPORTED span tree cannot be observed: the pool
+ * attaches no collector or tail worker, so CF's parent-linking of the custom span is not asserted.
  */
 import type { HostTracingLike, TracerDeps } from "@lunora/observability";
 import { applyHostRootSpan, createTracer, setHostSpanAttributes } from "@lunora/observability";
@@ -144,9 +129,6 @@ describe("createTracer cloudflare custom-spans bridge (workerd)", () => {
 
         const stub = newShardStub("cf-bridge-on");
 
-        // Everything below executes INSIDE the live Durable Object's async
-        // context, which is where the #174 caveat lived (enterSpan parent-linking
-        // + availability within a DO was unverified upstream).
         const outcome = await runInDurableObject(stub, async () => {
             const recorded: SpanEvent[] = [];
             const isTracedSeen: unknown[] = [];
@@ -195,10 +177,8 @@ describe("createTracer cloudflare custom-spans bridge (workerd)", () => {
             return { isTracedSeen, recorded, result };
         });
 
-        // 1. The traced body ran to completion inside the DO without throwing.
         expect(outcome.result).toBe("parent(child-done)");
 
-        // 2. Both spans were recorded — the bridge is additive, not a replacement.
         expect(outcome.recorded).toHaveLength(2);
 
         const parent = outcome.recorded.find((s) => s.name === "parent.op");
@@ -207,19 +187,13 @@ describe("createTracer cloudflare custom-spans bridge (workerd)", () => {
         expect(parent).toBeDefined();
         expect(child).toBeDefined();
 
-        // 3. OUR recorded parent/child linkage is intact under the real bridge:
-        //    parent hangs off the anchor root, child hangs off the parent. This is
-        //    the nesting the harness CAN observe (our threaded tree). CF's own
-        //    exported span tree is not introspectable here — see the file header.
         expect(parent?.parentSpanId).toBe(anchor.rootSpanId);
         expect(child?.parentSpanId).toBe(parent?.spanId);
 
-        // 4. Attributes we attached post-hoc survived through the bridged path.
         expect(parent?.attributes).toMatchObject({ mode: "live", parentAttr: "p" });
         expect(child?.attributes).toMatchObject({ childAttr: "c" });
 
-        // 5. `span.isTraced` is a real boolean on the platform Span (its concrete
-        //    value depends on whether the runtime is sampling; both are valid).
+        // The value of `isTraced` depends on whether the runtime is sampling; both are valid.
         expect(typeof outcome.isTracedSeen[0]).toBe("boolean");
     });
 

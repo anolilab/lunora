@@ -47,10 +47,6 @@ describe("reportPlatformDiagnostics", () => {
 
         const { lines, logger } = recordingLogger();
 
-        // Both diagnostic kinds are declared `level: "error"` because each drops
-        // or misdirects an emitted surface. Printing that as a warning with a
-        // zero exit is how an app ships built against a surface its target
-        // cannot serve, with CI green the whole way.
         expect(reportPlatformDiagnostics([diagnostic("error", "platform_unknown_target")], logger)).toStrictEqual({
             errors: ["platform_unknown_target happened"],
             warnings: [],
@@ -63,9 +59,6 @@ describe("reportPlatformDiagnostics", () => {
 
         const { logger } = recordingLogger();
 
-        // Returning only the first error dropped the rest from
-        // `lunora verify --format json`'s `errors` — the documented CI gate — so
-        // a consumer saw one reason out of several for an app its target cannot run.
         expect(
             reportPlatformDiagnostics([diagnostic("warn", "a"), diagnostic("error", "b"), diagnostic("error", "c"), diagnostic("warn", "d")], logger),
         ).toStrictEqual({ errors: ["b happened", "c happened"], warnings: ["a happened", "d happened"] });

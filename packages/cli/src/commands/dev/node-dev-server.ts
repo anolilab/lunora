@@ -666,7 +666,6 @@ const startNodeDevWorker = async (inputs: NodeDevWorkerInputs): Promise<NodeDevW
         }
     };
 
-    // The host closes whether or not the listener did: its shard databases must not stay open under the next version.
     // One deadline for the whole shutdown: the responses in flight finish first (the listener stops accepting at once), then the
     // listener closes, ending event streams and WebSockets, then the host drains what is left. The host closes whether or not
     // the listener did: its shard databases must not stay open under the next version.

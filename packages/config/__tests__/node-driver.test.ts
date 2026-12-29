@@ -2,14 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { resolveDeployDriver } from "../src/driver-registry";
 
-/**
- * The Node driver exists so `"target": "node"` resolves and codegen can gate the
- * emitted `ctx.*` surface against `NODE_CAPABILITIES`. What this target cannot
- * serve — containers, declared crons — is reported by that matrix through
- * codegen's `platform_unsupported_feature` diagnostics, which is a path an
- * operator actually reads; the driver's own `infer`/`provision` report was never
- * called by anything and is gone.
- */
 describe("node deploy driver", () => {
     const driver = resolveDeployDriver("node");
 

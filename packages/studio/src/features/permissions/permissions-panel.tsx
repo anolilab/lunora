@@ -22,7 +22,7 @@ interface PermissionsPanelProps {
     readonly runAsIdentity?: boolean;
 
     /**
-     * Loopback-dev gate for the local policy/role scaffolder (plan 025 Item 3).
+     * Loopback-dev gate for the local policy/role scaffolder.
      * The scaffolder writes to `lunora/` + reruns codegen, so it renders only
      * when set — absent from a deployed/read-only studio. Shares the schema
      * editor's capability flag.
@@ -47,13 +47,8 @@ export const PermissionsPanel = ({ functions, runAsIdentity = false, schemaEdita
     // Read only when a click seeds the form, so it needs no render of its own.
     const draft = useRef<ExplainDraft>({ claims: "", functionPath: "", nextRow: "", operation: "", row: "", table: "", userId: "" });
 
-    // The matrix surfaces the covering procedure's REGISTRY PATH per cell
-    // (`<file>:<function>`); "Probe this" seeds the playground with it. The bare
-    // export name would be a different string from every entry in the function
-    // list — the `<select>` would still display the right option (React falls
-    // back to the first when the value matches none) while the probe dispatched
-    // a path the registry has never heard of. The bumped nonce re-applies on
-    // repeat clicks of the same target.
+    // Seed with the registry path (`<file>:<function>`), not the bare export name: the `<select>` would
+    // show its first option while the probe dispatched an unknown path. The nonce re-applies repeat clicks.
     const onProbe = (_table: string, _operation: RlsOperation, functionPath: string): void => {
         if (functionPath !== "") {
             setPrefill((previous) => {

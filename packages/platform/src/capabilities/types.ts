@@ -26,25 +26,10 @@
  * A rating only gates something if `@lunora/codegen` reads it — either through a
  * usage key mapped onto the feature (`CAPABILITY_ROWS` + `CAPABILITY_TO_FEATURE`,
  * for an app-imported `ctx.*` module) or through a `PlatformSignals` entry (for
- * something the app declares in its schema or a declaration file). The
- * gate-bearing keys are:
- *
- * `agents`, `ai`, `aiSearch`, `analytics`, `analyticsSql`, `artifacts`, `browser`, `cloudflareModules`, `commitOrderedTables`,
- * `containerEgressPolicy`, `containerRuntimeScheduling`, `containerSandboxTools`, `containers`,
- * `cronTriggers`, `cronWorkflowTriggers`, `crossShardFanout`, `deliveryAuthorization`,
- * `durableStreams`, `events`, `globalDatabases`, `globalTables`, `hyperdrive`, `images`, `keyValueStore`,
- * `mail`, `objectStorage`, `pipelines`, `queues`, `relationGraph`,
- * `scheduler`, `schedulerInstances`, `secretValues`, `secrets`, `serviceIdentity`, `services`, `topics`, `vectorStore`, `workerLoaders`, `workflowRollback`,
- * `workflowSchedules`, `workflows`.
- *
- * Every other key here — `adminTokenRevocation`, `authJurisdictionMove`, `conditionalWrites`, `dataExportSections`, `edgeRequestMetadata`, `hostTraceFusion`, `httpCache`,
- * `identityProxy`, `localSql`, `logArchive`, `memoryTables`,
- * `objectColumnPaths`, `objectStorageBackups`, `objectStorageCdcArchive`, `pointInTimeRecovery`, `queryExplain`,
- * `serverReactors`,
- * `shardAlarms`, `shardedState`, `shardPlacement`, `shardReadReplicas`,
- * `websocketHibernation`, `alarmRearmBreaker`, `alertRules`, `scheduleRateBreaker`, `deploymentPause` — is
- * **advisory**: rating one `unsupported` omits no surface and warns nobody. It
- * still records parity honestly, which is its job; it is not a gate.
+ * something the app declares in its schema or a declaration file). Those tables
+ * are the list of gate-bearing keys. Every other key is **advisory**: rating one
+ * `unsupported` omits no surface and warns nobody. It still records parity
+ * honestly, which is its job; it is not a gate.
  *
  * # Advisory is not one thing — there are two reasons, and only one is final
  *
@@ -94,21 +79,12 @@
  * to watch: an app DOES declare the feature, codegen CAN see the declaration,
  * and the rating is still consulted by nothing. Codegen already has the shape
  * for exactly this — `PlatformSignals` in `platform-target.ts`, the second gate
- * pass that diagnoses app-declared features with no `ctx.*` capability row
- * (`agents`, `commitOrderedTables`, `containerEgressPolicy`,
- * `containerRuntimeScheduling`, `containerSandboxTools`, `cronTriggers`,
- * `cronWorkflowTriggers`, `crossShardFanout`, `deliveryAuthorization`, `durableStreams`, `events`, `globalDatabases`, `globalTables`, `queues`,
- * `relationGraph`, `schedulerInstances`, `secretValues`, `secrets`, `serviceIdentity`, `services`, `topics`, `vectorStore`, `workflowRollback`,
- * `workflowSchedules`).
+ * pass that diagnoses app-declared features with no `ctx.*` capability row.
  * Promoting one is three lines there: a `PlatformSignals` field, plus its entry
  * in that module's signal-key list and its human-readable label — and then
  * setting the signal from the IR.
  *
- * `commitOrderedTables` was promoted that way: `TableIR.commitOrdered` sits in
- * the same IR that feeds `globalTables`, and until it was read a host rating it
- * `unsupported` emitted the full `.commitOrdered()` surface with no diagnostic
- * and silently lost commit ordering — the one guarantee the feature is.
- * `memoryTables`, `objectStorageBackups` and `objectStorageCdcArchive` remain
+ * `memoryTables`, `objectStorageBackups` and `objectStorageCdcArchive` are
  * weaker instances of the same shape, still unpromoted.
  *
  * **Adding a feature key is therefore half a change.** The other half is a row

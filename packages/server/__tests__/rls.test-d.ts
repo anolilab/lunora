@@ -5,8 +5,6 @@ import { definePolicies, definePolicy, protectPublic, rls } from "../src/index";
  * Type-level proof that `.use(rls(...))` attaches to a procedure whose `ctx.db`
  * is a typed facade, the shape codegen emits, which is not assignable to the
  * runtime writer `rls()` wraps, and that the handler keeps that typed context.
- * Both lines failed to compile while `rls()` returned
- * `Middleware<RlsContextIn, RlsContextIn>`.
  */
 
 interface Note {

@@ -7,11 +7,7 @@ import { devPortsFor } from "../../shared/dev-ports";
  *
  * Vite and the embedded worker share a port, so the browser's `baseURL`, the
  * server `globalSetup.ts` spawns, and the fixtures' direct `fetch`es are all
- * the same origin. They used to be five separate literals behind two env vars —
- * `LUNORA_E2E_BASE_URL`, read only by the Playwright config, and
- * `LUNORA_E2E_WORKER_URL`, read only by the specs — so setting either one sent
- * half the suite to a server the other half was not talking to. One variable,
- * one constant, read by everything.
+ * the same origin.
  */
 const configured = process.env.LUNORA_E2E_BASE_URL ?? `http://localhost:${String(devPortsFor(process.env).playground)}`;
 

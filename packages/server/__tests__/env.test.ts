@@ -220,11 +220,7 @@ describe("defineEnv", () => {
         it("redacts under a PLURAL secret-named key exactly as under its singular", () => {
             expect.assertions(4);
 
-            // The classifier's word list is written in the singular and matched
-            // against the singular of each word, so a key an app spells in the
-            // plural is not a hole in it. It was: only `CREDENTIALS` had been
-            // hand-added, so `AUTH_TOKENS` classified as ordinary config and its
-            // value reached the thrown message — and the logs — verbatim.
+            // Plural spellings must classify like the singular the classifier's word list is written in.
             const weakSecret = ["p@ss", "w0rd!"].join(" ");
             const config = defineEnv({ AUTH_TOKENS: v.number() });
 
@@ -338,11 +334,7 @@ describe("redactSecrets", () => {
     it("leaves an ordinary word merely ending in `key` alone, while still masking the run-together secret forms", () => {
         expect.assertions(5);
 
-        // Bare `key` is NOT a secret word: the classifier splits on `_`/`-`/camelCase
-        // and matches whole words, so `MONKEY`, `sortKey` and `PARTITION_KEY` are
-        // ordinary config. The forms an earlier bare-`key$` rule existed to catch
-        // are covered by name instead (`apikey`, `password`, `token`, …), so
-        // nothing that is actually a credential is lost. See shared/secret-key.ts.
+        // Bare `key` is NOT a secret word, so only the run-together secret forms are masked. See shared/secret-key.ts.
         expect(redactSecrets("MONKEY=banana")).toBe("MONKEY=banana");
         expect(redactSecrets("sortKey=created_at")).toBe("sortKey=created_at");
         expect(redactSecrets("PARTITION_KEY=tenant-1")).toBe("PARTITION_KEY=tenant-1");

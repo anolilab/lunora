@@ -5,22 +5,16 @@
  * A `.global()` (D1) table has no op-log to diff, so the alarm poll loop re-reads
  * the shape's full membership from the global backend every tick and diffs it
  * against the rows last poked to each socket — emitting only the delta (new key →
- * `insert`, changed value → `update`, vanished key → `delete`). That baseline was
- * originally an in-memory `WeakMap`, which a hibernation eviction silently
- * cleared: on the next alarm wake the diff ran against an *empty* baseline, so a
- * row deleted from D1 while the DO slept produced no `delete` poke and lingered
- * on the client forever (a phantom row). Persisting the baseline here makes the
- * diff survive hibernation — the deleted key is still in the stored snapshot, so
- * the next tick emits its `delete`.
+ * `insert`, changed value → `update`, vanished key → `delete`). The baseline is
+ * persisted because hibernation clears memory: against an empty baseline, a row
+ * deleted from D1 while the DO slept produces no `delete` poke and lingers on the
+ * client forever (a phantom row).
  *
  * Keyed by `(connection_id, sub_id)` — the stable per-socket id minted at upgrade
  * (which rides the hibernatable attachment) plus the client subscription id.
  * `members` is the snapshot serialized as a JSON object `{ [rowKey]: valueJson }`,
  * where `valueJson` is the projected row exactly as it was poked (so the next
  * diff compares wire-identical values).
- *
- * Extracted as a cohesive unit (it touches the store only through `SqlExec`);
- * `ctx-db.ts` re-exports these so existing import sites resolve unchanged.
  */
 
 import { LunoraError } from "@lunora/errors";

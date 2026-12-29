@@ -1,4 +1,4 @@
-/** Sends in flight on a broadcast page unless the app sets `concurrency`, and on a retry job always. */
+/** Sends in flight on a broadcast page unless the app sets `concurrency`; always on a retry job and across the tokens of one FCM `send`. */
 const DEFAULT_PUSH_CONCURRENCY = 10;
 
 /**

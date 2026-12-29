@@ -78,22 +78,16 @@ const rpcMethod = (definition: FunctionIR, tag: string): Record<string, unknown>
         ],
         result: {
             name: "result",
-            // `.output()` is the only declared return shape; without it the type
-            // is TS-inferred and absent from the IR, so the schema stays the
-            // permissive placeholder. Downstream generators (`lunora sdk
-            // generate`) key off exactly this: a described-but-untyped schema
-            // becomes an untyped return rather than an empty model.
+            // `.output()` is the only declared return shape. Downstream generators (`lunora sdk generate`)
+            // rely on the placeholder otherwise: described-but-untyped becomes an untyped return, not an empty model.
             // A stream yields chunks over its WebSocket, so no single result is declared for it, whatever
             // an `.output()` validator (which a stream cannot take) would have said.
             schema: definition.output && definition.kind !== "stream" ? validatorIrToJsonSchema(definition.output, "output") : inferredResultSchema,
         },
         summary: `${definition.kind}: ${functionPath}`,
         "x-lunora-function-kind": definition.kind,
-        // The method `description` above is the generic RPC envelope text, so the author's
-        // doc comment travels in its own extension. Present only when the export has one.
+        // The author's doc comment; `description` above is the generic RPC envelope text.
         ...(definition.description ? { "x-lunora-description": definition.description } : {}),
-        // OpenRPC has no first-class tag grouping; surface the file namespace as
-        // an `x-tags` extension so tooling can group methods by module (or source file).
         "x-tags": [{ name: tag }],
     };
 };
@@ -103,7 +97,7 @@ interface OpenRpcEmitInput {
     functions: ReadonlyArray<FunctionIR>;
     /** The app's modules, passed only once it declares one; a method in a module folder is tagged with the module instead of its file namespace. */
     modules?: ReadonlyArray<ModuleIR>;
-    /** `info.version`; defaults to `"0.0.0"` with a TODO when the project version is unknown. */
+    /** `info.version`; defaults to `"0.0.0"`. */
     version?: string;
 }
 

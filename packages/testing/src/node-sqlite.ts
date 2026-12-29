@@ -5,21 +5,12 @@ import { LunoraError } from "@lunora/errors";
 import type { SqlCursor, SqlExec } from "@lunora/shard-engine";
 
 /**
- * Adapts Node's built-in `node:sqlite` engine to the {@link SqlExec} surface
- * that `@lunora/do`'s `createShardCtxDb` / `runShardMigrations` expect from
- * workerd's `SqlStorage`.
+ * Adapts `node:sqlite` to the {@link SqlExec} surface of workerd's `SqlStorage`, so functions run
+ * against a real SQLite build (`json_extract`, expression indexes, UNIQUE, affinity, collation).
+ * A copy of `packages/do/__tests__/_helpers/node-sqlite.ts`, which is private to that package.
  *
- * This is a re-implementation of the test helper that lives at
- * `packages/do/__tests__/_helpers/node-sqlite.ts` — that file is a private test
- * fixture in another package and cannot be imported, so the ~50-line adapter is
- * ported here so `@lunora/testing` runs the user's functions against a real
- * SQLite build (so `json_extract`, expression indexes, UNIQUE constraints, type
- * affinity, and `ORDER BY` collation behave the way they will inside a Durable
- * Object).
- *
- * We never touch `DatabaseSync#exec` (which the repo's secret-scan hook flags) —
- * every statement goes through `prepare(...).all(...)`, which both executes
- * DDL/DML and returns rows for `SELECT`.
+ * Every statement goes through `prepare(...).all(...)`, never `DatabaseSync#exec`, which the
+ * repo's secret-scan hook flags.
  */
 const createSqlExec = (): { close: () => void; sql: SqlExec } => {
     const database = new DatabaseSync(":memory:");

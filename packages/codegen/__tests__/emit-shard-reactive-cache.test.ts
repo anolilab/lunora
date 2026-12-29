@@ -5,13 +5,8 @@ import { emitFunctions, emitShard } from "../src/emit";
 import { emitApp } from "../src/emit-app";
 
 /**
- * The emitted subclass's constructor — the only place `ShardDOOptions` can be
- * supplied, and therefore the only way `@lunora/do`'s per-shard reactive query
- * cache can ever be switched on.
- *
- * It shipped without one: `class extends ShardDOBase {` with no constructor
- * meant `super(state, env)` ran with `options = {}` on every generated shard,
- * so the whole cache was unreachable regardless of what the app configured.
+ * The emitted subclass's constructor is the only place `ShardDOOptions` is supplied, so without it
+ * the per-shard reactive query cache cannot be switched on.
  */
 describe("emitShard — reactive cache wiring", () => {
     it("declares the reactiveCache key on ShardDOConfig", () => {
@@ -32,9 +27,7 @@ describe("emitShard — reactive cache wiring", () => {
     it("always emits a constructor that forwards the config to super(state, env, options)", () => {
         expect.assertions(4);
 
-        // Unconditional: a plain schema (no sourced tables, no TTL sweeps) used to
-        // emit a constructor-free subclass, which is exactly the shape that made
-        // the cache inert.
+        // Unconditional: a plain schema with no sourced tables or TTL sweeps needs it too.
         const emitted = emitShard({ schema: { tables: [], vectorIndexes: [] } });
 
         expect(emitted).toContain("public constructor(state: ShardDOState, env: unknown) {");
@@ -172,11 +165,8 @@ describe("emitApp — reactive cache wiring", () => {
 });
 
 /**
- * The other half of the address-keyed memo. `@lunora/do` widens a cached query's
- * key with the caller's IP only for function paths it has SEEN read `ctx.ip`,
- * and the only thing that reports such a read is this getter. Emitted as a plain
- * field — which is what it was — the mark never fires, the key never widens, and
- * two anonymous callers share one entry with one of their addresses in it.
+ * `ip` must be a marking getter: `@lunora/do` widens a cached query's key with the caller's IP only for
+ * paths it has seen read `ctx.ip`. As a plain field, two anonymous callers share one entry.
  */
 describe("emitShard — ctx.ip marks the reactive-cache read scope", () => {
     it("emits `ip` as a getter that marks the dispatch's read scope", () => {
@@ -188,23 +178,16 @@ describe("emitShard — ctx.ip marks the reactive-cache read scope", () => {
         expect(emitted).toContain(
             "const readIp = (): string | undefined => {\n                noteCallerRead();\n                options.scope?.markIpRead();",
         );
-        // The plain field is what the mark replaced; leaving one behind would
-        // hand handlers an unmarked route to the same value.
+        // A plain field would hand handlers an unmarked route to the same value.
         expect(emitted).not.toContain("\n                ip,\n");
     });
 });
 
 describe("emitShard — every writer reaches the cache", () => {
-    // This is what makes `ctxDbCacheWired: true` safe to emit. That flag turns OFF
-    // the coarse invalidation backstop in `recordChangedTable`, on the promise that
-    // no writer skips the cache hooks. When it was emitted while only the
-    // user-facing ctx spread the tuning, the seven admin/maintenance writers —
-    // studio row edits, TTL sweeps, admin import, CDC apply, external-source pulls,
-    // and the data-migration backfill — wrote without invalidating, and the next
-    // query answered from the pre-write snapshot indefinitely.
+    // `ctxDbCacheWired: true` turns off the coarse invalidation backstop, so it is safe only if every
+    // writer spreads the tuning: one that skips it leaves queries answering from the pre-write snapshot.
     //
-    // Counting rather than matching a fixed list: a writer added later is caught
-    // without anyone remembering to extend this test.
+    // Counting rather than matching a fixed list, so a writer added later is caught.
     it("spreads ctxDbTuning() into every emitted createShardCtxDb call", () => {
         expect.assertions(2);
 

@@ -51,17 +51,8 @@ const aiRawRunInCall = (call: CallExpression, relativePath: string): AiRawRunIR 
 };
 
 /**
- * Discover `ctx.ai.run(model, …)` calls in `lunora/` whose model-id argument is
- * derived from the handler's `args` with no server-side scoping — the
- * `ai_raw_run_escape_hatch` lint input. `ctx.ai.run` is the raw Workers AI
- * binding passthrough, bypassing the typed `ctx.ai.model(...)` + AI-SDK layer
- * (`generateText`/`streamText`/…) entirely — no output cap, no schema. When the
- * model id comes straight from request input, any caller can select an
- * arbitrary model, sidestepping whatever the typed path would have enforced. A
- * fixed literal model, or one scoped by a server-trusted `ctx.*` value, is not
- * recorded; only an arg-derived, unscoped model id (directly, or through one
- * local `const` hop) reaches here. The `inputs` argument is never inspected —
- * see {@link aiRawRunInCall}.
+ * The `ai_raw_run_escape_hatch` lint input: `ctx.ai.run` bypasses the typed `ctx.ai.model(...)` layer
+ * (no output cap, no schema), so request input must not pick the model. See {@link aiRawRunInCall}.
  */
 const discoverAiRawRuns = (project: Project, lunoraDirectory: string): AiRawRunIR[] => collectCallRows(project, lunoraDirectory, aiRawRunInCall);
 

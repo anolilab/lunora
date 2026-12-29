@@ -8,9 +8,6 @@
  * throws naming the offending key rather than degrading to "no mapping": a
  * dropped mapping turns a declared rewrite into a silent pass-through, which is
  * the data corruption the file exists to prevent.
- *
- * That rule was written out twice, and the two copies phrased their errors
- * differently for the same mistake. These three checks are the whole of it.
  */
 import { LunoraError } from "@lunora/errors";
 

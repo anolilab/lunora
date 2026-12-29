@@ -5,13 +5,10 @@
  * How* a companion is stored — FTS5 shadow, portable inverted table, or the
  * engine's own index — lives in `search-layout.ts` behind one interface, so
  * everything here is layout-agnostic: it resolves the layout once and asks it
- * to create, write, or read. That is the seam that used to be a three-way
- * `if/else` repeated at each of those three points.
+ * to create, write, or read.
  *
- * Extracted from `ctx-db.ts` (which was already the largest file in the repo)
- * along the same seam `@lunora/do` uses for its companion/migration/backfill
- * cluster. Everything here reaches the engine through `sql-exec`, never through
- * the store core, so there is no cycle back to `ctx-db.ts`.
+ * Everything here reaches the engine through `sql-exec`, never through the store
+ * core, so there is no cycle back to `ctx-db.ts`.
  */
 
 import { LunoraError } from "@lunora/errors";
@@ -238,19 +235,10 @@ const backfillSearchIndexPage = async (
     }
 
     if (pass.wipe) {
-        // A REBUILD: the stored rows were built under a profile the query side
-        // no longer uses (a changed `language` or `field`, a new analyzer
-        // version), so the walk restarts at the top of the table.
-        //
-        // It deliberately does NOT empty the companion first. Emptying took a
-        // COMPLETE index down to nothing and then refilled it one page per
-        // request — on a large table, thousands of requests answered from an
-        // index covering a fraction of the rows, with the read path querying it
-        // either way; on a `staged` index, which the migration pass never
-        // backfills, it never refilled at all. Every layout replaces a
-        // document's rows in place, so the re-walk converges on the new profile
-        // while each row keeps serving the old one until its turn: stale
-        // analysis on a shrinking suffix, rather than no row at all.
+        // A REBUILD (changed `language`, `field` or analyzer version): the walk restarts at the top.
+        // The companion is deliberately NOT emptied first: every layout replaces a document's rows in
+        // place, so rows keep serving the old profile until their turn. Emptying would take a complete
+        // index to nothing, and a `staged` one, never backfilled by the migration pass, would stay empty.
         //
         // Conditional on the progress it was planned from: a reset abandoned at its deadline can land after a retry
         // reset, walked or finished the same rebuild, and must not send that back to the top. The state is then read
@@ -345,16 +333,8 @@ const ensureSearchCompanions = async (exec: SqlCtxExec, schema: SchemaLike, dial
         // forget the progress row with it, so the walk restarts over a companion
         // that really is empty and the read path refuses until it finishes.
         //
-        // A change to the analysis or the indexed field is NOT that. Those keep
-        // the same columns, so the rows stay readable and the backfill rewrites
-        // each one in place (see `backfillSearchIndexPage`). Dropping there
-        // emptied a complete index — and on a `staged` index, which the
-        // migration pass never backfills, nothing ever refilled it: zero hits on
-        // every request from then on.
-        //
-        // Clearing the row rather than rewriting it also keeps this a one-time
-        // event: the guard needs a profile to be recorded, and there no longer
-        // is one.
+        // A change to the analysis or the indexed field keeps the columns, so the backfill rewrites
+        // those rows in place (`backfillSearchIndexPage`).
         if (recorded.profile !== undefined && layoutOf(recorded.profile) !== layoutOf(profile)) {
             // eslint-disable-next-line no-await-in-loop -- DDL runs sequentially on the shared connection.
             await queryRun(exec, dialect, sql`DROP TABLE IF EXISTS ${sql.identifier(companion)}`);

@@ -8,8 +8,7 @@ import { describe, expect, it } from "vitest";
  * `@lunora/observability` declares `ContextTracer`/`ContextMetrics` structurally
  * rather than importing `@lunora/server`, because the dependency edge runs the
  * other way — the telemetry layer is the lower tier. That leaves two hand-mirrored definitions of one
- * contract, and a mirror with no guard drifts (the studio's `TraceSummary` copy
- * already did, one commit after the shape it mirrors was corrected).
+ * contract, and a mirror with no guard drifts.
  *
  * This package is the natural place to catch it: it is the only one depending on
  * BOTH, so the check costs no new dependency edge. Unlike the `KeysMatch` guards

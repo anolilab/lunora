@@ -137,16 +137,7 @@ const createImportBatcher = (config: ImportBatcherConfig): ImportBatcher => {
             method: "POST",
         });
 
-        // Surface non-2xx as a hard failure — without this the command exited 0
-        // with `inserted` unchanged when the server rejected a batch (auth
-        // failure, 5xx, malformed bearer), silently dropping rows.
-        // `response.json()` could also throw on a non-JSON error body.
-        //
-        // 207 Multi-Status is checked SEPARATELY and before anything reads
-        // `response.ok`, because `ok` is TRUE for 207: a partial import — some
-        // shard the fan-out never reached, its rows in neither `inserted` nor
-        // `errors` — otherwise reported as a clean success at the CLI, which is
-        // exactly the silent-success class this endpoint's 207 exists to remove.
+        // Any non-2xx is a hard failure. 207 has `ok` true, so it is handled separately below.
         if (!response.ok && response.status !== PARTIAL_IMPORT_STATUS) {
             const text = await response.text().catch(() => "<no body>");
 
@@ -171,9 +162,7 @@ const createImportBatcher = (config: ImportBatcherConfig): ImportBatcher => {
     const push = async (row: string): Promise<void> => {
         const rowBytes = Buffer.byteLength(row) + 1;
 
-        // Two ceilings, because `--batch-size` counts rows and says nothing about
-        // how wide they are: 500 documents of a few KiB each is an ordinary table
-        // and a 413 against the endpoint's 1 MiB body cap.
+        // Rows and bytes are separate ceilings: see `MAX_IMPORT_BATCH_BYTES`.
         //
         // The byte ceiling has to be checked BEFORE the row joins the batch.
         // Appending first and flushing after would send a body already one row

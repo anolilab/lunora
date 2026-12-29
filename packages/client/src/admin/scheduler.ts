@@ -150,13 +150,8 @@ export const cancelScheduledJob = async (
 export const listDeadJobs = async (host: AdminHost, { instance }: SchedulerInstanceOptions = {}): ReturnType<LunoraAdminClient["listDeadJobs"]> => {
     host.assertOpen();
 
-    // Walk every page. `/dead` became a bounded, cursored read so a shard
-    // that dead-lettered thousands of jobs over a weekend cannot fail to
-    // serialize them in one response — but the studio's dead-letter panel is
-    // the ONLY view of a permanently-failed job and the only way to requeue
-    // one, so stopping at the first page would hide exactly the backlog the
-    // operator opened it for. Returning `records` alone made this silently
-    // truncate the moment the route grew its limit.
+    // Walk every page: the studio's dead-letter panel is the only view of a
+    // permanently-failed job and the only way to requeue one.
     const records = await collectPages<ScheduleRecord>(
         async (cursor) =>
             (await host.adminFetch(withQuery(SCHEDULED_DEAD_PATH, { cursor, instance }), "GET")) as {

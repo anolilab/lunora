@@ -49,15 +49,7 @@ describe("workers-cache", () => {
         });
     });
 
-    /**
-     * CONFIG-03: the reconciler (auto-bump) and the validator previously each
-     * carried their own `WORKERS_CACHE_MIN_DATE` literal and their own
-     * cache-enabled walk — two copies of the same fact that could silently
-     * drift apart. This is the drift guard: bump a wrangler.jsonc with the
-     * shared reconciler, then feed the RESULT through the shared validator and
-     * assert it raises no cache-date error — proving both agree on the exact
-     * same minimum date.
-     */
+    /** Drift guard: the validator must accept the date the reconciler bumps to. */
     it("the reconciler's auto-bumped date satisfies the validator (reconciler/validator agreement)", () => {
         expect.assertions(4);
 

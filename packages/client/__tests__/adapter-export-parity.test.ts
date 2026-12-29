@@ -8,48 +8,21 @@ import { namedValueExportsOf } from "./lib/named-exports";
 
 /**
  * Cross-adapter export-surface parity for the five framework ports (React,
- * Vue, Solid, Svelte, Angular). It lives here — in `@lunora/client`, not in
- * any one adapter — because `@lunora/client` is the shared core all five
- * depend on and is the non-drifting counterexample this test generalizes
- * from: `@lunora/client/pagination` is imported by every adapter's paginated
- * wrapper and has produced zero parity findings across every audit wave, in
- * contrast to auth-ui's orphaned controllers or the per-adapter `document`/SSR
- * guard gaps. Declaring the required surface once and asserting it here turns
- * "some adapter quietly lost a feature" from an audit finding into a red test.
+ * Vue, Solid, Svelte, Angular). It lives in `@lunora/client`, the core all five
+ * depend on.
  *
- * ## Reading this manifest
+ * Export names are NOT shared across adapters, by design (`use*` for React and
+ * Vue, `create*` for Solid, bare nouns for Svelte and Angular), so
+ * {@link REQUIRED_SURFACE} maps each feature to the per-adapter name.
  *
- * The naming convention is NOT shared across adapters, by design: React and
- * Vue use `use*` (their host framework's idiom), Solid uses `create*`
- * (`createSignal`'s convention), and Svelte/Angular export bare nouns (a
- * store/signal, not a hook-shaped function). So {@link REQUIRED_SURFACE} maps
- * each feature to the actual per-adapter export name rather than asserting a
- * single literal name everywhere — that would be false parity, flagging
- * Solid's `createQuery` as a "gap" next to React's `useQuery` when nothing is
- * actually missing.
+ * A feature is checked against each adapter's public barrel (`src/index.ts`),
+ * except `upload`: its contract is the `./upload` subpath, so the manifest
+ * points at `src/upload.ts` and also checks the adapter's `package.json`
+ * `exports` map for the `subpath`.
  *
- * A feature is checked against each adapter's public barrel (`src/index.ts`)
- * by default. `upload` is the one exception: React barrels it into `index.ts`
- * in addition to its own subpath, but Vue/Solid/Svelte only ever exposed it
- * as the `./upload` subpath (`src/upload.ts`) — never re-exported from the
- * barrel — so this manifest points at that file directly for every adapter
- * rather than manufacturing a barrel gap that was never real.
- *
- * A `{ gap: "…" }` entry is a genuine absence: the export does not exist
- * anywhere in that adapter today. The reason says whether it's a tracked
- * follow-up or a structural non-fit (see `authGates` for Svelte/Angular,
- * which have no JSX-like component model to gate with). Every gap also
- * carries the `name` (and, when it differs from `index.ts`, the `module`) it
- * is gapping, following the same per-adapter naming convention as a real
- * `Export` entry would — so the check can assert that name is still absent.
- * When a gap is later filled, that assertion is what turns red: the whole
- * point is that a stale gap entry does not get to stay green forever just
- * because nobody remembered to delete it (see plan 233 §5.2).
- *
- * `upload`'s adapters also carry a `subpath`: the feature's real contract is
- * the `./upload` package export (`import … from "@lunora/vue/upload"`), not
- * merely the existence of `src/upload.ts`, so the manifest checks the
- * adapter's `package.json` `exports` map for it too.
+ * A `{ gap: "…" }` entry is a genuine absence. It still carries the `name` (and
+ * `module` when it differs from `index.ts`) so the check asserts the export is
+ * still absent: filling the gap turns it red until the entry is updated.
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -409,18 +382,9 @@ const allModulePaths = [
 ];
 
 describe("adapter export-surface parity (react, vue, solid, svelte, angular)", () => {
-    // `ts-morph`'s first parse of a barrel that (transitively) pulls in JSX
-    // source — react's `index.ts` re-exports `Authenticated`/`useLunora` from
-    // `.tsx` files — pays for the checker's cold start, which comfortably
-    // exceeds vitest's default 5s per-test timeout. Paying that cost once
-    // here, for every module the suite will touch, means every individual
-    // `it` below hits the (already-parsed, cached) `Project` and stays fast.
-    // CI gets a much larger ceiling than local: under the full monorepo's
-    // parallel `test:coverage` run — dozens of packages' vitest workers
-    // contending for CPU at once, vs. this file running alone — the same cold
-    // start has measured over 60s in CI (the prior fixed 30s, then 60s,
-    // budgets both proved insufficient there), matching the CI-aware pattern
-    // `packages/codegen/vitest.config.ts`'s `hookTimeout` already uses.
+    // Warm the shared ts-morph `Project` once: its cold first parse (JSX sources included)
+    // exceeds the default per-test timeout. CI's ceiling is much higher because parallel
+    // coverage runs starve the worker of CPU.
     beforeAll(
         () => {
             for (const modulePath of allModulePaths) {

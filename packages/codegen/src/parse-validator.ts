@@ -57,11 +57,7 @@ const applyColumnModifier = (base: ValidatorIR, modifier: string, call: CallExpr
     const column: ColumnMetaIR = { notNull: true, ...base.column };
 
     switch (modifier) {
-        // `.serverDefault(fn)` joins the defaults: it stamps the column from the
-        // request auth on every write and returns `TInsert | undefined`, so the
-        // field is optional on insert for the same reason as the others. It is
-        // also the documented way to make a field non-client-controllable, so
-        // refusing to parse it took a security control down with the build.
+        // `.serverDefault(fn)` stamps the column from the request auth on every write, so it is optional on insert.
         case "$defaultFn":
         case "default":
         case "defaultNow":
@@ -136,11 +132,6 @@ const SCALAR_KINDS = new Set(["any", "bigint", "boolean", "bytes", "date", "geoP
  * compiler must decline the node rather than emit a fast path that accepts a
  * 10,000-character string the interpreted parser rejects.
  *
- * Absent from this set the named ones reached {@link parseBuilderMember} as if
- * `.max` were a validator factory, and codegen ABORTED with `Unsupported
- * validator kind: max` — on a schema column as readily as on an `.input()` arg,
- * so a published, publicly-typed API made the whole app ungeneratable.
- *
  * Kept in sync with `packages/values/src/v.ts` by a test that reads the three
  * interfaces and asserts set equality in both directions — the failure mode of
  * drift here is that hard abort, not a degraded type.
@@ -165,10 +156,7 @@ const METADATA_MODIFIERS = new Set(["meta"]);
  * validation — the only thing the AOT compiler emits — is unaffected either way,
  * so there is nothing here for it to model.
  *
- * Kept separate from {@link METADATA_MODIFIERS} rather than folded in: that set
- * is defined as attaching a JSON Schema fragment, and `.strip()` attaches
- * nothing. Same handling, different reason — and the reason is what the next
- * person needs.
+ * Not in {@link METADATA_MODIFIERS}: that set attaches a JSON Schema fragment and `.strip()` attaches nothing.
  */
 const PARSE_BEHAVIOR_MODIFIERS = new Set(["strip"]);
 
@@ -193,36 +181,19 @@ let shapesRead: Set<ObjectLiteralExpression> | undefined;
 /**
  * Follow a bare identifier to the validator expression its `const` holds.
  *
- * A validator written once and reused — `const vDocumentDoc = v.object({…})`,
- * then `.output(v.union(vDocumentDoc, v.null()))` — used to reach the parser as
- * an `Identifier`, which is not a `CallExpression`, so it fell through to the
- * `{ kind: "any" }` catch-all and rendered `unknown` in the generated api. That
- * left consumers narrowing `unknown` to `{}` and erroring on every property
- * access, and pushed authors toward inlining a 20-field object literal at every
- * call site rather than keeping one source of truth for a table's public shape.
- *
  * Resolved through the SYMBOL (with `getAliasedSymbol` for an import) rather
- * than `getDefinitionNodes`, so a validator imported from a sibling module
- * resolves the same as a local one — go-to-definition would stop at the
- * `ImportSpecifier`.
+ * than `getDefinitionNodes`, which would stop at the `ImportSpecifier`, so a
+ * validator imported from a sibling module resolves like a local one.
  *
- * Applies to every validator position, not just `.output()`: `.input()` shapes,
- * table columns, and nested `v.array(vRow)` / `v.optional(vRow)` arguments all
- * route through {@link parseValidator}, and all degraded the same way.
+ * Applies to every validator position: `.output()` and `.input()` shapes, table
+ * columns, and nested `v.array(vRow)` / `v.optional(vRow)` arguments.
  */
 const resolveValidatorAlias = (identifier: Identifier): Expression | undefined => {
     const symbol = identifier.getSymbol();
     let declaration = (symbol?.getAliasedSymbol() ?? symbol)?.getValueDeclaration();
 
-    // A shorthand property (`{ bounded }`) is its own initializer, so the
-    // identifier reaching here IS the property name — and its symbol is the
-    // PROPERTY, whose declaration is the shorthand assignment rather than the
-    // const it stands for. Resolution stopped there and the field degraded to
-    // `unknown` in the public api surface, while the longhand `{ bounded: bounded }`
-    // spelling of the same thing resolved fine. Silent, and the wrong way round:
-    // `object-shorthand` autofixes the working spelling into the broken one.
-    // `getValueSymbol` is the checker's answer to "what does this shorthand
-    // stand for"; the aliased hop after it covers an imported validator.
+    // A shorthand (`{ bounded }`) has the PROPERTY's symbol; `getValueSymbol` gives the const it stands for,
+    // and the aliased hop covers an imported one. `object-shorthand` autofixes into this spelling.
     if (declaration !== undefined && Node.isShorthandPropertyAssignment(declaration)) {
         const valueSymbol = declaration.getValueSymbol();
 
@@ -253,10 +224,7 @@ const isConstBinding = (initializer: Expression): boolean => {
  * `const` holds (local or imported, via {@link resolveValidatorAlias}), or
  * `undefined` when it cannot be read statically.
  *
- * Sharing an argument record between two procedures — `const sharedArgs = {…}`,
- * then `.input({ ...sharedArgs, extra })` — is the most ordinary thing there is,
- * and the fields behind the spread used to vanish from the generated types with
- * no diagnostic. Callers that cannot resolve one must say so rather than emit a
+ * Callers that cannot resolve a spread record must say so rather than emit a
  * shape that disagrees with the validator the runtime enforces.
  *
  * A property access (`sharedSchema.args`) resolves through the checker to the
@@ -484,14 +452,8 @@ const parseObjectShape = (object: ObjectLiteralExpression): Record<string, Valid
             continue;
         }
 
-        // A shorthand property (`{ status }`, where `status` is a validator held
-        // in a const) is its own initializer. Treating it as "not a property
-        // assignment" dropped the field from the shape with no error anywhere —
-        // the column vanished from `Doc_*`, and an index over it only surfaced
-        // as a confusing `index_references_unknown_field` advisory. Every caller
-        // of this parser (table shapes, `.input()` args, http routes, mutators)
-        // was affected, and `object-shorthand` autofixes plain assignments into
-        // this form, so the loss could arrive from a lint run.
+        // A shorthand (`{ status }`) is its own initializer. Skipping it as "not a property assignment"
+        // silently drops the field from the shape.
         const shorthand = Node.isShorthandPropertyAssignment(property);
 
         if (!shorthand && !Node.isPropertyAssignment(property)) {
@@ -611,11 +573,7 @@ const renderLiteralSource = (node: Node | undefined): string => {
  * the registered resolver (`~standard.types.output`, the same property the
  * runtime's `InferStandardOutput` reads).
  *
- * Without this, every argument behind a `v.from()` typed as `unknown` in the
- * generated api, which broke `ctx.run*` calls, made handler args implicitly
- * `any` under `noImplicitAny`, and gave generated clients untyped arguments.
- * Falls back to a bare `from` node when unrecoverable, so
- * the emitted type is `unknown` exactly as before.
+ * Falls back to a bare `from` node when unrecoverable, so the emitted type is `unknown`.
  */
 const parseFrom = (schemaArgument: Node | undefined, schemaType?: Type): ValidatorIR => {
     if (!schemaArgument || !standardTypeResolver) {

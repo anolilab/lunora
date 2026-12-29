@@ -68,9 +68,7 @@ export const createLocalStore = (
     // Resolve the live subscription for one (fn, args) pair on the mutation's
     // shard via the registry's own composite key — an O(1) lookup that also
     // shares the registry's `shardKey ?? ""` normalization, so a mutation fired
-    // with `undefined` matches a subscription registered with `""` (and vice
-    // versa). Mirrors the single-query `applyOptimisticUpdates` path, which was
-    // likewise converted off an O(N) scan with a strict-`===` shardKey compare.
+    // with `undefined` matches a subscription registered with `""` (and vice versa).
     const findState = (functionRef: string, args: Record<string, unknown>): SubscriptionState | undefined =>
         subscriptions.get(SubscriptionRegistry.key(functionRef, args, shardKey));
 

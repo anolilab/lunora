@@ -23,8 +23,7 @@ const runRegistryViewCommand = vi.fn<typeof RunView>(async () => {
     return { bindings: [], code: 0, deps: [], skipped: [], written: [] };
 });
 
-// The module the handler imports, not the barrel it used to go through — a
-// mock aimed at the barrel no longer intercepts anything.
+// Mock the module the handler imports: a mock of the barrel would not intercept it.
 vi.mock(import("../../src/commands/registry/commands"), async (importOriginal) => {
     return { ...(await importOriginal()), runAddCommand, runBuildIndexCommand, runRegistryViewCommand };
 });

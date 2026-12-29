@@ -64,16 +64,13 @@ describe("otlpSend gzip threshold", () => {
     it("gzips a body that clears the threshold in UTF-8 bytes even when its UTF-16 length does not", async () => {
         expect.assertions(4);
 
-        // "€" is ONE UTF-16 code unit but THREE UTF-8 bytes — the multibyte case
-        // common in `error.message`. This body sits UNDER the threshold by `.length`
-        // (the old heuristic) but well OVER it by byte length (the fix).
+        // "€" is one UTF-16 code unit but three UTF-8 bytes: this body is under the threshold by `.length` and over it in
+        // bytes, which is what the threshold measures.
         const message = "€".repeat(OTLP_GZIP_THRESHOLD - 200);
         const body = { message };
         const json = JSON.stringify(body);
 
-        // Precondition: the old `json.length` check would have SKIPPED gzip…
         expect(json.length).toBeLessThan(OTLP_GZIP_THRESHOLD);
-        // …while the actual byte length clearly warrants it.
         expect(new TextEncoder().encode(json).byteLength).toBeGreaterThanOrEqual(OTLP_GZIP_THRESHOLD);
 
         const fetchMock = vi.fn<typeof fetch>(async () => new Response("ok"));

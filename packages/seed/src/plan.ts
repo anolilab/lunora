@@ -205,19 +205,11 @@ const fkPoolFor = (
  * and it has to be distinct for every row by construction, since a UNIQUE index
  * covers the column.
  *
- * Candidates are ordered `[...alreadyInTheStore, ...earlierRowsOfThisBatch]`
- * and row `localIndex` takes the entry at that position: the list has grown to
- * exactly `existing.length + localIndex` entries by the time the row needs one,
- * so the position is in range whenever the table already holds a row, and every
- * row lands on a different candidate. Taking the pool's LAST entry instead —
- * which is what `fkPool` appends `existingIds` to the end for — handed EVERY row
- * the same pre-existing id and violated the constraint on the second row.
- *
- * With nothing pre-existing the list is just this batch's earlier rows and the
- * position runs off its end; the last of them (the immediately preceding row) is
- * then the one choice distinct for every row. Row 0 of an empty table has no
- * candidate at all and never reaches here — `generateField` has already taken
- * the empty-pool branch.
+ * Row `localIndex` takes position `localIndex` of
+ * `[...existingIds, ...earlierRowsOfThisBatch]`, a different candidate for every
+ * row. With nothing pre-existing that position is past the end, so it takes the
+ * preceding row. Row 0 of an empty table has no candidate and never reaches here
+ * (`generateField` takes the empty-pool branch).
  */
 const selfReferenceParent = (
     table: string,
@@ -328,11 +320,8 @@ const generateField = (field: FieldSpec, context: RowContext): unknown => {
  *
  * An override is the escape hatch: the caller then owns the values, and the
  * planner does not need to know what is stored.
- * @param field The self-referencing field.
- * @param table The table being seeded.
- * @param poolOf The parent pool resolver — for a self-reference this is the
- * table's pre-existing ids, since its own batch has generated none yet.
- * @param tableOverrides Caller-supplied column values for this table.
+ * For a self-reference `poolOf` resolves to the table's pre-existing ids, since
+ * its own batch has generated none yet.
  */
 const assertSelfReferenceDealable = (
     field: FieldSpec,

@@ -1,13 +1,4 @@
-/**
- * The `/_lunora/admin/backup/*` route cluster, extracted from `create-worker.ts`
- * (mirrors `./storage-admin-routes`). Two routes covering the whole of backup
- * retention as an operator touches it: read what would go, then remove it.
- *
- * Every handler is closure-free of the worker's internals — it reaches the
- * admin gate, the worker options and the body reader through the injected
- * {@link BackupAdminRouteDeps}, so this module imports no runtime values from
- * `create-worker` (only its types, erased at build).
- */
+/** The `/_lunora/admin/backup/*` routes. Only types are imported from `create-worker`, so there is no runtime cycle. */
 import type { WorkerOptions } from "./create-worker";
 import { LunoraError } from "./errors";
 import { assertMethod } from "./method-guard";
@@ -40,18 +31,7 @@ const buildBackupAdminRoutes = (deps: BackupAdminRouteDeps): Record<string, (req
         });
     };
 
-    /**
-     * What `backupRetain` would remove on the next prune, computed by the same
-     * selection the prune itself runs.
-     *
-     * A read, and only a read — the deletes live behind the prune route, and
-     * this one calls no code that can delete. It exists because retention's
-     * deletes are irreversible and its eligibility rule is genuinely
-     * non-obvious on a real bucket (legacy sidecars carry no marker and are
-     * never eligible), so "let it run and see what is gone" was the only way to
-     * find out. Admin-gated before it reads anything, so an unauthenticated
-     * caller learns nothing about which objects exist.
-     */
+    /** What the next prune would delete. Read-only, and admin-gated before the bucket is read. */
     const handleRetention = async (request: Request): Promise<Response> => {
         assertMethod(request, "GET", "Backup-retention");
 
@@ -61,20 +41,11 @@ const buildBackupAdminRoutes = (deps: BackupAdminRouteDeps): Record<string, (req
     };
 
     /**
-     * Delete the snapshots named in `confirm`, intersected with what is still
-     * past the retention window.
+     * Delete the snapshots named in `confirm`: the only route that removes a backup, never run on a schedule.
      *
-     * The only route that removes a backup. It runs when an operator asks and
-     * never on a schedule — the scheduled backup reports what is past the
-     * window and leaves it there, which is what makes the deletion explicit
-     * rather than a side effect of a backup succeeding.
-     *
-     * `confirm` is required, and that is the safety property: without it the
-     * confirmed list and the deleted list would be two computations separated
-     * by however long a human takes to answer a prompt, and a cron fire in
-     * between would push another snapshot past the window — one the operator
-     * was shown as kept. Naming keys does not grant permission to delete them:
-     * the server re-runs the selection, so anything not eligible is ignored.
+     * `confirm` is required as the safety property: without it, a cron fire while the operator reads the prompt
+     * would push a snapshot they were shown as kept past the window. Naming a key does not grant deleting it:
+     * the server re-runs the selection and ignores anything not eligible.
      */
     const handlePrune = async (request: Request): Promise<Response> => {
         assertMethod(request, "POST", "Backup-prune");

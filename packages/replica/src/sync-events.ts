@@ -72,8 +72,6 @@ import type { TableDiff } from "./table-diff";
  */
 const MAX_BATCHES_PER_CYCLE = 1000;
 
-// ── Types ──────────────────────────────────────────────────────────────────
-
 /**
  * Options for constructing an {@link EventsSync}.
  * @experimental
@@ -170,8 +168,6 @@ export interface EventsSyncOptions {
     pollInterval?: number;
 }
 
-// ── EventsSync ─────────────────────────────────────────────────────────────
-
 /**
  * Periodically polls an event log, replays events through a state machine,
  * converts the resulting state into {@link TableDiff | TableDiffs}, and
@@ -205,24 +201,15 @@ export class EventsSync {
     #appliedSeq = 0;
     #timer: ReturnType<typeof setInterval> | undefined;
 
-    /**
-     * The in-flight poll cycle, or `undefined` when idle. A concurrent
-     * `sync()`/timer tick AWAITS this instead of no-op'ing (REPLICA-08) —
-     * previously a concurrent call returned `0` immediately without waiting
-     * for the in-progress cycle to actually finish.
-     */
+    /** The in-flight poll cycle, or `undefined` when idle. Concurrent `sync()` calls and timer ticks await it. */
     #inFlight: Promise<number> | undefined;
 
     /** The last fetch that timed out, until it settles: while set, no further fetch starts, so a transport that ignores its `signal` cannot pile up requests. */
     #timedOutFetch: Promise<unknown> | undefined;
 
-    // ── Constructor ─────────────────────────────────────────────────────
-
     public constructor(options: EventsSyncOptions) {
         this.#options = options;
     }
-
-    // ── Public API ──────────────────────────────────────────────────────
 
     /**
      * The current watermark — the next `seq` the sync will fetch from.
@@ -274,13 +261,10 @@ export class EventsSync {
         return this.#poll();
     }
 
-    // ── Internal ────────────────────────────────────────────────────────
-
     /**
-     * Entry point for a poll cycle. A cycle already in flight is AWAITED
-     * (not restarted, not no-op'd) so a `sync()` racing a timer tick — or two
-     * concurrent `sync()` calls — observes the real outcome of the one cycle
-     * that actually runs (REPLICA-08).
+     * Entry point for a poll cycle. A cycle already in flight is awaited, so
+     * concurrent `sync()` calls and timer ticks observe the outcome of the one
+     * cycle that runs.
      */
     async #poll(): Promise<number> {
         if (this.#inFlight) {
@@ -357,23 +341,12 @@ export class EventsSync {
      * diff for that batch has been mirrored — it is the last statement of the
      * iteration, reached only on full success.
      *
-     * ## Atomicity on failure — retry the whole batch from a clean state
+     * ## Atomicity on failure
      *
-     * If any stage throws (`applyEvents`, `getTableDiffs`, or a
-     * `mirror.applyDiff` partway through the fan-out), control falls to the
-     * catch: the error is surfaced via `onError`, the cycle stops, and the
-     * watermark is left exactly where the last fully-mirrored batch put it. The
-     * next poll therefore re-fetches the SAME batch from the same watermark and
-     * re-derives the still-missing diffs.
-     *
-     * This is safe — and lossless — precisely because `getTableDiffs` is
-     * required to be idempotent (recompute-from-current-mirror-state, no
-     * one-shot cursor; see its contract). A partial mirror write on the failed
-     * attempt leaves the mirror ahead for the diffs that landed; the retry's
-     * `getTableDiffs` returns exactly the diffs still missing, and
-     * `mirror.applyDiff` is itself idempotent (deterministic `deriveInsertId`).
-     * No un-mirrored diff suffix is ever stranded, and the watermark never
-     * advances past a diff the mirror never received.
+     * A throw ends the cycle through `onError` with the watermark unmoved, so
+     * the next poll retries the whole batch. That is lossless because
+     * `getTableDiffs` is idempotent (see its contract), and so is
+     * `mirror.applyDiff` (deterministic `deriveInsertId`).
      */
     async #pollOnce(): Promise<number> {
         // A fetch that timed out is still running: starting another would stack requests behind it.
@@ -392,21 +365,10 @@ export class EventsSync {
                     return total;
                 }
 
-                // ── Whole batch as ONE atom ───────────────────────────────
-                // Any throw below skips the watermark advance and lands in the
-                // catch: the watermark stays put and the next poll re-fetches
-                // and (via the idempotent getTableDiffs) re-derives the missing
-                // diffs.
-                //
-                // Only the events this sync has not already replayed reach
-                // `applyEvents`. A batch whose replay SUCCEEDED and then failed
-                // downstream (`getTableDiffs`, or a `mirror.applyDiff` partway
-                // through the fan-out) is re-fetched from the unmoved watermark,
-                // and handing it to the state machine a second time would apply
-                // the same events twice — only `getTableDiffs` is required to be
-                // idempotent, `applyEvents` is not, and it has no rollback. A
-                // replay that THREW is not recorded, so that batch is still
-                // retried whole (the state machine's own atomicity, unchanged).
+                // Replay only events at or above `#appliedSeq`: `applyEvents` is not
+                // idempotent and has no rollback, while a batch that fails after its
+                // replay is re-fetched from the unmoved watermark. A replay that threw is
+                // not recorded, so that batch is retried whole.
                 const fresh = events.filter((event) => event.seq >= this.#appliedSeq);
 
                 if (fresh.length > 0) {

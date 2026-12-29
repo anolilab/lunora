@@ -136,14 +136,8 @@ const insertSchemaExtension = (source: string, key: string): InsertSchemaExtensi
 
     const sourceFile = project.createSourceFile("schema.ts", source, { overwrite: true });
 
-    // Second idempotency gate, and the one that matters in practice: the markers
-    // only exist in files a previous `add` wrote, and NO template or registry item
-    // ships them — `templates/standalone/lunora/schema.ts` already imports and
-    // chains `ratelimit` by hand. Splicing in a second `import { ratelimit }`
-    // there produced a hard `SyntaxError: Identifier 'ratelimit' has already been
-    // declared` while the command reported "merged .extend(...)" and exited 0.
-    // Read off the AST rather than the raw text so a `ratelimit` inside a comment
-    // or string does not count as a binding.
+    // Templates import and chain extensions by hand, without markers, so a second import would be a SyntaxError.
+    // Read bindings off the AST so a name in a comment or string does not count.
     if (bindsIdentifier(sourceFile, key)) {
         return { ok: false, reason: "already-applied" };
     }
@@ -161,22 +155,10 @@ const insertSchemaExtension = (source: string, key: string): InsertSchemaExtensi
         return { ok: false, reason: "non-object-argument" };
     }
 
-    // Splice the chained `.extend(...)` in via raw-text insertion at the end of
-    // the full `defineSchema(...).extend(...)…` chain (before the statement
-    // terminator `;`). Works for both `const schema = defineSchema(...)` and
-    // `export default defineSchema(...)` — we resolve the chain end from the call
-    // itself rather than a variable binding. We avoid ts-morph's `replaceWithText`
-    // here because re-printing a chained expression with trailing line-comments
-    // confuses the parser on a second pass; raw splicing keeps the managed markers
-    // as plain trivia. A trailing newline after the end-marker keeps the `;` on its own line.
-    //
-    //
-    // The chain's AST end is the `)` of the previous item's `.extend(...)`, which
-    // sits BEFORE that item's own end marker (trivia is not part of the node), so
-    // splicing there nested every new block inside the last one. When end markers
-    // trail the chain — before the `;`, as this function writes them, or after
-    // it, where Prettier moves the last one — they are re-emitted ahead of the
-    // new block and the `;` goes last.
+    // Splice the `.extend(...)` as raw text after the chain (`const x =` or `export default`): ts-morph's `replaceWithText`
+    // re-prints a chain with trailing line comments so it no longer parses. An item's end marker is trivia after the chain's
+    // AST end, before the `;` or (moved by Prettier) after it, so trailing end markers are re-emitted ahead of the new
+    // block; splicing at the end alone would nest it inside the previous one.
     const chainEnd = outermostChainExpression(defineSchemaCall).getEnd();
     const tail = TRAILING_TERMINATOR_AND_END_MARKERS.exec(sourceFile.getFullText().slice(chainEnd))?.[0] ?? "";
     const trailingEndMarkers = tail.match(END_MARKER) ?? [];

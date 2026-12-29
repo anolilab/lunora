@@ -29,39 +29,16 @@ const emitVectorFragments = (
     // with no `.shardBy()`'d vector table emits the bare call, unchanged.
     const vectorNamespaceField = hasShardedVectors ? "            const vectorShardKey = this.currentShardKey();\n" : "";
     const vectorNamespaceOption = hasShardedVectors ? "namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey, " : "";
-    // Read-side counterpart to `vectorNamespaceOption`: threaded into
-    // `createContextVectors` so `ctx.vectors` (query/getByIds/deleteByIds/
-    // upsert/upsertNow) defaults to this DO's own namespace too — otherwise
-    // `ctx.vectors.query` searches every tenant's vectors (namespace-less
-    // Vectorize queries match the whole index) even though the auto-sync
-    // write hook above is already scoped.
+    // Read side: `createContextVectors` needs the same namespace, since a namespace-less Vectorize query
+    // matches the whole index. The sentinel mapping alone is not safe here. A write event only fires for a
+    // table this instance owns, but `ctx.vectors` is one facade over EVERY index and takes any index name,
+    // so a root-instance call could search or mutate every tenant's vectors in a sharded index.
+    // `shardedIndexNames` makes the adapter throw on that call, while root-scoped indexes stay
+    // namespace-less. Both keys are omitted without a sharded vector index.
     //
-    // This does NOT simply mirror `vectorNamespaceOption`'s sentinel mapping,
-    // for a reason specific to the read side: `ctx.vectors` is a single flat
-    // facade over EVERY declared vector index (root-scoped and sharded tables
-    // alike — `config.vectors(env)` registers them all in one map), reachable
-    // from ANY DO instance. The write hook is safe to map `ROOT_SHARD_NAME` to
-    // `undefined` unconditionally because a write event only ever fires for a
-    // table THIS instance owns (a sharded table's rows never reach the root
-    // instance) — but a read/explicit-write call takes an arbitrary index name
-    // from application code, so the SAME mapping on `ctx.vectors` would let a
-    // namespace-less call from the root instance reach a SHARDED index and
-    // search/mutate every tenant's vectors, in a mixed schema (some vectorized
-    // tables `.shardBy()`'d, others root-scoped). `shardedIndexNames` tells the
-    // adapter exactly which indexes `namespace` is a valid default for, so a
-    // root-instance call against a genuinely root-scoped index stays
-    // namespace-less (correct — unchanged), while the same call against a
-    // sharded index throws (see `createContextVectors`'s docblock) rather than
-    // silently defaulting to "every tenant". The two namespace keys are gated on
-    // `hasShardedVectors` so an unsharded (or no-vectors) schema carries neither.
-    //
-    // `deferAfterCommit` is emitted unconditionally, sharded or not: it is what
-    // makes `ctx.vectors.upsert` mean what `MutationCtx` documents it to mean —
-    // held until the mutation's transaction COMMITS, so a handler that upserts a
-    // vector and then throws does not leave one behind for a row that was rolled
-    // back. `upsertNow` keeps writing inline, which is the distinction the two
-    // names carry. Same host primitive the auto-sync hook goes through below, so
-    // a manual upsert and the hook it sits next to drain in one ordered queue.
+    // `deferAfterCommit` is always emitted: it holds `ctx.vectors.upsert` until the mutation COMMITS, as
+    // `MutationCtx` documents (`upsertNow` writes inline). The auto-sync hook uses the same primitive, so
+    // both drain in one ordered queue.
     const namespaceOptions = hasShardedVectors
         ? [
               "namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey",

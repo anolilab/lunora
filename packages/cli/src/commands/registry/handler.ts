@@ -36,9 +36,7 @@ const execute: CommandHandler<RegistryOptions> = defineHandler<RegistryOptions, 
     }
 
     if (subcommand === "list") {
-        // Forwarded, like `add` and `view` do: `sourceGateError` is one message and
-        // one rule across all three, and dropping the override here made `list` the
-        // only subcommand that refused a custom `--source` with no way to accept it.
+        // `list` forwards the same source flags as `add` and `view`, so `sourceGateError` is one rule for all three.
         return runAddCommand({
             allowUnsafeSource: options.allowUnsafeSource === true,
             cwd,

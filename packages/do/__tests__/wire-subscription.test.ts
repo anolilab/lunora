@@ -14,7 +14,6 @@ describe("subscription list deltas carry bytes/bigint", () => {
         const next = [{ _id: "a", blob: new Uint8Array([7, 8]).buffer, count: 2n }];
         const frames: string[] = [];
 
-        // Pre-change this would have thrown on the bigint row.
         const deltas = subscriptionListDeltas(previousJson, next, "counters", frames);
 
         expect(deltas).toStrictEqual([{ key: "a", op: "update", row: next[0], table: "counters" }]);

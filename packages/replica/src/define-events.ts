@@ -34,8 +34,6 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 
 import type { InputEvent } from "./seq";
 
-// ── Helpers ──────────────────────────────────────────────────────────────
-
 /** Map a namespace-and-name pair to a qualified event type string. */
 type QualifiedType<Ns extends string, Name extends string> = `${Ns}.${Name}`;
 
@@ -195,8 +193,6 @@ const payloadParserOf = (type: string, schema: unknown): ((payload: unknown) => 
     return (payload) => validatePayload(type, bound, payload);
 };
 
-// ── Factory result type ──────────────────────────────────────────────────
-
 /**
  * A factory function that creates an {@link InputEvent} for a specific event type.
  *
@@ -228,8 +224,6 @@ export type EventsDefinition<TDefinition extends Record<string, Record<string, u
     /** Type-level map of event type → payload shape. Useful for generic code. */
     readonly _types: EventTypeMap<TDefinition>;
 };
-
-// ─── Implementation ──────────────────────────────────────────────────────
 
 /** Options accepted by {@link defineEvents}. */
 export interface DefineEventsOptions {
@@ -275,7 +269,6 @@ export const defineEvents = <TDefinition extends Record<string, Record<string, u
         for (const name of Object.keys(events)) {
             const qualifiedType = `${prefix}${namespace}.${name}`;
 
-            // Store the type mapping for _types
             typeMap[qualifiedType] = undefined;
 
             // The only place the declared schema is in scope: the log (and the DO behind it) stores

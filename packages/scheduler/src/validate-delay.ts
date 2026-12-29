@@ -16,9 +16,7 @@ import { MAX_SCHEDULED_FOR_MS } from "./scheduler-do";
  * Exported because four surfaces enforce it — `createScheduler().runAfter`,
  * `createWorkpool().enqueue`, `@lunora/server`'s deferred-schedule facade (which
  * must reject BEFORE the transaction commits, not at flush time) and
- * `@lunora/testing`'s fake scheduler. They used to restate it and threw three
- * different codes between them, so a test written against the harness caught one
- * code while production threw another.
+ * `@lunora/testing`'s fake scheduler.
  * @param delayMs the delay to validate
  * @param surface what to name in the message — the call the delay was passed to (e.g. `"ctx.scheduler.runAfter"`)
  * @param argument the caller's argument to name in the message; `runAt` converts its absolute `date` to a delay and passes that name through so the answer points at what was actually written

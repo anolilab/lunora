@@ -93,14 +93,6 @@ class CdcMeta {
      * archives nothing — nobody is left to present the proof. A shard with no
      * subscribers, no connector, no follower and no archive bucket is the
      * degenerate case of that, and is also the case where nothing is stale.
-     *
-     * **On trusting `sinceSeq`.** It is client-supplied, so a caller that already
-     * knows this shard's epoch can force a bump, and a bump is shard-wide: every
-     * subscriber takes a full snapshot instead of a resume on its NEXT reconnect.
-     * The cost is bounded (the once-per-wake latch below) and deferred — nothing
-     * is pushed and no live subscription is interrupted — and it stays strictly
-     * less than what the same caller can already spend by subscribing without a
-     * `sinceSeq` at all.
      * @returns the freshly minted epoch, to stamp on the frame this verdict produces
      */
     public sealForkedTimeline(): string {

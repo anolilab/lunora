@@ -52,20 +52,17 @@ describe("facade soft delete over the real writer", () => {
 
         await posts.insert({ title: "b" });
 
-        // Soft delete hides from findMany but the row survives.
         await posts.delete(a);
 
         expect(ids(await posts.findMany({}))).toHaveLength(1);
         await expect(posts.count()).resolves.toBe(1);
 
-        // includeDeleted re-includes it; restore makes it live again.
         expect(ids(await posts.findMany({ includeDeleted: true }))).toHaveLength(2);
 
         await posts.restore(a);
 
         await expect(posts.count()).resolves.toBe(2);
 
-        // hardDelete removes it for good.
         await posts.hardDelete(a);
 
         expect(ids(await posts.findMany({ includeDeleted: true }))).toHaveLength(1);

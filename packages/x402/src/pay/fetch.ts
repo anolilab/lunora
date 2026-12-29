@@ -2,18 +2,6 @@
  * The pay-rail fetch builder: turns an {@link X402PayConfig} into a
  * payment-enabled `fetch` that transparently answers `402 Payment Required` by
  * signing a `PAYMENT-SIGNATURE` and retrying — all under the wallet's spend policy.
- *
- * Wiring order matters and is deliberately fail-closed. First
- * {@link assertBoundedPolicy} refuses an unbounded policy, and the enforcement hooks
- * are built (they reject a policy whose caps can't be priced) — all before a signer
- * is ever resolved or held. Then {@link registerWallet} resolves the agent signer and
- * registers the scheme. Then `registerPolicy(buildSpendPolicy(...))` narrows the
- * offered requirements to the payable ones (asset gate + per-call cap + allowlists). Finally
- * `onBeforePaymentCreation` enforces the stateful per-run cap and confirmation
- * gate, reserving the amount atomically as soon as it passes (the reservation
- * itself is the record — there is no separate after-hook), and
- * `onPaymentCreationFailure` releases that reservation if the signature itself
- * later fails.
  */
 import { x402Client as X402Client } from "@x402/core/client";
 import { wrapFetchWithPayment } from "@x402/fetch";

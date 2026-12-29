@@ -171,24 +171,10 @@ const jsonSchemaFromNode = <TNode>(node: TNode, reader: SchemaNodeReader<TNode>,
                 return { items: inner === undefined ? {} : jsonSchemaFromNode(inner, reader, side), type: "array" };
             }
             case "bigint": {
-                // A DECIMAL STRING, not a JSON number. `type: "integer"`
-                // advertised the one JSON form the parser definitely refuses,
-                // and truncated past 2^53 besides.
-                //
-                // Read this the way `bytes` and `date` above and below are
-                // read: it names the PAYLOAD's form, not a body that validates
-                // end to end. The actual RPC carrier is the wire codec's tagged
-                // array — `["$lunora.wire$", "bigint", "5"]`, decoded by
-                // `decodeWire` before the parser sees it — so a bare `"5"` no
-                // more satisfies `v.bigint()` than a bare `5` did. `bytes`
-                // (`contentEncoding: "base64"`) and `date` (`type: "integer"`)
-                // describe their decoded payloads the same way; a schema that
-                // described the tagged array instead would have to change all
-                // three, and nothing consumes a tuple schema here today.
-                //
-                // What this buys is the decimal string being the spelling a
-                // bigint actually travels as, everywhere it is written down —
-                // the tagged payload's third slot, `v.literal(5n)`'s `const`.
+                // A decimal string: like `bytes` and `date`, this names the decoded
+                // payload's form. On the wire a bigint is the tagged array
+                // `["$lunora.wire$", "bigint", "5"]`, which `decodeWire` decodes
+                // before the parser sees it.
                 return { format: "int64", type: "string" };
             }
             case "boolean": {
@@ -233,10 +219,7 @@ const jsonSchemaFromNode = <TNode>(node: TNode, reader: SchemaNodeReader<TNode>,
             }
             case "record": {
                 const value = reader.valueChild(node);
-                // The key validator is enforced at runtime (`v.record(v.string().pattern(…), …)`
-                // rejects a non-matching key), so it belongs in the schema as
-                // `propertyNames` — reading only the value child left the spec
-                // unable to express a constraint the server requires.
+                // The key validator is enforced at runtime, so it is emitted as `propertyNames`.
                 const key = reader.keyChild(node);
 
                 return {
@@ -278,11 +261,9 @@ const jsonSchemaFromNode = <TNode>(node: TNode, reader: SchemaNodeReader<TNode>,
  * True when the parser accepts this node's field ABSENT — the only honest test
  * for whether a key is optional.
  *
- * `kind === "optional"` used to be the whole test, which called two kinds
- * required that parse `{}` happily: `v.any()` (its parser returns `undefined`
- * unchanged) and a `v.union(...)` with an optional or `any` member (the union
- * tries members, one of which accepts `undefined`). A contract that requires a
- * field the server does not cannot be satisfied by a generated client.
+ * `kind === "optional"` is not enough: `v.any()` and a `v.union(...)` with an
+ * optional or `any` member also parse absent. A contract that requires a field
+ * the server does not cannot be satisfied by a generated client.
  *
  * Shared beyond JSON Schema's `required`: `@lunora/codegen`'s api emitter runs it
  * over the build-time validator IR to decide `key?: T` vs `key: T`, so the

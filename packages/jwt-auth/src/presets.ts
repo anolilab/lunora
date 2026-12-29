@@ -66,10 +66,6 @@ const presetResolver = (
         token: overrides.token ?? preset.token,
     });
 
-// ---------------------------------------------------------------------------
-// Clerk
-// ---------------------------------------------------------------------------
-
 interface ClerkOptions extends PresetOverrides {
     /**
      * Origins allowed in the token's `azp` claim (the `Origin` of the browser
@@ -278,10 +274,6 @@ const clerk = (options: ClerkOptions): JwtIdentityResolver => {
     });
 };
 
-// ---------------------------------------------------------------------------
-// WorkOS AuthKit
-// ---------------------------------------------------------------------------
-
 interface WorkOsOptions extends PresetOverrides {
     /**
      * Your custom authentication domain (e.g. `auth.example.com`), the same host
@@ -385,10 +377,6 @@ const workos = (options: WorkOsOptions): JwtIdentityResolver => {
     });
 };
 
-// ---------------------------------------------------------------------------
-// Auth0
-// ---------------------------------------------------------------------------
-
 interface Auth0Options extends PresetOverrides {
     /**
      * Accept machine-to-machine and agent access tokens as identities. Off by
@@ -453,10 +441,6 @@ const auth0 = (options: Auth0Options): JwtIdentityResolver => {
         jwksUrl: `${origin}/.well-known/jwks.json`,
     });
 };
-
-// ---------------------------------------------------------------------------
-// Supabase Auth
-// ---------------------------------------------------------------------------
 
 interface SupabaseOptions extends PresetOverrides {
     /**

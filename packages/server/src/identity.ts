@@ -13,15 +13,8 @@
  * the trust boundary (the worker validates a resolver's returned claims against
  * the contract before they become `ctx.auth`). The `__lunoraIdentity` brand lets
  * `@lunora/codegen` discover the declaration statically (like
- * `defineSchema`/`defineShape`), and that emission is now wired end-to-end: the
- * generated `_generated/server.ts` auto-narrows `ctx.auth.getIdentity()`, the RLS
- * policy `ctx.auth.identity`, and the `authorizeShard`/`authorizeFanOut` identity
- * to the declared shape (recovered by the `InferIdentity` helper over the
- * contract's `typeof`), and `_generated/app.ts`
- * imports the contract as a value and wires it onto the worker's `options.identity`
- * so the runtime validation actually fires. You can still bind the type by hand
- * with the `InferIdentity` helper (e.g. as the identity type parameter of a
- * hand-written `createPolicyDsl`), but with codegen it happens for you.
+ * `defineSchema`/`defineShape`), narrow the identity types to the declared shape,
+ * and wire the runtime validation into the worker.
  *
  * The contract is built on `@lunora/values` validators — the same codec/
  * validation machinery every `v.*` arg map uses — rather than the replication
@@ -53,9 +46,8 @@ import { parseValidatorMap, ValidationError } from "@lunora/values";
  * concretely-non-string kind belongs here too.
  *
  * `"from"` is deliberately NOT in this set even though it is a `ValidatorKind`:
- * `v.from` is generic over the wrapped Standard Schema
- * (`packages/values/src/v.ts:1142`), so its inferred type is parametrized rather
- * than concrete — `v.from(z.string())` is a legitimate string `userId`. Denying
+ * `v.from` is generic over the wrapped Standard Schema, so its inferred type is
+ * parametrized rather than concrete — `v.from(z.string())` is a legitimate string `userId`. Denying
  * the kind would reject that working configuration alongside the non-string
  * ones; closing that residual gap needs inspecting the wrapped schema's output,
  * not a kind-level denial.
@@ -146,11 +138,7 @@ export const defineIdentity = <A extends ValidatorMap>(
 ): IdentityContract<InferValidatorMap<A> & { userId: string }> => {
     const map = claims as A;
 
-    // The compile-time guard (`InferValidatorMap<A> extends { userId: string }`) already
-    // rejects a missing / optional / non-string `userId`, but harden the runtime too: a
-    // caller who casts past the type (or builds the map dynamically) must still declare a
-    // required string — reject any concretely non-string validator kind (see
-    // {@link NON_STRING_USER_ID_KINDS}).
+    // Runtime backstop for callers that cast past the type.
     const userIdValidator = map["userId"];
 
     if (userIdValidator === undefined || NON_STRING_USER_ID_KINDS.has(userIdValidator.kind)) {

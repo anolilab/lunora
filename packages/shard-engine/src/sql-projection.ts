@@ -288,14 +288,9 @@ const mayHoldProjectedValue = (validator: KindedValidator): boolean => {
     return isProjectedKind(validator) || kind === "any" || kind === "union" || kind === "from";
 };
 
-// Both codec pairs are exported for `@lunora/sql-store`, which must produce a
-// BYTE-IDENTICAL key on the `.global()` plane — the two planes are compared
-// directly by a parity test, and a second copy of an order-preserving encoding
-// is precisely the thing that drifts. `index-key-codec.ts` shares the float64
-// half for the same reason: the reactive layer decides whether a written row
-// falls inside a live query's range, and it can only get that right if its
-// numeric order IS the stored one. The sign characters and the widths stay
-// module-local: nothing outside needs them now that both halves live here.
+// Both codec pairs are exported for `@lunora/sql-store`, whose `.global()` keys must be byte-identical to these
+// (a parity test compares the planes). `index-key-codec.ts` shares the float64 half: a live query's range order
+// must be the stored order.
 export {
     BIGINT_KEY_DIGITS,
     bigintSqlKey,

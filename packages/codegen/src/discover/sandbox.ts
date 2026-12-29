@@ -26,9 +26,7 @@ const TOOL_FLAGS: Record<string, keyof SandboxUsage> = {
 /**
  * Which sandbox tools a project imports from `@lunora/agent` (main entry or the
  * `/sandbox` subpath), detected by NAMED value import. Drives two things:
- * registering the `sandbox:invoke` dispatcher (ANY of the three tools — an agent
- * whose only sandbox tool was `fsTool` used to be missed here, so every
- * `ls`/`read`/`write`/`rm`/`stat` died on FUNCTION_NOT_FOUND) and provisioning
+ * registering the `sandbox:invoke` dispatcher (ANY of the three tools) and provisioning
  * the `BROWSER` wrangler binding (`browserTool` only — the browser op runs on
  * `ctx.browser` inside the dispatcher, while `fsTool` reads a hand-declared R2
  * bucket). `jsCodeTool` is the exception: it calls the `LOADER` binding off the

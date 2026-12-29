@@ -314,6 +314,8 @@ interface ExportRequest {
     token: string;
 }
 
+const EXPORT_MISSING_URL = "--prod needs a Worker url (refusing to export from the implicit localhost worker)";
+
 /**
  * Resolve the worker this export reads from and the bearer it reads with —
  * every precondition that has to hold before a byte is fetched. Logs the reason
@@ -321,8 +323,6 @@ interface ExportRequest {
  * reasons land in different buckets (a flag combination is usage, a missing
  * bearer is auth). The sibling `import` resolves its request the same way.
  */
-const EXPORT_MISSING_URL = "--prod needs a Worker url (refusing to export from the implicit localhost worker)";
-
 const resolveExportRequest = async (options: ExportCommandOptions): Promise<ExportRequest | Refusal> => {
     if (options.prod && options.url === undefined) {
         options.logger.error(options.missingUrlHint ?? EXPORT_MISSING_URL);

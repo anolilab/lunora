@@ -191,11 +191,6 @@ const followSessionEnvironment = (session: RemoteDataSessionFacts, plan: RemoteP
  * remote temp config (via `configPath`) when — and only when — remote mode is
  * on and a temp config was materialized. A `configPath` the caller already set
  * wins (their explicit choice).
- *
- * Pure decision only — the serve-vs-build gate lives in
- * {@link remoteBindingsPlugin}'s `config` hook, because the resolved Vite
- * `command` is unknown at plugin-factory time. An eager serve check there would
- * always read `command` as undefined and strip `configPath`.
  */
 const withRemoteBindings = (options: CloudflarePluginOptions, plan: RemotePlan): CloudflarePluginOptions => {
     if (!plan.enabled || plan.configPath === undefined) {
@@ -234,47 +229,27 @@ const announceUnwired = (plan: RemotePlan): void => {
 
 /**
  * A `enforce: "pre"` plugin that materializes the remote temp wrangler config
- * and injects it into the cloudflare plugin's `configPath` — but only on a
- * `vite` serve, never a production build (so the deployed worker is never
- * affected) — then disposes the temp file when the dev server tears down.
+ * and injects it into the cloudflare plugin's `configPath` — only on a `vite`
+ * serve, never a production build — then disposes the temp file when the dev
+ * server tears down.
  *
- * Both halves are deferred into the `config` hook, and each deferral closes a
- * defect of its own.
+ * Both happen in the `config` hook. `serve` vs `build` is unknown at
+ * plugin-factory time. And the temp config is a COPY of `wrangler.jsonc`, so it
+ * must be taken after `bindingsProvisionPlugin`'s `config` hook (also `pre`,
+ * registered first) has written the inferred bindings, or the dev worker boots
+ * without them.
  *
- * The command check: at plugin-factory time Vite has not yet resolved `serve`
- * vs `build`, so it has to run here. An eager factory-time check always read
- * `command` as undefined and stripped `configPath`, so remote bindings never
- * activated on `vite dev` at all.
+ * The SAME options object handed to `cloudflare()` is mutated in place: that
+ * plugin reads `pluginConfig.configPath` lazily in its own `config` hook, which
+ * runs after this one.
  *
- * The materialization: the temp config is a COPY of `wrangler.jsonc`, and
- * Lunora provisions the bindings the project's code implies from
- * `bindingsProvisionPlugin`'s own `config` hook — earlier in this same phase,
- * since both are `enforce: "pre"` and that plugin is registered first. (It is a
- * plugin of its own, registered unconditionally, precisely so this copy is not a
- * binding short whenever `validateWrangler` is off — `wranglerValidatorPlugin`
- * only validates, and is registered after this one.) Copying
- * the file at factory time therefore snapshotted it BEFORE that write, and the
- * dev worker booted against a config missing the binding Lunora had just added:
- * a `vite dev` that logged `inferred bindings → AI (Workers AI)`, passed
- * validation, and served a worker with no `env.AI`. That is the remote twin of
- * the local defect the reconcile's move into `config` fixed.
+ * The disposer reads the CURRENT plan, because none exists until `config` has
+ * run. When remote mode was requested but nothing materialized, the plan's
+ * `reason` is logged so the degradation isn't silent.
  *
- * The injection mutates the SAME options object handed to `cloudflare()` in
- * place — the cloudflare plugin reads `pluginConfig.configPath` lazily inside
- * its own `config` hook, which runs after this `enforce: "pre"` one, so the
- * injection takes effect.
- *
- * The disposer reads the CURRENT plan rather than a factory-time capture,
- * because no plan exists until `config` has run.
- *
- * When remote mode was requested but nothing materialized (no eligible binding,
- * no wrangler file, …), the plan's `reason` is logged so the degradation isn't
- * silent.
- *
- * `options` is `undefined` on the BYO path (`cloudflare: false`), where the
- * project constructs `cloudflare()` itself and Lunora has no options object to
- * inject into: the materialized path is printed with what to do with it, rather
- * than leaving `LUNORA_REMOTE` looking like it took effect.
+ * `options` is `undefined` on the BYO path (`cloudflare: false`), where there is
+ * nothing to inject into: the materialized path is printed with what to do with
+ * it.
  */
 const remoteBindingsPlugin = (
     options: CloudflarePluginOptions | undefined,

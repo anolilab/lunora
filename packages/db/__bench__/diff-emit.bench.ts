@@ -23,8 +23,6 @@ import { makeDiffEmit, toMap } from "../src/internals";
  * `sink` deliberately does nothing: this measures the emitter, not a consumer.
  */
 
-// ---- Fixtures ------------------------------------------------------------
-
 interface Row {
     active: boolean;
     id: string;
@@ -102,7 +100,7 @@ const primedCache = ((): Map<string, string> => {
     return cache;
 })();
 
-/** An empty cache, copied per iteration so cold start pays the same setup as the rest. */
+/** An empty cache, copied per iteration because the emitter mutates it. */
 const emptyCache = new Map<string, string>();
 
 /** A fresh emitter whose synced cache already reflects `snapshot`. */
@@ -119,8 +117,6 @@ const steadyEmit = makeDiffEmit<Row>(new Map(primedCache), sink);
 
 /** Prebuilt row list for the `toMap` bench — building it is not what is measured. */
 const rowList = rows(SNAPSHOT_SIZE);
-
-// ---- Benches -------------------------------------------------------------
 
 describe("makeDiffEmit — 500-row snapshot", () => {
     test("cold start (every row an insert)", async ({ bench }) => {

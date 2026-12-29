@@ -82,9 +82,7 @@ export interface PolicyAssertion {
 }
 
 /**
- * Build an in-process assertion harness over a policy set. Reuses the `rls()`
- * middleware's own evaluation primitives, so an assertion is faithful to
- * request-time behaviour by construction.
+ * Build an in-process assertion harness over a policy set, faithful to request-time behaviour (see the file header).
  * @param policies the policy list, typically from `definePolicies([...])`.
  * @param options role registry + procedure `ctx` (see {@link ExpectPolicyOptions}).
  */

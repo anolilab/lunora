@@ -3,10 +3,8 @@
  *
  * Rows are keyed by `(identity, mutation_id)` so a replayed mutation — the same
  * client-issued id under the same identity — is recognised and short-circuited to
- * its cached result instead of re-executing. Extracted from `ctx-db.ts` as a
- * cohesive unit (it touches the store only through `SqlExec`); the migration
- * creates the table, the dispatch path read/writes it, and a scheduler tick trims
- * it. `ctx-db.ts` re-exports these so existing import sites are unchanged.
+ * its cached result instead of re-executing. The migration creates the table, the
+ * dispatch path reads/writes it, and a scheduler tick trims it.
  */
 
 import { sql as dsql } from "drizzle-orm";

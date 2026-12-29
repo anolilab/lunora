@@ -1,10 +1,5 @@
 /**
  * Getting from a registration call to a handler body a feeder can walk.
- *
- * The chain predicates that used to live here moved to `discover/builder-chain.ts`
- * beside the walk they are one-liners over, and `isDatabaseAccessor` to
- * `discover/ast.ts` where three inline copies of it already were. What is left is
- * one concept, which is what the file is now named for.
  */
 import type { ArrowFunction, CallExpression, FunctionExpression, Node as TsNode } from "ts-morph";
 import { Node } from "ts-morph";

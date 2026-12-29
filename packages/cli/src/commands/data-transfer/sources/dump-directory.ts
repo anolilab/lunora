@@ -3,10 +3,7 @@
  * against the operator's mapping.
  *
  * Supabase and Firebase differ only in which files they claim and how a file's
- * bytes decode. Everything around that — matching mapping-named files, excluding
- * the auth dump, erroring on an empty directory, sorting for deterministic
- * output, seeding the parity tally, emitting the auth rows first — was written
- * twice and had already drifted once, losing the `\N` NULL handling on one side.
+ * bytes decode.
  */
 import { basename, join } from "node:path";
 

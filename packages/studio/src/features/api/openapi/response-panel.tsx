@@ -128,10 +128,7 @@ const buildTabs = ({
  * The right-rail response panel: documented response **examples** as status tabs
  * (one per `2xx` / `4xx` … the operation declares, each seeded from its schema)
  * with the live "try it" result folded in as a highlighted `Live` tab the moment
- * a request fires. Mirrors the target reference's right-hand response card — the
- * example sits beside the request sample before you ever send, then the real
- * round-trip (status pill + duration) takes over on send, while the documented
- * examples stay one click away for comparison.
+ * a request fires.
  *
  * Reads the shared {@link useOperationRun} state, so it tracks the request
  * console without prop drilling; the provider is keyed on the operation, so

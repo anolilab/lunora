@@ -31,10 +31,7 @@ export type SqlRow = Record<string, unknown>;
  * The result of one statement: a cursor over its rows.
  *
  * The three members the ENGINE uses are required, because a host that omits one
- * fails at runtime rather than at compile time. That is not hypothetical — an
- * earlier revision of this contract made `toArray` optional and offered a
- * `rowsAffected` nothing reads, which meant a host could satisfy the type and
- * still be unusable.
+ * fails at runtime rather than at compile time.
  *
  * Iteration is part of the contract because read paths stream cursors directly
  * rather than buffering; `toArray` is the buffered form, and `one` is the

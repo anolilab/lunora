@@ -164,15 +164,11 @@ interface AgentChannelTarget {
 }
 
 /**
- * The HTTP handler `dispatchAgentChannel` returns — mount it on a webhook route.
- * @experimental
- */
-
-/**
  * A Worker `fetch`-shaped handler. The Worker `ctx` is required: on Cloudflare
  * the agent is reached as `ctx.exports.<Class>`, so a handler mounted without it
  * could never start a run (from an `httpRouter` route: `handler(c.req.raw,
  * c.env, c.executionCtx)`).
+ * @experimental
  */
 type InboundChannelHandler = (request: Request, env: Record<string, unknown>, context: { exports?: unknown }) => Promise<Response>;
 

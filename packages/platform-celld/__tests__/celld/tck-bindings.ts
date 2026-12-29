@@ -380,10 +380,6 @@ const recordCron = async (controller: ScheduledController, env: BindingEnv): Pro
 
 type BindingResult = { message?: string; status: "failed" | "passed" | "pending"; value?: unknown };
 
-/**
- * `GET /binding/<name>` for the synchronous checks, and the start/poll pairs
- * for the asynchronous ones.
- */
 const passed = async (work: Promise<unknown>): Promise<BindingResult> => {
     await work;
 

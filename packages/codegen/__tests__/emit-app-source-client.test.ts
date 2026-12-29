@@ -4,11 +4,7 @@ import { emitApp } from "../src/emit-app";
 import baseOptions from "./emit-app-options";
 
 describe("emitApp — external-source client resolver", () => {
-    // The shard config's source-client field and the ingest poll that reads it
-    // both shipped, but nothing on the `defineApp()` builder could set the field —
-    // and `createShardDO` is called from the generated `app.ts` and nowhere else in
-    // a `defineApp()` project, which is every template. So a `.source()` table hit
-    // the "no source client resolved for binding" branch on every tick forever.
+    // `createShardDO` is only called from the generated `app.ts`, so the builder must expose the field.
     it("emits the builder method, the field and the config entry for a sourced schema", () => {
         expect.assertions(3);
 

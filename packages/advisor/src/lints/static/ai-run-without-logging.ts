@@ -11,11 +11,8 @@ import { declarationSiteFields } from "../helpers";
  * recording that the call happened there is no way to attribute spend, compare a
  * bad answer against the prompt that produced it, or notice a retry storm.
  *
- * Keyed on whether the handler runs a model at all — bounded or not. An earlier
- * cut reused the `unboundedAiGeneration` / raw-run signals, which meant the
- * correctly-bounded `generateText({ …, maxOutputTokens })` — the common case, and
- * the one this rule exists for — was never flagged, while procedures another lint
- * had already caught were charged twice.
+ * Keyed on whether the handler runs a model at all, so a bounded
+ * `generateText({ …, maxOutputTokens })` is flagged too.
  */
 const aiRunWithoutLogging: Lint = {
     categories: ["PERFORMANCE"],

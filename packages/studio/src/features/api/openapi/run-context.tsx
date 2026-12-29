@@ -62,9 +62,6 @@ interface OperationRunProviderProps {
  * back to a `fetch` of its path. The provider is keyed on the operation by its
  * consumer, so switching operations remounts it with a freshly-seeded editor and
  * a cleared result — no reset effect.
- *
- * This replaces Scalar's embedded "API Client" modal: no portal, no overlay,
- * just in-panel state, so it can never intercept clicks or freeze the studio.
  */
 const OperationRunProvider = ({ children, operation }: OperationRunProviderProps): ReactElement => {
     const t = useT();

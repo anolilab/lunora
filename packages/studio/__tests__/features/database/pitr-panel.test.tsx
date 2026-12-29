@@ -164,10 +164,6 @@ describe("pitrPanel", () => {
     it("names the shard and the target in the restore confirmation", async () => {
         expect.assertions(3);
 
-        // The most destructive action in the studio confirmed with a bare
-        // "Confirm restore" — naming neither which shard it would rewind nor to
-        // when. The Time Travel view is shard-scoped and the operator may have
-        // several open.
         const mock = createMockClient({
             query: (): unknown => ({ current: "bm-current" }) satisfies PitrBookmarkResult,
         });

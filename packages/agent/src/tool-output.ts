@@ -11,10 +11,7 @@
  * Uncapped inputs are ordinary, not exotic: `fsTool`'s `read` returns up to 1 MB
  * and an MCP server's result is whatever the server sends.
  *
- * Shared so the two paths that persist a tool result — the loop's top-level tool
- * dispatch and `codeTool`'s per-step results — cap identically. `codeTool` had
- * the cap from the start and the top-level path did not, which is the wrong way
- * round: the composed path is the bounded one.
+ * Shared so the loop's tool dispatch and `codeTool`'s per-step results cap identically.
  */
 
 /** Max serialized characters kept of a persisted, re-injected tool output. */

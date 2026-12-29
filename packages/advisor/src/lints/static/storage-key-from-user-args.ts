@@ -44,10 +44,6 @@ const storageKeyFromUserArgs: Lint = {
             // it is only reachable server-side (`ctx.scheduler.runAfter`,
             // `ctx.run*`), never by an external request — so "any caller can
             // read/overwrite/delete another user's object" is false there.
-            // eslint-disable-next-line no-secrets/no-secrets -- false positive: this lint's own rule name quoted in prose, not a credential
-            // Mirrors `owner_field_from_args_not_auth`'s identical visibility
-            // split: two real-world hits were both `internalAction`s receiving
-            // a content-addressed storage id minted server-side (issue #284).
             if (access.visibility === "internal") {
                 return emit(storageKeyFromUserArgs, {
                     cacheKey: `storage_key_from_user_args:${access.file}:${access.line.toString()}`,

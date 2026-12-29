@@ -6,12 +6,8 @@ import type { TracerDeps } from "../src/context-telemetry";
 import { createMetrics, createSpanCollector, createTracedFetch, createTracer, dispatchRootSpan } from "../src/context-telemetry";
 
 /**
- * Span redaction (finding b/b′ of plan 276): the span pipeline is the one
- * sink with third-party fan-out (`otlpSink`/`webhookSink`), so its error
- * messages and exception stacktraces must default to the same redacted
- * posture the request log and function-metrics sinks already have —
- * `captureRaw` (dev-only, mirroring `isDevEnvironment`) is the one escape
- * hatch, exactly as `request-log.ts` already established.
+ * The span pipeline fans out to third-party sinks (`otlpSink`/`webhookSink`), so error messages
+ * and stacktraces default to redacted; `captureRaw` (dev-only) is the one escape hatch.
  */
 
 const anchor = { rootSpanId: "root0000root0000", traceId: "trace00000000000000000000000000" };
@@ -438,10 +434,7 @@ describe("span attribute redaction", () => {
 });
 
 describe("ctx.trace start-attribute bound", () => {
-    // The other bypass: start attributes were spread into the recorded span
-    // uncapped, so `ctx.trace(name, fn, req.body)` shipped whatever the client
-    // sent — a high-cardinality bag is what destroys a collector's aggregates,
-    // and the cap only ever covered the post-hoc writers.
+    // An uncapped attribute bag destroys a collector's aggregates.
     it("bounds the start attributes a ctx.trace span records", async () => {
         expect.assertions(3);
 
@@ -477,9 +470,7 @@ describe("createSpanCollector attribute bound", () => {
 
         const { collected, handle } = createSpanCollector({ spanId: "span0000span0000", traceId: anchor.traceId });
 
-        // The `addEvent`/`addLink` failure through the other door: a loop stamping
-        // one attribute per row builds an unbounded bag inside the request and then
-        // tries to ship it to OTLP.
+        // A loop stamping one attribute per row would otherwise build an unbounded bag.
         for (let index = 0; index < 500; index += 1) {
             handle.setAttribute(`row.${String(index)}`, "done");
         }
@@ -489,10 +480,6 @@ describe("createSpanCollector attribute bound", () => {
         expect(collected.attributes["row.499"]).toBeUndefined();
     });
 
-    // The per-item bags on `addEvent`/`addLink` used to skip the bound entirely:
-    // a handler that forwards a request body as event attributes could mint
-    // unbounded keys through a door the "shared by all three writers" claim did
-    // not actually cover.
     it("bounds the per-item attribute bag on addEvent and addLink", () => {
         expect.assertions(4);
 

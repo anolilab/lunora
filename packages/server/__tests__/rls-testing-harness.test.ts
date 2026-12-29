@@ -171,12 +171,8 @@ describe("expectPolicy harness", () => {
         expect(() => expectPolicy(policies).as({ userId: "ada" }).can("insert", "docs", { ownerId: "ada" })).toThrow(/relation predicates are not supported/u);
     });
 
-    // SECURITY (regression): the harness used to take a `roles` array of its own,
-    // so a policy whose DENY branch was gated on a role passed its unit test while
-    // the runtime — which had no `ctx.auth.roles` to populate — never took that
-    // branch and let a suspended caller through. Roles now come off the identity
-    // claims in BOTH places, so the harness cannot express a world production
-    // cannot produce.
+    // SECURITY: the harness takes roles from the identity claim, as the request path does; otherwise a
+    // deny branch gated on a role is unreachable in tests.
     it("sources roles from the identity claim, exactly like the request path", () => {
         expect.assertions(3);
 
@@ -190,7 +186,7 @@ describe("expectPolicy harness", () => {
 
         const suspended = expectPolicy(policies).as({ identity: { roles: ["suspended"] }, userId: "ada" });
 
-        // The deny branch is reachable — pre-fix `auth.roles` was always `[]`.
+        // The deny branch is reachable.
         expect(suspended.can("read", "docs", { ownerId: "ada" })).toBe(false);
 
         // The same caller with no `roles` claim keeps their own rows.

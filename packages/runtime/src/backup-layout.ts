@@ -36,8 +36,7 @@ const BACKUP_MANIFEST_SUFFIX = ".manifest.json";
  * `id` is the ISO timestamp — `2026-06-01T12:00:00.000Z` — and stays that way
  * in the manifest, because it is what `lunora backup restore <id>` matches on.
  * Only the key swaps `:` and `.` for `-`, since both are awkward in file names
- * and object keys. Conflating the two forms is why `restore` used to be
- * documented with an argument it could never match.
+ * and object keys.
  */
 const backupObjectKey = (prefix: string, id: string): string => `${normalizeBackupPrefix(prefix)}lunora-backup-${id.replaceAll(/[.:]/gu, "-")}.ndjson`;
 

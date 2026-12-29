@@ -100,10 +100,7 @@ describe("handleSchemaEditRequest", () => {
 
         writeSchema(SCHEMA);
 
-        // Codegen writes the spec its mode names and REMOVES the other, so an edit
-        // that defaulted to "openapi" deleted the `openrpc.json` an
-        // `apiSpec: "openrpc"` project had just generated — and the next watcher
-        // run put it back, once per edit.
+        // Codegen removes the spec its mode does not name, so a defaulted apiSpec deletes `openrpc.json`.
         const result = handleSchemaEditRequest({
             apiSpec: "openrpc",
             body: { column: "due", kind: "addOptionalColumn", table: "todos", validator: "v.number()" },

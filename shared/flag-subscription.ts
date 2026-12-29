@@ -16,14 +16,8 @@
  * because their effects never run during a server render) and how the resolved
  * value is written back into that framework's reactive primitive.
  *
- * Like the repo's other `shared/` helpers this is deliberately **not** a
- * package: consumers import it by relative path and the bundler (packem/rollup)
- * inlines it — no runtime dependency edge between the adapters. Keep it
- * genuinely zero-dependency (relative/built-in imports only) or inlining
- * breaks; that is why the two `@lunora/client` shapes it needs are mirrored
- * structurally below instead of imported. Consumers must drop
- * `outDir`/`rootDir` from their `tsconfig.json` (a set `rootDir` raises TS6059
- * for this out-of-package file under `tsc --noEmit`).
+ * The two `@lunora/client` shapes it needs are mirrored structurally below rather
+ * than imported, because this file must stay zero-dependency to be inlined.
  */
 
 import { checkFlagSchema, isFlagDefault } from "./flag-schema";

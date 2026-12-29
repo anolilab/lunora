@@ -2,13 +2,13 @@
  * What denotes a handler's `ctx`, resolved by symbol — the ONE resolver every
  * feeder matches a `ctx.<surface>` receiver and a ctx-scoped value through.
  *
- * The spelling `ctx` (any binding) keeps matching exactly as before; on top of
- * it a handler's positional ctx under any name (`(c, args) => c.db…`, a
- * `defineMutator` `server`, a bare-factory `handler`, method shorthand, a
- * `server: impl` / `handler: impl` declared separately), the `ctx` key of a
- * handler's options object (`({ ctx: c })`, `({ ctx: { db } })`), anything
- * destructured from one (`({ db }, args)`, `const { db } = ctx`), and
- * `const` / unreassigned `let` bindings of these, up to {@link MAX_CONTEXT_HOPS}.
+ * Any binding spelled `ctx` denotes it. So does a handler's positional ctx under
+ * any name (`(c, args) => c.db…`, a `defineMutator` `server`, a bare-factory
+ * `handler`, method shorthand, a `server: impl` / `handler: impl` declared
+ * separately), the `ctx` key of a handler's options object (`({ ctx: c })`,
+ * `({ ctx: { db } })`), anything destructured from one (`({ db }, args)`,
+ * `const { db } = ctx`), and `const` / unreassigned `let` bindings of these, up to
+ * {@link MAX_CONTEXT_HOPS}.
  *
  * Two policies read it. Discovery (`mayDenoteContextDatabase`,
  * `contextSurfaceText`, `isContextIdentifier`) fails toward MATCHING: a `let`

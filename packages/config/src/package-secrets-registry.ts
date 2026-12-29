@@ -82,7 +82,6 @@ const CORE_SECRETS: ReadonlyArray<SecretEntry> = [
 const SHARD_RELAY_SECRET_KEY = "LUNORA_RELAY_SECRET";
 /** The value a host's `.dev.vars` carries for the relay key until it is generated. A client's line carries its angle-bracket template instead, so it is never generated. */
 const SHARD_RELAY_HOST_PLACEHOLDER = "replace-with-openssl-rand-hex-32";
-/** The sources of the sources that host a relay-secured DO: the host mints the relay key, a client takes its value. */
 const RELAY_HOST_SOURCES: ReadonlySet<string> = new Set(["@lunora/do:liveStreams", "@lunora/do:shardRegistry", "@lunora/replica:eventLog"]);
 const RELAY_CLIENT_SOURCE = "@lunora/replica:eventLogClient";
 
@@ -390,16 +389,6 @@ const PAYMENT_PROVIDER_SECRETS: ReadonlyArray<{ adapter: string; keys: ReadonlyA
 const describePaymentProviders = (): string => PAYMENT_PROVIDER_SECRETS.map(({ adapter, keys }) => `${keys.join(" + ")} (${adapter})`).join(" or ");
 
 /**
- * Collect all secret entries required by the given set of package names. The
- * order follows the order of `packageNames` (stable, predictable output), and
- * within each package the entries are returned in registry declaration order.
- *
- * Only packages present in {@link PACKAGE_SECRETS_REGISTRY} contribute entries;
- * unknown package names are silently ignored — this makes the call site resilient
- * to future capability flags whose packages have no secrets.
- */
-
-/**
  * Every secret key Lunora can mint a value for locally (a random 32-byte hex,
  * like `openssl rand -hex 32`) — the registry entries whose placeholder is that
  * marker rather than an angle-bracket `<your-…>` one (which means the value comes
@@ -477,6 +466,15 @@ const mintableSecretKeysFor = (packageNames: ReadonlyArray<string>): ReadonlySet
     return keys;
 };
 
+/**
+ * Collect all secret entries required by the given set of package names. The
+ * order follows the order of `packageNames` (stable, predictable output), and
+ * within each package the entries are returned in registry declaration order.
+ *
+ * Only packages present in {@link PACKAGE_SECRETS_REGISTRY} contribute entries;
+ * unknown package names are silently ignored — this makes the call site resilient
+ * to future capability flags whose packages have no secrets.
+ */
 const secretsForPackages = (packageNames: ReadonlyArray<string>): SecretEntry[] => {
     const renames = renamesOf(packageNames);
     const result: SecretEntry[] = [];

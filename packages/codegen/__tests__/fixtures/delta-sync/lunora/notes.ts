@@ -1,7 +1,5 @@
-// Procedures come from the generated `_generated/server` re-export, the way every
-// template and example writes them — importing the bare builders from
-// `@lunora/server` instead leaves the handler context untyped, which only shows
-// up once something compiles the app (and until this fixture, nothing did).
+// Procedures come from the generated `_generated/server` re-export: importing the bare builders from
+// `@lunora/server` instead leaves the handler context untyped.
 import { mutation, query, v } from "./_generated/server.js";
 
 export const list = query.input({ boardId: v.string() }).query(async ({ args, ctx }) => {
@@ -16,19 +14,9 @@ export const add = mutation.input({ body: v.string(), boardId: v.string() }).mut
 });
 
 /**
- * Issue #810: an output whose type reaches codegen through the CHECKER rather
- * than through the validator IR — `v.from(...)` over a `v.object(...)`.
- *
- * `Infer<v.object(shape)>` resolves through `@lunora/values`'s `ObjectShapeType`,
- * a NON-exported alias the checker never prints: it prints the structure it
- * inlined, an intersection of the optional half and the required half. Reading
- * "not exported from its own module" as "printed bare" sent that structure to an
- * expander that reproduces only plain object types, so it declined and the whole
- * output erased to `unknown` — 138 of 692 procedures at once in a real app, with
- * `lunora codegen` exiting 0 and no advisory raised.
- *
- * The golden is the regression test: `api.ts` has to carry the structure here,
- * and `unknown` means the classification went over-broad again.
+ * `v.from(...)` over a `v.object(...)`: the output type reaches codegen through the checker, not the
+ * validator IR, which prints the inlined structure of a non-exported alias. The golden `api.ts` must
+ * carry that structure; `unknown` means the type classification went over-broad.
  */
 export const vNoteSummary = v.object({ title: v.string(), body: v.optional(v.string()) });
 

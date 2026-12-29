@@ -9,18 +9,10 @@
  * minted random value), `@lunora/config`'s wrangler `vars` scanner (what the
  * `plaintext_secret_in_wrangler_vars` advisor flags), `lunora deploy` (which
  * secrets the deployed worker is expected to carry) and `lunora doctor` (which
- * placeholders are reported unset). It lived as copied regexes kept in step by a
- * comment, and they drifted every time: first two of four were taught camelCase
- * and two were not, then the wrangler scanner grew a materially richer rule
- * under the same function name — so `SENTRY_DSN` was a secret to the advisor and
- * ordinary config to `lunora deploy`, which let a non-interactive deploy succeed
- * against a worker that then crashed on the missing secret, while
- * `STRIPE_PUBLISHABLE_KEY` blocked a deploy as a missing "secret".
+ * placeholders are reported unset).
  *
- * It lives in `shared/` rather than in any one package because
- * `@lunora/server` (the app runtime) must not take a build/CLI-layer dependency
- * on `@lunora/config`, and vice versa. Inlined by the bundler, so there is one
- * definition and no dependency edge.
+ * It lives in `shared/` because `@lunora/server` (the app runtime) must not take
+ * a build/CLI-layer dependency on `@lunora/config`, and vice versa.
  *
  * # The rule
  *
@@ -43,11 +35,7 @@
  *
  * Each of the three is checked against the {@link singular} of what it matches,
  * so a PLURAL is not a separate spelling to remember: `TOKENS`, `API_KEYS` and
- * `MYPASSWORDS` classify exactly as their singulars do. The list used to carry
- * `CREDENTIALS` beside `CREDENTIAL` and nothing else, so every other plural —
- * `SECRETS`, `TOKENS`, `PASSWORDS`, `API_KEYS`, `PRIVATE_KEYS`, `SIGNING_KEYS` —
- * read as ordinary config, and `TOKENS=<value>` reached a thrown env error in
- * the clear.
+ * `MYPASSWORDS` classify exactly as their singulars do.
  *
  * …unless the name advertises itself as public ({@link isPublicKeyName}:
  * `PUBLIC` / `PUBLISHABLE`), which wins: `NEXT_PUBLIC_API_KEY` and
@@ -56,12 +44,9 @@
  * # Bare `KEY` is deliberately NOT a secret
  *
  * `PARTITION_KEY`, `IDEMPOTENCY_KEY`, `sortKey` and `MONKEY` are ordinary
- * config. An earlier suffix-only rule (`/(key|password|secret|token)$/i`)
- * treated all four as secrets and defended it as harmless over-redaction — but
- * the deploy pre-flight is not a log line: it turns a "secret" into a *required*
- * secret and refuses a non-interactive deploy without it, so over-matching there
- * blocks a correct deploy. The words above are specific enough not to need the
- * bare suffix, and `SECRET_TAIL` covers the run-together forms it existed for.
+ * config. The deploy pre-flight turns a "secret" into a *required* secret and
+ * refuses a non-interactive deploy without it, so a bare `KEY` suffix would block
+ * a correct deploy; `SECRET_TAIL` covers the run-together forms.
  *
  * Adding a word (say `apikey` under a new spelling) means adding it here, plus a
  * case in each consumer's suite — never a private copy.

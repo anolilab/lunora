@@ -14,32 +14,19 @@
  * same frame-apply path a server `data` frame takes. When a socket finally does
  * open, polling stops and the normal resubscribe handshake takes over.
  *
- * A poll that cannot reach the origin at all (the `fetch` itself rejects) stops
- * polling too. A socket that will not open looks the same whether a proxy is
- * refusing the upgrade or the device has no network, and only a poll tells the
- * two apart. So the fallback reports `"polling"` only once a pass has actually
- * reached the origin. A pass that cannot reach it hands the status back to the
- * socket's own `"connecting"` / `"offline"`, and the next failed connect attempt
- * tries polling again.
+ * A poll that cannot reach the origin (the `fetch` rejects) stops polling: a
+ * socket that will not open looks the same for a refusing proxy and an offline
+ * device, so `"polling"` is reported only once a pass has reached the origin.
+ * Otherwise the status returns to `"connecting"` / `"offline"` and the next
+ * failed connect attempt tries again.
  *
  * # What this is not
  *
- * It is a **degradation, not a second transport**, and the difference is worth
- * stating because the gap it leaves is not obvious from the outside:
- *
- * Only plain live queries are polled — **shapes** (`@lunora/db` collections),
- * **durable streams** and **whispers** are WebSocket-only surfaces with no
- * request/response equivalent to re-run, so they stay dark for as long as the
- * socket does. Freshness is bounded by the interval, not by the write: there is no
- * CDC cursor on this path, so each tick carries a full snapshot and a poll costs
- * what the query costs, repeatedly. And it does not make an app offline-capable —
- * a poll is an HTTP request, so when nothing can reach the origin the offline
- * queue is what carries you, and the status says `"offline"` rather than
- * `"polling"`.
- *
- * So the honest summary for a UI: `"polling"` means *live, but slower and
- * partial*, which is why it is a distinct `ConnectionStatus` rather than being
- * folded into `"connected"`.
+ * A degradation, not a second transport. Only plain live queries are polled; the
+ * WebSocket-only **shapes**, **durable streams** and **whispers** stay
+ * dark. There is no CDC cursor here, so each tick is a full snapshot. It does not
+ * make an app offline-capable; that is the offline queue's job. `"polling"` means
+ * "live, but slower and partial", hence its own `ConnectionStatus`.
  *
  * # Why "failed to open", not "closed"
  *

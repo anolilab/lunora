@@ -127,15 +127,9 @@ export const selectShapeRows = (sql: SqlExec, table: string, effectiveWhere: Whe
  * keyed by id and carrying the decoded document — the per-flush membership
  * probe AND the diff's late-enrichment read in one statement.
  *
- * The two used to be separate: the poke builder read every changed row's full
- * post-image out of the op-log first, then ran an id-only probe to decide which
- * of those documents it was allowed to ship. That decoded N documents to keep
- * the M ≤ N that survived, and the surviving values came from the op-log while
- * their membership came from this table — two sources for one row. Selecting the
- * document here settles both from the same read: a row absent from the result
- * is out of the set (upsert nothing, `delete` the key), and a row present is a
- * member whose current value is right here, already filtered by the predicate
- * the caller is allowed to see through.
+ * A row absent from the result is out of the set (upsert nothing, `delete` the
+ * key); a row present is a member, with its current document already filtered by
+ * the predicate the caller is allowed to see through.
  *
  * An empty `ids` short-circuits to an empty map (a flush that changed nothing
  * this shape cares about) without touching the store.

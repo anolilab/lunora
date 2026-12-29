@@ -45,12 +45,8 @@ const kvUnscopedUserKeyIdor: Lint = {
             // An `internal*` procedure has no untrusted caller by construction —
             // it is only reachable server-side (`ctx.scheduler.runAfter`,
             // `ctx.run*`), never by an external request — so "any caller can
-            // read/overwrite/delete another user's entry" is false there. The
-            // third arg-derived sink to get this split, after
-            // `owner_field_from_args_not_auth` and `storage_key_from_user_args`,
-            // where every real-world hit was an `internal*` procedure handed a
-            // key minted server-side. ERROR is the build-failing tier, so a
-            // false one there aborts `lunora codegen` / `lunora deploy`.
+            // read/overwrite/delete another user's entry" is false there. ERROR fails
+            // `lunora codegen` / `lunora deploy`, so report INFO.
             if (access.visibility === "internal") {
                 return emit(kvUnscopedUserKeyIdor, {
                     cacheKey: `kv_unscoped_user_key_idor:${access.file}:${access.line.toString()}`,

@@ -9,13 +9,8 @@ import { wranglerCodegenInputs } from "../src/cloudflare/wrangler-codegen-inputs
 import { scanWranglerVariablesForSecrets, variableKeyLines } from "../src/cloudflare/wrangler-secret-variables";
 
 /**
- * The key-name classifier is `shared/secret-key.ts` — the SAME function
- * `lunora deploy` builds its required-secrets list from and `@lunora/server`
- * redacts a thrown env error with. This module used to carry a second,
- * materially different rule under the same name, so the cases below are the ones
- * the two disagreed on: a deploy that "succeeded" then crashed on an unset
- * `SENTRY_DSN`, and a deploy blocked as missing a `STRIPE_PUBLISHABLE_KEY` that
- * is meant to ship in cleartext.
+ * The key-name classifier is `shared/secret-key.ts`, the same one `lunora deploy` builds its
+ * required-secrets list from and `@lunora/server` redacts env errors with.
  */
 describe("isSecretKeyName (shared/secret-key)", () => {
     it("treats a whole-word secret name as a secret, whatever the separator convention", () => {
@@ -58,10 +53,8 @@ describe("isSecretKeyName (shared/secret-key)", () => {
     it("classifies a plural exactly as its singular, and a run-together compound key too", () => {
         expect.assertions(10);
 
-        // The list is written in the singular and matched against the singular of
-        // each word. It used to carry a hand-added `CREDENTIALS` and no other
-        // plural, so these six all read as ordinary config — including in the env
-        // error redactor, which scrubs a value only for a secret-named key.
+        // The list is singular and matched against each word's singular; the env error redactor
+        // scrubs only secret-named keys.
         expect(isSecretKeyName("SECRETS")).toBe(true);
         expect(isSecretKeyName("AUTH_TOKENS")).toBe(true);
         expect(isSecretKeyName("DB_PASSWORDS")).toBe(true);

@@ -1,9 +1,4 @@
-/**
- * `lunora doctor`'s CIMD check (plan 461). `workersCimdFetch()` from
- * `@lunora/auth/cimd/workers` fetches client metadata from URLs a client chose,
- * so it only builds when the Worker runs with `global_fetch_strictly_public`.
- * This check finds a deploy that would throw at startup instead.
- */
+/** `lunora doctor`'s CIMD check. */
 import type { WranglerConfig } from "@lunora/config/cloudflare";
 import { GLOBAL_FETCH_STRICTLY_PUBLIC_FLAG } from "@lunora/config/cloudflare";
 

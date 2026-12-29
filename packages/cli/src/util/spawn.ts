@@ -108,7 +108,7 @@ export interface SpawnDescriptor {
 
 export interface SpawnResult {
     code: number;
-    /** The captured stderr, present only when the descriptor set `captureStderr`. */
+    /** The captured stderr, present only when the descriptor set `captureStderr` or `captureStderrSilently`. */
     stderr?: string;
     /** The captured stdout, present only when the descriptor set `captureStdout` or `captureStdoutSilently`. */
     stdout?: string;

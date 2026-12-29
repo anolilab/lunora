@@ -121,27 +121,10 @@ const compileNode = (node: ValidatorIR, inExpr: string, context: EmitContext): N
         return undefined;
     }
 
-    // Decline two classes of node the compiler can't soundly model:
-    //
-    // - `unmodelledRefinement` — a `.check(...)` predicate (a runtime closure the
-    //   IR can't represent), `.email()`, `.pattern(re)`; compiling one would
-    //   silently skip the predicate. A `v.string().max(<literal>)` is the
-    //   exception: its predicate is exactly `value.length <= n`, which the guard
-    //   below emits, so a length-bounded public argument keeps the fast path
-    //   rather than losing it for adding the bound the advisor asks for.
-    // - `sourceText` — an expression the AST→IR step could NOT resolve to a
-    //   concrete validator, most importantly a referenced validator identifier
-    //   (`args: { name: sharedV }` → `{ kind: "any", sourceText: "sharedV" }`).
-    //   The real runtime validator is unknown, so treating it as `v.any()` (an
-    //   unconditional pass-through) would bypass the actual validator and accept
-    //   input the interpreted parser rejects.
-    //
-    // - `unresolvedShape` — a `v.object(...)` whose fields are built at runtime
-    //   (`v.object(makeFields())`): the object build below would rebuild the value
-    //   from the partial shape and drop every field codegen could not see.
-    //
-    // In all three cases keep the function on the interpreted path. Genuine `v.any()`
-    // carries no flag and still compiles to a pass-through below.
+    // Decline what the IR cannot model: `unmodelledRefinement` (a predicate the guard would skip;
+    // `.max(<literal>)` on a string is modelled, so it keeps the fast path), `sourceText` (an unresolved
+    // validator, which treating as `v.any()` would bypass) and `unresolvedShape` (rebuilding the object
+    // would drop the fields codegen could not see). Genuine `v.any()` carries none and passes through.
     if (node.unmodelledRefinement || node.sourceText !== undefined || node.unresolvedShape === true) {
         return undefined;
     }

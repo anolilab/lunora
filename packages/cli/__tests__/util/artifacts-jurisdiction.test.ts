@@ -69,7 +69,6 @@ describe(checkArtifactsJurisdiction, () => {
         const result = await check(namespaceApi(HOSTILE_BODY));
 
         expect(result.message).not.toMatch(TERMINAL_CONTROL);
-        // The plain-value control is "names both jurisdictions on a mismatch and says the namespace has to be recreated".
         expect(result.message).toBe(
             `Artifacts namespace "repos" (binding ARTIFACTS) is in the "${HOSTILE_BODY_INERT}" jurisdiction, but the schema pins data to "eu".`,
         );

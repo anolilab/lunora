@@ -1,13 +1,6 @@
 /**
  * Single source of truth for "does this wrangler config enable Workers
  * Cache?" and "what compatibility_date does that require?".
- *
- * Before this module, `reconcile-compatibility-date.ts` (auto-bump) and
- * `wrangler-validator.ts` (validation) each carried their own
- * `WORKERS_CACHE_MIN_DATE` literal and their own top-level/`exports[]`
- * cache-enabled walk — two copies of the same fact that could silently drift
- * apart (a date bumped in one file without the other would either validate a
- * config the reconciler wouldn't produce, or vice versa).
  */
 
 /** The `compatibility_date` Workers Cache (`cache.enabled: true`) requires. */

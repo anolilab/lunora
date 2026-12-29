@@ -12,16 +12,10 @@ import { getLunoraClient } from "./context";
  * Open one flag subscription, gated on a browser `window`. The fail-open
  * contract itself lives in the shared {@link subscribeFlag}.
  *
- * A `readable`'s start function runs on its first subscriber, and `$flag` in a
- * template subscribes during `renderToString` — so without this the store opens
- * a socket on the server. Svelte unsubscribes synchronously once the render
- * completes, so this is a per-render open rather than the permanent leak the
- * same defect caused in `@lunora/vue` and `@lunora/angular` (which never
- * unmount). It is still a socket per rendered request against a client whose
- * same-origin URL does not resolve server-side — and on a client built with a
- * relative/empty URL the first subscribe throws straight out of the render.
- * Every subscribing primitive in this package carries the same guard. The store
- * holds its default until hydration.
+ * `$flag` in a template subscribes during `renderToString`, so without the gate
+ * the store opens a socket per server render, and a client built with a
+ * relative/empty URL throws out of the render. It holds its default until
+ * hydration.
  */
 const openFlag = <T extends FlagValue>(client: LunoraClient, subscription: FlagSubscription<T>, set: (value: T) => void): Unsubscribe =>
     isBrowser() ? subscribeFlag<T>(client, subscription, set) : () => {};

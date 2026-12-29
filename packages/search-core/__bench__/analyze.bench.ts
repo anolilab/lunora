@@ -24,7 +24,7 @@ import { analyzedSearchText, analyzedSearchTokens, countSearchTokens } from "../
  * - **stopwords** — `language: "en"` against `language: undefined`, isolating
  * the per-token set lookup from the folding.
  * - **query vs document** — `query()` additionally de-duplicates, which is
- * quadratic in the token count by design (queries are a few dozen tokens).
+ * linear in the token count, since nothing bounds a query before the term cap.
  */
 
 const asciiShort = "Hello World, this is a chat message";

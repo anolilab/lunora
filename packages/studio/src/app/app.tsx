@@ -129,9 +129,6 @@ interface StudioShellProps {
  * handed to the composed `<Studio>`.
  */
 const StudioShell = ({ basePath, client, connections, i18n, queryClient, remoteData, rulesInstalled, studio }: StudioShellProps): ReactElement => {
-    // The resolved light/dark is applied to this scoped root (not `<html>`).
-    // The theme control itself (<ThemeToggle/>) reads the preference from the
-    // provider directly, so chrome no longer carries theme state.
     const { resolvedTheme } = useTheme();
 
     const themeClass = resolvedTheme === "dark" ? "dark" : undefined;

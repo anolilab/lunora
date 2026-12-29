@@ -140,15 +140,8 @@ describe("discoverSecrets", () => {
         expect(discoverSecrets(project, join(workdir, "lunora"))).toHaveLength(0);
     });
 
-    // `hardcoded_secret` produced ten findings on the first
-    // large port and all ten were the W3C Trace Context specification's example
-    // trace ids in `lib/traceparent.test.ts` — the canonical values every
-    // traceparent implementation tests against. Signal-to-noise was zero, and
-    // under #35 that would have blocked the build.
-    //
-    // Only the two heuristic kinds (`hex_secret`, `high_entropy`) are gated. A
-    // vendor-prefixed literal carries its own evidence and is a leak wherever it
-    // appears, tests included.
+    // Only the heuristic kinds (`hex_secret`, `high_entropy`) are gated in test files: a vendor-prefixed
+    // literal carries its own evidence and is a leak wherever it appears.
     it("ignores a spec fixture in a test file but still flags a vendor key there", () => {
         expect.assertions(2);
 

@@ -75,9 +75,6 @@ const AuthConfigPanel = (): ReactElement => {
     const client = useStudioClient();
     const t = useT();
 
-    // The config is HTTP-only (no admin-RPC path), so it's a one-shot
-    // `useClientQuery` over `client.getAuthConfig`. `data === undefined`
-    // distinguishes the initial load from a resolved result.
     const { data: config, error } = useClientQuery<AuthConfigInfo>(["lunora-auth-config"], () => client.getAuthConfig());
 
     const statusBadge = (on: boolean): ReactElement => <Badge variant={on ? "success" : "outline"}>{on ? t("Enabled") : t("Disabled")}</Badge>;

@@ -261,9 +261,6 @@ const runDeploymentsCommand = async (options: DeploymentsCommandOptions): Promis
 
         options.logger.error(unsupported);
 
-        // Same class as an unknown `--format`: the invocation asks for something
-        // this subcommand cannot do, so it exits USAGE like every other refusal
-        // of a flag value.
         return { code: EXIT_CODE.USAGE, descriptor: undefined, error: unsupported };
     }
 
@@ -296,8 +293,6 @@ const runDeploymentsCommand = async (options: DeploymentsCommandOptions): Promis
     const spawner = options.spawner ?? defaultSpawner;
     const result = await spawner(descriptor);
 
-    // `list --json` and `status --json` put wrangler's own document on stdout
-    // (see `buildReadArgs`), so this run's stdout is already spoken for.
     return { code: result.code, delegated: options.format === "json", descriptor };
 };
 

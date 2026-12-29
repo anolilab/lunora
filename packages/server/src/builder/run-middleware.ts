@@ -11,21 +11,10 @@ import type { Middleware, MiddlewareNext } from "./types";
  * guard both the builder's `.use()` chain and the plugin-middleware composer
  * must share so they behave identically.
  *
- * Resolving WITHOUT calling `next()` is the same class of error and throws too.
- * A middleware is not a short-circuit: the chain's terminal is what produces the
- * handler's context, so a link that returns `ctx` instead of `next()` skipped
- * every later `.use()` — `rls()`, `mask()`, `storageRules()` — and the handler
- * then ran against the UNWRAPPED `ctx.db` while `fn.rls` stayed hoisted, so
- * studio and the shape registry still reported the procedure as guarded. That is
- * a silent authorization bypass, and returning `undefined` instead only turned it
- * into a bare `TypeError` deeper in the handler. To deny a request, THROW (a
- * `LunoraError("FORBIDDEN")`); to change the context, `return next({ ctx })`.
- *
- * Calling `next()` without awaiting it (`void next(); return ctx;`) is the same
- * bypass one step subtler — the call happened, but the chain would resolve while
- * the rest of it is still running. A link that never read its `next()` result is
- * therefore held open until the downstream chain settles, and a rejection it
- * dropped is propagated rather than left to detach (see `next` below).
+ * Resolving WITHOUT calling `next()` throws too: returning `ctx` would skip every later `.use()`
+ * (`rls()`, `mask()`, `storageRules()`) and run the handler against the unwrapped `ctx.db`, a silent
+ * authorization bypass. To deny, THROW (`LunoraError("FORBIDDEN")`); to change the context,
+ * `return next({ ctx })`. A `next()` that is never awaited is covered too (see `next` below).
  *
  * `terminal` runs when the chain is exhausted, with the fully accumulated
  * context: the builder returns it verbatim; the plugin composer hands it to the

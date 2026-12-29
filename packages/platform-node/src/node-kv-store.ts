@@ -2,31 +2,11 @@
  * Node adapter: a `better-sqlite3`-backed table satisfying the provider-neutral
  * `@lunora/platform` `ShardKvStore` contract.
  *
- * `ShardKvStore.put`'s docstring says "the value must be structured-clonable;
- * hosts serialize it durably" — it does not pin a wire format. Cloudflare's
- * `state.storage` serializes with the platform's own structured-clone
- * implementation, which round-trips `Date`, `Map`, `Set`, `RegExp`, typed
- * arrays, and more. The reference host (an in-memory `Map`) gets the same
- * fidelity for free by calling Node's built-in `structuredClone` on write. A
- * real SQLite-backed store has no such shortcut: the value has to survive as
- * raw bytes. Two candidates were available:
- *
- * - `JSON.stringify` — round-trips plain objects/arrays/strings/numbers/
- * booleans/null, and silently mangles or drops everything else (`Date`
- * becomes a string with no way back, `Map`/`Set`/`undefined` vanish,
- * `Infinity`/`NaN` become `null`).
- * - `node:v8`'s `serialize`/`deserialize` — uses the same structured-clone
- * algorithm V8 uses for `postMessage` and (on Node) `structuredClone`
- * itself, so it round-trips `Date`, `Map`, `Set`, `RegExp`, and typed arrays
- * as a `Buffer` that a SQLite `BLOB` column stores natively.
- *
- * This host uses `node:v8` — genuinely closer to Cloudflare's fidelity than
- * `JSON.stringify` would be — but it is still a DIFFERENT serializer than
- * either Cloudflare or the reference host use, and `v8.serialize` is
- * explicitly documented by Node as **not** a stable, cross-version wire
- * format: a value written by one Node/V8 version is not guaranteed to
- * `deserialize` on another. That is a real persistence-semantics divergence
- * the contract does not pin down anywhere — see the findings log.
+ * Values are stored as a `BLOB` of `node:v8`'s structured-clone `serialize`, so
+ * `Date`, `Map`, `Set`, `RegExp` and typed arrays round-trip as `ShardKvStore.put`
+ * requires (JSON would mangle them). Node does not keep that format stable
+ * across V8 versions: a value written by one is not guaranteed to
+ * `deserialize` on another.
  */
 
 import { deserialize, serialize } from "node:v8";

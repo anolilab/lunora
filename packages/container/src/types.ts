@@ -110,10 +110,6 @@ interface ContainerReadinessCheck {
 }
 
 /**
- * The fields every container accepts, whichever scheduling policy it uses.
- */
-
-/**
  * Where `handle.backup()` stores directory backups for a `sandbox: true`
  * container: an R2 bucket binding and an optional key prefix.
  */
@@ -124,6 +120,9 @@ interface ContainerBackupStorage {
     prefix?: string;
 }
 
+/**
+ * The fields every container accepts, whichever scheduling policy it uses.
+ */
 interface ContainerConfigBase {
     /**
      * Hostnames the container may reach **even when {@link ContainerConfigBase.enableInternet}

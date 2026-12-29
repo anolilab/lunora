@@ -399,13 +399,7 @@ const graphComponent = (): GraphComponentFunctions => {
                 return { context: "" };
             }
 
-            // Seed enumeration: scan at most GRAPH_SEED_SCAN_CAP of the owner's
-            // most-recently-touched entities (via `byOwnerUpdatedAt`, descending
-            // — a bounded DB read, not a `.collect()` of the owner's entire
-            // lifetime entity set), keep those whose normalized name matches a
-            // query token, rank by salience (weight) then name, and cap at
-            // maxSeeds. Best-effort: an entity older/less-recent than the
-            // scan cap won't seed a traversal.
+            // Best-effort over the most recent GRAPH_SEED_SCAN_CAP entities.
             const ownerEntities = await context.db
                 .query(ENTITIES_TABLE)
                 .withIndex("byOwnerUpdatedAt", (q) => q.eq("owner", args.owner))

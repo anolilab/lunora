@@ -88,8 +88,7 @@ type WorkflowParamsInputOf<Definition> = Definition extends { __paramsInput?: in
 
     // The `WorkflowReference` interface backs BOTH workflow and agent handles (an
     // agent run is a workflow instance), so it is emitted once whenever either
-    // exists. The comment text is kept verbatim so workflow-only output stays
-    // byte-identical to before agents rode the same emitter.
+    // exists.
     block += `
 /** A typed reference to a durable workflow, addressable for \`cronJobs()\` targets. Mirrors \`@lunora/scheduler\`'s \`WorkflowReference\` structurally. */
 export interface WorkflowReference<Params = Record<string, unknown>> {
@@ -461,18 +460,6 @@ const syntheticMutatorApiFunctions = (mutators: ReadonlyArray<MutatorIR>, functi
 };
 
 /**
- * Render the `httpStreams.*` typed-reference block for `_generated/api.ts` —
- * one entry per `httpRoute.<verb>(path).stream()` SSE route, nested by source
- * file the way `api.*` is. Each reference carries the verb + path at runtime
- * (what the client needs to open the endpoint) and the chunk / searchParams /
- * params types via `HttpStreamRef`'s phantom parameter, so
- * `client.httpStream(httpStreams.http.tokens, …)` and the framework hooks
- * infer the chunk type end-to-end. Returns empty strings when the project
- * declares no streaming routes; `body` is the rendered type members (fed into
- * the `Doc`/`Id` import detection alongside the api bodies).
- */
-
-/**
  * The typed room references for a project's `defineRoom` rooms, in the generated
  * `api` module: a `rooms` object keyed by room name, each entry a `RoomRef` typed
  * from the room's own message (`LunoraRoomMessages`, emitted beside the registry).
@@ -504,6 +491,17 @@ ${valueLines}
     };
 };
 
+/**
+ * Render the `httpStreams.*` typed-reference block for `_generated/api.ts` —
+ * one entry per `httpRoute.<verb>(path).stream()` SSE route, nested by source
+ * file the way `api.*` is. Each reference carries the verb + path at runtime
+ * (what the client needs to open the endpoint) and the chunk / searchParams /
+ * params types via `HttpStreamRef`'s phantom parameter, so
+ * `client.httpStream(httpStreams.http.tokens, …)` and the framework hooks
+ * infer the chunk type end-to-end. Returns empty strings when the project
+ * declares no streaming routes; `body` is the rendered type members (fed into
+ * the `Doc`/`Id` import detection alongside the api bodies).
+ */
 const renderHttpStreamsRef = (httpRoutes: ReadonlyArray<HttpRouteIR>): { block: string; body: string } => {
     const streams = httpRoutes.filter((route) => route.stream);
 

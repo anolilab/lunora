@@ -18,18 +18,9 @@
  * (`node/node-driver.ts`), which has none — it is a codegen target, and
  * `lunora deploy` / `lunora dev` refuse it at selection.
  *
- * **What this seam deliberately does NOT carry: configuration inference.** It
- * used to, through an `infer`/`provision` pair over a provider-neutral
- * `ResourceGraph`. Nothing ever called either one — every consumer reads
- * `.toolchain` or just validates the target — and the arm rotted in place: the
- * Node driver was *only* `infer` + `provision`, so its report of what that
- * target cannot serve (containers, undispatched crons) could not reach an
- * operator however wrong the app was. The reason it never got wired is worth
- * keeping: writing real host configuration needs the host's own encodings —
- * binding names, DO class wiring, migration tags — which a neutral graph
- * necessarily discards, so `provision` re-derived them anyway and the graph was
- * decorative. A second target that needs to share inference should grow the
- * seam back with a caller attached, and with an encoding escape hatch.
+ * **What this seam deliberately does NOT carry: configuration inference.** Writing
+ * real host configuration needs the host's own encodings — binding names, DO class
+ * wiring, migration tags — which a provider-neutral resource graph discards.
  */
 
 /**

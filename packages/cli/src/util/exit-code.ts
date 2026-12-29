@@ -146,7 +146,7 @@ const exitCodeForError = (error: unknown): ExitCode => {
  * command's target and credential: each refuses for several different reasons —
  * a flag combination it cannot honour (exit 2) and a missing admin token (exit
  * 3) among them — and a caller handed `undefined` has nothing left to classify
- * from, so every one of those refusals used to exit 1.
+ * from.
  */
 interface Refusal {
     refused: ExitCode;

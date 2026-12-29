@@ -57,8 +57,6 @@ describe("closing a client with persisted writes queued", () => {
         second.client.close();
     });
 
-    // `clear()` used to read the answer off the bookkeeping maps: an append still in flight is in
-    // neither, so it was reported as persisted even if that append then failed.
     describe("a write whose append is still in flight when the queue is cleared", () => {
         const closedWith = async (settleAppend: (append: { reject: (reason: Error) => void; resolve: () => void }) => void) => {
             let append: { reject: (reason: Error) => void; resolve: () => void } | undefined;

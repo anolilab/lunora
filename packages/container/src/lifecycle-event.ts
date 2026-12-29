@@ -48,11 +48,7 @@ interface ContainerLifecycleEvent {
     type: "container";
 }
 
-/**
- * Build the structured lifecycle envelope for a container transition. Pure (no
- * I/O), so it can feed both the console print and the best-effort ShardDO push
- * from a single source of truth — the two never diverge.
- */
+/** Build the structured lifecycle envelope for a container transition. Pure (no I/O). */
 const buildContainerLifecycleEvent = (
     container: string,
     instance: string,

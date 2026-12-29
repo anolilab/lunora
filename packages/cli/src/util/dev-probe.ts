@@ -1,11 +1,8 @@
 /**
  * Is a dev server accepting requests yet?
  *
- * One answer, shared by everything that asks. `lunora dev --background` blocks
- * on it before printing its banner, and the foreground run stamps `readyAt` onto
- * `.lunora/dev.json` from it. Those two lived apart and disagreed: one probed
- * `/_lunora/status` with a per-attempt timeout, the other GET'd `/` with none, so
- * "ready" meant something different depending on which command you asked.
+ * One answer for everything that asks: `lunora dev --background` blocks on it before printing its banner, and the
+ * foreground run stamps `readyAt` onto `.lunora/dev.json` from it.
  */
 
 /** How long a caller waits for a server to accept requests before giving up. */
@@ -30,9 +27,7 @@ const READY_TIMEOUT_ENV = "LUNORA_DEV_READY_TIMEOUT_MS";
 /**
  * Readiness probe seam — tests swap the real HTTP probe out.
  *
- * The optional `signal` lets a caller cancel an attempt already in flight. Its
- * absence is why a teardown used to leave one request dangling for up to
- * {@link ATTEMPT_TIMEOUT_MS} after the dev server had been told to stop.
+ * The optional `signal` cancels an attempt already in flight, so a teardown leaves no request dangling.
  */
 type ReadinessProbe = (origin: string, signal?: AbortSignal) => Promise<boolean>;
 
@@ -40,9 +35,7 @@ type ReadinessProbe = (origin: string, signal?: AbortSignal) => Promise<boolean>
  * The caller-facing ready timeout: an explicit value, else
  * {@link READY_TIMEOUT_ENV}, else {@link DEFAULT_READY_TIMEOUT_MS}.
  *
- * Shared so raising the env var on a slow machine moves every readiness wait
- * together. It used to reach only `--background`, so a developer who set it
- * still got "did not answer within 120s" from the foreground stamp.
+ * Shared so raising the env var on a slow machine moves every readiness wait together.
  */
 const resolveReadyTimeoutMs = (explicit?: number): number => {
     if (explicit !== undefined) {

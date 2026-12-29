@@ -1,12 +1,6 @@
 /**
  * Resolve the admin bearer an admin-gated command should send.
  *
- * Every admin command used to require `--token` or a hand-exported
- * `LUNORA_ADMIN_TOKEN`, even against your own dev worker — where the token is
- * already sitting in `.dev.vars`, which is exactly where `lunora dev` reads it
- * from. Reading that file closes the loop: `lunora seed` against localhost now
- * needs no flags and no exports at all.
- *
  * Precedence: `--token` > `LUNORA_ADMIN_TOKEN` > `.dev.vars`.
  *
  * The `.dev.vars` step is LOOPBACK-ONLY. A dev secret must never leave the

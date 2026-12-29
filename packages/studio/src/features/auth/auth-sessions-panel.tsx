@@ -27,16 +27,12 @@ const AuthSessionsPanel = (): ReactElement => {
     const client = useStudioClient();
     const t = useT();
 
-    // The auth store is HTTP-only (no admin-RPC path), so it's a `useClientQuery`
-    // over `client.listAuthSessions`.
     const [offset, setOffset] = useState<number>(0);
     const sessionsQuery = useClientQuery(["lunora-auth-sessions", SESSION_LIMIT, offset], () => client.listAuthSessions({ limit: SESSION_LIMIT, offset }));
     const [revokeError, setRevokeError] = useState<string | undefined>(undefined);
     const error = sessionsQuery.error ?? revokeError;
     const sessions = sessionsQuery.data?.rows ?? null;
 
-    // No subscription channel, so poll to catch new sessions / revokes without a
-    // reload button (paused while the tab is hidden).
     useAutoRefresh(() => sessionsQuery.poll(), true);
 
     /** Revoke a session, then refetch so the list reflects the removal. */

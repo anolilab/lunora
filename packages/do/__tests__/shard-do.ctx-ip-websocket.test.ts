@@ -6,19 +6,9 @@ import { ShardDO } from "../src/shard-do";
 import createSqliteExec from "./_helpers/node-sqlite";
 
 /**
- * `ctx.ip` on the socket path.
- *
- * The forwarded `x-lunora-client-ip` header is read in `beginDispatch`, which
- * only runs for `POST /rpc` — the WS upgrade returns before it. So the socket
- * had no IP of its own, and every read it drove fell back to `getCurrentIp()`:
- * the SHARED per-request field.
- *
- * Two consequences, and the second is the bad one. A subscription seed carries
- * no request at all, so `ctx.ip` read `undefined`. A write-flush re-run, though,
- * runs inside the mutating dispatch's own `flushChangedTables` — before its
- * `endDispatch` clears the field — so every subscriber's query observed the
- * WRITER's IP. The fix is the one identity already uses: capture at upgrade,
- * thread by value.
+ * `ctx.ip` on the socket path. The WS upgrade returns before `beginDispatch` reads `x-lunora-client-ip`, and the per-request
+ * field is shared, so a write-flush re-run would see the WRITER's IP. A socket's IP must be captured at upgrade and threaded
+ * by value.
  */
 
 const SUBSCRIBER_IP = "203.0.113.5";

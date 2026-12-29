@@ -33,9 +33,9 @@ interface CodegenPassResult {
  * reject a hook.
  *
  * A missing `schema.ts` is the normal state of an uninitialised project, so it
- * warns and returns `undefined` rather than failing — matching `lunora codegen`.
+ * warns and returns an empty result rather than failing — matching `lunora codegen`.
  *
- * Returns the blocking message, or `undefined` when nothing is ERROR-level.
+ * See {@link CodegenPassResult} for what is reported back.
  */
 const runCodegenPass = (options: ResolvedLunoraRspackOptions, logger: CodegenLogger, project?: Project): CodegenPassResult => {
     const schemaPath = join(options.projectRoot, options.schemaDir, "schema.ts");

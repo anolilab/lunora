@@ -10,16 +10,8 @@
  *
  * ## Why the transport is vendored
  *
- * It used to be imported: generated code named a runtime package and the CLI
- * printed "add `lunora` (PyPI)". None of those packages exist. `lunora` 404s on
- * PyPI, RubyGems and crates.io, `dev.lunora:lunora` 404s on Maven Central, and
- * `github.com/anolilab/lunora-go` 404s too — so the Go surface could not resolve
- * its own import in a user's project at all, and only compiled in CI because the
- * generated package happened to sit inside our own module. Publishing seven
- * registries (Maven Central alone needs a build tool these transports do not
- * have, plus groupId ownership and signing) is a larger project than the SDKs.
- *
- * So `lunora sdk generate` copies `sdks/<id>/` into the output beside the
+ * The transports are not published to any package registry, so generated code cannot
+ * depend on one. `lunora sdk generate` copies `sdks/<id>/` into the output beside the
  * generated surface, the way `lunora add` copies a registry item — the output is
  * self-contained and runs with no Lunora package installed anywhere. The cost is
  * that a wire fix no longer arrives as a version bump; it arrives on the next
@@ -124,13 +116,7 @@ interface SdkTarget {
      * Emit this target's models from the schema directly, INSTEAD of quicktype,
      * as file contents keyed by path relative to the output directory.
      *
-     * Present only for the two JVM targets, and the exception is earned rather
-     * than a preference: quicktype's Java and Kotlin backends rename properties
-     * and, under `just-types`, emit no mapping metadata, so a model they render
-     * cannot be projected back onto the wire — and the only complete mapping
-     * they offer requires a Jackson / Klaxon / kotlinx dependency, which is the
-     * one thing these JDK-only transports are defined not to have.
-     * `targets/java.ts` records every option that was measured.
+     * Present only for the two JVM targets; {@link file://./jvm-models.ts} records why.
      *
      * A MAP rather than the single string quicktype returns, because Java takes
      * one file per class: its single-file render is not compilable Java at all.

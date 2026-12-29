@@ -67,7 +67,6 @@ test("built CLI scaffolds the standalone template and the scaffold typechecks", 
 
     expect(existsSync(CLI_BIN), `CLI bin missing at ${CLI_BIN} — run \`pnpm run build:packages\` first`).toBe(true);
 
-    // 1. Scaffold offline from the local templates root, via the built bin.
     const init = await run(process.execPath, [CLI_BIN, "init", "scaffold-app", "-t", "standalone", "--from", TEMPLATES_ROOT], workdir);
 
     expect(init.code, `init failed:\n${init.stdout}\n${init.stderr}`).toBe(0);
@@ -78,9 +77,9 @@ test("built CLI scaffolds the standalone template and the scaffold typechecks", 
     expect(existsSync(join(projectRoot, "lunora", "schema.ts"))).toBe(true);
     expect(existsSync(join(projectRoot, "wrangler.jsonc"))).toBe(true);
 
-    // 2. Satisfy the scaffold's deps from the workspace (offline `pnpm install`
-    //    stand-in): the standalone template imports `lunorash/*` and needs
-    //    `@cloudflare/workers-types` for its tsconfig `types`.
+    // Satisfy the scaffold's deps from the workspace (offline `pnpm install`
+    // stand-in): the standalone template imports `lunorash/*` and needs
+    // `@cloudflare/workers-types` for its tsconfig `types`.
     const nodeModules = join(projectRoot, "node_modules");
 
     await mkdir(join(nodeModules, "@cloudflare"), { recursive: true });
@@ -91,15 +90,14 @@ test("built CLI scaffolds the standalone template and the scaffold typechecks", 
         "dir",
     );
 
-    // 3. Codegen through the same built bin — parses the scaffold's schema +
-    //    function files and emits the `_generated/` triad the sources import.
+    // Codegen through the same built bin — parses the scaffold's schema +
+    // function files and emits the `_generated/` triad the sources import.
     const codegen = await run(process.execPath, [CLI_BIN, "codegen"], projectRoot);
 
     expect(codegen.code, `codegen failed:\n${codegen.stdout}\n${codegen.stderr}`).toBe(0);
     expect(existsSync(join(projectRoot, "lunora", "_generated", "server.ts"))).toBe(true);
     expect(existsSync(join(projectRoot, "lunora", "_generated", "api.ts"))).toBe(true);
 
-    // 4. The scaffold must typecheck exactly as a fresh user would see it.
     // Read the launcher path from the compiler's own package.json `bin.tsc`:
     // TypeScript 7 native's package `exports` no longer expose `lib/tsc.js`
     // (nor `bin/tsc`), so resolving the file directly throws — the bin field is

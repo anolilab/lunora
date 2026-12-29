@@ -22,17 +22,8 @@ import type { Lint } from "../../types";
  * for a flag read inside a cached query is to tell the author, exactly as this
  * repo already does for `Date.now()` in a query.
  *
- * WARN rather than INFO — the same axis the sibling
- * `nondeterministic_query_mutation` splits on. Its mutation half dropped to INFO
- * because the hazard genuinely is not there: a mutation handler runs at most once
- * per logical write, so there is nothing for it to be inconsistent with. Here the
- * hazard *is* there and its failure mode is silence — a stale flag branch looks
- * exactly like a correct one from the client, so nothing surfaces it at runtime,
- * and INFO (which most surfaces filter out) would leave the author with no signal
- * at all. This lint is also structurally low-volume in a way the mutation half
- * was not: it fires only on queries, and only on an explicit `ctx.flags` touch,
- * so it cannot flood a real codebase the way "stamp `createdAt` in a mutation"
- * did (193 of 385 non-INFO findings on one real app).
+ * WARN, not INFO: a stale flag branch looks exactly like a correct one from the
+ * client and nothing surfaces it at runtime.
  *
  * `mutation(...)` and `action(...)` are not flagged — the feeder never records
  * them. Neither backs a live subscription, so a flag read there is a

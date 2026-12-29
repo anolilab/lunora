@@ -6,8 +6,8 @@ import { defineSchema, defineTable, defineVectorIndex } from "../src/schema";
 
 /**
  * Vector sync is a shard write hook, and a `.global()` table's writes go to the
- * SQL tier (D1/Hyperdrive), which has no such hook — so the combination used to
- * be accepted and index nothing. Refused instead, whichever DSL shape declares
+ * SQL tier (D1/Hyperdrive), which has no such hook — so the combination would
+ * index nothing. Refused, whichever DSL shape declares
  * the index and whichever side of `.global()` it is chained on.
  */
 describe("defineSchema: .global() + vector index", () => {

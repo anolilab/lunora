@@ -4,9 +4,7 @@
  *
  * `.triggers()` already fires on every insert/update/delete with the merged row
  * and the pre-write row in hand, which is exactly the pair a version history
- * needs. What was missing was somewhere to put them and the discipline about
- * what not to put there, so an app that wanted an audit trail, an undo stack, or
- * a GDPR "what did we hold about this person" export had to build all three.
+ * needs.
  *
  * Like `definePresence` and `defineActionCache`, this is a preset over
  * primitives that already exist — the schema-extension system for the table, the
@@ -322,11 +320,8 @@ const defineDocumentHistory = (options: DefineDocumentHistoryOptions = {}): Docu
             return value;
         }
 
-        // A `Map` holds NAMED keys, so it is a container this filter has to walk:
-        // a column holding `new Map([["refreshToken", tok]])` otherwise landed in
-        // the table verbatim, against the module's "recursively" claim. Rebuilt as
-        // a `Map` so the wire codec still round-trips it as one. A `Set` carries no
-        // names of its own but its members can, so its values are walked too.
+        // A `Map` holds NAMED keys, so it is walked and rebuilt as a `Map` (the wire codec round-trips
+        // it); a `Set`'s members are walked too.
         if (value instanceof Map) {
             return depth >= MAX_REDACT_DEPTH
                 ? undefined

@@ -5,15 +5,10 @@ import { expect, test } from "../fixtures/lunora";
  * and waits for the SchedulerDO alarm to dispatch it back into the worker.
  *
  * Notes:
- *   - Durable Object alarms DO fire in `@cloudflare/vite-plugin`'s embedded dev
- *     Miniflare; this spec was skipped for years on the belief that they don't.
- *     What actually swallowed every job was the playground's own
- *     `authorizeShard` gate: server-initiated dispatch re-enters it with a
- *     `null` system identity, so a gate demanding a `userId` answered the DO's
- *     callback with a 403 the app never saw. See `apps/playground/src/server/index.ts`.
- *   - Miniflare emulates `setAlarm` honestly, so a 1-second delay really does
- *     take a second of wall time. This is the *only* spec that sleeps, because
- *     alarm timing is the unit of measure under test.
+ *   - Server-initiated dispatch re-enters the playground's `authorizeShard` gate
+ *     with a `null` system identity: a gate demanding a `userId` answers the DO's
+ *     callback with a 403 the app never sees. See `apps/playground/src/server/index.ts`.
+ *   - Miniflare runs `setAlarm` in real time, so a 1-second delay takes a second.
  *   - A failed dispatch is not retried for 30 s (`RETRY_BASE_DELAY_MS`), so the
  *     poll budget below is sized for the first attempt landing, not a retry.
  */
@@ -61,13 +56,8 @@ test("scheduled cleanup fires within a few seconds", async ({ user }) => {
     expect(status).toBe("executed");
 });
 
-/*
- * The poll above only ever asks for "executed", so it is worth no more than the
- * endpoint's willingness to withhold that word. `/test/job-status` answered
- * "executed" for ANY id it held no record of — the SchedulerDO deletes a job's
- * rows on success, and the route read that absence as proof — so a spec polling
- * a typo'd or never-scheduled id passed on its first attempt.
- */
+// The poll above only asks for "executed", and the SchedulerDO deletes a job's rows on
+// success, so an id the route holds no record of must not read as executed.
 test("job-status refuses to invent a verdict for an id it never issued", async ({ user }) => {
     const response = await user.request.get(`/test/job-status?id=never-scheduled-${Date.now()}`);
 

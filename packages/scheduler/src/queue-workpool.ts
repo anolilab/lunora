@@ -56,8 +56,7 @@ const MAX_QUEUE_BATCH = 100;
  * retry loop — and an action's dedup read is not gated, so the retry can run
  * concurrently with the still-in-flight first attempt. 5 minutes still bounds a
  * hung origin well short of the platform killing the whole `queue()`
- * invocation, which is what this dispatcher previously did with no deadline at
- * all.
+ * invocation.
  */
 const DEFAULT_JOB_TIMEOUT_MS = 300_000;
 
@@ -252,8 +251,7 @@ const createQueueConsumer =
  * `/_lunora/scheduler/dispatch` endpoint (the same path SchedulerDO dispatches
  * through) via `@lunora/dispatch`'s `createDispatchRunner` — which bounds each
  * job with {@link HttpDispatcherOptions.timeoutMs} (default
- * {@link DEFAULT_JOB_TIMEOUT_MS}), so a hung origin no longer holds the whole
- * `queue()` invocation open, and threads the queue message id through for
+ * {@link DEFAULT_JOB_TIMEOUT_MS}) and threads the queue message id through for
  * failure attribution. Any dispatch failure throws so the consumer retries the
  * message — including a 2xx carrying a non-empty non-JSON body, which is an
  * intermediary's page rather than a function's return value and therefore no
@@ -265,11 +263,7 @@ const createQueueConsumer =
  */
 const httpDispatcher = (options: HttpDispatcherOptions): QueueDispatch => {
     const run = createDispatchRunner({
-        // `enqueue`/`enqueueBatch` already encoded these before the job entered the
-        // queue — that hop is its own JSON serialisation and a `bigint` throws at
-        // `queue.send`. Without this the runner encodes a SECOND time and the shard
-        // decodes once, so the handler gets `["$lunora.wire$","bigint","7"]` rather
-        // than `7n`, and a `Date` that is no longer a `Date`.
+        // See `encodeJobArgs`: the producer already encoded them.
         argsAlreadyEncoded: true,
         env: { LUNORA_ADMIN_TOKEN: options.adminToken, LUNORA_ORIGIN_URL: options.originUrl },
         fetchImpl: options.fetchImpl,
@@ -279,14 +273,8 @@ const httpDispatcher = (options: HttpDispatcherOptions): QueueDispatch => {
     const timeoutMs = options.timeoutMs ?? DEFAULT_JOB_TIMEOUT_MS;
 
     return async (job: QueueJob, messageId?: string): Promise<void> => {
-        // `dedupId: messageId` is what makes a Queues REDELIVERY idempotent: it
-        // reaches the shard as the replay-dedup `mutationId`, so a message
-        // redelivered after its mutation already committed is applied once
-        // instead of charging the customer twice. (The DO-backed path gets this
-        // from `SchedulerDO.dispatch` sending `id: record.id`.) Safe to reuse the
-        // message id verbatim here — unlike a queue HANDLER, one message
-        // dispatches exactly one call, so there is no second call to collide
-        // with the first's cached result.
+        // `dedupId` reaches the shard as the replay-dedup `mutationId`, so a message redelivered after its
+        // mutation committed is applied once. The message id is safe verbatim: one message, one call.
         await run({ __lunoraRef: job.functionPath }, job.args, { dedupId: messageId, messageId, shardKey: job.shardKey, timeoutMs });
     };
 };

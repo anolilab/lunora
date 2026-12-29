@@ -20,8 +20,7 @@ import type { PageItemOf, PaginatedArgs } from "./use-paginated-query";
  * `continueCursor`; it is a no-op unless `status === "CanLoadMore"`.
  *
  * Changing `fn`, the base `args`, `initialNumItems`, or `shardKey` resets the
- * feed to its first page. The public return shape is unchanged from the legacy
- * keyset implementation.
+ * feed to its first page.
  */
 const useInfiniteQuery = <F extends FunctionReference>(
     function_: F,

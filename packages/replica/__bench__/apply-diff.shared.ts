@@ -1,20 +1,6 @@
 import type { RowChange, TableDiff } from "../src/table-diff";
 
-/**
- * Shared bench fixtures (visulima `__bench__/shared.ts` convention).
- *
- * `apply-diff.bench.ts` (absolute costs) and `apply-diff-hotpath.bench.ts`
- * (old-vs-new contrast) both drive `applyDiff`/`applyDiffs` over the same
- * scenarios. Defining the fixtures once is not just deduplication: the two
- * files previously carried their own copies that had silently DIVERGED (a
- * different row shape, and a hard-coded row count against a named constant), so
- * two similarly-titled `applyDiffs — 64-diff backlog` benches were measuring
- * the same call over different inputs. On a CodSpeed dashboard that reads as a
- * meaningful comparison and is not one.
- *
- * `*.shared.ts` does not match the `__bench__/**\/*.bench.{ts,tsx}` include
- * glob, so this file costs nothing at run time.
- */
+/** Fixtures shared by both `applyDiff` benches. */
 
 /** Rows in the base map every bench applies diffs against. */
 export const ROW_COUNT = 500;

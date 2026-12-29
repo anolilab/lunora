@@ -807,9 +807,6 @@ interface NodeWorkflowHost<Workflows extends Record<string, { isLunoraWorkflow: 
 const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkflow: true }>>(
     options: NodeWorkflowHostOptions<Workflows>,
 ): NodeWorkflowHost<Workflows> => {
-    // One pass, so `id` is a `string` by construction downstream — the earlier
-    // shape (validate into a Map, re-index, re-validate to recover the
-    // narrowing, then two `as string`) asserted three times what this proves once.
     const compiled = Object.entries(options.workflows).map(([exportName, value]) => {
         if (!isWorkflowDefinition(value)) {
             throw new LunoraError("VALIDATION_ERROR", `@lunora/platform-node: "${exportName}" is not a defineWorkflow result`);
@@ -901,9 +898,7 @@ const createNodeWorkflowHost = <Workflows extends Record<string, { isLunoraWorkf
         // Tombstones and aliases are this host's bookkeeping, not runs. They
         // share the store because it is the only durable thing here, but handing
         // one to the engine makes it look up a `definitionId` no workflow is
-        // registered under — which is how an in-flight activation that reloaded
-        // a terminated run used to surface as "No workflow registered with id
-        // @lunora/platform-node:terminated" instead of "this run is gone".
+        // registered under.
         load: async (runId) => {
             const row = await store.load(runId);
 

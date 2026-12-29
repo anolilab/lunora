@@ -4,11 +4,7 @@
  * verifiers, and validating their output against a declared claim contract at
  * the worker's trust boundary.
  *
- * `ResolvedIdentity` and the contract-gate wiring (`wrapResolverWithContract`)
- * were moved here from `create-worker.ts` (which re-exports the public names) so
- * the cohesive identity concern lives in its own module, mirroring the sibling
- * `*-admin-routes.ts` extraction pattern; `composeIdentityResolvers`/`routeIdentityResolvers` are
- * new in this module. Everything here is dependency-free of `createWorker`
+ * Everything here is dependency-free of `createWorker`
  * internals; `IdentityContractLike` is a deliberate structural projection of
  * `@lunora/server`'s `IdentityContract` so `@lunora/runtime` stays free of an
  * `@lunora/server` dependency.

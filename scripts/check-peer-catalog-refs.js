@@ -21,21 +21,6 @@
  * with ERESOLVE. The failure therefore lands exclusively on end users — the
  * people running `lunora init` and `npm install` — and never on us.
  *
- * That is not hypothetical. `@lunora/vite` peered `vite: "catalog:vite"`, which
- * published as `^8.1.5`, while the plugin's own `@cloudflare/vite-plugin`
- * dependency declares `^6.1.0 || ^7.0.0 || ^8.0.0` and its only vite value
- * import (`isRunnableDevEnvironment`) has existed since Vite 6. `templates/analog`
- * ran Vite 6 (Angular's `@angular/build` pinned it there), so a scaffolded analog
- * app could not `npm install` at all:
- *
- *     npm error ERESOLVE unable to resolve dependency tree
- *     npm error Found: vite@6.4.3
- *     npm error   peer vite@"^8.1.5" from @lunora/vite@1.0.0-alpha.137
- *
- * Nine more peers across `@lunora/ai`, `@lunora/auth`, `@lunora/flags`,
- * `@lunora/server` and `@lunora/testing` had the same shape; two of them
- * (`@ai-sdk/anthropic`, `better-auth`) published as exact versions.
- *
  * The fix is always the same: write the peer literally — floor at the lowest
  * version already published as a peer so no existing consumer is narrowed out,
  * cap at the major boundary — and leave the devDependency on `catalog:` so what

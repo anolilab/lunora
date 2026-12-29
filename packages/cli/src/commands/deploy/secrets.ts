@@ -185,40 +185,22 @@ const resolveRequiredSecretKeys = async (
 };
 
 /**
- * `wrangler secret put <name>` is Cloudflare's write-only channel — the
- * value never comes back. A previous version of this function minted a fresh
- * value for every key and piped it straight to `secret put`, without binding
- * it to anything the caller could see: the only trace was a key-name log
- * line, so the operator could never again use the secret it just created
- * (studio against prod, `lunora insights`, admin RPCs). Recovery meant minting
- * again, invalidating anything already holding the first value.
+ * Mint a value for every missing key, push it with `wrangler secret put`, and
+ * return it in `minted` so the caller can record it in `.dev.vars`. The channel
+ * is write-only, so that record is the only copy: this function never prints or
+ * logs a value. Sequential; stops at the first failure with `ok: false`, and
+ * `minted` still holds what succeeded, because discarding it loses it for good.
  *
- * Now: mint a fresh value for every missing key, push it, and return it in
- * `minted` so the caller can record it in `.dev.vars` — the only local record
- * of a value this function itself must never print, log, or return anywhere
- * else. Sequential; stops on first failure. `ok` is `false` the moment any
- * `secret put` fails — `minted` still holds whatever succeeded before that,
- * because those values are equally unrecoverable if discarded.
+ * When a failed `secret bulk` preceded that failure, `minted` is every pending
+ * key and `uncertain` names the ones the per-key loop never confirmed: a
+ * non-zero bulk exit does not prove nothing was applied (the response can be
+ * lost after the commit), so any of them may be live. Recording an unapplied
+ * value is harmless, because the next deploy builds its missing list from the
+ * remote secret names and mints that key again.
  *
- * When a failed `secret bulk` preceded that failure, `minted` is every
- * pending key and `uncertain` names the ones the per-key loop never confirmed:
- * the bulk call is one request whose non-zero exit does not prove nothing was
- * applied (a committed request whose response was lost exits non-zero too), so
- * any of them may be live with its value. Recording a value that was never
- * applied is harmless — the next deploy builds its missing list from the remote
- * secret names alone, so a key still missing is minted fresh and its stale
- * record replaced.
- *
- * Deliberately does NOT reuse an existing local `.dev.vars` value for a
- * missing key, even a non-placeholder one — an earlier version of this
- * function did, on the theory that a real local value needs no fresh
- * disclosure. That reasoning doesn't hold: `isPlaceholderValue` is a marker
- * heuristic (empty / `<…>` / `changeme` / `todo` / …), not a strength check,
- * so a real-but-weak shared dev secret (`AUTH_SECRET="devsecret"`) would
- * silently become the value protecting `--env production`, and the confirm
- * prompt never named which keys were about to be promoted that way. Minting
- * fresh for every missing key is the only choice that can't leak a weak
- * local value into a production credential.
+ * Never reuse a local `.dev.vars` value for a missing key: `isPlaceholderValue`
+ * is a marker heuristic, not a strength check, so a weak shared dev secret
+ * would silently become the production credential.
  */
 const pushMintableSecrets = async (
     cwd: string,
@@ -747,11 +729,8 @@ const offerMissingSecrets = async (cwd: string, options: DeployCommandOptions, i
     if (
         await confirm(`${String(mintable.length)} required secret(s) not set on the target (${mintable.join(", ")}). Generate strong values and push them now?`)
     ) {
-        // `pushMintableSecrets` returns `ok: false` the moment any `secret put`
-        // fails (e.g. auth expired mid-push). Discarding that result used to
-        // deploy anyway, shipping a worker still missing the secret it just
-        // failed to set — the exact outcome the non-interactive branch above
-        // refuses to risk.
+        // `ok: false` (e.g. auth expired mid-push) must abort: deploying would ship
+        // a worker missing the secret that failed to set.
         const { minted, ok, uncertain } = await pushMintableSecrets(cwd, options, mintable, driver);
 
         // Persist whatever WAS minted even on a partial failure — a pushed

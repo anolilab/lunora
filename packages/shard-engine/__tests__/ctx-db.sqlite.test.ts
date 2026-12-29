@@ -300,7 +300,6 @@ describe("ctx-db against real SQLite", () => {
 
     describe("ctx-db against real SQLite — .order()", () => {
         const seed = async (writer: DatabaseWriterLike): Promise<void> => {
-            // Insert out of creation order so the ORDER BY is doing real work.
             await writer.insert("messages", { _id: "a", authorId: "u1", channelId: "c1", text: "first" }, { allowExplicitId: true });
             await writer.insert("messages", { _id: "b", authorId: "u1", channelId: "c1", text: "second" }, { allowExplicitId: true });
             await writer.insert("messages", { _id: "c", authorId: "u1", channelId: "c1", text: "third" }, { allowExplicitId: true });

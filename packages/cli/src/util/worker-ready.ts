@@ -7,10 +7,6 @@
  * supervising Lunora as one worker among several: it cannot tell a starting
  * server from a serving one, so it sleeps a guessed interval and races on a cold
  * cache.
- *
- * `--background` already waited for readiness before printing its banner — it
- * just never wrote the answer down, so only that one command could act on it.
- * This persists the same fact, from the same probe, for everyone else.
  */
 import { setTimeout as sleep } from "node:timers/promises";
 

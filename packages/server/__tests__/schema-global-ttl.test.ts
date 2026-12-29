@@ -6,8 +6,8 @@ import { defineSchema, defineTable } from "../src/schema";
 
 /**
  * The TTL sweep is a shard alarm over that shard's own SQLite. A `.global()`
- * table's rows live in D1/Hyperdrive, outside every shard, so `.ttl()` there was
- * accepted and then never deleted a row. `defineSchema` refuses the pair.
+ * table's rows live in D1/Hyperdrive, outside every shard, so `.ttl()` there would
+ * never delete a row. `defineSchema` refuses the pair.
  */
 describe("defineSchema — .global() + .ttl()", () => {
     it.each([

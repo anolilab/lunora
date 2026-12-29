@@ -78,27 +78,18 @@ const createScheduler = (options: LunoraSchedulerOptions): Scheduler => {
     // The DO's `scheduledFor` echoes what the caller passed, so nothing is lost;
     // `get(id)` returns the full record for a caller that wants it back.
     const runAt = async <T extends CronTarget>(date: Date | number, target: T, args: ScheduleTargetArgs<T>, options_: RunOptions = {}): Promise<string> => {
-        // Rounded UP to a whole millisecond: the SchedulerDO's time index takes
-        // integers only, so a fractional instant (`runAfter(1500.5)`, or
-        // `Date.now() + 1000 / 3`) used to pass the guard below and be refused
-        // by the DO. Up, never down, so a job never fires before it was asked to.
+        // Rounded up to a whole millisecond: the DO's time index takes integers only, and a job must never
+        // fire before it was asked to.
         const scheduledFor = Math.ceil(date instanceof Date ? date.getTime() : date);
 
-        // The bound `runAfter` has always applied, restated for the absolute form.
-        // Without it `runAt` was the door a `NaN`/`Infinity` instant walked through
-        // — `JSON.stringify` renders it `null`, and the DO stores a `scheduledFor`
-        // no alarm can fire, so the job is accepted and then never runs.
+        // A `NaN`/`Infinity` instant serializes to `null`, which the DO would store and never fire.
         assertScheduleInstant(scheduledFor, Date.now(), "ctx.scheduler.runAt");
 
-        // Shared envelope; the target-specific field (`functionPath` xor
-        // `workflow`) is merged in below.
+        // Shared envelope; `functionPath` xor `workflow` is merged in below.
         //
-        // `instanceName` travels on EVERY call, pooled or not: the DO resolves
-        // the pool's reserved slot against it, so omitting it made a job
-        // scheduled on `tenant-a` release its slot on `default` — a slot leaked
-        // per job (fatal at a cap of 1) plus a phantom pool row on the wrong
-        // instance. `maxConcurrency` only means anything for a pooled job, so it
-        // rides along only when `pool` is set (mirroring `createWorkpool`).
+        // `instanceName` travels on EVERY call, pooled or not: the DO resolves the pool's reserved slot
+        // against it, so omitting it releases the slot on the wrong instance and leaks it. `maxConcurrency`
+        // rides along only with `pool` (as in `createWorkpool`).
         const base = {
             // Wire-encoded, and decoded again by `decodeRecordArgs` on the way
             // back out — see `create-dispatch-runner.ts` for why the hop needs
@@ -157,17 +148,8 @@ const createScheduler = (options: LunoraSchedulerOptions): Scheduler => {
     const cancel = async (id: string): Promise<{ cancelled: boolean }> => callDO<{ cancelled: boolean }>(options, "/cancel", { id });
 
     /**
-     * Walk every page of a cursored DO list route (`/list`, `/dead`) and return
-     * the whole set.
-     *
-     * The DO answers a BOUNDED page (`{ records, truncated, cursor }`) so a large
-     * backlog is never serialized into one response. Returning just the first
-     * page here — and dropping `truncated` on the floor — is a silent wrong
-     * answer: `list()` backs `ctx.db.system.query("_scheduled_functions")
-     * .collect()`, whose contract is "the full list of rows", so an app deduping
-     * against its pending jobs reads clean past the page size and schedules
-     * unbounded duplicates. Paging keeps that promise while each individual
-     * response stays bounded.
+     * Walk every page of a cursored DO list route (`/list`, `/dead`). The DO answers bounded pages, and
+     * `list()` backs `_scheduled_functions` `.collect()`, which promises the full set.
      */
     const listAll = async (path: string): Promise<ScheduleRecord[]> => {
         const records = await collectPages<ScheduleRecord>(async (cursor) =>
@@ -180,8 +162,6 @@ const createScheduler = (options: LunoraSchedulerOptions): Scheduler => {
         return records.map((record) => decodeRecordArgs(record));
     };
 
-    // The DO's `/list` returns one bounded page of the pending `id:` headers;
-    // `listAll` walks them all so callers see every pending job.
     const list = async (): Promise<ScheduleRecord[]> => listAll("/list");
 
     // The DO's `GET /get?id=` answers the job with its lifecycle state — pending,

@@ -266,15 +266,11 @@ const pinRunToMessage = (run: DispatchRunFunction, messageId: string): DispatchR
  * declares — forwards through `Reflect.get`, so an undeclared property reads
  * its real value under capture exactly like it would with capture off.
  *
- * A `Proxy` over `message` (not a rebuilt object literal, and not
- * `Object.create(message)`) is required for that "anything else" case: a
- * hand-picked property list is exactly the bug this fixes, and
- * `Object.create` can't fix the same problem because an inherited accessor
- * looked up through a prototype chain still runs with the WRAPPER as `this`.
- * The `get` trap sidesteps that by pinning the receiver to `message` itself —
- * a workerd `Message` is a host object, and an accessor invoked with a
- * non-genuine `this` can throw ("illegal invocation") — so every forwarded
- * read runs against the real instance, never the proxy.
+ * A `Proxy`, not `Object.create(message)`: an accessor inherited through a
+ * prototype chain runs with the WRAPPER as `this`. The `get` trap pins the
+ * receiver to `message` itself — a workerd `Message` is a host object, and an
+ * accessor invoked with a non-genuine `this` can throw ("illegal invocation") —
+ * so every forwarded read runs against the real instance, never the proxy.
  *
  * The wrapper also ADDS `run` — {@link pinRunToMessage} over the run context's
  * dispatcher — which is what a handler calls instead of `ctx.run` to get
@@ -590,7 +586,7 @@ const buildCaptureRecords = (
  * unless the handler passes `{ messageId }` itself.
  * Returns `undefined` for every other case: a non-deterministic failure, a
  * deterministic failure with no `messageId` (the handler didn't scope its
- * call — guessing which message it belongs to is unsafe, see plan 338 §1a),
+ * call — guessing which message it belongs to is unsafe),
  * an unrecognized `messageId`, or a message the handler already explicitly
  * acked/retried (never override a decision it actually made).
  */
@@ -618,9 +614,8 @@ const resolveAttributedFailure = (harness: CaptureHarness, threw: boolean, handl
  * Ack `attributed` (the one message the failure belongs to) and explicitly
  * retry every OTHER still-undecided message in `harness.originals`. The
  * handler's throw cut its loop short before it necessarily reached every
- * message (see §1a's "adjacent read and call" shape) — a message it never
- * got to is not "successful", so it must be redelivered, not implicitly acked
- * once `dispatchQueueBatch` stops rethrowing. A message the handler already
+ * message — a message it never got to is not "successful", so it must be
+ * redelivered, not implicitly acked once `dispatchQueueBatch` stops rethrowing. A message the handler already
  * explicitly acked/retried keeps that decision untouched.
  *
  * This settles PHYSICAL delivery only; what each message RECORDS is decided in
@@ -657,12 +652,6 @@ const resolveAttributedBatch = (harness: CaptureHarness, attributed: MessageLike
  * stand, so one claim costs at most one attempt. The next delivery is then
  * served the finished call from the replay cache, or runs it if the first
  * attempt died. It is never acked, so at-least-once holds.
- *
- * A decline scoped to one message (`message.run` scopes every call) delays just
- * that one and retries the handler's other undecided messages normally. A
- * decline from a bare `ctx.run` carrying its own `dedupId` names no message, so
- * every undecided message waits the ceiling out. A message the handler already
- * acked or retried keeps its decision.
  *
  * A decline on a message's LAST delivery cannot be retried: the broker would
  * dead-letter or drop it with the call still running. That message is sent
@@ -871,30 +860,9 @@ const dispatchQueueBatch = async (batch: MessageBatchLike, registry: QueueRegist
     if (attributed !== undefined) {
         resolveAttributedBatch(harness, attributed);
 
-        // Always log the drop. The ack above is terminal — no retry, no DLQ, no
-        // redelivery — and the capture record that describes it is only built
-        // when `options.capture` is wired, which needs an explicit
-        // `LUNORA_QUEUE_CAPTURE=1` or a dev-shaped `WORKER_ENV`. Without this
-        // line a production deployment discards the message with no signal
-        // anywhere: a rotated admin token silently stops the receipts and
-        // nothing says so.
-        //
-        // This is the ONLY disposition that reaches here: `resolveAttributedFailure`
-        // returns a message for a deterministic dispatch failure (400/403/404/422)
-        // and nothing else. Retry exhaustion never reaches this line — the broker
-        // owns that, and it dead-letters rather than acking — so the message names
-        // which of the two happened instead of sending an operator to a DLQ that
-        // will never hold it.
-        //
-        // Routed through `toErrorBody` for the same reason every other
-        // error-to-output path in the repo is: this error is rebuilt from a
-        // dispatch RESPONSE, and an unparseable body becomes an internal-coded
-        // error carrying that body verbatim (see `toDispatchError`'s fallback).
-        // Logging the raw value would put an upstream 4xx's response text — a
-        // token, a SQL fragment, an internal identifier — into the Workers log.
-        // A developer-facing code keeps its message; an internal one is redacted to
-        // its code, which together with the message id, queue and export name is
-        // what actually locates the failure.
+        // The ack above is terminal (no retry, no DLQ) and capture may be off, so this log is the only
+        // signal that the message was dropped. `toErrorBody` keeps an upstream response's text (a token,
+        // a SQL fragment) out of the Workers log.
         const { body, status } = toErrorBody(handlerError, { redactedMessage: "internal error" });
 
         // eslint-disable-next-line no-console -- last-resort operator signal for a dropped message; there is no injected logger on the dispatch path

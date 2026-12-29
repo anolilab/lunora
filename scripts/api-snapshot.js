@@ -192,39 +192,6 @@ const TIER_2 = [
  * packages tag heavily. What the snapshot then tracks is the part that is NOT
  * tagged, plus every export appearing or disappearing — which is exactly the
  * settling signal.
- *
- * `container` was added when `ctx.containers` gained a first-class `exec`
- * (plan 335). That change moved the package's public surface with nothing
- * watching: the plan asserted `api:check` would gate it, and `api:check` had
- * never heard of the package. `@lunora/agent` already consumes this surface —
- * `containerTool` calls `ContainerHandle.exec` — so a second package tracks it
- * the same way `platform-node` tracks `platform`, which is the case TIER_3
- * exists for.
- *
- * `payment` was added because it is the money path — provider adapters, webhook
- * signature verification, the subscription state machine, entitlements — and a
- * surface that moves there moves under someone's billing. Recollection is the
- * wrong instrument for "has this settled?" on a surface with that blast radius.
- *
- * `rspack` is the newest adapter and starts here for the plainest reason: it
- * has no adopters yet, so its option surface is still free to move. What the
- * snapshot buys today is the record that `@lunora/vite` did not have when it
- * was this young.
- *
- * `saas-ui` is here rather than beside `auth-ui` in TIER_2 for the reason the
- * experimental tier exists: it is the SaaS kit's view model, days old, and its
- * core/view split is the thing the next five ports will push on. Covering it
- * gives the graduation question an instrument without making a SemVer promise
- * the surface is nowhere near ready for. Like `auth-ui`, it is `private: true`
- * with no build step and its exports point at `.ts`/`.tsx` source, extracted via
- * the source-file fallback in `collectEntries`.
- *
- * `angular`, `browser`, `react-native`, `replica` and `x402` were added last,
- * for the plainest reason: they were the only published packages whose surface
- * no record described, so the graduation question had no instrument at all for
- * them. Their churn is cheap to carry — `react-native` in particular re-exports
- * `@lunora/react`, and a re-export is pinned by name + kind + source package
- * with its signature tracked in the owning snapshot.
  */
 const TIER_3 = [
     "agent",
@@ -870,9 +837,6 @@ const renderPackage = (program, checker, covered) => {
         );
     }
 
-    // Spread as lines, so `header` stays one-line-per-element and the sentence
-    // being shipped reads whole in the table above rather than split across a
-    // variable boundary.
     const stability = TIERS.find(({ label }) => label === covered.tier).stability;
 
     const header = [

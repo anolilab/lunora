@@ -208,11 +208,11 @@ describe("queued send idempotency key", () => {
 describe("consumeQueuedSend with a sent-mail store", () => {
     const body = { idempotencyKey: "order-42", subject: "Hi", text: "Hi", to: "a@x.test" };
 
-    /** A KV-shaped store over a Map, recording every `put`. */
     /** The sent records a store was given, without the attempt marks kept beside them. */
     const recordsOf = (puts: { key: string; ttl: number; value: string }[]) =>
         puts.filter((put) => !put.key.startsWith("sending ") && !put.key.startsWith("failed "));
 
+    /** A KV-shaped store over a Map, recording every `put`. */
     const memoryStore = (initial: Record<string, string> = {}) => {
         const entries = new Map(Object.entries(initial));
         const puts: { key: string; ttl: number; value: string }[] = [];

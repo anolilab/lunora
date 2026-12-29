@@ -29,11 +29,7 @@ describe(buildBatchEntryRequest, () => {
         expect(buildBatchEntryRequest(batchRequest(), { functionPath: "docs:rename", id: 0 }).headers.get("x-lunora-caller")).toBeNull();
     });
 
-    // The baseline is PER ENTRY, never an outer header: one batch carries writes
-    // composed at different cursors, so a single outbound value cannot speak for
-    // all of them. Omitting it left every batched replay with no baseline at the
-    // shard, which applies the write unchanged — so a stale write clobbered a
-    // newer value precisely when two or more writes were queued together.
+    // The baseline is per entry: one batch carries writes composed at different cursors.
     it("forwards the entry's own baselineSeq as `x-lunora-base-seq`", () => {
         expect.assertions(1);
 
@@ -51,14 +47,7 @@ describe(buildBatchEntryRequest, () => {
     });
 
     it("forwards a zero baseline rather than treating it as absent", () => {
-        // `0` is a real cursor — "the client had seen nothing" — and is exactly the
-        // baseline that should make every field look changed. A truthiness check
-        // here would silently drop it and apply the write unchanged instead.
-        //
-        // The DO parses this header with `parseBaselineSeqHeader`, which admits
-        // `0`; the client-sequence parser next to it floors at `> 0`, because a
-        // mutation sequence starts at 1. Using that one here was what discarded a
-        // zero baseline one hop past this assertion.
+        // `0` is a real cursor (the client had seen nothing), so a truthiness check must not drop it.
         expect.assertions(1);
 
         const request = buildBatchEntryRequest(batchRequest(), { baselineSeq: 0, functionPath: "docs:rename", id: 0 });

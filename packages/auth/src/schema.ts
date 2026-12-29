@@ -115,13 +115,8 @@ const fieldValidator = (attribute: AuthFieldAttribute): Validator => {
  * });
  * ```
  *
- * Scope: this emits the table **shapes** (columns + types + nullability +
- * uniqueness + FK ids). It deliberately does not carry better-auth's
- * `defaultValue`/`onUpdate` (filled by better-auth's own write layer), `index`
- * hints, or `bigint` precision (`bigint` fields map to `v.number()`). Those only
- * matter once better-auth's writes are routed through Lunora's ORM — a separate
- * adapter follow-up; today the auth rows are still written by better-auth's D1
- * adapter and these tables make them typed + queryable via `ctx.db`.
+ * Scope: table **shapes** only (columns, types, nullability, uniqueness, FK ids). better-auth's
+ * `defaultValue` / `onUpdate` and `index` hints are not mapped, and `bigint` fields map to `v.number()`.
  *
  * `user.emailCanonical` is among the columns: Lunora's uniquely indexed, case- and
  * Unicode-folded copy of `email`, which the admin plane's duplicate-address check matches

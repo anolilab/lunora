@@ -19,11 +19,9 @@ const AGENT_RULES_HINT_ENV = "LUNORA_RULES_HINT_SHOWN";
  * is the router skill — its presence is what {@link detectAgentRules} treats as
  * "rules installed", since every other skill is reachable through it.
  *
- * `lunora rules install` enumerates `@lunora/cli`'s `skills/` directory rather
- * than reading this list, so a skill missing here still installs — but
- * `lunora rules check` counts against it, and reported "9/9 skills" with an
- * empty "Missing:" line for a project holding all 14. The CLI's rules test
- * pins the two together, since this package cannot see that directory.
+ * The list must match `@lunora/cli`'s `skills/` directory: `rules install`
+ * enumerates the directory, `rules check` counts against this list. A CLI test
+ * pins the two, since this package cannot see that directory.
  */
 const LUNORA_SKILL_NAMES: ReadonlyArray<string> = [
     "lunora",
@@ -66,7 +64,7 @@ const claimAgentRulesHint = (): boolean => claimOncePerProcessTree(AGENT_RULES_H
 interface AgentRulesStatus {
     /**
      * True when the `lunora` router skill is installed. We key on the router
-     * (not "all nine present") so a project that intentionally trims the set
+     * (not "all skills present") so a project that intentionally trims the set
      * still counts as installed and isn't nagged.
      */
     readonly installed: boolean;

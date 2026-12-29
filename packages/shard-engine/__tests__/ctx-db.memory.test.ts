@@ -21,11 +21,9 @@ import createSqliteExec from "./_helpers/node-sqlite";
  * durable one — same migration, same indexes, same reads — so there is nothing
  * separate to assert about querying it.
  *
- * The rest of this suite pins the CONSEQUENCES of that second property, which
- * two changelog consumers used to get wrong by assuming a local table is always
- * one the log speaks for: a subscription that read a memory table must not be
- * told it can resume, and a shape over one must be refused rather than left to
- * seed once and freeze.
+ * The rest of this suite pins the consequences of that second property: a
+ * subscription that read a memory table must not be told it can resume, and a
+ * shape over one must be refused rather than left to seed once and freeze.
  */
 const schema: SchemaLike = {
     tables: {
@@ -242,7 +240,7 @@ describe("ctx-db memory tables", () => {
         expect(() => {
             assertShapeShardable({ roomId: "r1" }, schema, "presence");
         }).toThrow(expect.objectContaining({ code: "SHAPE_MEMORY_TABLE" }));
-        // A shape on the durable control table is untouched by the new branch.
+        // A shape on the durable control table is untouched.
         expect(() => {
             assertShapeShardable({ name: "general" }, schema, "rooms");
         }).not.toThrow();
@@ -252,11 +250,9 @@ describe("ctx-db memory tables", () => {
         expect.assertions(3);
 
         // Reason 1 one hop away, and the same freeze: a write to `presence`
-        // produces no changed key, so `rooms` is never re-probed and the shape
-        // keeps whatever membership it seeded with. The guard only rejected
-        // `.shardBy()` targets, so this passed. Nested under `NOT` because the
-        // walk has to carry the check through every boolean branch, not just the
-        // top level.
+        // produces no changed key, so `rooms` is never re-probed. Nested under
+        // `NOT` because the walk has to carry the check through every boolean
+        // branch, not just the top level.
         const related: SchemaLike = {
             tables: {
                 ...schema.tables,

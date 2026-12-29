@@ -1,19 +1,6 @@
 /**
- * Bridge an eval score onto telemetry — the emission half of the testing
- * toolkit's `evaluate` scorers. A scorer produces a `[0, 1]` score (see
- * {@link file://./scorer.ts}); `recordEvaluation` turns one such verdict into the
- * `gen_ai.evaluation.*` OpenTelemetry semantic-convention attributes so a score
- * can ride the same trace as the generation it grades.
- *
- * Two shapes, both additive and privacy-safe — only the scorer name, a number,
- * and an optional short label leave, never the graded prompt or completion:
- *
- * Attach to a generation span by passing the post-hoc `SpanHandle` a
- * `ctx.trace(name, (trace, span) => …)` body receives as `span`, and the score
- * lands on that generation's span. Or omit `span` and use the returned attribute
- * bag as a standalone eval event/metric payload — e.g. `recordEvaluation({ label:
- * "pass", name: "exact-match", score: 1 })` returns
- * `{ "gen_ai.evaluation.exact-match.score": 1, "gen_ai.evaluation.exact-match.label": "pass" }`.
+ * Bridge a scorer verdict (see {@link file://./scorer.ts}) onto the `gen_ai.evaluation.*`
+ * OpenTelemetry attributes, so a score can ride the trace of the generation it grades.
  */
 import { LunoraError } from "@lunora/errors";
 

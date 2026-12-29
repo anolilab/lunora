@@ -10,10 +10,6 @@ import { Sparkline } from "./sparkline";
 /**
  * The single-shard readout: requests with their sparkline, errors and error
  * rate, p90/p95 latency, database size, shard id, and uptime.
- *
- * Its own component because it is pure presentation of ONE snapshot — every
- * value derives from `metrics` plus the two series numbers, and none of it
- * touches the panel's fetch, fan-out, or tab state.
  */
 const MetricsOverviewStats = ({
     currentDelta,
@@ -33,9 +29,7 @@ const MetricsOverviewStats = ({
 }): ReactElement => {
     const t = useT();
 
-    // Truthy, not `=== null`: a shard that sends no `cache` key at all reads as
-    // `undefined`, and `undefined === null` is false — the "present" branch then
-    // dereferenced nothing and threw.
+    // `cache` may be absent, not only null.
     const { cache } = metrics;
 
     return (

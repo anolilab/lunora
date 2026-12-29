@@ -86,7 +86,7 @@ describe("buildRlsReadRegistry", () => {
         const guardedDocs = guardedQuery(definePolicies([readDocs]));
 
         // A SEPARATE middleware on an unrelated table grants `secret` to "admin".
-        // Pre-fix this leaked into the global role map and satisfied `readDocs`.
+        // Roles are scoped per middleware, so this must not satisfy `readDocs`.
         const readNotes = definePolicy({ on: "read", table: "notes", when: () => true });
         const admin = defineRole("admin", { permissions: [secret] });
         const guardedNotes = guardedQuery(definePolicies([readNotes]), { roles: [admin] });
@@ -533,8 +533,7 @@ describe("assertShapesDeclareReadPolicies", () => {
     });
 
     /**
-     * A non-empty `use` used to satisfy the check on its own, which is the same
-     * fail-open one level down: what the list has to produce is a READ-policy
+     * A non-empty `use` is not enough: the list has to produce a READ-policy
      * group for THIS shape's table. A guard for a different table, or a plain
      * authorization middleware a shape cannot even run, produces none — so the
      * shape replicates on its own `where` alone, exactly as if `use` were absent.

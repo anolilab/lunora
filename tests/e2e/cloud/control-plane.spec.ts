@@ -54,15 +54,9 @@ const ORG_ROUTE = /\/orgs\/[^/]+\/projects/;
 /**
  * Interact, then wait for the app to act on it — retrying the interaction until it does.
  *
- * Every screen here is SERVER-rendered, so its controls are in the DOM, visible and
- * enabled well before React has hydrated, and a click that lands in that window is
- * simply dropped: the row's `onClick` is not attached yet, so nothing happens and the
- * assertion after it waits forever on a page that will never change. (Every test in
- * this file failed exactly that way before this helper existed.)
- *
- * A fixed pause would be a guess about hydration cost on the slowest runner. `toPass`
- * retries the whole interaction instead, so the first attempt that lands after
- * hydration wins and a fast machine pays nothing.
+ * Every screen here is server-rendered, so controls are visible and enabled before
+ * React hydrates, and a click in that window is dropped: `onClick` is not attached
+ * yet, and the assertion after it waits forever.
  */
 const actUntil = async (act: () => Promise<void>, settled: () => Promise<void>): Promise<void> => {
     await expect(async () => {

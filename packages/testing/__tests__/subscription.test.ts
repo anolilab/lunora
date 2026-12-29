@@ -278,9 +278,7 @@ describe("harness.subscribe", () => {
 
         expect(initial.value).toMatchObject({ author: "ada" });
 
-        // Delete the row the query reads; the post-mutation re-evaluation now throws.
-        // Before the fix, the listener's swallowed rejection left appliedSeq stuck
-        // below latestSeq, so this next() parked forever. It must now reject.
+        // The post-mutation re-evaluation now throws: next() must reject, not park.
         await t.mutation(deleteAllMessages, {});
 
         await expect(sub.next()).rejects.toThrow("no messages");
@@ -325,8 +323,6 @@ describe("harness.subscribe", () => {
         const b = sub.next();
 
         // Release the gated re-eval; a single emit must settle BOTH parked callers.
-        // Before the fix, the second next() overwrote the first's resolver, so the
-        // first promise never settled.
         gateActive = false;
         releaseGate?.();
 

@@ -34,18 +34,8 @@ export type { EvalCase, EvalItemResult, EvalResult, ProducedOutput, Scorer, Scor
 export { absentScorer, containsScorer, evaluate, exactMatchScorer, keywordScorer, llmScorer, regexScorer, scoreSample } from "./scorer";
 
 /**
- * `@lunora/testing` — the user-facing toolkit for end-to-end testing a Lunora app.
- *
- * Today it surfaces the dev mail-catcher helpers from `@lunora/mail/testing`: in
- * `lunora dev` every outbound email (sign-up verification, forgot-password, magic
- * links) is captured into the studio's root-shard inbox instead of hitting a real
- * provider, and these helpers read that inbox over the admin RPC so a Playwright
- * test can drive "request reset → read the email → follow the link → set a new
- * password" deterministically.
- *
- * This is the home for E2E fixtures to grow into — auth helpers and more — so
- * tests import one package (`@lunora/testing`) rather than reaching into each
- * sub-package's `/testing` entry.
+ * Dev mail-catcher helpers from `@lunora/mail/testing`: an E2E test reads the mail `lunora dev`
+ * captured (sign-up verification, password reset, magic links) over the admin RPC.
  */
 export type { InboxOptions, WaitForMailOptions } from "@lunora/mail/testing";
 export { extractLink, listCapturedMail, waitForMail } from "@lunora/mail/testing";

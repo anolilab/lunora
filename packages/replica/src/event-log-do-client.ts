@@ -23,8 +23,6 @@ import type { EventLogEntry } from "./event-log";
 import { eventLogFrame } from "./event-log-frame";
 import type { InputEvent, Seq } from "./seq";
 
-// ── Types ──────────────────────────────────────────────────────────────
-
 /**
  * Shape of the `events[]` items sent in a POST `/append` body.
  *
@@ -77,8 +75,6 @@ export interface EventLogDOClientOptions {
     instance: string;
 }
 
-// ── Client ─────────────────────────────────────────────────────────────
-
 /**
  * Lightweight HTTP client for EventLogDO's RPC surface.
  *
@@ -107,8 +103,6 @@ export class EventLogDOClient {
         this.#instance = options.instance;
     }
 
-    // ── Append ─────────────────────────────────────────────────────────
-
     /**
      * Append one or more events to the log.
      * @param events The events to append.
@@ -131,8 +125,6 @@ export class EventLogDOClient {
         const data = (await response.json()) as { entries: EventLogEntry[] };
         return data.entries;
     }
-
-    // ── Read / replay ───────────────────────────────────────────────────
 
     /**
      * Fetch ONE page of entries with `seq >= sinceSeq`.
@@ -180,8 +172,6 @@ export class EventLogDOClient {
     public async getState(): Promise<{ entries: EventLogEntry[]; nextSeq: number }> {
         return this.#get("/state", "getState");
     }
-
-    // ── Internal ────────────────────────────────────────────────────────
 
     /**
      * Send one signed request. The URL is built once and both the request and

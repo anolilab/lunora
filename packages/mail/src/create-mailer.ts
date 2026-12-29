@@ -253,12 +253,7 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
 
     const queue: Mailer["queue"] = async (input) => {
         if (!options.queue) {
-            // Dev capture mode has no Queue binding, so a real enqueue is
-            // impossible. Rather than throw (which would break any auth/registry
-            // flow that uses `queue()` in `lunora dev`), route the send straight
-            // through the capture transport so the message still lands in the
-            // studio inbox. Production paths always pass a real `queue` binding
-            // and never hit this branch, so real-queue behavior is unchanged.
+            // Dev capture has no Queue binding, so route through `send()`.
             if (isCaptureTransport(transport)) {
                 // Through `send()`, so the capture gets the same deadline and key as a real send, and a template renders once.
                 await send(input);
@@ -269,21 +264,14 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
             throw new LunoraError("INTERNAL", "@lunora/mail: `queue` binding is required for mailer.queue()");
         }
 
-        // React elements are NOT structured-cloneable, so the queue body
-        // cannot carry the raw `react` field. We render to html/text up
-        // front and serialise only the rendered output — the consumer
-        // pattern intentionally works on pre-rendered payloads.
+        // React elements are not structured-cloneable: enqueue the rendered payload.
         // Rendered only once a binding exists, so a missing one is reported without running the template.
         const own = detach(input);
         const plain = own.template === undefined ? own : await fromTemplate(own);
         const payload = await buildPayload(plain);
 
-        // Mint the idempotency key HERE, at enqueue time — never inside the
-        // consumer, where Cloudflare Queues' at-least-once redelivery would mint
-        // a fresh key on every retry and defeat dedup entirely. A caller-supplied
-        // key wins; otherwise every independent enqueue gets its own identity so
-        // two deliberate sends of identical content are both delivered, while a
-        // redelivery of this queued message keeps the key it was enqueued with.
+        // Mint the key at enqueue, so a redelivery of this message keeps it while two deliberate sends of
+        // identical content get their own and are both delivered.
         const idempotencyKey = plain.idempotencyKey ?? randomSessionId();
 
         await options.queue.send(toQueuedPayload({ ...payload, idempotencyKey }));

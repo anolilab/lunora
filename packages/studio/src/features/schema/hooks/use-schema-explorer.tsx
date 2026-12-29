@@ -58,13 +58,8 @@ interface SchemaExplorer {
 /**
  * Everything the schema viewer explores: the shard's tables with their lazily
  * probed columns and indexes, the `.global()` (D1) tables with theirs, the
- * graph's column probe, and the view / shard / filter selection.
- *
- * Extracted from the component because the viewer was 471 lines of this behind
- * 18 lines of markup — the same split `useDataBrowser` and `useFileBrowser`
- * already use. Two schema planes (shard and global) with the same
- * expand-then-load shape live here together on purpose: the graph probe needs
- * both table lists, so separating them would mean threading one into the other.
+ * graph's column probe, and the view / shard / filter selection. Both planes
+ * live together because the graph probe needs both table lists.
  */
 const useSchemaExplorer = ({ initialShardKey, initialTable }: { initialShardKey?: string; initialTable?: string }): SchemaExplorer => {
     const client = useStudioClient();
@@ -81,12 +76,7 @@ const useSchemaExplorer = ({ initialShardKey, initialTable }: { initialShardKey?
     const [indexes, setIndexes] = useState<Record<string, TableIndexInfo[]>>({});
     const [expanded, setExpanded] = useState<null | string>(null);
 
-    // Typed columns for the diagram, keyed by shard → table → columns. Probed
-    // once per shard via a single batched `describeTables` over every table —
-    // shard-local AND global — when the graph opens. The metadata is
-    // schema-sourced (real types + PK/FK markers, absent from `PRAGMA
-    // table_info`), and the diagram derives the FK edges (including cross-tier
-    // ones) straight from the columns' `ref`s.
+    // Typed columns for the diagram, keyed by shard → table (see `probeSchema`).
     const [shardColumns, setShardColumns] = useState<Record<string, Record<string, ColumnMeta[]>>>({});
 
     // Shards whose typed-column probe (`describeTables`) failed — drives the
@@ -248,19 +238,10 @@ const useSchemaExplorer = ({ initialShardKey, initialTable }: { initialShardKey?
         /* eslint-enable react-you-might-not-need-an-effect/no-event-handler */
     }, [initialTable, tables, toggle]);
 
-    // Probe every table's columns once per shard when the graph opens. Schema
-    // metadata comes from one batched `describeTables` over both tiers (real types
-    // + PK/FK markers); the diagram derives its FK edges — including cross-tier
-    // ones (a shard column referencing a global table) — straight from the columns'
-    // `ref`s, so no separate per-table edge probe is needed.
-    //
-    // `describeTables` only covers tables declared in `defineSchema`. Plugin-owned
-    // global tables (the auth tables — account, session, …) live in D1 but aren't
-    // in the schema, so they get NO typed columns there. For those we fall back to
-    // `readGlobalTablePage` (the same PRAGMA the list view uses) to at least render
-    // their column names. A `describeTables` rejection (an older worker without the
-    // admin op) flags the shard so schema tables show "columns unavailable" rather
-    // than mistaking the failure for empty tables.
+    // One batched `describeTables` covers both tiers. It only knows `defineSchema`
+    // tables, so plugin-owned global tables (auth: account, session, ...) fall back
+    // to `readGlobalTablePage` (PRAGMA) for column names. A rejection (older worker
+    // without the op) flags the shard "columns unavailable" instead of empty.
     const probeSchema = useCallback(
         async (shard: string, shardNames: string[], globalNames: string[]): Promise<void> => {
             const [described, globalPages] = await Promise.all([
@@ -313,15 +294,7 @@ const useSchemaExplorer = ({ initialShardKey, initialTable }: { initialShardKey?
         [client],
     );
 
-    // When the graph opens (or the shard switches) probe every table's columns
-    // once per shard. List view never probes, so the graph cost is opt-in. This is
-    // a genuine lazy data-load, not a click handler: it must also re-run when the
-    // shard's `tables` change (after a re-seed) or `queryShardKey` switches, so it
-    // stays an effect keyed on those values rather than firing from the toggle's
-    // onClick. Keyed on `queryShardKey` (not the live `shardKey`) so the probe
-    // targets the same settled shard `tables`/`globalTables` were loaded for.
-    // It waits for global discovery to resolve (success or failure) so the probe
-    // covers global table names too.
+    // Lazy column probe, graph view only: re-runs on new `tables` or a shard switch (the settled `queryShardKey`), after global discovery settles.
     useEffect(() => {
         // eslint-disable-next-line react-you-might-not-need-an-effect/no-event-handler -- lazy data-load gated on view + shard, not an event handler
         if (view !== "graph" || tables === null || (globalTables === null && globalError === null) || shardColumns[queryShardKey] !== undefined) {

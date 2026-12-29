@@ -374,17 +374,13 @@ describe("createWorker — the fan-out endpoints' body budget", () => {
             shardDO: shardNamespace(),
         });
 
-        // 2 MiB of message bodies: a fraction of what a full 100 × 128 KiB batch
-        // weighs, and over the shared 1 MiB cap this endpoint used to inherit.
+        // 2 MiB of message bodies: over the shared 1 MiB cap, far under a full 100 × 128 KiB batch.
         const messages = Array.from({ length: 16 }, (_, index) => {
             return { body: "x".repeat(128 * 1024), id: `m${String(index)}` };
         });
         const body = JSON.stringify({ messages, queue: "jobs" });
 
-        // Declared explicitly: a real forwarded POST carries a `Content-Length`,
-        // and it is the entry-point header check — not the reader — that a batch
-        // over the shared cap used to die on. `Request` does not synthesize the
-        // header, so without it this asserts only half the path.
+        // `Request` does not synthesize `Content-Length`, and the entry-point size check reads it.
         const response = await worker.fetch(
             new Request(QUEUE_PATH, {
                 body,

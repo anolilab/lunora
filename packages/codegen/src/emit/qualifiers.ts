@@ -2,25 +2,6 @@ import declaredOutputWins from "../declared-output";
 import type { FunctionIR } from "../ir";
 import { validatorToType } from "./shared";
 
-/**
- * Rewrite `import("…")` qualifiers inside a return-type string so they resolve
- * from `_generated/api.ts` rather than from the function's source file.
- *
- * ts-morph prints types relative to where they were *read* (the handler
- * arrow), so a function at `lunora/foo.ts` importing
- * `./_generated/dataModel.js` produces `import("./_generated/dataModel.js").X`
- * in the rendered text. Inlined verbatim into `lunora/_generated/api.ts`,
- * that path is one level too deep — tsc raises TS2307.
- *
- * Fix: strip everything up to and including the final `_generated/` segment so
- * types resolve from inside `_generated/`. A handler nested in `lunora/sub/foo.ts`
- * imports dataModel via `../_generated/dataModel.js`, which ts-morph prints as
- * `import("../_generated/dataModel.js")` — so we must accept any number of
- * leading `./`/`../` segments, not just a single optional `./`. Lunora's only
- * relative `import("…")` qualifier comes from `_generated/dataModel.ts`, so this
- * targeted rewrite is enough; absolute imports (e.g. `import("@lunora/server")`)
- * are left untouched.
- */
 const GENERATED_IMPORT_RE = /import\("(?<spec>(?:\.\.?\/)*_generated\/[^"]+)"\)/gu;
 const GENERATED_PREFIX_RE = /^(?:\.\.?\/)*_generated\//u;
 
@@ -33,6 +14,11 @@ const GENERATED_PREFIX_RE = /^(?:\.\.?\/)*_generated\//u;
  */
 const QUALIFIER_HAS_EXTENSION_RE = /\.[A-Za-z]\w*$/u;
 
+/**
+ * Rebase the `_generated/*` qualifiers ts-morph printed relative to the source file (`../_generated/dataModel`, any number of
+ * leading `./`/`../`), one level too deep once inlined into `_generated/*`, so strip through `_generated/`.
+ * Absolute specifiers are left alone.
+ */
 const relocateGeneratedImports = (returnType: string): string =>
     returnType.replaceAll(GENERATED_IMPORT_RE, (_match, spec: string) => {
         const stripped = spec.replace(GENERATED_PREFIX_RE, "./");
@@ -41,31 +27,6 @@ const relocateGeneratedImports = (returnType: string): string =>
         return `import("${withExtension}")`;
     });
 
-/**
- * An `import("…")` qualifier the checker resolved to a file INSIDE `node_modules`
- * and then printed as a path rather than as a module specifier — e.g.
- * `import(".pnpm/@lunora+server@1.0.0-alpha.87_…/node_modules/@lunora/server/data-model")`
- * for a handler returning the ORM facade's `LoadWith<…>`.
- *
- * That string is not a specifier and resolves from nowhere: it is one installer's
- * on-disk layout, complete with a content hash that changes on any `node_modules`
- * rebuild, so it is a TS2307 in the generated file on the machine that produced it
- * and a different one everywhere else.
- *
- * Everything after the FINAL `node_modules/` is the specifier that was wanted
- * (`@lunora/server/data-model`), whatever nesting the store put in front of it —
- * so that is what we keep. Runs before the relative rebasers, which would
- * otherwise treat a `../../node_modules/…` form as one of the user's own modules
- * and rebase + `.js`-suffix it into something even further from a specifier, and
- * before {@link relocateBaseQualifiers}, which maps the recovered
- * `@lunora/<base>` onto the umbrella the project actually depends on.
- *
- * The segment is located by scanning, not by matching. A pattern of the shape
- * `(?:[^"]*\/)?node_modules\/` backtracks polynomially on a qualifier carrying
- * many `/node_modules/` runs — flagged by CodeQL, and the rendered text this walks
- * comes from the user's own types, so the input is not ours to bound.
- * `lastIndexOf` answers the same question in one pass.
- */
 const IMPORT_QUALIFIER_RE = /import\("(?<spec>[^"]+)"\)/gu;
 
 /** The path segment whose LAST occurrence separates the store layout from the specifier. */
@@ -80,6 +41,13 @@ const NODE_MODULES_SEGMENT = "node_modules/";
  */
 const TYPES_PACKAGE_SPEC_RE = /^@types\//u;
 
+/**
+ * Recover the specifier from a qualifier the checker printed as a store path
+ * (`.pnpm/…/node_modules/@lunora/server/data-model`): everything after the FINAL
+ * `node_modules/`. Must run before the relative rebasers, which would claim a
+ * `../../node_modules/…` form as a user module. Located with `lastIndexOf`, not a
+ * pattern: `(?:…/)?node_modules/` backtracks polynomially on user-controlled input (ReDoS).
+ */
 const unresolveStoreQualifiers = (rendered: string): string =>
     rendered.replaceAll(IMPORT_QUALIFIER_RE, (match, spec: string) => {
         const segmentStart = spec.lastIndexOf(NODE_MODULES_SEGMENT);
@@ -170,14 +138,8 @@ const relocateUserRelativeImports = (returnType: string, filePath: string): stri
  * `_generated/` prefixes and hands them on), which is why the three live behind
  * one name instead of being spelled out at each site.
  *
- * Applies to ARGUMENT types as well as return types. Only the return type was
- * rebased before, so a relative qualifier reaching an argument — a
- * `v.from(externalSchema)` whose recovered `~standard.types.output` names a type
- * from the handler's own `./lib/…`, or any `{ kind: "any" }` fallback carrying
- * source text — was written verbatim into `_generated/api.ts` / `functions.ts`,
- * one directory too deep. That is a TS2307 inside a generated file while
- * `lunora codegen` exits 0, so it surfaces only when a sibling package
- * typechecks the same file and has nowhere to filter the error away.
+ * Applies to ARGUMENT types as well as return types (a `v.from(…)` argument can carry a
+ * relative qualifier too). A missed one is a TS2307 in a generated file while codegen exits 0.
  */
 const rebaseRelativeQualifiers = (rendered: string, filePath: string): string =>
     relocateGeneratedImports(relocateUserRelativeImports(unresolveStoreQualifiers(rendered), filePath));
@@ -194,42 +156,18 @@ const rebaseRelativeQualifiers = (rendered: string, filePath: string): string =>
 const UMBRELLA_BASE_PACKAGES = ["client", "do", "errors", "flags", "observability", "platform", "ratelimit", "runtime", "server", "values"] as const;
 
 /**
- * An `import("@lunora/<base>")` qualifier the type checker rendered into a
- * function's args/return type — e.g. a mutator whose `server` impl returns
- * `ctx.db.insert(...)`'s `Id<"messages">` from a file that never imports `Id`, so
- * ts-morph fully qualifies it as `import("@lunora/values").Id<"messages">`.
- *
- * Only the BASE packages the `lunorash` umbrella re-exports are listed
- * (derived from {@link UMBRELLA_BASE_PACKAGES}, not hand-maintained — this
- * regex used to list only five of the ten and silently missed `errors`,
- * `flags`, `observability`, `platform`, `ratelimit`). An umbrella-only app
- * has no `@lunora/values` in its `package.json`, so the verbatim qualifier is
- * a TS2307 in the generated file; rewriting it to `import("lunorash/values")`
- * resolves through the dependency it actually declares. Add-ons
- * (`@lunora/agent`, `@lunora/notify`, …) are installed separately either way
- * and are deliberately left alone.
+ * An `import("@lunora/<base>")` qualifier the checker rendered into a args/return type. An umbrella-only app
+ * does not depend on `@lunora/<base>` (TS2307), so it is rewritten to `lunorash/<base>`. Add-ons are
+ * installed separately and left alone.
  */
 const UMBRELLA_QUALIFIER_RE = new RegExp(String.raw`import\("@lunora/(?<pkg>${UMBRELLA_BASE_PACKAGES.join("|")})(?<subpath>/[^"]*)?"\)`, "gu");
 
 /**
- * Deep-subpath forwarding is only safe for a package whose umbrella subpaths
- * mirror its own subpath exports 1:1 (the umbrella re-exports `<pkg>/<sub>`
- * for every `<sub>` the package itself exports) — true for every one of the
- * five ORIGINAL base packages (`client`'s `/query|/auth|/pagination|/ssr|/upload`,
- * `server`'s `/types|/drizzle|/data-model|/rls/testing|/otel`; `do`, `runtime`,
- * `values` have no subpaths at all). Two of the five newly-covered packages
- * break that assumption, checked against `packages/lunora/package.json`
- * versus each package's own manifest:
+ * Subpaths are forwarded verbatim, which is only safe where the umbrella mirrors a package's subpath exports
+ * 1:1. These two do not, so only a listed subpath (or none) is rewritten:
  *
- * - `flags`: the package exports `/providers/env`, `/providers/flagship`, `/providers/memory`, `/web`; the umbrella flattens/renames three of them to `/env`, `/flagship`, `/memory` and mirrors only `/web` verbatim. Forwarding `/providers/env` verbatim would rewrite into `lunorash/flags/providers/env`, which the umbrella does not export.
- * - `platform`: the package exports `/conformance` and `/conformance/suite`; the umbrella re-exports only bare `./platform`, no subpaths at all.
- *
- * For these two, only a subpath present in the allowlist (or no subpath) is
- * rewritten; anything else is left untouched rather than rewritten into a
- * `lunorash/*` specifier that would not resolve. Packages absent from this
- * map either have no subpaths (`errors`, `observability`, `ratelimit`) or
- * mirror every subpath 1:1 (`client`, `do`, `runtime`, `server`, `values`) —
- * forwarding is unconditionally safe for them.
+ * - `flags`: the umbrella renames `/providers/{env,flagship,memory}` to `/env`, `/flagship`, `/memory` and mirrors only `/web`.
+ * - `platform`: the umbrella re-exports no subpaths.
  */
 const UMBRELLA_MIRRORED_SUBPATHS: Partial<Record<string, ReadonlySet<string>>> = {
     flags: new Set(["/web"]),
@@ -274,18 +212,10 @@ const referencedDataModelImports = (body: string): ReadonlyArray<"Doc" | "Id"> =
  * type. `.output()` is what validates at runtime and what a reader takes as the
  * contract, so a caller must be able to handle every branch it permits.
  *
- * Two things went wrong while the handler won. A function
- * declaring a two-arm `v.union` whose handler currently returns only one arm
- * typed as JUST that arm, so the other was unreachable to every consumer even
- * though the validator permits it and the runtime emits it the moment the
- * handler grows a second path. And a single `as any` in a handler erased the
- * whole signature to `unknown`, propagating to every `runQuery` result and
- * every field read off it — ten stray casts left by one port's codemod were
- * worth 20 errors, with the link between cast and error invisible from either
- * end.
+ * The handler's type would leave a declared `v.union` arm it does not yet return
+ * unreachable to callers, and one `as any` in it would erase the signature to `unknown`.
  *
- * Falls back to the handler when no `.output()` is declared, so a project that
- * never uses it emits byte-identical output.
+ * Falls back to the handler when no `.output()` is declared.
  *
  * A `stream` is the exception and keeps the handler's type. `.output()` is inert
  * on that terminal — `makeStreamHandler` is never given `state.output`, and the

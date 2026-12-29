@@ -49,11 +49,8 @@ describe(detectPackageManager, () => {
         const cwd = mkdtempSync(join(tmpdir(), "lunora-cli-detect-pm-"));
 
         try {
-            // An agent name `@visulima/package` cannot map to a known
-            // `PackageManager` — previously this flowed straight through via an
-            // unchecked cast (`initiating.name as PackageManager`), so
-            // `detectPackageManager` would return the literal, un-runnable
-            // string "some-unknown-tool" instead of a real package manager.
+            // An agent name `@visulima/package` cannot map to a `PackageManager` must not be
+            // returned as one.
             vi.stubEnv("npm_config_user_agent", "some-unknown-tool/1.0.0");
 
             // The sandbox this suite runs in always has pnpm installed (it's the

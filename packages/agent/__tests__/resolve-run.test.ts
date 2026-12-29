@@ -50,13 +50,7 @@ describe(resolveAgentRun, () => {
         expect(captured.url()).toBe("https://app.example/_lunora/scheduler/dispatch");
         expect(captured.headers()["x-lunora-userid"]).toBeUndefined();
 
-        // No `id`: the loop makes most of its calls from inside memoized
-        // `step.do` callbacks, so any ORDER-numbered dedup id (what the
-        // workflow body's `context.run` would attach) is re-issued to a
-        // different call on the next activation — and the shard, keyed
-        // `(identity, mutationId)` with no function path, answers it with the
-        // first call's cached result. The loop's calls are idempotent on their
-        // own keys instead. See `resolve-run.ts`.
+        // No `id`: an order-numbered dedup id would be re-issued to a different call. See `resolve-run.ts`.
         expect(captured.body()).toStrictEqual({ args: { key: "thread-1" }, functionPath: "agents:agentMessages" });
         expect(result).toStrictEqual([{ content: "hi" }]);
     });

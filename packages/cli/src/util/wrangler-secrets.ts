@@ -44,21 +44,12 @@ interface ListRemoteSecretsResult {
 }
 
 /**
- * Runs `wrangler secret list` through {@link defaultSpawner} rather than a bare
- * `execFile`, so it gets the same Windows `.cmd`-shim handling (`spawnShellCompat`,
- * used inside `defaultSpawner`) every other spawned command in this CLI relies
- * on — `execFile` on a package-manager shim (`pnpm`/`npx`/`yarn`/`bun`) fails
- * outright on Windows (`EINVAL`/`ENOENT`, no PID) since Node's CVE-2024-27980
- * hardening. A spawn error (the child never started) is reported as a failed
- * result rather than a thrown rejection, matching the previous `execFile`-based
- * runner's contract.
+ * Runs `wrangler secret list` through {@link defaultSpawner}, not `execFile`: a
+ * package-manager shim fails under `execFile` on Windows since Node's
+ * CVE-2024-27980 hardening. A spawn error becomes a failed result, not a rejection.
  *
- * Uses `captureStdoutSilently`, not `captureStdout`: this output is parsed
- * (secret *names* only — Cloudflare never returns values), never displayed, so
- * it must not be teed to the parent's stdout. `offerMissingSecrets` runs this
- * on every real deploy, including `--format json`, where the parent process
- * writes a single JSON document to stdout — a teed `secret list` payload ahead
- * of it would corrupt that document for CI's `JSON.parse(stdout)`.
+ * `captureStdoutSilently`, not `captureStdout`: a teed payload would corrupt the
+ * single JSON document `deploy --format json` writes to stdout.
  */
 const defaultRunner: SecretListRunner = async (command, args, cwd) => {
     try {

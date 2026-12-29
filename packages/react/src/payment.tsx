@@ -73,8 +73,6 @@ interface UseCheckoutResult {
  * The `url` is expected to be a provider-hosted checkout/portal URL from the
  * app's own action, but a compromised/misconfigured server could return a
  * `javascript:`/`data:` URL — this keeps such a value out of `location.assign`.
- * Kept at module scope (not an inline `throw`) so `useCheckout` stays
- * React-Compiler-optimizable.
  */
 const safeRedirectHref = (url: string): string => {
     const parsed = new URL(url, globalThis.location.href);
@@ -111,11 +109,7 @@ const useCheckout = (trigger: RedirectTrigger): UseCheckoutResult => {
         try {
             const target = await trigger();
 
-            // Validate the scheme via a module-level helper (not an inline
-            // `throw`) — a literal ThrowStatement inside try/catch defeats the
-            // React Compiler's memoization of this hook, whereas a throwing call
-            // is fine. `safeRedirectHref` rejects non-http(s) URLs so a
-            // compromised action can't drive `location.assign` to `javascript:`.
+            // Rejects non-http(s) URLs, so a compromised action cannot drive `location.assign` to `javascript:`.
             globalThis.location.assign(safeRedirectHref(target.url));
         } catch (error_: unknown) {
             const normalized = error_ instanceof Error ? error_ : new Error(String(error_));

@@ -7,15 +7,7 @@ import type { FunctionCallStat, LogEntry } from "../../lib/admin";
 import { formatTimestamp } from "../../lib/internal";
 import { LEVEL_VARIANT, rateLevel, ratePercent, REQUEST_ERROR_CRIT, REQUEST_ERROR_WARN } from "./slo-format";
 
-/**
- * The two-column digest under the SLO cards: functions ranked by error rate, and
- * the most recent error-level log lines.
- *
- * Its own component because both cards answer "what is going wrong right now"
- * from data the panel has already fetched — neither reads the panel's fan-out,
- * poll, or shard state, so keeping them inline only made the panel's markup
- * longer than its logic.
- */
+/** The two-column digest under the SLO cards: functions ranked by error rate, and the most recent error-level log lines. */
 const HealthDigest = ({
     errorCount,
     logsError,

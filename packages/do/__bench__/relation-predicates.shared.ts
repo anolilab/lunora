@@ -53,9 +53,8 @@ export const broadUser = { name: { contains: "1" } } as const;
  * `"always"`/`"never"` to measure the two paths the cost policy chooses between.
  *
  * Created — and seeded — INSIDE each file's `beforeAll`, never at module scope:
- * CodSpeed's instrumented runner re-runs the suite, and a module-level shared
- * engine would be seeded twice (the old "unique constraint violation on users").
- * A fresh engine per `beforeAll` invocation always starts clean.
+ * CodSpeed's instrumented runner re-runs the suite, so a module-level shared
+ * engine would be seeded twice.
  */
 export const makeSeededRelationWriter = async (mode: "always" | "never"): Promise<DatabaseWriterLike> => {
     const harness = createSqliteExec();

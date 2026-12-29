@@ -230,11 +230,7 @@ describe("shardDO.evaluateResume", () => {
             sql: harness.sql,
         });
 
-        // Well past the 10 000-row page the resume check used to scan. That cap
-        // meant the client with the MOST to gain from a delta — offline long
-        // enough to accumulate a big range — was the one guaranteed to be re-sent
-        // its whole query result, because the check could not see far enough to
-        // prove the range was irrelevant to it.
+        // 12 000 is past the 10 000-row page: a long range must still resolve to a resume.
         for (let index = 0; index < 12_000; index += 1) {
             // eslint-disable-next-line no-await-in-loop -- sequential writes are the point: they build one long changelog range
             await writer.insert(
@@ -258,14 +254,9 @@ describe("shardDO.evaluateResume", () => {
     it("refuses a resume to a query that also read an unvouchable ctx surface", async () => {
         expect.assertions(3);
 
-        // The regression this guards. `cdcCanVouchFor` can only act on
-        // dependencies that REACH the read-set, and `ctx.kv` / `ctx.storage` /
-        // `ctx.vectors` / `ctx.flags` / `ctx.db.system` used to stamp nothing at
-        // all. So a query reading a local table AND one of them arrived here with
-        // a read-set of `{roomMembers}` — fully vouchable, nothing changed — and
-        // was told `resumable: true` while the KV value it returned had moved. The
-        // client then held the stale value until some unrelated shard-local table
-        // in its read-set happened to change.
+        // `cdcCanVouchFor` only acts on dependencies that REACH the read-set. A `ctx.kv`
+        // (or other unvouchable) read that stamped nothing would leave `{roomMembers}`,
+        // look vouchable, and resume the client onto a stale value.
         const shard = buildShard();
 
         // Baseline: the shard-local half of the read on its own IS resumable.

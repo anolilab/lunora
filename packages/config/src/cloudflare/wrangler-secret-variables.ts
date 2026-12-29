@@ -11,12 +11,8 @@
  * value never leaves this module — only a {@link redact}ed preview crosses into the
  * IR.
  *
- * The key-NAME half of the heuristic is `shared/secret-key.ts`, not a local copy.
- * This module used to carry its own richer `isSecretKeyName` under the same name
- * as the shared one, and the two disagreed on exactly the keys that matter:
- * `SENTRY_DSN` / `SMTP_PASSWD` were secrets here and plain config to
- * `lunora deploy`'s required-secrets pre-flight, while `STRIPE_PUBLISHABLE_KEY`
- * was exempt here and a blocking missing "secret" there.
+ * The key-NAME half of the heuristic must stay `shared/secret-key.ts`: a local copy
+ * would disagree with `lunora deploy`'s required-secrets pre-flight on which keys are secrets.
  */
 import type { WranglerVariableIR } from "@lunora/codegen";
 import { redact, secretKindOf } from "@lunora/codegen";

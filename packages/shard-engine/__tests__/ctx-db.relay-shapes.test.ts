@@ -29,8 +29,6 @@ describe("relay shape persistence", () => {
     it("round-trips a bigint identity claim, which bare JSON cannot even write", () => {
         expect.assertions(3);
 
-        // `JSON.stringify` throws outright on a bigint, so before the fix this
-        // failed on the seed path rather than producing a wrong value.
         // A PROXY row (relayIndex + connectionId), which is the only shape that
         // carries identity: `OwnerRelay.relayShapes` hydrates a cohort row into a
         // `CohortShapeEntry` and discards identity entirely, so seeding a cohort

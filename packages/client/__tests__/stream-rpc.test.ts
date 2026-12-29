@@ -1,12 +1,6 @@
 /**
- * `LunoraClient.streamRpc` — the reader for a worker-served op that answers
- * Server-Sent Events instead of one JSON body (plan 364 W5).
- *
- * The property these assertions exist to pin is the asymmetry: intermediate
- * frames are narration a caller may ignore, and only the terminal frame is the
- * answer. That is what lets a consumer treat an interrupted call as having
- * produced nothing, which is the plan's gate — so the rejection on a body that
- * ends early matters more here than any of the happy paths.
+ * `LunoraClient.streamRpc`, the reader for an op answering Server-Sent Events. Only the terminal frame is
+ * the answer, so a body that ends early must reject.
  */
 import { encodeWire } from "@lunora/wire";
 import { describe, expect, it, vi } from "vitest";
@@ -114,9 +108,8 @@ describe("lunoraClient.streamRpc", () => {
     it("rejects — committing nothing — when the body ends without a terminal frame", async () => {
         expect.assertions(2);
 
-        // Plan 364's W5 gate. A dropped connection leaves deltas and no `complete`,
-        // and resolving with what arrived is exactly how a half-answer would reach a
-        // transcript. The caller must see a failure instead.
+        // A dropped connection leaves deltas and no `complete`; resolving with what arrived would let a
+        // half-answer reach a transcript.
         const fetchMock = vi.fn<typeof fetch>(async () => sseResponse([frame({ text: "Two ro", type: "delta" })]));
 
         const seen: unknown[] = [];

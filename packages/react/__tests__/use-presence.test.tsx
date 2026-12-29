@@ -215,14 +215,8 @@ describe("usePresence", () => {
 
         const mock = createMockClient();
 
-        // React Native has no `document` global at all — not even `undefined`,
-        // the identifier is simply never declared. A bare `document.visibilityState`
-        // read (or `document.addEventListener`) throws a ReferenceError on mount
-        // without the `typeof document !== "undefined"` guard. `react-dom`
-        // creates elements via the container's `ownerDocument`, not the bare
-        // global, so rendering into a container created BEFORE deleting the
-        // global still works here — letting this test isolate exactly the
-        // hook's own (formerly unguarded) `document` reads.
+        // The container is created BEFORE deleting `document`: react-dom creates elements via
+        // its `ownerDocument`, so only the hook's own `document` reads hit the missing global.
         const container = globalThis.document.createElement("div");
 
         globalThis.document.body.append(container);

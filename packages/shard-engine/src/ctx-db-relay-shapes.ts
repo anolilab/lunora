@@ -2,63 +2,26 @@
  * The `__lunora_relay_shapes` table: the durable relay-shape registry an owner
  * multicasts from.
  *
- * The owner's cohort registry and its per-socket proxies were in-memory `Map`s.
- * That is survivable for state a socket re-establishes on reconnect — but an
- * owner in relay mode holds NO sockets of its own (every subscriber sits on a
- * relay), so it is freely evictable between writes and nothing wakes it except
- * the next mutation. Losing the maps there is silent and total: the multicast
- * returns at its empty-registry guard, every relayed shape subscriber stops
- * receiving deltas for every future write, and the only repair is each client
- * happening to reconnect. Nothing logs, nothing retries, nothing notices.
+ * Durable because an owner in relay mode holds no sockets of its own, so it is
+ * freely evictable between writes: with an in-memory registry the multicast would
+ * silently stop for every relayed subscriber until each one reconnected.
  *
- * These rows carry the same second duty as `__shape_poke_cursor` does for local
- * sockets: they are the relayed-subscriber input to the op-log retention floor
- * (`OwnerRelay.minShapeCursor` reads it off the registry they rehydrate), so a
- * changelog sweep can bound the log without deleting a range the next relayed
- * diff still has to read. An owner that has just been evicted is exactly when
- * that floor mattered most and, before this table, exactly when it was
- * `undefined`.
- *
- * ## Cost
- *
- * One upsert per registration (the seed path — a socket subscribing, not a
- * write) and one cursor update per shape per flush that actually produces a
- * poke. Both are per COHORT, not per subscriber, and that is where this table's
- * saving over the local path's `__shape_poke_cursor` ends: the relay receiving
- * the poke still writes a `__lunora_relay_memos` row per
- * `(connection, subscription)` it advances, so the relayed path pays the local
- * path's per-subscriber write PLUS the owner's cohort row — moved off the owner
- * onto the relay, which is the point of the tier, but not removed.
- *
- * The open question is whether the relay's per-socket baselines could be a
- * per-cohort row too. Nothing in the delivery rule needs per-socket granularity
- * for a relay-UNIFORM shape; what stops it today is that sockets on one relay
- * join at different cursors, so a single cohort baseline would either re-poke
- * or skip whichever half is not at it. Not attempted here.
- *
- * ## Cleanup
+ * The rows are also the relayed-subscriber input to the op-log retention floor
+ * (`OwnerRelay.minShapeCursor`), so a changelog sweep cannot delete a range the
+ * next relayed diff still has to read.
  *
  * A PROXY row is dropped when its socket unsubscribes or closes (the relay
  * sends `relay_shape_unsubscribe`, see `relay.ts`), when its relay detaches, and
  * when the relay set empties. The per-socket signal is the load-bearing one:
  * `connectionId` is minted fresh per upgrade, so tying reclamation to relay
- * lifetime — as this table first did — leaks a permanent row per connection on
- * a relay that stays up, and each one pins the op-log retention floor at its
- * cursor (`OwnerRelay.minShapeCursor` is a min over the registry). A single
- * orphan on a quiet table holds `__cdc_log` retention forever while the
- * operator's retention setting appears to do nothing at all.
+ * lifetime would leak one row per connection on a relay that stays up, each
+ * pinning `__cdc_log` retention at its cursor.
  *
- * COHORT rows have no socket to key on — one row serves the whole relay set —
- * so they are still reclaimed only on detach / full drain. Their count is
- * bounded by the app's distinct relayed shapes rather than by traffic, which is
- * the bound the per-connection rows never had.
+ * COHORT rows have no socket to key on, so they are reclaimed only on detach /
+ * full drain; their count is bounded by the app's distinct relayed shapes.
  *
- * No staleness heuristic is used for either: an age cut-off or a cursor that
- * hasn't moved would trade a bounded leak for a silent delete of a live
- * subscriber's range.
- *
- * Modelled line for line on `ctx-db-shape-poke-cursor.ts`, its local-path
- * sibling.
+ * No staleness heuristic is used for either: an age cut-off or an idle cursor
+ * would trade a bounded leak for a silent delete of a live subscriber's range.
  */
 
 import { decodeWire, encodeWire } from "@lunora/wire";
@@ -127,42 +90,16 @@ interface StoredRelayShape {
 }
 
 /**
- * The JSON-column codec this table's two structured columns share.
- *
- * Named as a pair, and used as a pair, because the halves living apart is how
- * this module drifted once already: `args` went through the wire codec while
- * `identity` went through bare JSON, and nothing structural said they had to
- * agree. Mirrors `encodeDocJson`/`decodeDocJson` in `do-sql.ts`, which exists
- * for the same reason.
+ * Codec for both structured columns: `args` and `identity` must go through this
+ * same pair. A `bigint` in the wire-encoded `args` would make bare
+ * `JSON.stringify` throw, and `identity` is the claim set RLS resolves against.
  */
 const encodeColumn = (value: unknown): string => JSON.stringify(encodeWire(value));
 
 /** The read half of {@link encodeColumn}. */
 const decodeColumn = (raw: string): unknown => decodeWire(JSON.parse(raw));
 
-/**
- * Every registered relayed shape, for an owner rehydrating its registry after
- * an eviction.
- *
- * Both structured columns go through {@link encodeColumn}/{@link decodeColumn}
- * rather than bare JSON. For `args` that is load-bearing today: they arrive
- * already wire-encoded from the relay, and a `bigint` would make
- * `JSON.stringify` throw outright.
- *
- * For `identity` it is consistency rather than a live bug, and the distinction
- * is worth recording. `identity` is the claim set RLS resolves against, so a
- * `Date` claim silently becoming a string WOULD be an authorization divergence —
- * but claims reach a shard only through the `x-lunora-identity` header, which is
- * itself `JSON.stringify`d (`shared/identity-header.ts`), so a `bigint` claim
- * already throws at the worker and a `Date` claim is already an ISO string
- * before anything here sees it.
- *
- * The transport half is also still asymmetric: `seedRelayShape` wire-encodes
- * `args` across the relay→owner hop and forwards `identity` raw
- * (`relay-hub.ts`), with no matching decode. Closing that is a wire-format
- * change on the relay path and is deliberately NOT done here — this column pair
- * is simply no longer the place the asymmetry lives.
- */
+/** Every registered relayed shape, for an owner rehydrating its registry after an eviction. */
 const readRelayShapes = (sql: SqlExec): RelayShapeRow[] => {
     const rows = runDrizzle<StoredRelayShape>(
         sql,

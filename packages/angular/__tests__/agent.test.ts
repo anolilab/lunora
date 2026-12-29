@@ -168,9 +168,6 @@ describe(agent, () => {
         destroy.destroy();
     });
 
-    // A session expiry or RLS denial on the thread/history subscription used to be
-    // dropped: `status` simply froze with nothing to read and no handler to call.
-    // Matches React's `useAgent` / `useAgentChat` error channel.
     it("surfaces a thread subscription error on `error` and through `onError`", () => {
         const fake = createFakeClient();
         const destroy = createFakeDestroyRef();

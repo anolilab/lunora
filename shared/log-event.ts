@@ -2,13 +2,9 @@
  * Shared, bundler-inlined contract for one application log line (`ctx.log.*`).
  *
  * `@lunora/do` builds these events and hands them to a `@lunora/runtime`
- * `ObservabilitySink.onLog`, but `@lunora/do` has no dependency on
- * `@lunora/runtime` — so before this file the event shape and the seven-tier
- * severity union were hand-mirrored (and widened in lockstep) in both packages.
- * Hosting them here (inlined into each `dist`, like {@link file://./otlp.ts})
- * makes the cross-package `onLog` call structurally guaranteed instead of
- * coincidentally compatible, and gives the level union + its severity ordering a
- * single source of truth. Keep genuinely zero-dependency so inlining stays sound.
+ * `ObservabilitySink.onLog` without depending on `@lunora/runtime`, so both take
+ * the event shape and the severity union from here. Keep genuinely
+ * zero-dependency so inlining stays sound.
  */
 import type { ErrorDetail } from "./error-detail";
 import type { LogFields } from "./log-fields";

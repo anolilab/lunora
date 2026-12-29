@@ -30,9 +30,6 @@
  *         socket.broadcast({ text: message.text, author: message.author });
  *     },
  * });
- *
- * // lunch.ts — re-export the rooms you want codegen to wire.
- * export { chat } from "./rooms";
  * ```
  *
  * The client joins the SAME topic through `connectRoom(rooms.chat)`, which wraps the

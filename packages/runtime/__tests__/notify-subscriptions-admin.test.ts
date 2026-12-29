@@ -73,10 +73,8 @@ const listRequest = (options: { args?: Record<string, unknown>; token?: string }
     });
 };
 
-// The worker serves this op itself rather than forwarding it to a shard, but the
-// caller is the same `client.query()`, which reads `decodeWire(body.result)`. These
-// assertions used to read a bare `{ subscriptions }` off the response — the shape the
-// client cannot decode, which is how the Studio's Notifications page shipped broken.
+// The worker serves this op itself rather than forwarding it to a shard, but the caller is the same `client.query()`,
+// which reads `decodeWire(body.result)`.
 describe("createWorker — __lunora_admin__:listPushSubscriptions", () => {
     it("returns the registered devices for an admin, with delivery secrets stripped", async () => {
         expect.assertions(5);

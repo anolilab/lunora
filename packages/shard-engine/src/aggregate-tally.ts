@@ -48,26 +48,14 @@ export const aggregateTableName = (table: string, indexName: string): string => 
  * the maintained companion matches the scan answer for the typical
  * always-numeric column and degrades the same way for a stray non-number.
  *
- * A `v.bigint()` field contributes too — without it a `sum` over a money column
- * silently reported 0. `__value__` is a REAL column, so a value past
- * `Number.MAX_SAFE_INTEGER` cannot be held exactly; rather than fold a rounded
- * one into a running total, that throws. Money in minor units is nowhere near
- * the boundary; a snowflake id is past it, and summing those is not a
- * meaningful question anyway.
+ * A `v.bigint()` field contributes too. `__value__` is a REAL column, so a bigint past
+ * `Number.MAX_SAFE_INTEGER` throws rather than fold in rounded. The throw fires on the WRITE, hence the
+ * message names the `aggregateIndex`, which is what caps the column at 2^53; see
+ * `plans/312-bigint-aggregate-gaps.md` §10.
  *
- * The throw fires on the WRITE, which is why the message names the
- * `aggregateIndex` rather than the read that will never happen: declaring one
- * over a bigint column is what caps that column at 2^53, and an insert failing
- * with an aggregate error is otherwise a puzzle. Why the cap was kept rather
- * than lifted is recorded once, in `plans/312-bigint-aggregate-gaps.md` §10.
- *
- * **This bounds each contribution, not the total.** The running sum accumulates
- * in the REAL column itself (`COALESCE(__value__, 0) + excluded.__value__` in
- * `applyAggregateDelta`), so enough in-range values still carry it past 2^53 and
- * it rounds there — exactly as a `v.number()` sum does, and for the same reason.
- * That is the companion's precision model rather than anything specific to
- * `bigint`: an exactly-representable large-integer total is not something a
- * REAL column can offer, and a caller who needs one has to reduce the rows.
+ * **This bounds each contribution, not the total.** The running sum accumulates in the REAL column
+ * (`applyAggregateDelta`), so it can still pass 2^53 and round, as a `v.number()` sum does. A caller
+ * who needs an exact large-integer total has to reduce the rows.
  * @returns the numeric value when finite, or `undefined` when not a finite number
  * @throws LunoraError `BAD_REQUEST` when a `bigint` is too large for the companion's REAL column to hold exactly
  */

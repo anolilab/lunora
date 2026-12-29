@@ -90,8 +90,6 @@ describe("checkoutButton", () => {
     });
 
     it("reports the failure through onError without redirecting", async () => {
-        // `waitFor` retries its callback, so a fixed `expect.assertions(n)` count
-        // is nondeterministic here — assert that at least one ran instead.
         expect.hasAssertions();
 
         const failure = new Error("declined");
@@ -116,8 +114,6 @@ describe("checkoutButton", () => {
 
 describe("customerPortalButton", () => {
     it("awaits onPortal on click and redirects to the portal url", async () => {
-        // `waitFor` retries its callback, so a fixed `expect.assertions(n)` count
-        // is nondeterministic here — assert that at least one ran instead.
         expect.hasAssertions();
 
         const trigger = vi.fn<() => Promise<{ url: string }>>().mockResolvedValue({ url: "https://pay.example/portal" });

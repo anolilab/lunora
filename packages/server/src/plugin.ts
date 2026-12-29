@@ -77,10 +77,6 @@ import type {
     VectorIndexDefinition,
 } from "./types";
 
-/**
- * Apply the extension's `key` prefix to a single bare table name. Centralised
- * so the merge and any future caller produce identical names.
- */
 const prefixTableName = (key: string, bareName: string): string => `${key}_${bareName}`;
 
 /**

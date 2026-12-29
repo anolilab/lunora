@@ -10,14 +10,6 @@ import { LUNORA_ATTR } from "../../../shared/otlp";
 import type { SpanEvent } from "../../../shared/span-event";
 
 /**
- * Minimal structural shape of one **host-native custom span** — the object a
- * `tracing.enterSpan(name, (span) => …)` callback receives (GA 2026-06-16). Only
- * the surface the bridge touches is declared, so `@lunora/do` needs no runtime
- * dependency on `cloudflare:workers`; the real platform span is structurally
- * assignable.
- */
-
-/**
  * A host-supplied span, structurally.
  *
  * Named for the role rather than the provider: this is whatever the runtime's

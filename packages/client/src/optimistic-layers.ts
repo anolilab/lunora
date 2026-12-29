@@ -2,33 +2,17 @@ import { emitProvenance } from "./query-provenance";
 import type { OptimisticLayer, SubscriptionState } from "./subscription";
 
 /**
- * The cursor-gated, rebaseable per-call optimistic-update engine.
+ * The cursor-gated, rebaseable optimistic-update engine.
  *
- * A per-call `optimistic` transform is recorded as a {@link OptimisticLayer} on
- * its subscription rather than written once and forgotten. The displayed value
- * is always `serverBase` folded through the active layers, so (1) an incoming
- * server frame re-folds the still-pending layers onto the new authoritative base
- * ("rebasing") instead of clobbering them — a queued offline write's optimistic
- * value survives an unrelated delta on the query; and (2) a layer is dropped
- * gaplessly the moment a frame whose `cursor` has reached the write's committed
- * `commitCursor` arrives (its effect is now in `serverBase`), so there is no
- * double-count on the confirming frame — and the drop is keyed on the
- * server-confirmed cursor, never on RPC-response timing (which races the
- * WebSocket broadcast).
+ * The displayed value is always `serverBase` folded through the active
+ * {@link OptimisticLayer}s, so a server frame rebases pending layers instead of
+ * clobbering them. A layer is dropped when a frame's `cursor` reaches its
+ * `commitCursor`, never on RPC-response timing (which races the WebSocket
+ * broadcast).
  *
- * BOTH optimistic APIs route through this one engine: the single-query per-call
- * `optimistic` registers a TRANSFORM layer (`(current) => next`, which re-derives
- * from the new base on each delta — true rebasing), and the multi-query
- * Convex-parity `optimisticUpdate` registers a CONSTANT-value layer per `setQuery`
- * (see `createLocalStore`). They compose on a shared subscription by fold order
- * (a `setQuery` is an absolute override, so it supersedes earlier layers it folds
- * over), and both get the same gapless cursor-gated drop.
- *
- * Note the constant layer MASKS rather than merges: while pending, it re-clamps to
- * its predicted value and hides any concurrent server change to that query, until
- * the confirming (or `settled`/error) frame drops it. That's the intended absolute
- * -override semantics — and strictly better than the old one-shot model, which
- * the next unrelated frame clobbered outright.
+ * Per-call `optimistic` registers a TRANSFORM layer; `optimisticUpdate`
+ * registers a CONSTANT layer per `setQuery`. A constant layer MASKS: until it is
+ * dropped it hides concurrent server changes to that query.
  */
 
 /**
@@ -246,8 +230,6 @@ export const applyOptimisticLayer = (state: SubscriptionState, optimistic: (curr
     let next: unknown;
 
     try {
-        // Same input as the historical one-shot path: the current displayed value
-        // (serverBase already folded through any prior layers).
         next = optimistic(state.lastValue);
     } catch {
         return undefined;
@@ -278,13 +260,8 @@ export const applyOptimisticLayer = (state: SubscriptionState, optimistic: (curr
     return {
         confirm: (commitCursor) => {
             if (commitCursor === undefined) {
-                // No server cursor to gate on (CDC off): drop the layer but DON'T
-                // re-fold. `confirm` runs on SUCCESS, so the displayed optimistic
-                // value reflects the write that just committed — re-folding here
-                // would revert it to the pre-write `serverBase` (a visible regress
-                // of a successful write) until the authoritative frame, which
-                // supersedes it shortly. The failure path (`rollback`) is the one
-                // that re-folds to drop a bad value.
+                // No cursor to gate on (CDC off). Don't re-fold: the write succeeded, so
+                // that would revert it to the pre-write `serverBase` until the next frame.
                 remove();
 
                 return;
@@ -307,10 +284,6 @@ export const applyOptimisticLayer = (state: SubscriptionState, optimistic: (curr
 
             rolledBack = true;
             remove();
-            // Unconditional: `remove()` returning false means the layer was
-            // already dropped (a confirming frame, or the outbox's enqueue-time
-            // `confirm(undefined)`) while its value is still what the subscriber
-            // sees. Re-folding from `serverBase` is what actually reverts it.
             refold();
         },
     };

@@ -116,15 +116,8 @@ const usePreloadedQuery = function <T>(
 };
 
 /**
- * The PLAN4 §1 framework-neutral name for the preloaded-hydration handoff:
- * `hydratePreloaded(preloaded)` seeds the SSR value on the first paint, then
- * attaches a live WS subscription on mount. It is a thin alias of
- * {@link usePreloadedQuery} so the React adapter exposes the same
- * `hydratePreloaded` primitive every other adapter (Solid, Svelte, Vue) will,
- * while existing callers of `usePreloadedQuery` keep working unchanged.
- *
- * It carries React's Rules-of-Hooks contract (it calls hooks internally), so
- * call it like a hook — at the top level of a component, unconditionally.
+ * Alias of {@link usePreloadedQuery} under the framework-neutral adapter name. It
+ * calls hooks, so the Rules of Hooks apply: call it like a hook.
  */
 const hydratePreloaded = function <T>(
     preloaded: Preloaded<T>,

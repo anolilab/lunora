@@ -67,16 +67,8 @@ const buildCommand: Command = {
             name: "root",
             type: String,
         },
-        // `build` runs the same advisory gate `deploy` does (it IS `deploy
-        // --dry-run` underneath), and that gate's blocked message names this flag
-        // — which `build` rejected as an unknown option, so half its own advice
-        // did not work on the command that printed it. Same failure the drift
-        // gate's `--allow-schema-drift` above already closed.
-        //
-        // Both halves are declared explicitly, like `codegen`/`deploy`/`prepare`:
-        // letting cerebro synthesize the positive form from the `no-*` one clones
-        // the "Don't fail…" description AND stamps `defaultValue: true`, which
-        // would defeat `resolveStrictAdvisories`'s CI-vs-local fallback.
+        // Both halves are declared, like `codegen`/`deploy`/`prepare`: a positive form cerebro synthesizes from the `no-*`
+        // one clones its description and stamps `defaultValue: true`, which defeats `resolveStrictAdvisories`'s CI-vs-local fallback.
         {
             description: "Fail the build on ERROR-level codegen advisories even locally (the gate already defaults to on in CI)",
             name: "strict-advisories",

@@ -94,11 +94,6 @@ export const passthroughStep: AgentStepLike = {
  * In-memory double of the agent runtime functions (`agents:*`), dispatched by
  * `__lunoraRef` with the same idempotency semantics the component implements
  * (keyed appends, get-or-create threads, counter-allocated seq).
- *
- * ONE copy for every suite that drives the loop — `agent-loop`, `skill`, and any
- * future one. Three near-identical copies used to exist, so adding a single
- * runtime function (the run-completion mutation) meant patching the same handler
- * three times and missing it in a fourth place entirely.
  */
 export const memoryRuntime = (options?: {
     /** Extra `path → handler` dispatch entries (e.g. an agentic `read` action). */
@@ -344,13 +339,6 @@ export const loopDefaults = (agent: AgentDefinition, overrides?: Partial<Paramet
     };
 };
 
-/**
- * A minimal in-memory `ctx.db` for suites that drive the REAL component
- * mutations rather than a dispatch double — `withIndex` filters by the declared
- * equalities, and insertion order stands in for index order.
- *
- * Shared because two suites had byte-identical copies of it.
- */
 export interface FakeRow extends Record<string, unknown> {
     _id: string;
 }
@@ -396,15 +384,8 @@ export const makeIndexQuery = (
 };
 
 /**
- * Mirror the store's explicit-`undefined` guard (shard-engine `ctx-db.ts`'s
- * `assertNoExplicitUndefined`), byte-identical message included.
- *
- * The real `ctx.db.patch` REJECTS a key whose value is explicitly `undefined`
- * rather than dropping it: the `{ ...existing, ...patch }` merge would delete the
- * column instead of leaving it alone. A double that deletes the key is strictly
- * MORE permissive than the store, and that is how a mutation which throws on
- * every continued thread stayed green here. Shared so the three `ctx.db` doubles
- * in this package cannot drift apart again.
+ * Mirror `ctx-db.ts`'s `assertNoExplicitUndefined`, message included: the real `ctx.db.patch` rejects an
+ * explicit `undefined` (the merge would delete the column), so a lenient double hides a throwing mutation.
  */
 export const assertNoExplicitUndefined = (patch: Record<string, unknown>): void => {
     for (const field of Object.keys(patch)) {

@@ -162,12 +162,8 @@ interface KvKeyTableProps {
 }
 
 /**
- * The namespace's key table, windowed: only the rows in (or near) the visible
- * part of the panel mount. "Load more" appends pages without bound, and the
- * table used to mount every key it had ever fetched — thousands of rows, each
- * with a Base UI checkbox, re-rendered on every keystroke and selection toggle.
- * Spacer rows above and below stand in for the rest, so this stays a real
- * `<table>` with the same columns, row markup and page layout as before.
+ * The namespace's key table, windowed: "Load more" appends pages without bound, so only
+ * the rows in (or near) view mount, with spacer rows standing in for the rest.
  */
 const KvKeyTable = ({ allSelected, bulkSelected, keys, onSelectKey, onToggleAll, onToggleBulk, selectedKey }: KvKeyTableProps): ReactElement => {
     const t = useT();

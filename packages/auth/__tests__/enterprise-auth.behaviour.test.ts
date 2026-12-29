@@ -179,8 +179,6 @@ describe("authTables with the enterprise plugins", () => {
 
         const tables = Object.keys(tablesWithPlugins());
 
-        // 1.6 was Users-only, which is why plan 166 scoped group→role sync as custom
-        // work. 1.7 ships it, so that phase is upstream's now.
         expect(tables).toContain("scimGroup");
         expect(tables).toContain("scimGroupMember");
     });
@@ -290,8 +288,7 @@ describe("scim plugin request routing", () => {
     });
 
     // Valid SCIM bodies per verb. An invalid one dies in better-auth's generic body
-    // validation with a 400 and never reaches SCIM — which is how the first version of
-    // this test passed while proving nothing about the SCIM handlers.
+    // validation with a 400 and never reaches SCIM.
     it.each([
         ["PUT", { schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"], userName: "victim@acme.test" }],
         ["PATCH", { Operations: [{ op: "replace", path: "active", value: false }], schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"] }],

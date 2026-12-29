@@ -29,8 +29,7 @@
  * formatter in `@lunora/config` is dependency-free and inlines its helpers, and
  * `@lunora/cli` sanitizes its own output with the same regex. Exporting it from
  * `@lunora/config` instead would make one regex part of that package's public
- * API. Two private copies had already drifted once (one stripped TAB, the other
- * did not), which is how the BIDI range went missing.
+ * API.
  */
 // eslint-disable-next-line no-control-regex -- the C0/C1 range minus TAB is exactly what must not reach the terminal
 const DISPLAY_UNSAFE_CHARS = /[\u0000-\u0008\u000A-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/gu;

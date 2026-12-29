@@ -11,10 +11,7 @@ import { noSandboxUsage, scanImportDeclaration } from "./sandbox";
  * Code-usage signals for every optional, package-backed feature, in a single
  * pass over the `lunora/` source set. Each flag is `true` when a source imports
  * the feature's `@lunora/*` package (for more than its binding-free helpers —
- * see {@link sourceCapabilitySignals}) or reads its generated `ctx.*` helper. This
- * is the one detection path for all of them — it subsumes the old standalone
- * `discoverAiUsage` / `discoverPaymentUsage` probes (which were line-for-line
- * copies of this same import-or-`ctx.X` check).
+ * see {@link sourceCapabilitySignals}) or reads its generated `ctx.*` helper.
  *
  * The key set is derived from the {@link CAPABILITIES} table (its
  * {@link CapabilityKey} union), so a capability added there is automatically

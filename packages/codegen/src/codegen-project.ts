@@ -465,12 +465,7 @@ const settleProgram = (project: Project, roots: string[], candidates: Augmentati
  * Walk up from `startPath` until we find a `tsconfig.json` or hit the file
  * system root. Returns the absolute path to the tsconfig, or `undefined`.
  *
- *
- * Exported (see the bottom-of-file `export { findTsconfig }`) so a long-lived
- * caller (the Vite dev-loop's cached-Project invalidation) can ask "which
- * tsconfig would `createCodegenProject` resolve right now?" without
- * duplicating the walk — recomputing it per call is a handful of `existsSync`
- * checks, negligible next to a Project rebuild.
+ * The Vite dev loop also calls it to detect that the tsconfig changed.
  */
 export const findTsconfig = (startPath: string): string | undefined => {
     let directory = existsSync(startPath) ? startPath : dirname(startPath);

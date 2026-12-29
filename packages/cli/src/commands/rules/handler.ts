@@ -220,10 +220,8 @@ const WORKSPACE_ROOT_MARKERS = ["pnpm-workspace.yaml", "pnpm-lock.yaml", "yarn.l
 /**
  * Walk up from `start` to the nearest workspace/repository root.
  *
- * Skills belong to the repo, not to whichever package you happened to `cd`
- * into: running `lunora rules install` from a subdirectory dropped them in
- * `<pkg>/.agents/skills`, where the coding agent never looks. Falls back to `start` when no marker is found, so a standalone project
- * behaves exactly as before.
+ * Skills belong to the repo root, where the coding agent looks, not to the package you `cd`'d into.
+ * Falls back to `start` when no marker is found (a standalone project).
  */
 const resolveWorkspaceRoot = (start: string): string => {
     let directory = start;
@@ -259,8 +257,6 @@ const resolveRulesRoot = (invokedFrom: string, directory: string | undefined): s
  */
 const runRulesInstall = (options: RunRulesOptions): RunRulesResult => {
     const invokedFrom = options.cwd ?? process.cwd();
-    // `--dir` wins; otherwise install at the workspace root rather than wherever
-    // the command was invoked from.
     const cwd = resolveRulesRoot(invokedFrom, options.dir);
     const overwrite = options.overwrite === true;
     const skillsDirectory = resolveBundledSkillsDirectory();
@@ -313,8 +309,6 @@ const runRulesInstall = (options: RunRulesOptions): RunRulesResult => {
 /** `lunora rules check` — report which Lunora skills are installed in the project. */
 const runRulesCheck = (options: RunRulesOptions): RunRulesResult => {
     const invokedFrom = options.cwd ?? process.cwd();
-    // Must resolve the root exactly as `install` does, or `check` reports
-    // "missing" for skills `install` just wrote one directory up.
     const cwd = resolveRulesRoot(invokedFrom, options.dir);
     const status = detectAgentRules(cwd);
 

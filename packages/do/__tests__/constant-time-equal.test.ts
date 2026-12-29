@@ -13,10 +13,7 @@ describe("constantTimeEqual", () => {
     it("returns false for unequal-length inputs (length is folded in, not short-circuited)", () => {
         expect.assertions(3);
 
-        // Regression: the relay-hub copy returned early on a length mismatch,
-        // diverging from the DO copies. The consolidated helper folds the
-        // length delta into the accumulator so a shorter candidate that is a
-        // prefix of the expected value still compares unequal.
+        // A candidate that is a prefix of the expected value must not compare equal.
         expect(constantTimeEqual("deadbeef", "dead")).toBe(false);
         expect(constantTimeEqual("dead", "deadbeef")).toBe(false);
         expect(constantTimeEqual("", "x")).toBe(false);

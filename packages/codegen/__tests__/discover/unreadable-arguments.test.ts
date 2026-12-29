@@ -1,13 +1,3 @@
-/**
- * The advisory that replaced an abort.
- *
- * Codegen resolves an `.input(sharedArgs)` and a `{ ...sharedArgs }` to the
- * `const` literal behind them; a record ASSEMBLED at runtime has nothing to
- * read. Throwing on that took down two shipped paths (`lunora introspect`
- * generates `.input(<table>List.args)`, and `defineSchema({ ...authTables(o) })`
- * is the documented auth wiring), so the gap is reported instead — and the
- * report has to be precise, because a warning nobody can act on is noise.
- */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

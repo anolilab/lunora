@@ -16,12 +16,5 @@
  * evaluated per call so a test (or a runtime like happy-dom booting late)
  * that defines/deletes `window` after import still observes the correct
  * behaviour on every subsequent call.
- *
- * Like the repo's other `shared/` helpers, this is deliberately **not** a
- * package: consumers import it by relative path and the bundler
- * (packem/rollup) inlines it — no runtime dependency edge. Keep it genuinely
- * zero-dependency (relative/built-in imports only) or inlining breaks.
- * Consumers must drop `outDir`/`rootDir` from their `tsconfig.json` (a set
- * `rootDir` raises TS6059 for this out-of-package file under `tsc --noEmit`).
  */
 export const isBrowser = (): boolean => (globalThis as { window?: unknown }).window !== undefined;

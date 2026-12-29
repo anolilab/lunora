@@ -1,10 +1,3 @@
-/**
- * Policy / role constructors.
- *
- * `definePolicy` / `defineRole` are thin shape constructors; `definePolicies`
- * additionally validates the set (duplicate detection). The runtime work happens
- * in {@link ./middleware}.
- */
 import { LunoraError } from "@lunora/errors";
 
 import type { DefinePolicyInput, Permission, Policy, Role, TypedDefinePolicyInput, TypedForbid, TypedForbidInput } from "./types";
@@ -19,7 +12,7 @@ export const definePolicy = <Context = unknown>(input: DefinePolicyInput<Context
  * `createPolicyDsl<DataModel, Relations>()` binding into `_generated/server.ts`,
  * so importing `definePolicy` from the generated module constrains `table` to a
  * real table name and type-checks the `when` predicate — including Prisma-style
- * relation predicates (`is`/`some`/…) the `@lunora/do` pre-resolver now resolves
+ * relation predicates (`is`/`some`/…) the `@lunora/do` pre-resolver resolves
  * on reads. The runtime is byte-for-byte the untyped {@link definePolicy}; only
  * the compile-time surface narrows, so a policy authored either way is
  * discovered identically by the `rls()` chain.

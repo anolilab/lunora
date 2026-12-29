@@ -141,14 +141,8 @@ const mergeWranglerEnvironment = (wrangler: WranglerConfig, environment: string 
         return { error: `env.${environment} in wrangler.jsonc must be an object`, merged: wrangler, unverifiedKeys: [] };
     }
 
-    // Baseline: the top-level config, `env` included — harmless since nothing
-    // downstream reads `merged.env`, and this function is always called fresh
-    // from the ORIGINAL `wrangler` (see both call sites), never from an
-    // already-merged result, so there is no risk of a stale `env` block
-    // confusing a later merge. A key the env block never mentions — inheritable,
-    // non-inheritable, or unverified alike — keeps its top-level value here,
-    // which is correct for all three cases EXCEPT when the env block DOES
-    // override an inheritable or non-inheritable key, handled below.
+    // Baseline: the top-level config, `env` included (nothing downstream reads `merged.env`). A key the env block never
+    // mentions keeps its top-level value; the overrides are applied below.
     const merged: WranglerConfig = { ...wrangler };
     const envBlockKeys = Object.keys(envBlock).filter((key) => key !== "env") as ReadonlyArray<keyof WranglerConfig>;
 

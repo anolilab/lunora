@@ -13,7 +13,7 @@ import type { NotifyDefinition, SubscriptionStore } from "../src/types";
  * against a BASELINE with no handles at all. With no handles, `metrics?.count(…)`
  * short-circuits before its argument object is even built, so the delta is
  * exactly the facade's added cost, isolated from what `ctx.metrics`/`ctx.log`
- * spend downstream (see `packages/do/__bench__/metrics-emit.bench.ts` — the
+ * spend downstream (see `packages/observability/__bench__/metrics-emit.bench.ts` — the
  * durable metric write is ~19µs/call).
  *
  * A broadcast aggregates its `notify.send` counts into one emit per (kind,

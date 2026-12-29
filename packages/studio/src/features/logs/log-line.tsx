@@ -18,11 +18,9 @@ interface LogLineProps {
  * The cells of one `ctx.log` line — timestamp, severity, function path, and the
  * message with its structured fields.
  *
- * Rendered inside each caller's own row container: the Logs panel needs an
- * absolutely-positioned, measured one for react-virtual, and the Traces panel's
- * per-trace log section needs a plain one. Both must render the SAME line — they
- * did not when this was duplicated, having already drifted on the level column's
- * width and on whether the timestamp went through {@link formatTimestamp}.
+ * Both the Logs panel and the Traces panel must render the same line, so each caller
+ * supplies only its own row container (measured and absolutely positioned for
+ * react-virtual in Logs, plain in Traces).
  *
  * The cells sit in a wrapping box of their own (`role="none"`, so the grid still
  * sees them as the row's cells), which takes the row's free width. That is where

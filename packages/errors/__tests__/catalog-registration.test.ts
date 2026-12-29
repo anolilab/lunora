@@ -19,8 +19,7 @@ const SKIP_DIRECTORIES = new Set([
     // (`git worktree list` shows both `.claude/worktrees/*` and `.worktrees/*`).
     // A worktree is a whole other branch's checkout of this same repo, so
     // walking one makes a code minted on a sibling branch fail THIS branch's
-    // gate — locally only, since CI checks out one branch. Skipping `.claude`
-    // drops 12,312 of the 15,344 files this walk used to read.
+    // gate — locally only, since CI checks out one branch.
     ".claude",
     ".git",
     ".history",
@@ -91,10 +90,8 @@ const CODE_PATTERNS: ReadonlyArray<RegExp> = [
  * original site is edited or removed.
  */
 const KNOWN_NON_LUNORA_CODES = new Map<string, string>([
-    // lunora-hostd's job failures (plan 458 W4) — every entry naming
-    // apps/hostd/src/daemon/job_error.rs, sorted in among the rest: the
-    // `result.error.code` a box reports for a job, all in its `codes` module. hostd protocol codes on the box ↔ control-plane socket, never a
-    // `LunoraError`.
+    // lunora-hostd job error codes (every entry naming job_error.rs, sorted among the rest):
+    // `result.error.code` on the box <-> control-plane socket, never a `LunoraError`.
     ["ALIAS_BUSY", "apps/hostd/src/daemon/job_error.rs"],
     ["ARTIFACT_INVALID", "apps/hostd/src/daemon/job_error.rs"],
     // Lunora Cloud's per-box session (plan 458, apps/cloud/src/boxes): the

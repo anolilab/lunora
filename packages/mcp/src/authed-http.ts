@@ -235,6 +235,8 @@ const requiredScopes = (messages: ReadonlyArray<unknown>, server: LunoraMcpServe
     return required;
 };
 
+const CLIENT_MEMO_LIMIT = 256;
+
 /**
  * Build an OAuth-protected stateless Streamable-HTTP fetch handler for a Lunora
  * MCP server.
@@ -252,8 +254,6 @@ const requiredScopes = (messages: ReadonlyArray<unknown>, server: LunoraMcpServe
  * `(claims) => …` form decides the deployment and token per request, so it
  * shares a client per distinct `(url, token, fetch)` instead (bounded LRU).
  */
-const CLIENT_MEMO_LIMIT = 256;
-
 const createAuthedMcpFetchHandler = (options: AuthedMcpFetchHandlerOptions): McpFetchHandler => {
     const { maxRequestBytes, stepUp } = options;
 

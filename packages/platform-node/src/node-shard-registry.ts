@@ -3,21 +3,6 @@
  * hosts* the shards behind them, satisfying the provider-neutral
  * `@lunora/platform` `ShardDirectory` contract.
  *
- * # Why this replaced a stub
- *
- * The first version of this module resolved a shard key to a stub whose
- * `fetch` answered `new Response(name)` — the key echoed back. That was enough
- * for the TCK's two directory legs (the same key resolves to the same thing,
- * and a resolved stub is dispatchable), and enough for nothing else: no shard
- * existed behind the stub, so a resolved stub could not run a query. It made
- * `crossShardFanout` unimplementable, because `@lunora/runtime`'s query
- * coordinator fans out by calling exactly this `fetch`
- * (`callOneShard` → `resolveShard(namespace, shardKey).fetch(...)`).
- *
- * A directory that resolves but does not dispatch is the shape of a
- * conformance-passing host that cannot serve a request, which is precisely the
- * failure mode the capability matrix exists to catch.
- *
  * # What a shard is here
  *
  * One shard key ⇒ one {@link NodeShard}: its own `better-sqlite3` database, its
@@ -769,11 +754,11 @@ export const createNodeShardRegistry = (options: NodeShardRegistryOptions = {}):
         };
     };
 
-    // What is still running, across every shard live now: re-read on each pass, so a shard opened during the last
-    // pass, or one that gained background work after its own drain resolved, is seen.
     /** Every live shard's recorded failures, cleared as they are reported. */
     const takeAllFailures = (): string[] => [...lateCloseFailures.splice(0), ...[...live.values()].flatMap((entry) => entry.takeFailures())];
 
+    // What is still running, across every shard live now: re-read on each pass, so a shard opened during the last
+    // pass, or one that gained background work after its own drain resolved, is seen.
     const pendingWork = (): { labels: string[]; waits: Promise<unknown>[] } => {
         const counts = new Map<string, ShardWorkCounts>();
         const countsFor = (shardKey: string): ShardWorkCounts => {

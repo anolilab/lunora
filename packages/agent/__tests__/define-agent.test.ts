@@ -40,7 +40,6 @@ describe(defineAgent, () => {
     it("rejects a missing model, bad maxTurns, and invalid tool names", () => {
         expect(() => defineAgent({ model: "" })).toThrow(MODEL_PATTERN);
         expect(() => defineAgent({ maxTurns: 0, model: "m" })).toThrow(MAX_TURNS_PATTERN);
-        // `voice.maxTurns: 0` silently became the 100-turn default while `maxTurns: 0` threw.
         expect(() => defineAgent({ model: "m", voice: { maxTurns: 0 } })).toThrow(VOICE_MAX_TURNS_PATTERN);
         expect(() => defineAgent({ model: "m", voice: { maxTurns: 1.5 } })).toThrow(VOICE_MAX_TURNS_PATTERN);
         expect(() =>
@@ -92,7 +91,7 @@ describe(defineAgent, () => {
         const agent = defineAgent({ memory: { source: "rag:searchDocs", topK: 3 }, model: "m" });
 
         expect(agent.memorySources).toStrictEqual([{ key: "default", source: "rag:searchDocs", topK: 3 }]);
-        // No `mode` set ⇒ inject (the historic behavior): no `searchMemory` tool.
+        // No `mode` set ⇒ inject: no `searchMemory` tool.
         expect(agent.tools).toBeUndefined();
     });
 

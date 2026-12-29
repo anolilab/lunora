@@ -1,18 +1,9 @@
 /**
  * `schemaDeclaresRelationGraph` — the `relationGraph` platform signal.
  *
- * Two things are pinned here. First the answer itself, per declaration shape.
- * Second, and the reason this file matters: that the answer AGREES with
- * `@lunora/shard-engine`'s `deriveRelationEdges`, which is the derivation the
- * runtime traversal actually walks.
- *
- * The two read different inputs — static AST IR here, live `defineSchema`
- * validators there — so they cannot share code, and before this they did not
- * share a fixture either: each had its own, and nothing compared them. That is
- * exactly how a gate desyncs from the runtime with every test green (teach one
- * side to unwrap `v.union` and the codegen gate starts claiming a graph the
- * traversal cannot walk, or the reverse). So every case below is written ONCE as
- * a column spec and projected into both worlds.
+ * Pins the answer per declaration shape, and that it agrees with `@lunora/shard-engine`'s `deriveRelationEdges`, which the
+ * runtime traversal walks. The two read different inputs (static AST IR here, live `defineSchema` validators there) and
+ * cannot share code, so each case is written once as a column spec and projected into both.
  */
 import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
 import { deriveRelationEdges } from "@lunora/shard-engine";

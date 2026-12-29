@@ -60,8 +60,6 @@ export interface EventLogSnapshot {
     readonly nextSeq: number;
 }
 
-// ─── EventLog ──────────────────────────────────────────────────────────
-
 /**
  * Optional metadata that can accompany an appended event.
  * @experimental
@@ -198,8 +196,6 @@ export class EventLog {
         return low < entries.length && (entries[low] as EventLogEntry).seq >= seq ? low : -1;
     }
 
-    // ── Mutators ──────────────────────────────────────────────────────
-
     /**
      * Evict the oldest entries so the LIVE entry count never exceeds
      * `#maxEntries`. `headSeq`/`nextSeq` are untouched — they're independent
@@ -273,10 +269,7 @@ export class EventLog {
             seq,
             type,
             payload: pl,
-            // An `InputEvent` carries its own required `timestamp` — when the
-            // event was created, which is not when it reaches the log. Honour it
-            // here the way {@link EventLog#commitAll} always has; stamping
-            // `Date.now()` over it silently rewrote every such event's time.
+            // An `InputEvent`'s own `timestamp` is when it was created, not when it reaches the log: keep it.
             timestamp: resolvedOptions?.timestamp ?? (typeof typeOrEvent === "string" ? undefined : typeOrEvent.timestamp) ?? Date.now(),
             tableDiffs: diffs,
             clientId: resolvedOptions?.clientId,
@@ -378,8 +371,6 @@ export class EventLog {
         this.#headSeq = snapshot.headSeq;
         this.#enforceCap();
     }
-
-    // ── Queries ───────────────────────────────────────────────────────
 
     /**
      * Return **all** entries whose `seq >= sinceSeq`.

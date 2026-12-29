@@ -60,16 +60,14 @@ const isPrivateResolvedIp = (data: string, type: number): boolean => {
 /**
  * Query Cloudflare DoH for one record `type` of `hostname`. Returns the `Answer`
  * array (possibly empty) on success, or `undefined` if the lookup itself failed
- * (network error / non-200 / unparseable body) so the caller can fall back to
- * the string guard rather than fail open.
+ * (network error / non-200 / unparseable body).
  */
 const dohLookup = async (hostname: string, type: number, timeoutMs: number): Promise<{ data: string; type: number }[] | undefined> => {
     try {
         const response = await fetch(`${DOH_ENDPOINT}?name=${encodeURIComponent(hostname)}&type=${String(type)}`, {
             headers: { accept: "application/dns-json" },
             // Bound the lookup so a stalled resolver can't hang the caller; an
-            // abort surfaces as a rejection caught below → `undefined` → the
-            // caller falls back to the (already-passed) string guard.
+            // abort surfaces as a rejection caught below → `undefined`.
             signal: AbortSignal.timeout(timeoutMs),
         });
 

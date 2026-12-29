@@ -1,7 +1,7 @@
 /**
  * The generated Workflow entrypoints for the privacy handlers. Codegen writes `_generated/workflows.ts`
  * from `lunora/workflows.ts`, and each entrypoint must bind the definition that wraps the package's
- * per-call handler, or a deployed workflow runs nothing. This reads the committed file, so a codegen
+ * per-call handler, or a deployed workflow runs nothing. This reads the file codegen just wrote, so a codegen
  * change that drops a binding, or swaps two, fails here before it reaches a deploy.
  */
 import { readFileSync } from "node:fs";

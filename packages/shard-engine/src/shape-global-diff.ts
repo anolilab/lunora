@@ -1,6 +1,5 @@
 /**
- * Pure membership-diff + poke-framing helpers for the shape poke path, extracted
- * from the `ShardDO` god-class so they're unit-testable in isolation (no DO /
+ * Pure membership-diff + poke-framing helpers for the shape poke path (no DO /
  * `this` dependency, no store access).
  *
  * A `.global()` (D1) table has no per-DO op-log, so its shape is served by

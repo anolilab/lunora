@@ -14,8 +14,6 @@ import type { SqliteAdapter } from "./types";
  */
 export const createSqlJsAdapter = (database: {
     close: () => void;
-    // sql.js `exec` also accepts bound `params` (same as `run`); type it so
-    // the query path can forward them instead of running placeholders unbound.
     // The third argument is the per-call config that carries `useBigInt`.
     exec: (sql: string, params?: unknown[], config?: { useBigInt?: boolean }) => { columns: string[]; values: unknown[][] }[];
     run: (sql: string, params?: unknown[]) => void;
@@ -23,8 +21,6 @@ export const createSqlJsAdapter = (database: {
     return {
         exec(sql: string, params?: ReadonlyArray<unknown>): void {
             if (params && params.length > 0) {
-                // Spread to a mutable copy — `params` is `readonly`, but sql.js
-                // `run` expects a mutable `unknown[]`.
                 database.run(sql, [...params]);
             } else {
                 database.exec(sql);
@@ -32,9 +28,6 @@ export const createSqlJsAdapter = (database: {
         },
 
         query<T = Record<string, unknown>>(sql: string, params?: ReadonlyArray<unknown>): T[] {
-            // Forward bound params so placeholder queries (e.g. LocalMirror's
-            // `#ensureTableSchema` existence check) don't run unbound.
-            //
             // `useBigInt` decodes INTEGER columns as `bigint` rather than
             // through a double — see `./int64`. `narrowSafeIntegers` puts an
             // ordinary integer back to a `number`, so only a real int64 stays wide.

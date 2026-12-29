@@ -228,9 +228,6 @@ const WorkflowsPanel = (): ReactElement => {
         ? [...data.workflows].toSorted((a, b) => a.exportName.localeCompare(b.exportName))
         : [];
 
-    // Derive the effective selection rather than syncing it in an effect: fall
-    // back to the first declared workflow until the user picks one (and re-default
-    // if the current pick disappears after a codegen).
     const selectedExportName = effectiveExportName(workflows, selectedExport);
 
     // The metadata row for the active selection — its deployed `name` is what the

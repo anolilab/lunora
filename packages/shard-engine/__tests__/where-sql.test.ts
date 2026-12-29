@@ -100,18 +100,8 @@ describe("compileWhereSql — per-engine rendering", () => {
     it("does NOT treat `undefined` as SQL NULL, so a dropped variable fails loudly", () => {
         expect.assertions(2);
 
-        // `undefined` is a JS absence, not SQL NULL. Folding it into `IS NULL`
-        // would turn `where: { status: { eq: someVarThatIsUndefined } }` — a
-        // dropped variable, a typo'd destructure — into a query that silently
-        // matches every null row. It binds a placeholder instead, so the driver
-        // rejects it at the boundary where the mistake is still visible.
-        //
-        // The keyset cursor is the one producer of a legitimately absent ordered
-        // value, and `encodeCursor` collapses that to `null` at the source rather
-        // than teaching this shared compiler about `undefined`.
-        // The property is "not IS NULL", not a particular rendering: an unusable
-        // comparison is caught at the driver either way, and pinning the exact
-        // broken SQL would make this brittle without making it stronger.
+        // Folding `undefined` into `IS NULL` would make a dropped variable silently match every null row.
+        // Only "not IS NULL" is pinned, not the broken SQL the driver rejects.
         expect(render({ status: { eq: undefined } }, "postgres").sql).not.toContain("IS NULL");
         expect(render({ status: undefined }, "postgres").sql).not.toContain("IS NULL");
     });
@@ -163,8 +153,7 @@ describe("compileWhereSql — per-engine rendering", () => {
     it("binds a `contains` term literally — wildcards need no escaping in a position test", () => {
         expect.assertions(2);
 
-        // Pre-fix these were rewritten to `50\\%\\_off\\\\` to survive LIKE; a position
-        // function takes the term as-is, so a client-supplied `%` is just text.
+        // A position function takes the term as-is, so a client-supplied `%` is just text.
         expect(render({ title: { contains: "50%_off\\" } }, "sqlite")).toEqual({
             params: ["50%_off\\"],
             sql: `instr(lower("title"), lower(?)) > 0`,
@@ -185,11 +174,7 @@ describe("compileWhereSql — per-engine rendering", () => {
     it("refuses a scalar IN / NOT IN instead of compiling one that matches everything", () => {
         expect.assertions(4);
 
-        // A non-array used to fall back to the empty list, whose complement is
-        // `1 = 1`: an RLS policy `{ role: { notIn: deniedRoles } }` where
-        // `deniedRoles` arrived as a single string dropped the restriction
-        // entirely, while the same mistake on `in` silently matched nothing.
-        // Neither is an answer the caller can act on, so both refuse.
+        // Falling back to the empty list would turn `notIn` into `1 = 1` and drop an RLS restriction.
         expect(() => render({ role: { notIn: "admin" } }, "sqlite")).toThrow(/`notIn` on "role" expects an array/u);
         expect(() => render({ role: { in: "admin" } }, "sqlite")).toThrow(/`in` on "role" expects an array/u);
         expect(() => render({ role: { in: undefined } }, "sqlite")).toThrow(/`in` on "role" expects an array/u);

@@ -11,8 +11,7 @@ export default defineConfig(({ mode }) => {
         optimizeDeps: { exclude: ["@sqlite.org/sqlite-wasm"] },
         plugins: [lunora()],
         server: {
-            // Fail rather than drift to the next port: a signed storage URL and an auth
-            // callback both bind to the origin, so a silently-moved port breaks them.
+            // Fail rather than drift to the next port: the OPFS replica is per origin.
             port: ports.playground,
             strictPort: true,
         },

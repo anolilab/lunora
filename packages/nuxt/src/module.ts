@@ -217,7 +217,7 @@ const lunoraNuxtModule: LunoraNuxtModule = defineNuxtModule<ModuleOptions>({
         // The mount is fixed, not an option: `createWorker` routes on the
         // `/_lunora/rpc` + `/_lunora/ws` constants and the generated client calls
         // them, so a configurable prefix could only mount a route whose every
-        // request the worker answers 404 — which is what it used to do.
+        // request the worker answers 404.
         addServerHandler({
             handler: resolver.resolve("./runtime/server/lunora"),
             route: `${LUNORA_ROUTE_PREFIX}/**`,

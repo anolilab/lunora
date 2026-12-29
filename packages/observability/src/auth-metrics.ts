@@ -9,10 +9,6 @@
  * over time). Recorded against the root shard so a single read gives the whole
  * app's auth health.
  *
- * Modelled directly on `function-metrics.ts` (read it as the template): two
- * reserved tables, the same `runSql` indirection, the same bounded-trim idiom on
- * the bucket table.
- *
  * `__lunora_auth_metrics` holds the lifetime accumulators in a single row
  * (`attempts` + `failures`, plus a `since_ms` first-seen marker). An auth event
  * is one cheap `INSERT … ON CONFLICT … DO UPDATE` upsert against that row, off
@@ -134,19 +130,12 @@ const ensureAuthMetricsTables = (sql: SqlExec): void => {
  * Creates the tables first so callers needn't. `attempts` always advances;
  * `failures` advances only when `outcome === "fail"`. `since_ms` is set once on
  * the first attempt and never moved (so it stays a true first-seen marker).
- *
- * Exactly two `INSERT … ON CONFLICT … DO UPDATE` statements, all keyed by
- * primary key, plus a bounded `DELETE` that runs once per bucket window —
- * cheap enough to fire off the auth response path without blocking it.
  */
 const recordAuthEvent = (sql: SqlExec, input: RecordAuthEventInput): void => {
     ensureAuthMetricsTables(sql);
 
     const failureCount = input.outcome === "fail" ? 1 : 0;
 
-    // Accumulator upsert. On conflict we fold the new attempt in: attempts add,
-    // failures add the (0|1) for this event, and `since_ms` only sets when the
-    // existing value is 0 (the first attempt), so it never moves afterward.
     runSql(
         sql,
         `INSERT INTO "${AUTH_METRICS_TABLE}" (key, attempts, failures, since_ms)
@@ -160,7 +149,6 @@ const recordAuthEvent = (sql: SqlExec, input: RecordAuthEventInput): void => {
         input.ts,
     );
 
-    // Time-bucket upsert: bump the attempt/failure counts for the current minute.
     const bucket = bucketFloor(input.ts);
 
     runSql(

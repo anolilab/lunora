@@ -112,7 +112,6 @@ describe("lunora build", () => {
         expect(successes.join("\n")).toContain("bundle written to dist-worker");
     });
 
-    // The client build writes the output wrangler deploys, so it must be built for the environment wrangler will deploy.
     it("builds the client for the environment CLOUDFLARE_ENV names, as the wrangler deploy that follows will", async () => {
         expect.assertions(2);
 
@@ -174,11 +173,7 @@ describe("lunora build", () => {
     it("--emit-bindings describes the crons provisioning added, and still leaves wrangler.jsonc untouched", async () => {
         expect.assertions(3);
 
-        // The committed config declares no `triggers`; the app declares a nightly
-        // cron. Provisioning reconciles it into wrangler.jsonc — and the dry-run
-        // rollback used to put the original bytes back BEFORE the manifest was
-        // derived, so the document handed to Terraform/Pulumi said `"crons": []`
-        // for an app with a nightly job that would then never be provisioned.
+        // The committed config declares no `triggers`: the dry-run rollback must not empty the crons in the manifest.
         writeFileSync(
             join(workdir, "lunora", "crons.ts"),
             `import { cronJobs } from "@lunora/server";\n\nconst crons = cronJobs();\n\ncrons.daily("nightly-billing-sweep", { hourUTC: 3, minuteUTC: 0 }, internal.messages.purge, {});\n\nexport default crons;\n`,

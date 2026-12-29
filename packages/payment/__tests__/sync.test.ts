@@ -143,7 +143,7 @@ describe("applyWebhookAction", () => {
 
         await expect(applyWebhookAction(store, second, observer, true)).resolves.toEqual({ applied: false, reason: "duplicate_subscription" });
         await expect(store.getSubscription("creem", "sub_2")).resolves.toMatchObject({ referenceId: "org_1", state: "paused" });
-        // The refusal is recorded as past due, so the operator and the customer can both see it; access stays with sub_1.
+        // The refused row is kept, so the operator and the customer can both see it; access stays with sub_1.
         await expect(store.listSubscriptionsByReference("org_1")).resolves.toHaveLength(2);
         expect(observer).toHaveBeenCalledWith({ provider: "creem", subscriptionId: "sub_2", type: "subscription.duplicate" });
     });

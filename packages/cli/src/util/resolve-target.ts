@@ -1,9 +1,7 @@
 /**
  * Resolve the live-worker target URL a command should hit.
  *
- * Commands that talk to a deployed worker (`run`, `logs`, `deploy --migrate`,
- * `insights`, `export`, …) historically required `--url` on every invocation.
- * This centralizes the precedence so they can fall back to the
+ * Commands that talk to a deployed worker fall back to the
  * `.lunora/project.json` link written by `lunora link`.
  *
  * workerUrl precedence: the `--url` flag, then the link's `workerUrl`, then the

@@ -24,8 +24,6 @@ const APP_SCHEME = "expoexample";
  *   sends none. (React Native's cookie jar is real, so the client explicitly
  *   sends `credentials: "omit"` to keep a stray session cookie off the wire.)
  *
- * `trustedOrigins` lists the scheme explicitly.
- *
  * The password-reset delivery hook logs to the console — the standard dev
  * pattern. In production swap it for an `@lunora/mail` send.
  */

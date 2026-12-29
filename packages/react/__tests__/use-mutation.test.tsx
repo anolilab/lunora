@@ -152,9 +152,6 @@ describe("useMutation", () => {
     });
 
     it("forwards optimistic callback to the client", async () => {
-        // hasAssertions (not assertions(1)): the mutation now fires through
-        // TanStack's lifecycle a microtask after mutate(), so the waitFor below
-        // retries once — the forwarded-args assertion itself is unchanged.
         expect.hasAssertions();
 
         const mock = createMockClient();
@@ -193,9 +190,6 @@ describe("useMutation", () => {
     });
 
     it("withOptimisticUpdate forwards the bound callback as optimisticUpdate", async () => {
-        // hasAssertions (not assertions(1)): the mutation now fires through
-        // TanStack's lifecycle a microtask after mutate(), so the waitFor below
-        // retries once — the forwarded-args assertion itself is unchanged.
         expect.hasAssertions();
 
         const mock = createMockClient();
@@ -233,9 +227,6 @@ describe("useMutation", () => {
     });
 
     it("a per-call optimisticUpdate overrides the bound one", async () => {
-        // hasAssertions (not assertions(1)): the mutation now fires through
-        // TanStack's lifecycle a microtask after mutate(), so the waitFor below
-        // retries once — the forwarded-args assertion itself is unchanged.
         expect.hasAssertions();
 
         const mock = createMockClient();

@@ -1,18 +1,6 @@
 /**
- * Public types for `@lunora/bindings/r2sql`.
- *
- * R2 SQL is Cloudflare's serverless, distributed query engine over **Apache
- * Iceberg** tables in [R2 Data Catalog](https://developers.cloudflare.com/r2/data-catalog/).
- * It has **no Workers binding** — every query is an HTTPS round-trip to the REST
- * endpoint (`POST …/r2-sql/query/{bucket}`). So, like Hyperdrive's `ctx.sql`, the
- * client is **non-deterministic external I/O**: it is wired onto `ActionCtx`
- * only (see the `r2sql_outside_action` advisor lint) and its reads are NOT
- * tracked by Lunora live queries.
- *
- * Everything here is deliberately structural (no hard dependency on
- * `@cloudflare/workers-types`) so unit tests can inject a plain `fetch` double
- * and never touch the network — mirroring the REST transport config in
- * `@lunora/bindings/analytics-sql`.
+ * Public types for `@lunora/bindings/r2sql`. Deliberately structural (no `@cloudflare/workers-types`
+ * dependency), so tests can inject a plain `fetch` double.
  */
 
 /**

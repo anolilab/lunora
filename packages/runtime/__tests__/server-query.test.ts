@@ -306,9 +306,7 @@ describe("serverQuery — x402 paywall parity", () => {
     it("runs the charge gate and withholds the shard when unpaid", async () => {
         expect.assertions(4);
 
-        // Before the fix `serverQuery` called `dispatchSingleShard` directly, so an
-        // SSR loader served every paid result free: no 402, no settlement, while
-        // the same procedure was paywalled over RPC and REST.
+        // `serverQuery` must run the charge gate like RPC and REST, or an SSR loader serves paid results free.
         const shard = createEchoShardSpy();
         const x402Charge = vi.fn<ChargeGateStub>(() => Promise.resolve(new Response(undefined, { status: 402 })));
         const worker = createWorker({ functions: paidFunctions, shardDO: shard.namespace, x402Charge });

@@ -11,15 +11,9 @@ import { decodeUnfilteredScope } from "../../../shared/relation-operators";
  * `:read`, a number for `:count`) so the Query Coordinator's `concat`/`sum` merge
  * composes the per-shard results.
  *
- * This is the body of the codegen-emitted `ShardDO.runRelationFanoutRead`
- * override, extracted into the canonical `@lunora/do` layer so the guard branches
- * and the read/count dispatch are real, type-checked, unit-testable code rather
- * than a template literal in the emitter (the emitted override is a one-line
- * delegation). The guards (`UNKNOWN_TABLE`, `global`-table rejection) run BEFORE
- * the read, but the caller has already built `database` (and run
- * `ensureMigrated()`), so an invalid request still pays for `buildCtx()` —
- * acceptable, since the coordinator only ever fans this out for real shard-local
- * relation tables.
+ * The guards (`UNKNOWN_TABLE`, `global`-table rejection) run before the read, but the caller has already built
+ * `database` (and run `ensureMigrated()`), so an invalid request still pays for `buildCtx()`; acceptable, since the
+ * coordinator only fans this out for real shard-local relation tables.
  * @param schema The generated schema (for the table + `shardMode` lookup).
  * @param database The request's schema-aware ctx-db writer (built by the subclass).
  * @param functionPath The reserved path: `RELATION_FUNCTION_PREFIX` followed by `read` or `count`.

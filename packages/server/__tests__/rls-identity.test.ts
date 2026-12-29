@@ -1,14 +1,6 @@
 /*
- * createPolicyDsl's optional third type parameter binds the app's identity
- * claim contract (from defineIdentity) into the RLS policy context, so a
- * policy's `when` reads `ctx.auth.identity` at the declared claim type instead
- * of the untyped bag. Today an app binds it by hand with
- * `createPolicyDsl<DataModel, Relations, InferIdentity<typeof identity>>()`; a
- * later codegen phase will emit that binding automatically from a
- * `defineIdentity(...)` declaration.
- *
- * The type-level expectation is asserted with `expectTypeOf` + `@ts-expect-error`
- * so a regression that widens `ctx.auth.identity` fails the type check.
+ * createPolicyDsl's third type parameter binds the identity claim contract (from defineIdentity) into the policy
+ * context, so `ctx.auth.identity` has the declared claim types.
  */
 import { describe, expect, expectTypeOf, it } from "vitest";
 
@@ -40,10 +32,8 @@ describe("createPolicyDsl — identity-bound policy context", () => {
             when: ({ auth }) => {
                 expectTypeOf(auth.identity).toEqualTypeOf<Identity | null | undefined>();
 
-                // Reading an undeclared claim off the typed identity must not compile.
-                // Wrapped in `expectTypeOf` (a call, not a bare member access) so the
-                // statement has effect; the access itself is the error `@ts-expect-error`
-                // expects (the errored access resolves to `any`).
+                // An undeclared claim must not compile. `expectTypeOf` is a call, so the statement has an effect; the
+                // errored access resolves to `any`.
                 // @ts-expect-error — `role` is not a claim on the bound Identity.
                 expectTypeOf(auth.identity?.role).toBeAny();
 

@@ -20,10 +20,9 @@ const KV_KEY_METHODS = new Set(["delete", "get", "getMany", "getRaw", "getWithMe
  * (IDOR). A fixed literal key, or one prefixed with a server-trusted identity
  * (`` `${ctx.auth.userId}:…` ``, not a caller-independent `ctx.env` value), is not
  * recorded; only an arg-derived, unscoped key (directly, or through one local
- * `const` hop) reaches here. `list` is excluded (it takes a prefix, not a key).
+ * `const` hop) reaches here.
  *
- * `functions` (optional; defaults to `[]`, matching `discoverStorageKeyAccesses`
- * and `discoverOwnerFieldWrites`) attaches each access's enclosing procedure's
+ * `functions` (optional; defaults to `[]`) attaches each access's enclosing procedure's
  * `visibility` — `internal` procedures have no untrusted caller by construction,
  * so the lint drops them to INFO instead of the build-failing ERROR rather than
  * dropping them entirely: a PUBLIC procedure that forwards raw `args` into one

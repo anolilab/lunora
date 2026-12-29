@@ -29,12 +29,6 @@
 /**
  * The wire header the tail-bias toggle travels on, worker → shard → container.
  *
- * Here rather than spelled out at each tier because that is where it was
- * heading: the runtime writes it, the shard reads it, the shard writes it again
- * onto an outbound container request, and the container reads it — four sites in
- * three packages for one wire name. The sampled bit needs no such constant; it
- * rides `traceparent`, whose name the W3C owns.
- *
  * Absent and `"0"` are different answers. Absent means no verdict was
  * propagated (an alarm, a subscription re-run, a non-Lunora caller) and each
  * tier falls back to its own default; `"0"` is an operator who turned the tail
@@ -116,7 +110,7 @@ const traceIdToUnitInterval = (traceId: string): number => {
 const isTraceHeadSampled = (traceId: string, rate: number = DEFAULT_TRACE_HEAD_RATE): boolean => {
     // A non-finite rate is a misconfiguration (`Number(env.UNSET_VAR)` is NaN),
     // not a request to drop everything: NaN fails both comparisons below and
-    // the final `<`, so it used to disable all non-error tracing silently.
+    // the final `<`, which would silently disable all non-error tracing.
     const headRate = Number.isFinite(rate) ? rate : DEFAULT_TRACE_HEAD_RATE;
 
     if (headRate >= 1) {

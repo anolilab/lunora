@@ -15,11 +15,9 @@ import useAssistantChat from "./use-assistant-chat";
 /**
  * The Studio's conversational assistant, docked beside whatever panel is open.
  *
- * **Shell-wide, not per-page.** It started inside the SQL console; lifting the
- * transcript into `AssistantProvider` is what lets an advisor lint, a failed
- * query, a log line and an issue all open the SAME assistant with their own
- * context attached, and what lets the conversation survive navigating away from
- * the page that started it.
+ * **Shell-wide, not per-page.** The transcript lives in `AssistantProvider`, so any
+ * surface can open the same assistant with its own context attached, and the
+ * conversation survives navigation.
  *
  * Renders nothing when the deployment has no `AI` binding or has the assistant
  * turned off, on the same sticky latch every other assistant affordance uses — a

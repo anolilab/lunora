@@ -199,8 +199,7 @@ describe("createWorker — auth admin mutation endpoints", () => {
         // and `users` returns PII. Under `adminGate` (Cloudflare Access) the request
         // carries a cookie/JWT and no `Authorization` header, so RFC 9111's
         // shared-cache suppression does not apply and an intermediary is free to
-        // store the reply. The two inline admin routes in `create-worker.ts` already
-        // set `no-store`; this plane did not.
+        // store the reply.
         const impersonate = await worker.fetch(post("https://app.example/_lunora/admin/auth/users/impersonate", { userId: "u1" }), {}, fakeContext);
 
         expect(impersonate.status).toBe(200);

@@ -176,15 +176,8 @@ const createContainerBridge = (options: ContainerBridgeOptions): ContainerBridge
         }
 
         const response = await fetchImpl(joinUrl(options.baseUrl, RPC_PATH), {
-            // `encodeWire`/`decodeWire` bracket this hop for the same reason
-            // `createShardClient` and `LunoraClient` bracket theirs: this is the
-            // SAME `/_lunora/rpc` protocol, and the shard runs `decodeWire` over
-            // inbound `args` and answers `encodeWire(result)`. Un-bracketed, a
-            // `bigint` argument threw outright here (`JSON.stringify` refuses
-            // one), a `Date`/`Uint8Array` argument reached the handler as an ISO
-            // string / `{}`, and a `v.bigint()` or `v.bytes()` column came back
-            // to the container as a raw `["$lunora.wire$", …]` tag rather than a
-            // value. Identity for pure JSON, so an ordinary call is unchanged.
+            // Same `/_lunora/rpc` protocol as `LunoraClient`: the shard runs `decodeWire` on `args` and
+            // answers `encodeWire(result)`, so the bridge must bracket both directions.
             body: JSON.stringify({ args: encodeWire(args), functionPath, shardKey }),
             headers,
             method: "POST",

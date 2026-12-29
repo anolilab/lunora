@@ -17,8 +17,7 @@ const ADVISORY_BADGE = { ERROR: BADGES.error, INFO: BADGES.info, WARN: BADGES.wa
 /**
  * A branded schema-advisory line: the level-coloured badge (`warn`/`error`/`info`)
  * — same badges the CLI reporter uses, so the dev server reads as one tool — then
- * the rule name, the detail, and the remediation. Replaces the old dense
- * `lunora-badge … schema advisory [WARN] …` line with the level-appropriate badge.
+ * the rule name, the detail, and the remediation.
  */
 const advisoryLine = (level: "ERROR" | "INFO" | "WARN", name: string, detail: string, remediation: string): string =>
     `${paintBadge(ADVISORY_BADGE[level])} ${name}: ${detail} — ${remediation}`;

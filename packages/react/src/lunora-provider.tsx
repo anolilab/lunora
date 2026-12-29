@@ -179,10 +179,7 @@ const useLunoraClientSwapped = (): boolean => use(LunoraClientSwappedContext);
 /** The nearest `initialAuth`, for `useAuth` to hand the identity store. */
 const useLunoraAuthSeed = (): AuthSeed | null => use(LunoraAuthSeedContext);
 
-/**
- * Read the {@link LunoraClient} from the nearest `<LunoraProvider>`. Kept
- * colocated with the provider for back-compat.
- */
+/** Read the {@link LunoraClient} from the nearest `<LunoraProvider>`. */
 const useLunora = (): LunoraClient => {
     const client = use(LunoraContext);
 

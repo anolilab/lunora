@@ -40,10 +40,8 @@
  * on a runtime that reports the condition differently. It has been seen in production but not
  * reproduced against the `workerd` the repository ships, so it is exercised with a simulated error.
  *
- * The FIFO bound is `evictOldestEntry`'s, not a second implementation. That
- * helper's contract — "every caller inserts exactly one entry immediately after
- * calling" — is structurally true here, where it used to be a promise each
- * caller kept on its own.
+ * The FIFO bound is delegated to `evictOldestEntry`, whose insert-one-entry-after-calling
+ * contract holds structurally here.
  *
  * Like the other `shared/` helpers this is deliberately **not** a package:
  * consumers import it by relative path and the bundler inlines it — no runtime

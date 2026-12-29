@@ -64,9 +64,7 @@ describe("deriveRuntimeAdvisories", () => {
     it("sums recorded reads across shards before judging an index dead", () => {
         expect.assertions(1);
 
-        // Two per-shard rows for the same index, each reads:0 individually but the
-        // index IS declared — still dead. Here one shard recorded a read, so the
-        // sum is > 0 and it is NOT flagged.
+        // One shard recorded a read, so the summed reads are > 0 and the index is not flagged.
         const rows = deriveRuntimeAdvisories({
             declaredIndexes: [{ index: "byAuthor", table: "posts" }],
             functions: [],

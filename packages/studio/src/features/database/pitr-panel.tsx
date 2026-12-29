@@ -237,11 +237,8 @@ export const PitrPanel = ({ initialShardKey }: PitrPanelProps): ReactElement => 
     // A restore needs an explicit bookmark or a time to aim at.
     const canRestore = bookmark.trim() !== "" || resolvedTime !== undefined;
 
-    // Name what is about to happen. The most destructive action here used to
-    // confirm with a bare "Confirm restore", which said neither WHICH shard would
-    // be rewound — this view is shard-scoped and an operator may have several
-    // open — nor to WHEN. Mirrors `onConfirmRestore`'s own bookmark-wins-over-time
-    // precedence, so the label can't promise a different target than the one sent.
+    // Name the shard and target. Same bookmark-wins-over-time precedence as
+    // `onConfirmRestore`, so the label matches what is sent.
     const confirmRestoreLabel = t("Restore {shard} to {target}?", {
         shard: shardKey === "" ? t("root") : shardKey,
         target: bookmark.trim() === "" ? (resolvedTime?.iso ?? "") : t("the given bookmark"),

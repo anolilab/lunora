@@ -14,10 +14,9 @@ import type { Preloaded } from "../types";
  * `JSON.stringify` **throws** on) and a `v.bytes()` column as a real
  * `ArrayBuffer` (which `JSON.stringify` silently degrades to an index-keyed
  * object). The query `args` are user-supplied and carry the same kinds.
- * `encodeWire` is identity for JSON-safe data, so a pure-JSON snapshot
- * serializes byte-for-byte as it did before.
+ * `encodeWire` is identity for JSON-safe data.
  *
- * The `<` is escaped to `<` so the payload is safe to inline inside a
+ * Every `<` is escaped to `\u003c` so the payload is safe to inline inside a
  * `<script>` tag without a stray `</script>` (or `<!--`) prematurely closing
  * it — the standard XSS-safe script-embedding precaution. This escaping is NOT
  * sufficient for an HTML *attribute* sink (which also needs the quote and `&`
@@ -30,7 +29,7 @@ export const serializePreloaded = <T>(preloaded: Preloaded<T>): string => JSON.s
  * Inverse of {@link serializePreloaded}: parse a serialized token back into a
  * {@link Preloaded} value on the client, running the parsed payload back
  * through {@link parseWire} so `bigint` / `ArrayBuffer` / typed-array leaves
- * are restored rather than left in their tagged form. The `<` escape from
+ * are restored rather than left in their tagged form. The `\u003c` escape from
  * serialization is transparent to `JSON.parse`, so no un-escaping step is
  * needed.
  */

@@ -1,15 +1,13 @@
 /**
  * Test entry-point Worker for the enterprise-auth (SSO / SCIM) workerd suites.
  *
- * Two things run through here.
- *
- * **What this worker imports** is the first. `@better-auth/scim` is zod-only, but
+ * **What this worker imports.** `@better-auth/scim` is zod-only, but
  * `@better-auth/sso` statically imports `samlify` (which itself `require`s `fs`,
  * `crypto`, and `zlib`) plus `node:crypto`'s `X509Certificate` — so the module graph
  * is pulled into the bundle even when only the OIDC code path is configured. If any
  * of that is unavailable in workerd, this worker fails to boot and the suite says so.
  *
- * **{@link AuthStorageDO}** is the second: better-auth running inside a Durable
+ * **{@link AuthStorageDO}**: better-auth running inside a Durable
  * Object, on the object's own SQLite. That is the only way to exercise
  * `lunoraDoAdapter` against the *real* `state.storage.transaction` — a Node suite can
  * only approximate it with BEGIN/COMMIT, which reproduces atomicity but not workerd's

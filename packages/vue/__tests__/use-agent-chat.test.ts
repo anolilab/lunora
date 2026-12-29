@@ -50,9 +50,7 @@ const buildApi = (): UseAgentChatApi =>
 describe(useAgentChat, () => {
     // `useAgentChat` is built on `useSubscription`, which gates its
     // subscriptions on a browser `window` (SSR guard); the vitest env is
-    // `node` (no `window`), so define one for these client-path tests. The
-    // dedicated SSR test below removes it to exercise the guard, mirroring
-    // `@lunora/vue`'s `use-presence.test.ts`.
+    // `node` (no `window`), so define one for these client-path tests.
     beforeEach(() => {
         Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
     });
@@ -496,9 +494,6 @@ describe(useAgentChat, () => {
         scope.stop();
     });
 
-    // A session expiry or RLS denial on the history/thread subscriptions used to be
-    // dropped: `messages` / `status` simply froze with nothing to read and no
-    // handler to call. Matches React's `useAgentChat` error channel.
     it("surfaces a history subscription error on `error` and through `onError`", () => {
         expect.hasAssertions();
 

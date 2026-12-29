@@ -38,7 +38,6 @@ const extractHeaders = (source: HeadersSource): Headers => {
         return source;
     }
 
-    // `Request` and `{ headers }` both expose `.headers`.
     return source.headers;
 };
 
@@ -61,11 +60,7 @@ const getServerSession = async <Result>(request: HeadersSource, auth: AuthLike<R
 
     const result = await auth.api.getSession({ headers });
 
-    // Normalise both `undefined` (a stub that returns nothing) and `null` (the
-    // anonymous case better-auth returns) to a single `null` sentinel. `null` is
-    // the contract here — it mirrors better-auth's own `getSession` return and the
-    // `{ user, session } | null` shape adapters consume. `Result` is unconstrained,
-    // so TS can't prove the `??` is reachable, but a real instance returns `… | null`.
+    // `null` mirrors better-auth's anonymous result.
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition, unicorn/no-null -- defensive null normalisation matching better-auth's contract.
     return result ?? null;
 };

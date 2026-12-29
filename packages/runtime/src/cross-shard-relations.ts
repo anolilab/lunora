@@ -44,8 +44,6 @@
  * naturally separates the global-query host from the child shards.
  */
 
-// Type-only: keeps `@lunora/runtime` free of a hard (value) dependency on
-// `@lunora/do` while reusing its canonical writer types (see the alias note).
 import type { CrossShardCountArgs, CrossShardReadArgs, QueryPage } from "@lunora/shard-engine";
 import { decodeWire, encodeWire } from "@lunora/wire";
 
@@ -62,8 +60,7 @@ import type { ShardNamespaceLike } from "./resolve-shard";
  * `crossShardCounter` options from — so the pair drops straight into
  * `createD1CtxDb` with no cast and no structural drift. The reader takes
  * {@link CrossShardReadArgs} (not `QueryArgs`) because the hop is a JSON envelope
- * and the RLS filters must travel as data. The import is type-only:
- * `@lunora/runtime` keeps no hard (value) dependency on `@lunora/do`.
+ * and the RLS filters must travel as data.
  */
 type CrossShardCounter = (table: string, args: CrossShardCountArgs) => Promise<number>;
 type CrossShardReader = (table: string, args: CrossShardReadArgs) => Promise<QueryPage>;

@@ -58,7 +58,7 @@ const CHANGELOG_COLUMN_RETRIES = 5;
 
 /**
  * The most entries a column rewrite touches in one pass. Each batch is a round trip to the database, and a pass runs inside
- * one request; entries past the cap keep the old key, as before this rewrite existed.
+ * one request; entries past the cap keep the old key.
  */
 const CHANGELOG_COLUMN_MAX_ENTRIES = 10_000;
 
@@ -361,9 +361,8 @@ const hasRows = async (exec: SqlCtxExec, dialect: SqlDialect, tableName: string)
 };
 
 /**
- * Drop a table the caller has just found empty, with the ledger rows that vouch for its indexes (SQLite keeps them in a
- * ledger of its own). A drop the database refuses (another table's foreign key points at it) is reported as the refusal
- * of the rename, naming both tables, since nothing was changed.
+ * A drop the database refuses (another table's foreign key points at it) is reported as the refusal of the rename,
+ * naming both tables, since nothing was changed.
  */
 const refuseDrop = (error: unknown, tableName: string, source: string, target: string, what = "dropped"): never => {
     const cause = error instanceof Error ? error.message : String(error);

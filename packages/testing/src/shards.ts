@@ -74,25 +74,15 @@ const createShards = (schema: Schema, options: ShardsOptions): HarnessShards => 
 
         const { close, sql } = createSqlExec();
 
-        // `ctx.scheduler` as production installs it on a mutation/action ctx: the
-        // deferral facade from `@lunora/server`, so a `runAfter`/`runAt` issued inside
-        // a transaction is buffered and only reaches the scheduler once that
-        // transaction commits (`runInTransaction` opens and settles the
-        // window). Without it a rolled-back mutation still leaves its job pending, and
-        // the harness would tell a test the opposite of what production does. It also
-        // settles which shard a job runs on, so each shard has its own.
+        // The same deferral facade production installs, so a rolled-back mutation leaves no job behind.
+        // It also settles which shard a job runs on, so each shard has its own.
         const scheduler = withDeferredSchedules(sharedScheduler, undefined, undefined, shardKey);
         // A `.global()` table's triggers get a facade of their own, which no transaction opens a window on: the
         // global write stays when the mutation rolls back, and so does the job its trigger scheduled.
         const globalTriggerScheduler = withDeferredSchedules(sharedScheduler, undefined, undefined, shardKey);
 
-        // Schema → migrations → `ctx.db` writers → mutation transactions: the
-        // in-process core from `@lunora/server/in-process`, here over `node:sqlite`. Every
-        // mutation entry (`t.mutation`, `t.run`, a scheduled mutation, an action's
-        // `ctx.runMutation`) goes through its `runInTransaction`, so a
-        // mid-handler throw rolls back every write it made and the jobs it scheduled,
-        // matching production; a mutation's own `ctx.run*` composition rides the
-        // already-open span instead.
+        // Every mutation entry goes through `runInTransaction`, so a mid-handler throw rolls back its writes and
+        // scheduled jobs; a mutation's own `ctx.run*` composition rides the already-open span.
         const runtime = createInProcessRuntime(schema, {
             enforceRls,
             globalDb: (identity) => globalDatabases.routerFor(identity, globalTriggerScheduler),

@@ -705,34 +705,6 @@ interface FunctionHandle<Kind extends "action" | "mutation" | "query" | "stream"
     readonly __lunoraRef: string;
 }
 
-/*
- * `ctx.run*` accepts EITHER handle shape.
- *
- * `_generated/api.ts` types every entry as a `FunctionReference`, but these
- * were declared to take `RegisteredQuery` — the server-side registration
- * object — so the documented example (`ctx.runQuery(api.todos.list, args)`,
- * straight out of this package's own JSDoc) did not typecheck. There was no
- * user-side fix short of a cast at every call site; on the first large port it
- * was ~370 errors and the single largest class remaining.
- *
- * Overloads rather than a union parameter: `Args` cannot be inferred backwards
- * through `InferArgs<A>`, so the two shapes need separate inference sites. The
- * registration overload comes first so importing a module directly keeps its
- * existing, more precise behaviour.
- */
-
-/**
- * `ctx.runQuery` — overloaded, see the note above.
- *
- * A single generic signature over the reference would be nicer (TS will not
- * contextually type a parameter against a multi-signature type, so a hand-built
- * ctx object must annotate its `(reference, args)` explicitly — see
- * `@lunora/testing`'s harness). It does not work: a concrete
- * `RegisteredQuery<{…}, number>` is not assignable to a
- * `RegisteredFunction` constraint over `ArgsValidator`, because `handler`'s args
- * are in a contravariant position. Two inference sites it is.
- */
-
 /**
  * Options for `ctx.runQuery`.
  *
@@ -779,6 +751,12 @@ interface RunQueryOptions {
     untracked?: boolean;
 }
 
+/*
+ * `ctx.run*` accepts either handle shape, as two overloads because each needs its own inference site:
+ * `Args` cannot be inferred back through `InferArgs<A>`, and one generic over `RegisteredFunction` rejects
+ * concrete functions (handler args are contravariant). Registration overload first: it is the more precise.
+ * TS does not contextually type against overloads, so a hand-built ctx must annotate `(reference, args)`.
+ */
 interface RunQuery {
     <A extends ArgsValidator, R>(reference: RegisteredQuery<A, R, FunctionVisibility>, args: InferArgsInput<A>, options?: RunQueryOptions): Promise<R>;
     <Args, R>(reference: FunctionHandle<"query", Args, R>, args: Args, options?: RunQueryOptions): Promise<R>;
@@ -795,8 +773,6 @@ interface RunAction {
     <A extends ArgsValidator, R>(reference: RegisteredAction<A, R, FunctionVisibility>, args: InferArgsInput<A>): Promise<R>;
     <Args, R>(reference: FunctionHandle<"action", Args, R>, args: Args): Promise<R>;
 }
-
-/** Which side of the WebSocket lifecycle a hook fires on. */
 
 /**
  * Which lifecycle moment a hook fires on.
@@ -1265,13 +1241,9 @@ interface RelatedPage<T = Record<string, unknown>> {
  * overload the generated `ctx.db` intersects in — so a caller holding a runtime
  * string (e.g. `@lunora/ratelimit`'s `createDbStore`) is unaffected.
  *
- * The index-name parameters are what make a stale index name a compile error.
- * They resolve to `never` for a table that declares none of that kind, so the
- * only way to satisfy the call is to declare the index. Before this, a renamed
- * or dropped index left its call sites typechecking, and the query either threw
- * at runtime or silently degraded to a full table scan — the second being the
- * worse outcome, since it stays green in tests and surfaces months later as a
- * latency regression.
+ * The index-name parameters are what make a stale index name a compile error:
+ * they resolve to `never` for a table that declares none of that kind. A stale
+ * name would otherwise throw at runtime or silently become a full table scan.
  *
  * **Why `with*` are method signatures and everything else is a property.**
  * Narrowing a parameter makes the enclosing type contravariant in it, so as
@@ -1339,7 +1311,7 @@ interface TableReader<
      * scan over the index's companion followed by a Haversine refine. Pair with
      * `.take(n)` to cap results (`.paginate()` is not supported on a geo query).
      */
-    // eslint-disable-next-line @typescript-eslint/method-signature-style -- deliberate: a method signature is BIVARIANT in its parameters, a function property is not. Written as a property, narrowing the index-name parameter would make a bound `TableReader<Doc, "by_x">` unassignable to a helper typed `TableReader<Doc>` — a silent breaking change to a published type. The narrow parameter still rejects an undeclared name at the call site.
+    // eslint-disable-next-line @typescript-eslint/method-signature-style -- deliberate: bivariant, see the TableReader docblock
     withGeoIndex(indexName: GeoIndexes, build: (q: GeoFilterBuilder) => GeoFilterBuilder): TableReader<Row, Indexes, SearchIndexes, GeoIndexes>;
 
     /**
@@ -1348,7 +1320,7 @@ interface TableReader<
      * renamed, dropped, or mistyped index is a compile error rather than a
      * runtime throw or a silent full-table scan.
      */
-    // eslint-disable-next-line @typescript-eslint/method-signature-style -- deliberate: a method signature is BIVARIANT in its parameters, a function property is not. Written as a property, narrowing the index-name parameter would make a bound `TableReader<Doc, "by_x">` unassignable to a helper typed `TableReader<Doc>` — a silent breaking change to a published type. The narrow parameter still rejects an undeclared name at the call site.
+    // eslint-disable-next-line @typescript-eslint/method-signature-style -- deliberate: bivariant, see the TableReader docblock
     withIndex(indexName: Indexes, range?: (q: IndexRangeBuilder) => IndexRangeBuilder): TableReader<Row, Indexes, SearchIndexes, GeoIndexes>;
 
     /**
@@ -1754,8 +1726,8 @@ interface SchedulableWorkflowReference {
  * What `ctx.scheduler.runAfter` / `runAt` accept as a target:
  *
  * - a generated `internal.<file>.<fn>` / `api.<file>.<fn>` reference to a
- * mutation or action — the form the docs and the setup skills use, and the one
- * `@lunora/scheduler` has always resolved at runtime (it reads `__lunoraRef`);
+ * mutation or action — the form the docs and the setup skills use
+ * (`@lunora/scheduler` reads `__lunoraRef`);
  * - the equivalent `"file:fn"` path string;
  * - a generated `workflows.<name>` / `agents.<name>` reference, which starts a
  * fresh durable instance on fire.

@@ -72,14 +72,9 @@ const baseOptions = {
 // probe-build in memory, and only ship the production React paths when nothing
 // needs the dev JSX runtime.
 //
-// Detect the IMPORT, not the identifier. This used to grep the output text for
-// `jsxDEV`, which cannot tell a hazard from a mention — and two harmless
-// mentions are always in the graph once anything renders markdown:
-// `hast-util-to-jsx-runtime` guards `typeof options.jsxDEV !== "function"` on a
-// branch it only takes when asked for `development: true`, and React's own
-// `react-jsx-dev-runtime.production.js` literally contains
-// `exports.jsxDEV = void 0`. Either one pinned every build to development mode
-// forever, silently shipping dev React to the three static hosts.
+// Detect the IMPORT, not the identifier. The bundle text mentions `jsxDEV` harmlessly (`hast-util-to-jsx-runtime`
+// guards on it, React's production `react-jsx-dev-runtime` assigns it), so a text grep would pin every build to
+// development mode.
 //
 // The metafile's input list answers the real question exactly: is React's dev
 // JSX runtime in the graph at all? Nothing can call `jsxDEV` without importing
