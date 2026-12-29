@@ -2,7 +2,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { checkClient, expectEqual } from "./client-check.mjs";
@@ -19,7 +18,8 @@ const port = await new Promise((resolve) => {
     });
 });
 const url = `http://127.0.0.1:${port}`;
-const data = mkdtempSync(join(tmpdir(), "lunora-bun-data-"));
+// Beside the server, in the scratch directory the caller removes.
+const data = mkdtempSync(join("..", "data-"));
 
 const start = async () => {
     const child = spawn("bun", ["server.mjs"], {

@@ -1460,8 +1460,10 @@ describe("lunora dev --target node", () => {
             try {
                 const reloaded = next("node: reloaded");
 
-                mkdirSync(join(workdir, "lunora", "_generated"));
-                writeFileSync(join(workdir, "lunora", "_generated", "crons.ts"), "export const LUNORA_CRONS = {};\n", "utf8");
+                await editUntil(reloaded, () => {
+                    mkdirSync(join(workdir, "lunora", "_generated"), { recursive: true });
+                    writeFileSync(join(workdir, "lunora", "_generated", "crons.ts"), "export const LUNORA_CRONS = {};\n", "utf8");
+                });
 
                 await expect(reloaded).resolves.toBeUndefined();
             } finally {
