@@ -21,7 +21,7 @@ import {
 import Database from "#sqlite";
 
 import type { SqliteDatabase } from "./drivers/sqlite-types";
-import enableWal from "./enable-wal";
+import prepareDatabase from "./prepare-database";
 import preparedStatement from "./prepared-statement";
 
 /**
@@ -191,7 +191,7 @@ export interface NodeGlobalStore {
 export const createNodeGlobalStore = (options: NodeGlobalStoreOptions = {}): NodeGlobalStore => {
     const database = new Database(options.path ?? ":memory:");
 
-    enableWal(database);
+    prepareDatabase(database);
 
     const exec = createNodeSqlExec(database);
 

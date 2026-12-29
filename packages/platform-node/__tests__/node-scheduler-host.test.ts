@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import Database from "#sqlite";
 
+import claimRuntime from "../src/claim-runtime";
 import type { SqliteDatabase, SqliteStatement } from "../src/drivers/sqlite-types";
 import { createNodeSchedulerHost } from "../src/node-scheduler-host";
 import { createNodeShardHost } from "../src/node-shard-host";
@@ -691,6 +692,9 @@ describe("createNodeSchedulerHost", () => {
 
             const database = new Database(":memory:");
 
+            // An old file of this runtime's own: without a record it would read as Node's.
+            claimRuntime(database);
+
             database.exec(
                 "CREATE TABLE _lunora_scheduler_jobs (id TEXT PRIMARY KEY, function_path TEXT NOT NULL, args BLOB NOT NULL, scheduled_for INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, retry BLOB, state TEXT NOT NULL DEFAULT 'pending', claimed_at INTEGER)",
             );
@@ -924,6 +928,9 @@ describe("createNodeSchedulerHost", () => {
         const path = join(directory, "scheduler.sqlite3");
         const database = new Database(path);
 
+        // An old file of this runtime's own: without a record it would read as Node's.
+        claimRuntime(database);
+
         database.exec(
             `CREATE TABLE _lunora_scheduler_jobs (
                 id TEXT PRIMARY KEY,
@@ -974,6 +981,9 @@ describe("createNodeSchedulerHost", () => {
         const directory = mkdtempSync(join(tmpdir(), "lunora-scheduler-"));
         const path = join(directory, "scheduler.sqlite3");
         const firstDatabase = new Database(path);
+
+        // An old file of this runtime's own: without a record it would read as Node's.
+        claimRuntime(firstDatabase);
         const secondDatabase = new Database(path);
 
         // The table as it was before the claim lease existed.

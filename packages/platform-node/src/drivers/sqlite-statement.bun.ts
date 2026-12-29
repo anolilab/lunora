@@ -81,9 +81,63 @@ const INTEGER_NAME = /^\d+$/u;
 interface BunConnection {
     assertOpen: () => void;
     compile: (source: string) => Statement;
-    /** How many statements are being iterated, which keeps the connection from closing. */
-    iterating: number;
+    /** Keep the connection from closing until the returned function is called. */
+    startIterating: () => () => void;
 }
+
+/**
+ * Rows as arrays, one at a time. `bun:sqlite` iterates row objects only, which lose a column whose name repeats and reorder one
+ * named like an integer, so such a query is read through a CTE that names its columns by position.
+ */
+const positionalRows = function* (connection: BunConnection, source: string, statement: Statement, parameters: unknown[]): Generator<unknown[]> {
+    const names = statement.columnNames;
+
+    if (new Set(names).size === names.length && !names.some((name) => INTEGER_NAME.test(name))) {
+        for (const row of statement.iterate(...parameters)) {
+            yield names.map((name) => (row as Record<string, unknown>)[name]);
+        }
+
+        return;
+    }
+
+    const columns = names.map((_name, index) => `c${String(index)}`);
+    const query = source.slice(0, firstStatement(source).end);
+    let renamed: Statement;
+
+    try {
+        renamed = connection.compile(`WITH _lunora_rows(${columns.join(", ")}) AS (\n${query}\n) SELECT * FROM _lunora_rows`);
+    } catch {
+        // Not a query a CTE can hold: an EXPLAIN or a PRAGMA, whose results are small enough to read at once.
+        yield* statement.values(...parameters);
+
+        return;
+    }
+
+    try {
+        for (const row of renamed.iterate(...parameters)) {
+            yield columns.map((column) => (row as Record<string, unknown>)[column]);
+        }
+    } finally {
+        renamed.finalize();
+    }
+};
+
+/** The rows `read` starts, which keep the connection from closing until they are read to the end or let go. */
+const iterateRows = function* (connection: BunConnection, read: () => Iterable<unknown>): Generator {
+    connection.assertOpen();
+
+    const stopIterating = connection.startIterating();
+
+    try {
+        for (const row of read()) {
+            withBuffers(row as Record<string, unknown>);
+
+            yield row;
+        }
+    } finally {
+        stopIterating();
+    }
+};
 
 /** A `bun:sqlite` statement with `better-sqlite3`'s behaviour; see `./sqlite.bun` for what that covers. */
 class BunStatement<Row> implements SqliteStatement<unknown[], Row> {
@@ -151,19 +205,10 @@ class BunStatement<Row> implements SqliteStatement<unknown[], Row> {
         return row as Row;
     }
 
-    public *iterate(...parameters: unknown[]): IterableIterator<Row> {
-        this.#connection.assertOpen();
-        this.#connection.iterating += 1;
-
-        try {
-            for (const row of this.#positional ? this.#positionalRows(parameters) : this.#statement.iterate(...parameters)) {
-                withBuffers(row as Record<string, unknown>);
-
-                yield row as Row;
-            }
-        } finally {
-            this.#connection.iterating -= 1;
-        }
+    public iterate(...parameters: unknown[]): IterableIterator<Row> {
+        return iterateRows(this.#connection, () =>
+            this.#positional ? positionalRows(this.#connection, this.source, this.#statement, parameters) : this.#statement.iterate(...parameters),
+        ) as IterableIterator<Row>;
     }
 
     public raw(toggle = true): this {
@@ -176,43 +221,6 @@ class BunStatement<Row> implements SqliteStatement<unknown[], Row> {
         this.#connection.assertOpen();
 
         return this.#statement.run(...parameters);
-    }
-
-    /**
-     * Rows as arrays, one at a time. `bun:sqlite` iterates row objects only, which lose a column whose name repeats and reorder one
-     * named like an integer, so such a query is read through a CTE that names its columns by position.
-     */
-    *#positionalRows(parameters: unknown[]): IterableIterator<unknown[]> {
-        const names = this.#statement.columnNames;
-
-        if (new Set(names).size === names.length && !names.some((name) => INTEGER_NAME.test(name))) {
-            for (const row of this.#statement.iterate(...parameters)) {
-                yield names.map((name) => (row as Record<string, unknown>)[name]);
-            }
-
-            return;
-        }
-
-        const columns = names.map((_name, index) => `c${String(index)}`);
-        const query = this.source.slice(0, firstStatement(this.source).end);
-        let renamed: Statement;
-
-        try {
-            renamed = this.#connection.compile(`WITH _lunora_rows(${columns.join(", ")}) AS (\n${query}\n) SELECT * FROM _lunora_rows`);
-        } catch {
-            // Not a query a CTE can hold: an EXPLAIN or a PRAGMA, whose results are small enough to read at once.
-            yield* this.#statement.values(...parameters);
-
-            return;
-        }
-
-        try {
-            for (const row of renamed.iterate(...parameters)) {
-                yield columns.map((column) => (row as Record<string, unknown>)[column]);
-            }
-        } finally {
-            renamed.finalize();
-        }
     }
 }
 

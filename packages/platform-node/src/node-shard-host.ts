@@ -19,7 +19,7 @@ import type { ShardAlarms, ShardHost, ShardSqlCursor, ShardSqlExec, SqlRow } fro
 import Database from "#sqlite";
 
 import type { SqliteDatabase } from "./drivers/sqlite-types";
-import enableWal from "./enable-wal";
+import prepareDatabase from "./prepare-database";
 import preparedStatement from "./prepared-statement";
 
 /**
@@ -758,7 +758,7 @@ interface NodeShardHostParts {
 
 /** Everything {@link createNodeShardHost} builds over an open `database`. It may throw partway; the caller then closes it. */
 const composeNodeShardHost = (database: SqliteDatabase, options: NodeShardHostOptions): NodeShardHostParts => {
-    enableWal(database);
+    prepareDatabase(database);
 
     /**
      * Whether the caller is running inside this host's own `transaction`.

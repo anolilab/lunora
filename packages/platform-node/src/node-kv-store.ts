@@ -13,6 +13,7 @@ import { deserialize, serialize } from "node:v8";
 
 import type { ShardKvListOptions, ShardKvStore } from "@lunora/platform";
 
+import claimRuntime from "./claim-runtime";
 import type { SqliteDatabase, SqliteStatement } from "./drivers/sqlite-types";
 
 /**
@@ -137,6 +138,8 @@ const validateListOptions = (options: NodeShardKvListOptions): void => {
 
 /** Build a `ShardKvStore` over a `better-sqlite3` table in the shard's database. */
 const createNodeShardKvStore = (database: SqliteDatabase): NodeShardKvStore => {
+    claimRuntime(database);
+
     database.exec("CREATE TABLE IF NOT EXISTS _lunora_kv (key TEXT PRIMARY KEY, value BLOB NOT NULL)");
 
     const getStatement = database.prepare<[string], { value: Buffer }>("SELECT value FROM _lunora_kv WHERE key = ?");

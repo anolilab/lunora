@@ -41,6 +41,7 @@ import type { MessageBatchLike } from "@lunora/platform";
 import { defineQueue } from "@lunora/queue";
 
 import { setEnvironmentValues } from "../../../shared/dev-environment";
+import claimRuntime from "./claim-runtime";
 import type { SqliteDatabase, SqliteStatement } from "./drivers/sqlite-types";
 import { allowReservedQueueName, createNodeQueueHost, preparedSendOf, RESERVED_MAIL_QUEUE_NAME as MAIL_QUEUE_NAME } from "./node-queue-host";
 
@@ -931,6 +932,8 @@ const consumeBatch = async (consumer: MailConsumer, batch: MessageBatchLike): Pr
  * transaction's rollback would undo the acks and sent records and resend.
  */
 const createNodeMailHost = (database: SqliteDatabase, options: NodeMailHostOptions = {}): NodeMailHost => {
+    claimRuntime(database);
+
     const env: MailEnv = options.env ?? { ...process.env };
     const clock = options.now ?? Date.now;
     const queue: QueueLike = {

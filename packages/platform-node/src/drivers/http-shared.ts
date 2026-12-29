@@ -1,9 +1,8 @@
 import type { DrainResult } from "../drain-deadline";
 
-/**
- * What both listener drivers do the same way: which URL a request gets, how a response is classified and logged, and how much of
- * a refused upgrade is relayed.
- */
+// What both listener drivers do the same way: which URL a request gets, how a response is classified and logged, and how much of
+// a refused upgrade is relayed.
+
 /** A host as it appears in a URL: an IPv6 literal such as `::1` needs brackets, `[::1]`, or the origin is not a valid URL. */
 const urlHost = (host: string): string => (host.includes(":") && !host.startsWith("[") ? `[${host}]` : host);
 

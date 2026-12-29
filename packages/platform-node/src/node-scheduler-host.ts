@@ -54,6 +54,7 @@ import type { ScheduledJob, ScheduledJobRecord, ScheduledJobStatus, ScheduleOpti
 import isValidCronExpression from "@lunora/scheduler/validate";
 import { parse } from "@visulima/cron-parser/cloudflare";
 
+import claimRuntime from "./claim-runtime";
 import type { SqliteDatabase } from "./drivers/sqlite-types";
 
 /**
@@ -294,6 +295,8 @@ const backoffFor = (attempts: number, retry: ScheduleOptions["retry"]): number =
 
 /** Build a durable, SQLite-backed scheduler over `database`. */
 const createNodeSchedulerHost = (database: SqliteDatabase, options: NodeSchedulerHostOptions = {}): NodeSchedulerHost => {
+    claimRuntime(database);
+
     /** In-flight deliveries, each with its job label; see {@link NodeSchedulerHost.pendingDispatches}. */
     const dispatching = new Map<Promise<unknown>, { label: string }>();
 

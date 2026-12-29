@@ -38,6 +38,8 @@ class Database implements SqliteDatabase {
     /** Every statement compiled here that is still alive, so `close` can finalize it. Weak, so an evicted one can be collected. */
     #statements: WeakRef<Statement>[] = [];
 
+    #iterating = 0;
+
     #open = true;
 
     #sweepAt = SWEEP_FLOOR;
@@ -69,7 +71,13 @@ class Database implements SqliteDatabase {
                 this.#assertOpen();
             },
             compile: (source) => this.#compile(source),
-            iterating: 0,
+            startIterating: () => {
+                this.#iterating += 1;
+
+                return () => {
+                    this.#iterating -= 1;
+                };
+            },
         };
     }
 
@@ -86,7 +94,7 @@ class Database implements SqliteDatabase {
             return this;
         }
 
-        if (this.#connection.iterating > 0) {
+        if (this.#iterating > 0) {
             throw new TypeError("This database connection is busy executing a query");
         }
 
