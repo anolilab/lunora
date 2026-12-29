@@ -60,6 +60,36 @@ describe("the sqlite driver", () => {
         database.close();
     });
 
+    it("finds where a trigger ends, whatever comments and CASE it holds", () => {
+        expect.assertions(6);
+
+        const database = new Database(":memory:");
+
+        database.exec("CREATE TABLE t (a)");
+
+        for (const [index, source] of [
+            "/* one */ CREATE -- two\n TEMP /* three */ TRIGGER g0 AFTER INSERT ON t BEGIN SELECT 1; END;",
+            "create trigger g1 after insert on t begin select case when 1 then 2 end; select ';END;'; end ; -- done; really",
+            "CREATE TEMPORARY TRIGGER g2 AFTER INSERT ON t BEGIN SELECT 1; END",
+        ].entries()) {
+            database.prepare(source).run();
+
+            expect(
+                database
+                    .prepare("SELECT count(*) AS n FROM (SELECT name FROM sqlite_master UNION SELECT name FROM temp.sqlite_master) WHERE name = ?")
+                    .get(`g${String(index)}`),
+            ).toStrictEqual({ n: 1 });
+        }
+
+        const trailing = "CREATE TRIGGER g3 AFTER INSERT ON t BEGIN SELECT 1; END; INSERT INTO t VALUES (2)";
+
+        expect(() => database.prepare(trailing)).toThrow("more than one statement");
+        expect(() => database.prepare(`/* c */ ${trailing}`)).toThrow("more than one statement");
+        expect(database.prepare("SELECT a FROM t").all()).toStrictEqual([]);
+
+        database.close();
+    });
+
     it("streams positional rows that keep columns sharing a name, and stops where the caller does", () => {
         expect.assertions(4);
 
@@ -131,6 +161,48 @@ describe("the sqlite driver", () => {
         expect(database.prepare("SELECT a FROM t").all()).toStrictEqual([{ a: 2 }]);
 
         database.close();
+    });
+
+    it("refuses an async transaction and rolls back what it wrote", () => {
+        expect.assertions(2);
+
+        const database = new Database(":memory:");
+
+        database.exec("CREATE TABLE t (a INTEGER)");
+
+        expect(() =>
+            database.transaction(async () => {
+                database.exec("INSERT INTO t VALUES (1)");
+            })(),
+        ).toThrow("Transaction function cannot return a promise");
+        expect(database.prepare("SELECT a FROM t").all()).toStrictEqual([]);
+
+        database.close();
+    });
+
+    it("refuses to close from inside an SQL function, and stays usable", () => {
+        expect.assertions(4);
+
+        const database = new Database(":memory:");
+        let refusal: unknown;
+
+        database.function("shut", (value: number) => {
+            try {
+                database.close();
+            } catch (error) {
+                refusal = error;
+            }
+
+            return value;
+        });
+
+        expect(database.prepare("SELECT shut(7) AS a").get()).toStrictEqual({ a: 7 });
+        expect(refusal).toStrictEqual(new TypeError("This database connection is busy executing a query"));
+        expect(database.prepare("SELECT 1 AS a").get()).toStrictEqual({ a: 1 });
+
+        database.close();
+
+        expect(database.open).toBe(false);
     });
 
     it("refuses to close while a statement is iterated, then releases the file and its WAL", () => {

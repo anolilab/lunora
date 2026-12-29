@@ -4,8 +4,10 @@ import type { SqliteRunResult, SqliteStatement } from "./sqlite-types";
 
 const CLOSING_QUOTE: Readonly<Record<string, string>> = { '"': '"', "'": "'", "[": "]", "`": "`" };
 
-/** The one statement whose body holds semicolons of its own. */
-const CREATE_TRIGGER = /^\s*create\s+(?:temp(?:orary)?\s+)?trigger\b/iu;
+/** How the one statement whose body holds semicolons of its own begins. */
+const CREATE_TRIGGER = /^create (?:temp(?:orary)? )?trigger$/iu;
+
+const WORD = /[\w$\u0080-\uFFFF]+/uy;
 
 /** The index past the comment starting at `index`, or `undefined` when none does. */
 const pastComment = (source: string, index: number): number | undefined => {
@@ -22,39 +24,66 @@ const pastComment = (source: string, index: number): number | undefined => {
 };
 
 /**
- * The index past the string literal, quoted name or single character at `index`. A doubled quote inside a literal reads as the
- * literal ending and another beginning, which skips the same text.
+ * The word, string literal, quoted name or single character at `index`. A doubled quote inside a literal reads as the literal
+ * ending and another beginning, which covers the same text.
  */
-const pastToken = (source: string, index: number): number => {
+const tokenAt = (source: string, index: number): string => {
     const quote = CLOSING_QUOTE[source.charAt(index)];
-    const closed = quote === undefined ? index : source.indexOf(quote, index + 1);
 
-    return closed === -1 ? source.length : closed + 1;
+    if (quote !== undefined) {
+        const closed = source.indexOf(quote, index + 1);
+
+        return source.slice(index, closed === -1 ? source.length : closed + 1);
+    }
+
+    WORD.lastIndex = index;
+
+    return WORD.exec(source)?.[0] ?? source.charAt(index);
 };
 
 /**
  * Where the first statement in `source` ends, and whether another follows it. SQLite reports the end itself, but `bun:sqlite`
- * does not pass it on.
+ * does not pass it on. A trigger ends as SQLite's own `sqlite3_complete` has it: at the semicolon after an `END` that itself
+ * follows a semicolon, which the `END` of a `CASE` never does.
  */
 const firstStatement = (source: string): { end: number; more: boolean } => {
-    if (!source.includes(";") || CREATE_TRIGGER.test(source)) {
+    if (!source.includes(";")) {
         return { end: source.length, more: false };
     }
 
+    const opening: string[] = [];
+    let trigger = false;
+    let beforeLast = "";
+    let last = "";
     let end: number | undefined;
     let index = 0;
 
     while (index < source.length) {
-        const character = source.charAt(index);
         const afterComment = pastComment(source, index);
 
-        if (character === ";") {
-            end ??= index;
-        } else if (end !== undefined && afterComment === undefined && character.trim() !== "") {
+        if (afterComment !== undefined || source.charAt(index).trim() === "") {
+            index = afterComment ?? index + 1;
+            continue;
+        }
+
+        if (end !== undefined && source.charAt(index) !== ";") {
             return { end, more: true };
         }
 
-        index = afterComment ?? pastToken(source, index);
+        const token = tokenAt(source, index);
+
+        if (token === ";" && (!trigger || (last.toLowerCase() === "end" && beforeLast === ";"))) {
+            end ??= index;
+        }
+
+        if (opening.length < 3) {
+            opening.push(token);
+            trigger ||= CREATE_TRIGGER.test(opening.join(" "));
+        }
+
+        beforeLast = last;
+        last = token;
+        index += token.length;
     }
 
     return { end: end ?? source.length, more: false };

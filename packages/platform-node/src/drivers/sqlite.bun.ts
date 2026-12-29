@@ -38,7 +38,8 @@ class Database implements SqliteDatabase {
     /** Every statement compiled here that is still alive, so `close` can finalize it. Weak, so an evicted one can be collected. */
     #statements: WeakRef<Statement>[] = [];
 
-    #iterating = 0;
+    /** Statements that are part-way: being iterated, or calling an SQL function of the caller's. Nothing else runs code during one. */
+    #executing = 0;
 
     #open = true;
 
@@ -72,10 +73,10 @@ class Database implements SqliteDatabase {
             },
             compile: (source) => this.#compile(source),
             startIterating: () => {
-                this.#iterating += 1;
+                this.#executing += 1;
 
                 return () => {
-                    this.#iterating -= 1;
+                    this.#executing -= 1;
                 };
             },
         };
@@ -94,11 +95,9 @@ class Database implements SqliteDatabase {
             return this;
         }
 
-        if (this.#iterating > 0) {
+        if (this.#executing > 0) {
             throw new TypeError("This database connection is busy executing a query");
         }
-
-        this.#open = false;
 
         for (const reference of this.#statements) {
             reference.deref()?.finalize();
@@ -107,6 +106,8 @@ class Database implements SqliteDatabase {
         this.#statements = [];
         this.#control.clear();
         this.#database.close(true);
+        // Last, so a close that fails can be tried again.
+        this.#open = false;
 
         return this;
     }
@@ -120,7 +121,19 @@ class Database implements SqliteDatabase {
 
     public function(name: string, implementation: (...parameters: never[]) => unknown): this {
         this.#assertOpen();
-        this.#database.function(name, implementation);
+
+        const counted = (...parameters: never[]): unknown => {
+            this.#executing += 1;
+
+            try {
+                return implementation(...parameters);
+            } finally {
+                this.#executing -= 1;
+            }
+        };
+
+        // SQLite is told how many arguments the function takes from its `length`.
+        this.#database.function(name, Object.defineProperty(counted, "length", { value: implementation.length }));
 
         return this;
     }
@@ -162,6 +175,10 @@ class Database implements SqliteDatabase {
 
                 try {
                     const result = work(...parameters);
+
+                    if (typeof (result as { then?: unknown } | null | undefined)?.then === "function") {
+                        throw new TypeError("Transaction function cannot return a promise");
+                    }
 
                     this.#runControl(nested ? "RELEASE _lunora_transaction" : "COMMIT");
 
