@@ -79,6 +79,53 @@ describe("createNodeHttpServer", () => {
         await expect(fetch(`${server.origin}/next`).then(async (response) => response.text())).resolves.toBe("still here");
     });
 
+    it("sends a body that is one chunk with its length, and a longer one as it is produced", async () => {
+        expect.assertions(6);
+
+        const release = Promise.withResolvers<undefined>();
+        const text = new TextEncoder();
+        const server = await listen((incoming) =>
+            new URL(incoming.url).pathname === "/short"
+                ? Response.json({ name: "Zo\u{EB}" })
+                : new Response(
+                      new ReadableStream<Uint8Array>({
+                          async start(controller) {
+                              controller.enqueue(text.encode("first "));
+                              await release.promise;
+                              controller.enqueue(text.encode("second"));
+                              controller.close();
+                          },
+                      }),
+                  ),
+        );
+        const short = await fetch(`${server.origin}/short`);
+
+        expect(short.headers.get("content-length")).toBe("15");
+        expect(short.headers.get("transfer-encoding")).toBeNull();
+        await expect(short.json()).resolves.toStrictEqual({ name: "Zo\u{EB}" });
+
+        // The first chunk arrives while the second does not exist yet.
+        const long = await fetch(server.origin);
+        const reader = long.body!.pipeThrough(new TextDecoderStream()).getReader();
+
+        await expect(reader.read()).resolves.toStrictEqual({ done: false, value: "first " });
+
+        release.resolve(undefined);
+
+        await expect(reader.read()).resolves.toStrictEqual({ done: false, value: "second" });
+        await expect(reader.read()).resolves.toStrictEqual({ done: true, value: undefined });
+    });
+
+    it("keeps the length a one-chunk response states itself", async () => {
+        expect.assertions(1);
+
+        const server = await listen(() => new Response("abc", { headers: { "content-length": "3" } }));
+
+        const response = await fetch(server.origin);
+
+        expect(response.headers.get("content-length")).toBe("3");
+    });
+
     it("writes a large streamed response only as fast as the client reads it", async () => {
         expect.hasAssertions();
 

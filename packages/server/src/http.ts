@@ -2,7 +2,7 @@ import { isLunoraError, LunoraError, resolveDocumentationUrl, toErrorBody } from
 import type { Infer, Validator, ValidatorKind } from "@lunora/values";
 import { parseValidatorMap, ValidationError } from "@lunora/values";
 import { encodeWire } from "@lunora/wire";
-import type { Context } from "hono";
+import type { Context, Handler, Next } from "hono";
 import { Hono } from "hono";
 import { MESSAGE_MATCHER_IS_ALREADY_BUILT } from "hono/router";
 
@@ -199,8 +199,8 @@ interface LiveRevokeOptions {
 /**
  * The hono {@link https://hono.dev | Hono} environment used by {@link httpRouter}.
  * The runtime injects the per-request {@link HttpActionCtx} on the private
- * `__lunoraCtx` binding; the router's lifting middleware promotes it to
- * `c.var.lunora` so handlers can read it as a typed variable.
+ * `__lunoraCtx` binding; the router promotes it to `c.var.lunora` so handlers can
+ * read it as a typed variable.
  */
 interface LunoraHttpEnv {
     /**
@@ -356,10 +356,70 @@ const routeMatcher = (app: LunoraHttpApp): ((request: Request) => Promise<boolea
 };
 
 /**
- * Create the hono app for HTTP actions. Pre-wired with a middleware that lifts
- * the runtime-injected `c.env.__lunoraCtx` into `c.var.lunora`, so both
- * {@link httpAction} and the typed {@link httpRoute} builder can read the action
- * context. The full hono surface is available — plugins, path params, `.route`:
+ * Give `c` what a handler finds on it: `c.var.lunora`, and a `c.notFound()` that is told from "no route matched".
+ * @throws LunoraError `INTERNAL_SERVER_ERROR` when the runtime injected no context.
+ */
+const liftContext = (c: Context<LunoraHttpEnv>): void => {
+    const injected = c.env.__lunoraCtx;
+
+    if (!injected) {
+        throw new LunoraError("INTERNAL_SERVER_ERROR", "HttpActionCtx was not injected — mount httpRouter() on createWorker(), which supplies it per request.");
+    }
+
+    c.set("lunora", injected);
+
+    // A handler or middleware that calls `c.notFound()` answers 404 on purpose (a denial, a hidden record). Hono
+    // reaches the app's not-found handler through this member only from such a call; when no route matched it
+    // calls the handler directly, so wrapping the member tells the two apart. It is a getter on `Context`'s
+    // prototype, so only an own property on this request's context can shadow it.
+    const deliberate = c.notFound;
+
+    Object.defineProperty(c, "notFound", {
+        value: () => {
+            deliberateNotFound.add(c);
+
+            return deliberate();
+        },
+    });
+};
+
+const isLifted = (c: Context<LunoraHttpEnv>): boolean => (c.get("lunora") as HttpActionCtx | undefined) !== undefined;
+
+/** No route matched: tell the runtime, which may serve a single-page app's shell in place of this answer. */
+const unrouted = (c: Context<LunoraHttpEnv>): Response => {
+    const { __lunoraUnrouted: markUnrouted } = c.env;
+
+    markUnrouted?.();
+
+    return c.text("404 Not Found", 404);
+};
+
+/**
+ * `handler` for a request whose context may not be lifted yet: the first handler or middleware to run does it. Not a
+ * middleware of its own, since Hono calls a route with none around it directly, at a fraction of the cost.
+ */
+const lifting =
+    (handler: Handler<LunoraHttpEnv>, hasRoute: (request: Request) => Promise<boolean>): Handler<LunoraHttpEnv> =>
+    (c: Context<LunoraHttpEnv>, next: Next) => {
+        if (isLifted(c)) {
+            return handler(c, next) as unknown;
+        }
+
+        liftContext(c);
+
+        const { __lunoraShellFirst: shellFirst } = c.env;
+
+        // A page navigation no route matches gets the app shell from the runtime, whatever the app's middleware would
+        // have answered: a blanket auth gate's 401 must not stand in for the shell of a client-side route.
+        return shellFirst === true
+            ? hasRoute(c.req.raw).then((routed) => (routed ? (handler(c, next) as unknown) : unrouted(c)))
+            : (handler(c, next) as unknown);
+    };
+
+/**
+ * Create the hono app for HTTP actions. Lifts the runtime-injected
+ * `c.env.__lunoraCtx` into `c.var.lunora`, so both {@link httpAction} and the
+ * typed {@link httpRoute} builder can read the action context. The full hono surface is available — plugins, path params, `.route`:
  *
  * ```ts
  * const app = httpRouter();
@@ -374,8 +434,8 @@ const routeMatcher = (app: LunoraHttpApp): ((request: Request) => Promise<boolea
  * That holds for a not-found handler the app sets with `app.notFound(…)` too. A
  * `c.notFound()` a handler or middleware returns stays a real 404.
  *
- * The lifting middleware throws if the context is absent. `createWorker` injects
- * it on every request the router sees, so this only trips when the app is run
+ * A request throws if the context is absent. `createWorker` injects it on
+ * every request the router sees, so this only trips when the app is run
  * outside the runtime — a misconfiguration we surface loudly rather than let
  * `c.var.lunora` be silently `undefined` despite its non-optional type.
  */
@@ -388,14 +448,24 @@ const httpRouter = (): LunoraHttpApp => {
     // Every route method lands here. Hono's own refusal names neither the router nor the fix, and under `vite dev` it
     // surfaces as a 500 on every request: a hot update re-runs the module that adds the route, while the module that
     // built this router stays cached with a matcher it already compiled.
-    app.router.add = (...arguments_: Parameters<typeof add>) => {
+    app.router.add = (method, path, [handler, route]) => {
+        const lifted = lifting(handler as Handler<LunoraHttpEnv>, hasRoute);
+
+        if (middlewareHandlers.has(unwrapHandler(handler))) {
+            middlewareHandlers.add(lifted);
+        }
+
+        // On the route itself too, which is what `.route()` copies into the app this one is mounted on. Hono adds this
+        // very object to `app.routes` next, so it is changed rather than copied.
+        Object.assign(route, { handler: lifted });
+
         try {
-            add(...arguments_);
+            add(method, path, [lifted, route]);
         } catch (error) {
             if (error instanceof Error && error.message === MESSAGE_MATCHER_IS_ALREADY_BUILT) {
                 throw new LunoraError(
                     "INTERNAL_SERVER_ERROR",
-                    `httpRouter(): cannot add ${arguments_[0]} ${arguments_[1]} after the router has served a request. Add every route before the first request; a module that adds routes to a router another module built must build its own instead (e.g. export a function that returns a fresh httpRouter()), or a dev-server hot update will hit this until restart. See https://lunora.sh/docs/concepts/http-endpoints#adding-routes-to-a-router-another-module-owns`,
+                    `httpRouter(): cannot add ${method} ${path} after the router has served a request. Add every route before the first request; a module that adds routes to a router another module built must build its own instead (e.g. export a function that returns a fresh httpRouter()), or a dev-server hot update will hit this until restart. See https://lunora.sh/docs/concepts/http-endpoints#adding-routes-to-a-router-another-module-owns`,
                     { cause: error },
                 );
             }
@@ -421,47 +491,6 @@ const httpRouter = (): LunoraHttpApp => {
         return use(...arguments_);
     }) as typeof app.use;
 
-    app.use("*", async (c, next) => {
-        const injected = c.env.__lunoraCtx;
-
-        if (!injected) {
-            throw new LunoraError(
-                "INTERNAL_SERVER_ERROR",
-                "HttpActionCtx was not injected — mount httpRouter() on createWorker(), which supplies it per request.",
-            );
-        }
-
-        c.set("lunora", injected);
-
-        // A page navigation no route matches gets the app shell from the runtime, whatever the app's middleware would
-        // have answered: a blanket auth gate's 401 must not stand in for the shell of a client-side route.
-        const { __lunoraShellFirst: shellFirst, __lunoraUnrouted: markUnrouted } = c.env;
-
-        if (shellFirst === true && !(await hasRoute(c.req.raw))) {
-            markUnrouted?.();
-
-            return c.text("404 Not Found", 404);
-        }
-
-        // A handler or middleware that calls `c.notFound()` answers 404 on purpose (a denial, a hidden record). Hono
-        // reaches the app's not-found handler through this member only from such a call; when no route matched it
-        // calls the handler directly, so wrapping the member tells the two apart. It is a getter on `Context`'s
-        // prototype, so only an own property on this request's context can shadow it.
-        const deliberate = c.notFound;
-
-        Object.defineProperty(c, "notFound", {
-            value: () => {
-                deliberateNotFound.add(c);
-
-                return deliberate();
-            },
-        });
-
-        await next();
-
-        return undefined;
-    });
-
     // Every not-found handler, Hono's default or one the app sets later, also signals that no route matched. The
     // runtime serves a single-page app's shell only on that signal, never on a status: a 404 a handler returns,
     // `c.notFound()` included, stays a 404, and a custom handler still answers every miss that is not a page load.
@@ -469,7 +498,16 @@ const httpRouter = (): LunoraHttpApp => {
 
     app.notFound = (handler) =>
         setNotFound((c) => {
-            const { __lunoraUnrouted: markUnrouted } = c.env;
+            const { __lunoraShellFirst: shellFirst, __lunoraUnrouted: markUnrouted } = c.env;
+
+            // Nothing matched, so no handler has lifted the context.
+            if (!isLifted(c)) {
+                liftContext(c);
+
+                if (shellFirst === true) {
+                    return unrouted(c);
+                }
+            }
 
             if (!deliberateNotFound.has(c)) {
                 markUnrouted?.();

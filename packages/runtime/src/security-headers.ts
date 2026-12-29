@@ -565,7 +565,7 @@ const setIfAbsent = (headers: Headers, name: string, value: string): void => {
 const applyBaselineHeaders = (headers: Headers, request: Request, response: Response, config: ResolvedSecurityHeaders): void => {
     // HSTS is meaningful only over HTTPS; sending it on `http://localhost` would
     // pin dev to HTTPS and break local development.
-    if (config.hsts !== undefined && new URL(request.url).protocol === "https:") {
+    if (config.hsts !== undefined && request.url.startsWith("https:")) {
         setIfAbsent(headers, "strict-transport-security", config.hsts);
     }
 
@@ -622,18 +622,6 @@ const applyResponseHeaders = (headers: Headers, request: Request, response: Resp
 };
 
 /**
- * Decorate a response the worker built itself for this one request: the headers
- * are set on it, not on a copy. Any other response goes through
- * {@link decorateResponse}, since it may be immutable (a `fetch` result) or
- * reused by the app.
- */
-const decorateOwnResponse = (response: Response, request: Request, resolved: ResolvedSecurity): Response => {
-    applyResponseHeaders(response.headers, request, response, resolved);
-
-    return response;
-};
-
-/**
  * Apply baseline security headers and (for allowed cross-origin requests) CORS
  * headers to an outgoing response, without overwriting anything the inner
  * handler already set.
@@ -641,12 +629,29 @@ const decorateOwnResponse = (response: Response, request: Request, resolved: Res
  * WebSocket upgrade responses (`status 101` / a `webSocket` field) are returned
  * untouched: re-wrapping them in a new `Response` would drop the socket and the
  * hibernation handshake.
+ *
+ * A response with a body gets the headers set on it: its body can be sent once, so
+ * nothing else is still to send it. One without may be a constant the app returns
+ * every time, and is copied, as is one with immutable headers (a `fetch` result).
  */
 const decorateResponse = (response: Response, request: Request, resolved: ResolvedSecurity): Response => {
     // `webSocket` is set on a Cloudflare upgrade Response (absent under Node's
     // undici, where it reads back `undefined`).
     if (response.status === 101 || (response as { webSocket?: unknown }).webSocket) {
         return response;
+    }
+
+    if (response.body !== null && !response.bodyUsed) {
+        try {
+            applyResponseHeaders(response.headers, request, response, resolved);
+
+            return response;
+        } catch (error) {
+            // What immutable headers throw, on the first one set, so nothing was applied yet.
+            if (!(error instanceof TypeError)) {
+                throw error;
+            }
+        }
     }
 
     const headers = new Headers(response.headers);
@@ -658,4 +663,4 @@ const decorateResponse = (response: Response, request: Request, resolved: Resolv
 
 export type { CrossOriginOpenerPolicy, SecurityHeadersOptions } from "../../../shared/security-headers";
 export type { CorsOptions, CsrfOptions, ResolvedSecurity, SecurityOptions };
-export { decorateOwnResponse, decorateResponse, enforceOrigin, enforceWebSocketOrigin, handleCorsPreflight, resolveSecurity };
+export { decorateResponse, enforceOrigin, enforceWebSocketOrigin, handleCorsPreflight, resolveSecurity };

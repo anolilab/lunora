@@ -1,4 +1,5 @@
 import { LunoraError } from "@lunora/errors";
+import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 
 // The runtime's source, as codegen's tests import it: the end-to-end case needs both sides of the unrouted signal.
@@ -182,6 +183,51 @@ describe("httpRouter", () => {
         const response = await app.fetch(new Request("https://x/known"), {});
 
         expect(response.status).toBe(500);
+    });
+});
+
+describe("httpRouter's context", () => {
+    it("is there for every handler and middleware, also when the router is mounted in a plain Hono app", async () => {
+        expect.assertions(3);
+
+        const seen: unknown[] = [];
+        const router = httpRouter();
+
+        router.use("*", async (c, next) => {
+            seen.push(c.get("lunora"));
+            await next();
+        });
+        router.get(
+            "/a",
+            httpAction((ctx) => {
+                seen.push(ctx);
+
+                return new Response("ok");
+            }),
+        );
+
+        const plain = new Hono();
+
+        plain.route("/api", router);
+
+        const direct = await router.fetch(new Request("https://x/a"), { __lunoraCtx: context });
+        const mounted = await plain.request("https://x/api/a", {}, { __lunoraCtx: context });
+
+        await expect(direct.text()).resolves.toBe("ok");
+        await expect(mounted.text()).resolves.toBe("ok");
+        expect(seen).toStrictEqual([context, context, context, context]);
+    });
+
+    it("errors for a path no route matches too when it was not injected", async () => {
+        expect.assertions(1);
+
+        const app = httpRouter();
+
+        app.onError((error) => new Response(error.message, { status: 500 }));
+
+        const response = await app.fetch(new Request("https://x/nowhere"), {});
+
+        await expect(response.text()).resolves.toContain("HttpActionCtx was not injected");
     });
 });
 
