@@ -105,11 +105,7 @@ const HowItWorks: FC = () => {
     const [active, setActive] = useState(0);
     const [progress, setProgress] = useState(0);
 
-    // Progress is tracked here as well as in state. A `setProgress` updater is
-    // required to be pure, and the previous version advanced the step from
-    // inside one — React is free to call an updater more than once, so the step
-    // could jump by two and skip the wrap back to the first. Counting in a ref
-    // and setting both from the interval keeps the updater pure.
+    // Counted in a ref: React may call a setState updater twice, so it must not advance the step.
     const elapsed = useRef(0);
 
     useEffect(() => {

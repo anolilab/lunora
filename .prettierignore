@@ -21,8 +21,6 @@ pnpm-workspace.yaml
 **/tsconfig.json
 **/jsconfig.json
 
-/.nx/cache
-
 # The cloud build box's vendored files — byte-for-byte the catalog-pinned
 # acorn dist file, and the esbuild bundle of the release-manifest translation;
 # a reformat fails apps/cloud's build-scan-vendor / build-box-worker-vendor tests.
@@ -31,9 +29,6 @@ apps/cloud/containers/build/vendor/
 # Vendored agent skills (managed by skills-lock.json) — keep upstream content byte-for-byte
 .agents/
 .claude/skills/
-
-# Plop templates contain Handlebars syntax that Prettier cannot parse
-plop/**/*.hbs
 
 # Inherited from upstream — re-run prettier when the templates are Lunora-themed
 .github/commit-convention.md

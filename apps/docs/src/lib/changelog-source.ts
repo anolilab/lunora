@@ -248,10 +248,8 @@ const readChangelogs = (): { depPackagesByDate: Map<string, Set<string>>; releas
  * carry the most recent dates: without them the feed's newest entry would be
  * six weeks old and the page would read as abandoned.
  *
- * They collapse by *run*, not by day. Per-day rows were the first attempt and
- * they opened the page with 30 consecutive "dependency updates" lines and no
- * release visible, because every day since the last substantive release was one
- * of them. A run of consecutive dependency-only days is one row.
+ * They collapse by *run*, not by day: a run of consecutive dependency-only days
+ * is one row.
  *
  * A release that carries features *and* dependency bumps stays whole, its
  * dependency section included.

@@ -110,11 +110,7 @@ uniform float uAngle;
 uniform float uNoise;
 uniform float uBlindCount;
 uniform float uSpotlightRadius;
-uniform float uSpotlightSoftness;
-uniform float uSpotlightOpacity;
-uniform float uMirror;
 uniform float uDistort;
-uniform float uShineFlip;
 uniform vec3  uColor0;
 uniform vec3  uColor1;
 uniform vec3  uColor2;
@@ -181,19 +177,15 @@ void mainImage( out vec4 fragColor, in vec2 fragCoord )
       uvMod.y += cos(b) * w;
     }
     float t = uvMod.x;
-    if (uMirror > 0.5) {
-      t = 1.0 - abs(1.0 - 2.0 * fract(t));
-    }
     vec3 base = getGradientColor(t);
 
     vec2 offset = vec2(iMouse.x/iResolution.x, iMouse.y/iResolution.y);
     float d = length(uv0 - offset);
     float r = max(uSpotlightRadius, 1e-4);
     float dn = d / r;
-    float spot = (1.0 - 2.0 * pow(dn, uSpotlightSoftness)) * uSpotlightOpacity;
+    float spot = 1.0 - 2.0 * dn;
     vec3 cir = vec3(spot);
     float stripe = fract(uvMod.x * max(uBlindCount, 1.0));
-    if (uShineFlip > 0.5) stripe = 1.0 - stripe;
     vec3 ran = vec3(stripe);
 
     vec3 col = cir + base - ran;
@@ -247,10 +239,7 @@ const GradientBlinds: FC<{
     mouseDampening?: number;
     /** Per-pixel noise strength; 0 is clean. */
     noise?: number;
-    shineDirection?: "left" | "right";
-    spotlightOpacity?: number;
     spotlightRadius?: number;
-    spotlightSoftness?: number;
 }> = ({
     angle = 0,
     blindCount = 16,
@@ -262,10 +251,7 @@ const GradientBlinds: FC<{
     mixBlendMode = "lighten",
     mouseDampening = 0.15,
     noise = 0.3,
-    shineDirection = "left",
-    spotlightOpacity = 1,
     spotlightRadius = 0.5,
-    spotlightSoftness = 1,
 }) => {
     const containerReference = useRef<HTMLDivElement>(null);
 
@@ -313,12 +299,8 @@ const GradientBlinds: FC<{
             uColor7: { value: colorArray[7] },
             uColorCount: { value: colorCount },
             uDistort: { value: distortAmount },
-            uMirror: { value: 0 },
             uNoise: { value: noise },
-            uShineFlip: { value: shineDirection === "right" ? 1 : 0 },
-            uSpotlightOpacity: { value: spotlightOpacity },
             uSpotlightRadius: { value: spotlightRadius },
-            uSpotlightSoftness: { value: spotlightSoftness },
         };
 
         // The distinct stops the caller gave us, before `prepStops` padded the
@@ -493,20 +475,7 @@ const GradientBlinds: FC<{
             canvas.remove();
             gl.getExtension("WEBGL_lose_context")?.loseContext();
         };
-    }, [
-        angle,
-        blindCount,
-        blindMinWidth,
-        colorKey,
-        cycleSeconds,
-        distortAmount,
-        mouseDampening,
-        noise,
-        shineDirection,
-        spotlightOpacity,
-        spotlightRadius,
-        spotlightSoftness,
-    ]);
+    }, [angle, blindCount, blindMinWidth, colorKey, cycleSeconds, distortAmount, mouseDampening, noise, spotlightRadius]);
 
     return <div aria-hidden="true" className={cn("relative h-full w-full overflow-hidden", className)} ref={containerReference} style={{ mixBlendMode }} />;
 };

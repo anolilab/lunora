@@ -30,6 +30,8 @@ const FAILURE_MESSAGES: Record<string, string> = {
 
 type Status = "error" | "idle" | "sending" | "success";
 
+const WAITLIST_SOURCE = "cloud";
+
 // A deploy sets the real key (alchemy.run.ts refuses to run without it); the test
 // key keeps local builds working against the test secret in `.dev.vars` (see
 // `.dev.vars.example`). It stays out of wrangler.jsonc, whose vars a plain deploy would bind.
@@ -38,7 +40,7 @@ const TURNSTILE_SITE_KEY =
         ? import.meta.env.VITE_TURNSTILE_SITE_KEY
         : TEST_SITE_KEY;
 
-const WaitlistForm: FC<{ source?: string }> = ({ source = "cloud" }) => {
+const WaitlistForm: FC = () => {
     const instance = useId();
     const consentId = `privacy-consent-${instance}`;
     const honeyId = `honey-${instance}`;
@@ -85,7 +87,7 @@ const WaitlistForm: FC<{ source?: string }> = ({ source = "cloud" }) => {
                     email,
                     honeyField: new FormData(event.currentTarget).get("honeyField") ?? "",
                     privacy: true,
-                    source,
+                    source: WAITLIST_SOURCE,
                     turnstileToken: turnstileToken.current,
                 }),
                 headers: { "Content-Type": "application/json" },
@@ -93,7 +95,7 @@ const WaitlistForm: FC<{ source?: string }> = ({ source = "cloud" }) => {
             });
 
             if (response.ok) {
-                posthog.capture("waitlist_joined", { source });
+                posthog.capture("waitlist_joined", { source: WAITLIST_SOURCE });
                 setStatus("success");
 
                 return;

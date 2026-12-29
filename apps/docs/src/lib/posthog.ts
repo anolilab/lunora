@@ -63,8 +63,7 @@ if (!import.meta.env.SSR) {
  * It lives beside `init` rather than in the provider because a second `init`
  * cannot re-open these settings — posthog-js treats re-initialization as a
  * no-op, so a consent-aware `init` inside a component silently loses to the
- * module-scope one above, which is exactly how the consent state and the
- * running client came apart before.
+ * module-scope one above.
  */
 export const applyMeasurementConsent = (granted: boolean): void => {
     if (!initialized) {

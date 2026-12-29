@@ -5,16 +5,6 @@
  * Supports incremental updates: reads existing stats.json and only fetches
  * data from the last cached date to now, merging with previously cached data.
  *
- * Output format:
- * {
- *   weeklyDownloads: { "packem": 328, ... },
- *   totalDownloads:  { "packem": 73201, ... },
- *   monthlyChart:    { "packem": [{ month: "2024-01", downloads: 1234 }, ...], ... },
- *   stars: 37,
- *   contributors: 10,
- *   fetchedAt: "..."
- * }
- *
  * Usage: node scripts/fetch-stats.js
  */
 

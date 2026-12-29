@@ -3,23 +3,18 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, Download, Search } from "lucide-react";
 import type { FC } from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import HatchSpacer from "@/components/sections/hatch-spacer";
 import { Pill, SectionHead } from "@/components/sections/langbase";
 import type { AccentColor, Category, PackageInfo } from "@/data/packages";
 import { categories, packages } from "@/data/packages";
+import { accentText } from "@/kit/accent";
 import { Shell } from "@/kit/layout";
 import { ArticleHeader } from "@/kit/page-header";
 import type { DownloadStats } from "@/lib/stats";
 import { getStats } from "@/lib/stats";
 import { cn, formatNumber } from "@/lib/utils";
-
-const accentText: Record<AccentColor, string> = {
-    "crimson-energy": "text-crimson-energy",
-    "royal-amethyst": "text-royal-amethyst",
-    "sky-sapphire": "text-sky-sapphire",
-};
 
 const accentBadge: Record<AccentColor, string> = {
     "crimson-energy": "bg-crimson-energy/15 text-crimson-energy",
@@ -74,17 +69,13 @@ const PackagesListing: FC = () => {
     const [search, setSearch] = useState("");
     const [stats, setStats] = useState<DownloadStats | null>(null);
 
-    const fetchStats = useCallback(async () => {
-        try {
-            setStats(await getStats());
-        } catch {
-            // ignore
-        }
-    }, []);
-
     useEffect(() => {
-        void fetchStats();
-    }, [fetchStats]);
+        getStats()
+            .then(setStats)
+            .catch(() => {
+                // The page reads fine without download numbers.
+            });
+    }, []);
 
     const filteredPackages = useMemo(() => {
         let result: PackageInfo[] = packages;

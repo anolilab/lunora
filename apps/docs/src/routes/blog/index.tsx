@@ -15,18 +15,12 @@ const listPosts = createServerFn({ method: "GET" })
 
 const RouteComponent = () => <BlogOverview posts={Route.useLoaderData()} />;
 
-// No `validateSearch`: the index used to paginate behind `?page=`, and the
-// parsed value outlived the pagination by long enough to sit unused in the
-// component's props. The archive reads in one scroll; a stale `?page=2` link
-// now lands on the same complete list rather than on nothing.
 export const Route = createFileRoute("/blog/")({
     component: RouteComponent,
     // The list is static per deployment; don't refetch on navigation back to /blog.
     staleTime: Number.POSITIVE_INFINITY,
     loader: () => listPosts(),
     head: () => {
-        // The index had no card of its own, so every share of /blog showed the
-        // generic site image with no hint of what the link was.
         const seo = createSeoHead({
             description: "News, insights, and engineering deep dives from the team building Lunora.",
             ogImage: `${SITE_URL}${ogImagePath("blog")}`,

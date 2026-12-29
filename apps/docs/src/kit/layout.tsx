@@ -40,10 +40,8 @@ const Shell: FC<ComponentPropsWithoutRef<"div">> = ({ children, className, ...re
  * Matching them doubles the rhythm and leaves a screen of empty canvas between
  * every two bands, which is why the bottom is not simply `pt-section`.
  *
- * It was zero for a while, on the theory that the hatched spacer was itself the
- * separation and a band's last row meeting it read as one join. In practice a
- * trailing button or caption lands hard against that divider and reads as a
- * layout bug — it did in four separate bands before this was given a value.
+ * It is not zero either: a trailing button or caption would land hard against
+ * the hatched divider below.
  */
 // `light` shares `canvas` on purpose: the tone changes what `--site-canvas`
 // resolves to rather than painting a different colour.

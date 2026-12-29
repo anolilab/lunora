@@ -15,9 +15,7 @@ import type { FC } from "react";
  * `tone` exists because the page alternates grounds. A spacer belongs to the
  * band it introduces, so it takes that band's tone and the colour change
  * happens on its own top edge — one clean line rather than a mismatched strip
- * between two bands. Both the ruling and the ground come from tokens; the
- * ruling used to be a fixed dark grey and disappeared entirely on a light
- * ground, leaving an unexplained 64px gap.
+ * between two bands. Both the ruling and the ground come from tokens.
  */
 const HatchSpacer: FC<{ tone?: "dark" | "light" }> = ({ tone = "dark" }) => (
     <div

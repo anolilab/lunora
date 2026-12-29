@@ -70,6 +70,20 @@ export function humanizeSlug(slug) {
         .join(" ");
 }
 
+/**
+ * Docs/showcase slug for an npm name: "@lunora/server" → "server"; the unscoped
+ * umbrella "lunorash" (dir `packages/lunora/`) → "lunorash". The generated docs
+ * folder and the packages index link must agree on it.
+ * @param npmName
+ */
+export function slugFromNpmName(npmName) {
+    if (npmName.startsWith("@lunora/")) {
+        return npmName.slice("@lunora/".length);
+    }
+
+    return npmName;
+}
+
 /** Display title for a category slug, falling back to the humanized slug. */
 export function categoryTitleForSlug(categorySlug) {
     return CATEGORY_TITLES[categorySlug] || humanizeSlug(categorySlug);

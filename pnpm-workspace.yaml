@@ -230,10 +230,6 @@ catalogs:
     esbuild: ^0.28.2
     "rollup-plugin-svelte": ^7.2.3
     "unplugin-vue": ^8.0.1
-  dev:
-    "@total-typescript/ts-reset": ^0.6.1
-    "@tsconfig/node24": ^24.0.6
-    cross-env: ^10.1.0
   lint:
     # Held at 28.0.1: 28.1.x turns on ~20 new `unicorn/*` rules (filename-case,
     # consistent-boolean-name, name-replacements, prefer-await, …) that report
@@ -269,7 +265,6 @@ catalogs:
     eslint-plugin-testing-library: 7.16.3
     eslint-plugin-validate-jsx-nesting: ^0.1.1
     fallow: 3.59.1
-    husky: ^9.1.7
     "@anolilab/oxfmt-config": 1.0.9
     "@anolilab/oxlint-config": 2.0.3
     # Pinned to the versions @anolilab/oxlint-config uses. oxlint resolves jsPlugins from
@@ -316,16 +311,13 @@ catalogs:
     # `loadDotEnv` applies to `.env` values in dev (4.169 bundles 12.0.2 for it), which
     # `@lunora/config`'s dev env check repeats to see the values the worker sees.
     dotenv-expand: 12.0.2
-    fast-glob: ^3.3.3
     picomatch: ^4.0.7
-    rimraf: 6.1.6
     semver: ^7.8.6
   prod:
     adm-zip: 0.6.1
     fflate: 0.8.4
     csv-parse: 7.0.3
     "@anolilab/commitlint-config": 11.0.0
-    "@anolilab/textlint-config": 14.0.0
     "@commitlint/cli": ^21.3.0
     "@commitlint/config-conventional": ^21.3.0
     cz-conventional-changelog: ^6.1.3
@@ -333,13 +325,11 @@ catalogs:
     # version step wrote, not the pre-version one with every internal range still at its old
     # floor (#1666). On a bump, check upstream fixed it, else regenerate the patch.
     "@visulima/vis": 6.8.0
-    "@visulima/tabular": 4.1.0
     "@visulima/error": 6.1.1
   test:
     "@codspeed/vitest-plugin": 6.1.1
     "@vitest/coverage-v8": 5.1.2
     "@vitest/expect": 5.1.2
-    "@vitest/ui": 5.1.2
     fake-indexeddb: 6.2.9
     fast-check: 5.0.1
     vitest: 5.1.2
@@ -848,8 +838,6 @@ catalogs:
     react-hook-inview: 4.6.0
     react-icon-cloud: 4.1.7
     react-remove-scroll: 2.7.2
-    rimraf: 6.1.6
-    secretlint: 15.1.0
     shiki: ^4.7.0
     tailwind-csstree: 0.4.4
     tailwind-merge: ^3.7.3
@@ -1080,37 +1068,6 @@ minimumReleaseAgeExclude:
   # Published 2026-12-24 01:49 UTC with the bundled html-to-text; drop once it ages past the window.
   - '@visulima/email@4.2.5'
   - '@visulima/notification@2.0.7'
-  # oxlint/oxfmt presets published 2026-10-21 and 2026-11-03; drop once they age past the window.
-  # Published 2026-11-04 21:19 UTC for the vis 6.6.0 bump; drop each entry once it ages past the 24h window.
-  - '@visulima/vis@6.6.0'
-  - '@visulima/vis-binding-darwin-arm64@6.6.0'
-  - '@visulima/vis-binding-darwin-x64@6.6.0'
-  - '@visulima/vis-binding-linux-arm64-gnu@6.6.0'
-  - '@visulima/vis-binding-linux-arm64-musl@6.6.0'
-  - '@visulima/vis-binding-linux-x64-gnu@6.6.0'
-  - '@visulima/vis-binding-linux-x64-musl@6.6.0'
-  - '@visulima/vis-binding-win32-arm64-msvc@6.6.0'
-  - '@visulima/vis-binding-win32-x64-msvc@6.6.0'
-  # Published 2026-11-04 13:37 UTC for the vis 6.5.4 bump; drop each entry once it ages past the 24h window.
-  - '@visulima/vis@6.5.4'
-  - '@visulima/vis-binding-darwin-arm64@6.5.4'
-  - '@visulima/vis-binding-darwin-x64@6.5.4'
-  - '@visulima/vis-binding-linux-arm64-gnu@6.5.4'
-  - '@visulima/vis-binding-linux-arm64-musl@6.5.4'
-  - '@visulima/vis-binding-linux-x64-gnu@6.5.4'
-  - '@visulima/vis-binding-linux-x64-musl@6.5.4'
-  - '@visulima/vis-binding-win32-arm64-msvc@6.5.4'
-  - '@visulima/vis-binding-win32-x64-msvc@6.5.4'
-  # Published 2026-11-03 23:17 UTC for the vis 6.5.3 bump (stranded-version recovery); drop once past the 24h window.
-  - '@visulima/vis@6.5.3'
-  - '@visulima/vis-binding-darwin-arm64@6.5.3'
-  - '@visulima/vis-binding-darwin-x64@6.5.3'
-  - '@visulima/vis-binding-linux-arm64-gnu@6.5.3'
-  - '@visulima/vis-binding-linux-arm64-musl@6.5.3'
-  - '@visulima/vis-binding-linux-x64-gnu@6.5.3'
-  - '@visulima/vis-binding-linux-x64-musl@6.5.3'
-  - '@visulima/vis-binding-win32-arm64-msvc@6.5.3'
-  - '@visulima/vis-binding-win32-x64-msvc@6.5.3'
   - '@visulima/secret-scanner-binding-darwin-arm64@2.1.0'
   - '@visulima/secret-scanner-binding-darwin-x64@2.1.0'
   - '@visulima/secret-scanner-binding-linux-arm64-gnu@2.1.0'
@@ -1129,143 +1086,19 @@ minimumReleaseAgeExclude:
   - '@visulima/task-runner-binding-win32-arm64-msvc@3.0.3'
   - '@visulima/task-runner-binding-win32-x64-msvc@3.0.3'
   - '@visulima/task-runner@3.0.3'
-  - '@anolilab/oxfmt-config@1.0.8'
-  - '@anolilab/oxlint-config@2.0.2'
-  - '@better-fetch/fetch@1.2.2'
-  - '@cloudflare/flagship@0.4.2'
-  - '@cloudflare/vite-plugin@1.40.1'
-  - '@cloudflare/vitest-plugin@1.0.0'
   - '@cloudflare/workers-types'
-  - '@eslint-react/ast@5.8.17'
-  - '@eslint-react/core@5.8.17'
-  - '@eslint-react/eslint@5.8.17'
-  - '@eslint-react/eslint-plugin@5.8.17'
-  - '@eslint-react/jsx@5.8.17'
-  - '@eslint-react/shared@5.8.17'
-  - '@eslint-react/var@5.8.17'
-  - '@hono/node-server@2.0.5 || 2.1.3'
-  - '@lingui/babel-plugin-lingui-macro@6.3.0'
-  - '@lingui/conf@6.3.0'
-  - '@lingui/core@6.3.0'
-  - '@lingui/message-utils@6.3.0'
   # Lunora's own packages — always excluded (a permanent name glob, unlike the
   # version-pinned third-party entries here which age out). The release job's
   # post-publish `pnpm install --lockfile-only` re-resolves versions published
   # seconds earlier; without this it fails ERR_PNPM_NO_MATURE_MATCHING_VERSION.
   - '@lunora/*'
-  - '@next/env@16.2.9'
-  - '@next/swc-darwin-arm64@16.2.9'
-  - '@next/swc-darwin-x64@16.2.9'
-  - '@next/swc-linux-arm64-gnu@16.2.9'
-  - '@next/swc-linux-arm64-musl@16.2.9'
-  - '@next/swc-linux-x64-gnu@16.2.9'
-  - '@next/swc-linux-x64-musl@16.2.9'
-  - '@next/swc-win32-arm64-msvc@16.2.9'
-  - '@next/swc-win32-x64-msvc@16.2.9'
-  - '@nuxt/devtools@3.3.1'
-  - '@opentelemetry/core@2.8.0'
-  - '@rolldown/binding-android-arm-eabi@1.2.15'
-  - '@rolldown/binding-android-arm64@1.2.15'
-  - '@rolldown/binding-darwin-arm64@1.2.15'
-  - '@rolldown/binding-darwin-x64@1.2.15'
-  - '@rolldown/binding-freebsd-x64@1.2.15'
-  - '@rolldown/binding-linux-arm-gnueabihf@1.2.15'
-  - '@rolldown/binding-linux-arm64-gnu@1.2.15'
-  - '@rolldown/binding-linux-arm64-musl@1.2.15'
-  - '@rolldown/binding-linux-ppc64-gnu@1.2.15'
-  - '@rolldown/binding-linux-s390x-gnu@1.2.15'
-  - '@rolldown/binding-linux-x64-gnu@1.2.15'
-  - '@rolldown/binding-linux-x64-musl@1.2.15'
-  - '@rolldown/binding-openharmony-arm64@1.2.15'
-  - '@rolldown/binding-win32-arm64-msvc@1.2.15'
-  - '@rolldown/binding-win32-x64-msvc@1.2.15'
-  - '@tanstack/eslint-plugin-query@5.101.0'
-  - '@tanstack/query-core@5.101.0'
-  - '@tanstack/react-query@5.101.0'
-  - '@tanstack/react-virtual@3.14.2'
-  - '@tanstack/virtual-core@3.17.0'
-  - '@types/react@19.2.16'
-  # Daily domain-list sync. Published 2026-10-26 03:15 UTC, inside the 24h window;
-  # drop after 2026-10-27.
-  - '@visulima/disposable-email-domains@2.0.10'
-  # Published 2026-10-26 03:22 UTC (pulls disposable-email-domains 2.0.10 above),
-  # inside the 24h window; drop after 2026-10-27.
-  - '@visulima/email-verifier@1.0.54'
-  # packem 4.0.4 and its siblings, published 2026-11-05 11:12-11:15 UTC (dynamic-import extension fix,
-  # visulima/packem#450); drop after 2026-11-06.
   - '@visulima/css-style-inject@1.1.1'
-  - '@visulima/packem-rollup@1.2.4'
-  - '@visulima/packem-share@1.1.3'
-  - '@visulima/packem@4.0.4'
-  - '@visulima/rollup-plugin-css@3.0.3'
-  - '@visulima/rollup-plugin-dts@2.1.1'
-  - '@visulima/vis@6.4.3'
-  - '@visulima/vis-binding-darwin-arm64@6.4.3'
-  - '@visulima/vis-binding-darwin-x64@6.4.3'
-  - '@visulima/vis-binding-linux-arm64-gnu@6.4.3'
-  - '@visulima/vis-binding-linux-arm64-musl@6.4.3'
-  - '@visulima/vis-binding-linux-x64-gnu@6.4.3'
-  - '@visulima/vis-binding-linux-x64-musl@6.4.3'
-  - '@visulima/vis-binding-win32-arm64-msvc@6.4.3'
-  - '@visulima/vis-binding-win32-x64-msvc@6.4.3'
-  - 'astro@6.4.6'
-  - 'brace-expansion@1.1.17 || 1.1.18 || 2.1.3 || 2.1.4 || 5.0.8 || 5.0.9'
-  - 'deslop-js@0.0.21'
-  # Renovate security update: dompurify@3.4.13
-  - 'dompurify@3.4.11 || 3.4.13'
-  # Published 2026-10-21, inside the 24h window; drop this entry once it ages out.
   - 'drizzle-orm@1.0.0-rc.5'
-  - 'esbuild@0.28.1'
-  - 'eslint-plugin-react-dom@5.8.17'
-  - 'eslint-plugin-react-jsx@5.8.17'
-  - 'eslint-plugin-react-naming-convention@5.8.17'
-  - 'eslint-plugin-react-rsc@5.8.17'
-  - 'eslint-plugin-react-web-api@5.8.17'
-  - 'eslint-plugin-react-x@5.8.17'
-  - 'eslint-plugin-react-you-might-not-need-an-effect@1.0.0'
   # Renovate security update: fast-uri@3.1.9
-  - 'fast-uri@3.1.3 || 3.1.4 || 3.1.5 || 3.1.9'
-  - 'fast-xml-parser@5.7.0'
-  - 'fumadocs-mdx@15.0.11'
-  # Renovate security update: hono@4.12.34
-  - 'hono@4.12.34'
-  - 'html-minifier-next@9.1.0'
-  - ip-address@10.2.1 || 10.2.2 || 10.3.1 || 10.7.4
-  # Renovate security update: js-yaml@4.3.1
-  - 'js-yaml@4.1.2 || 4.3.1'
-  - 'lodash@4.17.23 || 4.17.24'
+  - 'fast-uri@3.1.9'
   - 'lunorash'
-  - 'miniflare@4.20260601.0'
-  - 'next@16.2.9 || 16.2.11'
-  - nuxt@4.0.3 || 4.5.1 || 4.6.0 || 4.6.2
-  - 'oxlint-plugin-react-doctor@0.5.1'
-  # Renovate security update: postcss@8.5.26
-  - 'postcss@8.5.10 || 8.5.26'
-  - 'react@19.2.7'
-  - 'react-doctor@0.5.1'
-  - 'react-dom@19.2.7'
-  - 'rolldown@1.2.15'
-  - 'sharp@0.35.0'
-  - 'svgo@4.0.2'
-  - 'tar@7.5.21'
-  - 'tmp@0.2.4 || 0.2.6'
-  - 'tsx@4.22.4'
-  - undici@6.27.0 || 6.28.0 || 7.29.0 || 7.30.1 || 8.12.2
-  - vite@7.3.7 || 8.0.16 || 8.3.3 || 8.3.5
-  - 'wrangler@4.97.0'
-  - follow-redirects@1.16.1 || 1.16.2
-  - launch-editor@2.14.2
-  - '@vitest/mocker@4.1.12'
-  - '@nuxt/nitro-server@4.6.2'
   - zod@4.6.6
   - body-parser@2.4.0
-  - serialize-javascript@7.1.3
-  - seroval@1.6.10 || 1.6.11
-  - qs@6.16.1
-  - decode-uri-component@0.5.1
-  - glob@14.0.2
-  - node-forge@1.4.1
-  - '@nuxt/vite-builder@4.6.3'
 
 # recast@0.23.21 loads `@babel/parser` via a bare (phantom) require, so pnpm
 # hands it the hoisted @babel/parser@8.0.0. recast's parser plugin list is

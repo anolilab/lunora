@@ -12,15 +12,10 @@ import { siteConfig } from "~/site.config";
 /**
  * The agent hand-off, directly under the hero copy.
  *
- * Most people arriving here will not type the first line of this project — they
- * will paste something at an agent. So the one affordance here is a prompt that
- * points the agent at `/agent-setup.md`. The install command lived beside it
- * briefly and was cut: two more boxes made the hero panel taller than the field
- * it sits in, and `Start building` above already covers the manual path.
- *
- * A URL rather than a wall of pasted instructions: the agent fetches it at the
- * moment it is needed, and the content stays correctable after someone has
- * already copied the prompt.
+ * Most people arriving here will paste something at an agent, so the one
+ * affordance is a prompt that points it at `/agent-setup.md`. A URL rather than
+ * pasted instructions: the agent fetches it when needed, and the content stays
+ * correctable after someone has copied the prompt.
  */
 
 const AGENT_PROMPT = `Get Lunora-ready by following ${siteConfig.brand.url}/agent-setup.md`;

@@ -4,9 +4,9 @@ import type { FC } from "react";
 import { Kicker } from "@/kit/layout";
 import { isFallbackImage, ogImagePath } from "@/lib/seo";
 
-/** Format an ISO/date string into a `MMM D, YYYY` (uppercased) label + ISO datetime. */
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
+/** Format an ISO/date string into a `MMM D, YYYY` (uppercased) label + ISO datetime. */
 export const formatDate = (value?: string): { formatted: string; iso?: string } => {
     if (!value) {
         return { formatted: "" };

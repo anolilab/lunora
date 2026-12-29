@@ -1,6 +1,7 @@
 "use client";
 
 import { useLoaderData } from "@tanstack/react-router";
+import { format, parse } from "date-fns";
 import { Check, ChevronRight, Copy, Download, ExternalLink, Terminal } from "lucide-react";
 import { motion } from "motion/react";
 import type { FC } from "react";
@@ -11,18 +12,13 @@ import { Pill, SectionHead } from "@/components/sections/langbase";
 import JsonLd from "@/components/seo/json-ld";
 import AnimatedNumber from "@/components/ui/animated/animated-number";
 import type { AccentColor } from "@/data/packages";
+import { accentText } from "@/kit/accent";
 import { Shell } from "@/kit/layout";
 import { ArticleHeader } from "@/kit/page-header";
 import { posthog } from "@/lib/posthog";
 import type { DownloadStats, MonthlyDataPoint } from "@/lib/stats";
 import { getStats } from "@/lib/stats";
 import { cn, formatNumber } from "@/lib/utils";
-
-const accentText: Record<AccentColor, string> = {
-    "crimson-energy": "text-crimson-energy",
-    "royal-amethyst": "text-royal-amethyst",
-    "sky-sapphire": "text-sky-sapphire",
-};
 
 const chartConfig: Record<AccentColor, { color: string; id: string }> = {
     "crimson-energy": { color: "hsl(330 80% 64%)", id: "chart-rose" },
@@ -71,16 +67,11 @@ const CHART_PAD_TOP = 10;
 const CHART_PAD_BOTTOM = 30;
 const CHART_HEIGHT = CHART_VIEW_HEIGHT - CHART_PAD_TOP - CHART_PAD_BOTTOM;
 const GRID_FRACTIONS = [0.25, 0.5, 0.75];
-const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** First month the download chart plots. `YYYY-MM`, compared as a string. */
 const CHART_START_MONTH = "2026-01";
 
-const formatMonth = (m: string): string => {
-    const [year, month] = m.split("-");
-
-    return `${MONTH_NAMES[Number(month) - 1]} ${year}`;
-};
+const formatMonth = (m: string): string => format(parse(m, "yyyy-MM", new Date()), "MMM yyyy");
 
 const MiniChart: FC<{ accentColor: AccentColor; data: MonthlyDataPoint[] }> = ({ accentColor, data }) => {
     const { color, id } = chartConfig[accentColor];
@@ -132,17 +123,13 @@ const PackageDetail: FC = () => {
     const [stats, setStats] = useState<DownloadStats | null>(null);
     const accent = accentText[pkg.accentColor];
 
-    const fetchStats = useCallback(async () => {
-        try {
-            setStats(await getStats());
-        } catch {
-            // ignore
-        }
-    }, []);
-
     useEffect(() => {
-        void fetchStats();
-    }, [fetchStats]);
+        getStats()
+            .then(setStats)
+            .catch(() => {
+                // The page reads fine without download numbers.
+            });
+    }, []);
 
     const weeklyDownloads = stats?.weeklyDownloads[pkg.slug] ?? 0;
     const totalDownloads = stats?.totalDownloads[pkg.slug] ?? 0;
@@ -163,7 +150,7 @@ const PackageDetail: FC = () => {
                     author: { "@type": "Organization", name: "Lunora", url: "https://lunora.sh" },
                     description: pkg.description,
                     ...downloadField,
-                    license: "https://opensource.org/licenses/MIT",
+                    license: "https://www.apache.org/licenses/LICENSE-2.0",
                     name: pkg.name,
                     offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
                     operatingSystem: "Cross-platform",

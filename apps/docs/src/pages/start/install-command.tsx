@@ -16,30 +16,26 @@ const COMMAND = "npx lunorash@alpha init my-app";
 const InstallCommand: FC = () => {
     const [copied, setCopied] = useState(false);
 
-    const copy = () => {
-        const run = async () => {
-            try {
-                await navigator.clipboard.writeText(COMMAND);
-            } catch {
-                // Permission denied, or no secure context. Nothing was copied,
-                // so neither the check mark nor the event should claim it was.
-                return;
-            }
+    const copy = async () => {
+        try {
+            await navigator.clipboard.writeText(COMMAND);
+        } catch {
+            // Permission denied, or no secure context. Nothing was copied,
+            // so neither the check mark nor the event should claim it was.
+            return;
+        }
 
-            posthog.capture("install_command_copied", { location: "starter_kits" });
-            setCopied(true);
-            setTimeout(() => {
-                setCopied(false);
-            }, 1500);
-        };
-
-        void run();
+        posthog.capture("install_command_copied", { location: "starter_kits" });
+        setCopied(true);
+        setTimeout(() => {
+            setCopied(false);
+        }, 1500);
     };
 
     return (
         <button
             className="group flex w-fit items-center gap-3 border border-hairline px-4 py-2 font-mono text-sm text-ink-muted transition-colors hover:border-hairline-strong hover:text-ink"
-            onClick={copy}
+            onClick={() => void copy()}
             type="button"
         >
             <span className="text-ink-faint select-none">$</span>

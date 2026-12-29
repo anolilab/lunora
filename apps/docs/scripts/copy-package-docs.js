@@ -1,9 +1,8 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { CATEGORY_TITLES, categorySlugForPackageDir, categoryTitleForSlug, orderPackagesInCategory } from "./package-categories.js";
+import { CATEGORY_TITLES, categorySlugForPackageDir, categoryTitleForSlug, orderPackagesInCategory, slugFromNpmName } from "./package-categories.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -16,27 +15,6 @@ const PUBLIC_ASSETS_DIR = path.join(__dirname, "..", "public", "assets");
 /** Known app routes that should not be rewritten or stripped by the docs link processor. */
 const KNOWN_ROUTES = new Set(["changelog", "code-of-conduct", "docs", "imprint", "packages", "privacy"]);
 const KNOWN_ROUTES_PATTERN = [...KNOWN_ROUTES].join("|");
-
-/**
- * External repos whose docs/ folder should be fetched and merged into the packages docs.
- * Lunora keeps all its docs in-repo, so there are none.
- */
-const EXTERNAL_DOCS = [];
-
-/**
- * Derives the docs/showcase slug from an npm name — kept in sync with
- * generate-packages.js so the generated docs folder matches the slug the
- * packages index links to. "@lunora/server" → "server"; the unscoped
- * umbrella "lunorash" (dir `packages/lunora/`) → "lunorash".
- * @param npmName
- */
-function slugFromNpmName(npmName) {
-    if (npmName.startsWith("@lunora/")) {
-        return npmName.slice("@lunora/".length);
-    }
-
-    return npmName;
-}
 
 /**
  * Reads a package's npm name from its package.json and returns the docs slug.
@@ -58,53 +36,6 @@ async function slugForPackageDir(dirName) {
 }
 
 /**
- * Sanitizes meta.json pages array for fumadocs compatibility.
- * Converts object entries (e.g. { title: "Section", pages: [...] }) into
- * fumadocs-native separator + folder reference format.
- * @param filePath
- */
-async function sanitizeMetaJson(filePath) {
-    const content = await fs.readFile(filePath, "utf8");
-    const meta = JSON.parse(content);
-
-    if (Array.isArray(meta.pages)) {
-        const newPages = [];
-
-        for (const entry of meta.pages) {
-            if (typeof entry === "string") {
-                newPages.push(entry);
-            } else if (typeof entry === "object" && entry !== null && entry.title) {
-                // Convert { title: "Section", pages: [...] } to separator + folder reference
-                newPages.push(`---${entry.title}---`);
-
-                if (Array.isArray(entry.pages)) {
-                    // Extract the folder name from the first page path (e.g., "concepts/log-levels" -> "concepts")
-                    const folders = new Set();
-
-                    for (const page of entry.pages) {
-                        const parts = page.split("/");
-
-                        if (parts.length > 1) {
-                            folders.add(parts[0]);
-                        } else {
-                            newPages.push(page);
-                        }
-                    }
-
-                    for (const folder of folders) {
-                        newPages.push(folder);
-                    }
-                }
-            }
-        }
-
-        meta.pages = newPages;
-    }
-
-    await fs.writeFile(filePath, `${JSON.stringify(meta, null, 2)}\n`);
-}
-
-/**
  * Ensures MDX files have valid frontmatter with a title
  * and performs compatibility fixes for fumadocs.
  * @param filePath
@@ -112,17 +43,7 @@ async function sanitizeMetaJson(filePath) {
 async function sanitizeMdx(filePath) {
     let content = await fs.readFile(filePath, "utf8");
 
-    // 1. Strip relative component/utility imports (e.g., from external repo docs)
-    content = content.replaceAll(/^import\s+(?:\S.*)?from\s+['"]\.\.?\/(?:components|utils)\/.*['"];?\s*$/gm, "");
-
-    // 2. Replace unsupported code block languages with supported alternatives
-    content = content.replaceAll(/^```env$/gm, "```bash");
-    content = content.replaceAll(/^```npm$/gm, "```bash");
-
-    // 3. Strip corrupted LLM artifacts (fullwidth pipe characters, tool call markers)
-    content = content.replaceAll(/<｜[^｜]*｜>/g, "");
-
-    // 4. Escape ALL angle brackets outside code blocks that aren't standard HTML tags.
+    // 1. Escape ALL angle brackets outside code blocks that aren't standard HTML tags.
     // This prevents MDX from interpreting TypeScript generics, comparison operators,
     // and other non-HTML angle brackets as JSX.
     const codeBlockRegex = /(```[\s\S]*?```|`[^`]+`)/g;
@@ -147,7 +68,7 @@ async function sanitizeMdx(filePath) {
         })
         .join("");
 
-    // 5. Quote frontmatter values containing YAML special characters (@, :, #, etc.)
+    // 2. Quote frontmatter values containing YAML special characters (@, :, #, etc.)
     if (content.startsWith("---")) {
         const fmEnd = content.indexOf("---", 3);
 
@@ -170,7 +91,7 @@ async function sanitizeMdx(filePath) {
         }
     }
 
-    // 6. Add frontmatter if missing
+    // 3. Add frontmatter if missing
     if (!content.startsWith("---")) {
         const basename = path.basename(filePath, path.extname(filePath));
         const title = basename.replaceAll(/[-_]/g, " ").replaceAll(/\b\w/g, (c) => c.toUpperCase());
@@ -200,9 +121,7 @@ async function copyDirectory(src, dest) {
         } else {
             await fs.copyFile(srcPath, destPath);
 
-            if (entry.name === "meta.json") {
-                await sanitizeMetaJson(destPath);
-            } else if (entry.name.endsWith(".mdx") || entry.name.endsWith(".md")) {
+            if (entry.name.endsWith(".mdx") || entry.name.endsWith(".md")) {
                 await sanitizeMdx(destPath);
             }
         }
@@ -210,66 +129,19 @@ async function copyDirectory(src, dest) {
 }
 
 /**
- * Determines the branch to use for external repos based on the current git branch.
+ * Whether a docs link target resolves under `root` as a page or a folder index.
+ * @param root
+ * @param docPath link target, may carry a hash fragment or trailing slash
  */
-function getCurrentBranch() {
-    try {
-        return execFileSync("git", ["branch", "--show-current"], { encoding: "utf-8" }).trim();
-    } catch {
-        return "main";
-    }
-}
+function docPageExists(root, docPath) {
+    const resolved = path.join(root, docPath.replace(/#.*$/, "").replace(/\/$/, ""));
 
-/**
- * Fetches docs from an external GitHub repository via a shallow git clone.
- * @param root0
- * @param root0.repo
- * @param root0.branches
- * @param root0.docsPath
- * @param root0.destName
- */
-async function fetchExternalDocs({ repo, branches, docsPath, destName }) {
-    const currentBranch = getCurrentBranch();
-    const targetBranch = branches[currentBranch] || branches.default;
-
-    console.log(`  Fetching ${repo} docs (branch: ${targetBranch})...`);
-
-    const tmpDir = path.join(__dirname, "..", ".tmp-external-docs");
-    await fs.rm(tmpDir, { recursive: true, force: true });
-
-    const repoUrl = `https://github.com/${repo}.git`;
-    execFileSync("git", ["clone", "--depth", "1", "--branch", targetBranch, repoUrl, tmpDir], { stdio: "pipe" });
-
-    const srcDocsPath = path.join(tmpDir, docsPath);
-
-    try {
-        const stat = await fs.stat(srcDocsPath);
-
-        if (!stat.isDirectory()) {
-            throw new Error(`${docsPath} is not a directory in ${repo}`);
-        }
-    } catch (error) {
-        if (error.code === "ENOENT") {
-            console.warn(`  Warning: ${docsPath}/ not found in ${repo}@${targetBranch}, skipping`);
-            await fs.rm(tmpDir, { recursive: true, force: true });
-            return false;
-        }
-        throw error;
-    }
-
-    // Remove navigation.json (we generate our own meta.json)
-    await fs.rm(path.join(srcDocsPath, "navigation.json"), { force: true });
-
-    const destPath = path.join(DEST_DIR, destName);
-    await copyDirectory(srcDocsPath, destPath);
-
-    // Rewrite absolute /docs/ links to include the package prefix
-    await rewriteDocsLinks(destPath, destName);
-
-    console.log(`  ${repo}/${docsPath} (${targetBranch}) → packages/${destName}`);
-
-    await fs.rm(tmpDir, { recursive: true, force: true });
-    return true;
+    return (
+        existsSync(`${resolved}.mdx`) ||
+        existsSync(`${resolved}.md`) ||
+        existsSync(path.join(resolved, "index.mdx")) ||
+        existsSync(path.join(resolved, "index.md"))
+    );
 }
 
 /**
@@ -293,18 +165,7 @@ async function fixBrokenDocsLinks(dir, contentRoot) {
 
             // Fix broken markdown-style /docs/ links
             const updated = content.replaceAll(/\[([^\]]*)\]\(\/docs\/(.*?)\)/g, (match, label, docPath) => {
-                // Strip hash fragments and trailing slashes for resolution
-                const cleanPath = docPath.replace(/#.*$/, "").replace(/\/$/, "");
-                const resolved = path.join(contentRoot, cleanPath);
-
-                // Check if the target exists as a file or directory with index
-                const exists =
-                    existsSync(`${resolved}.mdx`) ||
-                    existsSync(`${resolved}.md`) ||
-                    existsSync(path.join(resolved, "index.mdx")) ||
-                    existsSync(path.join(resolved, "index.md"));
-
-                if (!exists) {
+                if (!docPageExists(contentRoot, docPath)) {
                     changed = true;
                     return label; // Convert to plain text
                 }
@@ -326,16 +187,7 @@ async function fixBrokenDocsLinks(dir, contentRoot) {
 
             // Fix broken JSX href="/docs/..." links — remove the href to make it a plain element
             final = final.replaceAll(/href="\/docs\/(.*?)"/g, (match, docPath) => {
-                const cleanPath = docPath.replace(/#.*$/, "").replace(/\/$/, "");
-                const resolved = path.join(contentRoot, cleanPath);
-
-                const exists =
-                    existsSync(`${resolved}.mdx`) ||
-                    existsSync(`${resolved}.md`) ||
-                    existsSync(path.join(resolved, "index.mdx")) ||
-                    existsSync(path.join(resolved, "index.md"));
-
-                if (!exists) {
+                if (!docPageExists(contentRoot, docPath)) {
                     changed = true;
                     return ""; // Remove broken href
                 }
@@ -389,14 +241,7 @@ async function rewriteDocsLinks(destPath, pkgName, pkgRoot) {
                 if (restPath.startsWith(`${pkgName}/`) || restPath === pkgName) {
                     return `${prefix}/docs/packages/${restPath}${close}`;
                 }
-                const cleanPath = restPath.replace(/#.*$/, "").replace(/\/$/, "");
-                const resolved = path.join(pkgRoot, cleanPath);
-                if (
-                    existsSync(`${resolved}.mdx`) ||
-                    existsSync(`${resolved}.md`) ||
-                    existsSync(path.join(resolved, "index.mdx")) ||
-                    existsSync(path.join(resolved, "index.md"))
-                ) {
+                if (docPageExists(pkgRoot, restPath)) {
                     return `${prefix}/docs/packages/${pkgName}/${restPath}${close}`;
                 }
                 return match;
@@ -407,14 +252,7 @@ async function rewriteDocsLinks(destPath, pkgName, pkgRoot) {
                 if (restPath.startsWith(`${pkgName}/`) || restPath === pkgName) {
                     return `href="/docs/packages/${restPath}"`;
                 }
-                const cleanPath = restPath.replace(/#.*$/, "").replace(/\/$/, "");
-                const resolved = path.join(pkgRoot, cleanPath);
-                if (
-                    existsSync(`${resolved}.mdx`) ||
-                    existsSync(`${resolved}.md`) ||
-                    existsSync(path.join(resolved, "index.mdx")) ||
-                    existsSync(path.join(resolved, "index.md"))
-                ) {
+                if (docPageExists(pkgRoot, restPath)) {
                     return `href="/docs/packages/${pkgName}/${restPath}"`;
                 }
                 return match;
@@ -424,15 +262,7 @@ async function rewriteDocsLinks(destPath, pkgName, pkgRoot) {
             content = content.replaceAll(
                 new RegExp(String.raw`(\[.*?\]\()\/((?!(?:${KNOWN_ROUTES_PATTERN}|assets|api)\/)[\w-]+(?:[/#][^)]*)?)\)`, "g"),
                 (match, prefix, linkPath) => {
-                    const cleanPath = linkPath.replace(/#.*$/, "").replace(/\/$/, "");
-                    const resolved = path.join(pkgRoot, cleanPath);
-
-                    if (
-                        existsSync(`${resolved}.mdx`) ||
-                        existsSync(`${resolved}.md`) ||
-                        existsSync(path.join(resolved, "index.mdx")) ||
-                        existsSync(path.join(resolved, "index.md"))
-                    ) {
+                    if (docPageExists(pkgRoot, linkPath)) {
                         return `${prefix}/docs/packages/${pkgName}/${linkPath})`;
                     }
                     return match;
@@ -443,15 +273,7 @@ async function rewriteDocsLinks(destPath, pkgName, pkgRoot) {
             content = content.replaceAll(
                 new RegExp(String.raw`href="\/((?!(?:${KNOWN_ROUTES_PATTERN}|assets|api|docs)\/|https?:)[\w-]+(?:[/#][^"]*)?)"`, "g"),
                 (match, linkPath) => {
-                    const cleanPath = linkPath.replace(/#.*$/, "").replace(/\/$/, "");
-                    const resolved = path.join(pkgRoot, cleanPath);
-
-                    if (
-                        existsSync(`${resolved}.mdx`) ||
-                        existsSync(`${resolved}.md`) ||
-                        existsSync(path.join(resolved, "index.mdx")) ||
-                        existsSync(path.join(resolved, "index.md"))
-                    ) {
+                    if (docPageExists(pkgRoot, linkPath)) {
                         return `href="/docs/packages/${pkgName}/${linkPath}"`;
                     }
                     return match;
@@ -502,70 +324,6 @@ async function generateMetaJson(destPath) {
     const meta = { title, pages };
     await fs.writeFile(path.join(destPath, "meta.json"), `${JSON.stringify(meta, null, 2)}\n`);
     console.log(`    Generated meta.json for ${path.basename(destPath)}`);
-}
-
-/**
- * If a package docs folder has no index.mdx but has introduction.mdx,
- * rename introduction.mdx → index.mdx and update meta.json accordingly.
- * @param destPath
- */
-async function ensureIndexPage(destPath) {
-    const indexMdx = path.join(destPath, "index.mdx");
-    const indexMd = path.join(destPath, "index.md");
-    const introMdx = path.join(destPath, "introduction.mdx");
-
-    // Already has an index page
-    try {
-        await fs.stat(indexMdx);
-        return;
-    } catch {}
-    try {
-        await fs.stat(indexMd);
-        return;
-    } catch {}
-
-    // No index — check for introduction.mdx to rename
-    try {
-        await fs.stat(introMdx);
-    } catch {
-        return; // No introduction.mdx either, nothing to do
-    }
-
-    await fs.rename(introMdx, indexMdx);
-
-    // Update references to "introduction" in sibling MDX files
-    const siblings = await fs.readdir(destPath, { withFileTypes: true });
-    for (const sibling of siblings) {
-        if (!sibling.isFile() || (!sibling.name.endsWith(".mdx") && !sibling.name.endsWith(".md"))) {
-            continue;
-        }
-        const sibPath = path.join(destPath, sibling.name);
-        const sibContent = await fs.readFile(sibPath, "utf8");
-        // Replace links like ./introduction, ../introduction, (introduction) with directory root
-        const updated = sibContent
-            .replaceAll(/(\[.*?\]\()\.\.\/introduction\)/g, "$1../)")
-            .replaceAll(/(\[.*?\]\()\.\/introduction\)/g, "$1./)")
-            .replaceAll(/(\[.*?\]\()introduction\)/g, "$1./)");
-        if (updated !== sibContent) {
-            await fs.writeFile(sibPath, updated);
-        }
-    }
-
-    // Update meta.json: replace "introduction" with "index" in pages array
-    const metaPath = path.join(destPath, "meta.json");
-    try {
-        const metaContent = await fs.readFile(metaPath, "utf8");
-        const meta = JSON.parse(metaContent);
-        if (Array.isArray(meta.pages)) {
-            meta.pages = meta.pages.map((p) => (p === "introduction" ? "index" : p));
-        }
-        await fs.writeFile(metaPath, `${JSON.stringify(meta, null, 2)}\n`);
-    } catch {
-        // No meta.json exists — generate one from the directory contents
-        await generateMetaJson(destPath);
-    }
-
-    console.log(`    Renamed introduction.mdx → index.mdx in ${path.basename(destPath)}`);
 }
 
 /**
@@ -622,9 +380,6 @@ async function main() {
         console.log(`  ${pkg.name}/docs → packages/${slug}`);
         copied++;
 
-        // If no index.mdx exists but introduction.mdx does, rename it so fumadocs resolves the folder root
-        await ensureIndexPage(destPath);
-
         // Rewrite absolute /docs/ links to include the package prefix
         await rewriteDocsLinks(destPath, slug);
 
@@ -663,19 +418,6 @@ async function main() {
         }
     }
 
-    // Fetch docs from external repositories
-    for (const external of EXTERNAL_DOCS) {
-        try {
-            const fetched = await fetchExternalDocs(external);
-
-            if (fetched) {
-                copied++;
-            }
-        } catch (error) {
-            console.warn(`  Warning: Failed to fetch docs from ${external.repo}: ${error.message}`);
-        }
-    }
-
     console.log(`\nCopied docs from ${copied} packages into src/content/docs/packages/`);
 
     // Validate and fix broken internal doc links
@@ -686,7 +428,7 @@ async function main() {
     // Membership comes from each package's project.json `category:*` tag
     // (collected above), so every copied docs folder surfaces — packages with
     // an unknown category get a humanized section after the known ones, and
-    // anything without a tag (e.g. external docs) lands under "Other".
+    // anything without a tag lands under "Other".
     const copiedPackages = await fs.readdir(DEST_DIR, { withFileTypes: true });
     const availablePackages = new Set(copiedPackages.filter((d) => d.isDirectory()).map((d) => d.name));
 

@@ -226,9 +226,7 @@ export const Route = createFileRoute("/blog/$slug")({
             return {};
         }
 
-        // A post that ships real cover art should share it. The generated card is
-        // the fallback for the posts that have none — which was every post until
-        // now, because this ignored `meta.image` entirely.
+        // Real cover art wins; the generated card is the fallback.
         const cover = coverImageUrl(loaderData.meta.image) ?? `${SITE_URL}${ogImagePath(`blog/${loaderData.slug}`)}`;
 
         const seo = createSeoHead({

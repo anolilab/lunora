@@ -26,15 +26,6 @@ import SupportSection from "../home/sections/support";
 /** Chip order: what a reader looks for first, not alphabetical. */
 const KIND_ORDER: ReleaseKind[] = ["feature", "fix", "perf", "refactor", "docs", "chore"];
 
-const KIND_LABEL: Record<ReleaseKind, string> = {
-    chore: "chore",
-    docs: "docs",
-    feature: "feature",
-    fix: "fix",
-    perf: "perf",
-    refactor: "refactor",
-};
-
 // The one place colour is spent on this page: the package's own accent fills
 // the tag's left cell, so a reader tracking one package can find its rows by
 // colour down a long feed. Everything else stays grey.
@@ -131,7 +122,7 @@ const ACCENT_BY_SLUG = new Map(packages.map((pkg) => [pkg.slug, pkg.accentColor]
 const ReleaseTag: FC<{ kind: ReleaseKind; pkg: string; slug: string }> = ({ kind, pkg, slug }) => (
     <span className="inline-flex items-stretch font-mono text-xs tracking-[0.12em] uppercase">
         <span className={cn("px-2.5 py-1.5 font-medium text-[hsl(240_14%_10%)]", ACCENT_FILL[ACCENT_BY_SLUG.get(slug) ?? "sky-sapphire"])}>{pkg}</span>
-        <span className="border border-l-0 border-hairline-strong px-2.5 py-1.5 text-ink-muted">{KIND_LABEL[kind]}</span>
+        <span className="border border-l-0 border-hairline-strong px-2.5 py-1.5 text-ink-muted">{kind}</span>
     </span>
 );
 
@@ -433,7 +424,7 @@ const Changelog: FC<{ feed: FeedItem[] }> = ({ feed }) => {
                                         setVisible(PAGE_SIZE);
                                     }}
                                 >
-                                    {KIND_LABEL[name]}
+                                    {name}
                                 </Chip>
                             ))}
                         </div>

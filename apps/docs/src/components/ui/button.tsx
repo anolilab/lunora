@@ -91,5 +91,5 @@ const Button = ({
 
 Button.displayName = "Button";
 
-export { Button, buttonVariants };
-export type { ButtonIconProps, ButtonProperties };
+export { Button };
+export type { ButtonIconProps };

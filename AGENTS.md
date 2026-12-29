@@ -126,7 +126,7 @@ This is a process control, not paperwork — codegen trusts the matrix to decide
 
 ### Dependency Catalog
 
-Shared dependency versions live in pnpm catalogs in `pnpm-workspace.yaml`, referenced as `catalog:test`, `catalog:lint`, `catalog:dev`, `catalog:tsc`, `catalog:types`. **Never** hard-code a version that already lives in a catalog.
+Shared dependency versions live in pnpm catalogs in `pnpm-workspace.yaml`, referenced as `catalog:test`, `catalog:lint`, `catalog:tsc`, `catalog:types`. **Never** hard-code a version that already lives in a catalog.
 
 ### Top-level `shared/` — bundler-inlined source (not a package)
 

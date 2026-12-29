@@ -1,15 +1,10 @@
 import SiReact from "@icons-pack/react-simple-icons/icons/SiReact.mjs";
 import SiSolid from "@icons-pack/react-simple-icons/icons/SiSolid.mjs";
 import SiSvelte from "@icons-pack/react-simple-icons/icons/SiSvelte.mjs";
-import SiVite from "@icons-pack/react-simple-icons/icons/SiVite.mjs";
 import SiVuedotjs from "@icons-pack/react-simple-icons/icons/SiVuedotjs.mjs";
 import { ArrowRight, Boxes, Gauge, LayoutDashboard, Terminal } from "lucide-react";
 import type { ComponentType, FC, ReactNode } from "react";
 
-import AnalogLogo from "@/assets/frameworks/analog.svg?react";
-import AstroLogo from "@/assets/frameworks/astro.svg?react";
-import NuxtLogo from "@/assets/frameworks/nuxt.svg?react";
-import TanstackLogo from "@/assets/frameworks/tanstack.svg?react";
 import schemaImg from "@/assets/studio/schema.png";
 import AgentPanel from "@/components/sections/agent-panel";
 import CodeView from "@/components/sections/code-view";
@@ -89,22 +84,15 @@ const features: Feature[] = [
     },
 ];
 
-// `brand` simple-icons render their brand hex via `color="default"`; the
-// downloaded official marks (Astro gradient, TanStack white emblem, Nuxt green,
-// Analog red waveform) carry their own fills.
-const runtimes: { brand?: boolean; Icon: ComponentType<{ className?: string; color?: string }>; name: string; to: string }[] = [
-    { brand: true, Icon: SiReact, name: "React", to: "/docs/frameworks/react" },
-    { brand: true, Icon: SiVuedotjs, name: "Vue", to: "/docs/frameworks/vue" },
-    { brand: true, Icon: SiSvelte, name: "Svelte", to: "/docs/frameworks/svelte" },
-    { brand: true, Icon: SiSolid, name: "Solid", to: "/docs/frameworks/solid" },
-    { Icon: AstroLogo, name: "Astro", to: "/docs/frameworks/astro" },
-    { Icon: TanstackLogo, name: "TanStack", to: "/docs/frameworks/tanstack" },
-    { Icon: NuxtLogo, name: "Nuxt", to: "/docs/frameworks/nuxt" },
-    { Icon: AnalogLogo, name: "Analog", to: "/docs/frameworks/analog" },
-    { brand: true, Icon: SiVite, name: "Vite", to: "/docs/frameworks/vite" },
+// `color="default"` renders each simple-icon in its own brand hex.
+const runtimes: { Icon: ComponentType<{ className?: string; color?: string }>; name: string; to: string }[] = [
+    { Icon: SiReact, name: "React", to: "/docs/frameworks/react" },
+    { Icon: SiVuedotjs, name: "Vue", to: "/docs/frameworks/vue" },
+    { Icon: SiSvelte, name: "Svelte", to: "/docs/frameworks/svelte" },
+    { Icon: SiSolid, name: "Solid", to: "/docs/frameworks/solid" },
 ];
 
-const TOOLS: { href?: string; icon: ReactNode; subtitle: string; title: string; to?: string }[] = [
+const TOOLS: { icon: ReactNode; subtitle: string; title: string; to?: string }[] = [
     { icon: <LayoutDashboard />, subtitle: "Schema, data, SQL, logs, and time-travel.", title: "Studio", to: "/studio" },
     { icon: <Terminal />, subtitle: "Scaffold, migrate, seed, deploy, and inspect.", title: "CLI", to: "/packages/cli" },
     { icon: <Gauge />, subtitle: "Schema and query lints that catch problems early.", title: "Advisor", to: "/packages/advisor" },
@@ -201,8 +189,8 @@ const Home: FC = () => (
                 </SectionHeader>
 
                 <LinkRowList columns={4} layout="row">
-                    {runtimes.slice(0, 4).map(({ brand, Icon, name, to }) => (
-                        <LinkRow icon={<Icon aria-hidden="true" color={brand ? "default" : undefined} />} key={name} title={name} to={to} />
+                    {runtimes.map(({ Icon, name, to }) => (
+                        <LinkRow icon={<Icon aria-hidden="true" color="default" />} key={name} title={name} to={to} />
                     ))}
                 </LinkRowList>
 
@@ -210,7 +198,7 @@ const Home: FC = () => (
 
                 <LinkRowList>
                     {TOOLS.map((tool) => (
-                        <LinkRow href={tool.href} icon={tool.icon} key={tool.title} subtitle={tool.subtitle} title={tool.title} to={tool.to} />
+                        <LinkRow icon={tool.icon} key={tool.title} subtitle={tool.subtitle} title={tool.title} to={tool.to} />
                     ))}
                 </LinkRowList>
             </Shell>

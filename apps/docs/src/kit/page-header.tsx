@@ -10,32 +10,14 @@ import { cn } from "@/lib/utils";
  * The full-bleed page header: a saturated colour field with a dark panel
  * centred in it, aligned left to the shell gutter.
  *
- * The panel sits *inside* the field, vertically centred, with colour reading
- * above, below and beside it. The field is a fixed height rather than a fluid
- * one, so the header occupies the same share of the first screen at every
- * width and the page below always starts at a predictable place.
- *
- * An earlier version pulled the panel up with a negative margin so it
- * overhung the field's bottom edge. That was a misreading: measured across
- * widths, the panel is simply centred, and the "overhang" was a taller panel
- * spilling out of a shorter field at one breakpoint. Centring removes the
- * pull, the spacer, and the class of bug where the two drift apart.
- *
- * The field is a WebGL shader by default (`backdrop="blinds"`), with a CSS
- * gradient available for pages that want the backdrop without the renderer.
- * It reveals itself on its own first painted frame — see `gradient-blinds`.
+ * The panel sits *inside* the field with colour reading around it. The field
+ * is a WebGL shader that reveals itself on its own first painted frame; see
+ * `gradient-blinds`.
  */
 
-// Field heights are a floor, not a fixture. They were fixed once, so the header
-// took the same share of the first screen at every width — but the panel was
-// absolutely positioned inside them, so a panel taller than its field silently
-// overflowed: it slid under the fixed navbar at the top and was cut off by the
-// field's own `overflow-hidden` at the bottom. It did exactly that the first
-// time the hero panel grew, and it would have failed worst on a phone, where
-// the field is shortest and the panel stacks tallest.
-//
-// A minimum plus a panel in normal flow keeps the intent — the header still
-// fills that much of the screen — and lets it grow rather than clip.
+// Field heights are a floor, and the panel stays in normal flow: a taller panel
+// grows the field instead of sliding under the fixed navbar and being clipped by
+// `overflow-hidden`, which bites first on phones.
 // The fixed navbar's height. Every header has to clear it, and it is declared
 // once here because the two places that need it silently disagreed when the bar
 // grew from h-16 to h-28 — the hero panel ended up 16px underneath it.
@@ -76,23 +58,10 @@ const PageHeader: FC<{
     /** Where the panel sits in the field. */
     align?: "bottom" | "center";
 
-    /**
-     * What paints the field. `blinds` is the shader the landing hero uses and
-     * is now the default, so every page header is the same surface; `gradient`
-     * is the static CSS field, kept for anywhere the WebGL cost is not wanted.
-     */
-    backdrop?: "blinds" | "gradient";
     /** Panel content — meta row, title, actions. */
     children: ReactNode;
     className?: string;
 
-    /**
-     * How loud the field is. `brand` is the full-chroma aurora — the landing
-     * page's one colour moment. `muted` desaturates it to a near-black texture,
-     * which is what an article header wants: the same surface, without spending
-     * the accent on every page.
-     */
-    fieldTone?: "brand" | "muted";
     /** Panel width. `wide` suits a title that sits beside its description. */
     panelWidth?: "default" | "wide";
 
@@ -100,30 +69,12 @@ const PageHeader: FC<{
     size?: "article" | "full" | "short";
 
     /**
-     * Which palette the header runs in. `light` puts the panel and its type on
-     * white; the shader then paints with `multiply` instead of `lighten`,
-     * because lightening anything against white returns white and the rays
-     * disappear entirely.
-     */
-    tone?: "dark" | "light";
-
-    /**
      * `panel` sets the content in a canvas-coloured card on the field — the
      * landing hero. `bare` sets it directly on the field, which is what every
      * other page uses: an article header is a title, not a stage.
      */
     variant?: "bare" | "panel";
-}> = ({
-    align = "center",
-    backdrop = "blinds",
-    children,
-    className,
-    fieldTone = "brand",
-    panelWidth = "default",
-    size = "full",
-    tone = "dark",
-    variant = "panel",
-}) => (
+}> = ({ align = "center", children, className, panelWidth = "default", size = "full", variant = "panel" }) => (
     // The bar keeps light ink over this field. Dark ink would need a field
     // that is genuinely light, and the aurora accents sit mid-lightness — so
     // the top scrim below guarantees contrast instead, whatever the hue.
@@ -133,82 +84,48 @@ const PageHeader: FC<{
     // hairlines ruled across it cut it into thirds; sitting above them leaves
     // the rails intact everywhere else. Harmless where there are no rails, and
     // below the fixed navbar's `z-100` either way.
-    <header className={cn("relative z-30", className)} data-nav-theme={tone} data-site-theme={tone === "light" ? "light" : undefined}>
+    <header className={cn("relative z-30", className)} data-nav-theme="dark">
         <div className={cn("relative flex overflow-hidden bg-canvas-deep", FIELD[size], PLACE[align], variant === "bare" && NAV_CLEARANCE)}>
             {/* One brand colour with depth, not three in equal measure.
                 Violet carries the field (it is the primary glow in the brand);
                 cyan and rose are secondary blooms at the edges that give it
                 dimension without turning it into a rainbow. An even three-way
                 split reads as a stock mesh gradient and belongs to no brand. */}
-            {backdrop === "blinds" ? (
-                // All three accents, but never all three at once: the field
-                // shows two adjacent stops and walks the window along, so it
-                // drifts violet → rose → cyan over a slow minute instead of
-                // painting the stock three-way mesh that belongs to no brand.
-                // No `animate-field-in` here. This wrapper mounts before the
-                // shader has a canvas, so animating it faded an empty box and
-                // the field still arrived as a cut once the first frame landed.
-                // `GradientBlinds` reveals its own canvas on that frame instead,
-                // which is the only moment there is anything to fade.
-                <div className={cn("absolute inset-0", fieldTone === "muted" && "opacity-[0.22] grayscale")}>
-                    <GradientBlinds
-                        angle={45}
-                        blindCount={32}
-                        blindMinWidth={26}
-                        className={tone === "light" ? "opacity-30" : undefined}
-                        cycleSeconds={54}
-                        distortAmount={0}
-                        gradientColors={["--site-accent-2", "--site-accent-3", "--site-accent"]}
-                        mixBlendMode={tone === "light" ? "multiply" : "lighten"}
-                        mouseDampening={0.6}
-                        noise={tone === "light" ? 0.08 : 0.18}
-                        spotlightRadius={0.62}
-                    />
-                    {/* Vignette. The shader's own falloff bottoms out well above
-                        black, which leaves the rays running flat to all four
-                        edges; pulling the corners down to canvas is what makes
-                        them read as a lit core rather than a tiled pattern. */}
-                    <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0"
-                        style={{ background: "radial-gradient(96% 88% at 52% 42%, transparent 0%, transparent 46%, var(--site-canvas) 100%)" }}
-                    />
-                </div>
-            ) : (
+            {/* All three accents, but never all three at once: the field shows
+                two adjacent stops and walks the window along, so it drifts
+                violet → rose → cyan over a slow minute instead of painting the
+                stock three-way mesh that belongs to no brand. This wrapper is
+                not animated: it mounts before the shader has a canvas, so
+                `GradientBlinds` reveals its own on the first painted frame. */}
+            <div className="absolute inset-0">
+                <GradientBlinds
+                    angle={45}
+                    blindCount={32}
+                    blindMinWidth={26}
+                    cycleSeconds={54}
+                    distortAmount={0}
+                    gradientColors={["--site-accent-2", "--site-accent-3", "--site-accent"]}
+                    mixBlendMode="lighten"
+                    mouseDampening={0.6}
+                    noise={0.18}
+                    spotlightRadius={0.62}
+                />
+                {/* Vignette. The shader's own falloff bottoms out well above
+                    black, which leaves the rays running flat to all four
+                    edges; pulling the corners down to canvas is what makes
+                    them read as a lit core rather than a tiled pattern. */}
                 <div
                     aria-hidden="true"
-                    className="animate-field-in absolute inset-0 motion-reduce:animate-none"
-                    style={{
-                        background: [
-                            "radial-gradient(46% 58% at 14% 26%, var(--site-accent) 0%, transparent 40%)",
-                            "radial-gradient(50% 60% at 84% 70%, var(--site-accent-3) 0%, transparent 40%)",
-                            "linear-gradient(125deg, var(--site-accent-2) 0%, var(--site-accent-2) 42%, color-mix(in oklch, var(--site-accent-2) 78%, var(--site-accent-3)) 100%)",
-                        ].join(", "),
-                    }}
+                    className="pointer-events-none absolute inset-0"
+                    style={{ background: "radial-gradient(96% 88% at 52% 42%, transparent 0%, transparent 46%, var(--site-canvas) 100%)" }}
                 />
-            )}
+            </div>
             {/* Every layer from here down is decoration stacked over the field,
-                and every one of them is `pointer-events-none`. The `blinds`
-                backdrop tracks the cursor, and a full-bleed overlay that eats
-                `pointermove` leaves it frozen — which looks exactly like a
-                shader that is not animating. */}
+                and every one of them is `pointer-events-none`. The shader tracks
+                the cursor, and a full-bleed overlay that eats `pointermove`
+                leaves it frozen — which looks exactly like a shader that is not
+                animating. */}
 
-            {/* Halftone matrix, on the CSS field only. Punching canvas-coloured
-                dots through a smooth gradient gives it the plotted,
-                resolved-from-cells look it cannot get on its own, for the cost
-                of one repeating background. The shader does not need it — its
-                blinds already break the field into discrete edges, and the dots
-                on top only sit as a screen door over them. */}
-            {backdrop === "gradient" ? (
-                <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 opacity-70"
-                    style={{
-                        backgroundImage: "radial-gradient(circle at center, var(--site-canvas) 1.15px, transparent 1.2px)",
-                        backgroundSize: "9px 9px",
-                    }}
-                />
-            ) : null}
             {/* Backing for the fixed navbar. The bar is transparent here, so
                 without this its light ink would sit straight on full-chroma
                 accent and fail contrast at the top of the page. */}

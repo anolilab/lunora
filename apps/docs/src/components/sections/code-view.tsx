@@ -1,54 +1,12 @@
 import type { FC } from "react";
 
+import CodeText from "@/components/sections/code-text";
 import { cn } from "@/lib/utils";
 
 /**
  * A compact, syntax-tinted code panel (window dots + filename + optional line
  * numbers). Shared by the feature bento and steps sections. Aurora token tones.
  */
-
-const KEYWORD = /^(?:import|from|const|export|async|await|function|return|new|default|type)$/;
-const STRING = /^["'`]/;
-const PUNCT = /^[{}()[\].,;:=><!]+$/;
-const SPLIT_WS = /(\s+)/;
-
-const tokenTone = (segment: string): string => {
-    if (KEYWORD.test(segment)) {
-        return "text-accent-2";
-    }
-
-    if (STRING.test(segment)) {
-        return "text-accent-3";
-    }
-
-    if (PUNCT.test(segment)) {
-        return "text-ink-faint";
-    }
-
-    return "text-ink-muted";
-};
-
-const CodeText: FC<{ text: string }> = ({ text }) => {
-    if (!text.trim()) {
-        return <span className="whitespace-pre"> </span>;
-    }
-
-    return (
-        <span className="whitespace-pre">
-            {text.split(SPLIT_WS).map((segment, index) => {
-                if (!segment) {
-                    return null;
-                }
-
-                return (
-                    <span className={tokenTone(segment)} key={index}>
-                        {segment}
-                    </span>
-                );
-            })}
-        </span>
-    );
-};
 
 const CodeView: FC<{ className?: string; filename: string; lines: string[]; numbers?: boolean }> = ({ className, filename, lines, numbers = false }) => (
     // A console is dark in either band — on a light one it is the single black

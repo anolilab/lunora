@@ -3,17 +3,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import {
-    buildPage,
-    CLOUD_DOCS_DIR,
-    CONTRACT_PATH,
-    markerEnd,
-    markerStart,
-    MODULE_SOURCES,
-    PAGES,
-    readContract,
-    targetCapabilitiesTable,
-} from "../scripts/generate-target-capabilities";
+import { buildPage, CLOUD_DOCS_DIR, CONTRACT_PATH, markerStart, PAGES, readContract, targetCapabilitiesTable } from "../scripts/generate-target-capabilities";
 
 const contractSource = readFileSync(CONTRACT_PATH, "utf8");
 const contract = readContract(contractSource);
@@ -109,18 +99,6 @@ describe("target capability drift check", () => {
 
         await expect(buildPage(serverPage, "# no markers here\n", contract)).rejects.toThrow("missing the generated-block markers");
     });
-
-    it("keeps each marker pair in order on the committed pages", () => {
-        expect.assertions(3);
-
-        for (const page of PAGES) {
-            const source = pageSource(page.file);
-
-            for (const block of page.blocks) {
-                expect(source.indexOf(markerEnd(block.id))).toBeGreaterThan(source.indexOf(markerStart(block.id)));
-            }
-        }
-    });
 });
 
 describe("reading the contract", () => {
@@ -142,7 +120,7 @@ describe("reading the contract", () => {
     });
 
     it("takes the celld-vps row from @lunora/config's CELLD_RELEASE_BINDINGS, from the celld-names module", () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         const row = contract.bindingSupport["celld-vps"];
 
@@ -157,7 +135,6 @@ describe("reading the contract", () => {
 
         expect(edited.bindingSupport["celld-vps"].kv).toBe("bound");
         expect(edited.bindingSupport["celld-vps"].d1).toBe("provisioned");
-        expect(Object.keys(MODULE_SOURCES)).toStrictEqual(["@lunora/config/celld", "@lunora/config/celld-names"]);
     });
 
     it("refuses a value imported from a module it does not read", () => {

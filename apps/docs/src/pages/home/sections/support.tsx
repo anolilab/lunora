@@ -9,10 +9,6 @@ import { Kicker, Section, SectionHeader, Shell } from "@/kit/layout";
 /**
  * Open source, as a manifest.
  *
- * The band previously argued that people build this together and offered no
- * evidence, in three identical cards with an orphaned note beside them. The
- * argument now sits next to the repository's own numbers.
- *
  * The right column reads like the repo rather than like marketing: mono,
  * key/value, no sentences. That is the point — a claim about being open is
  * cheap, and the manifest is the part a sceptical reader can check.
