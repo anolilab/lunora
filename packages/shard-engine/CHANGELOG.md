@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.273](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.272...@lunora/shard-engine@1.0.0-alpha.273) (2026-12-29)
+
+- perf(do): cut the repeated work around each request (#2379)
+
 ## @lunora/shard-engine [1.0.0-alpha.272](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.271...@lunora/shard-engine@1.0.0-alpha.272) (2026-12-29)
 
 - perf(do): make database reads and writes cheaper on the node host (#2373)

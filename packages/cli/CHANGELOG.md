@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.581](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.580...@lunora/cli@1.0.0-alpha.581) (2026-12-29)
+
+- perf(platform-node): call a shard without building a request (#2378)
+
 ## @lunora/cli [1.0.0-alpha.580](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.579...@lunora/cli@1.0.0-alpha.580) (2026-12-29)
 
 - fix(auth-ui): keep the captcha token for the guarded request (#2369)
