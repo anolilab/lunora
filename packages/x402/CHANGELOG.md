@@ -1,3 +1,7 @@
+## @lunora/x402 [1.0.0-alpha.121](https://github.com/anolilab/lunora/compare/@lunora/x402@1.0.0-alpha.120...@lunora/x402@1.0.0-alpha.121) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/x402 [1.0.0-alpha.120](https://github.com/anolilab/lunora/compare/@lunora/x402@1.0.0-alpha.119...@lunora/x402@1.0.0-alpha.120) (2026-12-22)
 
 - fix(payment): stop recording unpaid autumn top-ups as revenue (#2088)

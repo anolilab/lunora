@@ -1,3 +1,7 @@
+## @lunora/rspack [0.1.0-alpha.3](https://github.com/anolilab/lunora/compare/@lunora/rspack@0.1.0-alpha.2...@lunora/rspack@0.1.0-alpha.3) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/rspack [0.1.0-alpha.2](https://github.com/anolilab/lunora/compare/@lunora/rspack@0.1.0-alpha.1...@lunora/rspack@0.1.0-alpha.2) (2026-12-24)
 
 - Merge commit from fork

@@ -1,3 +1,7 @@
+## @lunora/db [1.0.0-alpha.296](https://github.com/anolilab/lunora/compare/@lunora/db@1.0.0-alpha.295...@lunora/db@1.0.0-alpha.296) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/db [1.0.0-alpha.295](https://github.com/anolilab/lunora/compare/@lunora/db@1.0.0-alpha.294...@lunora/db@1.0.0-alpha.295) (2026-12-26)
 
 - fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)

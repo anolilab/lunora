@@ -1,3 +1,7 @@
+## @lunora/notify [1.0.0-alpha.132](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.131...@lunora/notify@1.0.0-alpha.132) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/notify [1.0.0-alpha.131](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.130...@lunora/notify@1.0.0-alpha.131) (2026-12-29)
 
 - fix(concurrency): make duplicate writes safe across requests and jobs (#2354)

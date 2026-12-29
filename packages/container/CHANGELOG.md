@@ -1,3 +1,7 @@
+## @lunora/container [0.1.0-alpha.2](https://github.com/anolilab/lunora/compare/@lunora/container@0.1.0-alpha.1...@lunora/container@0.1.0-alpha.2) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/container [0.1.0-alpha.1](https://github.com/anolilab/lunora/compare/@lunora/container@0.1.0-alpha.0...@lunora/container@0.1.0-alpha.1) (2026-12-23)
 
 - feat(release)!: version the experimental tier 0.x and make channel cuts work (#2155)

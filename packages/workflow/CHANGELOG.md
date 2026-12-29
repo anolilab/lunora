@@ -1,3 +1,7 @@
+## @lunora/workflow [1.0.0-alpha.122](https://github.com/anolilab/lunora/compare/@lunora/workflow@1.0.0-alpha.121...@lunora/workflow@1.0.0-alpha.122) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/workflow [1.0.0-alpha.121](https://github.com/anolilab/lunora/compare/@lunora/workflow@1.0.0-alpha.120...@lunora/workflow@1.0.0-alpha.121) (2026-12-24)
 
 - fix(workflow): give a re-created instance id fresh dedup ids (#2196)

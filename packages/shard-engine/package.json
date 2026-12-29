@@ -1,6 +1,6 @@
 {
     "name": "@lunora/shard-engine",
-    "version": "1.0.0-alpha.270",
+    "version": "1.0.0-alpha.271",
     "description": "Host-neutral reactive engine for Lunora: per-shard state, OCC, CDC, reactive subscriptions, and the poke protocol. Consumes @lunora/platform host contracts and can be mounted on any platform host.",
     "keywords": [
         "cloudflare",
@@ -66,17 +66,17 @@
     },
     "dependencies": {
         "@lunora/errors": ">=1.0.0-alpha.99 <2.0.0-0",
-        "@lunora/platform": "^1.0.0-alpha.102",
-        "@lunora/wire": "^1.0.0-alpha.10",
+        "@lunora/platform": "^1.0.0-alpha.104",
+        "@lunora/wire": "^1.0.0-alpha.11",
         "drizzle-orm": "catalog:drizzle"
     },
     "devDependencies": {
         "@cloudflare/vitest-plugin": "catalog:cloudflare",
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@codspeed/vitest-plugin": "catalog:test",
-        "@lunora/bindings": "^1.0.0-alpha.159",
+        "@lunora/bindings": "^1.0.0-alpha.161",
         "@lunora/search-core": "workspace:*",
-        "@lunora/values": "^1.0.0-alpha.102",
+        "@lunora/values": "^1.0.0-alpha.104",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",

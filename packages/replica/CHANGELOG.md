@@ -1,3 +1,7 @@
+## @lunora/replica [0.1.0-alpha.3](https://github.com/anolilab/lunora/compare/@lunora/replica@0.1.0-alpha.2...@lunora/replica@0.1.0-alpha.3) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/replica [0.1.0-alpha.2](https://github.com/anolilab/lunora/compare/@lunora/replica@0.1.0-alpha.1...@lunora/replica@0.1.0-alpha.2) (2026-12-26)
 
 - fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)

@@ -1,3 +1,7 @@
+## @lunora/advisor [1.0.0-alpha.314](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.313...@lunora/advisor@1.0.0-alpha.314) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/advisor [1.0.0-alpha.313](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.312...@lunora/advisor@1.0.0-alpha.313) (2026-12-24)
 
 - Merge commit from fork

@@ -1,3 +1,7 @@
+## @lunora/wire [1.0.0-alpha.11](https://github.com/anolilab/lunora/compare/@lunora/wire@1.0.0-alpha.10...@lunora/wire@1.0.0-alpha.11) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/wire [1.0.0-alpha.10](https://github.com/anolilab/lunora/compare/@lunora/wire@1.0.0-alpha.9...@lunora/wire@1.0.0-alpha.10) (2026-12-22)
 
 - release every package

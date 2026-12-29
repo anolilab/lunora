@@ -1,3 +1,7 @@
+## @lunora/ratelimit [1.0.0-alpha.206](https://github.com/anolilab/lunora/compare/@lunora/ratelimit@1.0.0-alpha.205...@lunora/ratelimit@1.0.0-alpha.206) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/ratelimit [1.0.0-alpha.205](https://github.com/anolilab/lunora/compare/@lunora/ratelimit@1.0.0-alpha.204...@lunora/ratelimit@1.0.0-alpha.205) (2026-12-26)
 
 - feat(ratelimit): add RateLimiter.refund to give charged units back (#2301)

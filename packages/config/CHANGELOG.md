@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.518](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.517...@lunora/config@1.0.0-alpha.518) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/config [1.0.0-alpha.517](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.516...@lunora/config@1.0.0-alpha.517) (2026-12-29)
 
 - fix(config): reject and remove container constraints under durable_object (#2355)

@@ -1,3 +1,7 @@
+## @lunora/nuxt [1.0.0-alpha.310](https://github.com/anolilab/lunora/compare/@lunora/nuxt@1.0.0-alpha.309...@lunora/nuxt@1.0.0-alpha.310) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/nuxt [1.0.0-alpha.309](https://github.com/anolilab/lunora/compare/@lunora/nuxt@1.0.0-alpha.308...@lunora/nuxt@1.0.0-alpha.309) (2026-12-24)
 
 - Merge commit from fork

@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.349](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.348...@lunora/runtime@1.0.0-alpha.349) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/runtime [1.0.0-alpha.348](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.347...@lunora/runtime@1.0.0-alpha.348) (2026-12-27)
 
 - fix(runtime): read the live shard list before an export or a migration (#2349)

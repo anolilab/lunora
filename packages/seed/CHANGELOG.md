@@ -1,3 +1,7 @@
+## @lunora/seed [1.0.0-alpha.290](https://github.com/anolilab/lunora/compare/@lunora/seed@1.0.0-alpha.289...@lunora/seed@1.0.0-alpha.290) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/seed [1.0.0-alpha.289](https://github.com/anolilab/lunora/compare/@lunora/seed@1.0.0-alpha.288...@lunora/seed@1.0.0-alpha.289) (2026-12-23)
 
 - feat(testing): give every shard its own rows in lunoraTest (#2170)

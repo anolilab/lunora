@@ -1,3 +1,7 @@
+## @lunora/mail [1.0.0-alpha.151](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.150...@lunora/mail@1.0.0-alpha.151) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/mail [1.0.0-alpha.150](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.149...@lunora/mail@1.0.0-alpha.150) (2026-12-29)
 
 - fix(concurrency): make duplicate writes safe across requests and jobs (#2354)

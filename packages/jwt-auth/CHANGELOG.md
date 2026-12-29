@@ -1,3 +1,7 @@
+## @lunora/jwt-auth [0.1.0-alpha.4](https://github.com/anolilab/lunora/compare/@lunora/jwt-auth@0.1.0-alpha.3...@lunora/jwt-auth@0.1.0-alpha.4) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/jwt-auth [0.1.0-alpha.3](https://github.com/anolilab/lunora/compare/@lunora/jwt-auth@0.1.0-alpha.2...@lunora/jwt-auth@0.1.0-alpha.3) (2026-12-24)
 
 - fix(jwt-auth): refuse a non-numeric clockTolerance at startup (#2207)

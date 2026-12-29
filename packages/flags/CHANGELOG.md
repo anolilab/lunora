@@ -1,3 +1,7 @@
+## @lunora/flags [1.0.0-alpha.109](https://github.com/anolilab/lunora/compare/@lunora/flags@1.0.0-alpha.108...@lunora/flags@1.0.0-alpha.109) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/flags [1.0.0-alpha.108](https://github.com/anolilab/lunora/compare/@lunora/flags@1.0.0-alpha.107...@lunora/flags@1.0.0-alpha.108) (2026-12-24)
 
 - Merge commit from fork

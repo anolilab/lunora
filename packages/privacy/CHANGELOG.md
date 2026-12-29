@@ -1,3 +1,7 @@
+## @lunora/privacy [0.1.0-alpha.6](https://github.com/anolilab/lunora/compare/@lunora/privacy@0.1.0-alpha.5...@lunora/privacy@0.1.0-alpha.6) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/privacy [0.1.0-alpha.5](https://github.com/anolilab/lunora/compare/@lunora/privacy@0.1.0-alpha.4...@lunora/privacy@0.1.0-alpha.5) (2026-12-29)
 
 - fix(concurrency): make duplicate writes safe across requests and jobs (#2354)

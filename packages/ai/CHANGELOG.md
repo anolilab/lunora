@@ -1,3 +1,7 @@
+## @lunora/ai [0.1.0-alpha.6](https://github.com/anolilab/lunora/compare/@lunora/ai@0.1.0-alpha.5...@lunora/ai@0.1.0-alpha.6) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/ai [0.1.0-alpha.5](https://github.com/anolilab/lunora/compare/@lunora/ai@0.1.0-alpha.4...@lunora/ai@0.1.0-alpha.5) (2026-12-26)
 
 - fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)

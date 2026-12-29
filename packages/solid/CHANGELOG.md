@@ -1,3 +1,7 @@
+## @lunora/solid [1.0.0-alpha.313](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.312...@lunora/solid@1.0.0-alpha.313) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/solid [1.0.0-alpha.312](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.311...@lunora/solid@1.0.0-alpha.312) (2026-12-26)
 
 - fix(runtime,client): carry every error field over each transport that rebuilds an error (#2322)

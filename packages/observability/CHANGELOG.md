@@ -1,3 +1,7 @@
+## @lunora/observability [1.0.0-alpha.223](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.222...@lunora/observability@1.0.0-alpha.223) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/observability [1.0.0-alpha.222](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.221...@lunora/observability@1.0.0-alpha.222) (2026-12-27)
 
 - feat(studio): show how an app's MCP tools are used (#2346)

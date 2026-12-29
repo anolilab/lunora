@@ -1,3 +1,7 @@
+## @lunora/testing [1.0.0-alpha.361](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.360...@lunora/testing@1.0.0-alpha.361) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/testing [1.0.0-alpha.360](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.359...@lunora/testing@1.0.0-alpha.360) (2026-12-26)
 
 - feat(testing): resolve generated references in ctx.run* (#2303)

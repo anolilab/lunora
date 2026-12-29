@@ -1,3 +1,7 @@
+## @lunora/d1 [1.0.0-alpha.256](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.255...@lunora/d1@1.0.0-alpha.256) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/d1 [1.0.0-alpha.255](https://github.com/anolilab/lunora/compare/@lunora/d1@1.0.0-alpha.254...@lunora/d1@1.0.0-alpha.255) (2026-12-25)
 
 - fix(shard-engine): compare large whole-number doubles as REAL (#2248)

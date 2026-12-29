@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.333](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.332...@lunora/react@1.0.0-alpha.333) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/react [1.0.0-alpha.332](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.331...@lunora/react@1.0.0-alpha.332) (2026-12-29)
 
 - fix(concurrency): make duplicate writes safe across requests and jobs (#2354)

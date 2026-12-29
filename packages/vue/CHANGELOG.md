@@ -1,3 +1,7 @@
+## @lunora/vue [1.0.0-alpha.342](https://github.com/anolilab/lunora/compare/@lunora/vue@1.0.0-alpha.341...@lunora/vue@1.0.0-alpha.342) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/vue [1.0.0-alpha.341](https://github.com/anolilab/lunora/compare/@lunora/vue@1.0.0-alpha.340...@lunora/vue@1.0.0-alpha.341) (2026-12-26)
 
 - fix(runtime,client): carry every error field over each transport that rebuilds an error (#2322)

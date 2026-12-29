@@ -1,3 +1,7 @@
+## @lunora/hyperdrive [1.0.0-alpha.246](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.245...@lunora/hyperdrive@1.0.0-alpha.246) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/hyperdrive [1.0.0-alpha.245](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.244...@lunora/hyperdrive@1.0.0-alpha.245) (2026-12-25)
 
 - fix(sql-store): refuse undeclared fields in global table reads (#2247)

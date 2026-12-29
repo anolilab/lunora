@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.578](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.577...@lunora/cli@1.0.0-alpha.578) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/cli [1.0.0-alpha.577](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.576...@lunora/cli@1.0.0-alpha.577) (2026-12-26)
 
 - fix(cli): refuse a background dev start's bad flags before it claims the project (#2317)

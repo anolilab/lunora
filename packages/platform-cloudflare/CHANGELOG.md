@@ -1,3 +1,7 @@
+## @lunora/platform-cloudflare [1.0.0-alpha.130](https://github.com/anolilab/lunora/compare/@lunora/platform-cloudflare@1.0.0-alpha.129...@lunora/platform-cloudflare@1.0.0-alpha.130) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/platform-cloudflare [1.0.0-alpha.129](https://github.com/anolilab/lunora/compare/@lunora/platform-cloudflare@1.0.0-alpha.128...@lunora/platform-cloudflare@1.0.0-alpha.129) (2026-12-22)
 
 - release every package

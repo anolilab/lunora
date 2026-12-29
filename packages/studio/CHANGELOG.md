@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.425](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.424...@lunora/studio@1.0.0-alpha.425) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/studio [1.0.0-alpha.424](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.423...@lunora/studio@1.0.0-alpha.424) (2026-12-29)
 
 - fix(concurrency): make duplicate writes safe across requests and jobs (#2354)

@@ -1,3 +1,7 @@
+## @lunora/cloudflare-access [1.0.0-alpha.265](https://github.com/anolilab/lunora/compare/@lunora/cloudflare-access@1.0.0-alpha.264...@lunora/cloudflare-access@1.0.0-alpha.265) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/cloudflare-access [1.0.0-alpha.264](https://github.com/anolilab/lunora/compare/@lunora/cloudflare-access@1.0.0-alpha.263...@lunora/cloudflare-access@1.0.0-alpha.264) (2026-12-24)
 
 - feat(cli): sign in to Cloudflare Access with the OAuth device flow (#2227)

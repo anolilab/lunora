@@ -1,3 +1,7 @@
+## @lunora/astro [1.0.0-alpha.316](https://github.com/anolilab/lunora/compare/@lunora/astro@1.0.0-alpha.315...@lunora/astro@1.0.0-alpha.316) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/astro [1.0.0-alpha.315](https://github.com/anolilab/lunora/compare/@lunora/astro@1.0.0-alpha.314...@lunora/astro@1.0.0-alpha.315) (2026-12-24)
 
 - Merge commit from fork

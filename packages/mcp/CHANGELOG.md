@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.315](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.314...@lunora/mcp@1.0.0-alpha.315) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/mcp [1.0.0-alpha.314](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.313...@lunora/mcp@1.0.0-alpha.314) (2026-12-27)
 
 - feat(mcp): report every tool call to the app (#2345)

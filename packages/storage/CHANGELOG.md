@@ -1,3 +1,7 @@
+## @lunora/storage [1.0.0-alpha.183](https://github.com/anolilab/lunora/compare/@lunora/storage@1.0.0-alpha.182...@lunora/storage@1.0.0-alpha.183) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/storage [1.0.0-alpha.182](https://github.com/anolilab/lunora/compare/@lunora/storage@1.0.0-alpha.181...@lunora/storage@1.0.0-alpha.182) (2026-12-29)
 
 - fix(concurrency): make duplicate writes safe across requests and jobs (#2354)

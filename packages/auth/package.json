@@ -1,6 +1,6 @@
 {
     "name": "@lunora/auth",
-    "version": "1.0.0-alpha.309",
+    "version": "1.0.0-alpha.310",
     "description": "Auth for Lunora — a thin better-auth wrapper: email/password, OAuth, plugins, D1-backed",
     "keywords": [
         "auth",
@@ -164,8 +164,8 @@
     },
     "dependencies": {
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
-        "@lunora/values": "^1.0.0-alpha.103",
-        "@lunora/wire": "^1.0.0-alpha.10",
+        "@lunora/values": "^1.0.0-alpha.104",
+        "@lunora/wire": "^1.0.0-alpha.11",
         "@visulima/disposable-email-domains": "catalog:email",
         "@visulima/email-verifier": "catalog:email",
         "@visulima/free-email-domains": "catalog:email",
@@ -182,10 +182,10 @@
         "@better-auth/sso": "catalog:auth",
         "@cloudflare/vitest-plugin": "catalog:cloudflare",
         "@cloudflare/workers-types": "catalog:cloudflare",
-        "@lunora/config": "^1.0.0-alpha.516",
-        "@lunora/d1": "^1.0.0-alpha.252",
-        "@lunora/runtime": "^1.0.0-alpha.347",
-        "@lunora/server": "^1.0.0-alpha.341",
+        "@lunora/config": "^1.0.0-alpha.518",
+        "@lunora/d1": "^1.0.0-alpha.256",
+        "@lunora/runtime": "^1.0.0-alpha.349",
+        "@lunora/server": "^1.0.0-alpha.342",
         "@types/better-sqlite3": "catalog:tooling",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",

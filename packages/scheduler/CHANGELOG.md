@@ -1,3 +1,7 @@
+## @lunora/scheduler [1.0.0-alpha.188](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.187...@lunora/scheduler@1.0.0-alpha.188) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/scheduler [1.0.0-alpha.187](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.186...@lunora/scheduler@1.0.0-alpha.187) (2026-12-29)
 
 - fix(concurrency): make duplicate writes safe across requests and jobs (#2354)

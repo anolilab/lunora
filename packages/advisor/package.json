@@ -1,6 +1,6 @@
 {
     "name": "@lunora/advisor",
-    "version": "1.0.0-alpha.313",
+    "version": "1.0.0-alpha.314",
     "description": "Schema & query lints (splinter-style advisors) for Lunora, feeding the Studio Advisors view",
     "keywords": [
         "advisor",
@@ -59,12 +59,12 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/server": "^1.0.0-alpha.323",
+        "@lunora/server": "^1.0.0-alpha.342",
         "@visulima/cron-parser": "catalog:tooling"
     },
     "devDependencies": {
         "@codspeed/vitest-plugin": "catalog:test",
-        "@lunora/values": "^1.0.0-alpha.102",
+        "@lunora/values": "^1.0.0-alpha.104",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",

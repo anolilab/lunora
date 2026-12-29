@@ -1,3 +1,7 @@
+## @lunora/payment [1.0.0-alpha.295](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.294...@lunora/payment@1.0.0-alpha.295) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/payment [1.0.0-alpha.294](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.293...@lunora/payment@1.0.0-alpha.294) (2026-12-29)
 
 - fix(concurrency): make duplicate writes safe across requests and jobs (#2354)

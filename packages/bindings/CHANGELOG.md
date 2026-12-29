@@ -1,3 +1,7 @@
+## @lunora/bindings [1.0.0-alpha.161](https://github.com/anolilab/lunora/compare/@lunora/bindings@1.0.0-alpha.160...@lunora/bindings@1.0.0-alpha.161) (2026-12-29)
+
+- fix!: correct misreported failures and remove unused and duplicate code (#2361)
+
 ## @lunora/bindings [1.0.0-alpha.160](https://github.com/anolilab/lunora/compare/@lunora/bindings@1.0.0-alpha.159...@lunora/bindings@1.0.0-alpha.160) (2026-12-26)
 
 - fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)
