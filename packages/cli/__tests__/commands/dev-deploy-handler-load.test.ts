@@ -42,6 +42,15 @@ vi.mock(import("../../src/util/deploy-target-resolve"), async (importOriginal) =
     };
 });
 
+const missingNode = vi.hoisted(() => {
+    return { reason: undefined as string | undefined };
+});
+
+// What the lookup answers on a machine with Bun alone, which the one running this suite is not.
+vi.mock(import("../../src/util/workerd-node"), () => {
+    return { default: () => missingNode.reason };
+});
+
 const { execute, runDevCommand } = await import("../../src/commands/dev/handler");
 
 let workdir: string;
@@ -60,6 +69,7 @@ describe("lunora dev and the deploy handler", () => {
         // check; the foreground start is the one under test.
         vi.stubEnv("LUNORA_AGENT_MODE", "0");
         targetResolver.calls = 0;
+        missingNode.reason = undefined;
     });
 
     afterEach(() => {
@@ -98,6 +108,28 @@ describe("lunora dev and the deploy handler", () => {
         // The early check only reads: the incumbent's record is untouched.
         expect(readDevServerState(workdir)?.pid).toBe(other.pid);
     });
+
+    it.each([{ background: false }, { background: true }])(
+        "answers a running server without asking for Node, and asks before starting one (%o)",
+        async (options) => {
+            expect.assertions(3);
+
+            writeFileSync(join(workdir, "wrangler.jsonc"), `{ "name": "app", "main": "lunora/server.ts" }\n`);
+            writeDevServerState(workdir, { mode: "cli", pid: other.pid, startedAt: other.startedAt, url: "http://127.0.0.1:1" });
+            missingNode.reason = "no Node.js was found";
+
+            await expect(runExecute<DevOptions>(execute, { commandName: "dev", cwd: workdir, options })).resolves.toMatchObject({
+                code: EXIT_CODE.UNAVAILABLE,
+            });
+
+            rmSync(join(workdir, ".lunora"), { recursive: true });
+
+            await expect(runExecute<DevOptions>(execute, { commandName: "dev", cwd: workdir, options })).resolves.toMatchObject({
+                code: EXIT_CODE.MISSING_DEPENDENCY,
+            });
+            expect(readDevServerState(workdir)).toBeUndefined();
+        },
+    );
 
     it("provisions the bindings before the --remote-data sidecar copies wrangler.dev.jsonc", async () => {
         expect.assertions(1);

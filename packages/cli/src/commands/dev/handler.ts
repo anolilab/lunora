@@ -1237,18 +1237,11 @@ const validateStartFlags = (cwd: string, options: Pick<DevOptions, "apiSpec" | "
 };
 
 /**
- * Why this session cannot start, before anything is written or spawned, or `undefined`.
- *
- * The missing Node is asked for only on Cloudflare, whose dev server is wrangler's or the Cloudflare Vite plugin's: under Bun it
- * would start, report itself ready and answer every request with a 503.
+ * Refuse a new session on Cloudflare without Node, before anything is written or spawned. Its dev server is wrangler's or the
+ * Cloudflare Vite plugin's: under Bun it would start, report itself ready and answer every request with a 503. A session that
+ * already runs needs nothing from this one, so it is answered first.
  */
-const startRefusal = async (cwd: string, options: DevOptions, logger: Logger): Promise<{ code: number; message: string } | undefined> => {
-    const usageError = devFlagConflict(options) ?? remoteDataUsageError(cwd, options) ?? (await remoteDataConsentRefusal(cwd, options, logger));
-
-    if (usageError !== undefined) {
-        return { code: EXIT_CODE.USAGE, message: usageError };
-    }
-
+const refuseWithoutNode = (cwd: string, options: DevOptions, logger: Logger): { code: number } | undefined => {
     // Asked first: it answers at once on Node, and resolving the target loads every deploy driver.
     const missingNode = options.worker === false ? undefined : missingNodeForWorkerd();
 
@@ -1256,10 +1249,42 @@ const startRefusal = async (cwd: string, options: DevOptions, logger: Logger): P
         return undefined;
     }
 
-    return {
-        code: EXIT_CODE.MISSING_DEPENDENCY,
-        message: `${missingNode}. Install Node.js 22.15 or later, or run \`lunora dev --target node\`, which serves the app on Bun itself.`,
-    };
+    logger.error(`dev: ${missingNode}. Install Node.js 22.15 or later, or run \`lunora dev --target node\`, which serves the app on Bun itself.`);
+
+    return { code: EXIT_CODE.MISSING_DEPENDENCY };
+};
+
+/** Start the daemon and return, or answer for the one that already runs. */
+const startBackgroundSession = async (
+    session: { cwd: string; jsonLogs: boolean; logger: Logger; options: DevOptions; remote: boolean },
+    tunnel: ReturnType<typeof tunnelRequest>,
+): Promise<{ code: number }> => {
+    const { cwd, logger, options } = session;
+
+    // Before the start record is claimed and the daemon spawned: a refused flag must not leave `.lunora/dev.json` or a log behind.
+    validateStartFlags(cwd, options);
+
+    // A live record is answered, not overwritten: exit 0 when its server answers, 8 otherwise.
+    const existing = readLiveReportingExited(cwd, logger);
+
+    if (existing !== undefined) {
+        return { code: await answerExistingServer(logger, existing) };
+    }
+
+    const refusal = refuseWithoutNode(cwd, options, logger);
+
+    if (refusal !== undefined) {
+        return refusal;
+    }
+
+    // The daemon prints the tunnel's own warning into its log file, which
+    // nobody reads until something goes wrong — say it here, where the
+    // person who asked for a public URL is looking.
+    if (tunnel?.allowMail.length === 0) {
+        printPublicWarning(logger);
+    }
+
+    return startBackground(session);
 };
 
 /** `lunora dev` handler (lazy-loaded via the command's `loader`). */
@@ -1297,42 +1322,26 @@ const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ a
     // `resolveRemoteEnabled` in @lunora/config.
     // `--local` is the opposite request, so the two flags together are a usage
     // error; on its own it beats a remote default from the env or the config.
-    const refusal = await startRefusal(cwd, options, logger);
+    const usageError = devFlagConflict(options) ?? remoteDataUsageError(cwd, options) ?? (await remoteDataConsentRefusal(cwd, options, logger));
 
-    if (refusal !== undefined) {
-        logger.error(`dev: ${refusal.message}`);
+    if (usageError !== undefined) {
+        logger.error(`dev: ${usageError}`);
 
-        return { code: refusal.code };
+        return { code: EXIT_CODE.USAGE };
     }
 
     const tunnel = tunnelRequest(options);
     const remote = resolveDevRemote(cwd, options);
 
     if (!isDaemon && (options.background === true || agent !== undefined)) {
-        // Before the start record is claimed and the daemon spawned: a refused flag must not leave `.lunora/dev.json` or a log behind.
-        validateStartFlags(cwd, options);
-
-        // A live record is answered, not overwritten: exit 0 when its server answers, 8 otherwise.
-        const existing = readLiveReportingExited(cwd, logger);
-
-        if (existing !== undefined) {
-            return { code: await answerExistingServer(logger, existing) };
-        }
-
-        // The daemon prints the tunnel's own warning into its log file, which
-        // nobody reads until something goes wrong — say it here, where the
-        // person who asked for a public URL is looking.
-        if (tunnel?.allowMail.length === 0) {
-            printPublicWarning(logger);
-        }
-
-        return startBackground({ cwd, jsonLogs, logger, options, remote });
+        return startBackgroundSession({ cwd, jsonLogs, logger, options, remote }, tunnel);
     }
 
     const apiSpec = validateStartFlags(cwd, options);
 
     return (
         (await answerIncumbent(cwd, logger)) ??
+        refuseWithoutNode(cwd, options, logger) ??
         runDevCommand({
             apiSpec,
             cwd,
