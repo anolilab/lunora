@@ -104,7 +104,8 @@ export const authClient = createLunoraAuthClient(createAuthClient, {
      * The URL is what keeps the single-use token for the request that needs it:
      * without one, any auth call (a background session refetch) would spend it.
      * If you passed `endpoints` to the server's `captcha()`, pass the same list here:
-     * `captchaHeaders(url, { endpoints })`.
+     * `captchaHeaders(url, { endpoints })`. Add `basePath` if better-auth's mount path
+     * contains one of its wildcard entries.
      */
     fetchOptions: {
         onRequest: (context: { headers: Headers; url: URL | string }) => {
