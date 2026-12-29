@@ -1,3 +1,7 @@
+## @lunora/testing [1.0.0-alpha.362](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.361...@lunora/testing@1.0.0-alpha.362) (2026-12-29)
+
+- fix: correct regressions from the clean-up release (#2367)
+
 ## @lunora/testing [1.0.0-alpha.361](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.360...@lunora/testing@1.0.0-alpha.361) (2026-12-29)
 
 - fix!: correct misreported failures and remove unused and duplicate code (#2361)

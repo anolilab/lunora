@@ -1,3 +1,7 @@
+## @lunora/notify [1.0.0-alpha.133](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.132...@lunora/notify@1.0.0-alpha.133) (2026-12-29)
+
+- fix: correct regressions from the clean-up release (#2367)
+
 ## @lunora/notify [1.0.0-alpha.132](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.131...@lunora/notify@1.0.0-alpha.132) (2026-12-29)
 
 - fix!: correct misreported failures and remove unused and duplicate code (#2361)

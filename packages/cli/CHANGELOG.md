@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.579](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.578...@lunora/cli@1.0.0-alpha.579) (2026-12-29)
+
+- fix: correct regressions from the clean-up release (#2367)
+
 ## @lunora/cli [1.0.0-alpha.578](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.577...@lunora/cli@1.0.0-alpha.578) (2026-12-29)
 
 - fix!: correct misreported failures and remove unused and duplicate code (#2361)
