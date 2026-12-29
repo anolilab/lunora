@@ -22,12 +22,8 @@ DOCKER_BIN="$(dirname "$(command -v docker || echo /usr/bin/docker)")"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUN="${BUN:-$(command -v bun)}"
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/lunora-bun-XXXXXX")"
-SERVER_PID=""
 
 cleanup() {
-    if [[ -n "$SERVER_PID" ]]; then
-        kill "$SERVER_PID" 2>/dev/null || true
-    fi
     if [[ "${KEEP_SCRATCH:-0}" != "1" ]]; then
         rm -rf "$SCRATCH"
     fi

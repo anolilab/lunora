@@ -1,6 +1,7 @@
 /** `lunora dev --target node` in the scaffold, run by Bun in the background: serve, reload on an edit, stop. */
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
 
 import { checkClient, expectEqual } from "./client-check.mjs";
 
@@ -13,6 +14,25 @@ const list = async (url) => {
     });
 
     return (await response.json()).result?.channelId;
+};
+
+/** Resolves once the dev server logs that it serves an edit, and rejects when it logs that it cannot. */
+const reloaded = async (logFile) => {
+    const tail = spawn("tail", ["-n", "+1", "-f", logFile], { stdio: ["ignore", "pipe", "inherit"] });
+
+    try {
+        for await (const line of createInterface({ input: tail.stdout })) {
+            if (line.includes("node: reloaded")) {
+                return;
+            }
+
+            if (/node: (?:could not serve|reload failed|reload refused)/u.test(line)) {
+                throw new Error(line);
+            }
+        }
+    } finally {
+        tail.kill();
+    }
 };
 
 lunora("dev", "--target", "node", "--background");
@@ -33,18 +53,9 @@ try {
 
     writeFileSync(file, source.replace("return { channelId: args.channelId, messages };", "return { channelId: `edited ${args.channelId}`, messages };"));
 
-    let answer;
-
-    // The reload closes the port for a moment, so a refused connection is part of the wait.
-    for (let attempt = 0; attempt < 100 && answer !== "edited reload"; attempt += 1) {
-        await new Promise((resolve) => {
-            setTimeout(resolve, 100);
-        });
-        answer = await list(url).catch(() => undefined);
-    }
-
+    await reloaded(state.logFile);
+    expectEqual(await list(url), "edited reload", "an edited function is served after a reload");
     writeFileSync(file, source);
-    expectEqual(answer, "edited reload", "an edited function is served after a reload");
 } catch (error) {
     console.error(lunora("dev", "logs"));
 

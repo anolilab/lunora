@@ -12,6 +12,13 @@ export const expectEqual = (actual, expected, what) => {
     console.log("    ok: %s", what);
 };
 
+/** Whether a WebSocket frame is a subscription's result holding the message `text`. The channel's name holds it too. */
+const deliversMessage = (frame, text) => {
+    const { data, type } = JSON.parse(frame);
+
+    return type === "data" && data.messages.some((message) => message.text === text);
+};
+
 /** Resolves with the texts in `channelId` once `text` is among them. */
 const received = (client, channelId, text) =>
     new Promise((resolve, reject) => {
@@ -39,7 +46,7 @@ export const checkClient = async (project, url, text) => {
         constructor(...parameters) {
             super(...parameters);
             this.addEventListener("message", (event) => {
-                pushes += String(event.data).includes(text) ? 1 : 0;
+                pushes += deliversMessage(event.data, text) ? 1 : 0;
             });
         }
     };

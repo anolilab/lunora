@@ -50,23 +50,34 @@ const start = async () => {
     };
 };
 
-const stopFirst = await start();
+/** Run `work` against a started server, and stop it however that ends. Resolves with the server's exit code. */
+const withServer = async (work) => {
+    const stop = await start();
+    let code;
 
-await checkClient(project, url, "first-run");
-expectEqual(await stopFirst(), 0, "SIGTERM drained the server and it exited 0");
+    try {
+        await work();
+    } finally {
+        code = await stop();
+    }
 
-const stopSecond = await start();
-const response = await fetch(`${url}/_lunora/rpc`, {
-    body: JSON.stringify({ args: { channelId: "smoke-first-run" }, functionPath: "messages:list" }),
-    headers: { "content-type": "application/json" },
-    method: "POST",
+    return code;
+};
+
+expectEqual(await withServer(async () => checkClient(project, url, "first-run")), 0, "SIGTERM drained the server and it exited 0");
+
+await withServer(async () => {
+    const response = await fetch(`${url}/_lunora/rpc`, {
+        body: JSON.stringify({ args: { channelId: "smoke-first-run" }, functionPath: "messages:list" }),
+        headers: { "content-type": "application/json" },
+        method: "POST",
+    });
+    const { result } = await response.json();
+
+    expectEqual(
+        result.messages.map((message) => message.text),
+        ["first-run"],
+        "the data is there after a restart",
+    );
 });
-const { result } = await response.json();
-
-expectEqual(
-    result.messages.map((message) => message.text),
-    ["first-run"],
-    "the data is there after a restart",
-);
-await stopSecond();
 process.exit(0);

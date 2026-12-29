@@ -16,13 +16,12 @@ start() {
     docker run -d --name "$IMAGE" -p 127.0.0.1::8787 -v "$IMAGE:/data" -e LUNORA_ORIGIN_URL=http://localhost:8787 "$IMAGE" >/dev/null
     URL="http://$(docker port "$IMAGE" 8787/tcp | head -1)"
 
-    # The log line is the milestone; the port accepts connections only once it is printed.
-    for _ in $(seq 150); do
-        if docker logs "$IMAGE" 2>&1 | grep -q 'lunora: listening on'; then
+    # The port accepts connections only once this line is printed. The log ends when the container exits, which ends the loop.
+    while read -r line; do
+        if [[ "$line" == *'lunora: listening on'* ]]; then
             return
         fi
-        sleep 0.2
-    done
+    done < <(docker logs -f "$IMAGE" 2>&1)
     docker logs "$IMAGE" >&2
     exit 1
 }
