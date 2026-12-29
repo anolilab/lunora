@@ -3,6 +3,18 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-29T21:31:45.825Z",
+      "key": "@lunora/shard-engine@1.0.0-alpha.272"
+    },
+    {
+      "at": "2026-12-29T21:31:45.825Z",
+      "key": "@lunora/observability@1.0.0-alpha.224"
+    },
+    {
+      "at": "2026-12-29T21:31:45.825Z",
+      "key": "@lunora/do@1.0.0-alpha.366"
+    },
+    {
       "at": "2026-12-29T20:06:34.280Z",
       "key": "@lunora/config@1.0.0-alpha.519"
     },
@@ -389,20 +401,8 @@
     {
       "at": "2026-12-26T14:54:05.889Z",
       "key": "@lunora/svelte@1.0.0-alpha.341"
-    },
-    {
-      "at": "2026-12-26T14:54:05.889Z",
-      "key": "@lunora/vue@1.0.0-alpha.341"
-    },
-    {
-      "at": "2026-12-26T13:00:37.710Z",
-      "key": "@lunora/server@1.0.0-alpha.339"
-    },
-    {
-      "at": "2026-12-26T13:00:37.710Z",
-      "key": "@lunora/auth@1.0.0-alpha.307"
     }
   ],
-  "updatedAt": "2026-12-29T20:06:34.280Z",
+  "updatedAt": "2026-12-29T21:31:45.826Z",
   "version": 1
 }
