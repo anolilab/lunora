@@ -1399,37 +1399,51 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 });
             }
 
-            const installRun = (target: Record<string, unknown>, kind: typeof contextKind, depth: number, admitted: Record<string, unknown> = target): void => {
-                // The ctx a call made from `target` runs on: the same fields, with `run*`
-                // one level deeper. Parallel calls share it. `admitted` stays the ctx that
-                // opened the transaction, because `mutationContexts` and the deferral
-                // queues are keyed by that object.
-                let nested: Record<string, unknown> | undefined;
-                const nestedContext = (): Record<string, unknown> => {
-                    if (nested === undefined) {
-                        nested = Object.defineProperties({}, Object.getOwnPropertyDescriptors(target));
-                        installRun(nested, kind, depth + 1, admitted);
+            // Installs `run*` on `target` and returns the ctx to hand a call that runs at a given
+            // depth: the same fields, with `run*` that call back into `target`'s own and name their
+            // depth. `target` stays the one ctx that is watched for unawaited work and that
+            // `mutationContexts` and the deferral queues are keyed by. Parallel calls share a level.
+            const installRun = (target: Record<string, unknown>, kind: typeof contextKind, base: number): ((depth: number) => Record<string, unknown>) => {
+                const levels = new Map<number, Record<string, unknown>>();
+                const runFrom = (name: "runAction" | "runMutation" | "runQuery", depth: number): PropertyDescriptor => ({
+                    configurable: true,
+                    enumerable: true,
+                    value: (reference: FunctionReference, fnArgs: Record<string, unknown>, runOptions?: { untracked?: boolean }) =>
+                        (target[name] as (...args: unknown[]) => Promise<unknown>)(reference, fnArgs, runOptions, depth),
+                    writable: true,
+                });
+                const contextAt = (depth: number): Record<string, unknown> => {
+                    let level = levels.get(depth);
+
+                    if (level === undefined) {
+                        level = Object.defineProperties({}, {
+                            ...Object.getOwnPropertyDescriptors(target),
+                            runAction: runFrom("runAction", depth),
+                            runMutation: runFrom("runMutation", depth),
+                            runQuery: runFrom("runQuery", depth),
+                        }) as Record<string, unknown>;
+                        levels.set(depth, level);
                     }
 
-                    return nested;
+                    return level;
                 };
 
-                target.runAction = (reference: FunctionReference, fnArgs: Record<string, unknown>) => {
+                target.runAction = (reference: FunctionReference, fnArgs: Record<string, unknown>, _runOptions?: unknown, depth = base) => {
                     // The callee runs inside this invocation, so its marked arguments are scrubbed here too.
                     this.admitSensitiveArgs(options.sensitive, reference.__lunoraRef, fnArgs);
 
-                    return dispatchRun("action", reference.__lunoraRef, fnArgs, nestedContext(), depth, kind);
+                    return dispatchRun("action", reference.__lunoraRef, fnArgs, contextAt(depth + 1), depth, kind);
                 };
                 // The composed mutation runs under the SAME wrapper the top-level RPC
                 // uses, so "do the transactional work in a mutation and call it from the
                 // action" — the recipe the docs give for atomicity — actually is atomic.
-                target.runMutation = (reference: FunctionReference, fnArgs: Record<string, unknown>) => {
+                target.runMutation = (reference: FunctionReference, fnArgs: Record<string, unknown>, _runOptions?: unknown, depth = base) => {
                     this.admitSensitiveArgs(options.sensitive, reference.__lunoraRef, fnArgs);
                     // An action can start sibling mutations concurrently. Each owns its
                     // context and deferral queues; only calls from an admitted mutation
                     // inherit that mutation's transaction.
-                    const mutationCtx: Record<string, unknown> = this.mutationContexts.has(admitted)
-                        ? admitted
+                    const mutationCtx: Record<string, unknown> = this.mutationContexts.has(target)
+                        ? target
                         : (() => {
                             const mutationScheduler = withDeferredSchedules(schedulerBase, this.scheduleOutbox(), () => caller.userId, this.currentShardKey());
                             const mutationDatabase = makeDatabaseContext(mutationScheduler, "mutation");
@@ -1461,14 +1475,14 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                             return composed;
                         })();
                     // A nested call rides its caller's span, which already has one.
-                    const ridesSpan = mutationCtx === admitted;
+                    const ridesSpan = mutationCtx === target;
                     const spanCaller = ridesSpan ? undefined : composedCaller();
 
                     if (!ridesSpan) {
                         installRun(mutationCtx, kind, depth + 1);
                     }
 
-                    return dispatchRun("mutation", reference.__lunoraRef, fnArgs, ridesSpan ? nestedContext() : mutationCtx, depth, kind, async (work) => this.runMutationTransaction(mutationCtx, work, spanCaller));
+                    return dispatchRun("mutation", reference.__lunoraRef, fnArgs, ridesSpan ? contextAt(depth + 1) : mutationCtx, depth, kind, async (work) => this.runMutationTransaction(mutationCtx, work, spanCaller));
                 };
                 // `ctx.runQuery(ref, args, { untracked: true })` runs the sub-query on
                 // its OWN query context, built without the subscription's read-footprint
@@ -1483,8 +1497,8 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 // to the shared per-request fields, which a concurrent RPC may have
                 // re-set, and an RLS-scoped sub-query would then read as the wrong user
                 // from the wrong address. A tracked call runs on
-                // `nestedContext()` from a query, and on `queryContext()` below from any other kind.
-                target.runQuery = (reference: FunctionReference, fnArgs: Record<string, unknown>, runOptions?: { untracked?: boolean }) => {
+                // `contextAt` from a query, and on `queryContext` below from any other kind.
+                target.runQuery = (reference: FunctionReference, fnArgs: Record<string, unknown>, runOptions?: { untracked?: boolean }, depth = base) => {
                     this.admitSensitiveArgs(options.sensitive, reference.__lunoraRef, fnArgs);
 
                     return dispatchRun(
@@ -1494,12 +1508,14 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                         runOptions?.untracked === true
                             ? this.buildCtx({ bookmarks: options.bookmarks, functionPath: options.functionPath, headroom: options.headroom, identity: caller, kind: "query", readBookmark: options.readBookmark, runDepth: depth + 1, scope: options.scope, sensitive: options.sensitive, trusted: options.trusted })
                             : kind === "query"
-                              ? nestedContext()
-                              : queryContext(),
+                              ? contextAt(depth + 1)
+                              : queryContext(depth + 1),
                         depth,
                         kind,
                     );
                 };
+
+                return contextAt;
             };
 
             // A query composed from a mutation or action runs on a QUERY view of
@@ -1513,15 +1529,15 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             // be overridden here too.
             // Copied by descriptor so the `ip` getter is carried over, not read.
             // Built on the first composed call only; a query ctx never needs one.
-            let queryView: Record<string, unknown> | undefined;
-            const queryContext = (): Record<string, unknown> => {
-                if (queryView === undefined) {
+            let queryContextAt: ((depth: number) => Record<string, unknown>) | undefined;
+            const queryContext = (depth: number): Record<string, unknown> => {
+                if (queryContextAt === undefined) {
                     const descriptors: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(ctx);
                     delete descriptors.events;
                     // Writable and configurable, like the plain fields they replace.
                     const field = (value: unknown): PropertyDescriptor => ({ configurable: true, enumerable: true, value, writable: true });
 
-                    queryView = Object.defineProperties({}, {
+                    const queryView = Object.defineProperties({}, {
                         ...descriptors,
                         fetch: field(refuseFetch),
                         origin: field(undefined),
@@ -1530,10 +1546,10 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                         scheduler: field(schedulerBase),
                         storage: field(makeStorage()),
                     }) as Record<string, unknown>;
-                    installRun(queryView, "query", 1);
+                    queryContextAt = installRun(queryView, "query", depth);
                 }
 
-                return queryView;
+                return queryContextAt(depth);
             };
 
             // On a `--remote-data` mirror, the calls a rolled-back capture cannot hold back are refused here.
