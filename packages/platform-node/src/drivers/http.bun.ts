@@ -7,7 +7,7 @@
  * - Nothing reports that a response has been written, which a drain has to wait for.
  */
 
-import type { ServerWebSocket } from "bun";
+import type { Server, ServerWebSocket } from "bun";
 import { serve } from "bun";
 
 import type { DrainOptions, DrainResult } from "../drain-deadline";
@@ -33,8 +33,11 @@ import type { StartHttpListener } from "./http-types";
  */
 const UNGUARDED_BODY_BYTES = 1_048_576;
 
-/** How often a drain looks whether the responses it waits for have left. Bun counts them and announces nothing. */
+/** How often a drain looks whether the responses it waits for have left. Bun can be asked, and announces nothing. */
 const FLUSH_POLL_MS = 5;
+
+/** Answered requests are swept once this many are kept, then at twice what survived. Low, because each holds its request's body. */
+const SWEEP_FLOOR = 16;
 
 /** The largest value Bun takes. The ceiling on what a slow client may have waiting is the socket pair's, which closes with a reason. */
 const NO_BACKPRESSURE_LIMIT = 2_147_483_647;
@@ -139,41 +142,6 @@ const afterRefusal = (response: Response, drained: Promise<void>): Response => {
     );
 };
 
-/** `response`, an event stream, with `onEnd` called once it ends from either side. */
-const watchEventStream = (response: Response, onEnd: () => void): Response => {
-    const reader = response.body?.getReader();
-
-    if (reader === undefined) {
-        onEnd();
-
-        return response;
-    }
-
-    const body = new ReadableStream<Uint8Array>({
-        async cancel(reason) {
-            onEnd();
-            await reader.cancel(reason);
-        },
-        async pull(controller) {
-            try {
-                const next = await reader.read();
-
-                if (next.done) {
-                    onEnd();
-                    controller.close();
-                } else {
-                    controller.enqueue(next.value);
-                }
-            } catch (error) {
-                onEnd();
-                controller.error(error);
-            }
-        },
-    });
-
-    return new Response(body, response);
-};
-
 const hasOpenEndedBody = (request: Request): boolean => {
     if (request.body === null) {
         return false;
@@ -237,17 +205,18 @@ class BunSocketTransport implements NodeSocketTransport {
     }
 }
 
-/** A request whose handler has not returned yet. */
-interface RunningRequest {
+/** A request whose handler is running, or whose response may still be on its way out. */
+interface OpenRequest {
+    answered: Promise<void>;
+    /** Whether the client is still owed something. */
+    isOpen: () => boolean;
     label: () => string;
-    settled: Promise<void>;
 }
 
 // eslint-disable-next-line @typescript-eslint/require-await -- `Bun.serve` listens before it returns; the Node driver has to wait for that
 const startHttpListener: StartHttpListener = async ({ fetch, host, origin: configured, port, takeUpgradeClient }) => {
-    const running = new Set<RunningRequest>();
-    /** Event streams still open: endless by design, so a drain does not wait for them. */
-    let eventStreams = 0;
+    const requests = new Set<OpenRequest>();
+    let sweepAt = SWEEP_FLOOR;
     let draining = false;
     let stopped: Promise<void> | undefined;
     const sockets = new Map<BunSocketTransport, () => void>();
@@ -304,37 +273,49 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
             return afterRefusal(response, refused);
         }
 
-        const final = draining ? lastOnConnection(response) : response;
+        return draining ? lastOnConnection(response) : response;
+    };
 
-        if (!isEventStream(final)) {
-            return final;
+    /** Track `incoming` until its response is written. Nothing reports that, so finished ones are dropped as others arrive. */
+    const track = (incoming: Request, listener: Server<BunSocketTransport>): { answer: () => void; entry: OpenRequest } => {
+        if (requests.size >= sweepAt) {
+            for (const entry of requests) {
+                if (!entry.isOpen()) {
+                    requests.delete(entry);
+                }
+            }
+
+            sweepAt = Math.max(SWEEP_FLOOR, requests.size * 2);
         }
 
-        eventStreams += 1;
-
-        let open = true;
-
-        return watchEventStream(final, () => {
-            if (open) {
-                open = false;
-                eventStreams -= 1;
-            }
+        let running = true;
+        let finish: () => void = () => {};
+        const answered = new Promise<void>((resolve) => {
+            finish = resolve;
         });
+        const entry: OpenRequest = {
+            answered,
+            // Bun forgets the address of a request once its response is written or its client is gone.
+            isOpen: () => running || listener.requestIP(incoming) !== null,
+            label: () => describeRequest(incoming.method, targetOf(incoming.url)),
+        };
+
+        requests.add(entry);
+
+        return {
+            answer: () => {
+                running = false;
+                finish();
+            },
+            entry,
+        };
     };
 
     const server = serve<BunSocketTransport>({
         // Bun's own error page, on by default outside production, would show the client source and a stack.
         development: false,
         fetch: async (incoming, listener) => {
-            let finish: () => void = () => {};
-            const entry: RunningRequest = {
-                label: () => describeRequest(incoming.method, targetOf(incoming.url)),
-                settled: new Promise<void>((resolve) => {
-                    finish = resolve;
-                }),
-            };
-
-            running.add(entry);
+            const { answer: answered, entry } = track(incoming, listener);
 
             try {
                 let refused: Promise<void> | undefined;
@@ -359,6 +340,11 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
                 }
 
                 if (incoming.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+                    // Endless by design, so a drain does not wait for one.
+                    if (isEventStream(response)) {
+                        requests.delete(entry);
+                    }
+
                     return answer(response, refused);
                 }
 
@@ -377,10 +363,11 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
                     return new Response("Bad Request", { headers: { connection: "close" }, status: 400 });
                 }
 
+                requests.delete(entry);
+
                 return undefined;
             } finally {
-                running.delete(entry);
-                finish();
+                answered();
             }
         },
         hostname: host,
@@ -438,14 +425,15 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
             stopped.catch(() => undefined);
 
             // Only what was in flight when the drain began: traffic that keeps arriving on open connections cannot extend it.
-            const inFlight = [...running];
+            const inFlight = [...requests];
+            // One that turned out to be an event stream or a socket is no longer tracked.
+            const unfinished = (): OpenRequest[] => inFlight.filter((entry) => requests.has(entry) && entry.isOpen());
             let expired = false;
 
             const flushed = async (): Promise<void> => {
-                await Promise.all(inFlight.map(async (entry) => entry.settled));
+                await Promise.all(inFlight.map(async (entry) => entry.answered));
 
-                // What is left after the handlers still running and the event streams is being written.
-                while (!expired && server.pendingRequests > running.size + eventStreams) {
+                while (!expired && unfinished().length > 0) {
                     // eslint-disable-next-line no-await-in-loop -- a poll
                     await new Promise((resolve) => {
                         setTimeout(resolve, FLUSH_POLL_MS);
@@ -457,9 +445,7 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
             expired = true;
             deadline.cancel();
 
-            return settled
-                ? { failed: [], pending: [], timedOut: false }
-                : drainTimedOut(inFlight.filter((entry) => running.has(entry)).map((entry) => entry.label()));
+            return settled ? { failed: [], pending: [], timedOut: false } : drainTimedOut(unfinished().map((entry) => entry.label()));
         },
         origin: `http://${urlHost(host)}:${String(server.port)}`,
     };

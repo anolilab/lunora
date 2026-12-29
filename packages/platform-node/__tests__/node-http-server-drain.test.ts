@@ -320,6 +320,43 @@ describe("createNodeHttpServer drain", () => {
         }
     });
 
+    it("names a response still being written at the deadline, though its handler returned before the drain", async () => {
+        expect.assertions(1);
+
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        const { fire, timer } = manualTimer();
+        const server = await createNodeHttpServer({
+            fetch: (request) =>
+                request.url.endsWith("/done")
+                    ? new Response("done")
+                    : new Response(
+                          new ReadableStream({
+                              start: (controller) => {
+                                  controller.enqueue(new TextEncoder().encode("first "));
+                              },
+                          }),
+                      ),
+        });
+
+        try {
+            const done = await fetch(`${server.origin}/done`);
+
+            await done.text();
+            // Headers are here, so the handler has returned, and the body never ends.
+            await fetch(`${server.origin}/export`);
+
+            const drained = server.drain({ timer });
+
+            await turn();
+            fire();
+
+            await expect(drained).resolves.toStrictEqual({ failed: [], pending: ["GET /export"], timedOut: true });
+        } finally {
+            await server.close();
+        }
+    });
+
     it("refuses an invalid timeout before it stops anything, so the server keeps serving", async () => {
         expect.assertions(2);
 

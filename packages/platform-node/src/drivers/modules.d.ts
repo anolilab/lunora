@@ -32,9 +32,9 @@ declare module "bun" {
     }
 
     export interface Server<Data> {
-        /** Requests whose response has not reached the socket in full, handlers still running included. WebSockets are not counted. */
-        readonly pendingRequests: number;
         readonly port: number;
+        /** The client's address, or `null` once the response has reached the socket in full or the client is gone. */
+        requestIP: (request: Request) => { address: string } | null;
         /** Stop listening. Resolves once every connection has ended, which `true` does at once. */
         stop: (closeActiveConnections?: boolean) => Promise<void>;
         upgrade: (request: Request, options: { data: Data }) => boolean;
