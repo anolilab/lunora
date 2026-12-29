@@ -494,6 +494,8 @@ prose is not. New codes are added over time; treat an unknown one as advisory.
 | `paid-product-bound`                  | info  | A metered product (Workers AI, Browser Rendering, Images) is bound; only an account budget alert caps it.                    |
 | `paid-product-unknown`                | info  | Argo Smart Routing and Log Explorer enablement is a dashboard setting, which lunora cannot read.                             |
 | `r2-lifecycle-unset`                  | info  | An R2 bucket may lack an abort-incomplete-multipart lifecycle rule.                                                          |
+| `runtime-bun-ok`                      | pass  | The CLI runs on a supported Bun release.                                                                                     |
+| `runtime-bun-unsupported`             | fail  | The CLI runs on a Bun older than the oldest supported release.                                                               |
 | `scheduler-origin-missing`            | warn  | A `SchedulerDO` is declared but `LUNORA_ORIGIN_URL` is missing from wrangler.                                                |
 | `schema-unreadable`                   | fail  | `lunora/schema.ts` could not be parsed, so schema-derived checks were skipped.                                               |
 | `service-identity-caller-key-missing` | warn  | `incomingCalls` accepts an app whose public key `LUNORA_SERVICE_CALLER_KEYS` does not hold, so its calls are refused.        |

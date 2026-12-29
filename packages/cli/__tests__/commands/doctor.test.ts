@@ -11,6 +11,7 @@ import { DOCTOR_CODES, execute, runDoctor, runDoctorCommand } from "../../src/co
 import type { DoctorOptions } from "../../src/commands/doctor/index";
 import type { Logger } from "../../src/util/logger";
 import { setCommandLogger } from "../../src/util/logger";
+import MINIMUM_BUN_VERSION from "../../src/util/runtime-support";
 import { runExecute } from "../helpers/execute";
 
 /** Run async `body` while capturing everything written to `process.stdout`. */
@@ -131,6 +132,27 @@ describe("runDoctor", () => {
 
         expect(result.code).toBe(1);
         expect(result.findings.some((finding) => finding.level === "fail" && /placeholder database_id/u.test(finding.message))).toBe(true);
+    });
+
+    it("fails on a Bun older than the supported one, passes on a newer one, and says nothing on Node", async () => {
+        expect.assertions(4);
+
+        seed(workdir, PLACEHOLDER_WRANGLER);
+
+        const bunFindings = async (bunVersion?: string): Promise<{ code: string; level: string }[]> => {
+            const { findings } = await runDoctor({ ...(bunVersion === undefined ? {} : { bunVersion }), cwd: workdir, logger: makeLogger().logger });
+
+            return findings
+                .filter(({ code }) => code.startsWith("runtime-bun"))
+                .map(({ code, level }) => {
+                    return { code, level };
+                });
+        };
+
+        await expect(bunFindings("1.4.4")).resolves.toStrictEqual([{ code: "runtime-bun-unsupported", level: "fail" }]);
+        await expect(bunFindings(MINIMUM_BUN_VERSION)).resolves.toStrictEqual([{ code: "runtime-bun-ok", level: "pass" }]);
+        await expect(bunFindings("1.10.0")).resolves.toStrictEqual([{ code: "runtime-bun-ok", level: "pass" }]);
+        await expect(bunFindings()).resolves.toStrictEqual(process.versions["bun"] === undefined ? [] : [{ code: "runtime-bun-ok", level: "pass" }]);
     });
 
     it("points the placeholder failure at the variable that supplies the id", async () => {

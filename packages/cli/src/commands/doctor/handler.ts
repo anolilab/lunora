@@ -41,6 +41,7 @@ import effectiveEnvironment from "../../util/effective-environment";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import isInsideDirectory from "../../util/path-containment";
+import MINIMUM_BUN_VERSION from "../../util/runtime-support";
 import { createMetadataIndexArgs, metadataTypeFor } from "../../util/vectorize-metadata";
 import checkAi from "./ai-checks";
 import checkCimdFetchFlag from "./cimd-checks";
@@ -107,6 +108,8 @@ const DOCTOR_CODES = [
     "paid-product-bound",
     "paid-product-unknown",
     "r2-lifecycle-unset",
+    "runtime-bun-ok",
+    "runtime-bun-unsupported",
     "scheduler-origin-missing",
     "schema-unreadable",
     "service-identity-caller-key-missing",
@@ -156,6 +159,9 @@ interface DoctorResult {
 }
 
 interface RunDoctorOptions {
+    /** The Bun release running the CLI (defaults to this process's own, `undefined` on Node). Overridable so the check is testable. */
+    bunVersion?: string;
+
     cwd?: string;
 
     /** The wrangler environment whose `.dev.vars.<env>` is checked, as `lunora env --env <name>` reads it; the bare `.dev.vars` when absent. */
@@ -170,14 +176,17 @@ interface RunDoctorOptions {
      * process, the same seam `cwd` provides for the filesystem checks.
      */
     executablePath?: string;
-
     /** The `fetch` the account checks call the Cloudflare API with — injectable so tests stay offline. */
     fetch?: typeof globalThis.fetch;
+
     logger: Logger;
 
     /** Exit 1 on a warning too, so a CI job can gate on `.dev.vars` and the other advisories. */
     strict?: boolean;
 }
+
+/** The version of Bun this CLI runs on, or `undefined` on Node. */
+const runningBunVersion = (): string | undefined => process.versions["bun"];
 
 /**
  * Read + parse the wrangler config for the project, or `undefined` when absent
@@ -288,6 +297,29 @@ const checkWrangler = (
             message: shardError,
         });
     }
+};
+
+/**
+ * The Bun release the CLI runs on, against the oldest one Lunora supports. Says nothing on Node, whose range npm checks from
+ * `engines`: Bun does not enforce that field.
+ */
+const checkBunVersion = (version: string | undefined, findings: Finding[]): void => {
+    if (version === undefined) {
+        return;
+    }
+
+    if (version.localeCompare(MINIMUM_BUN_VERSION, "en", { numeric: true }) < 0) {
+        findings.push({
+            code: "runtime-bun-unsupported",
+            fix: "Run `bun upgrade`, or run the CLI on Node.",
+            level: "fail",
+            message: `this CLI runs on Bun ${version}; Lunora supports Bun ${MINIMUM_BUN_VERSION} and later.`,
+        });
+
+        return;
+    }
+
+    findings.push({ code: "runtime-bun-ok", level: "pass", message: `this CLI runs on Bun ${version} (${MINIMUM_BUN_VERSION} or later is supported).` });
 };
 
 /**
@@ -1156,6 +1188,7 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
     // One memo for the run: the wrangler validator, the vector-index check and binding inference each need the schema facts.
     const cache = createDiscoveryCache();
 
+    checkBunVersion(options.bunVersion ?? runningBunVersion(), findings);
     checkWrangler(cwd, schemaDirectory, parsed, path, findings, cache);
     checkCloudflareCliConfig(cwd, findings);
     checkD1Placeholders(cwd, parsed, findings);
