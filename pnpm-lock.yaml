@@ -3402,9 +3402,6 @@ importers:
 
   packages/advisor:
     dependencies:
-      '@lunora/errors':
-        specifier: workspace:*
-        version: link:../errors
       '@lunora/server':
         specifier: workspace:*
         version: link:../server

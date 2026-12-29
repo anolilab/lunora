@@ -35,13 +35,7 @@ export default createTemplate({
         description: "Scaffold the feature-flags singleton in lunora/flags.ts (refuses if it already exists)",
         name: "lunora-flags",
     },
-    options: {
-        name: {
-            prompt: "Optional label for the flags config (unused — flags.ts is a singleton)",
-            required: false,
-            type: "string",
-        },
-    },
+    options: {},
     produce: ({ builtins }) => {
         const flagsPath = join(builtins.dest_dir, "lunora", "flags.ts");
 

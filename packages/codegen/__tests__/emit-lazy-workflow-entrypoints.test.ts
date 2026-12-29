@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import type { Plugin } from "esbuild";
 import { build } from "esbuild";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { emitAgents, emitWorkflows } from "../src/emit";
 import type { AgentIR, WorkflowIR } from "../src/ir";
+import stubPlugin from "./_helpers/stub-plugin";
 
 /**
  * With the lazy registry the generated `WorkflowEntrypoint` classes stay exported (wrangler binds
@@ -34,16 +34,6 @@ const STUBS: Record<string, string> = {
     "@lunora/workflow/do": `export default class LunoraWorkflow { constructor(ctx, env, definition, exportName) { this.definition = definition; this.exportName = exportName; } }`,
 };
 
-const stubs: Plugin = {
-    name: "generated-entrypoint-stubs",
-    setup(pluginBuild) {
-        pluginBuild.onResolve({ filter: /.*/ }, (arguments_) => (arguments_.path in STUBS ? { namespace: "stub", path: arguments_.path } : undefined));
-        pluginBuild.onLoad({ filter: /.*/, namespace: "stub" }, (arguments_) => {
-            return { contents: STUBS[arguments_.path], loader: "js" };
-        });
-    },
-};
-
 type EntrypointClass = new (ctx: unknown, env: unknown) => { definition: unknown; exportName: string };
 
 const load = async (source: string): Promise<{ module: Record<string, EntrypointClass>; trace: Trace }> => {
@@ -58,7 +48,7 @@ const load = async (source: string): Promise<{ module: Record<string, Entrypoint
         logLevel: "silent",
         outfile,
         platform: "neutral",
-        plugins: [stubs],
+        plugins: [stubPlugin(STUBS)],
         stdin: { contents: source, loader: "ts", resolveDir: scratch },
     });
 

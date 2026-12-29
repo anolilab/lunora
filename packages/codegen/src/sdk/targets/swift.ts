@@ -56,12 +56,10 @@
  */
 
 import type { SchemaPath, SdkMethod, SdkNamespace } from "../spec";
-import { argsChoice, commentText, generatedHeaderLines, stringLiteral, toPascalCase } from "../spec";
+import { argsChoice, commentedHeader, commentText, stringLiteral, toPascalCase } from "../spec";
 import type { SdkRenderInput, SdkTarget } from "../target";
 
-const GENERATED_HEADER = `${generatedHeaderLines("swift")
-    .map((line) => `// ${line}`)
-    .join("\n")}\n\n`;
+const GENERATED_HEADER = commentedHeader("swift", "//");
 
 /** Where the generated target's sources live, as SwiftPM's convention requires. */
 const SURFACE_TARGET_DIRECTORY = "Sources/LunoraApi";
@@ -192,10 +190,6 @@ const swiftPayload = (method: SdkMethod): string =>
 
 /** One function as a method posting the RPC envelope. */
 const renderCall = (method: SdkMethod): string => {
-    // A function whose args no model can express (a `v.bigint()`/`v.bytes()` schema, or
-    // a shape this backend could not name) still TAKES arguments — wire-shaped ones.
-    // Dropping the parameter made those functions uncallable with arguments, which is
-    // what the JVM targets already got right.
     const parameters = argsChoice(method, {
         none: "shardKey: String? = nil",
         typed: (type) => `_ args: ${type}, shardKey: String? = nil`,

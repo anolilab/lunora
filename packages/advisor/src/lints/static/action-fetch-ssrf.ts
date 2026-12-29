@@ -1,5 +1,6 @@
-import emit from "../../finding";
+import type { AdvisorArgumentDerivedFetch } from "../../argument-derived-fetches";
 import type { Lint } from "../../types";
+import { makeArgumentDerivedSinkLint } from "../argument-derived-sink";
 import { callSiteFields, callSiteWhere } from "../helpers";
 
 /**
@@ -18,30 +19,21 @@ import { callSiteFields, callSiteWhere } from "../helpers";
  * (`context.argumentDerivedFetches`); a runtime caller flags nothing. One finding per
  * arg-derived `ctx.fetch` call.
  */
-const actionFetchSsrf: Lint = {
+const actionFetchSsrf: Lint = makeArgumentDerivedSinkLint<AdvisorArgumentDerivedFetch>({
+    cacheKey: (fetchCall) => `action_fetch_ssrf:${fetchCall.file}:${fetchCall.line.toString()}`,
     categories: ["SECURITY"],
     description:
         "An action's `ctx.fetch(url)` fetches a URL derived from the handler's `args`. `ctx.fetch` applies no host allowlist, so request-controlled URLs let a caller reach cloud metadata endpoints or internal services — server-side request forgery.",
+    detail: (fetchCall) =>
+        `\`ctx.fetch\` in ${callSiteWhere(fetchCall)} fetches a URL derived from \`args\` — a server-side request forgery vector. Validate the URL against a host allowlist and reject private/link-local targets before fetching.`,
     facing: "EXTERNAL",
+    getAccesses: (context) => context.argumentDerivedFetches,
     level: "ERROR",
+    metadata: callSiteFields,
     name: "action_fetch_ssrf",
     remediation:
         "Validate the URL against an allowlist of expected hosts before fetching, and reject private, loopback, and link-local addresses (notably `169.254.169.254`). Never pass request input straight to `ctx.fetch`.",
-    run: (context) => {
-        if (context.argumentDerivedFetches === undefined) {
-            return [];
-        }
-
-        return context.argumentDerivedFetches.map((fetchCall) =>
-            emit(actionFetchSsrf, {
-                cacheKey: `action_fetch_ssrf:${fetchCall.file}:${fetchCall.line.toString()}`,
-                detail: `\`ctx.fetch\` in ${callSiteWhere(fetchCall)} fetches a URL derived from \`args\` — a server-side request forgery vector. Validate the URL against a host allowlist and reject private/link-local targets before fetching.`,
-                metadata: { ...callSiteFields(fetchCall) },
-            }),
-        );
-    },
-    source: "static",
     title: "Possible SSRF from arg-derived ctx.fetch URL",
-};
+});
 
 export default actionFetchSsrf;

@@ -56,12 +56,8 @@ if [ "$#" -gt 0 ]; then
         fi
     done
 else
-    # `grep -l` exits 1 when nothing matches, and under `set -e` + `pipefail` that
-    # status propagates out of the assignment and kills the script BEFORE the
-    # diagnostic below — so the "nothing to run" branch was unreachable and the
-    # failure was a bare exit 1 with no output. Capture the status instead, and keep
-    # 1 ("no match", explained below) distinct from 2 (a real grep failure, e.g. an
-    # unreadable tree), which must not be reported as an empty repo.
+    # Capture grep's status so `set -e`/`pipefail` cannot kill the script before the diagnostic:
+    # 1 is "no match" (explained below), 2 is a real grep failure, not an empty repo.
     set +e
     # Only paths that exist: an unmatched glob is passed to grep literally, and grep then exits 2.
     configs=()

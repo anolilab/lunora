@@ -4,12 +4,12 @@ import { Node, SyntaxKind } from "ts-morph";
 import { suppressionRuleOf } from "../advisor-suppressions";
 import type { ProcedureMiddlewareIR } from "../ir";
 import { argumentNames, procedureArgumentObjects } from "../procedure-argument-objects";
-import { declarationLineOf, descendantsOfKind, findObjectProperty, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
+import { declarationLineOf, descendantsOfKind, findObjectProperty, flatMapLunoraSources } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { builderChainSteps, resolveUseArgumentCall } from "./builder-chain";
 import { calleeName } from "./callee";
 import { contextSurfaceNodesIn, contextSurfacePathOf, isContextIdentifier } from "./context-root";
-import { isDatabaseAccessor } from "./database-calls";
+import { isDatabaseAccessor, isDatabaseMethodCall } from "./database-calls";
 import { chainCarriesServerMarker, classifyProcedureCall } from "./functions/classify-procedure-call";
 import { facadeWriteOf } from "./write-target";
 
@@ -222,8 +222,6 @@ const isByNameUserTableInsert = (call: CallExpression): boolean => {
 
     // A no-substitution template literal (`` `users` ``) is a usable table-name
     // argument too, not just a string literal — both expose `getLiteralText()`.
-    // Missing this let `ctx.db.insert(\`users\`, row)` read as `writesUserTable:
-    // false`, clearing the security feeders as if the write wasn't there.
     if (!tableArgument || !(Node.isStringLiteral(tableArgument) || Node.isNoSubstitutionTemplateLiteral(tableArgument))) {
         return false;
     }
@@ -307,19 +305,6 @@ const isFanOutCall = (call: CallExpression): boolean => {
     return surface?.length === 1 && FANOUT_SURFACES.has(surface[0] ?? "");
 };
 
-/** True when `call` is a `ctx.db.insertManyUnsafe(...)` / `db.insertManyUnsafe(...)` — the validator/trigger-bypassing bulk insert. */
-const isUnsafeInsert = (call: CallExpression): boolean => {
-    const callee = call.getExpression();
-
-    if (!Node.isPropertyAccessExpression(callee) || callee.getName() !== "insertManyUnsafe") {
-        return false;
-    }
-
-    const receiver = callee.getExpression();
-
-    return isDatabaseAccessor(receiver);
-};
-
 /** AI SDK text/object generation helpers (re-exported from `@lunora/ai`) that accept a `maxOutputTokens` bound. */
 const AI_GENERATION_CALLEES = new Set(["generateObject", "generateText", "streamObject", "streamText"]);
 
@@ -340,9 +325,7 @@ const isAiGeneration = (call: CallExpression): boolean => {
  * spread source — so it fails open too, matching the sibling config readers.
  */
 const isUnboundedAiGeneration = (call: CallExpression): boolean => {
-    const name = calleeName(call.getExpression());
-
-    if (name === undefined || !AI_GENERATION_CALLEES.has(name)) {
+    if (!isAiGeneration(call)) {
         return false;
     }
 
@@ -624,10 +607,6 @@ const outboundCallSite = (access: TsNode): CallExpression | undefined => {
  * `declaration` invokes at least one `ctx.<OUTBOUND_MEMBERS>` surface;
  * `handlesErrors` is `true` only when EVERY such call site is guarded — wrapped in
  * a `try` within the same function, or the receiver of a `.catch(...)`.
- *
- * Replaces a whole-declaration "is there a `try` anywhere" scan, which a
- * `.catch()`-only handler failed (zero `TryStatement` nodes) and an unrelated
- * `try` elsewhere in the body passed (clearing a genuinely-unguarded call).
  */
 const outboundErrorHandlingFacts = (declaration: TsNode): { handlesErrors: boolean; reachesOutbound: boolean } => {
     let reachesOutbound = false;
@@ -695,16 +674,11 @@ const WORD_CHARACTER = /[\w-]/u;
 /**
  * Read the exemption directive off a declaration's leading comments.
  *
- * Matched line-by-line with plain string operations rather than one regex: the
- * pattern this replaced was flagged for super-linear backtracking (adjacent
- * optional whitespace runs), which would have let a crafted comment stall
- * codegen. Scanning is linear in the comment length.
- *
  * The directive must *start* a comment line and must not be a prefix of a longer
- * token. Without both rules, prose about the directive opts a procedure out —
- * "Do NOT add lunora-advisor-exempt here" and "lunora-advisor-exempt-later" both
- * used to exempt the handler, silently, and `compareToBaseline` skips exempt
- * rows, so every later regression on it (security lints included) went unseen.
+ * token, or prose about it opts a procedure out: `compareToBaseline` skips
+ * exempt rows, security lints included. Lines are scanned with plain string
+ * operations, not a regex, so a crafted comment cannot stall codegen through
+ * backtracking.
  */
 const exemptionOf = (declaration: VariableDeclaration): { exempt: boolean; exemptReason: string } => {
     // The directive sits above `export const ...`, i.e. on the statement, not the declarator.
@@ -790,15 +764,12 @@ const handlerArgumentOf = (initializer: CallExpression): TsNode | undefined => {
  * Resolve a procedure's handler to the node whose body the behavioural facts
  * should be read from, or `undefined` when it can't be read statically.
  *
- * An inline function expression/arrow IS the analyzable body — scanning the whole
- * `declaration` (which already contains it) is unchanged from before. A same-file
- * identifier handler (`handler: createHandler`) is resolved to its declaration by
- * NAME, the same idiom {@link resolveUseArgumentCall} uses for a `.use(...)`
- * alias: a `const`/`function` initialized to a function expression/arrow resolves
- * and stays analyzable. An imported identifier, a call expression, or anything
- * else is genuinely cross-file or opaque and returns `undefined` — the caller
- * then leaves every behavioural fact `undefined` rather than silently reporting
- * "no writes, no fan-out, no events" for a handler nothing was actually read.
+ * An inline function is analyzable through the whole `declaration`, which
+ * contains it. A same-file identifier handler (`handler: createHandler`) is
+ * resolved by name to its function `const` or declaration. An import, a call or
+ * anything else is cross-file or opaque and returns `undefined`, so the caller
+ * leaves the behavioural facts `undefined` instead of reporting "no writes, no
+ * fan-out, no events" for a handler nothing read.
  */
 const analyzableBehaviourRoot = (declaration: VariableDeclaration, initializer: CallExpression): TsNode | undefined => {
     const handlerArgument = handlerArgumentOf(initializer);
@@ -856,7 +827,8 @@ const behaviourOf = (
             fanOut = true;
         }
 
-        if (isUnsafeInsert(call)) {
+        // `insertManyUnsafe` bypasses validators and triggers.
+        if (isDatabaseMethodCall(call, "insertManyUnsafe")) {
             usesInsertManyUnsafe = true;
         }
 
@@ -866,10 +838,6 @@ const behaviourOf = (
 
         if (isUnboundedAiGeneration(call)) {
             unboundedAiGeneration = true;
-        }
-
-        if (writesUserTable && fanOut && usesInsertManyUnsafe && unboundedAiGeneration) {
-            break;
         }
     }
 
@@ -964,16 +932,7 @@ const middlewareInSourceFile = (sourceFile: SourceFile, relativePath: string): P
  * treated as carrying NEITHER guard so the abuse lints fail closed rather than
  * clear a possibly-unprotected public procedure.
  */
-const discoverProcedureMiddleware = (project: Project, lunoraDirectory: string): ProcedureMiddlewareIR[] => {
-    const procedures: ProcedureMiddlewareIR[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-
-        procedures.push(...middlewareInSourceFile(sourceFile, lunoraRelativePath(lunoraDirectory, filePath)));
-    }
-
-    return procedures;
-};
+const discoverProcedureMiddleware = (project: Project, lunoraDirectory: string): ProcedureMiddlewareIR[] =>
+    flatMapLunoraSources(project, lunoraDirectory, middlewareInSourceFile);
 
 export default discoverProcedureMiddleware;

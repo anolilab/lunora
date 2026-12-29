@@ -6,7 +6,7 @@ import toJsLiteral from "../js-literal";
 import LITERAL_VALUE_RE from "../literal-value";
 import { validatorContainsSensitive } from "../parse-validator";
 import { namespaceSegments } from "../paths";
-import { RESERVED_JS_WORDS } from "../reserved-words";
+import { isBindingName } from "../reserved-words";
 import { acceptsAbsentIr } from "../schema-ir";
 /** The argument names of a function whose validator tree carries a `v.sensitive` marker. */
 const sensitiveArgumentNamesOf = (args: Readonly<Record<string, ValidatorIR>>): string[] =>
@@ -116,7 +116,7 @@ const IMPORT_PATH_RE: RegExp = /^[\w./-]+$/u;
  * `delete` is a syntax error.
  */
 const assertIdentifier = (value: string, context: string): void => {
-    if (!IDENTIFIER_RE.test(value) || RESERVED_JS_WORDS.has(value)) {
+    if (!isBindingName(value)) {
         throw new LunoraError("INTERNAL", `@lunora/codegen: ${context} is not a valid JS identifier: ${JSON.stringify(value)}`);
     }
 };
@@ -153,18 +153,8 @@ const renderPropertyKey = (fieldName: string): string => (IDENTIFIER_RE.test(fie
 const renderObjectKey = (fieldName: string): string => (fieldName === "__proto__" ? `[${toJsLiteral(fieldName)}]` : renderPropertyKey(fieldName));
 
 /** Group entries by `filePath`, entries sorted by file for deterministic output. */
-const groupByFileSorted = <T extends { filePath: string }>(entries: ReadonlyArray<T>): [string, T[]][] => {
-    const namespaces = new Map<string, T[]>();
-
-    for (const entry of entries) {
-        const list = namespaces.get(entry.filePath) ?? [];
-
-        list.push(entry);
-        namespaces.set(entry.filePath, list);
-    }
-
-    return [...namespaces.entries()].toSorted(([a], [b]) => compareCodeUnits(a, b));
-};
+const groupByFileSorted = <T extends { filePath: string }>(entries: ReadonlyArray<T>): [string, T[]][] =>
+    [...Map.groupBy(entries, (entry) => entry.filePath)].toSorted(([a], [b]) => compareCodeUnits(a, b));
 
 interface NamespaceNode<T> {
     children: Map<string, NamespaceNode<T>>;
@@ -488,7 +478,7 @@ export {
     renderNamespaceTree,
     renderObjectKey,
     renderPropertyKey,
-    sensitiveArgumentNamesOf as sensitiveArgNamesOf,
+    sensitiveArgumentNamesOf,
     unwrapOptional,
     validatorToType,
 };

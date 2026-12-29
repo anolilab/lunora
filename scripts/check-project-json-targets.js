@@ -8,18 +8,9 @@
  * declared target shadows the `package.json` script it would otherwise fall
  * back to, the real command never runs.
  *
- * That is not hypothetical. Ten packages carried nx-shaped `lint:eslint`
- * targets — four of them still did when this check landed — so
- * `pnpm run lint:eslint` printed a green tick for each of them after ~13ms of
- * doing nothing, while real errors sat in their source. The aggregate run is a
- * required status check, so none of it gated anything. Worse, the nested
- * command (`eslint --config {workspaceRoot}/eslint.config.js`) named a root
- * config this repo does not have and dropped the `--max-warnings=0` the
- * manifest script carries, so it could never have worked even under nx.
- *
- * The fix in every case was to DELETE the block: with no target declared, vis
- * falls back to the `package.json` script, which is what most projects already
- * do. Two shapes are deliberately NOT rejected, both measured to run for real:
+ * The fix is to DELETE the block: with no target declared, vis falls back to the
+ * `package.json` script. Two shapes are deliberately NOT rejected, both measured
+ * to run for real:
  *
  * - a config-only block (`cache` / `inputs` / `dependsOn`) — vis merges it onto
  *   the manifest script;
@@ -39,14 +30,6 @@ import { fileURLToPath } from "node:url";
 import { workspaceGroups } from "./workspace-config.js";
 
 /**
- * Projects still carrying a silently-skipped target, each with the change that
- * removes it. An entry here is a debt marker, not an exemption: the check also
- * fails when an allowlisted project is CLEAN or gone, so the entry cannot
- * outlive the fix it points at.
- */
-const KNOWN_UNMIGRATED = new Map();
-
-/**
  * The conventional `package.json` script set every `packages/*` workspace
  * member carries. `.vis/templates/lunora-package.ts` scaffolds all seven;
  * `test:coverage` missing it silently dropped a fresh package out of the CI
@@ -56,7 +39,7 @@ const REQUIRED_PACKAGE_SCRIPTS = ["build", "build:prod", "lint:eslint", "lint:ty
 
 /**
  * Packages exempt from part of `REQUIRED_PACKAGE_SCRIPTS`, each with the
- * missing script names and why. Same shape as `KNOWN_UNMIGRATED`: the check
+ * missing script names and why. The check
  * fails if a listed script is no longer missing (stale entry) or the package
  * is gone, so this cannot silently grow into a way to skip build/lint/test.
  */
@@ -211,21 +194,12 @@ for (const entry of packageEntries) {
 }
 
 const scriptExceptionsGone = [...KNOWN_SCRIPT_EXCEPTIONS.keys()].filter((path) => !packageManifests.includes(path));
-// `scriptsByPath` only gets an entry once a package.json's JSON.parse
-// succeeds (see the loop above); a KNOWN_SCRIPT_EXCEPTIONS entry whose
-// package.json exists but fails to parse is still in `packageManifests`
-// (pushed before the parse), so without the `!packageMalformed.has(path)`
-// guard `scriptsByPath.get(path)` returns `undefined` and `name in undefined`
-// throws — masking the already-collected, already-reported parse error
-// (below) behind an uncaught TypeError instead.
+// A manifest that failed to parse has no `scriptsByPath` entry, and `name in undefined` would throw
+// over the already-collected parse error.
 const scriptExceptionsStale = [...KNOWN_SCRIPT_EXCEPTIONS.entries()]
     .filter(([path]) => packageManifests.includes(path) && !packageMalformed.has(path))
     .map(([path, { missing }]) => ({ nowPresent: missing.filter((name) => name in scriptsByPath.get(path)), path }))
     .filter(({ nowPresent }) => nowPresent.length > 0);
-
-const unexpected = [...offenders.keys()].filter((path) => !KNOWN_UNMIGRATED.has(path));
-const allowedButGone = [...KNOWN_UNMIGRATED.keys()].filter((path) => !projectFiles.includes(path));
-const allowedButClean = [...KNOWN_UNMIGRATED.keys()].filter((path) => projectFiles.includes(path) && !offenders.has(path));
 
 let failed = false;
 
@@ -239,38 +213,18 @@ if (malformed.size > 0) {
     }
 }
 
-if (unexpected.length > 0) {
+if (offenders.size > 0) {
     failed = true;
 
-    console.error(`❌ ${unexpected.length} project.json file(s) declare a target with an \`executor\` and no \`command\`, which vis skips silently:`);
+    console.error(`❌ ${offenders.size} project.json file(s) declare a target with an \`executor\` and no \`command\`, which vis skips silently:`);
 
-    for (const path of unexpected) {
-        console.error(`   ${path} → ${offenders.get(path).join(", ")}`);
+    for (const [path, targets] of offenders) {
+        console.error(`   ${path} → ${targets.join(", ")}`);
     }
 
     console.error("   Delete the `targets` block so vis falls back to the package.json script,");
     console.error("   or give the target a top-level `command` (vis's shape).");
     console.error("   Leaving it turns the project's gate into a ~13ms no-op that still reports success.");
-}
-
-if (allowedButGone.length > 0) {
-    failed = true;
-
-    console.error(`❌ ${allowedButGone.length} entr(y/ies) in KNOWN_UNMIGRATED name a project.json that no longer exists:`);
-
-    for (const path of allowedButGone) {
-        console.error(`   ${path} — deleted or renamed; update scripts/check-project-json-targets.js`);
-    }
-}
-
-if (allowedButClean.length > 0) {
-    failed = true;
-
-    console.error(`❌ ${allowedButClean.length} entr(y/ies) in KNOWN_UNMIGRATED describe an already-clean project:`);
-
-    for (const path of allowedButClean) {
-        console.error(`   ${path} — remove it from scripts/check-project-json-targets.js`);
-    }
 }
 
 if (packageMalformed.size > 0) {
@@ -321,17 +275,7 @@ if (failed) {
     process.exit(1);
 }
 
-if (offenders.size > 0) {
-    console.log(`⚠️  ${offenders.size} project(s) still carry a silently-skipped target and are NOT gated:`);
-
-    for (const [path, targets] of offenders) {
-        console.log(`   ${path} (${targets.join(", ")}) — ${KNOWN_UNMIGRATED.get(path)}`);
-    }
-}
-
-// The two counts above were computed and printed and never compared against
-// anything, so `✅ 0 of 0 project.json files` was a passing run. A repo with no
-// project.json and no package manifests is a broken checkout, not a clean one.
+// Floors: finding nothing to check is a broken checkout, not a pass.
 if (projectFiles.length === 0) {
     console.error(`❌ No project.json found under ${WORKSPACE_DIRECTORIES.map((workspace) => `${workspace}/*`).join(", ")} — this check examined nothing.`);
     process.exit(1);
@@ -342,5 +286,5 @@ if (packageManifests.length === 0) {
     process.exit(1);
 }
 
-console.log(`✅ ${projectFiles.length - offenders.size} of ${projectFiles.length} project.json files declare no silently-skipped target.`);
+console.log(`✅ ${projectFiles.length} of ${projectFiles.length} project.json files declare no silently-skipped target.`);
 console.log(`✅ ${packageManifests.length - missingScripts.size} of ${packageManifests.length} packages/*/package.json files carry the required script set.`);

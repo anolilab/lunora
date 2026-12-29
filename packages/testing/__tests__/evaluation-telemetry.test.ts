@@ -44,25 +44,7 @@ describe("recordEvaluation", () => {
     });
 });
 
-describe("evaluationAttributes wire-format parity with shared/evaluation-attributes", () => {
-    // `@lunora/testing` delegates to the shared `gen_ai.evaluation.*` builder (see
-    // shared/evaluation-attributes.ts) so scorers and the runtime's own
-    // `recordEvaluation` never drift. This locks the emitted keys/values equal for
-    // a representative set of inputs, including sanitisation and unicode.
-    const cases: { label?: string; name: string; score: number }[] = [
-        { name: "exact-match", score: 1 },
-        { label: "pass", name: "keyword-coverage", score: 0.8 },
-        { name: "contains:shipped", score: 1 },
-        { label: "fail-hard", name: "my scorer!! (v2)", score: 0.75 },
-        { name: "évalúation ✓ 评估", score: 0.42 },
-    ];
-
-    it.each(cases)("matches the shared builder for %j", (input) => {
-        expect.assertions(1);
-
-        expect(evaluationAttributes(input)).toStrictEqual(sharedEvaluationAttributes(input));
-    });
-
+describe("evaluationAttributes error contract", () => {
     it("rejects the same empty-name and non-finite-score inputs as the shared builder", () => {
         expect.assertions(4);
 

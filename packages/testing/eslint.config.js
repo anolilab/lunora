@@ -1,6 +1,6 @@
 import { createConfig } from "@anolilab/eslint-config";
 
-// Self-contained flat config for @lunora/mail. Each package owns its own
+// Self-contained flat config for this package. Each package owns its own
 // setup (no shared local preset); rules build on @anolilab/eslint-config.
 export default createConfig(
     {
@@ -117,15 +117,6 @@ export default createConfig(
             "unused-imports/no-unused-vars": "off",
             "vitest/prefer-describe-function-title": "off",
             "vitest/prefer-strict-equal": "off",
-        },
-    },
-    // Benchmark files declare local React components purely as render fixtures;
-    // they're never an HMR boundary, so react-refresh's "only export components"
-    // guard does not apply.
-    {
-        files: ["**/__bench__/**/*.{ts,tsx}", "**/*.bench.{ts,tsx}"],
-        rules: {
-            "react-refresh/only-export-components": "off",
         },
     },
     // Markdown code blocks: don't enforce language tags.

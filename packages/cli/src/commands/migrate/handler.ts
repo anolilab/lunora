@@ -33,7 +33,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
-import type { SchemaIR } from "@lunora/codegen";
+import type { SchemaIR, TableIR } from "@lunora/codegen";
 import { discoverMigrations, discoverSchema, globalDatabaseOf, namedGlobalDatabases, readPackageDependencies } from "@lunora/codegen";
 import { resolveSchemaDirectory } from "@lunora/config";
 import { isInteractive, promptSelect, promptText } from "@lunora/config/cli";
@@ -371,15 +371,8 @@ const RESERVED_WORDS = new Set([
 const EXISTING_DEFINE_MIGRATION_IMPORT_RE = /^import\s*\{\s*defineMigration\s*\}\s*from\s*["'](?:@lunora\/server|lunorash\/server)["'][^\n]*$/mu;
 
 /**
- * The `defineMigration` import the scaffold writes.
- *
- * `@lunora/server` is real, but it is NOT a declared dependency of a project
- * that depends on the `lunorash` umbrella — there the specifier that resolves is
- * `lunorash/server`, which re-exports it. Emitting the scoped form
- * unconditionally produced a file that did not resolve in exactly the setup the
- * docs recommend, so the choice follows the same rule codegen uses for every
- * other generated import: umbrella when the project declares it, scoped
- * otherwise.
+ * The `defineMigration` import the scaffold writes. `@lunora/server` is not a declared dependency under the
+ * `lunorash` umbrella, so use `lunorash/server` when the project declares it, as codegen does.
  */
 const defineMigrationImportFor = (projectRoot: string): string => {
     const dependencies = readPackageDependencies(projectRoot);
@@ -430,45 +423,34 @@ interface MigrateCreateCommandResult {
     file: string;
 }
 
-/** Table names declared in `lunora/schema.ts`, or `[]` when the schema is missing or unparsable. */
-const discoverKnownTables = (cwd: string, schemaDirectory: string): string[] => {
+/** The tables declared in `lunora/schema.ts`, or `undefined` when the schema is missing or unparsable. */
+const discoverSchemaTables = (cwd: string, schemaDirectory: string): ReadonlyArray<TableIR> | undefined => {
     const schemaPath = join(cwd, schemaDirectory, "schema.ts");
 
     if (!existsSync(schemaPath)) {
-        return [];
+        return undefined;
     }
 
     try {
         const project = new Project({ skipAddingFilesFromTsConfig: true });
 
-        return discoverSchema(project, schemaPath, cwd).tables.map((table) => table.name);
+        return discoverSchema(project, schemaPath, cwd).tables;
     } catch {
-        // Best-effort convenience only — an unparsable schema just means no suggestions.
-        return [];
+        return undefined;
     }
 };
+
+/** Table names to suggest; best-effort, so no readable schema just means no suggestions. */
+const discoverKnownTables = (cwd: string, schemaDirectory: string): string[] => discoverSchemaTables(cwd, schemaDirectory)?.map((table) => table.name) ?? [];
 
 /**
- * The `.global()` tables declared in `lunora/schema.ts` (either backend), or `undefined` when the schema
- * is missing or unparsable. Distinct from an empty list: "no schema" must not read as "nothing to move".
+ * The `.global()` tables (either backend). `undefined` stays distinct from an empty list: "no schema" must not
+ * read as "nothing to move".
  */
-const discoverGlobalTables = (cwd: string, schemaDirectory: string): string[] | undefined => {
-    const schemaPath = join(cwd, schemaDirectory, "schema.ts");
-
-    if (!existsSync(schemaPath)) {
-        return undefined;
-    }
-
-    try {
-        const project = new Project({ skipAddingFilesFromTsConfig: true });
-
-        return discoverSchema(project, schemaPath, cwd)
-            .tables.filter((table) => table.shardMode === "global")
-            .map((table) => table.name);
-    } catch {
-        return undefined;
-    }
-};
+const discoverGlobalTables = (cwd: string, schemaDirectory: string): string[] | undefined =>
+    discoverSchemaTables(cwd, schemaDirectory)
+        ?.filter((table) => table.shardMode === "global")
+        .map((table) => table.name);
 
 /**
  * Default interactive table prompt: a numbered pick over the schema's known
@@ -582,11 +564,7 @@ const runMigrateCreateCommand = async (options: MigrateCreateCommandOptions): Pr
     if (content.trim() === "") {
         content = `${defineMigrationImport}\n`;
     } else if (EXISTING_DEFINE_MIGRATION_IMPORT_RE.test(content)) {
-        // An existing scaffold may carry the OTHER specifier — a file written
-        // before the project adopted the `lunorash` umbrella (or after it
-        // dropped it). Matching only the specifier we would emit meant
-        // prepending a second `defineMigration` import beside the first, and a
-        // duplicate local binding does not compile.
+        // An existing scaffold may carry the other specifier; rewrite it, as a second `defineMigration` binding does not compile.
         content = content.replace(EXISTING_DEFINE_MIGRATION_IMPORT_RE, defineMigrationImport);
     } else {
         content = `${defineMigrationImport}\n${content}`;
@@ -634,7 +612,6 @@ interface MigrateDataCommandOptions {
 interface MigrateDataCommandResult {
     body: unknown;
     code: number;
-    requestUrl: string;
 }
 
 /** Resolve a migration id to its declared table by scanning `lunora/`. */
@@ -727,10 +704,7 @@ const resolveMigrateDataRequest = async (options: MigrateDataCommandOptions): Pr
 
     // Resolved after `baseUrl`, and through the shared resolver, because the
     // `.dev.vars` fallback is gated on the target being loopback — it needs to
-    // know where the request is going. Reading only `--token`/the environment
-    // made `migrate up/down/status` the one admin command that still demanded a
-    // flag against the local worker, where `lunora dev` has already written the
-    // token into `.dev.vars`.
+    // know where the request is going.
     const { token } = await resolveAdminCredential({ cwd, token: options.token, url: baseUrl });
 
     if (!token) {
@@ -742,8 +716,7 @@ const resolveMigrateDataRequest = async (options: MigrateDataCommandOptions): Pr
     }
 
     // Gated on the RESOLVED destination, not on `--prod`: the flag is the
-    // operator's self-declaration, and omitting it against `--url https://…`
-    // used to rewrite every row in production with no confirmation at all.
+    // operator's self-declaration, and `--url https://…` reaches production without it.
     if ((options.subcommand === "up" || options.subcommand === "down") && targetsRemoteWorker({ prod: options.prod, url: baseUrl }) && !options.yes) {
         options.logger.error(`migrate ${options.subcommand} runs the migration against ${baseUrl}, which is not local. Re-run with --yes to confirm.`);
 
@@ -756,23 +729,11 @@ const resolveMigrateDataRequest = async (options: MigrateDataCommandOptions): Pr
 };
 
 /**
- * Why a migration fan-out failed according to its own response BODY, or
- * `undefined` when it did not.
+ * Why a migration fan-out failed according to its response body, or `undefined` when it did not.
  *
- * `/_lunora/migrate` answers `200` unconditionally: the coordinator folds every
- * per-shard outcome into the body (`{ status, ok, failed, shards }`) and the
- * route returns it verbatim. So `Response.ok` is `true` for a migration that
- * threw on every shard, and reading only the status line reported a clean
- * success over data nothing touched — with the post-deploy migration step then
- * advancing the committed `.lunora-schema.json` baseline past a breaking change
- * whose backfill ran nowhere.
- *
- * The identical trap on the identical roll-up shape is documented at the import
- * command's 207 Multi-Status branch (`../data-transfer/import.ts`).
- *
- * Two independent signals, because they mean different things: `failed` counts
- * shards the fan-out could not reach at all, while `status: "failed"` is the
- * roll-up over the shards it DID reach. Either one is a failed run.
+ * `/_lunora/migrate` answers `200` unconditionally and carries the roll-up (`{ status, ok, failed, shards }`)
+ * in the body, so `Response.ok` says nothing. `failed` counts shards the fan-out could not reach;
+ * `status: "failed"` is the roll-up over those it did reach. Either one is a failed run.
  */
 const migrationRollUpFailure = (body: unknown): string | undefined => {
     if (body === null || typeof body !== "object") {
@@ -836,7 +797,7 @@ const runMigrateDataCommand = async (options: MigrateDataCommandOptions): Promis
 
     if (isRefusal(request)) {
         // `resolveMigrateDataRequest` logged the reason; its code says which kind.
-        return { body: undefined, code: request.refused, requestUrl: "" };
+        return { body: undefined, code: request.refused };
     }
 
     const { fetchImpl, requestUrl, table, token } = request;
@@ -881,7 +842,7 @@ const runMigrateDataCommand = async (options: MigrateDataCommandOptions): Promis
     // failure came back 200 and is a genuine generic failure.
     const rollUpCode = rollUpFailure === undefined ? 0 : 1;
 
-    return { body, code: response.ok ? rollUpCode : exitCodeForStatus(response.status), requestUrl };
+    return { body, code: response.ok ? rollUpCode : exitCodeForStatus(response.status) };
 };
 
 type MigrateBackendDirection = "d1-to-hyperdrive" | "hyperdrive-to-d1";
@@ -997,8 +958,6 @@ const resolveBackendTables = (options: MigrateBackendOptions): { tables: string 
  * Typical blue-green flow: deploy the new Hyperdrive-backed worker alongside
  * the old D1 one, then run this with `--from-url` (the D1 deployment) and
  * `--to-url` (the Hyperdrive deployment).
- * For an in-place switch, export first (this command, same `--from`/`--to`
- * URL before the schema swap is risky) — the skill documents both.
  */
 const runMigrateBackendCommand = async (options: MigrateBackendOptions): Promise<MigrateBackendResult> => {
     const { logger } = options;
@@ -1016,7 +975,7 @@ const runMigrateBackendCommand = async (options: MigrateBackendOptions): Promise
     // one database (a no-op that misreports "counts match"). Require distinct URLs.
     // No `!== undefined` precondition: with neither URL flag given both are
     // `undefined` and both default to the SAME worker, which is exactly the
-    // self-migration this refuses — the guard used to skip that case.
+    // self-migration this refuses.
     if (fromUrl === toUrl) {
         const error = `source and target are the same deployment — pass distinct --from-url and --to-url so the ${source} export and ${target} import don't run against one database`;
 

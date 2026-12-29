@@ -34,7 +34,7 @@ describe("discoverNormalizeIdAuthorization", () => {
     });
 
     it("records a public query that gates a get on a null-checked normalizeId result", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         write(
             "read.ts",
@@ -45,7 +45,6 @@ describe("discoverNormalizeIdAuthorization", () => {
             });`,
         );
 
-        expect(rowFor("getPost")).toBeDefined();
         expect(rowFor("getPost")).toMatchObject({
             mentionsOwnership: false,
             sinkMethod: "get",

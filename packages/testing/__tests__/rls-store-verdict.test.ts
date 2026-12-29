@@ -3,18 +3,14 @@
  * judged by the policy on the row the store writes. The gate alone cannot see it, so a replace that leaves an allowed
  * policy column to its default is admitted, and an insert whose default the policy denies is refused.
  */
-import type { Middleware, Policy } from "@lunora/server";
-import { definePolicies, definePolicy, defineSchema, defineTable, initLunora, rls, v } from "@lunora/server";
+import { definePolicies, definePolicy, defineSchema, defineTable, initLunora, v } from "@lunora/server";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { lunoraTest } from "../src/index";
 import trackHarnesses from "./harness-tracker";
+import rlsForTest from "./rls-for-test";
 
 const { mutation } = initLunora.dataModel().create();
-
-/** See `rls-enforcement.test.ts`: the raw builder types `ctx.db` nominally, so the middleware is cast once here. */
-const rlsForTest = <Context>(policies: ReadonlyArray<Policy<Context>>): Middleware<any, any> =>
-    (rls as unknown as (p: ReadonlyArray<Policy<Context>>) => Middleware<any, any>)(policies);
 
 /** A string schema with its own default: an absent value becomes `fallback`. */
 const defaultsTo = (fallback: string) => {

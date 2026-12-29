@@ -228,15 +228,7 @@ describe("emitIntrospection — hostile catalog identifiers", () => {
         ],
     };
 
-    /*
-     * 60s, not the 30s default. This builds a full TypeScript program per emitted
-     * file — three `new Project()` + `getPreEmitDiagnostics()` round trips, which
-     * loads the default libs and runs the real checker each time. That is ~290ms
-     * on an idle machine and ~1.3s under v8 coverage, but CI's node-22.15 leg runs
-     * `test:affected:coverage` over 74 files concurrently, and under that
-     * contention it reproducibly blew past 30s while the no-coverage leg
-     * (node-24.11) passed. The assertion is unchanged; only the budget is.
-     */
+    // Each emitted file builds a full TypeScript program, too slow for the 30s default under coverage.
     it("emits syntactically valid TypeScript even when every identifier is hostile", () => {
         // schema.ts plus one procedure module per table.
         expect.assertions(3);
@@ -535,7 +527,7 @@ describe("emitIntrospection — dialect handling", () => {
 
         const procedures = emitIntrospection(mysql, emitOptions).files.find((file) => file.path === "events.ts")?.contents ?? "";
 
-        // `datetime` is MySQL-only; under the old hardcoded Postgres map it silently became `v.any()`.
+        // `datetime` is MySQL-only, so only the MySQL type map knows it.
         expect(procedures).toContain("created_at: v.timestamp(),");
         expect(procedures).not.toContain("created_at: v.any(),");
     });
@@ -745,11 +737,4 @@ describe("loadDriver", () => {
 
         expect(() => loadDriver("this-module-does-not-exist", "pg", projectRoot)).toThrow("yarn add -D pg");
     });
-
-    // The "detection itself fails" branch (falls back to the
-    // `<your-package-manager> add -D …` placeholder) isn't reachable from this
-    // suite: `detectPackageManager`'s last resort is "first manager installed
-    // on PATH", and this repo's own sandbox always has pnpm on PATH — see
-    // `detect-package-manager.test.ts`'s equivalent note. Covered at the
-    // `formatUpdateNotice` unit level instead (`update-notifier.test.ts`).
 });

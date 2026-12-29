@@ -6,7 +6,7 @@
  * and `@lunora/astro` each only say where their output is.
  */
 import { existsSync } from "node:fs";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import { readProjectSecurityHeaders } from "@lunora/codegen";
 
@@ -15,7 +15,6 @@ import type { SecurityHeadersOptions } from "../../../../shared/security-headers
 import { effectiveSecurityHeaders } from "../../../../shared/security-headers";
 import canonicalPath from "../canonical-path";
 import { activeWranglerEnvironment } from "../local-worker-env";
-import join from "../path";
 import { resolveProjectTarget } from "../project-config";
 import type { AssetHeadersResult } from "./asset-headers";
 import { writeAssetHeaders } from "./asset-headers";

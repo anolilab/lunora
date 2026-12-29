@@ -245,9 +245,14 @@ describe("lunora dev lifecycle", () => {
                 cwd: workdir,
                 json: false,
                 logger: recordingLogger().logger,
+                // The group kill is POSIX signalling whatever the host is.
+                platform: "linux",
                 pollIntervalMs: 1,
                 signal: (pid, signal) => {
                     signals.push({ pid, signal });
+                },
+                spawnSyncImpl: (): never => {
+                    throw new Error("spawnSyncImpl must not be invoked on POSIX");
                 },
                 stopGraceMs: 5,
             });
@@ -1418,37 +1423,6 @@ describe("lunora dev lifecycle", () => {
             // The initial graceful SIGTERM still goes through `signal` — only
             // the stalled-shutdown escalation itself is taskkill's job on win32.
             expect(signals).toStrictEqual([{ pid: 4242, signal: "SIGTERM" }]);
-        });
-
-        it("escalates a background record with a POSIX process-group SIGKILL regardless of host platform", async () => {
-            expect.assertions(1);
-
-            writeDevServerState(workdir, { background: true, mode: "cli", pid: 4242, startedAt: processStartedAt(), url: "http://localhost:8787" });
-
-            const signals: { pid: number; signal: string }[] = [];
-
-            await runDevStop({
-                alive: () => !signals.some((sent) => sent.signal === "SIGKILL"),
-                cwd: workdir,
-                json: false,
-                logger: recordingLogger().logger,
-                platform: "linux",
-                pollIntervalMs: 1,
-                signal: (pid, signal) => {
-                    signals.push({ pid, signal });
-                },
-                spawnSyncImpl: (): never => {
-                    throw new Error("spawnSyncImpl must not be invoked on POSIX");
-                },
-                stopGraceMs: 5,
-            });
-
-            // SIGTERM first, then the group SIGKILL (negative pid — the pgid
-            // lookup on the fake pid fails and falls back to the recorded pid).
-            expect(signals).toStrictEqual([
-                { pid: 4242, signal: "SIGTERM" },
-                { pid: -4242, signal: "SIGKILL" },
-            ]);
         });
 
         it("keeps the record and reports failure when the force-kill does not land", async () => {

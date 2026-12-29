@@ -287,8 +287,6 @@ interface NotifyUpdateDeps {
     manager?: () => PackageManager | undefined;
     /** Clock (injected in tests). Defaults to `Date.now`. */
     now?: () => number;
-    /** Cache TTL override (ms). */
-    ttlMs?: number;
 }
 
 const resolveManager = (resolve: NotifyUpdateDeps["manager"]): PackageManager | undefined => {
@@ -318,7 +316,6 @@ const maybeNotifyUpdate = async (deps: NotifyUpdateDeps): Promise<void> => {
 
     const cacheDirectory = deps.cacheDir ?? defaultCacheDirectory(env);
     const nowMs = (deps.now ?? Date.now)();
-    const ttlMs = deps.ttlMs ?? CACHE_TTL_MS;
     const tag = distTagFor(deps.current);
     const cache = readCache(cacheDirectory);
     // A cache entry from another channel answers a different question, so treat
@@ -328,7 +325,7 @@ const maybeNotifyUpdate = async (deps: NotifyUpdateDeps): Promise<void> => {
 
     let latest = usable?.latest;
 
-    if (usable === undefined || !isCacheFresh(usable.checkedAt, nowMs, ttlMs)) {
+    if (usable === undefined || !isCacheFresh(usable.checkedAt, nowMs, CACHE_TTL_MS)) {
         const fetched = await fetchLatestVersion(deps.fetchImpl ?? (globalThis as unknown as { fetch: FetchLike }).fetch, tag);
 
         if (fetched === undefined) {

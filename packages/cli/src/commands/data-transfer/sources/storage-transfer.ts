@@ -260,7 +260,7 @@ const createProgressReporter = (total: number, logger: Logger): ((done: number) 
 
     return (done: number): void => {
         if (done === total || done % every === 0) {
-            const percent = total === 0 ? 100 : Math.round((done / total) * 100);
+            const percent = Math.round((done / total) * 100);
 
             logger.info(`transferred ${String(done)}/${String(total)} object(s) (${String(percent)}%)`);
         }

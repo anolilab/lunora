@@ -5,12 +5,12 @@
  * `lunora.queueTuning` (see `reconcile-bindings.ts`).
  */
 import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import type { FormattingOptions } from "jsonc-parser";
 import { applyEdits, findNodeAtLocation, modify, parseTree } from "jsonc-parser";
 
 import { compareCodeUnits } from "../../../../shared/compare-code-units";
-import join from "../path";
 
 /** Leading whitespace of the first indented line — the file's own indent unit. */
 const INDENT = /^([\t ]+)"/mu;

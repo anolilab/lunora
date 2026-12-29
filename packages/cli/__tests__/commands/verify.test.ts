@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -296,13 +296,10 @@ describe("lunora verify", () => {
         });
 
         it("returns 1 when wrangler.jsonc is missing", async () => {
-            expect.assertions(3);
+            expect.assertions(2);
 
             const { logger } = recordingLogger();
             // No wrangler.jsonc written.
-            const filesBefore = readdirSync(workdir);
-
-            expect(filesBefore).not.toContain("wrangler.jsonc");
 
             const result = await runVerifyCommand({ cwd: workdir, logger });
 

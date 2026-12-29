@@ -9,11 +9,12 @@
  * WorkflowEntrypoint class; `lunora dev`/`lunora deploy` reconcile the wrangler
  * `workflows[]` entry. Workflows are NOT Durable Objects — no migration entry.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { createTemplate } from "@visulima/vis/generate";
 
+import { appendDeclaration } from "./_helpers/append-declaration";
 import { camelCase } from "./_helpers/case";
 import { nestFile, wireWorkerEntryReexport, WORKFLOWS_TARGET } from "./_helpers/wire-worker-entry";
 
@@ -85,16 +86,10 @@ export default createTemplate({
             };
         }
 
-        const original = readFileSync(workflowsPath, "utf8");
-
-        if (new RegExp(String.raw`\bexport\s+const\s+${exportName}\b`, "u").test(original)) {
-            throw new Error(`workflow "${exportName}" already exists in ${workflowsPath} — pick a different name.`);
-        }
-
-        const separator = original.endsWith("\n") ? "\n" : "\n\n";
+        const content = appendDeclaration(workflowsPath, [exportName], "workflow", definitionFor(exportName));
 
         return {
-            files: { ...entryFiles, lunora: { "workflows.ts": `${original}${separator}${definitionFor(exportName)}` } },
+            files: { ...entryFiles, lunora: { "workflows.ts": content } },
             filesMeta: { "lunora/workflows.ts": { force: true }, ...entryMeta },
             suggestions: [`Added workflow "${exportName}" to lunora/workflows.ts.`, ...suggestions],
         };

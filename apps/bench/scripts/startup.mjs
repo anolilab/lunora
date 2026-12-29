@@ -29,7 +29,7 @@ import { gzipSync } from "node:zlib";
 
 import { eagerGraph, eagerPackages, registrySplit, startupActiveMs, summarize } from "./worker-startup-measure.js";
 import { appDirectory, sizeFromArgs } from "./generate.mjs";
-import { benchDirectory, buildMode, countArg, parseModes, quietEnv, rotated, sizeLabel, withSizedApp, wrangler } from "./sized-app.mjs";
+import { benchDirectory, buildMode, countArg, mib, parseModes, printTable, quietEnv, rotated, sizeLabel, withSizedApp, wrangler } from "./sized-app.mjs";
 
 const { values } = parseArgs({
     options: {
@@ -49,7 +49,6 @@ const runs = countArg("runs", values.runs);
 const size = sizeFromArgs({ domains: values.domains, heavyShare: values["heavy-share"], preset: values.preset });
 const presetName = sizeLabel(values, size);
 
-const mib = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)} MiB`;
 const countMatches = (path, pattern) => (readFileSync(path, "utf8").match(pattern) ?? []).length;
 /** Registered function paths (`"ns:name":` keys) — present in both the eager map and the lazy manifest. */
 const countFunctions = (path) => new Set(readFileSync(path, "utf8").match(/"[\w/.-]+:\w+"(?=:)/gu)).size;
@@ -129,9 +128,7 @@ const rows = Object.entries(report.modes).map(([mode, result]) => [
     `${mib(result.bundle.bytes)} (${mib(result.bundle.gzipBytes)} gz)`,
 ]);
 const header = ["mode", "functions", "tables", "Active ms med/min/max", "eager modules / all", "eager bytes", "registry-only modules", "bundle"];
-const widths = header.map((title, index) => Math.max(title.length, ...rows.map((row) => row[index].length)));
-const line = (cells) => cells.map((cell, index) => cell.padEnd(widths[index])).join("  ");
 
 process.stdout.write(`\nstartup — ${presetName} (${runs} interleaved runs, load ${loadBefore[0].toFixed(1)} → ${loadavg()[0].toFixed(1)}, ${gitSha})\n`);
-process.stdout.write(`${line(header)}\n${line(widths.map((width) => "-".repeat(width)))}\n${rows.map((row) => line(row)).join("\n")}\n`);
+printTable(header, rows);
 process.stdout.write(`\n${file}\n`);

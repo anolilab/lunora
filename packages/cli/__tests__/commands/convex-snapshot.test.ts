@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { ConvexSnapshot, ConvexSnapshotTable } from "../../src/commands/convex-snapshot";
 import {
-    CONVEX_STORAGE_TABLE,
     isConvexSystemTable,
     listConvexSnapshotTables,
     readSnapshotLines,
@@ -114,7 +113,7 @@ describe("convex snapshot reader", () => {
         return path;
     };
 
-    describe("isConvexSystemTable / CONVEX_STORAGE_TABLE", () => {
+    describe("isConvexSystemTable", () => {
         it("treats every `_`-prefixed table as a system table", () => {
             expect.assertions(3);
 
@@ -130,13 +129,6 @@ describe("convex snapshot reader", () => {
             expect(isConvexSystemTable("my_storage")).toBe(false);
             expect(isConvexSystemTable("storage_")).toBe(false);
             expect(isConvexSystemTable("")).toBe(false);
-        });
-
-        it("classifies the storage table it names", () => {
-            expect.assertions(2);
-
-            expect(CONVEX_STORAGE_TABLE).toBe("_storage");
-            expect(isConvexSystemTable(CONVEX_STORAGE_TABLE)).toBe(true);
         });
     });
 

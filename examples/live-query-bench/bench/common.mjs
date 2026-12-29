@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { initialScores, playerId, PLAYERS } from "./workload.mjs";
 
 const SEED_BATCH = 250;
+const ISO_MILLISECONDS = /\.\d+Z$/;
 
 /**
  * Reads one numeric command-line option and rejects anything a run cannot use: NaN, infinities, values below `min`
@@ -29,6 +30,12 @@ export const parseNumber = (name, raw, { integer = false, exclusive = false, min
 
     return value;
 };
+
+/**
+ * The current time as a file-name-safe stamp, naming one benchmark run.
+ * @returns {string} an ISO timestamp without colons or milliseconds
+ */
+export const createRunStamp = () => new Date().toISOString().replaceAll(":", "-").replace(ISO_MILLISECONDS, "Z");
 
 /**
  * Nearest-rank percentiles, as the Kyber benchmarks compute them.

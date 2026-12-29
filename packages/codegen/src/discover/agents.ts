@@ -2,16 +2,17 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
-import type { CallExpression, Expression, Identifier, Project, SourceFile } from "ts-morph";
+import type { CallExpression, Expression, Project, SourceFile } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import { agentClassName, agentDefaultName, voiceBindingName, voiceClassName } from "../../../../shared/agent-naming";
 import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { diagnosticAt } from "../diagnostics";
 import type { AgentIR } from "../ir";
-import { findObjectProperty, stringPropertyFor, unwrapToCallExpression } from "./ast";
-import { addressableExportNameOf } from "./attribution";
-import { namespaceMemberOf } from "./callee";
+import assertDistinct from "./assert-distinct";
+import { findObjectProperty, stringPropertyFor } from "./ast";
+import { exportedFactoryCalls } from "./attribution";
+import { isFactoryCallee } from "./callee";
 import { assertInlineSettings, assertNoSettingInSpread } from "./static-settings";
 
 /** The entries that export `defineAgent`: the barrel and the startup-light `/core`. */
@@ -20,37 +21,8 @@ const DEFINE_AGENT_MODULES = new Set(["@lunora/agent", "@lunora/agent/core"]);
 /** The only file agents may be declared in — mirrors `lunora/workflows.ts`. */
 const AGENTS_FILENAME = "agents.ts";
 
-/**
- * Decide whether a callee identifier refers to `defineAgent` from
- * `@lunora/agent`. Mirrors `isDefineWorkflow`: trust the import declaration when
- * the checker has a symbol (so aliasing survives), and fall back to the surface
- * text when no symbol is available.
- */
-const isDefineAgent = (identifier: Identifier): boolean => {
-    const symbol = identifier.getSymbol();
-
-    if (!symbol) {
-        return identifier.getText() === "defineAgent";
-    }
-
-    for (const declaration of symbol.getDeclarations()) {
-        if (!Node.isImportSpecifier(declaration)) {
-            continue;
-        }
-
-        if (!DEFINE_AGENT_MODULES.has(declaration.getImportDeclaration().getModuleSpecifierValue())) {
-            return false;
-        }
-
-        return declaration.getNameNode().getText() === "defineAgent";
-    }
-
-    return false;
-};
-
-/** Whether a call's callee is `defineAgent`, imported by name or reached through a namespace import. */
-const isDefineAgentCallee = (callee: Node): boolean =>
-    Node.isIdentifier(callee) ? isDefineAgent(callee) : namespaceMemberOf(callee, (specifier) => DEFINE_AGENT_MODULES.has(specifier)) === "defineAgent";
+/** Whether a call's callee is `@lunora/agent`'s `defineAgent`, bare or through a namespace import. */
+const isDefineAgentCallee = (callee: Node): boolean => isFactoryCallee(callee, "defineAgent", (specifier) => DEFINE_AGENT_MODULES.has(specifier));
 
 /** Read a property's string-literal value, or throw a located diagnostic. */
 const stringProperty = stringPropertyFor("agent");
@@ -95,9 +67,7 @@ const agentFromCall = (call: CallExpression, exportName: string): AgentIR => {
         ir.name = stringProperty(nameProperty.getInitializerOrThrow(), exportName, "name");
     }
 
-    // Opt-in to public run-starts (`agents:agentRun`). Only a `true` literal is
-    // carried onto IR — `false`/absent stays undefined so the emitted spec (and
-    // agent-free output) is byte-identical.
+    // Opt-in to public run-starts (`agents:agentRun`).
     const publicRunProperty = findObjectProperty(argument, "publicRun");
 
     if (
@@ -111,7 +81,6 @@ const agentFromCall = (call: CallExpression, exportName: string): AgentIR => {
     // Opt-in to a real-time voice session. Presence of a `voice` block (any object
     // literal) turns on the hibernatable-WebSocket DO; the block's fields are
     // runtime config the DO reads, so codegen keys only on presence, not contents.
-    // Only carried onto IR when present, so voice-free agents stay byte-identical.
     const voiceProperty = findObjectProperty(argument, "voice");
 
     if (voiceProperty && Node.isPropertyAssignment(voiceProperty)) {
@@ -132,8 +101,7 @@ const agentFromCall = (call: CallExpression, exportName: string): AgentIR => {
     // Opt-in to inbound email (`defineAgent({ onEmail })`). `onEmail` is a runtime
     // closure the emitter never evaluates — its mere presence (in any property
     // form: assignment, shorthand, or method) tells codegen to wire this agent
-    // onto the worker's `email()` handler. Carried onto IR only when present, so
-    // email-free agents stay byte-identical.
+    // onto the worker's `email()` handler.
     if (findObjectProperty(argument, "onEmail")) {
         ir.onEmail = true;
     }
@@ -149,44 +117,8 @@ const agentFromCall = (call: CallExpression, exportName: string): AgentIR => {
  * `CallExpression` (nor a wrapped one), so it's skipped and only `defineAgent()`
  * calls (optionally wrapped in `as`/`satisfies`/parens) are lifted.
  */
-const agentsFromSource = (source: SourceFile): AgentIR[] => {
-    const agents: AgentIR[] = [];
-
-    for (const declaration of source.getVariableDeclarations()) {
-        const call = unwrapToCallExpression(declaration.getInitializer());
-
-        if (!call) {
-            continue;
-        }
-
-        const callee = call.getExpression();
-
-        if (!isDefineAgentCallee(callee)) {
-            continue;
-        }
-
-        const nameNode = declaration.getNameNode();
-
-        // Only the `export` keyword can export a destructuring; an unexported one is a local.
-        if (!Node.isIdentifier(nameNode)) {
-            if (declaration.getVariableStatement()?.hasExportKeyword() !== true) {
-                continue;
-            }
-
-            throw diagnosticAt(nameNode, "defineAgent exports must be plain named exports (no destructuring)");
-        }
-
-        const exportName = addressableExportNameOf(declaration, "binding");
-
-        if (exportName === undefined) {
-            continue;
-        }
-
-        agents.push(agentFromCall(call, exportName));
-    }
-
-    return agents;
-};
+const agentsFromSource = (source: SourceFile): AgentIR[] =>
+    Array.from(exportedFactoryCalls(source, "defineAgent", isDefineAgentCallee, "binding"), ({ call, exportName }) => agentFromCall(call, exportName));
 
 /**
  * Reject agents whose deployed `name` or `className` collide across exports —
@@ -197,34 +129,26 @@ const agentsFromSource = (source: SourceFile): AgentIR[] => {
  * Mirrors `discover/workflows.ts`'s `assertUniqueNames`.
  */
 const assertUniqueNames = (agents: ReadonlyArray<AgentIR>): void => {
-    const seenNames = new Map<string, string>();
-    const seenClasses = new Map<string, string>();
-
-    for (const agent of agents) {
-        const priorName = seenNames.get(agent.name);
-
-        if (priorName !== undefined) {
-            throw new LunoraError(
-                "DUPLICATE_AGENT_NAME",
-                `Duplicate agent name "${agent.name}": produced by both "${priorName}" and "${agent.exportName}". Deployed agent names must be unique across the project.`,
-                { status: 500 },
-            );
-        }
-
-        seenNames.set(agent.name, agent.exportName);
-
-        const priorClass = seenClasses.get(agent.className);
-
-        if (priorClass !== undefined) {
-            throw new LunoraError(
-                "DUPLICATE_AGENT_CLASS",
-                `Duplicate agent class "${agent.className}": produced by both "${priorClass}" and "${agent.exportName}". Agent export names must yield unique generated class names.`,
-                { status: 500 },
-            );
-        }
-
-        seenClasses.set(agent.className, agent.exportName);
-    }
+    assertDistinct(agents, [
+        {
+            key: (agent) => agent.name,
+            onDuplicate: (prior, agent) =>
+                new LunoraError(
+                    "DUPLICATE_AGENT_NAME",
+                    `Duplicate agent name "${agent.name}": produced by both "${prior}" and "${agent.exportName}". Deployed agent names must be unique across the project.`,
+                    { status: 500 },
+                ),
+        },
+        {
+            key: (agent) => agent.className,
+            onDuplicate: (prior, agent) =>
+                new LunoraError(
+                    "DUPLICATE_AGENT_CLASS",
+                    `Duplicate agent class "${agent.className}": produced by both "${prior}" and "${agent.exportName}". Agent export names must yield unique generated class names.`,
+                    { status: 500 },
+                ),
+        },
+    ]);
 };
 
 /**

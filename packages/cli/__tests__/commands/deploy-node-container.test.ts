@@ -348,6 +348,17 @@ const startServer = (artifact: string, dataDirectory: string, env: Record<string
     return { child, exited, listening, stderr: () => stderr, stdout: () => stdout, waitForStderr: waitFor("stderr"), waitForStdout };
 };
 
+/** Starts a server that is expected to refuse, and reports how it ended and what it said. */
+const startRefused = async (...options: Parameters<typeof startServer>): Promise<{ outcome: string; stderr: string }> => {
+    const run = startServer(...options);
+    const outcome = await Promise.race([run.listening.then(() => "listening"), run.exited.then((code) => `exit ${String(code)}`)]);
+
+    run.child.kill("SIGKILL");
+    await run.exited;
+
+    return { outcome, stderr: run.stderr() };
+};
+
 /** A local origin that holds each request until the test releases it: work "in flight" for exactly as long as the test needs. */
 const holdServer = async (): Promise<{ arrived: Promise<void>; close: () => Promise<void>; release: (body: string) => void; url: string }> => {
     let arrive: () => void = () => {};
@@ -574,14 +585,10 @@ describe("lunora deploy --target node", () => {
             async (value) => {
                 expect.assertions(2);
 
-                const run = startServer(artifact, dataDirectory(), { ...RUN_ENV, LUNORA_SHUTDOWN_TIMEOUT_MS: value });
-                const outcome = await Promise.race([run.listening.then(() => "listening"), run.exited.then((code) => `exit ${String(code)}`)]);
-
-                run.child.kill("SIGKILL");
-                await run.exited;
+                const { outcome, stderr } = await startRefused(artifact, dataDirectory(), { ...RUN_ENV, LUNORA_SHUTDOWN_TIMEOUT_MS: value });
 
                 expect(outcome).toBe("exit 1");
-                expect(run.stderr()).toContain(
+                expect(stderr).toContain(
                     `LUNORA_SHUTDOWN_TIMEOUT_MS must be a whole number of milliseconds from 0 to 2147483647, such as 8000, and it is ${JSON.stringify(value)}`,
                 );
             },
@@ -590,31 +597,21 @@ describe("lunora deploy --target node", () => {
         it.each(["not-a-port-7Qx", "0", "80.5", "65536"])("refuses to start when PORT is %j, instead of listening somewhere else", async (value) => {
             expect.assertions(3);
 
-            const run = startServer(artifact, dataDirectory(), { ...RUN_ENV, PORT: value });
-            const outcome = await Promise.race([run.listening.then(() => "listening"), run.exited.then((code) => `exit ${String(code)}`)]);
-
-            run.child.kill("SIGKILL");
-            await run.exited;
+            const { outcome, stderr } = await startRefused(artifact, dataDirectory(), { ...RUN_ENV, PORT: value });
 
             expect(outcome).toBe("exit 1");
-            expect(run.stderr()).toContain("PORT is not a whole number from 1 to 65535 (such as 8787)");
+            expect(stderr).toContain("PORT is not a whole number from 1 to 65535 (such as 8787)");
             // Never the value itself, which may be a secret.
-            expect(run.stderr()).not.toContain(value);
+            expect(stderr).not.toContain(value);
         });
 
         it.each(["0", "-1", "1.5", "many", "9007199254740993"])("refuses to start when LUNORA_MAX_OPEN_SHARDS is %j", async (value) => {
             expect.assertions(2);
 
-            const run = startServer(artifact, dataDirectory(), { ...RUN_ENV, LUNORA_MAX_OPEN_SHARDS: value });
-            const outcome = await Promise.race([run.listening.then(() => "listening"), run.exited.then((code) => `exit ${String(code)}`)]);
-
-            run.child.kill("SIGKILL");
-            await run.exited;
+            const { outcome, stderr } = await startRefused(artifact, dataDirectory(), { ...RUN_ENV, LUNORA_MAX_OPEN_SHARDS: value });
 
             expect(outcome).toBe("exit 1");
-            expect(run.stderr()).toContain(
-                `LUNORA_MAX_OPEN_SHARDS must be a whole number of shards from 1 (the default is 256), and it is ${JSON.stringify(value)}`,
-            );
+            expect(stderr).toContain(`LUNORA_MAX_OPEN_SHARDS must be a whole number of shards from 1 (the default is 256), and it is ${JSON.stringify(value)}`);
         });
 
         it.each(["1", ""])("serves with LUNORA_MAX_OPEN_SHARDS set to %j", async (value) => {
@@ -686,14 +683,10 @@ describe("lunora deploy --target node", () => {
                 // Lexically inside the volume, really outside it: the shard files would land where the volume does not keep them.
                 symlinkSync(outside, join(data, "SHARD"), "dir");
 
-                const run = startServer(artifact, data);
-                const outcome = await Promise.race([run.listening.then(() => "listening"), run.exited.then((code) => `exit ${String(code)}`)]);
-
-                run.child.kill("SIGKILL");
-                await run.exited;
+                const { outcome, stderr } = await startRefused(artifact, data);
 
                 expect(outcome).not.toBe("listening");
-                expect(run.stderr()).toContain('Durable Object binding "SHARD" would store shards outside');
+                expect(stderr).toContain('Durable Object binding "SHARD" would store shards outside');
             } finally {
                 rmSync(outside, { force: true, recursive: true });
             }
@@ -702,14 +695,10 @@ describe("lunora deploy --target node", () => {
         it("refuses to start without a secrets.required variable, naming it", async () => {
             expect.assertions(2);
 
-            const run = startServer(artifact, dataDirectory(), {});
-            const outcome = await Promise.race([run.listening.then(() => "listening"), run.exited.then((code) => `exit ${String(code)}`)]);
-
-            run.child.kill("SIGKILL");
-            await run.exited;
+            const { outcome, stderr } = await startRefused(artifact, dataDirectory(), {});
 
             expect(outcome).toBe("exit 1");
-            expect(run.stderr()).toContain("SESSION_SECRET");
+            expect(stderr).toContain("SESSION_SECRET");
         });
 
         it("logs the public URL's origin only, never userinfo or a query token from LUNORA_ORIGIN_URL", async () => {
@@ -1213,7 +1202,7 @@ describe("lunora deploy --target node", () => {
 
             const { logger, warnings } = recordingLogger();
 
-            await expect(runDeployCommand({ cwd: workdir, interactive: false, logger, spawner: fakeNpm(), target: "node" })).resolves.toMatchObject({
+            await expect(deploy(workdir, { logger })).resolves.toMatchObject({
                 code: 0,
             });
             // The worker's queue() handler for it never runs in the container: the deploy says so.
@@ -1475,7 +1464,7 @@ globalThis.fetch = async (input, init) => {
 
             const { logger, warnings } = recordingLogger();
 
-            await expect(runDeployCommand({ cwd: workdir, interactive: false, logger, spawner: fakeNpm(), target: "node" })).resolves.toMatchObject({
+            await expect(deploy(workdir, { logger })).resolves.toMatchObject({
                 code: 0,
             });
             expect(warnings.join("\n")).toContain('never calls the worker\'s scheduled() handler, so these schedules never run: crons "0 3 * * *"');
@@ -1488,7 +1477,7 @@ globalThis.fetch = async (input, init) => {
 
             const { logger, warnings } = recordingLogger();
 
-            await expect(runDeployCommand({ cwd: workdir, interactive: false, logger, spawner: fakeNpm(), target: "node" })).resolves.toMatchObject({
+            await expect(deploy(workdir, { logger })).resolves.toMatchObject({
                 code: 0,
             });
             expect(warnings.join("\n")).toContain('these schedules never run: triggers.crons "*/5 * * * *"');
@@ -1520,7 +1509,7 @@ globalThis.fetch = async (input, init) => {
 
             const { logger, warnings } = recordingLogger();
 
-            await expect(runDeployCommand({ cwd: workdir, interactive: false, logger, spawner: fakeNpm(), target: "node" })).resolves.toMatchObject({
+            await expect(deploy(workdir, { logger })).resolves.toMatchObject({
                 code: 0,
             });
             expect(warnings.join("\n")).not.toContain("never run");
@@ -1558,7 +1547,7 @@ globalThis.fetch = async (input, init) => {
 
             const { logger, warnings } = recordingLogger();
 
-            await expect(runDeployCommand({ cwd: workdir, interactive: false, logger, spawner: fakeNpm(), target: "node" })).resolves.toMatchObject({
+            await expect(deploy(workdir, { logger })).resolves.toMatchObject({
                 code: 0,
             });
             expect(warnings.join("\n")).toContain('these schedules never run: backupCron "0 4 * * *"');
@@ -2019,7 +2008,7 @@ globalThis.fetch = async (input, init) => {
             });
 
             const { logger, warnings } = recordingLogger();
-            const deployed = await runDeployCommand({ cwd: workdir, interactive: false, logger, spawner: fakeNpm(), target: "node" });
+            const deployed = await deploy(workdir, { logger });
 
             expect(deployed.code).toBe(0);
             // The container composes no workflow, so the declared one is named rather than silently missing.
@@ -2045,7 +2034,7 @@ globalThis.fetch = async (input, init) => {
             });
 
             const { logger, warnings } = recordingLogger();
-            const deployed = await runDeployCommand({ cwd: workdir, interactive: false, logger, spawner: fakeNpm(), target: "node" });
+            const deployed = await deploy(workdir, { logger });
 
             expect(deployed.code).toBe(0);
             expect(warnings.join("\n")).toMatch(/not bound.*flagship.*version_metadata.*durable_objects\.BILLING/u);

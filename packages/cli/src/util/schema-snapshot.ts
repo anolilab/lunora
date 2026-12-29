@@ -9,63 +9,35 @@
  */
 import type { FieldSnapshot, SchemaIR, ValidatorIR } from "@lunora/codegen";
 import { buildSchemaSnapshot, globalDatabaseOf, isD1GlobalTable } from "@lunora/codegen";
+import { sqlAffinityForKind } from "@lunora/d1/dialect";
 
 import { irAcceptsNull } from "../../../../shared/accepts-null";
 import { DEFAULT_GLOBAL_DATABASE } from "../../../../shared/global-database";
 import type { ColumnSnapshot, IndexSnapshot, SchemaSnapshot, TableSnapshot } from "./migration-diff";
-import { validatorKindToSqlType } from "./migration-diff";
 
 /**
  * The column's SQLite affinity, read off the validator the field actually
  * declares (`v.optional(inner)` types the column from `inner`).
  */
 const sqlTypeOf = (validator: ValidatorIR): ColumnSnapshot["sqlType"] =>
-    validatorKindToSqlType(validator.kind === "optional" && validator.inner ? validator.inner.kind : validator.kind);
+    sqlAffinityForKind(validator.kind === "optional" && validator.inner ? validator.inner.kind : validator.kind);
 
 /**
- * Does the column accept SQL NULL?
- *
- * The runtime auto-provisioner's rule (`ctx-db-migrations.ts`) is `NOT NULL`
- * only when the column is `notNull` AND not `v.optional(...)` — and `.nullable()`
- * is what clears `notNull`. Reading `v.optional` alone made every
- * `v.string().nullable()` column emit `NOT NULL`, so a table created from the
- * migration file rejected the null the column exists to accept while the
- * auto-provisioned one took it — against `@lunora/d1`'s promise that the two are
- * byte-identical.
- *
- * `.nullable()` comes off the {@link FieldSnapshot} the snapshot already carries
- * rather than being re-derived here: it is the same record the deploy gate
- * diffs, and it has already unwrapped `v.optional(v.string().nullable())` (the
- * modifier attaches to whichever node the chain was applied to). Absent only for
- * a field the structural snapshot did not record, where `v.optional` is all
- * there is to go on.
- *
- * A kind that accepts null without `.nullable()` — `v.any()`, `v.null()`,
- * `v.literal(null)`, a union with one of those as a member — is nullable too,
- * by the one rule the runtime provisioner reads (`shared/accepts-null.ts`).
+ * Does the column accept SQL NULL? Must match the runtime auto-provisioner
+ * (`ctx-db-migrations.ts`), or `@lunora/d1`'s byte-identical promise breaks: a
+ * column is nullable when it is `v.optional`, accepts null by kind (`v.any()`,
+ * `v.null()`, `v.literal(null)`, a union holding one; `shared/accepts-null.ts`)
+ * or is `.nullable()`. The latter is read off the {@link FieldSnapshot}, which
+ * has already unwrapped `v.optional(v.string().nullable())`; it is absent only
+ * for a field the structural snapshot did not record.
  */
 const isNullable = (validator: ValidatorIR, field: FieldSnapshot | undefined): boolean => {
     if (validator.kind === "optional" || irAcceptsNull(validator)) {
         return true;
     }
 
-    return field === undefined ? false : field.nullable === true;
+    return field?.nullable === true;
 };
-
-/**
- * Is this table one the D1 migration generator owns?
- *
- * `.global()` alone is not the answer: `.global({ backend: "hyperdrive" })`
- * stores the table in a Postgres/MySQL database reached through Hyperdrive, and
- * that database provisions itself from the schema at runtime
- * (`runSqlGlobalTableMigrations`). Including it here emitted SQLite DDL —
- * double-quoted identifiers, `REAL` affinity — into a file the docs label "D1
- * SQL", which creates a phantom table if it is ever applied to D1 and is invalid
- * on MySQL. There is no dialect seam in the emitter (it renders through
- * `@lunora/d1/dialect` directly), so the honest answer is to leave those tables
- * out of the snapshot entirely.
- */
-const isGlobal = isD1GlobalTable;
 
 /** The `.renamedFrom()` a column declares, on the validator or on the `v.optional(...)` it wraps. */
 const renamedFromOf = (validator: ValidatorIR): string | undefined => validator.column?.renamedFrom ?? validator.inner?.column?.renamedFrom;
@@ -84,7 +56,8 @@ const schemaIrToSnapshot = (ir: SchemaIR, database: string = DEFAULT_GLOBAL_DATA
     const structural = buildSchemaSnapshot(ir, []);
 
     for (const table of ir.tables) {
-        if (!isGlobal(table) || globalDatabaseOf(table) !== database) {
+        // Not just `.global()`: hyperdrive tables self-provision, so D1 DDL must not be emitted for them.
+        if (!isD1GlobalTable(table) || globalDatabaseOf(table) !== database) {
             continue;
         }
 

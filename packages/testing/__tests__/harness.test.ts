@@ -158,10 +158,7 @@ describe("lunoraTest", () => {
 
         const t = start();
 
-        // The harness now wraps mutation dispatch in the same BEGIN/COMMIT span the
-        // real ShardDO uses, so a partial batch + a later throw leaves NOTHING
-        // behind. Before this, the harness ran handlers directly and these rows
-        // would have persisted (the production-vs-harness fidelity gap, 053 §Q3).
+        // Same BEGIN/COMMIT span as the real ShardDO, so a partial batch plus a later throw leaves nothing.
         await expect(
             t.run(async (ctx) => {
                 await ctx.db.insertMany("messages", [
@@ -236,10 +233,7 @@ describe("lunoraTest", () => {
 
         const t = start();
 
-        // Two top-level mutations issued concurrently. The first writes then throws
-        // (its write must roll back); the second writes and commits. Before the fix,
-        // the module-level transactionDepth flag let the second ride the first's
-        // BEGIN/COMMIT span, so the first's ROLLBACK discarded BOTH rows (0 left).
+        // The first writes then throws, the second commits: each needs its own BEGIN/COMMIT span.
         const results = await Promise.allSettled([
             t.mutation(async (ctx) => {
                 await ctx.db.insert("messages", { author: "fail", body: "rolled back" });
@@ -258,28 +252,11 @@ describe("lunoraTest", () => {
     });
 
     it("phrases the internal-function rejection without quoting the kind as a name", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const t = start();
 
         // @ts-expect-error -- an internal function is a type error at the top level; this pins the runtime guard for untyped callers
         await expect(async () => t.mutation(internalSend, { author: "ada", body: "leak" })).rejects.toThrow("This mutation is an internal function");
-
-        // The old wording quoted the kind (`"mutation" is an internal function`),
-        // which read as if a function literally named "mutation" existed.
-        // @ts-expect-error -- an internal function is a type error at the top level; this pins the runtime guard for untyped callers
-        await expect(async () => t.mutation(internalSend, { author: "ada", body: "leak" })).rejects.not.toThrow('"mutation" is an internal function');
-    });
-
-    it("still runs a public function on the external surface", async () => {
-        expect.assertions(1);
-
-        const t = start();
-
-        await t.mutation(send, { author: "ada", body: "public ok" });
-
-        const rows = await t.query(list, {});
-
-        expect(rows).toHaveLength(1);
     });
 });

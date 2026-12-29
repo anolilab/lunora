@@ -29,17 +29,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
+import { fail, kib } from "./size-gate.js";
+
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const fixturePath = join(rootDir, "studio-size.json");
 const standaloneDir = join(rootDir, "packages", "studio", "dist", "standalone");
 const update = process.argv.includes("--update");
-
-const fail = (message) => {
-    process.stderr.write(`${message}\n`);
-    process.exit(1);
-};
-
-const kib = (bytes) => `${(bytes / 1024).toFixed(1)} KiB`;
 
 // esbuild's minified ESM writes static imports as `import{a as b}from"./chunk-X.js"`
 // or `import"./chunk-X.js"`; a dynamic import is `import("./chunk-X.js")`, which the

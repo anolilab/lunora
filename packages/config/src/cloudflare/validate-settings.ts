@@ -78,7 +78,7 @@ const validateSecretsRequired = (wrangler: WranglerConfig, errors: string[]): vo
         return;
     }
 
-    const required: unknown = typeof value === "object" && value !== null && !Array.isArray(value) ? (value as { required?: unknown }).required : undefined;
+    const required: unknown = isPlainObject(value) ? value["required"] : undefined;
 
     if (!Array.isArray(required) || required.some((name) => typeof name !== "string" || name === "")) {
         errors.push('secrets must be an object whose "required" is an array of secret names (e.g. { "required": ["API_KEY"] })');
@@ -105,7 +105,7 @@ const validateLimits = (wrangler: WranglerConfig, errors: string[]): void => {
         return;
     }
 
-    if (typeof limits !== "object" || limits === null || Array.isArray(limits)) {
+    if (!isPlainObject(limits)) {
         errors.push('limits must be an object (e.g. { "cpu_ms": 30000 })');
 
         return;
@@ -152,7 +152,7 @@ const validatePlacement = (wrangler: WranglerConfig, errors: string[]): void => 
         return;
     }
 
-    if (typeof placement !== "object" || placement === null || Array.isArray(placement)) {
+    if (!isPlainObject(placement)) {
         errors.push('placement must be an object (e.g. { "mode": "smart" })');
 
         return;
@@ -326,7 +326,7 @@ const validateExports = (wrangler: WranglerConfig, errors: string[]): void => {
         return;
     }
 
-    if (typeof exports !== "object" || exports === null || Array.isArray(exports)) {
+    if (!isPlainObject(exports)) {
         errors.push("exports must be an object keyed by entrypoint name");
 
         return;
@@ -344,7 +344,7 @@ const validateExports = (wrangler: WranglerConfig, errors: string[]): void => {
         }
 
         if (entry.cache !== undefined) {
-            if (typeof entry.cache !== "object" || entry.cache === null || Array.isArray(entry.cache)) {
+            if (!isPlainObject(entry.cache)) {
                 errors.push(`exports["${name}"].cache must be an object`);
             } else if (entry.cache.enabled !== undefined && typeof entry.cache.enabled !== "boolean") {
                 errors.push(`exports["${name}"].cache.enabled must be a boolean`);
@@ -398,7 +398,7 @@ const validateAssets = (wrangler: WranglerConfig, errors: string[]): void => {
         return;
     }
 
-    if (typeof assets !== "object" || assets === null || Array.isArray(assets)) {
+    if (!isPlainObject(assets)) {
         errors.push('assets must be an object (e.g. { "directory": "./dist/client", "binding": "ASSETS" })');
 
         return;

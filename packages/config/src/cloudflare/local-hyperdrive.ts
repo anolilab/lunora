@@ -19,9 +19,9 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { relative } from "node:path";
+import { join, relative } from "node:path";
 
-import join from "../path";
+import { isProcessAlive } from "./dev-config";
 import { findWranglerFile, readWranglerJsonc } from "./wrangler-path";
 
 /** Wrangler's variable for a binding's local database; the `WRANGLER_` spelling is its deprecated twin. */
@@ -152,17 +152,6 @@ const directoryNameFor = (binding: string): string => {
     const safe = binding.replaceAll(UNSAFE_PATH_CHARACTER, "_");
 
     return safe === binding ? binding : `${safe}-${createHash("sha256").update(binding).digest("hex").slice(0, 8)}`;
-};
-
-/** Whether a process id is running. `EPERM` means it exists but belongs to someone else. */
-const isProcessAlive = (pid: number): boolean => {
-    try {
-        process.kill(pid, 0);
-
-        return true;
-    } catch (error) {
-        return (error as NodeJS.ErrnoException).code === "EPERM";
-    }
 };
 
 /** What taking a data directory's lock came to: the release to call on stop, or the process that holds it. */

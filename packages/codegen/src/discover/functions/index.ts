@@ -29,6 +29,7 @@ import {
     listLunoraSourceFiles,
     lunoraRelativePath,
     outermostValueWrapper,
+    unwrapExpression,
 } from "../ast";
 import { exportNamesByLocalOf, isAddressableExportName } from "../attribution";
 import { collectErasures, reportErasures } from "../erased-returns";
@@ -74,13 +75,6 @@ interface DiscoveredFunction {
 }
 
 /**
- * Classify a top-level `export const x = …` initializer call as a Lunora
- * registration, or `undefined` when it isn't one. Handles both the bare-factory
- * form (`query({...})` / `internalQuery({...})`) and the builder terminal
- * (`c.query(...)`).
- */
-
-/**
  * The literal `name` of a `defineRoom({ name: "…" })` call. The name is the room's
  * whisper-topic key and the `connectRoom` reference, so codegen must read it at
  * build time: a computed name cannot be typed or deduplicated.
@@ -108,23 +102,6 @@ const isValidatorBuilderCall = (call: CallExpression): boolean => {
     const callee = call.getExpression();
 
     return Node.isPropertyAccessExpression(callee) && Node.isIdentifier(callee.getExpression()) && callee.getExpression().getText() === "v";
-};
-
-/** `node` without the parentheses, `!` and type assertions that leave its value as it is. */
-const unwrapExpression = (node: Node | undefined): Node | undefined => {
-    let current = node;
-
-    while (
-        Node.isParenthesizedExpression(current) ||
-        Node.isNonNullExpression(current) ||
-        Node.isAsExpression(current) ||
-        Node.isSatisfiesExpression(current) ||
-        Node.isTypeAssertion(current)
-    ) {
-        current = current.getExpression();
-    }
-
-    return current;
 };
 
 /** The member of `literal` that sets `key` last, unless a spread, computed key or accessor after it may set it too. */
@@ -462,26 +439,6 @@ const entryOfMember = (member: ObjectLiteralElementLike, event: string, walk: Ca
     return { known: true, value: Node.isShorthandPropertyAssignment(member) ? member.getNameNode() : member.getInitializer() };
 };
 
-/** The node `expression` is read as, past the parentheses and type assertions around it. */
-const outermostWrapper = (expression: Node): Node => {
-    let current = expression;
-
-    for (
-        let parent = current.getParent();
-        (Node.isParenthesizedExpression(parent) ||
-            Node.isNonNullExpression(parent) ||
-            Node.isAsExpression(parent) ||
-            Node.isSatisfiesExpression(parent) ||
-            Node.isTypeAssertion(parent)) &&
-        parent.getExpression() === current;
-        parent = current.getParent()
-    ) {
-        current = parent;
-    }
-
-    return current;
-};
-
 /**
  * Whether no code but the catalog itself reads `shape`: it is written in a `defineEvents` call, a
  * `v.*` builder call or a spread, or a `const` holds it that only such calls and spreads read. Any
@@ -490,7 +447,7 @@ const outermostWrapper = (expression: Node): Node => {
  */
 const isSealedShape = (shape: ObjectLiteralExpression): boolean => {
     const isCatalogRead = (node: Node): boolean => {
-        const outer = outermostWrapper(node);
+        const outer = outermostValueWrapper(node);
         const parent = outer.getParent();
 
         return (
@@ -506,7 +463,7 @@ const isSealedShape = (shape: ObjectLiteralExpression): boolean => {
         return true;
     }
 
-    const holder = outermostWrapper(shape).getParent();
+    const holder = outermostValueWrapper(shape).getParent();
 
     if (!isConstVariable(holder)) {
         return false;
@@ -892,11 +849,6 @@ const functionIrFromCall = (
  * Lift `export default <procedure>` into a `<module>.default` registration,
  * matching Convex.
  *
- * Only named exports used to be walked, so a module whose sole registration was
- * a default export did not merely lose that entry — the whole module was absent
- * from `api.ts`, and the caller's error read "Property '<module>' does not
- * exist", pointing at a file that was entirely correct.
- *
  * `export = x` is CJS and never a Lunora registration. Non-procedure defaults
  * (`export default cronJobs()`, a workflow registry) classify to `undefined`
  * and are skipped like any other non-registration call.
@@ -1042,19 +994,6 @@ const discoverFileFunctions = (
 };
 
 /**
- * Detect namespace collisions: two distinct file paths that sanitize to the
- * same identifier (e.g. `foo/bar.ts` and `foo-bar.ts` both → `foo_bar`).
- * Without this guard, emit silently produces duplicate `ApiTypes` keys and an
- * ambiguous dispatch table.
- *
- * Migrations are intentionally NOT considered here: the emitted `LUNORA_MIGRATIONS`
- * table keys on the migration `id` (uniqueness-checked separately during migration
- * discovery), not on the sanitized namespace, and `emitServer` aliases imports by
- * exact `filePath`. So a migration-only file that sanitizes to the same namespace
- * as a function file cannot collide — only function↔function pairs can.
- */
-
-/**
  * Two `defineRoom`s under one name would share a whisper topic, and the generated
  * room map would keep whichever came last. Caught here, at build time, naming both.
  *
@@ -1086,6 +1025,10 @@ const assertUniqueRoomNames = (functions: ReadonlyArray<FunctionIR>): void => {
     }
 };
 
+/**
+ * Two files that sanitize to one identifier (`foo/bar.ts` and `foo-bar.ts` both give `foo_bar`) would silently emit
+ * duplicate `ApiTypes` keys and an ambiguous dispatch table. Migrations are not considered: they are keyed on their id.
+ */
 const assertNoNamespaceCollision = (functions: ReadonlyArray<FunctionIR>): void => {
     const namespaceOrigins = new Map<string, string>();
 

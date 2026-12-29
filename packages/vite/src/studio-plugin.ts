@@ -78,9 +78,7 @@ const studioPlugin = (options: ResolvedLunoraPluginOptions, runsOnCelld?: () => 
     return {
         apply: "serve",
         configureServer(server: ViteDevServer) {
-            // `config.server` is typed required, but partial/mocked dev-server objects omit it.
-            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive against partial ViteDevServer objects
-            const isNonLoopbackBind = isNonLoopbackHost(server.config.server?.host);
+            const isNonLoopbackBind = isNonLoopbackHost(server.config.server.host);
             // Vite's root, as the Cloudflare plugin resolves a relative `configPath` against it.
             const workerConfigPath = runsOnCelld?.() === true ? undefined : cloudflareConfigPath(options, server.config.root);
             // Set by `lunora dev --remote-data` on the dev server it spawns, whichever process runs the shards.

@@ -126,8 +126,6 @@ const printBanner = (logger: Logger, plan: DevCommandPlan, cwd: string, studioUr
     logger.info(`  ➜  Worker:     ${plan.workerOrigin}`);
 
     if (studioUrl !== undefined) {
-        // Five spaces, like every other row: this one had two, so the value
-        // column stepped left for exactly one line.
         logger.info(`  ➜  Studio:     ${studioUrl}`);
     }
 
@@ -366,7 +364,7 @@ const claimStartRecord = (plan: DevCommandPlan, cwd: string): ClaimDevServerStat
     if (Number.isInteger(inheritedLauncher) && inheritedLauncher > 0) {
         launcher = inheritedLauncher;
     }
-    const claim = claimDevServerState(
+    return claimDevServerState(
         cwd,
         {
             background: process.env[DEV_DAEMON_ENV] === "1",
@@ -380,8 +378,6 @@ const claimStartRecord = (plan: DevCommandPlan, cwd: string): ClaimDevServerStat
         },
         Number.isInteger(handoffPid) && handoffPid > 0 ? { supersedePid: handoffPid } : undefined,
     );
-
-    return claim;
 };
 
 /**
@@ -519,10 +515,6 @@ const startStudioBestEffort = async (
 
 /**
  * What `--no-worker` leaves running, named from the flags rather than assumed.
- *
- * With `--no-codegen` (or `--no-studio`) alongside `--no-worker` this used to
- * name a service that was not running, and with all three off it named one
- * while nothing ran at all.
  */
 const attachedModeNotice = (plan: DevCommandPlan): string => {
     const attached = [plan.runsCodegenWatch ? "codegen watch" : undefined, plan.studioEnabled ? "studio" : undefined].filter(
@@ -837,9 +829,8 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
 
     // Auto-provision the bindings the project's code implies, the same way
     // `@lunora/vite` does on every dev-server start — for the wrangler flavor
-    // there is no plugin to do it, so a newly exported `SchedulerDO` /
-    // `defineWorkflow` / `defineQueue` used to get its binding only at
-    // `lunora deploy`, and `lunora dev` ran a worker missing it until then.
+    // there is no plugin to do it, so without this a newly exported `SchedulerDO` /
+    // `defineWorkflow` / `defineQueue` would have no binding until `lunora deploy`.
     // Idempotent and best-effort (it logs and moves on), so it is safe on every
     // start. No cron argument: dev has no codegen result to prove the project's
     // cron set here, and clearing a committed `triggers.crons` on a guess would
@@ -1021,9 +1012,8 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
             // the supervisor sees a normal long-lived process.
             //
             // The probe still runs: somebody else starting the worker changes who
-            // listens, not who reports, and this process still owns the record.
-            // Skipping it here left `status` saying "starting" forever for a
-            // server that had been serving for an hour.
+            // listens, not who reports, and this process still owns the record
+            // `status` reads.
             startReadyProbe();
             logger.info(attachedModeNotice(plan));
             handles.tunnel = startTunnelForPlan({ cwd, logger, plan, tunnel: options.tunnel });
@@ -1088,12 +1078,8 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
  * flag arrives as `false` and an absent one as `undefined` — which every reader
  * treats as "on" via `!== false`.
  *
- * All three map here, in one place returning the whole slice, because this is
- * exactly what went wrong: the mapping was written per flag and `worker` was
- * never added, so `--no-worker` was declared, documented and forwarded to the
- * daemon while the foreground path always spawned `wrangler dev` anyway — and
- * the documented monorepo recipe died with `EADDRINUSE`. A slice-shaped mapper
- * makes a missing key a type error rather than a silent no-op.
+ * All three map here, returning the whole slice, so a missing key is a type
+ * error rather than a declared flag that silently does nothing.
  */
 const negatableDevFlags = (options: Pick<DevOptions, "codegen" | "studio" | "worker">): Pick<DevCommandOptions, "codegen" | "studio" | "worker"> => {
     return {

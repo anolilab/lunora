@@ -71,7 +71,7 @@ describe("config-fingerprint", () => {
 
     describe("computeConfigFingerprint", () => {
         it("joins the config parts with a NUL and marks absent files", () => {
-            expect.assertions(2);
+            expect.assertions(1);
 
             // The separator is a NUL. Derived via `String.fromCodePoint(0)` rather
             // than a literal so this test source stays plain text (an embedded NUL
@@ -80,7 +80,6 @@ describe("config-fingerprint", () => {
             const fingerprint = computeConfigFingerprint(workdir);
 
             // Nothing in a fresh dir -> every part absent.
-            expect(fingerprint).toContain(nul);
             expect(fingerprint).toBe(`absent${nul}absent${nul}absent`);
         });
 

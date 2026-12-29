@@ -2,16 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resolveRemoteRef } from "../../src/commands/registry/resolve";
 import type { AddCommandOptions } from "../../src/commands/registry/types";
-import type { Logger } from "../../src/util/logger";
+import silentLogger from "../helpers/silent-logger";
 
 /** A fully-hex 40-char commit SHA fixture. */
 const SHA = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
-
-const silentLogger = (): Logger => {
-    const noop = (): void => {};
-
-    return { error: noop, info: noop, success: noop, warn: noop };
-};
 
 /** The (loosely-typed) shape of the global `fetch` the pinning code calls — enough for a stub. */
 type FetchStub = () => Promise<{ json: () => Promise<unknown>; ok: boolean }>;

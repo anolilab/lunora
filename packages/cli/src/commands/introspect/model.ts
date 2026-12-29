@@ -46,6 +46,9 @@ interface IntrospectedDatabase {
     readonly tables: ReadonlyArray<IntrospectedTable>;
 }
 
+/** A bare JS identifier; the same rule `@lunora/config`'s schema editor enforces. */
+const IDENTIFIER = /^[A-Z_$][\w$]*$/i;
+
 /**
  * Column names Lunora owns on every row. A source column colliding with one of
  * these can't be carried over verbatim — the emitter drops it and reports it, so
@@ -184,4 +187,4 @@ const validatorForColumn = (column: IntrospectedColumn, dialect: SqlDialect): { 
 };
 
 export type { IntrospectedColumn, IntrospectedDatabase, IntrospectedIndex, IntrospectedTable, SqlDialect };
-export { RESERVED_COLUMNS, validatorForColumn };
+export { IDENTIFIER, RESERVED_COLUMNS, validatorForColumn };

@@ -395,9 +395,39 @@ ${
     ...buildLongTailMethods(options),
 ];
 
+/** Emitted into both global writer factories: the cross-shard relation capabilities. */
+const CROSS_SHARD_SOURCE = `                          const crossShard = origin
+                              ? createCrossShardRelationCapabilities({
+                                    env: env as unknown as Record<string, unknown>,
+                                    shardNamespace: this.shardSelector?.(env),
+                                    get identity() {
+                                        return request?.identity;
+                                    },
+                                    origin,
+                                    get userId() {
+                                        return request?.userId ?? undefined;
+                                    },
+                                })
+                              : undefined;`;
+
+/** Emitted into both global writer factories: the request's caller, behind getters. */
+const AUTH_GETTERS_SOURCE = `                              // Getters, like the cross-shard identity above: reading the
+                              // request's caller marks the live query as caller-dependent, so
+                              // it may happen only when a \`.serverDefault\` column is stamped.
+                              auth: {
+                                  get identity() {
+                                      return request?.identity ?? null;
+                                  },
+                                  get userId() {
+                                      return request?.userId ?? null;
+                                  },
+                              },`;
+
 /**
  * A \`.global()\` table's \`defineTrigger\` handlers get their \`ctx.scheduler\` from the writer's own option; absent a
  * scheduler declaration there is nothing to add. Shared by the D1 and Hyperdrive writer factories.
+ * The cast widens `Scheduler.runAfter`'s `FunctionReference | WorkflowReference` target to the store's
+ * `SchedulerLike`, which takes a plain `<file>:<function>` string.
  */
 const schedulerEntryForOptions = (options: ResolvedAppOptions, optionsType: string): string =>
     options.hasScheduler
@@ -476,35 +506,13 @@ const buildGlobalWriterMethod = (options: ResolvedAppOptions): string => {
                           }
 ${sameBindingGuard}
                           const origin = this.globalDeclaration?.origin?.(env);
-                          const crossShard = origin
-                              ? createCrossShardRelationCapabilities({
-                                    env: env as unknown as Record<string, unknown>,
-                                    shardNamespace: this.shardSelector?.(env),
-                                    get identity() {
-                                        return request?.identity;
-                                    },
-                                    origin,
-                                    get userId() {
-                                        return request?.userId ?? undefined;
-                                    },
-                                })
-                              : undefined;
+${CROSS_SHARD_SOURCE}
 
                           return createD1CtxDb({
                               database: databaseName,
                               ...(crossShard ? { crossShardCounter: crossShard.crossShardCounter, crossShardReader: crossShard.crossShardReader } : {}),${crossDatabaseReaderEntry}${schedulerEntry}
                               ...(request?.cdcRetentionMs === undefined ? {} : { cdcRetentionMs: request.cdcRetentionMs }),
-                              // Getters, like the cross-shard identity above: reading the
-                              // request's caller marks the live query as caller-dependent, so
-                              // it may happen only when a \`.serverDefault\` column is stamped.
-                              auth: {
-                                  get identity() {
-                                      return request?.identity ?? null;
-                                  },
-                                  get userId() {
-                                      return request?.userId ?? null;
-                                  },
-                              },
+${AUTH_GETTERS_SOURCE}
                               // Forwarded from the shard's own \`cdc\` config, so ONE
                               // switch governs both changelogs. Built without it, the
                               // global \`__cdc_log\` is never written and the shape
@@ -527,39 +535,16 @@ ${sameBindingGuard}
 
 /** The body of the `createShardDO({ ... })` call — the DO-side capability factories. */
 const buildShardFactoryBody = (options: ResolvedAppOptions): string => {
-    // A `.global()` table's `defineTrigger` handlers get their `ctx.scheduler`
-    // from the writer's own option — the shard-side factory below does nothing
-    // for them. Without this the store falls back to a stub that throws, so
-    // `ctx.scheduler.runAfter(...)` in a global trigger fails at runtime in an
-    // app that has a scheduler wired. Gated on the declaration exactly like the
-    // shard side, so an app with no scheduler emits nothing.
-    //
-    // The cast is the same widening `shard.ts` already applies: the store's
-    // `SchedulerLike` takes a target as a plain `<file>:<function>` string while
-    // `Scheduler.runAfter` types it as a `FunctionReference | WorkflowReference`
-    // — one object, one call, two compile-time projections of it.
     const databasesEntry = options.hasNamedGlobalDatabases
         ? `, d1Databases: { ${options.globalDatabases.map((name) => `${toJsLiteral(name)}: this.globalWriter(${toJsLiteral(name)})`).join(", ")} }`
         : "";
 
     const entries = [
-        // The ONE switch behind both changelogs — the shard forwards it to the
-        // global writer's `request.cdc`. Nothing else on the builder can set it,
-        // so without this line `config.cdc` is permanently `undefined` for every
-        // `defineApp()` project (which is every template), the global `__cdc_log`
-        // is never written, and the `.global()` shape poll's changed-tables fast
-        // path is unreachable while looking, from the shard, like CDC-off.
+        // The builder is the only route into `ShardDOConfig` in a `defineApp()` project, so a knob missing
+        // here is never set. Unset knobs are spread so the shard's own default applies. `cdc` is the one
+        // switch behind both changelogs: the shard forwards it to the global writer.
         `            cdc: this.cdcEnabled,`,
-        // Same reason as `cdc` above: nothing else on the builder reaches
-        // `ShardDOConfig`, so without this line `.reactiveCache()` would set a
-        // field the generated shard never reads.
         `            reactiveCache: this.reactiveCacheConfig,`,
-        // The three DO-side knobs that `ShardDOConfig` declares, the shard reads,
-        // and the docs tell you to pass — but that had no route here. `createShardDO`
-        // is called from this file and nowhere else in a `defineApp()` project, so
-        // `observability` in particular meant every in-handler `ctx.log` / span /
-        // metric stayed in the shard's local ring buffer whatever the app configured.
-        // Spread rather than assigned so an unset knob keeps the shard's own default.
         `            ...(this.maxRelationKeysLimit === undefined ? {} : { maxRelationKeys: this.maxRelationKeysLimit }),`,
         `            ...(this.observabilitySink === undefined ? {} : { observability: this.observabilitySink }),`,
         ...(options.hasDeliveryAuthorization === false
@@ -581,34 +566,12 @@ const buildShardFactoryBody = (options: ResolvedAppOptions): string => {
                           }
 
                           const origin = declaration.origin?.(env);
-                          const crossShard = origin
-                              ? createCrossShardRelationCapabilities({
-                                    env: env as unknown as Record<string, unknown>,
-                                    shardNamespace: this.shardSelector?.(env),
-                                    get identity() {
-                                        return request?.identity;
-                                    },
-                                    origin,
-                                    get userId() {
-                                        return request?.userId ?? undefined;
-                                    },
-                                })
-                              : undefined;
+${CROSS_SHARD_SOURCE}
 
                           return createHyperdriveGlobalCtxDb({
                               ...(crossShard ? { crossShardCounter: crossShard.crossShardCounter, crossShardReader: crossShard.crossShardReader } : {}),${schedulerEntryForOptions(options, "SqlCtxDbOptions")}
                               ...(request?.cdcRetentionMs === undefined ? {} : { cdcRetentionMs: request.cdcRetentionMs }),
-                              // Getters, like the cross-shard identity above: reading the
-                              // request's caller marks the live query as caller-dependent, so
-                              // it may happen only when a \`.serverDefault\` column is stamped.
-                              auth: {
-                                  get identity() {
-                                      return request?.identity ?? null;
-                                  },
-                                  get userId() {
-                                      return request?.userId ?? null;
-                                  },
-                              },
+${AUTH_GETTERS_SOURCE}
                               // See the D1 twin: one \`cdc\` switch, both changelogs.
                               cdc: request?.cdc ?? false,
                               engine: declaration.engine as HyperdriveEngine,

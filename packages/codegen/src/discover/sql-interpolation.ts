@@ -90,10 +90,6 @@ const boundSourceOf = (node: TsNode): TsNode | undefined => {
 const isBuiltText = (node: TsNode): boolean => {
     const value = unwrapExpression(node);
 
-    if (!value) {
-        return false;
-    }
-
     if (Node.isTemplateExpression(value)) {
         return true;
     }
@@ -182,7 +178,7 @@ const isConstantText = (node: TsNode | undefined, depth = CONST_HOP_LIMIT): bool
 const isRiskyText = (text: TsNode): boolean => {
     const value = unwrapExpression(text);
 
-    if (!value || isConstantText(value)) {
+    if (isConstantText(value)) {
         return false;
     }
 

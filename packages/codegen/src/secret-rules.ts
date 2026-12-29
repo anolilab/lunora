@@ -132,4 +132,4 @@ const isHeuristicSecretKind = (kind: string): boolean => HEURISTIC_SECRET_KINDS.
 /** A redacted preview of a secret value — first 4 chars plus its length, never the full value. */
 const redact = (value: string): string => `${value.slice(0, 4)}…(${String(value.length)} chars)`;
 
-export { isHeuristicSecretKind, isSecretishName, redact, SECRET_RULES, secretKindOf };
+export { isHeuristicSecretKind, isSecretishName, redact, secretKindOf };

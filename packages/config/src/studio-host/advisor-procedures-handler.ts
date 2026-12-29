@@ -12,8 +12,8 @@
  * denominator that was never generated.
  */
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 
-import join from "../path";
 import type { LocalEndpointRequest, LocalEndpointResponse } from "./serve-json-handler";
 
 /**

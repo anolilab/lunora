@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 
 import { api } from "../../lunora/_generated/api";
 import type { Id } from "../../lunora/_generated/dataModel";
-import { clearDraft, getDraftsCollection, writeDraft } from "./drafts-store";
+import { clearDraft, draftsCollection, writeDraft } from "./drafts-store";
 import { getMessagesStore } from "./messages-store";
 
 /** Hoisted so the literal isn't reallocated (and re-flagged) per render. */
@@ -23,8 +23,6 @@ export const Chat = ({ userId }: { userId: string }): ReactElement => {
     const [noteDraft, setNoteDraft] = useState("");
     const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(() => new Set());
     const [sync, setSync] = useState({ online: true, pending: 0 });
-
-    const drafts = getDraftsCollection();
 
     const client = useLunora();
     const store = getMessagesStore(client);
@@ -94,7 +92,7 @@ export const Chat = ({ userId }: { userId: string }): ReactElement => {
     };
 
     // The active channel's draft, read live from the localStorage collection.
-    const { data: draftRows } = useLiveQuery((q) => q.from({ draft: drafts }), [drafts]);
+    const { data: draftRows } = useLiveQuery((q) => q.from({ draft: draftsCollection }), []);
     const draft = activeChannel ? (draftRows.find((row) => row.channelId === activeChannel)?.text ?? "") : "";
 
     const handleSend = (): void => {

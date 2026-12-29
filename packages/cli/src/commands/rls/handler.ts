@@ -4,7 +4,7 @@ import { displaySafe, displaySafeJson } from "../../../../../shared/display-safe
 import { resolveAdminCredential } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
-import { defineHandler } from "../../util/command";
+import { defineHandler, failure } from "../../util/command";
 import { EXIT_CODE, exitCodeForStatus } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
@@ -66,12 +66,6 @@ interface RlsCommandResult {
     error?: string;
     explanation?: AccessExplanation;
 }
-
-const rlsFailure = (logger: Logger, error: string, code: number): RlsCommandResult => {
-    logger.error(error);
-
-    return { code, error };
-};
 
 /**
  * Parse a JSON-object flag into `value`, or say why it is not one. Wire-decoded, as the Studio's
@@ -174,7 +168,7 @@ const runRlsCommand = async (options: RlsCommandOptions): Promise<RlsCommandResu
     const usage = usageError(options);
 
     if (usage !== undefined) {
-        return rlsFailure(logger, usage, EXIT_CODE.USAGE);
+        return failure(logger, usage, EXIT_CODE.USAGE);
     }
 
     const parsed = {
@@ -186,11 +180,11 @@ const runRlsCommand = async (options: RlsCommandOptions): Promise<RlsCommandResu
         Object.values(parsed).find((flag) => flag.error !== undefined)?.error ?? missingRowError(options.operation, parsed.row.value, parsed.nextRow.value);
 
     if (invalid !== undefined) {
-        return rlsFailure(logger, invalid, EXIT_CODE.USAGE);
+        return failure(logger, invalid, EXIT_CODE.USAGE);
     }
 
     if (options.prod && options.url === undefined) {
-        return rlsFailure(logger, "--prod needs --url or a project linked to production with `lunora link`", EXIT_CODE.USAGE);
+        return failure(logger, "--prod needs --url or a project linked to production with `lunora link`", EXIT_CODE.USAGE);
     }
 
     const baseUrl = resolveAdminBaseUrl(options.url, logger, options.cwd, { linked: options.linked, prod: options.prod, yes: options.yes });
@@ -203,7 +197,7 @@ const runRlsCommand = async (options: RlsCommandOptions): Promise<RlsCommandResu
     const { token } = await resolveAdminCredential({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
 
     if (!token) {
-        return rlsFailure(
+        return failure(
             logger,
             "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only); behind Cloudflare Access, `lunora access login <url> --client-id <id>`",
             EXIT_CODE.AUTH,
@@ -228,7 +222,7 @@ const runRlsCommand = async (options: RlsCommandOptions): Promise<RlsCommandResu
     const text = await response.text();
 
     if (!response.ok) {
-        return rlsFailure(logger, `rls explain failed: HTTP ${String(response.status)}: ${displaySafe(errorText(text))}`, exitCodeForStatus(response.status));
+        return failure(logger, `rls explain failed: HTTP ${String(response.status)}: ${displaySafe(errorText(text))}`, exitCodeForStatus(response.status));
     }
 
     let explanation: AccessExplanation | undefined;
@@ -237,11 +231,11 @@ const runRlsCommand = async (options: RlsCommandOptions): Promise<RlsCommandResu
         // Left wire-encoded: both outputs are JSON, where a decoded bigint throws and bytes lose their type.
         explanation = (JSON.parse(text) as { result?: unknown }).result as AccessExplanation | undefined;
     } catch {
-        return rlsFailure(logger, `rls explain failed: worker returned non-JSON: ${displaySafe(text)}`, 1);
+        return failure(logger, `rls explain failed: worker returned non-JSON: ${displaySafe(text)}`, 1);
     }
 
     if (typeof explanation?.decision !== "string" || !Array.isArray(explanation.steps)) {
-        return rlsFailure(logger, "rls explain failed: the worker returned no explanation (does it predate the explainAccess op?)", 1);
+        return failure(logger, "rls explain failed: the worker returned no explanation (does it predate the explainAccess op?)", 1);
     }
 
     if (options.format !== "json") {

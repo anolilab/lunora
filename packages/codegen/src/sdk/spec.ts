@@ -171,9 +171,7 @@ const verbForKind = (kind: string | undefined): RuntimeVerb => {
  *
  * Walks nested properties and items, and the `allOf`/`anyOf`/`oneOf` branches.
  * `.nullable()` renders as `{ anyOf: [inner, { type: "null" }] }` and `v.union()`
- * the same way, so a branch is where a bigint or bytes leaf most often hides —
- * skipping them missed the single most common spelling and emitted a typed
- * model whose every call failed the server's validator, with no warning.
+ * the same way, so a branch is where a bigint or bytes leaf most often hides.
  */
 const hasUnrepresentableWireType = (schema: unknown, depth = 0): boolean => {
     if (depth > 32 || schema === null || typeof schema !== "object") {
@@ -186,12 +184,8 @@ const hasUnrepresentableWireType = (schema: unknown, depth = 0): boolean => {
 
     const node = schema as Record<string, unknown>;
 
-    // `v.bigint()` schemas as `{format:"int64",type:"string"}` (its
-    // decimal-string payload). Keying on `type:"integer"` — its old spelling —
-    // missed that, so every bigint got a plain `String` field that sent `"5"`,
-    // which the validator rejects as a string where it demands a bigint. Only a
-    // string (or type-less) int64 is a bigint: a hand-written `--spec` that
-    // annotates a plain number `int64` is a number and keeps its typed model.
+    // Only a string (or type-less) int64 is a bigint: a hand-written `--spec`
+    // that annotates a plain number `int64` is a number and keeps its typed model.
     if (node["format"] === "int64" && (node["type"] === undefined || node["type"] === "string")) {
         return true;
     }
@@ -765,6 +759,31 @@ const generatedHeaderLines = (languageId: string): ReadonlyArray<string> => [
     `Run the command again to regenerate.`,
 ];
 
+/** The {@link generatedHeaderLines} as a run of line comments, for the languages whose header is one. */
+const commentedHeader = (languageId: string, prefix: "#" | "//"): string =>
+    `${generatedHeaderLines(languageId)
+        .map((line) => `${prefix} ${line}`)
+        .join("\n")}\n\n`;
+
+/** The seed names plus every declaration that names a member of the set, directly or through another declaration. */
+const closeOverMentions = (declarations: ReadonlyMap<string, string>, seed: Iterable<string>): Set<string> => {
+    const closed = new Set(seed);
+    let grew = true;
+
+    while (grew) {
+        grew = false;
+
+        for (const [name, body] of declarations) {
+            if (!closed.has(name) && [...closed].some((other) => new RegExp(String.raw`\b${other}\b`, "u").test(body))) {
+                closed.add(name);
+                grew = true;
+            }
+        }
+    }
+
+    return closed;
+};
+
 /**
  * A line that is only a comment, in any of the eight target languages: `#`
  * (Ruby, Python — and Rust attributes, which never name a model), `//` and
@@ -910,6 +929,8 @@ export {
     argsChoice,
     assertDistinctMembers,
     assertGeneratable,
+    closeOverMentions,
+    commentedHeader,
     commentText,
     generatedHeaderLines,
     hasUnrepresentableWireType,
@@ -917,7 +938,6 @@ export {
     kotlinLiteral,
     modelSources,
     nullPathsOf,
-    parseMethod,
     parseSpec,
     referencedModels,
     stringLiteral,
@@ -925,7 +945,6 @@ export {
     toSnakeCase,
     undeclaredModels,
     unrepresentableFunctions,
-    verbForKind,
     withDeclaredModels,
 };
 export type { OpenRpcDocument, OpenRpcMethod, RuntimeVerb, SdkMethod, SdkNamespace };

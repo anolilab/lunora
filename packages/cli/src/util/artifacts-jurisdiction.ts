@@ -16,7 +16,7 @@
  */
 import type { SchemaInfo } from "@lunora/config";
 
-import { cloudflareRestRequest } from "../../../../shared/cloudflare-rest";
+import { cloudflareRestRequest, describeCloudflareFailure } from "../../../../shared/cloudflare-rest";
 import { displaySafe } from "../../../../shared/display-safe";
 import type { CloudflareEnvironment } from "./cloudflare-credentials";
 import { resolveCloudflareCredentials } from "./cloudflare-credentials";
@@ -58,24 +58,6 @@ interface ArtifactsJurisdictionOptions {
 const createCall = (accountId: string, namespace: string, jurisdiction: string): string =>
     `POST https://api.cloudflare.com/client/v4/accounts/${accountId}/artifacts/namespaces with body { "namespace": "${namespace}", "jurisdiction": "${jurisdiction}" }`;
 
-/** Cloudflare's status and the first of its own error messages, for a request it refused. */
-const failureReason = (outcome: { status: number; text: string }): string => {
-    let messages = "";
-
-    try {
-        const { errors } = JSON.parse(outcome.text) as { errors?: { message?: unknown }[] };
-
-        messages = (errors ?? [])
-            .flatMap((error) => (typeof error.message === "string" ? [error.message] : []))
-            .slice(0, 2)
-            .join("; ");
-    } catch {
-        // Not JSON (a gateway page): the status is all there is.
-    }
-
-    return messages === "" ? `HTTP ${String(outcome.status)}` : `HTTP ${String(outcome.status)}: ${displaySafe(messages)}`;
-};
-
 /**
  * Create the namespace in the schema's jurisdiction. Done here because the first
  * repo `create()` would make it unrestricted, which cannot be changed afterwards.
@@ -92,7 +74,7 @@ const createNamespace = async (options: ArtifactsJurisdictionOptions, accountId:
             path: "/artifacts/namespaces",
         });
 
-        return outcome.ok ? {} : { reason: failureReason(outcome) };
+        return outcome.ok ? {} : { reason: describeCloudflareFailure(outcome) };
     } catch (error) {
         return { reason: error instanceof Error ? error.message : String(error) };
     }

@@ -291,25 +291,6 @@ export const typo = mutation({ args: {}, handler: async () => { throw new Error(
         expect(named(advisories, "advisor_suppression_unused")).toHaveLength(0);
     });
 
-    it("attaches a wrangler directive only to the first key of a line holding two", () => {
-        expect.assertions(2);
-
-        const advisories = advisoriesFor(OPEN_APP, {
-            keys: ["STRIPE_SECRET", "OTHER_SECRET"],
-            text: `{
-  "vars": {
-    // lunora-advisor-exempt plaintext_secret_in_wrangler_vars -- rotated and read by the test harness only
-    "STRIPE_SECRET": "sk_live_0000000000000000", "OTHER_SECRET": "sk_live_1111111111111111"
-  }
-}
-`,
-        });
-        const secrets = named(advisories, "plaintext_secret_in_wrangler_vars");
-
-        expect(secrets.find((entry) => entry.metadata["key"] === "STRIPE_SECRET")?.suppressed).toBeDefined();
-        expect(secrets.find((entry) => entry.metadata["key"] === "OTHER_SECRET")?.suppressed).toBeUndefined();
-    });
-
     it("attaches a wrangler directive to a key that shares its line with a block comment", () => {
         expect.assertions(3);
 

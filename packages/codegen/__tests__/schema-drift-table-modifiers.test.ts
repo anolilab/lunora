@@ -19,14 +19,13 @@
  * literal is discovered as the sentinel `_unknown_`, which made two DIFFERENT
  * shard keys compare equal and a genuine re-shard read as no change at all.
  */
-import { Project } from "ts-morph";
 import { describe, expect, it } from "vitest";
 
 import type { DriftChange, SchemaSnapshot } from "../../../shared/schema-snapshot";
 import { diffSchemaSnapshots, SCHEMA_SNAPSHOT_VERSION } from "../../../shared/schema-snapshot";
-import discoverSchema from "../src/discover/schema";
 import type { SchemaIR, TableIR } from "../src/ir";
 import { buildSchemaSnapshot } from "../src/schema-drift";
+import discoverSchemaSource from "./_helpers/discover-schema-source";
 
 const stringField = { kind: "string" } as const;
 
@@ -66,15 +65,6 @@ const soleChange = (before: Partial<TableIR>, after: Partial<TableIR>): DriftCha
 };
 
 /** Discover a schema from source, so the sentinel under test is the one discovery actually writes. */
-const discover = (source: string): SchemaIR => {
-    const project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: true });
-    const schemaPath = "/virtual/lunora/schema.ts";
-
-    project.createSourceFile(schemaPath, source);
-
-    return discoverSchema(project, schemaPath);
-};
-
 describe("schema-drift — table modifiers", () => {
     describe("global backend", () => {
         it("encodes which physical store a `.global()` table lives on", () => {
@@ -280,7 +270,7 @@ describe("schema-drift — table modifiers", () => {
              * change at all. Verified through `discoverSchema`, not a hand-built
              * IR, so the sentinel under test is the one discovery writes.
              */
-            const byOrg = discover(`
+            const byOrg = discoverSchemaSource(`
                 import { defineSchema, defineTable, v } from "@lunora/server";
 
                 const SHARD_KEY = "orgId";
@@ -289,7 +279,7 @@ describe("schema-drift — table modifiers", () => {
                     rows: defineTable({ orgId: v.string(), teamId: v.string() }).shardBy(SHARD_KEY),
                 });
             `);
-            const byTeam = discover(`
+            const byTeam = discoverSchemaSource(`
                 import { defineSchema, defineTable, v } from "@lunora/server";
 
                 const SHARD_KEY = "teamId";
@@ -360,7 +350,7 @@ describe("schema-drift — table modifiers", () => {
     it("sees every modifier through a real `discoverSchema` run", () => {
         expect.assertions(5);
 
-        const before = discover(`
+        const before = discoverSchemaSource(`
             import { defineSchema, defineTable, v } from "@lunora/server";
 
             export const schema = defineSchema({
@@ -370,7 +360,7 @@ describe("schema-drift — table modifiers", () => {
                 sessions: defineTable({ expiresAt: v.number() }),
             });
         `);
-        const after = discover(`
+        const after = discoverSchemaSource(`
             import { defineSchema, defineTable, v } from "@lunora/server";
 
             export const schema = defineSchema({

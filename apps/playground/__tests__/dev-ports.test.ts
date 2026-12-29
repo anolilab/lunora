@@ -27,8 +27,6 @@ const offsets = Array.from({ length: EXPLICIT_OFFSETS }, (_, index) => index + 1
 /** Every base the pair and the pinned ports start from, before any offset moves them. */
 const ALL_BASES: ReadonlyArray<number> = [LEGACY_PLAYGROUND_PORT, LEGACY_STUDIO_PORT, ...PINNED_PORT_BASES];
 
-const pairIsBlocked = (offset: number): boolean => ALL_BASES.some((base) => BLOCKED_PORTS.has(base + offset));
-
 /** The resolved pair for an explicit offset, or `undefined` when the offset is rejected. */
 const tryExplicitOffset = (offset: number): DevPorts | undefined => {
     try {
@@ -60,20 +58,6 @@ describe("derivePortOffset", () => {
         expect(accepted.some((ports) => BLOCKED_PORTS.has(ports.playground) || BLOCKED_PORTS.has(ports.studio))).toBe(false);
         expect(accepted.some((ports) => collides(ports))).toBe(false);
         expect(accepted.every((ports) => ports.studio <= 65_535)).toBe(true);
-
-        const derived = derivePortOffset("/some/worktree");
-
-        expect(derived).toBeGreaterThan(0);
-        expect(pairIsBlocked(derived)).toBe(false);
-    });
-
-    it("keeps every pinned port usable at the derived offset", () => {
-        expect.hasAssertions();
-
-        const ports = resolveDevPorts({ env: {}, linked: true, root: "/some/worktree" });
-        const unusable = PINNED_PORT_BASES.map((base) => shiftedPort(base, ports)).filter((port) => BLOCKED_PORTS.has(port) || port > 65_535);
-
-        expect(unusable).toStrictEqual([]);
     });
 
     it("keeps every derivable checkout, and the main one, on disjoint usable ports", () => {

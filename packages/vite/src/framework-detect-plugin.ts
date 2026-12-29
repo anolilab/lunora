@@ -1,8 +1,8 @@
+import type { FrameworkDetection } from "@lunora/config";
+import { detectFramework } from "@lunora/config";
 import { lunoraLine } from "@lunora/config/cli";
 import type { Plugin } from "vite";
 
-import type { FrameworkDetection } from "./detect-framework";
-import { detectFramework } from "./detect-framework";
 import type { ResolvedLunoraPluginOptions } from "./types";
 
 /**
@@ -12,7 +12,7 @@ import type { ResolvedLunoraPluginOptions } from "./types";
  * without re-scanning `package.json`. PLAN4 §2.4.
  */
 interface LunoraPluginContext {
-    /** The detected framework + class, populated during `config` / `configResolved`. `undefined` until detection runs. */
+    /** The detected framework + class, populated during `config`. `undefined` until detection runs. */
     framework?: FrameworkDetection;
 }
 
@@ -68,24 +68,14 @@ const formatFrameworkDetection = (detection: FrameworkDetection): string => {
 export const frameworkDetectPlugin = (options: ResolvedLunoraPluginOptions, context: LunoraPluginContext): Plugin => {
     let logged = false;
 
-    const detect = (): void => {
-        context.framework ??= detectFramework(options.projectRoot);
-    };
-
     return {
         config() {
-            // Run detection as early as possible so any later Lunora hook can
-            // read `context.framework`. `config` fires before `configResolved`.
-            detect();
-        },
-        configResolved() {
-            detect();
+            // `config` is Vite's first hook, so every later Lunora hook can read `context.framework`.
+            context.framework ??= detectFramework(options.projectRoot);
         },
         configureServer() {
             // Announce the detected framework once, dev-only, matching the
             // repo's `[lunora] …` log convention.
-            detect();
-
             if (!logged && context.framework !== undefined) {
                 logged = true;
                 // eslint-disable-next-line no-console -- dev-only one-line announcement, matches the other lunora plugins.

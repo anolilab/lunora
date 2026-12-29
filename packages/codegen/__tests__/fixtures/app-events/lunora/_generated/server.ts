@@ -141,13 +141,6 @@ export interface CloudflareBindings {
 export type Env = CloudflareBindings;
 
 /**
- * Project-typed contexts. The base contexts from `@lunora/server` are
- * untyped against the schema; here `db` is widened to the generated per-table
- * facade (`ctx.db.<table>.findMany(...)`) while keeping the legacy structural
- * `db.get`/`db.query` surface for back-compat, and `storage` is narrowed so
- * `ctx.storage.bucket(name)` autocompletes the declared buckets.
- */
-/**
  * The Convex-style fluent reader `ctx.db.query(table)`, bound to this schema:
  * a table-name literal narrows the row type, so `.collect()` / `.first()` /
  * `.take()` (and the `.withIndex()` / `.filter()` / `.order()` chain) resolve

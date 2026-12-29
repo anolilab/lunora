@@ -1,8 +1,7 @@
 import type { CallExpression, Project } from "ts-morph";
-import { Node } from "ts-morph";
 
 import type { MaskColumnMetadataIR, MaskMetadataIR } from "../../ir";
-import { maskCallSites, memberName, strategyOf } from "./internal/mask-call";
+import { forEachMaskColumn, maskCallSites, strategyOf } from "./internal/mask-call";
 
 /**
  * Extract the `(table, column, strategy)` triples a `mask(policies)` call
@@ -11,35 +10,11 @@ import { maskCallSites, memberName, strategyOf } from "./internal/mask-call";
  * resolves each column's strategy via {@link strategyOf}.
  */
 const extractMaskColumnMetadata = (maskCall: CallExpression): MaskColumnMetadataIR[] => {
-    const argument = maskCall.getArguments()[0];
-
-    if (!argument || !Node.isObjectLiteralExpression(argument)) {
-        return [];
-    }
-
     const columns: MaskColumnMetadataIR[] = [];
 
-    for (const tableProperty of argument.getProperties()) {
-        const table = memberName(tableProperty);
-
-        if (table === undefined || !Node.isPropertyAssignment(tableProperty)) {
-            continue;
-        }
-
-        const initializer = tableProperty.getInitializer();
-
-        if (!initializer || !Node.isObjectLiteralExpression(initializer)) {
-            continue;
-        }
-
-        for (const columnProperty of initializer.getProperties()) {
-            const column = memberName(columnProperty);
-
-            if (column !== undefined) {
-                columns.push({ column, strategy: strategyOf(columnProperty), table });
-            }
-        }
-    }
+    forEachMaskColumn(maskCall, (table, column, columnProperty) => {
+        columns.push({ column, strategy: strategyOf(columnProperty), table });
+    });
 
     return columns;
 };

@@ -106,23 +106,8 @@ const MYSQL_INDEXES = `
     WHERE TABLE_SCHEMA = ? AND INDEX_NAME <> 'PRIMARY'
     ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX`;
 
-/** Group rows by their table name, preserving row order within each group. */
-const groupByTable = (rows: ReadonlyArray<Record<string, unknown>>): Map<string, Record<string, unknown>[]> => {
-    const grouped = new Map<string, Record<string, unknown>[]>();
-
-    for (const row of rows) {
-        const table = field(row, "table_name");
-        const bucket = grouped.get(table);
-
-        if (bucket === undefined) {
-            grouped.set(table, [row]);
-        } else {
-            bucket.push(row);
-        }
-    }
-
-    return grouped;
-};
+const groupByTable = (rows: ReadonlyArray<Record<string, unknown>>): Map<string, Record<string, unknown>[]> =>
+    Map.groupBy(rows, (row) => field(row, "table_name"));
 
 /**
  * Resolve a column's native type name and array depth. Postgres reports an array

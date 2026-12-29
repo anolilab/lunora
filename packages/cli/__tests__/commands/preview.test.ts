@@ -132,7 +132,6 @@ const fakeAccount = (
         keysPageSize?: number;
         lateMarker?: number;
         noSubdomain?: boolean;
-        subdomain?: string;
     } = {},
 ): {
     calls: { method: string; path: string }[];
@@ -504,7 +503,7 @@ const fakeAccount = (
         if (path === "/workers/subdomain") {
             return options.noSubdomain === true
                 ? json({ errors: [{ code: 10_007, message: "no subdomain" }], result: null, success: false }, 404)
-                : envelope({ subdomain: options.subdomain ?? "acme" });
+                : envelope({ subdomain: "acme" });
         }
 
         const settings = SCRIPT_SETTINGS_PATH.exec(path);
@@ -1100,22 +1099,10 @@ describe("lunora preview", { timeout: 120_000 }, () => {
 
             const account = fakeAccount();
             const { spawner } = wranglerAt(workdir, account.workers);
-            const { logger } = silentLogger();
 
-            await runPreviewCommand({
-                adminFetch: adminRecorder().fetch,
-                cwd: workdir,
-                environment: CREDENTIALS,
-                fetch: account.fetch,
-                healthFetch: healthy,
-                logger,
-                name: "42",
-                spawner,
-                subcommand: "deploy",
-            });
+            await deployWith(account, spawner);
 
-            const registry = [...account.kv].find(([, title]) => title === "lunora-preview-registry")?.[0] ?? "";
-            const record = JSON.parse(account.kvValues.get(registry)?.get(`${APP_ID}/42`) ?? "{}") as { resources: { kind: string; name: string }[] };
+            const record = JSON.parse(registryValues(account).get(`${APP_ID}/42`) ?? "{}") as { resources: { kind: string; name: string }[] };
 
             expect(record.resources.map((resource) => `${resource.kind}:${resource.name}`).toSorted((left, right) => left.localeCompare(right))).toStrictEqual([
                 "d1:lunora-app-preview-42-db",
@@ -1124,17 +1111,7 @@ describe("lunora preview", { timeout: 120_000 }, () => {
             ]);
 
             // A second deploy reuses them instead of making new ones.
-            await runPreviewCommand({
-                adminFetch: adminRecorder().fetch,
-                cwd: workdir,
-                environment: CREDENTIALS,
-                fetch: account.fetch,
-                healthFetch: healthy,
-                logger,
-                name: "42",
-                spawner,
-                subcommand: "deploy",
-            });
+            await deployWith(account, spawner);
 
             // The lock database and the registry namespace, then the preview's own D1, KV and R2.
             expect(changes(account, "POST")).toHaveLength(5);
@@ -1377,17 +1354,7 @@ describe("lunora preview", { timeout: 120_000 }, () => {
             const account = fakeAccount();
             const { deploys, spawner } = wranglerAt(workdir, account.workers);
 
-            await runPreviewCommand({
-                adminFetch: adminRecorder().fetch,
-                cwd: workdir,
-                environment: CREDENTIALS,
-                fetch: account.fetch,
-                healthFetch: healthy,
-                logger: silentLogger().logger,
-                name: "42",
-                spawner,
-                subcommand: "deploy",
-            });
+            await deployWith(account, spawner);
 
             expect(deploys[0]?.secrets.BETTER_AUTH_SECRET).toMatch(/^[0-9a-f]{64}$/u);
             expect(Object.keys(deploys[0]?.secrets ?? {})).not.toContain("STRIPE_SECRET_KEY");
@@ -1402,17 +1369,7 @@ describe("lunora preview", { timeout: 120_000 }, () => {
 
             const account = fakeAccount();
             const { spawner } = wranglerAt(workdir, account.workers);
-            const result = await runPreviewCommand({
-                adminFetch: adminRecorder().fetch,
-                cwd: workdir,
-                environment: CREDENTIALS,
-                fetch: account.fetch,
-                healthFetch: healthy,
-                logger: silentLogger().logger,
-                name: "42",
-                spawner,
-                subcommand: "deploy",
-            });
+            const result = await deployWith(account, spawner);
 
             expect(result.code).toBe(0);
             expect(existsSync(baselinePath)).toBe(false);
@@ -1546,8 +1503,7 @@ describe("lunora preview", { timeout: 120_000 }, () => {
 
             await deploy();
 
-            const registry = [...account.kv].find(([, title]) => title === "lunora-preview-registry")?.[0] ?? "";
-            const current = account.kvValues.get(registry)?.get(`${APP_ID}/42`) ?? "";
+            const current = registryValues(account).get(`${APP_ID}/42`) ?? "";
             const parsed = JSON.parse(current) as { resources: { kind: string }[] };
 
             // One read is served a copy written before the R2 bucket was recorded.
@@ -1556,7 +1512,7 @@ describe("lunora preview", { timeout: 120_000 }, () => {
             const result = await deploy();
 
             expect(result.error).toMatch(/r2 "lunora-app-preview-42-files" already exist\(s\) but no preview record read/u);
-            expect(account.kvValues.get(registry)?.get(`${APP_ID}/42`)).toBe(current);
+            expect(registryValues(account).get(`${APP_ID}/42`)).toBe(current);
             expect(deploys).toHaveLength(1);
         });
 
@@ -1590,17 +1546,7 @@ describe("lunora preview", { timeout: 120_000 }, () => {
             account.kv.set("kv-registry", "lunora-preview-registry");
 
             const { spawner } = wranglerAt(workdir, account.workers);
-            const result = await runPreviewCommand({
-                adminFetch: adminRecorder().fetch,
-                cwd: workdir,
-                environment: CREDENTIALS,
-                fetch: account.fetch,
-                healthFetch: healthy,
-                logger: silentLogger().logger,
-                name: "42",
-                spawner,
-                subcommand: "deploy",
-            });
+            const result = await deployWith(account, spawner);
 
             expect(result.code).toBe(0);
             expect(account.kvValues.get("kv-registry")?.has(`${APP_ID}/42`)).toBe(true);
@@ -2340,17 +2286,7 @@ describe("lunora preview", { timeout: 120_000 }, () => {
             };
 
             try {
-                await runPreviewCommand({
-                    adminFetch: adminRecorder().fetch,
-                    cwd: workdir,
-                    environment: CREDENTIALS,
-                    fetch: account.fetch,
-                    healthFetch: healthy,
-                    logger: silentLogger().logger,
-                    name: "42",
-                    spawner: interrupted,
-                    subcommand: "deploy",
-                });
+                await deployWith(account, interrupted);
             } finally {
                 exit.mockRestore();
 
@@ -2838,15 +2774,13 @@ describe("lunora preview", { timeout: 120_000 }, () => {
         };
 
         it("with --env, gives an environment-only D1 binding a preview database of its own, records the environment, and delete removes it", async () => {
-            expect.hasAssertions();
+            expect.assertions(11);
 
             withEnvironment();
 
             const account = fakeAccount();
             const { deploys, spawner } = wranglerAt(workdir, account.workers);
             const { errors, logger } = silentLogger();
-
-            expect.assertions(11);
 
             const deploy = await runPreviewCommand({
                 adminFetch: adminRecorder().fetch,
@@ -3115,16 +3049,22 @@ describe("lunora preview", { timeout: 120_000 }, () => {
             expect(leaseKeys(account)).toStrictEqual([]);
         });
 
-        it("a delete --dry-run on a record from before app ids changes nothing in the account", async () => {
-            expect.assertions(3);
-
-            const account = await deployed();
+        const toLegacy = (account: ReturnType<typeof fakeAccount>): void => {
             const values = registryValues(account);
             const record = JSON.parse(values.get(`${APP_ID}/42`) ?? "{}") as Record<string, unknown>;
 
             delete record.appId;
             values.delete(`${APP_ID}/42`);
             values.set("lunora-app/42", JSON.stringify(record));
+        };
+
+        it("a delete --dry-run on a record from before app ids changes nothing in the account", async () => {
+            expect.assertions(3);
+
+            const account = await deployed();
+            const values = registryValues(account);
+
+            toLegacy(account);
             account.calls.length = 0;
 
             const { logger } = silentLogger();
@@ -3159,15 +3099,6 @@ describe("lunora preview", { timeout: 120_000 }, () => {
         });
 
         describe("a preview recorded before projects had an id", () => {
-            const toLegacy = (account: ReturnType<typeof fakeAccount>): void => {
-                const values = registryValues(account);
-                const record = JSON.parse(values.get(`${APP_ID}/42`) ?? "{}") as Record<string, unknown>;
-
-                delete record.appId;
-                values.delete(`${APP_ID}/42`);
-                values.set("lunora-app/42", JSON.stringify(record));
-            };
-
             it("is re-keyed under the id on delete, reported, and torn down", async () => {
                 expect.assertions(5);
 
@@ -3275,12 +3206,11 @@ describe("lunora preview", { timeout: 120_000 }, () => {
             expect.assertions(2);
 
             const account = await deployed();
-            const registry = [...account.kv].find(([, title]) => title === "lunora-preview-registry")?.[0] ?? "";
-            const values = account.kvValues.get(registry);
-            const record = JSON.parse(values?.get(`${APP_ID}/42`) ?? "{}") as { resources: { id: string; kind: string }[] };
+            const values = registryValues(account);
+            const record = JSON.parse(values.get(`${APP_ID}/42`) ?? "{}") as { resources: { id: string; kind: string }[] };
 
             record.resources = record.resources.map((resource) => (resource.kind === "d1" ? { ...resource, id: "prod-d1-uuid" } : resource));
-            values?.set(`${APP_ID}/42`, JSON.stringify(record));
+            values.set(`${APP_ID}/42`, JSON.stringify(record));
             account.calls.length = 0;
 
             const result = await runPreviewCommand({
@@ -3322,12 +3252,11 @@ describe("lunora preview", { timeout: 120_000 }, () => {
         const recordOf = (
             account: ReturnType<typeof fakeAccount>,
         ): { set: (record: unknown) => void; value: Record<string, unknown> & { resources: Record<string, string>[] } } => {
-            const registry = [...account.kv].find(([, title]) => title === "lunora-preview-registry")?.[0] ?? "";
-            const values = account.kvValues.get(registry);
+            const values = registryValues(account);
 
             return {
-                set: (record) => values?.set(`${APP_ID}/42`, JSON.stringify(record)),
-                value: JSON.parse(values?.get(`${APP_ID}/42`) ?? "{}") as Record<string, unknown> & { resources: Record<string, string>[] },
+                set: (record) => values.set(`${APP_ID}/42`, JSON.stringify(record)),
+                value: JSON.parse(values.get(`${APP_ID}/42`) ?? "{}") as Record<string, unknown> & { resources: Record<string, string>[] },
             };
         };
 
@@ -3761,9 +3690,8 @@ describe("lunora preview", { timeout: 120_000 }, () => {
             expect.assertions(3);
 
             const account = await deployed();
-            const registry = [...account.kv].find(([, title]) => title === "lunora-preview-registry")?.[0] ?? "";
 
-            account.kvValues.get(registry)?.set(`${APP_ID}/hand-edited`, JSON.stringify({ version: 1 }));
+            registryValues(account).set(`${APP_ID}/hand-edited`, JSON.stringify({ version: 1 }));
 
             const { logger, warns } = silentLogger();
             const listed = await runPreviewCommand({ cwd: workdir, environment: CREDENTIALS, fetch: account.fetch, logger, subcommand: "list" });
@@ -3777,11 +3705,10 @@ describe("lunora preview", { timeout: 120_000 }, () => {
             expect.assertions(2);
 
             const account = await deployed();
-            const registry = [...account.kv].find(([, title]) => title === "lunora-preview-registry")?.[0] ?? "";
-            const values = account.kvValues.get(registry);
-            const record = JSON.parse(values?.get(`${APP_ID}/42`) ?? "{}") as Record<string, unknown>;
+            const values = registryValues(account);
+            const record = JSON.parse(values.get(`${APP_ID}/42`) ?? "{}") as Record<string, unknown>;
 
-            values?.set(`${APP_ID}/42`, JSON.stringify({ ...record, updatedAt: 1_700_000_000_000, url: { href: "x" } }));
+            values.set(`${APP_ID}/42`, JSON.stringify({ ...record, updatedAt: 1_700_000_000_000, url: { href: "x" } }));
 
             const { infos, logger } = silentLogger();
             const listed = await runPreviewCommand({ cwd: workdir, environment: CREDENTIALS, fetch: account.fetch, logger, subcommand: "list" });
@@ -3912,11 +3839,10 @@ describe("lunora preview", { timeout: 120_000 }, () => {
             });
 
             it("strips them from every field of a listed record and from a registry key that is not one", async () => {
-                expect.assertions(5);
+                expect.assertions(4);
 
                 const account = await deployed();
                 const record = recordOf(account);
-                const registry = [...account.kv].find(([, title]) => title === "lunora-preview-registry")?.[0] ?? "";
 
                 registryValues(account).set(
                     `${APP_ID}/hostile`,
@@ -3939,7 +3865,6 @@ describe("lunora preview", { timeout: 120_000 }, () => {
                     `${HOSTILE_BODY_INERT}  ${HOSTILE_BODY_INERT}  Worker ${HOSTILE_BODY_INERT}, 0 resource(s), updated ${HOSTILE_BODY_INERT}`,
                 );
                 expect(captured.warns.join("\n")).toContain(`the registry key "${APP_ID}/${HOSTILE_BODY_INERT}" is not a preview record`);
-                expect(registry).not.toBe("");
             });
         });
     });

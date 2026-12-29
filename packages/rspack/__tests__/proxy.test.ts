@@ -3,9 +3,11 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 
+import type { RsbuildConfig } from "@rsbuild/core";
 import { createRsbuild } from "@rsbuild/core";
 import { afterEach, describe, expect, it } from "vitest";
 
+import type { LunoraRsbuildOptions } from "../src/rsbuild";
 import { lunoraRsbuild } from "../src/rsbuild";
 import { createFixture } from "./fixture";
 
@@ -25,6 +27,42 @@ import { createFixture } from "./fixture";
 
 const roots: string[] = [];
 const cleanups: (() => Promise<void>)[] = [];
+
+/** Start a real Rsbuild dev server over a throwaway project and return its port. */
+const startDev = async ({
+    devVars,
+    plugin,
+    server,
+}: {
+    devVars?: string;
+    plugin?: Partial<LunoraRsbuildOptions>;
+    server?: NonNullable<RsbuildConfig["server"]>;
+} = {}): Promise<number> => {
+    const root = createFixture();
+
+    roots.push(root);
+
+    if (devVars !== undefined) {
+        writeFileSync(join(root, ".dev.vars"), devVars);
+    }
+
+    const rsbuild = await createRsbuild({
+        cwd: root,
+        rsbuildConfig: {
+            plugins: [lunoraRsbuild({ projectRoot: root, validateWrangler: false, worker: false, ...plugin })],
+            server: { host: "127.0.0.1", port: 0, ...server },
+            source: { entry: { index: "./index.js" } },
+        },
+    });
+
+    const started = await rsbuild.startDevServer();
+
+    cleanups.push(async () => {
+        await started.server.close();
+    });
+
+    return started.port;
+};
 
 describe("the injected /_lunora proxy", () => {
     afterEach(async () => {
@@ -64,26 +102,9 @@ describe("the injected /_lunora proxy", () => {
         );
 
         const workerPort = (upstream.address() as AddressInfo).port;
-        const root = createFixture();
+        const port = await startDev({ plugin: { workerPort } });
 
-        roots.push(root);
-
-        const rsbuild = await createRsbuild({
-            cwd: root,
-            rsbuildConfig: {
-                plugins: [lunoraRsbuild({ projectRoot: root, validateWrangler: false, worker: false, workerPort })],
-                server: { host: "127.0.0.1", port: 0 },
-                source: { entry: { index: "./index.js" } },
-            },
-        });
-
-        const server = await rsbuild.startDevServer();
-
-        cleanups.push(async () => {
-            await server.server.close();
-        });
-
-        const response = await fetch(`http://127.0.0.1:${String(server.port)}/_lunora/probe`);
+        const response = await fetch(`http://127.0.0.1:${String(port)}/_lunora/probe`);
 
         await expect(response.json()).resolves.toStrictEqual({ from: "worker" });
 
@@ -94,26 +115,9 @@ describe("the injected /_lunora proxy", () => {
     it("answers /__lunora with the studio, ahead of Rsbuild's history fallback", async () => {
         expect.assertions(2);
 
-        const root = createFixture();
+        const port = await startDev();
 
-        roots.push(root);
-
-        const rsbuild = await createRsbuild({
-            cwd: root,
-            rsbuildConfig: {
-                plugins: [lunoraRsbuild({ projectRoot: root, validateWrangler: false, worker: false })],
-                server: { host: "127.0.0.1", port: 0 },
-                source: { entry: { index: "./index.js" } },
-            },
-        });
-
-        const server = await rsbuild.startDevServer();
-
-        cleanups.push(async () => {
-            await server.server.close();
-        });
-
-        const response = await fetch(`http://127.0.0.1:${String(server.port)}/__lunora/data`);
+        const response = await fetch(`http://127.0.0.1:${String(port)}/__lunora/data`);
 
         // Registered after the built-ins, a deep link would get the APP's
         // `index.html` from the history fallback — a 200 that looks right and
@@ -125,26 +129,9 @@ describe("the injected /_lunora proxy", () => {
     it("moves the studio with server.base, reading it after every plugin's config hooks", async () => {
         expect.assertions(2);
 
-        const root = createFixture();
+        const port = await startDev({ server: { base: "/app" } });
 
-        roots.push(root);
-
-        const rsbuild = await createRsbuild({
-            cwd: root,
-            rsbuildConfig: {
-                plugins: [lunoraRsbuild({ projectRoot: root, validateWrangler: false, worker: false })],
-                server: { base: "/app", host: "127.0.0.1", port: 0 },
-                source: { entry: { index: "./index.js" } },
-            },
-        });
-
-        const server = await rsbuild.startDevServer();
-
-        cleanups.push(async () => {
-            await server.server.close();
-        });
-
-        const response = await fetch(`http://127.0.0.1:${String(server.port)}/app/__lunora`);
+        const response = await fetch(`http://127.0.0.1:${String(port)}/app/__lunora`);
 
         expect(response.status).toBe(200);
         await expect(response.text()).resolves.toContain("/__lunora/studio.js");
@@ -153,30 +140,12 @@ describe("the injected /_lunora proxy", () => {
     it("refuses the studio when the project explicitly binds beyond loopback", async () => {
         expect.assertions(1);
 
-        const root = createFixture();
+        // An explicit `0.0.0.0` is `--host`: the same refusal `@lunora/vite`
+        // gives, even to this loopback request. Leaving `host` unset — the
+        // same bind, as Rsbuild's default — does not refuse.
+        const port = await startDev({ server: { host: "0.0.0.0" } });
 
-        roots.push(root);
-
-        const rsbuild = await createRsbuild({
-            cwd: root,
-            rsbuildConfig: {
-                plugins: [lunoraRsbuild({ projectRoot: root, validateWrangler: false, worker: false })],
-                // An explicit `0.0.0.0` is `--host`: the same refusal `@lunora/vite`
-                // gives, even to this loopback request. Leaving `host` unset — the
-                // same bind, as Rsbuild's default — does not refuse.
-
-                server: { host: "0.0.0.0", port: 0 },
-                source: { entry: { index: "./index.js" } },
-            },
-        });
-
-        const server = await rsbuild.startDevServer();
-
-        cleanups.push(async () => {
-            await server.server.close();
-        });
-
-        const response = await fetch(`http://127.0.0.1:${String(server.port)}/__lunora`);
+        const response = await fetch(`http://127.0.0.1:${String(port)}/__lunora`);
 
         expect(response.status).toBe(403);
     }, 120_000);
@@ -185,27 +154,9 @@ describe("the injected /_lunora proxy", () => {
         expect.assertions(6);
 
         const token = "rsbuild-origin-gate-admin-token";
-        const root = createFixture();
+        const port = await startDev({ devVars: `LUNORA_ADMIN_TOKEN=${token}\n`, server: { cors: true } });
 
-        roots.push(root);
-        writeFileSync(join(root, ".dev.vars"), `LUNORA_ADMIN_TOKEN=${token}\n`);
-
-        const rsbuild = await createRsbuild({
-            cwd: root,
-            rsbuildConfig: {
-                plugins: [lunoraRsbuild({ projectRoot: root, validateWrangler: false, worker: false })],
-                server: { cors: true, host: "127.0.0.1", port: 0 },
-                source: { entry: { index: "./index.js" } },
-            },
-        });
-
-        const server = await rsbuild.startDevServer();
-
-        cleanups.push(async () => {
-            await server.server.close();
-        });
-
-        const url = `http://127.0.0.1:${String(server.port)}/__lunora`;
+        const url = `http://127.0.0.1:${String(port)}/__lunora`;
         const crossSite = await fetch(url, { headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site" } });
 
         expect(crossSite.status).toBe(403);

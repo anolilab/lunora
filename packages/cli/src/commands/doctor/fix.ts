@@ -35,16 +35,10 @@ const isTemplateD1Id = (databaseId: string): boolean => {
 const REPLACE_STAND_IN = /replace[-_\s]?(?:with|me)(?![a-z])/iu;
 
 /**
- * A `database_id` a celld project never finished: empty, an angle-bracket template, or a replace-with / replace-me
- * stand-in such as `REPLACE_WITH_ID`. A word that merely starts with "replace" (`replacement-orders`) is an identity.
+ * A `database_id` nobody finished: empty, an angle-bracket template, or a replace-with / replace-me stand-in such as
+ * `REPLACE_WITH_ID`. A word that merely starts with "replace" (`replacement-orders`) is an identity, which `--fix` must not overwrite.
  */
 const isUnfinishedD1Id = (databaseId: string): boolean => isTemplateD1Id(databaseId) || REPLACE_STAND_IN.test(databaseId);
-
-/**
- * A D1 `database_id` placeholder that still needs `wrangler d1 create` run: the same stand-ins as
- * {@link isUnfinishedD1Id}, so `--fix` never overwrites a real id that merely contains "replace".
- */
-const isD1PlaceholderId = (databaseId: string): boolean => isUnfinishedD1Id(databaseId);
 
 const D1_ID_VARIABLE_PREFIX = "LUNORA_D1_ID_";
 const NON_VARIABLE_CHARACTER = /[^A-Za-z0-9]/gu;
@@ -194,7 +188,7 @@ const placeholdersInScope = (databasesValue: unknown, prefix: ReadonlyArray<stri
         const database = entry as { binding?: unknown; database_id?: unknown; database_name?: unknown };
         const databaseId = typeof database.database_id === "string" ? database.database_id : "";
 
-        if (!isD1PlaceholderId(databaseId)) {
+        if (!isUnfinishedD1Id(databaseId)) {
             return [];
         }
 
@@ -550,5 +544,5 @@ const applyDoctorFixes = async (options: DoctorFixOptions): Promise<DoctorFixRes
     return result;
 };
 
-export { applyDoctorFixes, D1_ID_VARIABLE_PREFIX, d1IdFromEnvironment, d1IdVariable, isD1PlaceholderId, isUnfinishedD1Id, suppliedD1Id };
+export { applyDoctorFixes, D1_ID_VARIABLE_PREFIX, d1IdFromEnvironment, d1IdVariable, isUnfinishedD1Id, suppliedD1Id };
 export type { DoctorFixOptions, DoctorFixResult };

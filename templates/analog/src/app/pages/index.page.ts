@@ -5,7 +5,6 @@ import { ChangeDetectionStrategy, Component, inject, OnInit, PLATFORM_ID, signal
  * AnalogJS file-based route for `/` (`src/app/pages/index.page.ts`).
  *
  * The branded Lunora welcome page — a static, dependency-free landing view.
- * The realtime demo lives at `/demo` (`src/app/pages/demo.page.ts`).
  *
  * The markup + CSS are reproduced faithfully from the shared design reference.
  * All CSS is scoped under the root `.lunora-welcome` class, so it cannot collide

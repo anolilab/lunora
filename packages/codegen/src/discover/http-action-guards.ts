@@ -6,7 +6,7 @@ import { bindingKeyName, collectCallRows } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import type { InspectableHandler } from "./functions/handler";
 import { inlineHandler } from "./functions/handler";
-import { httpRouteChainOf } from "./http-route-grammar";
+import httpRouteChainOf from "./http-route-grammar";
 
 /** `ctx.run*` forwarders that perform a write through the owning shard — a side effect from the HTTP edge. */
 const RUN_SIDE_EFFECTS = new Set(["runAction", "runMutation"]);
@@ -81,6 +81,20 @@ const requestBinding = (handler: InspectableHandler, isHttpAction: boolean): str
     return nameNode !== undefined && Node.isIdentifier(nameNode) ? nameNode.getText() : undefined;
 };
 
+/** Every call in `handler`'s body, in document order. */
+const callsOf = (handler: InspectableHandler): CallExpression[] => {
+    const body = handler.getBody();
+    const calls = body.getDescendantsOfKind(SyntaxKind.CallExpression);
+
+    // A concise-body arrow (`(ctx) => ctx.runMutation(...)`) has the call *as* its
+    // body, which `getDescendantsOfKind` excludes.
+    if (Node.isCallExpression(body)) {
+        calls.unshift(body);
+    }
+
+    return calls;
+};
+
 /**
  * The first side-effecting call in `handler` reached through the `ctx` binding —
  * a `ctx.runMutation` / `ctx.runAction` forward, or a `ctx.db.<write>` mutation —
@@ -89,16 +103,7 @@ const requestBinding = (handler: InspectableHandler, isHttpAction: boolean): str
  * side effect is reported deterministically.
  */
 const firstSideEffect = (handler: InspectableHandler, contextName: string): string | undefined => {
-    const body = handler.getBody();
-    const calls = body.getDescendantsOfKind(SyntaxKind.CallExpression);
-
-    // A concise-body arrow (`(ctx) => ctx.runMutation(...)`) has the call *as* its
-    // body, which `getDescendantsOfKind` excludes — inspect the body node itself too.
-    if (Node.isCallExpression(body)) {
-        calls.unshift(body);
-    }
-
-    for (const call of calls) {
+    for (const call of callsOf(handler)) {
         const callee = call.getExpression();
 
         if (!Node.isPropertyAccessExpression(callee)) {
@@ -288,14 +293,7 @@ const verifiesWebhookSignature = (handler: InspectableHandler, requestName: stri
         return false;
     }
 
-    const body = handler.getBody();
-    const calls = body.getDescendantsOfKind(SyntaxKind.CallExpression);
-
-    if (Node.isCallExpression(body)) {
-        calls.unshift(body);
-    }
-
-    return calls.some((call) => isRequestHeaderRead(call, requestName) && headerNamesRead(call).some((name) => SIGNATURE_HEADER_NAME.test(name)));
+    return callsOf(handler).some((call) => isRequestHeaderRead(call, requestName) && headerNamesRead(call).some((name) => SIGNATURE_HEADER_NAME.test(name)));
 };
 
 /**
@@ -305,41 +303,18 @@ const verifiesWebhookSignature = (handler: InspectableHandler, requestName: stri
  */
 const guardRowFromCall = (call: CallExpression, relativePath: string): HttpActionGuardIR | undefined => {
     const callee = call.getExpression();
+    // Raw `httpAction((ctx, request) => …)`, else typed `httpRoute.<verb>(…).handler(…)` / `.stream(…)`.
+    const isHttpAction = Node.isIdentifier(callee) && callee.getText() === "httpAction";
+    const method = isHttpAction ? undefined : httpRouteChainOf(call)?.method;
 
-    // Raw `httpAction((ctx, request) => …)`.
-    if (Node.isIdentifier(callee) && callee.getText() === "httpAction") {
-        const handler = inlineHandler(call.getArguments()[0]);
-        const contextName = handler && contextBinding(handler, true);
-
-        if (!handler || contextName === undefined || verifiesWebhookSignature(handler, requestBinding(handler, true))) {
-            return undefined;
-        }
-
-        const sideEffect = firstSideEffect(handler, contextName);
-
-        return sideEffect === undefined
-            ? undefined
-            : {
-                  scope: callSiteScopeOf(call),
-                  file: relativePath,
-                  kind: "httpAction",
-                  line: call.getStartLineNumber(),
-                  readsAuth: readsContextAuth(handler, contextName),
-                  sideEffect,
-              };
-    }
-
-    // Typed `httpRoute.<verb>(…).handler(({ ctx, body }) => …)` / `.stream(…)`.
-    const method = httpRouteChainOf(call)?.method;
-
-    if (method === undefined) {
+    if (!isHttpAction && method === undefined) {
         return undefined;
     }
 
     const handler = inlineHandler(call.getArguments()[0]);
-    const contextName = handler && contextBinding(handler, false);
+    const contextName = handler && contextBinding(handler, isHttpAction);
 
-    if (!handler || contextName === undefined || verifiesWebhookSignature(handler, requestBinding(handler, false))) {
+    if (!handler || contextName === undefined || verifiesWebhookSignature(handler, requestBinding(handler, isHttpAction))) {
         return undefined;
     }
 
@@ -350,9 +325,9 @@ const guardRowFromCall = (call: CallExpression, relativePath: string): HttpActio
         : {
               scope: callSiteScopeOf(call),
               file: relativePath,
-              kind: "httpRoute",
+              kind: isHttpAction ? "httpAction" : "httpRoute",
               line: call.getStartLineNumber(),
-              method,
+              ...(method === undefined ? {} : { method }),
               readsAuth: readsContextAuth(handler, contextName),
               sideEffect,
           };

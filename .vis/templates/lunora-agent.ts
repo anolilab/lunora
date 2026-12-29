@@ -12,11 +12,12 @@
  * entry (auto-wired below for class-B/C), and the thread tables must be merged
  * into the schema with `.extend(agentExtension)`.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { createTemplate } from "@visulima/vis/generate";
 
+import { appendDeclaration } from "./_helpers/append-declaration";
 import { camelCase } from "./_helpers/case";
 import { AGENTS_TARGET, nestFile, wireWorkerEntryReexport } from "./_helpers/wire-worker-entry";
 
@@ -97,16 +98,10 @@ export default createTemplate({
             };
         }
 
-        const original = readFileSync(agentsPath, "utf8");
-
-        if (new RegExp(String.raw`\bexport\s+const\s+${exportName}\b`, "u").test(original)) {
-            throw new Error(`agent "${exportName}" already exists in ${agentsPath} — pick a different name.`);
-        }
-
-        const separator = original.endsWith("\n") ? "\n" : "\n\n";
+        const content = appendDeclaration(agentsPath, [exportName], "agent", definitionFor(exportName));
 
         return {
-            files: { ...entryFiles, lunora: { "agents.ts": `${original}${separator}${definitionFor(exportName)}` } },
+            files: { ...entryFiles, lunora: { "agents.ts": content } },
             filesMeta: { "lunora/agents.ts": { force: true }, ...entryMeta },
             suggestions: [`Added agent "${exportName}" to lunora/agents.ts.`, ...suggestions],
         };

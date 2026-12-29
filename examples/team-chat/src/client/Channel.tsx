@@ -4,19 +4,7 @@ import { useEffect, useState } from "react";
 
 import { api } from "../../lunora/_generated/api";
 import type { Doc as Document_, Id } from "../../lunora/_generated/dataModel";
-
-/**
- * One text field out of a `FormData`.
- *
- * `FormData.get` is typed `string | File | null`, so `String(form.get(name) ?? "")`
- * stringifies a `File` to `"[object File]"`. Narrowing yields `""` for anything
- * that is not text.
- */
-const textField = (form: FormData, name: string): string => {
-    const value = form.get(name);
-
-    return typeof value === "string" ? value : "";
-};
+import { textField } from "./text-field";
 
 type Profile = Document_<"profiles">;
 
@@ -53,7 +41,6 @@ export const Channel = ({ channelId, displayName, profiles, userId }: ChannelPro
     // Every read and write below pins `shardKey: channelId`, so it resolves to
     // this channel's Durable Object. Drop the shard key and the runtime has to
     // fan out across every channel.
-    // No casts: `api.*` is generated, so these are already typed.
     //
     // Membership is answered by the channel's own shard, so it is the first thing
     // this component asks. Until it answers, or when the caller is not a member,
@@ -100,25 +87,10 @@ export const Channel = ({ channelId, displayName, profiles, userId }: ChannelPro
 
         const timer = globalThis.setInterval(beat, HEARTBEAT_MS);
 
-        // `leave` says goodbye for the TAB, so it hangs off `pagehide` rather than
-        // off this effect's cleanup.
-        //
-        // Cleanup runs on every re-run of the effect, not only when the tab goes
-        // away — and under StrictMode React deliberately runs mount, cleanup, mount
-        // back to back. Wired to cleanup, that issued heartbeat, leave, heartbeat as
-        // three separate RPCs over `POST /_lunora/rpc`, which carries no ordering
-        // guarantee between requests. Whenever the leave landed last it deleted the
-        // row the second heartbeat had just written, and that member vanished from
-        // the roster until the next beat 15 seconds later.
-        //
-        // That is what made the presence assertion in the team-chat e2e fail
-        // intermittently, seeing 0 or 1 of 2 members while the messages those same
-        // members had just exchanged rendered fine.
-        //
-        // On `pagehide` there is no remount to race. Switching channels no longer
-        // sends an explicit goodbye and ages out of the old roster via
-        // PRESENCE_TTL_MS instead — which is what that TTL is for, and why the
-        // staleness cut already lives on the client.
+        // `leave` hangs off `pagehide`, not this effect's cleanup: StrictMode runs
+        // mount, cleanup, mount, and RPCs are unordered, so a late `leave` would
+        // delete the row the second heartbeat wrote. A channel switch ages out of
+        // the old roster via PRESENCE_TTL_MS instead.
         const goodbye = (): void => {
             presence(leave({ channelId, sessionId }, { shardKey: channelId }));
         };

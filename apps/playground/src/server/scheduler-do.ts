@@ -1,4 +1,3 @@
-import type { SchedulerDOState, SchedulerEnv } from "@lunora/scheduler";
 import { SchedulerDO as SchedulerDOBase } from "@lunora/scheduler";
 
 /**
@@ -6,8 +5,4 @@ import { SchedulerDO as SchedulerDOBase } from "@lunora/scheduler";
  * full alarm-driven dispatch loop; we subclass purely so the binding has a
  * concrete class to point at in `wrangler.jsonc`.
  */
-export class SchedulerDO extends SchedulerDOBase {
-    public constructor(state: SchedulerDOState, env: SchedulerEnv) {
-        super(state, env);
-    }
-}
+export class SchedulerDO extends SchedulerDOBase {}

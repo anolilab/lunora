@@ -25,9 +25,7 @@
  * cannot quietly go stale.
  *
  * Run by the `dependency-manifests` job in `.github/workflows/lint.yml`, and by
- * hand as `pnpm run lint:catalog-drift`. (The header used to say it was unwired
- * because of a pre-existing "stripe" violation; both the violation and the
- * wiring gap are gone.)
+ * hand as `pnpm run lint:catalog-drift`.
  */
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -118,20 +116,14 @@ if (violations > 0) {
     console.error(`❌ ${violations} dependency name(s) drifted outside a catalog across 2+ manifests.`);
 }
 
+const SOLID2_REASON =
+    "solid2 catalog tracks the Solid 2 RC on purpose: it moves independently of frontend's Solid 1 (see the solid2 comment in pnpm-workspace.yaml)";
+
 /** Each split here is deliberate. An entry is only valid while its specifiers differ. */
 const CATALOG_ALLOWLIST = new Map([
-    [
-        "solid-js",
-        "solid2 catalog tracks the Solid 2 RC on purpose: it moves independently of frontend's Solid 1 (see the solid2 comment in pnpm-workspace.yaml)",
-    ],
-    [
-        "vite-plugin-solid",
-        "solid2 catalog tracks the Solid 2 RC on purpose: it moves independently of frontend's Solid 1 (see the solid2 comment in pnpm-workspace.yaml)",
-    ],
-    [
-        "@solidjs/testing-library",
-        "solid2 catalog tracks the Solid 2 RC on purpose: it moves independently of frontend's Solid 1 (see the solid2 comment in pnpm-workspace.yaml)",
-    ],
+    ["solid-js", SOLID2_REASON],
+    ["vite-plugin-solid", SOLID2_REASON],
+    ["@solidjs/testing-library", SOLID2_REASON],
 ]);
 
 /** name -> [catalog, specifier][] across every named catalog. */

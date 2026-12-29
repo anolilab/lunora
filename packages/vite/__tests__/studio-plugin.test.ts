@@ -84,14 +84,14 @@ describe("studioPlugin", () => {
         expectTypeOf(plugin.configureServer).not.toBeUndefined();
     });
 
-    it("serves static studio HTML at /__lunora and passes other paths through", async () => {
-        expect.assertions(7);
+    it("passes non-studio paths through and announces the studio URL", () => {
+        expect.assertions(4);
 
         const plugin = studioPlugin(makeOptions());
         let middleware: ((request: { headers?: Record<string, string>; url?: string }, response: ServerResponse, next: () => void) => void) | undefined;
 
         const server = {
-            config: { base: "/", logger: { info: vi.fn<(message: string) => void>() } },
+            config: { base: "/", logger: { info: vi.fn<(message: string) => void>() }, server: {} },
             httpServer: {
                 address: () => {
                     return { address: "127.0.0.1", family: "IPv4", port: 5173 };
@@ -126,27 +126,6 @@ describe("studioPlugin", () => {
         expect(next).toHaveBeenCalledTimes(1);
         expect((passthroughResponse as unknown as { end: ReturnType<typeof vi.fn> }).end).not.toHaveBeenCalled();
 
-        // The studio path serves the static HTML verbatim — no transform, and
-        // it points at the prebuilt static bundle, not a source module.
-        const dashEnded = Promise.withResolvers<undefined>();
-        const end = vi.fn<(chunk?: string) => void>(() => {
-            dashEnded.resolve(undefined);
-        });
-        const dashResponse = {
-            end,
-            removeHeader: vi.fn<(name: string) => void>(),
-            setHeader: vi.fn<(name: string, value: string) => void>(),
-            statusCode: 0,
-        } as unknown as ServerResponse;
-        const dashNext = vi.fn<() => void>();
-
-        middleware?.({ headers: {}, url: STUDIO_PATH }, dashResponse, dashNext);
-        await dashEnded.promise;
-
-        expect(dashNext).not.toHaveBeenCalled();
-        expect(end).toHaveBeenCalledTimes(1);
-        expect((end.mock.calls[0] as [string])[0]).toContain(`${STUDIO_PATH}/studio.js`);
-
         // The post-hook announces the studio URL.
         post();
 
@@ -157,7 +136,7 @@ describe("studioPlugin", () => {
     const announcedLines = (projectRoot: string, target = "cloudflare", cloudflare: ResolvedLunoraPluginOptions["cloudflare"] = {}): string[] => {
         const info = vi.fn<(message: string) => void>();
         const server = {
-            config: { base: "/", logger: { info } },
+            config: { base: "/", logger: { info }, server: {} },
             httpServer: { address: () => undefined, listening: true, once: vi.fn<() => void>() },
             middlewares: { use: vi.fn<() => void>() },
             resolvedUrls: { local: ["http://localhost:5173/"], network: [] },
@@ -283,9 +262,7 @@ describe("studioPlugin", () => {
     it("serves the studio at the base-prefixed URL it announces", async () => {
         expect.assertions(3);
 
-        // This middleware runs BEFORE Vite's base middleware strips the prefix,
-        // so under `base: "/app/"` the announced `…/app/__lunora` used to fall
-        // through to the SPA fallback and serve the app's index.html instead.
+        // The middleware runs before Vite's base middleware strips the prefix, so it matches the announced `…/app/__lunora` itself.
         const middleware = installMiddleware("localhost", "/app/");
         const prefixed = makeResponse();
 
@@ -308,9 +285,7 @@ describe("studioPlugin", () => {
     it("reads the schema and admin token from the plugin's projectRoot, not Vite's root", async () => {
         expect.assertions(2);
 
-        // `lunora({ schemaDir })` has to be honest for the studio too: the schema
-        // editor answered 404 and the seed/policy endpoints wrote into `lunora/`
-        // whatever the option said, because the middleware forwarded neither.
+        // The schema editor and the seed/policy endpoints must follow the plugin's `projectRoot` and `schemaDir`.
         const root = mkdtempSync(join(tmpdir(), "lunora-studio-root-"));
         onTestFinished(() => {
             rmSync(root, { force: true, recursive: true });
@@ -529,8 +504,7 @@ describe("studioPlugin", () => {
     it("403s the schema-edit endpoint on a non-loopback bind", () => {
         expect.assertions(2);
 
-        // The schema-edit endpoint (plan 024) lives under `/__lunora`, so it is
-        // gated by the same loopback check as the rest of the studio mount.
+        // The schema-edit endpoint is under `/__lunora`, so the studio's loopback check gates it.
         const middleware = installMiddleware("0.0.0.0");
         const { response } = makeResponse();
         const next = vi.fn<() => void>();

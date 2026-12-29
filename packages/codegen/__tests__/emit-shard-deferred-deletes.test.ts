@@ -50,17 +50,6 @@ describe("emitShard — deferred storage deletes", () => {
         expect(emitted).toContain("storage: contextStorage,");
     });
 
-    it("leaves ctx.db.system._storage on the unwrapped adapter", () => {
-        expect.assertions(1);
-
-        const emitted = shard();
-
-        // `withDeferredDeletes` wraps the already-stamped facade into a SEPARATE
-        // binding. If it replaced `storage` itself, the system reader would pick
-        // up a `deleteAfterCommit` that no dispatch drains.
-        expect(emitted).toContain("const contextStorage =");
-    });
-
     it("flushes from every dispatch that installs the queue", () => {
         expect.assertions(3);
 

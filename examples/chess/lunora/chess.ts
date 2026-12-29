@@ -243,17 +243,11 @@ const slideRays = (moves: ChessMove[], board: (ChessPiece | null)[][], row: numb
                 break;
             }
 
-            const target = board[nextRow][nextCol];
+            pushMove(moves, board, { col, row }, { col: nextCol, row: nextRow }, mover);
 
-            if (target) {
-                if (target.color !== mover) {
-                    pushMove(moves, board, { col, row }, { col: nextCol, row: nextRow }, mover);
-                }
-
+            if (board[nextRow][nextCol]) {
                 break;
             }
-
-            pushMove(moves, board, { col, row }, { col: nextCol, row: nextRow }, mover);
         }
     }
 };
@@ -571,15 +565,9 @@ export const applyMove = (state: ChessState, move: ChessMove): ChessState => {
  * a hand-made request reaches this.
  */
 export const isValidMove = (state: ChessState, move: ChessMove): boolean =>
-    getValidMoves(state, move.from.row, move.from.col).some((candidate) => {
-        if (candidate.to.row !== move.to.row || candidate.to.col !== move.to.col) {
-            return false;
-        }
-
-        // `candidate.promotion` is set on exactly the moves that promote, so
-        // this compares the requirement against what the caller supplied.
-        return candidate.promotion === move.promotion;
-    });
+    getValidMoves(state, move.from.row, move.from.col).some(
+        (candidate) => candidate.to.row === move.to.row && candidate.to.col === move.to.col && candidate.promotion === move.promotion,
+    );
 
 /** Whether another piece of the mover's type and colour can legally reach the same square. */
 const hasSameTypeRival = (state: ChessState, piece: ChessPiece, move: ChessMove): boolean => {

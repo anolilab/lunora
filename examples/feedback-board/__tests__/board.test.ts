@@ -27,6 +27,31 @@ afterEach(() => {
 
 const post = async (title: string) => t.mutation(create, { authorName: "ada", description: "why", title });
 
+/** Inserts 205 open posts, more than one page of `list`, titled `post-0` (oldest) to `post-204`. */
+const seedOpenPosts = async (votesFor: (index: number) => number = () => 0) => {
+    // One millisecond per post: `by_status` orders by `_creationTime`, and rows sharing a tick have no stable order.
+    vi.useFakeTimers({ toFake: ["Date"] });
+
+    try {
+        for (let index = 0; index < 205; index += 1) {
+            vi.advanceTimersByTime(1);
+            // eslint-disable-next-line no-await-in-loop -- each row needs its own millisecond, so they are written one at a time
+            await t.run(async (ctx) => {
+                await ctx.db.insert("feedback", {
+                    authorName: "ada",
+                    commentCount: 0,
+                    description: "why",
+                    status: "open",
+                    title: `post-${String(index)}`,
+                    upvoteCount: votesFor(index),
+                });
+            });
+        }
+    } finally {
+        vi.useRealTimers();
+    }
+};
+
 it("creates a post that starts open with no votes and no comments", async () => {
     expect.assertions(4);
     await post("dark mode");
@@ -75,15 +100,14 @@ it("refuses a vote on a post that is not there", async () => {
 });
 
 it("sorts by votes when the board asks it to", async () => {
-    expect.assertions(2);
-    const quiet = await post("quiet");
+    expect.assertions(1);
+    await post("quiet");
     const loud = await post("loud");
 
     await t.mutation(toggleVote, { feedbackId: loud, voterEmail: "ada@example.com" });
 
     const awaited1 = await t.query(list, { sortBy: "votes" });
     expect(awaited1.map((item) => item.title)).toStrictEqual(["loud", "quiet"]);
-    expect(quiet).toBeDefined();
 });
 
 it("records comments against their post and bumps the count", async () => {
@@ -101,27 +125,7 @@ it("records comments against their post and bumps the count", async () => {
 it("lists the newest posts of a status once it holds more than one page", async () => {
     expect.assertions(1);
 
-    // One millisecond per post: `by_status` orders by `_creationTime`, and rows sharing a tick have no stable order.
-    vi.useFakeTimers({ toFake: ["Date"] });
-
-    try {
-        for (let index = 0; index < 205; index += 1) {
-            vi.advanceTimersByTime(1);
-            // eslint-disable-next-line no-await-in-loop -- each row needs its own millisecond, so they are written one at a time
-            await t.run(async (ctx) => {
-                await ctx.db.insert("feedback", {
-                    authorName: "ada",
-                    commentCount: 0,
-                    description: "why",
-                    status: "open",
-                    title: `post-${String(index)}`,
-                    upvoteCount: 0,
-                });
-            });
-        }
-    } finally {
-        vi.useRealTimers();
-    }
+    await seedOpenPosts();
 
     const rows = await t.query(list, { sortBy: "recent", status: "open" });
 
@@ -141,27 +145,7 @@ it("ranks a status by votes across the whole status, not only its newest page", 
         await ctx.db.insert("feedback", { authorName: "ada", commentCount: 0, description: "why", status: "planned", title: "planned", upvoteCount: 99 });
     });
 
-    // One millisecond per post: `by_status` orders by `_creationTime`, and rows sharing a tick have no stable order.
-    vi.useFakeTimers({ toFake: ["Date"] });
-
-    try {
-        for (let index = 0; index < 205; index += 1) {
-            vi.advanceTimersByTime(1);
-            // eslint-disable-next-line no-await-in-loop -- each row needs its own millisecond, so they are written one at a time
-            await t.run(async (ctx) => {
-                await ctx.db.insert("feedback", {
-                    authorName: "ada",
-                    commentCount: 0,
-                    description: "why",
-                    status: "open",
-                    title: `post-${String(index)}`,
-                    upvoteCount: votes.get(index) ?? 0,
-                });
-            });
-        }
-    } finally {
-        vi.useRealTimers();
-    }
+    await seedOpenPosts((index) => votes.get(index) ?? 0);
 
     const rows = await t.query(list, { sortBy: "votes", status: "open" });
 

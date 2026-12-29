@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -108,5 +109,24 @@ const createFixture = (options: FixtureOptions = {}): string => {
     return root;
 };
 
+/** An OS-assigned free port, released before the caller binds it. */
+const freePort = async (): Promise<number> => {
+    const server = createServer();
+
+    await new Promise<void>((resolve) => {
+        server.listen(0, "127.0.0.1", resolve);
+    });
+
+    const { port } = server.address() as { port: number };
+
+    await new Promise<void>((resolve) => {
+        server.close(() => {
+            resolve();
+        });
+    });
+
+    return port;
+};
+
 export type { FixtureOptions };
-export { createFixture, SCHEMA, SCHEMA_WITH_ERROR_ADVISORY, SCHEMA_WITH_GLOBAL, WRANGLER };
+export { createFixture, freePort, SCHEMA, SCHEMA_WITH_ERROR_ADVISORY, SCHEMA_WITH_GLOBAL, WRANGLER };

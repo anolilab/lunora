@@ -44,16 +44,6 @@ describe("flag_read_in_subscription", () => {
         expect(run([{ callee: "ctx.flags.details.string", exportName: "listMessages", file: "messages", line: 12 }])).toHaveLength(1);
     });
 
-    it("is clean for a mutation and for useFlag (the feeder records neither)", () => {
-        expect.assertions(1);
-
-        // The feeder records reads only inside `query` handlers, so a flag read in a
-        // mutation never reaches the lint — and `useFlag` is a client subscription
-        // served on the reactive flag path, which has no `lunora/` handler at all.
-        // Both are modelled here by empty evidence, the shape the feeder produces.
-        expect(run([])).toHaveLength(0);
-    });
-
     it("keeps two same-line reads of the same surface as separate dismissible findings", () => {
         expect.assertions(2);
 

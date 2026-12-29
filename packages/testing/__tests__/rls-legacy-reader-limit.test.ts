@@ -1,8 +1,5 @@
 /**
- * Issue #822: behind `rls()`, a read policy that returns a `where` used to wrap
- * the legacy `ctx.db.query(t)` reader in an in-memory `.filter()`, so `take(n)`
- * / `first()` / `paginate({ numItems })` dropped their SQL `LIMIT` and read the
- * whole index range. These tests pin both halves of the fix:
+ * Behind `rls()`, the legacy `ctx.db.query(t)` reader keeps its SQL `LIMIT` (#822). Pinned:
  *
  * - **cost** — rows read, counted as the rows SQLite hands back for statements
  * against the table (a `DatabaseSync#prepare` spy; the harness runs every
@@ -14,12 +11,12 @@
  */
 import { DatabaseSync, StatementSync } from "node:sqlite";
 
-import type { Middleware, Policy } from "@lunora/server";
-import { definePolicies, definePolicy, defineSchema, defineTable, initLunora, rls, v } from "@lunora/server";
+import { definePolicies, definePolicy, defineSchema, defineTable, initLunora, v } from "@lunora/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { lunoraTest } from "../src/index";
 import trackHarnesses from "./harness-tracker";
+import rlsForTest from "./rls-for-test";
 
 /**
  * Whether this Node build's `node:sqlite` carries FTS5. It was switched on in
@@ -55,10 +52,6 @@ const schema = defineSchema({
         .searchIndex("by_body", { field: "body" })
         .geoIndex("by_location", { field: "location" }),
 });
-
-/** Same permissive cast `rls-enforcement.test.ts` pins: the raw builder types `ctx.db` nominally. */
-const rlsForTest = <Context>(policies: ReadonlyArray<Policy<Context>>): Middleware<any, any> =>
-    (rls as unknown as (p: ReadonlyArray<Policy<Context>>) => Middleware<any, any>)(policies);
 
 /** Pushable: a flat equality, compiled into the reader's SQL. */
 const ownRows = definePolicies([

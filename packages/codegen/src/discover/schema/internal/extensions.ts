@@ -5,25 +5,17 @@ import { diagnosticAt } from "../../../diagnostics";
 import type { TableIR, ValidatorIR, VectorIndexIR } from "../../../ir";
 import { resolveObjectLiteral } from "../../../parse-validator";
 import { resolvePackageExtension } from "../../../resolve-package-extension";
-import { findObjectProperty, memberValueOf, propertyKeyName } from "../../ast";
+import { findObjectProperty, memberValueOf, propertyInitializer, propertyKeyName } from "../../ast";
 import { settingsInSpread } from "../../static-settings";
-import { asMetric, exportedSchemaChain, getNumberProperty, getStringProperty, objectPropertyInitializer } from "./properties";
+import { asMetric, exportedSchemaChain, getNumberProperty, getStringProperty } from "./properties";
 import type { SiteLocator } from "./sites";
 import { assertTableNameAllowed, parseTableBuilder, TABLE_NAME_IDENTIFIER_RE } from "./table-builder";
 
 /** Read the `source.table` literal off a `defineVectorIndex({ source: { table } })` options object. */
 const sourceTableOf = (optionsExpression: ObjectLiteralExpression): string => {
-    const sourceProperty = findObjectProperty(optionsExpression, "source");
+    const source = propertyInitializer(optionsExpression, "source");
 
-    if (sourceProperty && Node.isPropertyAssignment(sourceProperty)) {
-        const sourceInitializer = sourceProperty.getInitializer();
-
-        if (sourceInitializer && Node.isObjectLiteralExpression(sourceInitializer)) {
-            return getStringProperty(sourceInitializer, "table") ?? "_unknown_";
-        }
-    }
-
-    return "_unknown_";
+    return (source && Node.isObjectLiteralExpression(source) ? getStringProperty(source, "table") : undefined) ?? "_unknown_";
 };
 
 /** Lift one `name: defineVectorIndex({...})` property into a {@link VectorIndexIR}, or `undefined`. */
@@ -128,22 +120,14 @@ const parseExtensionTables = (object: ObjectLiteralExpression, locate: SiteLocat
 const prefixTableName = (key: string, bareName: string): string => `${key}_${bareName}`;
 
 /**
- * Reject an extension key that cannot survive {@link prefixTableName}.
- *
- * The key is concatenated into every table the extension contributes, so its
- * characters land in generated type names (`Doc_<name>`) and unquoted property
- * keys exactly as a table name's do. Nothing checked it: `defineSchemaExtension("rate-limit", …)`
- * discovered cleanly and then died in `emit/` with an unlocated `INTERNAL`
- * naming `rate-limit_buckets` — a table the user never typed, with no file, no
- * line and no mention of the call that composed it. Validating the KEY reports
- * what the user actually wrote, where they wrote it.
+ * Reject an extension key that cannot survive {@link prefixTableName}: it is
+ * spliced into every contributed table name, and so into generated identifiers.
  * @param key the `defineSchemaExtension` key.
  * @param node the node to point the diagnostic at (the key literal, or the `.extend(...)` argument for a package extension).
  * @throws when the key is not a valid JS identifier.
  */
 const assertExtensionKeyAllowed = (key: string, node: TsNode): void => {
-    // The very gate `assertTableNameAllowed` applies — the key is a PREFIX of a
-    // table name, so it can be no laxer, and one constant keeps it from drifting.
+    // Same gate as `assertTableNameAllowed`: a table-name prefix can be no laxer.
     if (TABLE_NAME_IDENTIFIER_RE.test(key)) {
         return;
     }
@@ -184,22 +168,10 @@ const retargetIds = (validator: ValidatorIR, resolve: (name: string) => string):
 };
 
 /**
- * Apply the runtime namespacing transform to one parsed extension table:
- * prefix the table's own name, rewrite relation targets, and rewrite inline
- * vector-index `table` references. The inline-vectorize parser stamps the
- * owning (bare) table name onto each `vectorIndexes[].table`, which is always
- * an intra-extension reference, so it always resolves to the prefixed owner.
- *
- * Rank indexes (`table.rankIndexes`) are captured in the IR but carry no
- * cross-table reference — a rank index's owner is always the table it is
- * declared on, which is `ownPrefixed`. So the `...table` spread carries them
- * onto the prefixed table verbatim; there is nothing extra to rewrite, and the
- * emitted `RankIndexNamesByTable` keys them under the prefixed name for free.
- *
- * Aggregate indexes are not represented in the codegen IR (the table builder
- * walk doesn't capture them) and have no name consumer in the generated query
- * API (they resolve by `{op, field?, where?}`), so there is nothing to rewrite
- * here — unlike the runtime, which additionally rewrites their `on` fields.
+ * Prefix one parsed extension table and retarget its intra-extension ids,
+ * relations and vector-index tables. Rank indexes carry no cross-table
+ * reference, and aggregate indexes are absent from the IR, so neither needs
+ * rewriting (unlike the runtime, which rewrites aggregate `on` fields).
  */
 const namespaceExtensionTable = (table: TableIR, key: string, bareNames: ReadonlySet<string>, fromPackage: boolean): TableIR => {
     const ownPrefixed = prefixTableName(key, table.name);
@@ -215,7 +187,6 @@ const namespaceExtensionTable = (table: TableIR, key: string, bareNames: Readonl
         name: ownPrefixed,
         // The hint names the table's old bare name; the old table was stored under the prefixed one too.
         ...(table.renamedFrom === undefined ? {} : { renamedFrom: prefixTableName(key, table.renamedFrom) }),
-        // A column pointing at another extension table (`v.id("tags")`) names it bare inside the extension.
         shape: Object.fromEntries(
             Object.entries(table.shape).map(([field, validator]) => [field, retargetIds(validator, (name) => rewriteReference(name, key, bareNames))]),
         ),
@@ -227,8 +198,6 @@ const namespaceExtensionTable = (table: TableIR, key: string, bareNames: Readonl
                 ? { ...relation, table: target }
                 : { ...relation, table: target, through: { ...relation.through, table: rewriteReference(relation.through.table, key, bareNames) } };
         }),
-        // Inline `.vectorize()` stamps `table` with the bare owner name, so it
-        // is always one of `bareNames` and resolves to `ownPrefixed`.
         vectorIndexes: table.vectorIndexes.map((index) => {
             return { ...index, table: rewriteReference(index.table, key, bareNames) };
         }),
@@ -315,15 +284,6 @@ const pluginConfigObject = (expression: Expression): ObjectLiteralExpression | u
 };
 
 /**
- * Resolve a `.extend(...)` argument expression to the `defineSchemaExtension`
- * call it ultimately denotes. Handles the inline call, a same-project
- * identifier (`.extend(myExt)`), and a property access (`.extend(plugin.extension)`)
- * by following symbols to their declarations. Returns `undefined` when the
- * argument resolves into another package (only a `.d.ts` / `node_modules`
- * declaration is reachable) or cannot be resolved locally.
- */
-
-/**
  * Given a declaration the `.extend(...)` argument's symbol points at, return the
  * next expression to keep resolving toward the `defineSchemaExtension(...)` call:
  * the object's named property for `.extend(plugin.extension)`, or the
@@ -345,12 +305,19 @@ const nextExpressionFromDeclaration = (declaration: TsNode, argument: TsNode): E
     if (Node.isPropertyAccessExpression(argument)) {
         const configObject = pluginConfigObject(initializer);
 
-        return configObject ? objectPropertyInitializer(configObject, argument.getName()) : undefined;
+        const named = configObject ? propertyInitializer(configObject, argument.getName()) : undefined;
+
+        return Node.isExpression(named) ? named : undefined;
     }
 
     return initializer;
 };
 
+/**
+ * Follow a `.extend(...)` argument (inline call, `myExt`, `plugin.extension`) to its
+ * `defineSchemaExtension(...)` call. `undefined` when it cannot be resolved from local
+ * sources, including when only a `.d.ts` or `node_modules` declaration is reachable.
+ */
 const resolveSchemaExtensionCall = (argument: TsNode): CallExpression | undefined => {
     let current: TsNode | undefined = argument;
     // Bound the symbol-follow loop so a pathological `const a = b; const b = a;`
@@ -457,13 +424,8 @@ const namespaceExtension = (
     node: TsNode,
     fromPackage: boolean,
 ): MergedExtension => {
-    // The KEY is checked here because both paths reach the prefixing through
-    // here and NEITHER checked it — an unchecked key ends up spliced into a
-    // generated identifier the same way an unchecked table name does. The bare
-    // TABLE names are not: the AST path validates each one at its own name node
-    // in `parseExtensionTables` (a `file:line:column` the user can act on), so a
-    // second, coarser check here would only ever fire for the package-runtime
-    // path — which is where it now lives, in `mergeExtendCall`.
+    // Both paths prefix through here, so the KEY is checked here. Bare table names
+    // are checked by each path, at the most precise node it has.
     assertExtensionKeyAllowed(key, node);
 
     const bareNames = new Set(bareTables.map((table) => table.name));
@@ -487,7 +449,7 @@ const mergeExtension = (key: string, keyNode: TsNode, options: ObjectLiteralExpr
         tables.literal === undefined ? [] : parseExtensionTables(tables.literal, locate),
         vectorIndexes.literal === undefined ? [] : parseStandaloneVectorIndexes(vectorIndexes.literal, locate),
         keyNode,
-        keyNode.getSourceFile().getFilePath().includes("/node_modules/"),
+        false,
     );
 
     // Only missing tables leave a table name in doubt; a missing vector index adds none.
@@ -525,15 +487,8 @@ const mergeExtendCall = (extendCall: CallExpression, projectRoot: string | undef
             const fromPackage = resolvePackageExtension(extendArgument, projectRoot);
 
             if (fromPackage) {
-                // The `.extend(...)` argument is the only node there is for a
-                // package extension — the user cannot edit the package, but they
-                // can at least see which extension is at fault and from where.
-                //
-                // This path builds its bare tables from `Object.entries` with no
-                // name check at all — the AST path gets one per name node inside
-                // `parseExtensionTables`, which is why the check is here and not
-                // in `namespaceExtension`: there it sat behind the path that had
-                // already thrown, and never ran for the path that had nothing.
+                // A package's tables have no per-name node, so their names are
+                // checked here, at the `.extend(...)` argument.
                 for (const table of fromPackage.bareTables) {
                     assertTableNameAllowed(table.name, extendArgument);
                 }

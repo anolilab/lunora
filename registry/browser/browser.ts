@@ -88,12 +88,8 @@ const limiter = new RateLimiter({
     store: createMemoryStore(),
 });
 
-/**
- * Rate-limit key used at every `.use(...)` site below: the authenticated caller,
- * falling back to the server-trusted `ctx.ip` (Cloudflare's `CF-Connecting-IP`,
- * forwarded server-side, never read from a client header) so anonymous traffic
- * can't share — and exhaust — one global `"anon"` bucket.
- */
+// The rate-limit key at each `.use(...)` below is the caller, else the server-trusted `ctx.ip`
+// (`CF-Connecting-IP`, never a client header), so anonymous traffic can't exhaust one `"anon"` bucket.
 
 /**
  * The caller's id, or a clear failure. Fails closed: an unauthenticated caller

@@ -1,7 +1,7 @@
 /**
  * The import batcher's ceilings and partial-failure reporting. These drive
  * `runImportCommand` because that is where a batch is actually POSTed, but none
- * of them are about storage — they were living in the storage test file.
+ * of them are about storage.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,7 +31,7 @@ const capturingLogger = (): { logger: Logger; logs: { error: string[]; warn: str
 let workDir: string;
 
 /** Write a `npx convex export` directory with the given tables. */
-const writeConvexExport = (_blobs: Record<string, string>, tables: Record<string, Record<string, unknown>[]>): string => {
+const writeConvexExport = (tables: Record<string, Record<string, unknown>[]>): string => {
     const root = join(workDir, "convex-export");
 
     mkdirSync(root, { recursive: true });
@@ -124,7 +124,7 @@ describe("the import batcher", () => {
     it("does not claim rows were written when no batch was acknowledged", async () => {
         expect.assertions(3);
 
-        const root = writeConvexExport({}, { docs: [{ _id: "d1" }] });
+        const root = writeConvexExport({ docs: [{ _id: "d1" }] });
         const { logger, logs } = capturingLogger();
 
         const result = await runImportCommand({
@@ -155,7 +155,7 @@ describe("the import batcher", () => {
         const rows = Array.from({ length: 10 }, (_, index) => {
             return { _id: `d${String(index)}`, blob: "y".repeat(200 * 1024) };
         });
-        const root = writeConvexExport({}, { docs: rows });
+        const root = writeConvexExport({ docs: rows });
         const worker = fakeWorker();
         const { bodies, measuringFetch } = measureImportBodies(worker);
 
@@ -178,7 +178,7 @@ describe("the import batcher", () => {
         const rows = Array.from({ length: 10 }, (_, index) => {
             return { _id: `d${String(index)}`, blob: "y".repeat(200 * 1024) };
         });
-        const root = writeConvexExport({}, { docs: rows });
+        const root = writeConvexExport({ docs: rows });
         const worker = fakeWorker();
         const runs: { dryRun: boolean; run: string | null }[] = [];
 
@@ -215,7 +215,7 @@ describe("the import batcher", () => {
         const rows = Array.from({ length: 9 }, (_, index) => {
             return { _id: `d${String(index)}`, blob: "z".repeat(300 * 1024) };
         });
-        const root = writeConvexExport({}, { docs: rows });
+        const root = writeConvexExport({ docs: rows });
         const worker = fakeWorker();
         const { bodies, measuringFetch } = measureImportBodies(worker);
 
@@ -235,14 +235,11 @@ describe("the import batcher", () => {
     it("reports what it managed to write when a batch fails part-way", async () => {
         expect.assertions(3);
 
-        const root = writeConvexExport(
-            {},
-            {
-                users: Array.from({ length: 5 }, (_, index) => {
-                    return { _id: `u${String(index)}` };
-                }),
-            },
-        );
+        const root = writeConvexExport({
+            users: Array.from({ length: 5 }, (_, index) => {
+                return { _id: `u${String(index)}` };
+            }),
+        });
         const worker = fakeWorker();
         let batches = 0;
 
@@ -289,7 +286,7 @@ describe("the import batcher", () => {
     it("strips terminal control sequences from the worker's error body in the failure line", async () => {
         expect.assertions(3);
 
-        const root = writeConvexExport({}, { users: [{ _id: "u0" }] });
+        const root = writeConvexExport({ users: [{ _id: "u0" }] });
         const worker = fakeWorker();
         const hostileFetch: StreamingFetchLike = async (input, init) => {
             if (new URL(input).pathname === "/_lunora/admin/import" && new URL(input).searchParams.get("dryRun") !== "true") {
@@ -329,7 +326,7 @@ describe("the import batcher", () => {
     ])("fails a %s whose success answer is not JSON without quoting the body", async (_pass, dryRun) => {
         expect.assertions(3);
 
-        const root = writeConvexExport({}, { users: [{ _id: "u0" }] });
+        const root = writeConvexExport({ users: [{ _id: "u0" }] });
         const worker = fakeWorker();
         const hostileFetch: StreamingFetchLike = async (input, init) => {
             if (new URL(input).pathname === "/_lunora/admin/import" && (new URL(input).searchParams.get("dryRun") === "true") === dryRun) {
@@ -370,14 +367,11 @@ describe("the import batcher", () => {
         // Regression: `Response.ok` is TRUE for 207, so a partial import — a shard
         // the fan-out never reached, its rows in neither `inserted` nor `errors` —
         // was reported as a clean success with exit 0.
-        const root = writeConvexExport(
-            {},
-            {
-                users: Array.from({ length: 2 }, (_, index) => {
-                    return { _id: `u${String(index)}` };
-                }),
-            },
-        );
+        const root = writeConvexExport({
+            users: Array.from({ length: 2 }, (_, index) => {
+                return { _id: `u${String(index)}` };
+            }),
+        });
 
         const partialFetch: StreamingFetchLike = async (input, init) => {
             if (isProbe(input, init)) {
@@ -433,7 +427,7 @@ describe("the import batcher", () => {
     it("strips terminal control sequences from a shard failure the worker reports, in the log line and the printed summary", async () => {
         expect.assertions(3);
 
-        const root = writeConvexExport({}, { users: [{ _id: "u0" }] });
+        const root = writeConvexExport({ users: [{ _id: "u0" }] });
         const worker = fakeWorker();
         const partialFetch: StreamingFetchLike = async (input, init) => {
             if (new URL(input).pathname !== "/_lunora/admin/import" || new URL(input).searchParams.get("dryRun") === "true") {
@@ -475,7 +469,7 @@ describe("the import batcher", () => {
     it("strips terminal control sequences from the warnings and counts the import answer reports", async () => {
         expect.assertions(4);
 
-        const root = writeConvexExport({}, { users: [{ _id: "u0" }] });
+        const root = writeConvexExport({ users: [{ _id: "u0" }] });
         const worker = fakeWorker();
         const hostileFetch: StreamingFetchLike = async (input, init) => {
             if (new URL(input).pathname !== "/_lunora/admin/import" || new URL(input).searchParams.get("dryRun") === "true") {
@@ -524,7 +518,7 @@ describe("the import batcher", () => {
     it("prints the warnings and counts of a plain import answer unchanged", async () => {
         expect.assertions(2);
 
-        const root = writeConvexExport({}, { users: [{ _id: "u0" }] });
+        const root = writeConvexExport({ users: [{ _id: "u0" }] });
         const { logger, logs } = capturingLogger();
         const successes: string[] = [];
         const worker = fakeWorker();
@@ -590,7 +584,7 @@ describe("the import batcher", () => {
     it("writes no row when a later row would be refused, so the rows before it are not left behind", async () => {
         expect.assertions(4);
 
-        const root = writeConvexExport({}, { docs: [{ _id: "d1" }, { _id: "d2" }, { _id: "d3", refuse: true }] });
+        const root = writeConvexExport({ docs: [{ _id: "d1" }, { _id: "d2" }, { _id: "d3", refuse: true }] });
         const writes: string[] = [];
         const dryRuns: boolean[] = [];
         const { logger } = capturingLogger();
@@ -613,7 +607,7 @@ describe("the import batcher", () => {
     it("stops before the real pass when a worker writes during its check, as one that ignores the flag does", async () => {
         expect.assertions(5);
 
-        const root = writeConvexExport({}, { docs: [{ _id: "d1" }, { _id: "d2" }] });
+        const root = writeConvexExport({ docs: [{ _id: "d1" }, { _id: "d2" }] });
         const writes: string[] = [];
         const dryRuns: boolean[] = [];
         const { logger } = capturingLogger();
@@ -661,7 +655,7 @@ describe("the import batcher", () => {
     it("says rows may already be written when the check only met _ids already in use", async () => {
         expect.assertions(4);
 
-        const root = writeConvexExport({}, { docs: [{ _id: "d1" }] });
+        const root = writeConvexExport({ docs: [{ _id: "d1" }] });
         const writes: string[] = [];
         const dryRuns: boolean[] = [];
         const { logger, logs } = capturingLogger();
@@ -699,7 +693,7 @@ describe("the import batcher", () => {
     it("refuses before sending any row to a worker that predates the dry-run flag, so the file is never written", async () => {
         expect.assertions(4);
 
-        const root = writeConvexExport({}, { docs: [{ _id: "d1" }, { _id: "d2" }] });
+        const root = writeConvexExport({ docs: [{ _id: "d1" }, { _id: "d2" }] });
         const writes: string[] = [];
         const { logger, logs } = capturingLogger();
         // A worker from before the flag: it ignores `?dryRun=true`, writes every row it is sent, and never echoes the flag.

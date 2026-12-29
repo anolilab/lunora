@@ -281,7 +281,7 @@ describe("discover/migrations", () => {
         });
 
         it("throws MIGRATION_ID_NOT_STATIC when id is not a string literal", () => {
-            expect.assertions(2);
+            expect.assertions(1);
 
             writeSource(
                 "migrations.ts",
@@ -294,21 +294,18 @@ describe("discover/migrations", () => {
 
             const project = newProject();
 
-            expect(() => discoverMigrations(project, workdir)).toThrow(NON_STATIC_ID_RE);
-
-            let caught: unknown;
-
-            try {
-                discoverMigrations(project, workdir);
-            } catch (error: unknown) {
-                caught = error;
-            }
-
-            expect(caught).toMatchObject({ code: "MIGRATION_ID_NOT_STATIC", name: "LunoraError", status: 500 });
+            expect(() => discoverMigrations(project, workdir)).toThrow(
+                expect.objectContaining({
+                    code: "MIGRATION_ID_NOT_STATIC",
+                    message: expect.stringMatching(NON_STATIC_ID_RE),
+                    name: "LunoraError",
+                    status: 500,
+                }),
+            );
         });
 
         it("throws DUPLICATE_MIGRATION_ID when two declarations share an id", () => {
-            expect.assertions(3);
+            expect.assertions(1);
 
             writeSource(
                 "one.ts",
@@ -327,18 +324,16 @@ describe("discover/migrations", () => {
 
             const project = newProject();
 
-            expect(() => discoverMigrations(project, workdir)).toThrow(DUPLICATE_ID_RE);
-
-            let caught: unknown;
-
-            try {
-                discoverMigrations(project, workdir);
-            } catch (error: unknown) {
-                caught = error;
-            }
-
-            expect(caught).toMatchObject({ code: "DUPLICATE_MIGRATION_ID", id: "dup", name: "LunoraError", status: 500 });
-            expect((caught as { paths: string[] }).paths).toEqual(expect.arrayContaining(["one", "two"]));
+            expect(() => discoverMigrations(project, workdir)).toThrow(
+                expect.objectContaining({
+                    code: "DUPLICATE_MIGRATION_ID",
+                    id: "dup",
+                    message: expect.stringMatching(DUPLICATE_ID_RE),
+                    name: "LunoraError",
+                    paths: expect.arrayContaining(["one", "two"]),
+                    status: 500,
+                }),
+            );
         });
     });
 });

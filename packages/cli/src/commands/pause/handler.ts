@@ -2,7 +2,7 @@ import { displaySafe } from "../../../../../shared/display-safe";
 import { resolveAdminCredential } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
-import { defineHandler } from "../../util/command";
+import { defineHandler, failure } from "../../util/command";
 import { EXIT_CODE, exitCodeForStatus } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
@@ -43,12 +43,6 @@ interface PauseCommandResult {
     error?: string;
     result?: PauseStatus;
 }
-
-const failure = (logger: Logger, error: string, code: number): PauseCommandResult => {
-    logger.error(error);
-
-    return { code, error };
-};
 
 const describe = (status: PauseStatus): string => {
     if (!status.paused) {

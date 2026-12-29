@@ -3,23 +3,10 @@ import type { ReactElement } from "react";
 
 import { api } from "../../lunora/_generated/api";
 import type { Id } from "../../lunora/_generated/dataModel";
+import { textField } from "./form";
 import type { Status } from "./status";
 import { STATUSES } from "./status";
 import { StatusBadge } from "./StatusBadge";
-
-/**
- * One text field out of a `FormData`.
- *
- * `FormData.get` is typed `string | File | null`, so `String(form.get(name) ?? "")`
- * stringifies a `File` to `"[object File]"` — a file input sharing a text field's
- * name would submit that verbatim. Narrowing instead yields `""` for anything
- * that is not text.
- */
-const textField = (form: FormData, name: string): string => {
-    const value = form.get(name);
-
-    return typeof value === "string" ? value : "";
-};
 
 interface DetailProperties {
     id: Id<"feedback">;

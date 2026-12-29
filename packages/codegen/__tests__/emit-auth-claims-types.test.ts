@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ModuleKind, ModuleResolutionKind, Project, ScriptTarget } from "ts-morph";
+import { Project } from "ts-morph";
 import { describe, expect, it } from "vitest";
 
 import { runCodegen } from "../src/index";
+import strictCompilerOptions from "./_helpers/strict-compiler-options";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -45,15 +46,7 @@ const compileProbe = (identity: string | undefined, probe: string): string => {
         runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] });
 
         const project = new Project({
-            compilerOptions: {
-                module: ModuleKind.ESNext,
-                moduleResolution: ModuleResolutionKind.Bundler,
-                noEmit: true,
-                paths: { "@lunora/auth": [SESSION_IDENTITY] },
-                skipLibCheck: true,
-                strict: true,
-                target: ScriptTarget.ES2022,
-            },
+            compilerOptions: { ...strictCompilerOptions, paths: { "@lunora/auth": [SESSION_IDENTITY] } },
         });
 
         project.addSourceFileAtPath(join(app, "probe.ts"));

@@ -96,8 +96,6 @@ const NOUNS = [
     "shift",
 ];
 
-const pascal = (word) => word[0].toUpperCase() + word.slice(1);
-
 /** Domain i's identifier: a noun, suffixed once the list wraps so names stay unique. */
 export const domainKey = (index) => `${NOUNS[index % NOUNS.length]}${index >= NOUNS.length ? String(Math.floor(index / NOUNS.length)) : ""}`;
 
@@ -288,27 +286,11 @@ export const get = orgQuery
             throw new LunoraError("NOT_FOUND", "${key} not found");
         }
 
-        const linesOf = () =>
-            ctx.db
-                .query("${lines}")
-                .withIndex("byRecord", (q) => q.eq("organizationId", organizationId).eq("recordId", args.id));
-        const items = await linesOf().take(MAX_LINES);
-
-        // The total pages through every line: \`importMany\` numbers lines from zero, so a record can hold one more than MAX_LINES.
-        let total = 0;
-        let cursor: string | null = null;
-        let isDone = false;
-
-        while (!isDone) {
-            const page = await linesOf().paginate({ cursor, numItems: MAX_LINES });
-
-            for (const line of page.page) {
-                total += line.quantity * line.unitPrice;
-            }
-
-            cursor = page.continueCursor;
-            isDone = page.isDone;
-        }
+        const items = await ctx.db
+            .query("${lines}")
+            .withIndex("byRecord", (q) => q.eq("organizationId", organizationId).eq("recordId", args.id))
+            .take(MAX_LINES);
+        const total = items.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
 
         return { items, record, total };
     });

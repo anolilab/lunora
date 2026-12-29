@@ -11,23 +11,15 @@ describe("emitApp — KV introspector wiring", () => {
     // produced `NonNullable<ShardConfig["kv"]>` against a type without that
     // property — TS2339, in committed generated code.
     it("does not emit the `.kv()` builder when only the introspector is wired", () => {
-        expect.assertions(2);
-
-        const output = emitApp({ ...baseOptions, hasKvIntrospector: true });
-
-        expect(output).toContain("options.kvIntrospector = createKvIntrospectorFromEnv(env);");
-        expect(output).not.toContain('ShardConfig["kv"]');
-    });
-    /* eslint-enable no-secrets/no-secrets */
-
-    it("wires the studio KV browser by scanning `env` for every KV namespace when `ctx.kv` is used", () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const output = emitApp({ ...baseOptions, hasKvIntrospector: true });
 
         expect(output).toContain('import { createKvIntrospectorFromEnv } from "@lunora/bindings/kv";');
         expect(output).toContain("options.kvIntrospector = createKvIntrospectorFromEnv(env);");
+        expect(output).not.toContain('ShardConfig["kv"]');
     });
+    /* eslint-enable no-secrets/no-secrets */
 
     it("does not hardcode a single `env.KV` binding — namespaces of any name light up", () => {
         expect.assertions(2);

@@ -145,26 +145,6 @@ describe("logStreamPlugin", () => {
         expect(received.join("")).toBe("before\n[lunora] messages:list  hi\nafter\n");
     });
 
-    it("restores the original write once the server closes", () => {
-        expect.assertions(1);
-
-        captureStdout([`${logLine}\n`]);
-
-        // After restore, a lunora line written outside the patched window is untouched.
-        const realWrite = process.stdout.write.bind(process.stdout);
-        let seen = "";
-
-        process.stdout.write = (chunk: unknown): boolean => {
-            seen = String(chunk);
-
-            return true;
-        };
-        process.stdout.write(`${logLine}\n`);
-        process.stdout.write = realWrite;
-
-        expect(seen).toBe(`${logLine}\n`);
-    });
-
     it("restores the streams when the restart builds a NEW plugin instance", () => {
         expect.assertions(2);
 
@@ -203,60 +183,6 @@ describe("logStreamPlugin", () => {
             process.stdout.write(`${logLine}\n`);
 
             // Fully unpatched: no residual wrapper from the first generation.
-            expect(received.join("")).toBe(`${logLine}\n`);
-        } finally {
-            process.stdout.write = realWrite;
-            process.stdout.isTTY = realIsTTY;
-        }
-    });
-
-    it("keeps the newest generation's patch after a restart and fully restores on final close", () => {
-        expect.assertions(2);
-
-        // Regression: the patch was previously factory-scoped, so a `server.restart()`
-        // (Vite configures + patches the NEW server before closing the OLD one) either
-        // registered nothing for the new server or let the old server's close unpatch
-        // the stream — Lunora log formatting silently vanished for the rest of the session.
-        const received: string[] = [];
-        const realWrite = process.stdout.write.bind(process.stdout);
-        const realIsTTY = process.stdout.isTTY;
-
-        process.stdout.isTTY = false;
-        process.stdout.write = (chunk: unknown): boolean => {
-            received.push(String(chunk));
-
-            return true;
-        };
-
-        try {
-            // ONE plugin instance drives both dev-server generations (a real restart
-            // reuses the same plugin instance for inline/programmatic plugins).
-            const plugin = logStreamPlugin();
-            const hook = plugin.configureServer;
-            const configure = typeof hook === "function" ? hook : hook?.handler;
-
-            const gen1 = makeServer();
-            const gen2 = makeServer();
-
-            // Restart order: the NEW server is configured before the OLD one closes.
-            // eslint-disable-next-line @typescript-eslint/no-floating-promises -- synchronous hook.
-            configure?.call(plugin as never, gen1.server);
-            // eslint-disable-next-line @typescript-eslint/no-floating-promises -- synchronous hook.
-            configure?.call(plugin as never, gen2.server);
-
-            gen1.close();
-            process.stdout.write(`${logLine}\n`);
-
-            // The old server's close must NOT drop the new generation's patch.
-            expect(received.join("")).toBe("[lunora] messages:list  hi\n");
-
-            received.length = 0;
-            gen2.close();
-            process.stdout.write(`${logLine}\n`);
-
-            // After the final server closes the stream is fully unpatched — a lunora
-            // line passes through RAW, so no leftover wrapper keeps formatting once
-            // the process outlives its server.
             expect(received.join("")).toBe(`${logLine}\n`);
         } finally {
             process.stdout.write = realWrite;

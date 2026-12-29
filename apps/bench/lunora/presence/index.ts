@@ -12,7 +12,7 @@
  *
  *   - **heartbeat** (mutation) — upsert the caller's presence row for a room and
  *     stamp `lastSeen = now`. Keyed by `(tenant, roomId, sessionId)`, so a re-heartbeat
- *     patches* the existing row: subscribers receive a single-row delta, not an
+ *     replaces the existing row: subscribers receive a single-row delta, not an
  *     insert/delete churn that would re-send the whole present list. A session
  *     that joins the room also reclaims a batch of its tenant's expired rows in that
  *     room, so closed tabs cannot pile up between sweeps nobody scheduled.
@@ -139,7 +139,7 @@ const deleteExpired = async (ctx: MutationCtx, tenantId: string, roomId: string,
 
 /**
  * Upsert the caller's presence row for `roomId` in their tenant and stamp
- * `lastSeen = now`. Patches the existing `(tenant, roomId, sessionId)` row on
+ * `lastSeen = now`. Replaces the existing `(tenant, roomId, sessionId)` row on
  * re-heartbeat so subscribers get a single-row delta.
  */
 export const heartbeat = mutation
@@ -221,11 +221,7 @@ export const heartbeat = mutation
         return { lastSeen };
     });
 
-/**
- * Most members {@link listPresent} returns. There is no index on `lastSeen`, so the
- * expiry filter scans the room and stops at this many live rows: a room over the
- * cap shows its first members in session order, not the newest, until it is swept.
- */
+/** Most members {@link listPresent} returns. */
 const PRESENCE_LIST_MAX = 100;
 
 /**
@@ -243,25 +239,23 @@ export const listPresent = query.input({ roomId: v.string().max(256) }).query(as
         .order("desc")
         .take(PRESENCE_LIST_MAX);
 
-    return rows
-        .map((row) => {
-            const member: PresenceMember = {
-                id: row["_id"],
-                lastSeen: row["lastSeen"],
-                roomId: row["roomId"],
-            };
+    return rows.map((row) => {
+        const member: PresenceMember = {
+            id: row["_id"],
+            lastSeen: row["lastSeen"],
+            roomId: row["roomId"],
+        };
 
-            if (row["userId"] !== undefined) {
-                member.userId = row["userId"];
-            }
+        if (row["userId"] !== undefined) {
+            member.userId = row["userId"];
+        }
 
-            if (row["data"] !== undefined) {
-                member.data = row["data"];
-            }
+        if (row["data"] !== undefined) {
+            member.data = row["data"];
+        }
 
-            return member;
-        })
-        .toSorted((a, b) => b.lastSeen - a.lastSeen);
+        return member;
+    });
 });
 
 /**

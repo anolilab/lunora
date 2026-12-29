@@ -46,6 +46,14 @@ const discover = (files: Record<string, string>): FunctionIR[] => {
     return functions;
 };
 
+const installComponent = (name: string, declarations: string): void => {
+    const directory = join(workdir, "node_modules", name);
+
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, "package.json"), JSON.stringify({ name, types: "index.d.ts" }));
+    writeFileSync(join(directory, "index.d.ts"), declarations);
+};
+
 const summary = (functions: FunctionIR[]): Record<string, Pick<FunctionIR, "args" | "kind" | "lifecycle" | "returnType" | "visibility">> =>
     Object.fromEntries(
         functions.map(({ args, exportName, kind, lifecycle, returnType, visibility }) => [
@@ -134,10 +142,8 @@ export const heartbeat = presence.functions.heartbeat;
     it("maps each argument's value type to a real validator kind", () => {
         expect.assertions(1);
 
-        mkdirSync(join(workdir, "node_modules/shaped-component"), { recursive: true });
-        writeFileSync(join(workdir, "node_modules/shaped-component/package.json"), JSON.stringify({ name: "shaped-component", types: "index.d.ts" }));
-        writeFileSync(
-            join(workdir, "node_modules/shaped-component/index.d.ts"),
+        installComponent(
+            "shaped-component",
             `import type { RegisteredMutation } from "@lunora/server";
 import type { ColumnValidator, GeoPoint, ObjectColumnValidator, TimestampColumnValidator, Validator } from "@lunora/values";
 export declare const functions: {
@@ -192,11 +198,9 @@ export const { save } = functions;
     it("types a published argument by what the caller sends, not what the handler receives", () => {
         expect.assertions(1);
 
-        mkdirSync(join(workdir, "node_modules/defaulting-component"), { recursive: true });
-        writeFileSync(join(workdir, "node_modules/defaulting-component/package.json"), JSON.stringify({ name: "defaulting-component", types: "index.d.ts" }));
         // A `v.from(...)` over a schema with a default: the handler always sees `draft`, the caller may leave it out.
-        writeFileSync(
-            join(workdir, "node_modules/defaulting-component/index.d.ts"),
+        installComponent(
+            "defaulting-component",
             `import type { RegisteredMutation } from "@lunora/server";
 import type { Validator } from "@lunora/values";
 export declare const functions: {
@@ -217,11 +221,9 @@ export const { save } = functions;
     it("does not name a brand the generated file cannot reach in a published argument's input", () => {
         expect.assertions(2);
 
-        mkdirSync(join(workdir, "node_modules/branded-component"), { recursive: true });
-        writeFileSync(join(workdir, "node_modules/branded-component/package.json"), JSON.stringify({ name: "branded-component", types: "index.d.ts" }));
         // The input is a string branded by a symbol only the package declares; the handler receives a number.
-        writeFileSync(
-            join(workdir, "node_modules/branded-component/index.d.ts"),
+        installComponent(
+            "branded-component",
             `import type { RegisteredMutation } from "@lunora/server";
 import type { Validator } from "@lunora/values";
 declare const emailBrand: unique symbol;
@@ -244,11 +246,9 @@ export const { save } = functions;
     it("keeps a published argument required when its schema coerces from a bare unknown", () => {
         expect.assertions(3);
 
-        mkdirSync(join(workdir, "node_modules/coercing-component"), { recursive: true });
-        writeFileSync(join(workdir, "node_modules/coercing-component/package.json"), JSON.stringify({ name: "coercing-component", types: "index.d.ts" }));
         // `z.coerce.number()` declares an input of `unknown` and refuses `undefined`; `loose` takes anything, absent too.
-        writeFileSync(
-            join(workdir, "node_modules/coercing-component/index.d.ts"),
+        installComponent(
+            "coercing-component",
             `import type { RegisteredMutation } from "@lunora/server";
 import type { Validator } from "@lunora/values";
 export declare const functions: {
@@ -271,10 +271,8 @@ export const { save } = functions;
     it("discovers a published stream with its chunk type", () => {
         expect.assertions(1);
 
-        mkdirSync(join(workdir, "node_modules/stream-component"), { recursive: true });
-        writeFileSync(join(workdir, "node_modules/stream-component/package.json"), JSON.stringify({ name: "stream-component", types: "index.d.ts" }));
-        writeFileSync(
-            join(workdir, "node_modules/stream-component/index.d.ts"),
+        installComponent(
+            "stream-component",
             `import type { RegisteredInternalStream, RegisteredStream } from "@lunora/server";
 import type { Validator } from "@lunora/values";
 export declare const functions: {
@@ -300,10 +298,8 @@ export const { audit, ticks } = functions;
     });
 
     const installArgless = (): void => {
-        mkdirSync(join(workdir, "node_modules/argless-component"), { recursive: true });
-        writeFileSync(join(workdir, "node_modules/argless-component/package.json"), JSON.stringify({ name: "argless-component", types: "index.d.ts" }));
-        writeFileSync(
-            join(workdir, "node_modules/argless-component/index.d.ts"),
+        installComponent(
+            "argless-component",
             `import type { RegisteredMutation } from "@lunora/server";
 import type { Validator } from "@lunora/values";
 export declare const functions: { ping: RegisteredMutation<{}, void>; open: RegisteredMutation<Record<string, Validator>, void> };
@@ -335,10 +331,8 @@ export declare const functions: { ping: RegisteredMutation<{}, void>; open: Regi
     it("routes a published hook by the moment its factory returns, and names the fix for one that hides it", () => {
         expect.assertions(2);
 
-        mkdirSync(join(workdir, "node_modules/hook-component"), { recursive: true });
-        writeFileSync(join(workdir, "node_modules/hook-component/package.json"), JSON.stringify({ name: "hook-component", types: "index.d.ts" }));
-        writeFileSync(
-            join(workdir, "node_modules/hook-component/index.d.ts"),
+        installComponent(
+            "hook-component",
             `import type { onConnect, RegisteredLifecycleHook } from "@lunora/server";
 export declare const functions: { join: ReturnType<typeof onConnect>; leave: RegisteredLifecycleHook };
 `,
@@ -359,10 +353,8 @@ export declare const functions: { join: ReturnType<typeof onConnect>; leave: Reg
     it("renders an async handler's awaited result, as dispatch returns it", () => {
         expect.assertions(2);
 
-        mkdirSync(join(workdir, "node_modules/async-component"), { recursive: true });
-        writeFileSync(join(workdir, "node_modules/async-component/package.json"), JSON.stringify({ name: "async-component", types: "index.d.ts" }));
-        writeFileSync(
-            join(workdir, "node_modules/async-component/index.d.ts"),
+        installComponent(
+            "async-component",
             `export declare const functions: {
     load: { readonly args: {}; readonly handler: (context: unknown, args: {}) => Promise<{ ready: boolean }>; readonly kind: "query"; readonly visibility?: "public" };
     count: { readonly args: {}; readonly handler: (context: unknown, args: {}) => Promise<string> | number; readonly kind: "query"; readonly visibility?: "public" };
@@ -380,10 +372,8 @@ export declare const functions: { join: ReturnType<typeof onConnect>; leave: Reg
     it("refuses a published room with advice that fits a room", () => {
         expect.assertions(1);
 
-        mkdirSync(join(workdir, "node_modules/room-component"), { recursive: true });
-        writeFileSync(join(workdir, "node_modules/room-component/package.json"), JSON.stringify({ name: "room-component", types: "index.d.ts" }));
-        writeFileSync(
-            join(workdir, "node_modules/room-component/index.d.ts"),
+        installComponent(
+            "room-component",
             `import type { RegisteredRoom } from "@lunora/server";
 export declare const functions: { lobby: RegisteredRoom<{ text: string }> };
 `,
@@ -397,10 +387,8 @@ export declare const functions: { lobby: RegisteredRoom<{ text: string }> };
     it("refuses a published listener, which no emit of this app could reach", () => {
         expect.assertions(1);
 
-        mkdirSync(join(workdir, "node_modules/listener-component"), { recursive: true });
-        writeFileSync(join(workdir, "node_modules/listener-component/package.json"), JSON.stringify({ name: "listener-component", types: "index.d.ts" }));
-        writeFileSync(
-            join(workdir, "node_modules/listener-component/index.d.ts"),
+        installComponent(
+            "listener-component",
             `export declare const functions: {
     onCreated: {
         readonly args: { payload: { readonly kind: "string" } };
@@ -421,10 +409,8 @@ export declare const functions: { lobby: RegisteredRoom<{ text: string }> };
     it("refuses an internal function whose type lets the value omit its marker", () => {
         expect.assertions(1);
 
-        mkdirSync(join(workdir, "node_modules/stream-component"), { recursive: true });
-        writeFileSync(join(workdir, "node_modules/stream-component/package.json"), JSON.stringify({ name: "stream-component", types: "index.d.ts" }));
-        writeFileSync(
-            join(workdir, "node_modules/stream-component/index.d.ts"),
+        installComponent(
+            "stream-component",
             `import type { RegisteredStream } from "@lunora/server";
 export declare const functions: { loose: RegisteredStream<{}, string, "internal"> };
 `,
@@ -439,10 +425,8 @@ export declare const functions: { loose: RegisteredStream<{}, string, "internal"
     it("keeps a published literal's value out of the generated JSON schema", () => {
         expect.assertions(2);
 
-        mkdirSync(join(workdir, "node_modules/key-component"), { recursive: true });
-        writeFileSync(join(workdir, "node_modules/key-component/package.json"), JSON.stringify({ name: "key-component", types: "index.d.ts" }));
-        writeFileSync(
-            join(workdir, "node_modules/key-component/index.d.ts"),
+        installComponent(
+            "key-component",
             `import type { RegisteredMutation } from "@lunora/server";
 import type { Validator } from "@lunora/values";
 export declare const functions: { unlock: RegisteredMutation<{ key: Validator<"sk_live_secret"> }, void> };
@@ -460,10 +444,8 @@ export declare const functions: { unlock: RegisteredMutation<{ key: Validator<"s
     it("refuses a published function whose type leaves its visibility open", () => {
         expect.assertions(1);
 
-        mkdirSync(join(workdir, "node_modules/loose-component"), { recursive: true });
-        writeFileSync(join(workdir, "node_modules/loose-component/package.json"), JSON.stringify({ name: "loose-component", types: "index.d.ts" }));
-        writeFileSync(
-            join(workdir, "node_modules/loose-component/index.d.ts"),
+        installComponent(
+            "loose-component",
             `import type { RegisteredFunction } from "@lunora/server";
 export declare const functions: { purge: RegisteredFunction<{}, void, "mutation"> };
 `,

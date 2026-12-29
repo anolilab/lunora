@@ -843,20 +843,8 @@ describe("schema-drift gate", () => {
     });
 
     describe("lunora prepare / verify", () => {
-        it("prepare blocks breaking drift without a migration", async () => {
-            expect.assertions(2);
-
-            await runPrepareCommand({ cwd: workdir, logger: silentLogger().logger });
-            introduceBreakingDrift();
-
-            const result = await runPrepareCommand({ cwd: workdir, logger: silentLogger().logger });
-
-            expect(result.code).toBe(EXIT_CODE.USAGE);
-            expect(result.schemaDrift?.blocked).toBe(true);
-        });
-
         it("prepare --allow-schema-drift does not permanently disarm the gate", async () => {
-            expect.assertions(4);
+            expect.assertions(5);
 
             await runPrepareCommand({ cwd: workdir, logger: silentLogger().logger });
             const baselineBefore = readFileSync(join(workdir, SNAPSHOT_FILE), "utf8");
@@ -866,6 +854,7 @@ describe("schema-drift gate", () => {
             const blocked = await runPrepareCommand({ cwd: workdir, logger: silentLogger().logger });
 
             expect(blocked.code).toBe(EXIT_CODE.USAGE);
+            expect(blocked.schemaDrift?.blocked).toBe(true);
 
             // The per-run override lets THIS run through — and prepare produces no
             // bundle, so nothing shipped.
@@ -889,13 +878,7 @@ describe("schema-drift gate", () => {
 
             introduceBreakingDrift();
 
-            // Assert the MESSAGE, not just the exit code. The gate takes the
-            // command name from the caller, and `build` delegates through
-            // `runDeployCommand` — so a hardcoded "deploy" here told the operator
-            // a deploy was blocked when none was attempted, and recommended
-            // `--update-schema-baseline`, which `build` rejects with a raw
-            // `Found unknown option` stack trace. Both halves of its own advice
-            // failed, and an exit-code-only assertion could not see either.
+            // Assert the message too: its command name and suggested flag must be ones `build` accepts.
             const blockedLog = silentLogger();
             const blocked = await runBuildCommand({ cwd: workdir, logger: blockedLog.logger, spawner: createRecordingSpawner().spawner });
             const blockedText = blockedLog.errors.join("\n");

@@ -2,21 +2,17 @@
  * `.use(rls(a)).use(mask(...)).use(rls(b))`: the mask republishes `ctx.db` by spread, so the later
  * `rls()` step wraps the mask instead of resuming the earlier step's chain. A relation read routed
  * by the earlier step must still apply the later step's read policy for the child, keep the
- * mask's redaction on the child's rows, and refuse a protected child that no step policies. Before,
- * the earlier step replaced the later step's filter with its own and served the child unpoliced.
+ * mask's redaction on the child's rows, and refuse a protected child that no step policies.
  */
 import type { Middleware, Policy } from "@lunora/server";
-import { definePolicies, definePolicy, defineSchema, defineTable, initLunora, mask, rls, v } from "@lunora/server";
+import { definePolicies, definePolicy, defineSchema, defineTable, initLunora, mask, v } from "@lunora/server";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { lunoraTest } from "../src/index";
 import trackHarnesses from "./harness-tracker";
+import rlsForTest from "./rls-for-test";
 
 const { query } = initLunora.dataModel().create();
-
-/** See `rls-enforcement.test.ts`: the raw builder types `ctx.db` nominally, so the middleware is cast once here. */
-const rlsForTest = <Context>(policies: ReadonlyArray<Policy<Context>>): Middleware<any, any> =>
-    (rls as unknown as (p: ReadonlyArray<Policy<Context>>) => Middleware<any, any>)(policies);
 
 const schema = defineSchema({
     notes: defineTable({ body: v.string(), postId: v.string() }),

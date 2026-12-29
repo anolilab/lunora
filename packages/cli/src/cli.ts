@@ -56,6 +56,7 @@ import { EXIT_CODE, exitCodeForError } from "./util/exit-code";
 import type { Logger } from "./util/logger";
 import { createLogger, setCommandLogger } from "./util/logger";
 import { renderLunoraError } from "./util/render-lunora-error";
+import shellWord from "./util/shell-word";
 import { maybeNotifyUpdate } from "./util/update-notifier";
 
 /** Every command name the CLI advertises (drives the `CommandName` type + tests). */
@@ -315,17 +316,6 @@ const VALUE_FLAGS: ReadonlySet<string> = new Set(
     (cloudflareCommand.options ?? []).filter((option) => option.type !== Boolean).map((option) => `--${option.name}`),
 );
 
-/** Arguments a POSIX shell passes through unchanged when left unquoted. */
-const SHELL_SAFE = /^[\w@%+=:,./-]+$/u;
-
-/**
- * Quote `value` for a POSIX shell so a printed command pastes back as the same
- * argv: anything beyond a conservative safe set is single-quoted, with an
- * embedded `'` written as `'\''`. Without it, `--message 'bad deploy'` came
- * back as `--message bad deploy` — a live rollback with a truncated message.
- */
-const shellQuote = (value: string): string => (SHELL_SAFE.test(value) ? value : `'${value.replaceAll("'", String.raw`'\''`)}'`);
-
 /** `list` without its first `value`. */
 const withoutFirst = (list: ReadonlyArray<string>, value: string): string[] => {
     const index = list.indexOf(value);
@@ -381,7 +371,7 @@ const movedCommandMessage = (typed: string, argv: ReadonlyArray<string>, runInst
     }
 
     const old = moved.absorbs === undefined ? name : `${name} ${moved.absorbs}`;
-    const run = runInstead ?? ["lunora", moved.to, ...rest.map((argument) => shellQuote(argument))].join(" ");
+    const run = runInstead ?? ["lunora", moved.to, ...rest.map((argument) => shellWord(argument))].join(" ");
 
     return `${typo}\`lunora ${old}\` moved to \`lunora ${moved.to}\`. Run: ${run}`;
 };

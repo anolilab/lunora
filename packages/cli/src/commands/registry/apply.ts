@@ -63,13 +63,11 @@ const resolveDepRange = (range: string, pinned?: ReadonlyMap<string, string>, na
         return range;
     }
 
-    const rest = range.slice("workspace:".length);
-
-    if (rest === "" || rest === "*" || rest === "^" || rest === "~") {
+    if (isBareWorkspaceRange(range)) {
         return (name === undefined ? undefined : pinned?.get(name)) ?? resolveDistTag();
     }
 
-    return rest;
+    return range.slice("workspace:".length);
 };
 
 /**
@@ -390,11 +388,9 @@ const resolveCatalogSpecifiers = (
 
     // A catalog reference is reused for a plugin only while the catalog pins better-auth exactly: with a
     // range, the plugin could resolve above the locked core on the next update.
-    const candidate = sharedSpecifier(catalogSpecifier, projectRoot, logger, `the "${catalogName === "" ? "default" : catalogName}" catalog`);
+    const shared = sharedSpecifier(catalogSpecifier, projectRoot, logger, `the "${catalogName === "" ? "default" : catalogName}" catalog`);
     const exactCatalog = exactVersion(catalogSpecifier) !== undefined;
     const installed = installedVersion(projectRoot, "better-auth");
-
-    const shared = candidate;
 
     for (const name of names) {
         const entry = entries[name];
@@ -859,10 +855,7 @@ const bindingNameOf = (entry: unknown): string | undefined => {
         return undefined;
     }
 
-    // Not every array-shaped wrangler binding keys on `binding`: a queue
-    // consumer keys on `queue`, a migration on `tag`-adjacent `name`, a route on
-    // `pattern`. Keying only on `binding` let those collide silently, which is
-    // the same failure this guard exists to stop.
+    // Bindings do not all key on `binding`: a queue consumer keys on `queue`, a route on `pattern`, others on `name`.
     for (const field of BINDING_KEY_FIELDS) {
         const value = (entry as Record<string, unknown>)[field];
 
@@ -1071,8 +1064,6 @@ const applyBindings = (bindings: ReadonlyArray<RegistryBinding>, projectRoot: st
 
         const value = mergedBindingValue(text, binding, logger);
 
-        // `undefined` means "nothing new to write" — every incoming array entry
-        // was already present, or its `binding` name is already claimed.
         if (value === SKIP_BINDING) {
             continue;
         }
@@ -1265,30 +1256,21 @@ const applyItemResources = (
  * pinned first-party one — a remote `--source` OR a local `--from` root. Both
  * are attacker-influenceable (a checked-out repo, a downloaded directory, a
  * hostile fetch base) and both ship the same file/dep/binding writes, so they
- * carry one rule and one predicate. Two copies of this check had already
- * drifted: `--source` was refused while `--from` applied silently.
+ * carry one rule and one predicate.
  */
 const isCustomRegistrySource = (options: { from?: string; source?: string }): boolean =>
     (options.source !== undefined && options.source.length > 0) || (options.from !== undefined && options.from.length > 0);
+
+/** A non-TTY run without `--yes` is a USAGE error and a declined prompt a CANCELLED abort, so the two stay apart. */
+type ConfirmOutcome = { ok: true } | { ok: false; reason: "declined" | "non-interactive" };
 
 /**
  * Gate the privileged project mutations behind a confirmation when any item adds
  * dependencies OR wrangler.jsonc bindings, or when the items came from a
  * custom registry source (an attacker-influenceable origin can ship binding/file
  * writes that fire on `wrangler dev`/`deploy` without the victim importing
- * anything). Returns `true` to proceed, `false` to abort (after logging).
+ * anything). Logs before returning a refusal.
  */
-
-/**
- * Why a confirmation did not happen — the two cases a bare `false` conflated.
- *
- * A non-TTY run without `--yes` is the INVOCATION being wrong (nothing could
- * have asked), while a declined prompt is the operator deliberately saying no.
- * They deserve different exit codes, and callers cannot tell them apart from a
- * boolean.
- */
-type ConfirmOutcome = { ok: true } | { ok: false; reason: "declined" | "non-interactive" };
-
 const confirmDepMutation = async (items: ReadonlyArray<{ manifest: RegistryManifest }>, options: AddCommandOptions): Promise<ConfirmOutcome> => {
     const hasDeps = items.some(({ manifest }) => Object.keys(manifest.deps ?? {}).length > 0 || Object.keys(manifest.devDependencies ?? {}).length > 0);
     const hasBindings = items.some(({ manifest }) => (manifest.bindings ?? []).length > 0);
@@ -1312,9 +1294,7 @@ const confirmDepMutation = async (items: ReadonlyArray<{ manifest: RegistryManif
     }
 
     if (nonDefaultSource) {
-        // `from` first, matching `resolveRegistryRoot`: when both are given the
-        // resolver reads the local root and ignores `--source`, so naming
-        // `source` here asked the operator to confirm a place nothing read from.
+        // `from` wins over `source`, as in `resolveRegistryRoot`.
         reasons.push(`come from a custom registry source (${String(options.from ?? options.source)})`);
     }
 

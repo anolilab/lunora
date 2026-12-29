@@ -2,23 +2,11 @@
 #
 # `vis sort-package-json` over EVERY tracked manifest, not just the workspaces.
 #
-# The sorter takes its file set from `pnpm-workspace.yaml` and resolves it from
-# the repo root whatever the cwd, so it skips some of the tracked
-# `package.json` files — all of them under `templates/*` — and
-# `templates/*` is exactly where drift is invisible, because the CI path filter
-# matched `**/package.json`, so a template-only PR ran the job, had its manifest
-# never opened, and got a green check on the file it changed.
+# The sorter takes its file set from `pnpm-workspace.yaml`, so on its own it skips `templates/*`.
+# Those cannot join the workspace (`lunora init` ships their `@lunora/*` ranges), so this widens the
+# file set for one run and restores `pnpm-workspace.yaml` on any exit path.
 #
-# `templates/*` cannot simply join the workspace: they are whole-project starters
-# that `lunora init` fetches, and a workspace link would rewrite the `@lunora/*`
-# ranges they ship. So this widens the file set for the length of one run and
-# puts `pnpm-workspace.yaml` back, restoring it on any exit path.
-#
-# Using the repo's own sorter rather than adding a second one is the point.
-# `sort-package-json` from npm reports all four of
-# `packages/{do,client,runtime,server}/package.json` as unsorted after vis has
-# sorted them: the two disagree on key order, so adding it would install a rival
-# convention and churn every manifest it touched.
+# npm's `sort-package-json` is not an alternative: it disagrees with vis on key order.
 #
 # Usage:
 #   scripts/sort-package-json-all.sh --check   # exit 1 when anything is unsorted

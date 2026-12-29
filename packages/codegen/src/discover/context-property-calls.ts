@@ -1,43 +1,11 @@
-import type { Node as TsNode, Project, SourceFile, VariableDeclaration } from "ts-morph";
+import type { Node as TsNode, Project, SourceFile } from "ts-morph";
 import { Node } from "ts-morph";
 
 import type { ContextPropertyCallIR } from "../ir";
-import { handlerOf, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
-import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
+import { flatMapLunoraSources } from "./ast";
 import { contextSurfaceNodesIn } from "./context-root";
-import { classifyProcedureCall } from "./functions/classify-procedure-call";
-
-/** One resolved query/mutation handler with its attribution. */
-interface ResolvedProcedure {
-    exportName: string;
-    handler: TsNode;
-    kind: "mutation" | "query";
-}
-
-/**
- * The query/mutation handler of an exported variable declaration, with its
- * attribution (export name + procedure kind), or `undefined` when the
- * declaration isn't an exported `query(...)`/`mutation(...)` with a statically
- * recognisable handler. `action(...)`/`stream(...)` return `undefined` — actions
- * are the intended home for these action-only surfaces.
- */
-const exportedProcedureHandler = (declaration: VariableDeclaration): ResolvedProcedure | undefined => {
-    const initializer = declaration.getInitializer();
-
-    if (!initializer || !Node.isCallExpression(initializer)) {
-        return undefined;
-    }
-
-    const classified = classifyProcedureCall(initializer);
-
-    if (!classified || (classified.kind !== "query" && classified.kind !== "mutation")) {
-        return undefined;
-    }
-
-    const handler = handlerOf(initializer, classified.receiver);
-
-    return handler ? { exportName: exportedNameOf(declaration) ?? declaration.getName(), handler, kind: classified.kind } : undefined;
-};
+import type { ExportedProcedureHandler } from "./functions/exported-procedure-handlers";
+import exportedProcedureHandlers from "./functions/exported-procedure-handlers";
 
 /**
  * The callee label for a `ctx.<property>` access, or `undefined` when the access
@@ -58,7 +26,7 @@ const calleeOf = (access: TsNode, property: string): string => {
 };
 
 /** `ctx.<property>` access records lexically inside one resolved query/mutation handler. */
-const accessesInHandler = (procedure: ResolvedProcedure, file: string, property: string): ContextPropertyCallIR[] => {
+const accessesInHandler = (procedure: ExportedProcedureHandler & { kind: "mutation" | "query" }, file: string, property: string): ContextPropertyCallIR[] => {
     const found: ContextPropertyCallIR[] = [];
 
     // Renamed (`c.sql`) and destructured (`const { sql } = ctx`) surfaces resolve by symbol.
@@ -70,19 +38,11 @@ const accessesInHandler = (procedure: ResolvedProcedure, file: string, property:
 };
 
 /** `ctx.<property>` access records across every exported query/mutation in one file. */
-const accessesInSourceFile = (sourceFile: SourceFile, relativePath: string, property: string): ContextPropertyCallIR[] => {
-    const found: ContextPropertyCallIR[] = [];
-
-    for (const declaration of exportedVariableDeclarationsOf(sourceFile)) {
-        const procedure = exportedProcedureHandler(declaration);
-
-        if (procedure) {
-            found.push(...accessesInHandler(procedure, relativePath, property));
-        }
-    }
-
-    return found;
-};
+const accessesInSourceFile = (sourceFile: SourceFile, relativePath: string, property: string): ContextPropertyCallIR[] =>
+    exportedProcedureHandlers(sourceFile).flatMap(({ exportName, handler, kind }) =>
+        // `action(...)` / `stream(...)` are where these action-only surfaces belong.
+        kind === "query" || kind === "mutation" ? accessesInHandler({ exportName, handler, kind }, relativePath, property) : [],
+    );
 
 /**
  * Discover `ctx.<property>` accesses lexically inside the handler body of every
@@ -96,16 +56,7 @@ const accessesInSourceFile = (sourceFile: SourceFile, relativePath: string, prop
  * `discoverNondeterministicCalls` — so a touch in a sibling helper outside the
  * handler is not attributed to the query/mutation. One record per access site.
  */
-const discoverContextPropertyCalls = (project: Project, lunoraDirectory: string, property: string): ContextPropertyCallIR[] => {
-    const calls: ContextPropertyCallIR[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-
-        calls.push(...accessesInSourceFile(sourceFile, lunoraRelativePath(lunoraDirectory, filePath), property));
-    }
-
-    return calls;
-};
+const discoverContextPropertyCalls = (project: Project, lunoraDirectory: string, property: string): ContextPropertyCallIR[] =>
+    flatMapLunoraSources(project, lunoraDirectory, (sourceFile, relativePath) => accessesInSourceFile(sourceFile, relativePath, property));
 
 export default discoverContextPropertyCalls;

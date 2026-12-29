@@ -48,14 +48,7 @@ echo "==> Packing all @lunora/* + lunorash workspace packages into $PACK_DIR"
 # Pack every package so we can map any base-package dep a template (or the CLI
 # itself) might pull to a local file: tarball instead of the npm registry.
 #
-# Record each real package name -> its tarball in a manifest, and key the
-# overrides off THAT rather than off a filename regex. The regex here only
-# matched a plain X.Y.Z, so every `1.0.0-alpha.N` tarball — which is all of them —
-# produced a key like `@lunora/cli-1.0.0-alpha.208.tgz`: a package name that does
-# not exist, an override that matches nothing, and every transitive base package
-# quietly resolved from npm. The script then "passed" while testing the PUBLISHED
-# packages instead of this checkout. `scripts/template-build-smoke.sh` hit the
-# same trap and this is its fix.
+# Key overrides off the real package name (via this manifest), not the tarball filename.
 PACK_MANIFEST="$SCRATCH/pack-manifest.tsv"
 : > "$PACK_MANIFEST"
 
@@ -118,10 +111,7 @@ EOF
 
 pnpm install --no-frozen-lockfile >/dev/null
 
-# The overrides are only worth anything if they were actually applied. A base
-# package resolved from the npm registry means this run tested the PUBLISHED
-# package, not this checkout — the exact failure the bogus override keys caused,
-# and one that looks identical to success from the outside.
+# An override that did not apply means this run tested the PUBLISHED package, yet looks like success.
 echo "==> Sanity: no base package resolved from the npm registry"
 if [[ -f pnpm-lock.yaml ]]; then
     # `tr -d` rather than a `?` quantifier: BSD's basic regex has none. The `(...)`

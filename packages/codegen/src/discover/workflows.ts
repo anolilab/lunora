@@ -4,15 +4,16 @@ import { join } from "node:path";
 import { LunoraError } from "@lunora/errors";
 import isValidCronExpression from "@lunora/scheduler/validate";
 import { workflowClassName, workflowDefaultName } from "@lunora/workflow";
-import type { CallExpression, Expression, Identifier, ObjectLiteralExpression, Project, PropertyAccessExpression, SourceFile } from "ts-morph";
+import type { CallExpression, Expression, ObjectLiteralExpression, Project, PropertyAccessExpression, SourceFile } from "ts-morph";
 import { Node, SyntaxKind, VariableDeclarationKind } from "ts-morph";
 
 import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { diagnosticAt } from "../diagnostics";
 import type { HandlerSiteIR, WorkflowIR, WorkflowStepIR } from "../ir";
-import { declarationLineOf, findObjectProperty, lunoraRelativePath, stringPropertyFor, unwrapToCallExpression } from "./ast";
-import { addressableExportNameOf } from "./attribution";
-import { namespaceMemberOf } from "./callee";
+import assertDistinct from "./assert-distinct";
+import { declarationLineOf, findObjectProperty, lunoraRelativePath, numberPropertyFor, stringPropertyFor, unwrapExpression } from "./ast";
+import { exportedFactoryCalls } from "./attribution";
+import { isFactoryCallee } from "./callee";
 import { resolveHandlerReference } from "./handler-reference";
 import { assertInlineSettings } from "./static-settings";
 
@@ -22,52 +23,14 @@ const WORKFLOWS_FILENAME = "workflows.ts";
 /** The native durable-step methods whose first string argument names a memoized step. */
 const STEP_METHODS = new Set(["do", "sleep", "sleepUntil", "waitForEvent"]);
 
-/**
- * Decide whether a callee identifier refers to `defineWorkflow` from
- * `@lunora/workflow`. Mirrors `isDefineContainer`: trust the import declaration
- * when the checker has a symbol (so aliasing survives), and fall back to the
- * surface text when no symbol is available.
- */
-const isDefineWorkflow = (identifier: Identifier): boolean => {
-    const symbol = identifier.getSymbol();
-
-    if (!symbol) {
-        return identifier.getText() === "defineWorkflow";
-    }
-
-    for (const declaration of symbol.getDeclarations()) {
-        if (!Node.isImportSpecifier(declaration)) {
-            continue;
-        }
-
-        if (declaration.getImportDeclaration().getModuleSpecifierValue() !== "@lunora/workflow") {
-            return false;
-        }
-
-        return declaration.getNameNode().getText() === "defineWorkflow";
-    }
-
-    return false;
-};
-
-/** Whether a call's callee is `defineWorkflow`, imported by name or reached through a namespace import. */
-const isDefineWorkflowCallee = (callee: Node): boolean =>
-    Node.isIdentifier(callee) ? isDefineWorkflow(callee) : namespaceMemberOf(callee, (specifier) => specifier === "@lunora/workflow") === "defineWorkflow";
+/** Whether a call's callee is `@lunora/workflow`'s `defineWorkflow`, bare or through a namespace import. */
+const isDefineWorkflowCallee = (callee: Node): boolean => isFactoryCallee(callee, "defineWorkflow", (specifier) => specifier === "@lunora/workflow");
 
 /** Read a property's string-literal value, or throw a located diagnostic. */
 const stringProperty = stringPropertyFor("workflow");
 
 /** Read a property's numeric-literal value, or throw a located diagnostic. */
-const numberProperty = (expression: Expression, exportName: string, property: string): number => {
-    if (Node.isNumericLiteral(expression)) {
-        return expression.getLiteralValue();
-    }
-
-    throw diagnosticAt(
-        expression,
-        `workflow "${exportName}": \`${property}\` must be a static number literal — it is deploy configuration codegen writes into wrangler.jsonc`,
-    );
-};
+const numberProperty = numberPropertyFor("workflow");
 
 /** The initializer of `object.<name>` when it is a plain `name: value` assignment. */
 const assignedProperty = (object: ObjectLiteralExpression, name: string): Expression | undefined => {
@@ -230,17 +193,6 @@ const stepsFromHandler = (body: Node | undefined): WorkflowStepIR[] => {
     return steps;
 };
 
-/** Strip `as` / `satisfies` / parenthesized wrappers from an expression. */
-const unwrapTypeWrappers = (node: Node | undefined): Node | undefined => {
-    let current = node;
-
-    while (current && (Node.isAsExpression(current) || Node.isSatisfiesExpression(current) || Node.isParenthesizedExpression(current))) {
-        current = current.getExpression();
-    }
-
-    return current;
-};
-
 /**
  * Resolve `defineWorkflow`'s argument to the object literal describing the
  * workflow, following one local `const` hop.
@@ -257,7 +209,7 @@ const unwrapTypeWrappers = (node: Node | undefined): Node | undefined => {
  * `ctx.workflows.get("<name>")` throw at runtime with nothing pointing here.
  */
 const resolveWorkflowConfig = (argument: Node | undefined): ObjectLiteralExpression | undefined => {
-    const unwrapped = unwrapTypeWrappers(argument);
+    const unwrapped = unwrapExpression(argument);
 
     if (unwrapped && Node.isObjectLiteralExpression(unwrapped)) {
         return unwrapped;
@@ -272,7 +224,7 @@ const resolveWorkflowConfig = (argument: Node | undefined): ObjectLiteralExpress
         // literal, so codegen would emit the original `name`/steps while the
         // runtime receives the replacement — a divergence nothing would catch.
         const isConst = Node.isVariableDeclaration(declaration) && declaration.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const;
-        const initializer = isConst ? unwrapTypeWrappers(declaration.getInitializer()) : undefined;
+        const initializer = isConst ? unwrapExpression(declaration.getInitializer()) : undefined;
 
         if (initializer && Node.isObjectLiteralExpression(initializer)) {
             return initializer;
@@ -339,48 +291,13 @@ const workflowFromCall = (call: CallExpression, exportName: string, lunoraDirect
 };
 
 /**
- * Collect exported `defineWorkflow` declarations from one source file. A
- * `defineWorkflow({...})` initializer may be wrapped in `as`/`satisfies`/parens
- * — {@link unwrapToCallExpression} sees through those to the inner call.
+ * Collect exported `defineWorkflow` declarations from one source file; an initializer wrapped in
+ * `as`/`satisfies`/parens is seen through to the inner call.
  */
-const workflowsFromSource = (source: SourceFile, lunoraDirectory: string): WorkflowIR[] => {
-    const workflows: WorkflowIR[] = [];
-
-    for (const declaration of source.getVariableDeclarations()) {
-        const call = unwrapToCallExpression(declaration.getInitializer());
-
-        if (!call) {
-            continue;
-        }
-
-        const callee = call.getExpression();
-
-        if (!isDefineWorkflowCallee(callee)) {
-            continue;
-        }
-
-        const nameNode = declaration.getNameNode();
-
-        // Only the `export` keyword can export a destructuring; an unexported one is a local.
-        if (!Node.isIdentifier(nameNode)) {
-            if (declaration.getVariableStatement()?.hasExportKeyword() !== true) {
-                continue;
-            }
-
-            throw diagnosticAt(nameNode, "defineWorkflow exports must be plain named exports (no destructuring)");
-        }
-
-        const exportName = addressableExportNameOf(declaration, "binding");
-
-        if (exportName === undefined) {
-            continue;
-        }
-
-        workflows.push(workflowFromCall(call, exportName, lunoraDirectory));
-    }
-
-    return workflows;
-};
+const workflowsFromSource = (source: SourceFile, lunoraDirectory: string): WorkflowIR[] =>
+    Array.from(exportedFactoryCalls(source, "defineWorkflow", isDefineWorkflowCallee, "binding"), ({ call, exportName }) =>
+        workflowFromCall(call, exportName, lunoraDirectory),
+    );
 
 /**
  * Reject workflows whose deployed `name` or generated `className` collide across
@@ -390,35 +307,27 @@ const workflowsFromSource = (source: SourceFile, lunoraDirectory: string): Workf
  * for one export. Mirrors the cron/migration uniqueness guards.
  */
 const assertUniqueNames = (workflows: ReadonlyArray<WorkflowIR>): void => {
-    const seenNames = new Map<string, string>();
-    const seenClasses = new Map<string, string>();
-
-    for (const workflow of workflows) {
-        const priorName = seenNames.get(workflow.name);
-
-        if (priorName !== undefined) {
-            throw new LunoraError(
-                // eslint-disable-next-line no-secrets/no-secrets -- an error code, not a secret
-                "DUPLICATE_WORKFLOW_NAME",
-                `Duplicate workflow name "${workflow.name}": produced by both "${priorName}" and "${workflow.exportName}". Deployed workflow names must be unique across the project.`,
-                { status: 500 },
-            );
-        }
-
-        seenNames.set(workflow.name, workflow.exportName);
-
-        const priorClass = seenClasses.get(workflow.className);
-
-        if (priorClass !== undefined) {
-            throw new LunoraError(
-                "DUPLICATE_WORKFLOW_CLASS",
-                `Duplicate workflow class "${workflow.className}": produced by both "${priorClass}" and "${workflow.exportName}". Workflow export names must yield unique generated class names.`,
-                { status: 500 },
-            );
-        }
-
-        seenClasses.set(workflow.className, workflow.exportName);
-    }
+    assertDistinct(workflows, [
+        {
+            key: (workflow) => workflow.name,
+            onDuplicate: (prior, workflow) =>
+                new LunoraError(
+                    // eslint-disable-next-line no-secrets/no-secrets -- an error code, not a secret
+                    "DUPLICATE_WORKFLOW_NAME",
+                    `Duplicate workflow name "${workflow.name}": produced by both "${prior}" and "${workflow.exportName}". Deployed workflow names must be unique across the project.`,
+                    { status: 500 },
+                ),
+        },
+        {
+            key: (workflow) => workflow.className,
+            onDuplicate: (prior, workflow) =>
+                new LunoraError(
+                    "DUPLICATE_WORKFLOW_CLASS",
+                    `Duplicate workflow class "${workflow.className}": produced by both "${prior}" and "${workflow.exportName}". Workflow export names must yield unique generated class names.`,
+                    { status: 500 },
+                ),
+        },
+    ]);
 };
 
 /**

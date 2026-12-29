@@ -14,7 +14,7 @@ import { Node, SyntaxKind } from "ts-morph";
 
 import { isArgumentDerived, isScopedByIdentity } from "../argument-taint";
 import type { VectorNamespaceAccessIR } from "../ir";
-import { collectCallRows } from "./ast";
+import { collectCallRows, unwrapExpression } from "./ast";
 import { callSiteScopeOf } from "./attribution";
 import { isContextSurface } from "./context-root";
 
@@ -57,23 +57,6 @@ const vectorsNamespaceMethod = (node: TsNode): string | undefined => {
     }
 
     return isContextSurface(node.getExpression(), ["vectors"]) ? method : undefined;
-};
-
-/** Strip value-preserving wrappers: parentheses, `as`, `satisfies`, `!` and `<T>` assertions. */
-const unwrap = (node: TsNode): TsNode => {
-    let current = node;
-
-    while (
-        Node.isParenthesizedExpression(current) ||
-        Node.isAsExpression(current) ||
-        Node.isSatisfiesExpression(current) ||
-        Node.isNonNullExpression(current) ||
-        Node.isTypeAssertion(current)
-    ) {
-        current = current.getExpression();
-    }
-
-    return current;
 };
 
 /** The symbol an identifier READS: for a shorthand `{ x }` that is the variable, not the property. */
@@ -160,7 +143,7 @@ const identifierTainted = (identifier: Identifier, parameters: ParameterSymbols,
  * same for every caller, so the caller still picks the tenant.
  */
 const expressionTainted = (expression: TsNode, parameters: ParameterSymbols, hops: number): boolean => {
-    const node = unwrap(expression);
+    const node = unwrapExpression(expression);
 
     if (isScopedByIdentity(node)) {
         return false;
@@ -192,7 +175,7 @@ const initializerOf = (identifier: Identifier): TsNode | undefined => {
  * hop to its initializer.
  */
 const recordsOf = (expression: TsNode, canHop: boolean): ObjectLiteralExpression[] => {
-    const node = unwrap(expression);
+    const node = unwrapExpression(expression);
 
     if (Node.isObjectLiteralExpression(node)) {
         return [node];
@@ -321,7 +304,7 @@ const parameterSymbolsOf = (callback: TsNode | undefined): ParameterSymbols => {
  * hop to either.
  */
 const upsertManyCandidates = (input: TsNode, canHop = true, parameters: ParameterSymbols = NO_PARAMETERS): Candidate[] => {
-    const node = unwrap(input);
+    const node = unwrapExpression(input);
 
     if (Node.isIdentifier(node)) {
         const initializer = canHop ? initializerOf(node) : undefined;

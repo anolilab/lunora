@@ -6,28 +6,17 @@
  * column pair. With it, the gate reads one `renamedField` / `renamedTable`, which is safe because the stored data
  * moves in place. Nothing is inferred: a removed name next to an added one with no declaration stays exactly that.
  */
-import { Project } from "ts-morph";
 import { describe, expect, it } from "vitest";
 
 import type { DriftChange } from "../../../shared/schema-snapshot";
 import { diffSchemaSnapshots, serializeSchemaSnapshot } from "../../../shared/schema-snapshot";
-import discoverSchema from "../src/discover/schema";
-import type { SchemaIR } from "../src/ir";
 import { buildSchemaSnapshot } from "../src/schema-drift";
-
-const discover = (source: string): SchemaIR => {
-    const project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: true });
-    const schemaPath = "/virtual/lunora/schema.ts";
-
-    project.createSourceFile(schemaPath, source);
-
-    return discoverSchema(project, schemaPath);
-};
+import discoverSchemaSource from "./_helpers/discover-schema-source";
 
 const schemaSource = (tables: string): string =>
     `import { defineSchema, defineTable } from "@lunora/server";\nimport { v } from "@lunora/values";\nexport default defineSchema({\n${tables}\n});`;
 
-const snapshotOf = (tables: string) => buildSchemaSnapshot(discover(schemaSource(tables)), []);
+const snapshotOf = (tables: string) => buildSchemaSnapshot(discoverSchemaSource(schemaSource(tables)), []);
 
 const driftOf = (before: string, after: string): ReadonlyArray<DriftChange> => diffSchemaSnapshots(snapshotOf(before), snapshotOf(after)).changes;
 
@@ -37,7 +26,7 @@ describe("codegen — .renamedFrom() discovery", () => {
     it("reads a column's previous name, on the validator or on the v.optional it wraps", () => {
         expect.assertions(2);
 
-        const ir = discover(
+        const ir = discoverSchemaSource(
             schemaSource(`notes: defineTable({ body: v.string().renamedFrom("text"), memo: v.optional(v.string()).renamedFrom("note"), title: v.string() }),`),
         );
         const shape = ir.tables[0]?.shape ?? {};
@@ -49,7 +38,7 @@ describe("codegen — .renamedFrom() discovery", () => {
     it("reads a table's previous name wherever it sits in the chain", () => {
         expect.assertions(1);
 
-        const ir = discover(schemaSource(`notes: defineTable({ title: v.string() }).index("by_title", ["title"]).renamedFrom("memos").global(),`));
+        const ir = discoverSchemaSource(schemaSource(`notes: defineTable({ title: v.string() }).index("by_title", ["title"]).renamedFrom("memos").global(),`));
 
         expect(ir.tables[0]?.renamedFrom).toBe("memos");
     });
@@ -57,7 +46,7 @@ describe("codegen — .renamedFrom() discovery", () => {
     it("prefixes an extension table's previous name with the extension key, as it does the table's own", () => {
         expect.assertions(2);
 
-        const ir = discover(
+        const ir = discoverSchemaSource(
             `import { defineSchema, defineSchemaExtension, defineTable } from "@lunora/server";
 import { v } from "@lunora/values";
 export default defineSchema({ todos: defineTable({ title: v.string() }) }).extend(
@@ -73,8 +62,8 @@ export default defineSchema({ todos: defineTable({ title: v.string() }) }).exten
     it("refuses a name codegen cannot read, rather than guess which column or table to rename", () => {
         expect.assertions(2);
 
-        expect(() => discover(schemaSource(`notes: defineTable({ body: v.string().renamedFrom(OLD) }),`))).toThrow(/string literal/u);
-        expect(() => discover(schemaSource(`notes: defineTable({ body: v.string() }).renamedFrom(OLD),`))).toThrow(/string literal/u);
+        expect(() => discoverSchemaSource(schemaSource(`notes: defineTable({ body: v.string().renamedFrom(OLD) }),`))).toThrow(/string literal/u);
+        expect(() => discoverSchemaSource(schemaSource(`notes: defineTable({ body: v.string() }).renamedFrom(OLD),`))).toThrow(/string literal/u);
     });
 });
 

@@ -4,8 +4,9 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { FetchLike, FunctionStatRow } from "../../src/commands/insights/handler";
+import type { FunctionStatRow } from "../../src/commands/insights/handler";
 import { buildInsightsReport, formatInsightsReport, runInsightsCommand } from "../../src/commands/insights/handler";
+import type { FetchLike } from "../../src/commands/run/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
 import { HOSTILE_BODY, HOSTILE_BODY_INERT, rawBodyFetch, TERMINAL_CONTROL } from "../helpers/terminal-control";

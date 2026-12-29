@@ -41,8 +41,6 @@ const deriveOverviewStats = (payload: OverviewPayload, now: number): ReadonlyArr
     const dayCutoff = now - DAY;
     const weekCutoff = now - 7 * DAY;
 
-    // One walk of the feed rather than three: both tiles below are windows over
-    // the same rows, and the feed is the largest thing on the page.
     let today = 0;
     const weekActors = new Set<string>();
 

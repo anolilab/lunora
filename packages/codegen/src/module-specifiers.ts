@@ -15,8 +15,7 @@
  * declaration, so the function never lands in `LUNORA_FUNCTIONS` (every call
  * 404s), the cron file is never emitted (the schedule never fires), or
  * `LUNORA_MIGRATIONS` comes back empty (`lunora migrate up` finds nothing) — and
- * codegen still exits `ok`. Each discoverer previously hard-coded its own subset
- * and three of them were missing the umbrella; hence this shared module.
+ * codegen still exits `ok`.
  */
 
 /** Relative depth varies by file location, and the `.js` extension is present under NodeNext. */
@@ -61,4 +60,4 @@ const OBSERVABILITY_PACKAGE_SPECIFIERS = new Set(["@lunora/observability", "luno
 /** True for `@lunora/observability` or its `lunorash/observability` umbrella subpath. */
 const isObservabilityModule = (moduleSpecifier: string): boolean => OBSERVABILITY_PACKAGE_SPECIFIERS.has(moduleSpecifier);
 
-export { isCronSourceModule, isGeneratedServerModule, isObservabilityModule, isServerPackageModule, isServerSurfaceModule };
+export { isCronSourceModule, isObservabilityModule, isServerPackageModule, isServerSurfaceModule };

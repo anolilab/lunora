@@ -566,7 +566,7 @@ const validateQueues = (wrangler: WranglerConfig, errors: string[]): void => {
         return;
     }
 
-    if (typeof wrangler.queues !== "object" || wrangler.queues === null || Array.isArray(wrangler.queues)) {
+    if (!isPlainObject(wrangler.queues)) {
         errors.push("queues must be a { producers, consumers } object");
 
         return;
@@ -718,7 +718,7 @@ const validateSelfDescribingBinding = (wrangler: WranglerConfig, rule: (typeof S
         return;
     }
 
-    if (typeof value !== "object" || value === null || Array.isArray(value) || !isNonEmptyString((value as { binding?: unknown }).binding)) {
+    if (!isPlainObject(value) || !isNonEmptyString(value["binding"])) {
         errors.push(rule.message);
     }
 };

@@ -33,11 +33,10 @@ describe("discoverRawRowReturns", () => {
     });
 
     it("records a public query returning a facade findMany read directly (concise body)", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         write("list.ts", `export const listUsers = query(async ({ ctx }) => ctx.db.users.findMany());`);
 
-        expect(rowFor("listUsers")).toBeDefined();
         expect(rowFor("listUsers")).toMatchObject({ table: "users", usesMask: false, usesOutput: false, visibility: "public" });
     });
 

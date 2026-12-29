@@ -403,47 +403,29 @@ describe("emitApi", () => {
         expect(rendered).toContain('import("@lunora/server").LunoraContext');
     });
 
-    it("rewrites the `_generated/` prefix even without a leading `./`", () => {
+    // A nested handler's relative path is printed verbatim; inlined into `_generated/api.ts` it must
+    // collapse to `./`, or it resolves a directory too high (TS2307).
+    it.each([
+        ["_generated/dataModel.js", "messages"],
+        ["../_generated/dataModel.js", "sub/foo"],
+        ["../../_generated/dataModel.js", "a/b/foo"],
+    ])("rewrites the `%s` qualifier from `%s`", (specifier, filePath) => {
         expect.assertions(2);
 
         const functions: ReadonlyArray<FunctionIR> = [
             {
                 args: {},
                 exportName: "list",
-                filePath: "messages",
+                filePath,
                 kind: "query",
-                returnType: 'import("_generated/dataModel.js").Doc_messages[]',
+                returnType: `import("${specifier}").Doc_messages[]`,
             },
         ];
 
         const rendered = emitApi({ functions });
 
         expect(rendered).toContain('import("./dataModel.js").Doc_messages[]');
-        expect(rendered).not.toContain('import("_generated/dataModel.js")');
-    });
-
-    it("rewrites `../_generated/X` qualifiers from nested function files", () => {
-        expect.assertions(2);
-
-        // Regression: a handler nested in `lunora/sub/foo.ts` imports dataModel
-        // via `../_generated/dataModel.js`; ts-morph prints that relative path
-        // verbatim. Inlined into `_generated/api.ts` it must collapse to
-        // `./dataModel.js`, not stay `../_generated/...` (which resolves one
-        // directory too high → tsc TS2307).
-        const functions: ReadonlyArray<FunctionIR> = [
-            {
-                args: {},
-                exportName: "list",
-                filePath: "sub/foo",
-                kind: "query",
-                returnType: 'import("../_generated/dataModel.js").Doc_messages[]',
-            },
-        ];
-
-        const rendered = emitApi({ functions });
-
-        expect(rendered).toContain('import("./dataModel.js").Doc_messages[]');
-        expect(rendered).not.toContain('import("../_generated/dataModel.js")');
+        expect(rendered).not.toContain('_generated/dataModel.js")');
     });
 
     it("adds the mandatory .js back to an extensionless generated qualifier", () => {
@@ -792,25 +774,6 @@ describe("emitApi", () => {
         const rendered = emitApi({ functions: [], httpRoutes: [makeStreamRoute()], useUmbrella: true });
 
         expect(rendered).toContain('import type { HttpStreamRef } from "lunorash/client";');
-    });
-
-    it("rewrites deeply nested `../../_generated/X` qualifiers", () => {
-        expect.assertions(2);
-
-        const functions: ReadonlyArray<FunctionIR> = [
-            {
-                args: {},
-                exportName: "list",
-                filePath: "a/b/foo",
-                kind: "query",
-                returnType: 'import("../../_generated/dataModel.js").Doc_messages[]',
-            },
-        ];
-
-        const rendered = emitApi({ functions });
-
-        expect(rendered).toContain('import("./dataModel.js").Doc_messages[]');
-        expect(rendered).not.toContain('_generated/dataModel.js");');
     });
 });
 

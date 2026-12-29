@@ -8,19 +8,6 @@ import { serviceDeclarationSpecifier } from "./service-declarations";
 import { assertIdentifier, baseSpecifiers, GENERATED_HEADER, unwrapOptional } from "./shared";
 
 /**
- * Emit `_generated/server.ts` — re-exports of the user-facing factories
- * (`query`/`mutation`/`action`/`v` and the project-typed contexts).
- *
- * **This file must never import the user's function modules.** User code
- * imports `v`/`query`/`mutation` from here, so if `server.ts` imported the
- * function modules back, we'd form a cycle: the function module's top-level
- * `mutation({ args: { x: v.string() } })` would run while `server.ts`'s
- * `export const v = …` is still uninitialized, and `v` would read as
- * `undefined` (TypeError: reading 'string'). The dispatch table that *does*
- * import every function module lives in `_generated/functions.ts` instead.
- */
-
-/**
  * Distinct bucket names the schema declares — `"default"` (the unnamed bucket)
  * plus every `v.storage("name")` column bucket and every bucket named in a
  * `defineStorageRule({ bucket })`. Drives the generated `StorageBucketName` union
@@ -117,6 +104,18 @@ interface EmitServerOptions {
     workflows?: ReadonlyArray<WorkflowIR>;
 }
 
+/**
+ * Emit `_generated/server.ts` — re-exports of the user-facing factories
+ * (`query`/`mutation`/`action`/`v` and the project-typed contexts).
+ *
+ * **This file must never import the user's function modules.** User code
+ * imports `v`/`query`/`mutation` from here, so if `server.ts` imported the
+ * function modules back, we'd form a cycle: the function module's top-level
+ * `mutation({ args: { x: v.string() } })` would run while `server.ts`'s
+ * `export const v = …` is still uninitialized, and `v` would read as
+ * `undefined` (TypeError: reading 'string'). The dispatch table that *does*
+ * import every function module lives in `_generated/functions.ts` instead.
+ */
 const emitServer = ({
     agents = [],
     authClaims = [],
@@ -156,8 +155,6 @@ const emitServer = ({
             ? `\n    readonly containers: {${containers.map((container) => `\n        readonly ${container.exportName}: ${accessorType(container)};`).join("")}\n    };`
             : "";
 
-    // ─── Job A — the typed `Env` / `CloudflareBindings` seam ──────────────────
-    //
     // Codegen emits a `CloudflareBindings` interface (aliased as `Env`) so
     // `env.<BINDING>` and service-binding access become typed at the seam every
     // handler reaches `env` through. Codegen can only see the bindings it
@@ -201,15 +198,8 @@ export interface CloudflareBindings {
 /** Alias for {@link CloudflareBindings} — the typed shape of \`env\`. */
 export type Env = CloudflareBindings;`;
 
-    // ─── Job B — `ctx.*` augmentations for the new Cloudflare capabilities ─────
-    //
-    // Each new helper is typed via a type-only dynamic \`import("@lunora/<pkg>")\`
-    // in the emitted template (NOT a real import here) — so emit.ts compiles even
-    // though those packages may not exist yet, mirroring the codegen emitter's
-    // forward-referencing of generated/peer types. The determinism stance follows
-    // \`ctx.ai\`: external network/compute I/O lands on ActionCtx ONLY (never the
-    // deterministic query/mutation contexts), while write-only / side-effect-free
-    // helpers (\`kv\`, \`analytics\`) ride every ctx.
+    // External network/compute I/O is non-deterministic, so like `ctx.ai` it lands on ActionCtx only (never
+    // the query/mutation contexts); write-only, side-effect-free helpers (`kv`, `analytics`) ride every ctx.
     //
     // The table-driven capabilities: every used CAPABILITIES row with a
     // `serverCtxField`, in table order. The row's `tier` is the single statement
@@ -230,10 +220,9 @@ export type Env = CloudflareBindings;`;
     // ctx field and the union it references appear together or not at all.
     // `hasVectors` is the platform gate's verdict; the index count is the app's
     // declaration. BOTH are required, because a `.vectorize()` column declares
-    // the feature without importing anything — so the `featureUsage.vectors`
-    // arm never sees it, and a host rating `vectorStore: "unsupported"` used to
-    // get the whole surface emitted with no diagnostic. Defaults to `true` so a
-    // caller that does not gate (tests, the shard emitter) is unchanged.
+    // the feature without importing anything, so the `featureUsage.vectors`
+    // arm never sees it. Defaults to `true` so a caller that does not gate
+    // (tests, the shard emitter) is unchanged.
     const hasVectorIndexes = hasVectors && (schema?.vectorIndexes.length ?? 0) > 0;
     const vectorsOmit = hasVectorIndexes ? ` | "vectors"` : "";
     const vectorsWriterContextField = hasVectorIndexes ? `\n    readonly vectors: VectorSearch<VectorIndexName>;` : "";
@@ -404,8 +393,7 @@ ${agents
     // use to read a declaration by `typeof`, so no parallel type system) and
     // narrows `ctx.auth.getIdentity()`, the RLS policy `ctx.auth.identity`, and
     // the `authorizeShard`/`authorizeFanOut` identity to it. Every fragment is
-    // gated on the contract existing, so with no `defineIdentity` the emitted
-    // server.ts is byte-identical to before this feature.
+    // gated on the contract existing.
     // App-declared user columns (`user.additionalFields` of `.auth()`) reach the identity
     // as claims, so they type `ctx.auth` too. Claims alone, with no contract, still narrow
     // `getIdentity()`: the built-in claims come from `SessionIdentity`, the declared ones add to it.
@@ -465,7 +453,7 @@ type NarrowedAuth = Omit<QueryCtxBase["auth"], "getIdentity"> & { getIdentity: (
     // the emitted type recovers the validated shape from the declaration itself
     // (`ReturnType` over the accessor's `typeof`, since `EnvAccessor<S>`'s call
     // signature returns `InferEnv<S>`). Every fragment is gated on the contract
-    // existing, so with no `defineEnv` the emitted server.ts is byte-identical.
+    // existing.
     const envTypeImport = env ? `import type * as lunoraEnvContract from "../env.js";\n` : "";
     const envTypeBlock = env
         ? `
@@ -651,13 +639,6 @@ export interface OrmWriter extends OrmReader {
 /** Storage buckets this schema declares (\`v.storage("name")\`), narrowing \`ctx.storage.bucket(name)\`. */
 export type StorageBucketName = ${storageBucketUnion};${envBlock}${workflowsTypeBlock}${queuesTypeBlock}${servicesTypeBlock}${agentsTypeBlock}${identityTypeBlock}${envTypeBlock}
 
-/**
- * Project-typed contexts. The base contexts from \`@lunora/server\` are
- * untyped against the schema; here \`db\` is widened to the generated per-table
- * facade (\`ctx.db.<table>.findMany(...)\`) while keeping the legacy structural
- * \`db.get\`/\`db.query\` surface for back-compat, and \`storage\` is narrowed so
- * \`ctx.storage.bucket(name)\` autocompletes the declared buckets.
- */
 /**
  * The Convex-style fluent reader \`ctx.db.query(table)\`, bound to this schema:
  * a table-name literal narrows the row type, so \`.collect()\` / \`.first()\` /

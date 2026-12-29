@@ -23,6 +23,7 @@ import { diagnosticAt } from "../diagnostics";
 import { readProjectConfigLiterals } from "../project-config-file";
 import { findCodegenConfigFile, findProjectConfigFile } from "../project-config-path";
 import { propertyKeyName, propertyNameText } from "./property-name";
+import unwrapExpression from "./unwrap-expression";
 
 /** Strips a trailing `.ts` extension from a relative source path. */
 const TS_EXTENSION_RE: RegExp = /\.ts$/u;
@@ -179,12 +180,9 @@ const statOrReport = (path: string): Stats | undefined => {
  * `schema.ts`. Shared by function and migration discovery so both walk the same
  * file set.
  *
- * Symlinks are FOLLOWED (`statSync`, not `lstatSync`): a symlinked file or
- * directory under `lunora/` is ordinary source a team may well share that way,
- * and classifying it by the link itself made it neither `isFile()` nor
- * `isDirectory()`, so it was dropped from discovery in silence — the functions
- * in it were never registered while the dev watcher still fired on every save.
- * A link that resolves nowhere is reported rather than dropped.
+ * Symlinks are FOLLOWED (`statSync`, not `lstatSync`, which would report a
+ * linked file or directory as neither and drop it); a link that resolves
+ * nowhere is reported rather than dropped.
  *
  * Following links reintroduces the cycle a link to an ancestor (`lunora/loop ->
  * ..`) creates, so every directory is visited once by its REAL path: the second
@@ -207,9 +205,6 @@ const walkLunoraSourceFiles = (
         return accumulator;
     }
 
-    // Cycle guard: one visit per REAL directory, so a link back to an ancestor
-    // (`lunora/loop -> .`) ends here instead of walking the tree again — or
-    // forever.
     if (visited.has(realDirectory)) {
         return accumulator;
     }
@@ -501,6 +496,16 @@ const lunoraScanFiles = (lunoraDirectory: string): ScannedSourceFile[] =>
         return { displayPath: lunoraRelativePath(lunoraDirectory, filePath), filePath };
     });
 
+/** Resolve every lunora source file into `project` and concatenate what `rowsOf` reads off each, in file order. */
+const flatMapLunoraSources = <Row>(
+    project: Project,
+    lunoraDirectory: string,
+    rowsOf: (sourceFile: SourceFile, relativePath: string) => ReadonlyArray<Row>,
+): Row[] =>
+    lunoraScanFiles(lunoraDirectory).flatMap(({ displayPath, filePath }) =>
+        rowsOf(project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath), displayPath),
+    );
+
 /**
  * Shared driver for the per-site feeders: walk every lunora source file (via
  * {@link listLunoraSourceFiles}) and map every descendant of `kind` through
@@ -746,30 +751,6 @@ const optionsObjectLiteral = (node: Node | undefined): ObjectLiteralExpression |
     const initializer = moduleConstInitializer(node);
 
     return initializer !== undefined && Node.isObjectLiteralExpression(initializer) ? initializer : undefined;
-};
-
-/**
- * Strip the type-level and grouping wrappers an expression may be dressed in —
- * `(x)`, `x as T`, `x satisfies T`, `x!` — down to the expression itself.
- *
- * Builder chains are walked structurally, so a wrapper anywhere along one used
- * to end the walk early: `(c.use(rls(p)) as QueryBuilder).query(h)` failed to
- * classify as a procedure at all, dropping the whole function from
- * `LUNORA_FUNCTIONS` while codegen still exited `ok`. None of these wrappers
- * change what the expression evaluates to, so none of them should change what
- * discovery sees.
- */
-const unwrapExpression = (node: Node | undefined): Node | undefined => {
-    let current: Node | undefined = node;
-
-    while (
-        current &&
-        (Node.isAsExpression(current) || Node.isSatisfiesExpression(current) || Node.isParenthesizedExpression(current) || Node.isNonNullExpression(current))
-    ) {
-        current = current.getExpression();
-    }
-
-    return current;
 };
 
 /**
@@ -1099,6 +1080,20 @@ const stringPropertyFor =
         );
     };
 
+/** The {@link stringPropertyFor} twin for a numeric setting. */
+const numberPropertyFor =
+    (noun: string) =>
+    (expression: Expression, exportName: string, property: string): number => {
+        if (Node.isNumericLiteral(expression)) {
+            return expression.getLiteralValue();
+        }
+
+        throw diagnosticAt(
+            expression,
+            `${noun} "${exportName}": \`${property}\` must be a static number literal — it is deploy configuration codegen writes into wrangler.jsonc`,
+        );
+    };
+
 /** The `FunctionReference` roots codegen emits (`api.<namespace>.<export>` / `internal.…`). */
 const FUNCTION_REFERENCE_ROOTS: ReadonlySet<string> = new Set(["api", "internal"]);
 
@@ -1152,6 +1147,7 @@ export {
     defaultExportExpression,
     descendantsOfKind,
     findObjectProperty,
+    flatMapLunoraSources,
     functionKeyOf,
     functionReferenceSegments,
     handlerOf,
@@ -1166,6 +1162,7 @@ export {
     lunoraRelativePath,
     memberAccessOf,
     memberValueOf,
+    numberPropertyFor,
     objectLiteralFromCallbackBody,
     optionsObjectLiteral,
     outermostValueWrapper,
@@ -1176,8 +1173,6 @@ export {
     stringPropertyFor,
     stringPropertyOf,
     symbolConstInitializer,
-    TS_EXTENSION_RE,
-    unwrapExpression,
     unwrapToCallExpression,
     walkChain,
     withSourceListMemo,
@@ -1185,3 +1180,4 @@ export {
 export type { ChainEnd, RowsOf, ScannedSourceFile };
 
 export { propertyKeyName, propertyNameText } from "./property-name";
+export { default as unwrapExpression } from "./unwrap-expression";

@@ -3,15 +3,16 @@ import { join } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
 import { queueBindingName, queueDefaultName } from "@lunora/queue";
-import type { CallExpression, Expression, Identifier, ObjectLiteralExpression, Project, SourceFile } from "ts-morph";
+import type { CallExpression, Identifier, ObjectLiteralExpression, Project, SourceFile } from "ts-morph";
 import { Node } from "ts-morph";
 
 import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { diagnosticAt } from "../diagnostics";
 import type { QueueIR, TopicIR } from "../ir";
-import { declarationLineOf, findObjectProperty, lunoraRelativePath, stringPropertyFor, unwrapToCallExpression } from "./ast";
+import assertDistinct from "./assert-distinct";
+import { declarationLineOf, findObjectProperty, lunoraRelativePath, numberPropertyFor, stringPropertyFor, unwrapToCallExpression } from "./ast";
 import { addressableExportNameOf } from "./attribution";
-import { namespaceMemberOf } from "./callee";
+import { isFactoryCallee } from "./callee";
 import { resolveHandlerReference } from "./handler-reference";
 import { discoverModules } from "./modules";
 import { assertInlineSettings } from "./static-settings";
@@ -22,65 +23,17 @@ const QUEUES_FILENAME = "queues.ts";
 /** The `@lunora/queue` factories `lunora/queues.ts` declares with. */
 type QueueFactory = "defineQueue" | "defineSubscription" | "defineTopic";
 
-const isFactory = (name: string): name is QueueFactory => name === "defineQueue" || name === "defineSubscription" || name === "defineTopic";
-
-/**
- * Decide which `@lunora/queue` factory a callee identifier refers to, if any.
- * Mirrors `isDefineWorkflow`: trust the import declaration when the checker has
- * a symbol (so aliasing survives), and fall back to the surface text when no
- * symbol is available.
- */
-const queueFactoryOf = (identifier: Identifier): QueueFactory | undefined => {
-    const symbol = identifier.getSymbol();
-
-    if (!symbol) {
-        const text = identifier.getText();
-
-        return isFactory(text) ? text : undefined;
-    }
-
-    for (const declaration of symbol.getDeclarations()) {
-        if (!Node.isImportSpecifier(declaration)) {
-            continue;
-        }
-
-        if (declaration.getImportDeclaration().getModuleSpecifierValue() !== "@lunora/queue") {
-            return undefined;
-        }
-
-        const imported = declaration.getNameNode().getText();
-
-        return isFactory(imported) ? imported : undefined;
-    }
-
-    return undefined;
-};
+const QUEUE_FACTORIES: ReadonlyArray<QueueFactory> = ["defineQueue", "defineSubscription", "defineTopic"];
 
 /** The `@lunora/queue` factory a call's callee names, imported by name or reached through a namespace import. */
-const queueFactoryOfCallee = (callee: Node): QueueFactory | undefined => {
-    if (Node.isIdentifier(callee)) {
-        return queueFactoryOf(callee);
-    }
-
-    const member = namespaceMemberOf(callee, (specifier) => specifier === "@lunora/queue");
-
-    return member !== undefined && isFactory(member) ? member : undefined;
-};
+const queueFactoryOfCallee = (callee: Node): QueueFactory | undefined =>
+    QUEUE_FACTORIES.find((name) => isFactoryCallee(callee, name, (specifier) => specifier === "@lunora/queue"));
 
 /** Read a property's string-literal value, or throw a located diagnostic. */
 const stringProperty = stringPropertyFor("queue");
 
 /** Read a property's numeric-literal value, or throw a located diagnostic. */
-const numberProperty = (expression: Expression, exportName: string, property: string): number => {
-    if (Node.isNumericLiteral(expression)) {
-        return expression.getLiteralValue();
-    }
-
-    throw diagnosticAt(
-        expression,
-        `queue "${exportName}": \`${property}\` must be a static numeric literal — it is deploy configuration codegen writes into wrangler.jsonc`,
-    );
-};
+const numberProperty = numberPropertyFor("queue");
 
 /**
  * Cloudflare's accepted range for each numeric consumer setting
@@ -381,34 +334,26 @@ const queueFilesIn = (project: Project, lunoraDirectory: string): string[] =>
  * clobbers a producer binding. Mirrors the cron/migration uniqueness guards.
  */
 const assertUniqueNames = (queues: ReadonlyArray<QueueIR>): void => {
-    const seenNames = new Map<string, string>();
-    const seenBindings = new Map<string, string>();
-
-    for (const queue of queues) {
-        const priorName = seenNames.get(queue.name);
-
-        if (priorName !== undefined) {
-            throw new LunoraError(
-                "DUPLICATE_QUEUE_NAME",
-                `Duplicate queue name "${queue.name}": produced by both "${priorName}" and "${queue.exportName}". Deployed queue names must be unique across the project.`,
-                { status: 500 },
-            );
-        }
-
-        seenNames.set(queue.name, queue.exportName);
-
-        const priorBinding = seenBindings.get(queue.bindingName);
-
-        if (priorBinding !== undefined) {
-            throw new LunoraError(
-                "DUPLICATE_QUEUE_BINDING",
-                `Duplicate queue binding "${queue.bindingName}": produced by both "${priorBinding}" and "${queue.exportName}". Queue export names must yield unique binding names.`,
-                { status: 500 },
-            );
-        }
-
-        seenBindings.set(queue.bindingName, queue.exportName);
-    }
+    assertDistinct(queues, [
+        {
+            key: (queue) => queue.name,
+            onDuplicate: (prior, queue) =>
+                new LunoraError(
+                    "DUPLICATE_QUEUE_NAME",
+                    `Duplicate queue name "${queue.name}": produced by both "${prior}" and "${queue.exportName}". Deployed queue names must be unique across the project.`,
+                    { status: 500 },
+                ),
+        },
+        {
+            key: (queue) => queue.bindingName,
+            onDuplicate: (prior, queue) =>
+                new LunoraError(
+                    "DUPLICATE_QUEUE_BINDING",
+                    `Duplicate queue binding "${queue.bindingName}": produced by both "${prior}" and "${queue.exportName}". Queue export names must yield unique binding names.`,
+                    { status: 500 },
+                ),
+        },
+    ]);
 };
 
 /**

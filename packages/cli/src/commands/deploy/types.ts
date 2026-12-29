@@ -135,17 +135,8 @@ interface DeployCommandOptions {
     logger: Logger;
 
     /**
-     * When true, after a successful `wrangler deploy`, discover and run all
-     * pending data migrations via the worker's `/_lunora/migrate` admin RPC.
-     * The worker must be live (exit 0) before migrations are attempted.
-     *
-     * Implementation note: the status RPC returns the full shard-level
-     * migration state, but there is no single authoritative "list of pending
-     * migration ids" that can be read client-side before running the worker.
-     * Instead, `--migrate` runs `migrate status` followed by `migrate up` for
-     * each migration id discovered locally via `discoverMigrations`.  The
-     * worker's `MigrationRunner` is idempotent — running `up` on an already-
-     * applied migration is a no-op — so this approach is safe.
+     * After a successful deploy, apply the generated SQL files and then run every
+     * declared data migration against the live worker (see `runPostDeployMigrations`).
      */
     migrate?: boolean;
 
@@ -159,10 +150,8 @@ interface DeployCommandOptions {
     migrateToken?: string;
 
     /**
-     * Worker URL for `--migrate`. REQUIRED when `--migrate` is set — the deploy
-     * handler never captures the URL `wrangler deploy` published to, so there is
-     * no safe default; omitting it would silently target `http://localhost:8787`
-     * (the dev worker), applying the migration to local state instead of prod.
+     * Worker URL for `--migrate`: `--migrate-url`, else the linked URL for this `--env` (see `resolveWorkerUrl`).
+     * Never the localhost default, which would migrate local state instead of the deployed worker.
      */
     migrateUrl?: string;
 
@@ -289,22 +278,6 @@ interface NodeContainerOutput {
     image?: string;
 }
 
-/**
- * The `--format json` payload: where the thing went, and every verdict the
- * pre-deploy pipeline reached on the way. `code` and `error` are the envelope's.
- */
-interface DeployCommandData {
-    container?: NodeContainerOutput;
-    deployment?: DeployedIdentity;
-    healthCheck?: { error?: string; ok: boolean; url: string };
-    mintedSecretsFile?: string;
-    schemaDrift?: { blocked: boolean; reason: string };
-    validation: {
-        problems: ReadonlyArray<string>;
-        wranglerPath: string | undefined;
-    };
-}
-
 interface DeployCommandResult {
     code: number;
     container?: NodeContainerOutput;
@@ -340,5 +313,11 @@ interface DeployCommandResult {
         wranglerPath: string | undefined;
     };
 }
+
+/**
+ * The `--format json` payload: where the thing went, and every verdict the
+ * pre-deploy pipeline reached on the way. `code` and `error` are the envelope's.
+ */
+type DeployCommandData = Pick<DeployCommandResult, "container" | "deployment" | "healthCheck" | "mintedSecretsFile" | "schemaDrift" | "validation">;
 
 export type { DeployCommandData, DeployCommandOptions, DeployCommandResult, DeployedIdentity, NodeContainerOutput };

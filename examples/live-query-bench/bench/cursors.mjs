@@ -17,7 +17,7 @@ import { LunoraClient } from "lunorash/client";
 
 import { api } from "#lunora/_generated/api";
 
-import { environment, parseNumber, percentiles } from "./common.mjs";
+import { createRunStamp, environment, parseNumber, percentiles } from "./common.mjs";
 import { creditFrame } from "./verify.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -49,10 +49,7 @@ const timeoutMs = parseNumber("timeout", values.timeout, { exclusive: true });
 const visitors = parseNumber("visitors", values.visitors, { integer: true, min: 1, max: 64 });
 const url = values.url;
 
-const runStamp = new Date()
-    .toISOString()
-    .replaceAll(":", "-")
-    .replace(/\.\d+Z$/, "Z");
+const runStamp = createRunStamp();
 const roomPrefix = values.room ?? `draw-${runStamp}`;
 const outDir = values.out ?? join(root, "results", `cursors-${runStamp}`);
 const t0 = performance.now();

@@ -36,17 +36,9 @@ const trimSlashes = (value: string): string => {
 };
 
 const buildUrl = (section: string | undefined): string => {
-    if (!section || section.length === 0) {
-        return DEFAULT_DOCS_URL;
-    }
+    const trimmed = trimSlashes(section ?? "");
 
-    const trimmed = trimSlashes(section);
-
-    if (trimmed.length === 0) {
-        return DEFAULT_DOCS_URL;
-    }
-
-    return `${DEFAULT_DOCS_URL}/${trimmed}`;
+    return trimmed.length === 0 ? DEFAULT_DOCS_URL : `${DEFAULT_DOCS_URL}/${trimmed}`;
 };
 
 const runDocsCommand = async (options: DocsCommandOptions): Promise<DocsCommandResult> => {

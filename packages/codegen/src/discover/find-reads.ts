@@ -3,14 +3,7 @@ import { Node } from "ts-morph";
 
 import type { FindReadIR } from "../ir";
 import { collectCallRows, findObjectProperty, isConstDeclaration, propertyInitializer, propertyKeyName, unwrapExpression } from "./ast";
-import { isDatabaseAccessor, readTargetOf } from "./database-calls";
-
-/**
- * The list reads whose sort an index can serve. `findUnique` belongs here too: it
- * takes an ordinary `where` and reads up to two rows in creation order to assert
- * there is only one, which a prefix index answers without sorting every match.
- */
-const ORDERED_METHODS = new Set(["findFirst", "findFirstOrThrow", "findMany", "findUnique"]);
+import { isDatabaseAccessor, READ_METHODS, readTargetOf } from "./database-calls";
 
 /** `where` keys that combine predicates rather than name a field. */
 const WHERE_COMBINATORS = new Set(["AND", "NOT", "OR"]);
@@ -193,7 +186,7 @@ const findReadOf = (call: CallExpression, file: string): FindReadIR | undefined 
     const method = callee.getName();
     const line = call.getStartLineNumber();
 
-    const target = ORDERED_METHODS.has(method) ? readTargetOf(call) : undefined;
+    const target = readTargetOf(call);
 
     if (target !== undefined) {
         return listReadOf({ file, line, table: target.table }, target.options);
@@ -206,7 +199,7 @@ const findReadOf = (call: CallExpression, file: string): FindReadIR | undefined 
         return undefined;
     }
 
-    if (ORDERED_METHODS.has(method)) {
+    if (READ_METHODS.has(method)) {
         return listReadOf({ file, line, table }, argument);
     }
 

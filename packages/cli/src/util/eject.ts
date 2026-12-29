@@ -22,6 +22,7 @@ import { wranglerToAlchemy } from "@lunora/config/cloudflare";
 import { isAbsolute, join } from "@visulima/path";
 
 import { exportEndRows } from "../../../../shared/export-end";
+import shellWord from "./shell-word";
 
 /**
  * What `POST /v1/eject` hands back: the snapshot plus the identity the scaffolded
@@ -110,18 +111,12 @@ const verifiedSnapshot = (snapshot: ReadableStream<Uint8Array>): ReadableStream<
 
 const isObject = (value: unknown): value is object => typeof value === "object" && value !== null;
 
-const PLAIN_TOKEN = /^[\w.-]*$/u;
-
 /**
- * A value from the config file that lands in a command the reader pastes into a shell. Anything but a plain token is
- * quoted to stay one literal argument, so wrangler rejects it rather than the shell running it. The value is typed
- * `unknown` because hand-edited JSONC need not hold a string there.
+ * A value from the config file that lands in a command the reader pastes into a shell: quoted to stay one literal argument,
+ * so wrangler rejects a bad one rather than the shell running it. Typed `unknown` because hand-edited JSONC need not hold
+ * a string there.
  */
-const shellArgument = (value: unknown): string => {
-    const text = String(value);
-
-    return PLAIN_TOKEN.test(text) ? text : `'${text.replaceAll("'", String.raw`'\''`)}'`;
-};
+const shellArgument = (value: unknown): string => shellWord(String(value));
 
 /** A jurisdiction cannot be changed after the resource exists, so the create command has to carry it. */
 const jurisdictionFlag = (jurisdiction: string | undefined): string => (jurisdiction === undefined ? "" : ` --jurisdiction=${shellArgument(jurisdiction)}`);

@@ -286,14 +286,13 @@ const LUNORA_FLAG_KEYS = ${renderJsonData(flagKeys, `ReadonlyArray<{ key: string
 const lunoraClientFlagKeys = (): string[] => (Array.isArray(flagsConfig.clientKeys) ? flagsConfig.clientKeys.filter((key: unknown): key is string => typeof key === "string") : []);
 `;
 
-    const mapFlagKeys = "LUNORA_FLAG_KEYS.map(async";
     const evaluateOverride = `
         protected override async evaluateFlags(context?: Record<string, unknown>): Promise<FlagsResult> {${clientBuild("undefined")}
             const evalContext = context as import("${flagsSpecifier}").EvaluationContext | undefined;
             // Concurrent, not sequential: against a remote provider every read is a round
             // trip, and the request-scoped bind in createFlags is shared by all of them.
             const evaluations: FlagsResult["flags"] = await Promise.all(
-                ${mapFlagKeys} (entry) => {
+                LUNORA_FLAG_KEYS.map(async (entry) => {
                     const details =
                         entry.type === "boolean"
                             ? await flags.details.boolean(entry.key, false, evalContext)
@@ -359,8 +358,6 @@ const lunoraClientFlagKeys = (): string[] => (Array.isArray(flagsConfig.clientKe
  */
 const emitAiFragments = (): CapabilityShardFragments => {
     return {
-        // Build ctx.ai from the resolved Workers AI binding (a `config.ai` thunk
-        // override, else `env.AI`).
         build: `
             const aiBinding = config.ai?.(env) ?? (env as Record<string, unknown>).AI;
             // Correlate AI-Gateway-routed calls with the Lunora trace: thread the
@@ -454,8 +451,6 @@ const emitR2sqlFragments = (): CapabilityShardFragments => {
  */
 const emitX402Fragments = (): CapabilityShardFragments => {
     return {
-        // Built lazily off `secrets` (the Secrets Store facade already in scope) and
-        // the `config.x402` thunk over env; falls back to `x402Stub`.
         build: `
             const x402: X402Pay = config.x402
                 ? lazyX402Pay(config.x402(env), { getSecret: (name: string) => secrets.get(name) })

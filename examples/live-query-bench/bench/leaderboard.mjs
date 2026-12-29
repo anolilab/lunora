@@ -18,7 +18,7 @@ import { LunoraClient } from "lunorash/client";
 
 import { api } from "#lunora/_generated/api";
 
-import { environment, parseNumber, percentiles, seedLeague } from "./common.mjs";
+import { createRunStamp, environment, parseNumber, percentiles, seedLeague } from "./common.mjs";
 import { expectedBoards, playerId, PLAYERS, signature, versionsBySignature, writeForVersion } from "./workload.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -44,10 +44,7 @@ const pauseMs = parseNumber("pause", values.pause, { min: 0 });
 const timeoutMs = parseNumber("timeout", values.timeout, { exclusive: true });
 const url = values.url;
 
-const runStamp = new Date()
-    .toISOString()
-    .replaceAll(":", "-")
-    .replace(/\.\d+Z$/, "Z");
+const runStamp = createRunStamp();
 const outDir = values.out ?? join(root, "results", runStamp);
 const t0 = performance.now();
 const elapsed = (at) => Math.round((at - t0) * 1000) / 1000;

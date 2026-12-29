@@ -25,10 +25,7 @@ import type { SchemaEdit, SchemaTable } from "@lunora/config";
 import { applyAdditiveEdit, parseSchema } from "@lunora/config";
 
 import type { IntrospectedDatabase, IntrospectedTable, SqlDialect } from "./model";
-import { RESERVED_COLUMNS, validatorForColumn } from "./model";
-
-/** Same rule `@lunora/config`'s editor enforces; checked here so we can report a useful reason. */
-const IDENTIFIER = /^[A-Z_$][\w$]*$/i;
+import { IDENTIFIER, RESERVED_COLUMNS, validatorForColumn } from "./model";
 
 interface MergePlan {
     readonly edits: ReadonlyArray<SchemaEdit>;

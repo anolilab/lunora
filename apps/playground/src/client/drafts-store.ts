@@ -12,14 +12,12 @@ export interface Draft {
  * unsent message survives a reload and stays in sync across tabs (the collection
  * listens for `storage` events) without any server involvement. Keyed by channel.
  */
-const draftsCollection: Collection<Draft, string> = createCollection(
+export const draftsCollection: Collection<Draft, string> = createCollection(
     localStorageCollectionOptions<Draft, string>({
         getKey: (draft) => draft.channelId,
         storageKey: "lunora-playground-drafts",
     }),
 );
-
-export const getDraftsCollection = (): Collection<Draft, string> => draftsCollection;
 
 /** Upsert (or clear, when empty) the draft for a channel. */
 export const writeDraft = (channelId: string, text: string): void => {

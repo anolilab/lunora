@@ -144,9 +144,7 @@ export const d1Double = (): { readonly db: AuthDatabase; readonly tables: Tables
             const before = structuredClone(tables);
 
             try {
-                const results = await Promise.all(statements.map(async (statement) => statement.run()));
-
-                return results;
+                return await Promise.all(statements.map(async (statement) => statement.run()));
             } catch (error) {
                 tables.clear();
 

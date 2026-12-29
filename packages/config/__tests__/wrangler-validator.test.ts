@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { withTailConsumer } from "../src/cloudflare/validate-settings";
 import type { WranglerConfig, WranglerValidationReport } from "../src/cloudflare/wrangler-config";
 import { validateWranglerProject } from "../src/cloudflare/wrangler-project";
-import { REQUIRED_COMPATIBILITY_DATE, REQUIRED_FLAG, validateWrangler, validateWranglerConfig } from "../src/cloudflare/wrangler-validator";
+import { REQUIRED_COMPATIBILITY_DATE, REQUIRED_FLAG, validateWranglerConfig } from "../src/cloudflare/wrangler-validator";
 
 const SHARD_BINDING_ERROR_RE = /SHARD.+ShardDO/u;
 const WRANGLER_NOT_FOUND_RE = /wrangler\.jsonc not found/u;
@@ -565,12 +565,6 @@ describe("wrangler-validator", () => {
             expect(report.errors.some((line) => line.includes("tail_consumers[0]"))).toBe(true);
         });
 
-        it("validateWrangler is an alias for validateWranglerConfig", () => {
-            expect.assertions(1);
-
-            expect(validateWrangler).toBe(validateWranglerConfig);
-        });
-
         it("treats a non-object wrangler as invalid", () => {
             expect.assertions(2);
 
@@ -712,22 +706,6 @@ describe("wrangler-validator", () => {
             expect(report.errors.join(" ")).toContain('must have a non-empty "binding"');
         });
 
-        // r2_buckets — NON-inheritable, self-describing (shape-only, no remote
-        // id to warn about) — this asserts the merge drops the top-level entry
-        // rather than that anything currently errors on a missing one.
-        it("r2_buckets: env.production's merged view has no bucket when it doesn't declare one", () => {
-            expect.assertions(1);
-
-            const wrangler = topLevel();
-
-            wrangler.env = { production: { durable_objects: { bindings: [{ class_name: "ShardDO", name: "SHARD" }] } } };
-
-            // No direct assertion surface on r2_buckets in the report (shape-only,
-            // self-describing) — exercised via vars below instead, which DOES
-            // have an observable effect (the CORS lint).
-            expect(validateWranglerConfig(wrangler, undefined, "production").valid).toBe(true);
-        });
-
         // vars — NON-inheritable: a CORS-unsafe combination declared ONLY under
         // env.production must still be caught; the top level's (safe) vars must
         // not mask it.
@@ -765,20 +743,7 @@ describe("wrangler-validator", () => {
             expect(validateWranglerConfig(wrangler, undefined, "production").valid).toBe(true);
         });
 
-        // queues — NON-inheritable: exercised for shape only (no direct error
-        // surface here), asserting the merge behavior via warnings/valid stays
-        // sane rather than throwing.
-        it("queues: env.production without its own producers/consumers does not crash and stays valid", () => {
-            expect.assertions(1);
-
-            const wrangler = topLevel();
-
-            wrangler.env = { production: { durable_objects: { bindings: [{ class_name: "ShardDO", name: "SHARD" }] } } };
-
-            expect(validateWranglerConfig(wrangler, undefined, "production").valid).toBe(true);
-        });
-
-        // compatibility_date / observability — INHERITABLE: env.production
+        // compatibility_date — INHERITABLE: env.production
         // inherits the top level's value when it doesn't override it.
         it("compatibility_date: inherits the top level's value into env.production", () => {
             expect.assertions(1);
@@ -805,18 +770,6 @@ describe("wrangler-validator", () => {
 
             expect(report.valid).toBe(false);
             expect(report.errors.some((line) => line.includes("compatibility_date must be"))).toBe(true);
-        });
-
-        it("observability: inherits the top level's enabled:true into env.production (no cache/observability error)", () => {
-            expect.assertions(1);
-
-            const wrangler = topLevel();
-
-            wrangler.env = { production: { durable_objects: { bindings: [{ class_name: "ShardDO", name: "SHARD" }] } } };
-
-            const report = validateWranglerConfig(wrangler, undefined, "production");
-
-            expect(report.errors.some((line) => line.toLowerCase().includes("observability"))).toBe(false);
         });
 
         it("warns once (not per-key) when env.production overrides a key with no verified inheritance rule", () => {

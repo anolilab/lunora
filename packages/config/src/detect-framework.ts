@@ -76,10 +76,6 @@ const projectUsesUmbrella = (root: string): boolean => readProjectDependencyName
 const detectFramework = (root: string): FrameworkDetection => {
     const dependencies = readProjectDependencyNames(root);
 
-    if (dependencies.size === 0) {
-        return STANDALONE;
-    }
-
     for (const signature of FRAMEWORK_SIGNATURES) {
         if (dependencies.has(signature.dependency)) {
             return { class: signature.class, framework: signature.framework };

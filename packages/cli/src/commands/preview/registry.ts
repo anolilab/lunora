@@ -566,7 +566,7 @@ const RESOURCE_PATHS: Record<PreviewResourceKind, (id: string) => string> = {
  * `changed` (the id now names something else, so the record was edited or is stale and must not be acted on).
  */
 const recordedResourceState = async (request: Request, resource: RecordedResource): Promise<"changed" | "missing" | "present"> => {
-    // Named before it was made: there is no id to check yet, and `resolvePending` finds it by name.
+    // Named before it was made: there is no id to check yet, so callers find a pending resource by name.
     if (resource.pending === true) {
         return "present";
     }
@@ -733,6 +733,7 @@ export {
     keepLease,
     listRecords,
     lockDatabase,
+    pause,
     readRecord,
     recordedResourceState,
     recordKey,

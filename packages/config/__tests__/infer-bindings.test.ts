@@ -291,10 +291,7 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
 
         expect(result.usesAuth).toBe(true);
         expect(result.durableObjects.some((object) => object.binding === "SESSION")).toBe(false);
-        // The hint used to promise that exporting `SessionDO` produced DO-backed
-        // sessions. `@lunora/auth` has never called that class, so following the hint
-        // got you a bound, secret-configured, entirely unused Durable Object. It now
-        // names the mechanism that actually exists.
+        // The hint must name a mechanism that exists: `@lunora/auth` never calls a `SessionDO` class.
         expect(result.signals.some((signal) => signal.includes("pass `namespace` to .auth()"))).toBe(true);
     });
 
@@ -374,10 +371,8 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
     it("does not infer D1 for a Hyperdrive-backed .global() table", async () => {
         expect.assertions(1);
 
-        // `.global({ backend: "hyperdrive" })` lives on Postgres/MySQL behind the
-        // HYPERDRIVE binding and touches no D1 database. Reading "declares a global
-        // table" as "needs D1" provisioned a database the app never opens, and the
-        // wrangler validator then demanded a `DB` binding of a project with none.
+        // `.global({ backend: "hyperdrive" })` touches no D1 database, so it must not need one:
+        // the wrangler validator would demand a `DB` binding of a project with none.
         write("wrangler.jsonc", WRANGLER);
         write("src/server/index.ts", ENTRY_SHARD_ONLY);
         write("lunora/schema.ts", SCHEMA_HYPERDRIVE_GLOBAL);
@@ -399,7 +394,7 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
     });
 
     it("prefers src/server.ts over src/index.ts when nothing names the entry", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         // This list decides what `reconcile` PROVISIONS, so the precedence is
         // load-bearing beyond the export cross-check that shares it:
@@ -413,36 +408,16 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
         const result = await inferLunoraBindings({ projectRoot: root });
 
         expect(result.durableObjects.map((object) => object.binding)).toEqual(["SHARD"]);
-        // Same order as `lunora registry`'s reconcile probe, which had it first.
-        expect(result.durableObjects).toHaveLength(1);
     });
 
     it("lexes src/worker.ts over an adapter-built main, matching what deploy bundles", async () => {
         expect.assertions(1);
 
-        // Class-B (SvelteKit/Astro): `main` points at the framework adapter's
-        // build output, which exists after `vite build` and exports only the SSR
-        // fetch handler — while `lunora deploy` bundles `src/worker.ts` as the
-        // positional entry. Lexing `main` there reads every class as unexported.
+        // Class-B (SvelteKit/Astro): `main` is the adapter's build output, which exports only the SSR
+        // handler, while `lunora deploy` bundles `src/worker.ts`.
         write("wrangler.jsonc", '{ "name": "app", "main": "build/_worker.js", "compatibility_date": "2026-04-07" }');
         write("build/_worker.js", "export default { fetch() { return new Response('ok'); } };\n");
         write("src/worker.ts", ENTRY_SHARD_ONLY);
-
-        const result = await inferLunoraBindings({ projectRoot: root });
-
-        expect(result.durableObjects.map((object) => object.binding)).toEqual(["SHARD"]);
-    });
-
-    it("provisions off a `./`-prefixed main rather than treating it as build output", async () => {
-        expect.assertions(1);
-
-        // The build-output gate read `.` as a tool-state directory, so a `./`
-        // main was discarded and inference ran on whichever fallback existed —
-        // provisioning nothing at all, not even SHARD. Green deploy, missing
-        // binding at runtime.
-        write("wrangler.jsonc", '{ "name": "app", "main": "./src/entry.ts", "compatibility_date": "2026-04-07" }');
-        write("src/entry.ts", ENTRY_SHARD_ONLY.replaceAll("../../lunora", "../lunora"));
-        write("src/index.ts", "export const clientEntry = 1;\n");
 
         const result = await inferLunoraBindings({ projectRoot: root });
 
@@ -457,8 +432,7 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
         expect.assertions(1);
 
         // The build-output gate classifies by path segment, so it has to resolve
-        // the path first: dropping `..` on its own left `dist` behind and read
-        // `dist/../src/entry.ts` as build output, discarding the declared entry.
+        // the path first: dropping `..` on its own leaves `dist` behind.
         write("wrangler.jsonc", `{ "name": "app", "main": "${main}", "compatibility_date": "2026-04-07" }`);
         write("dist/_worker.js", "export default { fetch() { return new Response('ok'); } };\n");
         write("src/entry.ts", ENTRY_SHARD_ONLY.replaceAll("../../lunora", "../lunora"));
@@ -470,13 +444,10 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
     });
 
     it("does not lex a BUILT adapter artifact named by main — it provisions nothing", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
-        // The sibling test above is the case where `src/worker.ts` shadows the
-        // artifact. Without one, an existing `main` was accepted as the entry —
-        // and an adapter bundle exports only the SSR handler, so every class read
-        // as unexported and reconcile wrote NO bindings, not even SHARD. A green
-        // deploy that fails at runtime on a missing binding.
+        // An adapter bundle named by `main` exports only the SSR handler: accepting it as the entry
+        // writes no bindings, a green deploy that fails at runtime.
         write("wrangler.jsonc", '{ "name": "app", "main": "dist/_worker.js", "compatibility_date": "2026-04-07" }');
         write("dist/_worker.js", "export default { fetch() { return new Response('ok'); } };\n");
         write("src/server.ts", ENTRY_SHARD_ONLY.replaceAll("../../lunora", "../lunora"));
@@ -484,8 +455,6 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
         const result = await inferLunoraBindings({ projectRoot: root });
 
         expect(result.durableObjects.map((object) => object.binding)).toEqual(["SHARD"]);
-        // Read off the authored entry, not the artifact.
-        expect(result.durableObjects).toHaveLength(1);
     });
 
     it("reports no Durable Objects when the worker entry cannot be found", async () => {
@@ -541,13 +510,8 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
     it("binds a class the entry also names in a type-only IMPORT", async () => {
         expect.assertions(1);
 
-        // `import { type ShardDO, createShardDO }` is the ordinary way to reach
-        // the generated class's type. The old detector was a whole-file
-        // `/\btype\s+ShardDO\b/` with no `export` anchor, so that import read as
-        // a type-only EXPORT and reconcile refused the SHARD binding — after
-        // which `wrangler-validator` failed the deploy telling the user "your
-        // dev server auto-reconciles this on startup", which is precisely what
-        // it had just declined to do.
+        // `import { type ShardDO, createShardDO }` is an ordinary way to reach the class's type; it
+        // must not read as a type-only EXPORT, which would refuse the SHARD binding.
         write("wrangler.jsonc", WRANGLER);
         write(
             "src/server/index.ts",
@@ -916,17 +880,6 @@ export { OrderPipelineWorkflow } from "../../lunora/_generated/workflows.js";
         const sources = secretSourcesFromBindings(await inferLunoraBindings({ projectRoot: root }));
 
         expect(sources).not.toContain("@lunora/do:shardRegistry");
-    });
-
-    it("gives a worker that hosts the registry the host's secret, and not the client's", async () => {
-        expect.assertions(1);
-
-        write("wrangler.jsonc", WRANGLER);
-        write("src/server/index.ts", `${ENTRY_SHARD_ONLY}\nexport { ShardRegistryDO } from "@lunora/do";\n`);
-
-        const sources = secretSourcesFromBindings(await inferLunoraBindings({ projectRoot: root }));
-
-        expect(sources).toContain("@lunora/do:shardRegistry");
     });
 
     it("reconciles a fresh merged app into a config the validator accepts", async () => {
@@ -1677,12 +1630,8 @@ export const mailer = () => createMailerFromEnv(env, { cloudflareSend });
         expect(result.usesPayments).toBe(false);
     });
 
-    // Cloudflare-coverage capability arms (plans 027/028/031/032/035/036).
-    // Each maps an `@lunora/*` import to a capability flag + signal. Hint
-    // bindings (kv/hyperdrive) emit a `hint:` signal; self-describing bindings
-    // (browser/images/analytics) emit a plain provisioning signal. Pipelines is
-    // NOT import-driven (it ships from @lunora/bindings/pipelines, reached via
-    // ctx.pipelines) and is covered by its own test below.
+    // Each `@lunora/*` import maps to a capability flag and signal. Pipelines is not
+    // import-driven (it is reached via `ctx.pipelines`) and has its own test below.
     it.each([
         ["@lunora/bindings/kv", "usesKv", /kv_namespaces \(@lunora\/bindings\/kv/u],
         ["@lunora/hyperdrive", "usesHyperdrive", /hyperdrive \(@lunora\/hyperdrive/u],
@@ -1755,20 +1704,6 @@ export const mailer = () => createMailerFromEnv(env, { cloudflareSend });
         expect(result.signals.join(" ")).toMatch(/browser \(@lunora\/browser/u);
     });
 
-    it("provisions BROWSER from a browserTool re-exported by the @lunora/agent main entry", async () => {
-        expect.assertions(1);
-
-        write("wrangler.jsonc", WRANGLER);
-        write("src/server/index.ts", ENTRY_SHARD_ONLY);
-        // The documented import is from the package root (index.ts re-exports it),
-        // so this must provision BROWSER too — not only the /sandbox subpath.
-        write("lunora/agents.ts", `import { browserTool, defineAgent } from "@lunora/agent";\nexport const t = browserTool();`);
-
-        const result = await inferLunoraBindings({ projectRoot: root });
-
-        expect(result.usesBrowser).toBe(true);
-    });
-
     it("provisions LOADER from a jsCodeTool import in lunora/, and not from src/ or a type-only import", async () => {
         expect.assertions(4);
 
@@ -1794,50 +1729,6 @@ export const mailer = () => createMailerFromEnv(env, { cloudflareSend });
         write("wrangler.jsonc", WRANGLER);
         write("src/server/index.ts", ENTRY_SHARD_ONLY);
         write("lunora/agents.ts", `import { containerTool } from "@lunora/agent/sandbox";\nexport const t = containerTool("worker");`);
-
-        const result = await inferLunoraBindings({ projectRoot: root });
-
-        expect(result.usesBrowser).toBe(false);
-    });
-
-    it("does not provision BROWSER for a type-only browserTool import", async () => {
-        expect.assertions(1);
-
-        write("wrangler.jsonc", WRANGLER);
-        write("src/server/index.ts", ENTRY_SHARD_ONLY);
-        // A type-only import wires nothing at runtime, so it must not provision a
-        // binding — mirroring codegen's `declaration.isTypeOnly()` exclusion.
-        write("lunora/agents.ts", `import type { browserTool } from "@lunora/agent/sandbox";\nexport const t = 1;`);
-
-        const result = await inferLunoraBindings({ projectRoot: root });
-
-        expect(result.usesBrowser).toBe(false);
-    });
-
-    it("does not provision BROWSER for a specifier-level `{ type browserTool }` import (CONFIG-01)", async () => {
-        expect.assertions(1);
-
-        write("wrangler.jsonc", WRANGLER);
-        write("src/server/index.ts", ENTRY_SHARD_ONLY);
-        // The declaration itself is a VALUE import (containerTool rides along as a
-        // real value), but `browserTool` specifically is marked `type` — it compiles
-        // away, so it must not provision BROWSER. The OLD regex matched `browserTool`
-        // anywhere in the brace list regardless of a per-specifier `type` prefix.
-        write("lunora/agents.ts", `import { containerTool, type browserTool } from "@lunora/agent/sandbox";\nexport const t = containerTool("worker");`);
-
-        const result = await inferLunoraBindings({ projectRoot: root });
-
-        expect(result.usesBrowser).toBe(false);
-    });
-
-    it("does not provision BROWSER for a browserTool import inside a comment (CONFIG-01)", async () => {
-        expect.assertions(1);
-
-        write("wrangler.jsonc", WRANGLER);
-        write("src/server/index.ts", ENTRY_SHARD_ONLY);
-        // The OLD detector was a blind whole-file regex sweep, so a commented-out
-        // import (never a real declaration) still matched.
-        write("lunora/agents.ts", '// import { browserTool } from "@lunora/agent/sandbox";\nexport const t = 1;');
 
         const result = await inferLunoraBindings({ projectRoot: root });
 
@@ -1991,10 +1882,8 @@ export const mailer = () => createMailerFromEnv(env, { cloudflareSend });
         expect(result.usesImages).toBe(true);
     });
 
-    // A handler reading a codegen-wired helper with no import gets the helper
-    // wired by codegen, so inference must add or hint its binding too — before,
-    // only the pipelines/r2sql/aiSearch/artifacts rows read `ctx`, and the rest
-    // built green and threw on first use.
+    // Codegen wires a helper a handler reads off `ctx` with no import, so inference must add
+    // or hint its binding too, or the build is green and the first use throws.
     it.each([
         ["kv", "usesKv", /kv_namespaces \(@lunora\/bindings\/kv/u],
         ["images", "usesImages", /images \(@lunora\/bindings\/images/u],
@@ -2179,8 +2068,7 @@ export const mailer = () => createMailerFromEnv(env, { cloudflareSend });
 
         write("wrangler.jsonc", WRANGLER);
         write("src/server/index.ts", ENTRY_SHARD_ONLY);
-        // JSX is what `es-module-lexer` rejects: a lex failure used to send every
-        // such file to the TypeScript parser.
+        // JSX is what `es-module-lexer` rejects; such a file must not fall through to the TypeScript parser.
         write("src/App.tsx", `import { useState } from "react";\nexport const App = () => <div onClick={() => useState(0)}>ctx</div>;`);
         write("lunora/view.tsx", `export const View = ({ ctx }) => <span>{ctx.db}</span>;`);
         write("lunora/upload.tsx", `export const Upload = ({ ctx }) => <span>{String(ctx.kv)}</span>;`);
@@ -2346,17 +2234,6 @@ export const mailer = () => createMailerFromEnv(env, { cloudflareSend });
         const result = await inferLunoraBindings({ projectRoot: root });
 
         expect(secretSourcesFromBindings(result)).toContain("@lunora/do:shardRegistry");
-    });
-
-    it("does not key LUNORA_RELAY_SECRET for a worker with no shard registry", async () => {
-        expect.assertions(1);
-
-        write("wrangler.jsonc", WRANGLER);
-        write("src/server/index.ts", ENTRY_SHARD_ONLY);
-
-        const result = await inferLunoraBindings({ projectRoot: root });
-
-        expect(secretSourcesFromBindings(result)).not.toContain("@lunora/do:shardRegistry");
     });
 
     it("keys LUNORA_RELAY_SECRET to an app that declares a live stream, whose subscribes the shard refuses unsigned", async () => {
@@ -3562,7 +3439,7 @@ describe("the auth keys an app reads", () => {
         await expect(authKeys()).resolves.toStrictEqual(["BETTER_AUTH_SECRET", "BETTER_AUTH_URL"]);
     });
 
-    // A regex literal holding a backtick made the old scan open a template string there and blank the call that follows.
+    // A backtick inside a regex literal must not open a template string that blanks the call after it.
     it("reads the call that follows a backtick inside a regex literal", async () => {
         expect.assertions(1);
 

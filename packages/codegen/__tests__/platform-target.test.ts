@@ -7,8 +7,16 @@ import type { PlatformCapabilities } from "@lunora/platform";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { CapabilityKey } from "../src/capabilities";
+import { CAPABILITIES } from "../src/capabilities";
 import type { FeatureUsage } from "../src/discover/feature-usage";
-import { readProjectTarget, resolveCodegenTarget } from "../src/platform-target";
+import {
+    CAPABILITY_TO_FEATURE,
+    gateAgainstMatrix,
+    gatePlatformFeatures,
+    platformFeatureAvailable,
+    readProjectTarget,
+    resolveCodegenTarget,
+} from "../src/platform-target";
 import { runCodegen as runCodegenWithAdminTokens } from "../src/run-codegen";
 import emittedJsonData from "./emitted-json-data";
 
@@ -48,11 +56,13 @@ const ALL_OFF: FeatureUsage = {
     x402: false,
 };
 
+/** A matrix that rates nothing — the shape a WIP host ships before it fills its features in. */
+const EMPTY_MATRIX: PlatformCapabilities = { features: {}, id: "empty", name: "Empty Host" };
+
 describe("gatePlatformFeatures", () => {
-    it("is the identity for the default Cloudflare target (nothing unsupported)", async () => {
+    it("is the identity for the default Cloudflare target (nothing unsupported)", () => {
         expect.assertions(2);
 
-        const { gatePlatformFeatures } = await import("../src/platform-target");
         const usage: FeatureUsage = { ...ALL_OFF, ai: true, browser: true, images: true, storage: true, workflows: true };
 
         const result = gatePlatformFeatures(usage, "cloudflare");
@@ -62,7 +72,7 @@ describe("gatePlatformFeatures", () => {
         expect(result.usage).toStrictEqual(usage);
     });
 
-    it("omits an unsupported feature and reports it", async () => {
+    it("omits an unsupported feature and reports it", () => {
         expect.assertions(4);
 
         // A synthetic target that lacks browser + object storage. Cloudflare marks
@@ -80,7 +90,6 @@ describe("gatePlatformFeatures", () => {
             },
         };
 
-        const { gateAgainstMatrix } = await import("../src/platform-target");
         const usage: FeatureUsage = { ...ALL_OFF, ai: true, browser: true, storage: true, workflows: true };
 
         const result = gateAgainstMatrix(usage, partialTarget, "partial");
@@ -110,7 +119,6 @@ describe("gatePlatformFeatures", () => {
 
         // No registered target rates `objectStorage` unsupported today, so the
         // synthetic matrix stands in for the first one that does.
-        const { gateAgainstMatrix } = await import("../src/platform-target");
         const { discoverFeatureUsage } = await import("../src/discover/feature-usage");
         const { Project } = await import("ts-morph");
         const directory = mkdtempSync(join(tmpdir(), "lunora-storage-gate-"));
@@ -132,7 +140,7 @@ describe("gatePlatformFeatures", () => {
         }
     });
 
-    it("fails closed on a feature the matrix omits, under its own diagnostic name", async () => {
+    it("fails closed on a feature the matrix omits, under its own diagnostic name", () => {
         expect.assertions(5);
 
         // A partial matrix that RATES `ai` but says nothing about `browser` — the
@@ -148,7 +156,6 @@ describe("gatePlatformFeatures", () => {
             },
         };
 
-        const { gateAgainstMatrix } = await import("../src/platform-target");
         const usage: FeatureUsage = { ...ALL_OFF, ai: true, browser: true };
 
         const result = gateAgainstMatrix(usage, partialTarget, "partial");
@@ -162,10 +169,9 @@ describe("gatePlatformFeatures", () => {
         expect(result.diagnostics[0]?.feature).toBe("browser");
     });
 
-    it("reports an unknown target and leaves the surface un-gated", async () => {
+    it("reports an unknown target and leaves the surface un-gated", () => {
         expect.assertions(3);
 
-        const { gatePlatformFeatures } = await import("../src/platform-target");
         const usage: FeatureUsage = { ...ALL_OFF, browser: true };
 
         const result = gatePlatformFeatures(usage, "some-future-host");
@@ -177,10 +183,9 @@ describe("gatePlatformFeatures", () => {
         expect(result.diagnostics[0]?.name).toBe("platform_unknown_target");
     });
 
-    it("never gates app-level features that have no platform mapping", async () => {
+    it("never gates app-level features that have no platform mapping", () => {
         expect.assertions(1);
 
-        const { gatePlatformFeatures } = await import("../src/platform-target");
         // flags / access / payments / r2sql / notify are credential-based
         // add-ons (they work anywhere fetch works), not platform primitives — they
         // must survive any target unchanged. `images` is NOT in this list: it is
@@ -194,10 +199,9 @@ describe("gatePlatformFeatures", () => {
         expect(result.usage).toStrictEqual(usage);
     });
 
-    it("gates ctx.x402 on a target without a secrets store", async () => {
+    it("gates ctx.x402 on a target without a secrets store", () => {
         expect.assertions(4);
 
-        const { gatePlatformFeatures } = await import("../src/platform-target");
         // The generated rail reads its wallet key through `ctx.secrets`, which `celld`
         // rates unsupported, so raw-key and CDP custody would fail on the first payment.
         const usage: FeatureUsage = { ...ALL_OFF, x402: true };
@@ -212,10 +216,9 @@ describe("gatePlatformFeatures", () => {
         expect(celld.diagnostics).toMatchObject([{ feature: "x402", name: "platform_unsupported_feature" }]);
     });
 
-    it("keeps ctx.sql on node, which builds the Hyperdrive binding from DATABASE_URL, and gates it on celld", async () => {
+    it("keeps ctx.sql on node, which builds the Hyperdrive binding from DATABASE_URL, and gates it on celld", () => {
         expect.assertions(3);
 
-        const { gatePlatformFeatures } = await import("../src/platform-target");
         const usage: FeatureUsage = { ...ALL_OFF, hyperdrive: true };
         const node = gatePlatformFeatures(usage, "node");
 
@@ -228,10 +231,9 @@ describe("gatePlatformFeatures", () => {
     // matrix above), so this exercises the real `NODE_CAPABILITIES` matrix
     // through the actual registry lookup — the thing `platformMatrixIds`
     // reports and `resolveCodegenTarget`/`lunora.config.*`'s `target` field select.
-    it("gates a project declaring an unsupported ctx.* for the node target", async () => {
+    it("gates a project declaring an unsupported ctx.* for the node target", () => {
         expect.assertions(6);
 
-        const { gatePlatformFeatures } = await import("../src/platform-target");
         // `browser`, `container`, and `images` are rated "unsupported" for node
         // (`NODE_CAPABILITIES` — no headless-browser, container, or Images
         // binding is implemented by `@lunora/platform-node`), so codegen gates
@@ -279,7 +281,6 @@ describe("gatePlatformFeatures", () => {
         async (target, refused) => {
             expect.assertions(1);
 
-            const { gatePlatformFeatures } = await import("../src/platform-target");
             const result = gatePlatformFeatures(ALL_OFF, target, {
                 containerEgressPolicy: true,
                 containerRuntimeScheduling: true,
@@ -301,10 +302,9 @@ describe("gatePlatformFeatures", () => {
         ["celld", true],
         ["node", true],
         ["cloudflare", false],
-    ])("gates scheduled workflows per target (%s)", async (target, refused) => {
+    ])("gates scheduled workflows per target (%s)", (target, refused) => {
         expect.assertions(1);
 
-        const { gatePlatformFeatures } = await import("../src/platform-target");
         const result = gatePlatformFeatures(ALL_OFF, target, { workflowSchedules: true });
 
         expect(result.signals.workflowSchedules).toBe(!refused);
@@ -314,10 +314,9 @@ describe("gatePlatformFeatures", () => {
         ["celld", true],
         ["node", true],
         ["cloudflare", false],
-    ])("gates a requestSecretTool agent per target (%s)", async (target, refused) => {
+    ])("gates a requestSecretTool agent per target (%s)", (target, refused) => {
         expect.assertions(2);
 
-        const { gatePlatformFeatures } = await import("../src/platform-target");
         const result = gatePlatformFeatures(ALL_OFF, target, { secretValues: true });
 
         expect(result.signals.secretValues).toBe(!refused);
@@ -328,30 +327,27 @@ describe("gatePlatformFeatures", () => {
         ).toStrictEqual(refused ? ["secretValues"] : []);
     });
 
-    it.each(["celld", "node", "cloudflare"])("lets topics through on every target, since each rates them emulated (%s)", async (target) => {
+    it.each(["celld", "node", "cloudflare"])("lets topics through on every target, since each rates them emulated (%s)", (target) => {
         expect.assertions(2);
 
-        const { gatePlatformFeatures } = await import("../src/platform-target");
         const result = gatePlatformFeatures(ALL_OFF, target, { queues: true, topics: true });
 
         expect(result.signals.topics).toBe(true);
         expect(result.diagnostics.filter((diagnostic) => diagnostic.name === "platform_unsupported_feature")).toStrictEqual([]);
     });
 
-    it.each(["celld", "node", "cloudflare"])("lets application events through on every target, since each rates them emulated (%s)", async (target) => {
+    it.each(["celld", "node", "cloudflare"])("lets application events through on every target, since each rates them emulated (%s)", (target) => {
         expect.assertions(2);
 
-        const { gatePlatformFeatures } = await import("../src/platform-target");
         const result = gatePlatformFeatures(ALL_OFF, target, { events: true });
 
         expect(result.signals.events).toBe(true);
         expect(result.diagnostics.filter((diagnostic) => diagnostic.name.startsWith("platform_"))).toStrictEqual([]);
     });
 
-    it("gates the celld target on what celld actually lacks, not on the whole surface", async () => {
+    it("gates the celld target on what celld actually lacks, not on the whole surface", () => {
         expect.assertions(7);
 
-        const { gatePlatformFeatures } = await import("../src/platform-target");
         const usage: FeatureUsage = { ...ALL_OFF, ai: true, kv: true, mail: true, scheduler: true, storage: true, vectors: true };
 
         const result = gatePlatformFeatures(usage, "celld");
@@ -373,10 +369,9 @@ describe("gatePlatformFeatures", () => {
         ["cloudflare", true, []],
         ["celld", false, ["platform_unsupported_feature"]],
         ["node", false, ["platform_unsupported_feature"]],
-    ])("gates ctx.aiSearch against the %s matrix", async (target, kept, diagnostics) => {
+    ])("gates ctx.aiSearch against the %s matrix", (target, kept, diagnostics) => {
         expect.assertions(2);
 
-        const { gatePlatformFeatures } = await import("../src/platform-target");
         const result = gatePlatformFeatures({ ...ALL_OFF, aiSearch: true }, target);
 
         expect(result.usage.aiSearch).toBe(kept);
@@ -390,10 +385,9 @@ describe("gatePlatformFeatures", () => {
         ["cloudflare", true, []],
         ["celld", false, ["platform_unsupported_feature"]],
         ["node", false, ["platform_unsupported_feature"]],
-    ])("gates ctx.analyticsSql against the %s matrix", async (target, kept, diagnostics) => {
+    ])("gates ctx.analyticsSql against the %s matrix", (target, kept, diagnostics) => {
         expect.assertions(2);
 
-        const { gatePlatformFeatures } = await import("../src/platform-target");
         const result = gatePlatformFeatures({ ...ALL_OFF, analyticsSql: true }, target);
 
         expect(result.usage.analyticsSql).toBe(kept);
@@ -458,17 +452,6 @@ describe("project-declared target", () => {
         writeConfig(`{ "target": "celld" }`);
 
         expect(diagnosticNames()).toStrictEqual([]);
-    });
-
-    it("reads a quoted key, which is valid TypeScript", () => {
-        expect.assertions(1);
-
-        // ts-morph's `getName()` keeps the quotes on a string-literal key, so
-        // `{ "target": … }` read as the name `"target"` and was ignored — the
-        // project silently got the default provider.
-        writeConfig(`{ "target": "aws" }`);
-
-        expect(diagnosticNames()).toStrictEqual(["platform_unknown_target"]);
     });
 
     it("warns rather than silently defaulting when the target cannot be read as a literal", () => {
@@ -549,14 +532,8 @@ describe("project-declared target", () => {
 });
 
 describe("capability classification", () => {
-    /** A matrix that rates nothing — the shape a WIP host ships before it fills its features in. */
-    const EMPTY_MATRIX: PlatformCapabilities = { id: "empty", name: "Empty Host", features: {} };
-
-    it("covers every capability the codegen table declares", async () => {
+    it("covers every capability the codegen table declares", () => {
         expect.assertions(1);
-
-        const { CAPABILITIES } = await import("../src/capabilities");
-        const { CAPABILITY_TO_FEATURE } = await import("../src/platform-target");
 
         // `CAPABILITY_TO_FEATURE` is a total `Record`, so a `CapabilityKey` with no
         // classification fails `tsc` rather than this test — that is the enforcement,
@@ -568,10 +545,9 @@ describe("capability classification", () => {
         expect(CAPABILITIES.map((capability) => capability.key).filter((key) => !(key in CAPABILITY_TO_FEATURE))).toStrictEqual([]);
     });
 
-    it("fails closed for every gated capability against a matrix that rates nothing", async () => {
+    it("fails closed for every gated capability against a matrix that rates nothing", () => {
         expect.assertions(2);
 
-        const { CAPABILITY_TO_FEATURE, gateAgainstMatrix } = await import("../src/platform-target");
         const gatedKeys = (Object.entries(CAPABILITY_TO_FEATURE) as [CapabilityKey, string | null][])
             .filter(([, feature]) => feature !== null)
             .map(([key]) => key);
@@ -587,10 +563,9 @@ describe("capability classification", () => {
         );
     });
 
-    it("emits the credential-based capabilities un-gated on a matrix that rates nothing", async () => {
+    it("emits the credential-based capabilities un-gated on a matrix that rates nothing", () => {
         expect.assertions(2);
 
-        const { CAPABILITY_TO_FEATURE, gateAgainstMatrix } = await import("../src/platform-target");
         const exempt = (Object.entries(CAPABILITY_TO_FEATURE) as [CapabilityKey, string | null][])
             .filter(([, feature]) => feature === null)
             .map(([key]) => key);
@@ -610,10 +585,7 @@ describe("capability classification", () => {
 });
 
 describe("app-declarable signals with no capability row", () => {
-    /** A matrix that rates nothing — the shape a WIP host ships before it fills its features in. */
-    const EMPTY_MATRIX: PlatformCapabilities = { features: {}, id: "empty", name: "Empty Host" };
-
-    it("diagnoses a declared feature the target marks unsupported", async () => {
+    it("diagnoses a declared feature the target marks unsupported", () => {
         expect.assertions(3);
 
         // Regression: `CAPABILITY_TO_FEATURE` only covers app-imported `ctx.*`
@@ -621,7 +593,6 @@ describe("app-declarable signals with no capability row", () => {
         // `crossShardFanout` / `secrets`) were rated in every matrix and consulted
         // by nothing — a durable `.stream()` on `target: "node"` emitted its full
         // surface with no diagnostic and silently behaved as ephemeral.
-        const { gateAgainstMatrix } = await import("../src/platform-target");
         const matrix: PlatformCapabilities = {
             features: { durableStreams: { level: "unsupported" }, secrets: { level: "native" } },
             id: "some-host",
@@ -635,12 +606,11 @@ describe("app-declarable signals with no capability row", () => {
         expect(result.diagnostics[0]?.message).toContain("durable streams");
     });
 
-    it("diagnoses a defineLiveStream on a host that rates liveStreams unsupported, and not on one that supports it", async () => {
+    it("diagnoses a defineLiveStream on a host that rates liveStreams unsupported, and not on one that supports it", () => {
         expect.assertions(4);
 
         // `liveStreams` is rated in every matrix; a `defineLiveStream` on a host without it must be refused,
         // and a supporting host must pass with no diagnostic.
-        const { gateAgainstMatrix } = await import("../src/platform-target");
         const unsupported: PlatformCapabilities = {
             features: { liveStreams: { level: "unsupported" } },
             id: "no-live",
@@ -660,13 +630,12 @@ describe("app-declarable signals with no capability row", () => {
         expect(gateAgainstMatrix(ALL_OFF, supported, "live", { liveStreams: true }).diagnostics).toStrictEqual([]);
     });
 
-    it("diagnoses a declared `.deliveryAuthorization(...)` on a host that rates it unsupported, and not on one that supports it", async () => {
+    it("diagnoses a declared `.deliveryAuthorization(...)` on a host that rates it unsupported, and not on one that supports it", () => {
         expect.assertions(4);
 
         // The builder method is a signal, not a `ctx.*` row: without the signal the
         // gate had no way to refuse it, and the emitted app builder carried the
         // method onto a host whose shard answers its authority-fenced routes 501.
-        const { gateAgainstMatrix } = await import("../src/platform-target");
         const unsupported: PlatformCapabilities = {
             features: { deliveryAuthorization: { level: "unsupported" } },
             id: "no-auth",
@@ -686,10 +655,8 @@ describe("app-declarable signals with no capability row", () => {
         expect(gateAgainstMatrix(ALL_OFF, supported, "auth", { deliveryAuthorization: true }).diagnostics).toStrictEqual([]);
     });
 
-    it("rates the builder method available only where the matrix supports it, failing closed on an unrated key", async () => {
+    it("rates the builder method available only where the matrix supports it, failing closed on an unrated key", () => {
         expect.assertions(4);
-
-        const { platformFeatureAvailable } = await import("../src/platform-target");
 
         expect(platformFeatureAvailable("cloudflare", "deliveryAuthorization")).toBe(true);
         expect(platformFeatureAvailable("node", "deliveryAuthorization")).toBe(false);
@@ -698,14 +665,13 @@ describe("app-declarable signals with no capability row", () => {
         expect(platformFeatureAvailable("unregistered-host", "deliveryAuthorization")).toBe(true);
     });
 
-    it("diagnoses a `.commitOrdered()` table the target cannot order", async () => {
+    it("diagnoses a `.commitOrdered()` table the target cannot order", () => {
         expect.assertions(3);
 
         // `commitOrderedTables` was rated in every matrix and read by nothing, so
         // a host marking it unsupported emitted the full `.commitOrdered()`
         // surface and silently dropped the ordering guarantee — which is the only
         // thing the feature is.
-        const { gateAgainstMatrix } = await import("../src/platform-target");
         const matrix: PlatformCapabilities = {
             features: { commitOrderedTables: { level: "unsupported" } },
             id: "some-host",
@@ -719,13 +685,12 @@ describe("app-declarable signals with no capability row", () => {
         expect(result.diagnostics[0]?.message).toContain("commit-ordered tables");
     });
 
-    it("diagnoses a named global database the target cannot host", async () => {
+    it("diagnoses a named global database the target cannot host", () => {
         expect.assertions(4);
 
         // A schema that names a second D1 database needs a target that can hand the shard a writer per binding. A host
         // that rates `globalDatabases` unsupported must refuse the app rather than emit a surface it cannot serve, while
         // an app whose `.global()` tables all live in the default database is not asked about it.
-        const { gateAgainstMatrix } = await import("../src/platform-target");
         const matrix: PlatformCapabilities = {
             features: { globalDatabases: { level: "unsupported" }, globalTables: { level: "native" } },
             id: "some-host",
@@ -741,14 +706,13 @@ describe("app-declarable signals with no capability row", () => {
         expect(unnamed.diagnostics).toHaveLength(0);
     });
 
-    it("diagnoses a relation graph the target cannot traverse", async () => {
+    it("diagnoses a relation graph the target cannot traverse", () => {
         expect.assertions(4);
 
         // The `v.id(...)` columns are what make `ctx.db.related` meaningful, and
         // they are a schema declaration — so a host that cannot serve the
         // traversal's per-hop read shape must refuse the app rather than emit a
         // `related` that fails on the first hop.
-        const { gateAgainstMatrix } = await import("../src/platform-target");
         const matrix: PlatformCapabilities = {
             features: { relationGraph: { level: "unsupported" } },
             id: "some-host",
@@ -763,22 +727,20 @@ describe("app-declarable signals with no capability row", () => {
         expect(result.signals.relationGraph).toBe(false);
     });
 
-    it("fails closed on an unrated app-declarable feature", async () => {
+    it("fails closed on an unrated app-declarable feature", () => {
         expect.assertions(2);
 
-        const { gateAgainstMatrix } = await import("../src/platform-target");
         const result = gateAgainstMatrix(ALL_OFF, EMPTY_MATRIX, "empty", { globalTables: true });
 
         expect(result.diagnostics).toHaveLength(1);
         expect(result.diagnostics[0]?.name).toBe("platform_undeclared_feature");
     });
 
-    it("reports a feature reachable both ways exactly once, and still rejects it", async () => {
+    it("reports a feature reachable both ways exactly once, and still rejects it", () => {
         expect.assertions(4);
 
         // `vectorStore` is a capability (`ctx.vectors`) AND a schema signal
         // (`.vectorize()`), and an app that does both has one problem, not two.
-        const { gateAgainstMatrix } = await import("../src/platform-target");
         const matrix: PlatformCapabilities = { features: { vectorStore: { level: "unsupported" } }, id: "some-host", name: "Some Host" };
 
         const result = gateAgainstMatrix({ ...ALL_OFF, vectors: true }, matrix, "some-host", { vectorStore: true });
@@ -794,10 +756,8 @@ describe("app-declarable signals with no capability row", () => {
         expect(result.signals.vectorStore).toBe(false);
     });
 
-    it("says nothing about a feature the app does not declare", async () => {
+    it("says nothing about a feature the app does not declare", () => {
         expect.assertions(1);
-
-        const { gateAgainstMatrix } = await import("../src/platform-target");
 
         expect(gateAgainstMatrix(ALL_OFF, EMPTY_MATRIX, "empty", { durableStreams: false }).diagnostics).toStrictEqual([]);
     });

@@ -141,7 +141,7 @@ export const s = defineShape({ table: "nodes", where: (ctx) => (ctx.auth.userId 
     });
 
     it("leaves a deliberate single-exit replicate-everything shape alone", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         // No branch, so `{}` is the author saying "replicate the whole table" — broad,
         // but intentional and legitimate. Flagging it would be noise.
@@ -160,7 +160,6 @@ export const alsoEverything = defineShape({
         );
 
         expect(discover()).toStrictEqual([]);
-        expect(discover()).toHaveLength(0);
     });
 
     it("ignores an unrelated call with a where-shaped config", () => {

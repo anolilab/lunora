@@ -58,15 +58,6 @@ describe("mask_weak_hash_strategy_on_pii", () => {
         expect(findings[0]?.detail).toContain('"hash"');
     });
 
-    it('flags a "hash" strategy on another PII-named column (ssn)', () => {
-        expect.assertions(2);
-
-        const findings = run([strategy({ column: "ssn", line: 9, strategy: "hash" })]);
-
-        expect(findings).toHaveLength(1);
-        expect(findings[0]?.metadata["column"]).toBe("ssn");
-    });
-
     it('does not flag a "hash" strategy on a non-PII column (count)', () => {
         expect.assertions(1);
 

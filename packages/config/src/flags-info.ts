@@ -30,5 +30,3 @@ const discoverFlagsInfo = (projectRoot: string, schemaDirectory: string): Discov
 
 export type { DiscoverFlagsInfoResult };
 export { discoverFlagsInfo };
-
-export type { FlagsIR } from "@lunora/codegen";

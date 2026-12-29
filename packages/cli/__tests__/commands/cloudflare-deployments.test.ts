@@ -79,7 +79,7 @@ describe("lunora cloudflare deployments", () => {
         expect(argsOf(calls)).toContain("--json");
     });
 
-    it("status refuses the split flags, which only apply to promote", async () => {
+    it.each(["status", "rollback"] as const)("%s refuses the split flags, which only apply to promote", async (subcommand) => {
         expect.assertions(2);
 
         const { calls, spawner } = createRecordingSpawner();
@@ -92,7 +92,8 @@ describe("lunora cloudflare deployments", () => {
             logger,
             percent: 10,
             spawner,
-            subcommand: "status",
+            subcommand,
+            yes: true,
         });
 
         expect(result.code).toBe(EXIT_CODE.USAGE);
@@ -277,18 +278,6 @@ describe("lunora cloudflare deployments", () => {
 
         expect(result.code).toBe(EXIT_CODE.USAGE);
         expect(errors.join("\n")).toContain(expected);
-        expect(calls).toHaveLength(0);
-    });
-
-    it("rejects the split flags on subcommands other than promote", async () => {
-        expect.assertions(2);
-
-        const { calls, spawner } = createRecordingSpawner();
-        const { logger } = silentLogger();
-
-        const result = await runDeploymentsCommand({ cwd: "/tmp", from: "live1", logger, percent: 10, spawner, subcommand: "rollback", yes: true });
-
-        expect(result.code).toBe(EXIT_CODE.USAGE);
         expect(calls).toHaveLength(0);
     });
 

@@ -1,128 +1,27 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import type { Identifier, Node as TsNode, Project, SourceFile } from "ts-morph";
-import { Node, SyntaxKind } from "ts-morph";
+import type { Node as TsNode, Project, SourceFile } from "ts-morph";
+import { SyntaxKind } from "ts-morph";
 
 import { diagnosticAt } from "../diagnostics";
 import type { EnvIR } from "../ir";
 import { isServerPackageModule } from "../module-specifiers";
-import { descendantsOfKind, unwrapToCallExpression } from "./ast";
-import { addressableExportNameOf } from "./attribution";
+import { descendantsOfKind } from "./ast";
+import { exportedFactoryCalls } from "./attribution";
+import { isFactoryCallee } from "./callee";
 
 /** The only file a `defineEnv` contract may be declared in — mirrors `lunora/identity.ts`. */
 const ENV_FILENAME = "env.ts";
 
-/**
- * Decide whether a callee identifier refers to `defineEnv` from `@lunora/server`
- * (or its `lunorash/server` umbrella subpath). Mirrors `isDefineIdentity`: trust
- * the import declaration when the checker has a symbol (so aliasing survives),
- * and fall back to the surface text when no symbol is available.
- */
-const isDefineEnv = (identifier: Identifier): boolean => {
-    const symbol = identifier.getSymbol();
-
-    if (!symbol) {
-        return identifier.getText() === "defineEnv";
-    }
-
-    for (const declaration of symbol.getDeclarations()) {
-        if (!Node.isImportSpecifier(declaration)) {
-            continue;
-        }
-
-        if (!isServerPackageModule(declaration.getImportDeclaration().getModuleSpecifierValue())) {
-            return false;
-        }
-
-        return declaration.getNameNode().getText() === "defineEnv";
-    }
-
-    return false;
-};
-
-/**
- * Decide whether `identifier` is a namespace binding of an allowed env module —
- * the `server` in `import * as server from "@lunora/server"`. Used to recognize
- * the member-access callee form `server.defineEnv(...)`.
- */
-const isEnvNamespaceImport = (identifier: Identifier): boolean => {
-    const symbol = identifier.getSymbol();
-
-    if (!symbol) {
-        return false;
-    }
-
-    for (const declaration of symbol.getDeclarations()) {
-        if (!Node.isNamespaceImport(declaration)) {
-            continue;
-        }
-
-        const importDeclaration = declaration.getFirstAncestorByKind(SyntaxKind.ImportDeclaration);
-
-        return importDeclaration !== undefined && isServerPackageModule(importDeclaration.getModuleSpecifierValue());
-    }
-
-    return false;
-};
-
-/**
- * Decide whether a call's callee is `defineEnv` — either the bare imported
- * identifier (`defineEnv(...)`) or a namespace member access
- * (`server.defineEnv(...)`). Both are valid ES module syntax, so discovery must
- * see the contract declared either way.
- */
-const isDefineEnvCallee = (callee: TsNode): boolean => {
-    if (Node.isIdentifier(callee)) {
-        return isDefineEnv(callee);
-    }
-
-    if (Node.isPropertyAccessExpression(callee)) {
-        const object = callee.getExpression();
-
-        return callee.getName() === "defineEnv" && Node.isIdentifier(object) && isEnvNamespaceImport(object);
-    }
-
-    return false;
-};
+/** Whether a call's callee is `@lunora/server`'s `defineEnv`, bare or through a namespace import. */
+const isDefineEnvCallee = (callee: TsNode): boolean => isFactoryCallee(callee, "defineEnv", isServerPackageModule);
 
 /** Collect exported `defineEnv` declarations from one source file. */
-const environmentsFromSource = (source: SourceFile): EnvIR[] => {
-    const environments: EnvIR[] = [];
-
-    for (const declaration of source.getVariableDeclarations()) {
-        const callExpression = unwrapToCallExpression(declaration.getInitializer());
-
-        if (!callExpression) {
-            continue;
-        }
-
-        if (!isDefineEnvCallee(callExpression.getExpression())) {
-            continue;
-        }
-
-        const nameNode = declaration.getNameNode();
-
-        // Only the `export` keyword can export a destructuring; an unexported one is a local.
-        if (!Node.isIdentifier(nameNode)) {
-            if (declaration.getVariableStatement()?.hasExportKeyword() !== true) {
-                continue;
-            }
-
-            throw diagnosticAt(nameNode, "defineEnv exports must be plain named exports (no destructuring)");
-        }
-
-        const exportName = addressableExportNameOf(declaration, "member");
-
-        if (exportName === undefined) {
-            continue;
-        }
-
-        environments.push({ exportName });
-    }
-
-    return environments;
-};
+const environmentsFromSource = (source: SourceFile): EnvIR[] =>
+    Array.from(exportedFactoryCalls(source, "defineEnv", isDefineEnvCallee, "member"), ({ exportName }) => {
+        return { exportName };
+    });
 
 /**
  * Discover the single env contract the project declares: the exported

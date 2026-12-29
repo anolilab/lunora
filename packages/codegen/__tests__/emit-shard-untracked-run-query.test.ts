@@ -47,23 +47,12 @@ describe("emitShard — untracked ctx.runQuery", () => {
         // mutation could compose a mutation of its own.
         // The sub-context carries the dispatch's sensitive-value scope, so a value marked
         // sensitive is scrubbed from records the untracked query writes too.
+        // RLS: without an explicit `identity` (and `ip`, same channel), `buildCtx` reads the shared
+        // per-request fields, so a deferred refresh would run the sub-query as whoever touched them last.
         expect(emitted).toContain(
             'identity: caller, kind: "query", readBookmark: options.readBookmark, runDepth: depth + 1, scope: options.scope, sensitive: options.sensitive, trusted: options.trusted })',
         );
         expect(emitted).toContain("const contextKind = options.kind ?? ");
-    });
-
-    it("pins the identity by value on the untracked sub-context", () => {
-        expect.assertions(1);
-
-        // Load-bearing for RLS: without an explicit `identity`, `buildCtx` reads
-        // the shared per-request fields, and a deferred subscription refresh
-        // would run the sub-query as whichever user last touched them. `ip` rides
-        // the same channel for the same reason — the refresh runs inside the
-        // writing dispatch, so the shared field is the WRITER's. The already
-        // resolved `caller` is forwarded rather than rebuilt member by member, so
-        // the sub-context cannot drift from the context it was spawned from.
-        expect(shard()).toContain("identity: caller");
     });
 
     it("runs a tracked runQuery on a query view of the caller's ctx", () => {

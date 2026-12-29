@@ -7,39 +7,16 @@ AnalogJS owns Angular routing + SSR; Lunora provides the real-time, type-safe
 backend on Cloudflare Workers + Durable Objects. Both run in a **single
 Cloudflare Worker** via Analog's Nitro `cloudflare-module` build.
 
-## The honest caveat: this template predates `@lunora/angular`
+## Angular adapter
 
-Lunora ships framework adapters for React, Vue, Solid, Svelte and Angular
-(`@lunora/react|vue|solid|svelte|angular`) — **but this template was written
-before the Angular one.** So it does **not** use a `useQuery`-style adapter.
-Instead it uses the framework-neutral **vanilla client** `lunorash/client`
-(`new LunoraClient({ url })`) and a small hand-written Angular bridge:
+`provideLunora()` from `@lunora/angular`, wired in `src/app/app.config.ts`, puts
+the Lunora client into the injector. Components import `liveQuery` / `mutate`
+from `@lunora/angular`; `src/app/pages/index.page.ts` is a static welcome page.
 
-- **`src/app/lunora.service.ts`** — an `@Injectable` `LunoraService` that owns
-  one `LunoraClient` and exposes:
-    - `liveQuery(ref, args, opts)` → subscribes the query and pushes every server
-      delta into an Angular **`signal`**; auto-unsubscribes on `DestroyRef`.
-    - `mutate(ref, args, opts)` → runs a Lunora mutation.
-- **`src/app/pages/index.page.ts`** — the demo page: it calls
-  `lunora.liveQuery(api.messages.list, { channelId }, { shardKey: channelId })`
-  and renders the resulting signal; the send form calls
-  `lunora.mutate(api.messages.send, …)`.
-
-This is the minimal "one component lists `messages` via a `LunoraClient`
-subscription into an Angular signal" demo. Swap `LunoraService` for the
-`@lunora/angular` adapter (see the note below) — the component API (a `signal` +
-a `mutate` call) is deliberately small so the migration is mechanical.
-
-> **`@lunora/angular` exists today** and covers `liveQuery` / `mutate` /
-> `connectionStatus`, plus a server half for SSR data loading:
-> `@lunora/angular/server` (`createServerClient`, `preloadQuery`) pairs with
-> `hydratePreloaded` on the client to seed a signal from an Analog server route
-> with no loading flash, then hand it off to a live subscription — see
-> [Reactive loaders](https://lunora.sh/docs/frameworks/reactive-loaders) and
-> the [Angular framework guide](https://lunora.sh/docs/frameworks/angular).
-> This template still ships the hand-rolled `LunoraService` bridge above; the
-> swap to `@lunora/angular` in this template's demo page is tracked
-> separately.
+For SSR data loading, `@lunora/angular/server` (`createServerClient`,
+`preloadQuery`) pairs with `hydratePreloaded` on the client — see
+[Reactive loaders](https://lunora.sh/docs/frameworks/reactive-loaders) and the
+[Angular framework guide](https://lunora.sh/docs/frameworks/angular).
 
 ## Single-worker architecture (Analog + Nitro)
 
@@ -143,7 +120,8 @@ lunora deploy                # single worker: Analog SSR + Lunora + ShardDO
 - `@analogjs/platform` / `@analogjs/router` — the Vite-first Angular
   meta-framework (Nitro SSR, file-based routing, `cloudflare-module` preset)
 - `@angular/*` 22 (standalone components, signals)
-- `lunorash` — the Lunora umbrella (vanilla `lunorash/client` + `lunorash/server`)
+- `lunorash` — the Lunora umbrella (`lunorash/server`)
+- `@lunora/angular` — the Angular adapter
 - `@lunora/vite` — codegen for `lunora/_generated/`
 - Cloudflare Workers + Durable Objects (`ShardDO`)
 

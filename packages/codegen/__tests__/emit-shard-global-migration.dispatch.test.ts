@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createD1CtxDb } from "@lunora/d1";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { sqliteExec } from "./_helpers/sqlite-host";
 import { createShardDO } from "./fixtures/multi-database/lunora/_generated/shard";
 import schema from "./fixtures/multi-database/lunora/schema";
 
@@ -21,11 +22,7 @@ const ADMIN_TOKEN = "s3cret-admin";
 
 const createState = (): unknown => {
     const database = new DatabaseSync(":memory:");
-    const run = (query: string, ...parameters: unknown[]): unknown => {
-        const rows = database.prepare(query).all(...(parameters as never[])) as unknown[];
-
-        return { one: () => rows[0], toArray: () => rows, [Symbol.iterator]: () => rows[Symbol.iterator]() };
-    };
+    const run = sqliteExec(database);
 
     return {
         acceptWebSocket: () => undefined,

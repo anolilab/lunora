@@ -7,10 +7,10 @@ import {
     isScopedByContext,
     isScopedByIdentity,
     isUnmodifiedArgumentPassthrough,
-    unrepointedInitializerOf,
+    trustedInitializerOf,
 } from "../argument-taint";
 import type { CallSiteScope } from "../ir";
-import { collectCallRows } from "./ast";
+import { collectCallRows, unwrapExpression } from "./ast";
 import { assignedValuesOf, callSiteScopeOf, declarationOf, isReassignedBinding } from "./attribution";
 import { matchesContextReceiver } from "./context-root";
 
@@ -34,22 +34,6 @@ const sinkMethod = (node: TsNode, config: ArgumentDerivedAccessConfig): string |
     }
 
     return matchesContextReceiver(node.getExpression(), config.matchReceiver) ? method : undefined;
-};
-
-/** `node` without the parentheses, `as` / `satisfies` casts and `!` that change its type but not its value. */
-const unwrapTypeWrappers = (node: TsNode): TsNode => {
-    let current = node;
-
-    while (
-        Node.isParenthesizedExpression(current) ||
-        Node.isAsExpression(current) ||
-        Node.isSatisfiesExpression(current) ||
-        Node.isNonNullExpression(current)
-    ) {
-        current = current.getExpression();
-    }
-
-    return current;
 };
 
 /** Array methods that add entries to the array they are called on. `splice` adds what follows its first two arguments. */
@@ -170,7 +154,7 @@ const entriesOfBatchCall = (call: CallExpression, entriesOf: (node: TsNode) => T
 
     if (method === "flatMap") {
         const callback = call.getArguments()[0];
-        const returned = callback === undefined ? [] : returnedExpressionsOf(unwrapTypeWrappers(callback));
+        const returned = callback === undefined ? [] : returnedExpressionsOf(unwrapExpression(callback));
 
         return returned.length === 0 ? undefined : returned.flatMap((expression) => entriesOf(expression));
     }
@@ -228,11 +212,11 @@ const readsMappedParameter = (entry: TsNode): boolean => {
  * Anything else is its own single entry, judged whole.
  */
 const keyEntries = (key: TsNode, hopsLeft = 1): TsNode[] => {
-    const direct = unwrapTypeWrappers(key);
+    const direct = unwrapExpression(key);
     // The hop follows a plain `const`, or a `let` never reassigned, resolved by symbol: a spelling-based hop would
     // hand back the initial array of a reassigned binding.
-    const initializer = hopsLeft > 0 ? unrepointedInitializerOf(direct) : undefined;
-    const held = initializer === undefined ? undefined : unwrapTypeWrappers(initializer);
+    const initializer = hopsLeft > 0 ? trustedInitializerOf(direct) : undefined;
+    const held = initializer === undefined ? undefined : unwrapExpression(initializer);
     const source = held ?? direct;
     const remaining = held === undefined ? hopsLeft : hopsLeft - 1;
     // A spread lends its operand's entries; any other element stands for itself.
@@ -270,7 +254,7 @@ interface ReassignedValues {
  * key is reported when any of them is caller-chosen and unscoped.
  */
 const reassignedValuesOf = (node: TsNode): ReassignedValues | undefined => {
-    const direct = unwrapTypeWrappers(node);
+    const direct = unwrapExpression(node);
     const declaration = Node.isIdentifier(direct) ? declarationOf(direct) : undefined;
 
     if (!Node.isVariableDeclaration(declaration) || !Node.isIdentifier(declaration.getNameNode()) || !isReassignedBinding(declaration)) {

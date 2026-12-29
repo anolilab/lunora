@@ -3,24 +3,13 @@ import { Node, SyntaxKind, VariableDeclarationKind } from "ts-morph";
 
 import { diagnosticAt } from "../../../diagnostics";
 import type { VectorIndexIR } from "../../../ir";
-import { findObjectProperty } from "../../ast";
+import { propertyInitializer, unwrapExpression } from "../../ast";
 
 const VECTOR_METRICS = new Set(["cosine", "dot-product", "euclidean"]);
 
-/** Read the named property's initializer off an object literal, or `undefined` when absent / not a plain property assignment. */
-const objectPropertyInitializer = (objectLiteral: ObjectLiteralExpression, name: string): Expression | undefined => {
-    const property = findObjectProperty(objectLiteral, name);
-
-    if (property && Node.isPropertyAssignment(property)) {
-        return property.getInitializer();
-    }
-
-    return undefined;
-};
-
 /** Read a string-literal property from an object literal, or `undefined`. */
 const getStringProperty = (object: ObjectLiteralExpression, key: string): string | undefined => {
-    const initializer = objectPropertyInitializer(object, key);
+    const initializer = propertyInitializer(object, key);
 
     if (initializer && Node.isStringLiteral(initializer)) {
         return initializer.getLiteralText();
@@ -31,7 +20,7 @@ const getStringProperty = (object: ObjectLiteralExpression, key: string): string
 
 /** Read a numeric-literal property from an object literal, or `undefined`. */
 const getNumberProperty = (object: ObjectLiteralExpression, key: string): number | undefined => {
-    const initializer = objectPropertyInitializer(object, key);
+    const initializer = propertyInitializer(object, key);
 
     if (initializer && Node.isNumericLiteral(initializer)) {
         return Number(initializer.getLiteralText());
@@ -42,7 +31,7 @@ const getNumberProperty = (object: ObjectLiteralExpression, key: string): number
 
 /** Read a boolean-literal property, or `undefined` when absent (or not a literal). */
 const getBooleanProperty = (object: ObjectLiteralExpression, key: string): boolean | undefined => {
-    const initializer = objectPropertyInitializer(object, key);
+    const initializer = propertyInitializer(object, key);
 
     if (initializer && (Node.isTrueLiteral(initializer) || Node.isFalseLiteral(initializer))) {
         return initializer.getLiteralValue();
@@ -53,7 +42,7 @@ const getBooleanProperty = (object: ObjectLiteralExpression, key: string): boole
 
 /** Read an array-of-string-literals property, or `undefined`. */
 const getStringArrayProperty = (object: ObjectLiteralExpression, key: string): string[] | undefined => {
-    const initializer = objectPropertyInitializer(object, key);
+    const initializer = propertyInitializer(object, key);
 
     if (initializer && Node.isArrayLiteralExpression(initializer)) {
         return initializer
@@ -136,22 +125,6 @@ const directChain = (defineSchemaCall: CallExpression): SchemaChainLink[] => {
         links.push({ call, name: member.name });
         current = call;
     }
-};
-
-/** `node` without the parentheses, `as`, `satisfies` and `!` around it. */
-const withoutTypeWrappers = (node: TsNode): TsNode => {
-    let current = node;
-
-    while (
-        Node.isParenthesizedExpression(current) ||
-        Node.isAsExpression(current) ||
-        Node.isSatisfiesExpression(current) ||
-        Node.isNonNullExpression(current)
-    ) {
-        current = current.getExpression();
-    }
-
-    return current;
 };
 
 /** Whether `reference` is written to: an assignment's target, destructured or not, `++`/`--`, or a for-in/of variable. */
@@ -284,7 +257,7 @@ const traceDefaultExport = (file: SourceFile, isTarget: (node: TsNode) => boolea
     while (current !== undefined && !visited.has(current)) {
         visited.add(current);
 
-        current = withoutTypeWrappers(current);
+        current = unwrapExpression(current);
 
         if (isTarget(current)) {
             return { links: links.toReversed(), target: current };
@@ -387,6 +360,5 @@ export {
     getStringArrayProperty,
     getStringProperty,
     indexNameOf,
-    objectPropertyInitializer,
     stringArrayPropertyOf,
 };

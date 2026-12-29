@@ -157,16 +157,14 @@ export interface QueryReadIR {
     /**
      * The fields the chain's `.filter()` predicate reads off its row parameter
      * (`(r) => r.a < cutoff && r.b === x` → `["a", "b"]`). `undefined` when the
-     * chain has no filter or the predicate is not a function literal. Optional so
-     * a feeder predating this field still typechecks.
+     * chain has no filter or the predicate is not a function literal.
      */
     filterFields?: string[];
 
     /**
      * True when the chain's `.filter()` predicate compares `_id`
      * (`(d) => d._id === args.id`) — a full scan for a row that `ctx.db.get`
-     * addresses directly. Optional so a feeder predating this field still
-     * typechecks; absent is treated as "not a primary-key filter".
+     * addresses directly. Absent is treated as "not a primary-key filter".
      */
     filtersPrimaryKey?: boolean;
     /** The chain calls `.filter(...)`. */
@@ -195,10 +193,8 @@ export interface QueryReadIR {
      * the read actually loads.
      *
      * `undefined` when the chain reaches no recognised terminal (a reader passed
-     * on, a bare `query(...)`) AND when a feeder predating this field produced
-     * the read. The two are deliberately not distinguished: no consumer could act
-     * on the difference, so the terminal-shaped lints skip the read either way
-     * rather than guessing a terminal.
+     * on, a bare `query(...)`), and the terminal-shaped lints then skip the read
+     * rather than guessing one.
      */
     terminal?: string;
 
