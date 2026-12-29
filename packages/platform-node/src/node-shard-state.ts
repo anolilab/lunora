@@ -60,12 +60,12 @@ export interface NodeShardState {
      */
     runShared?: <T>(function_: () => Promise<T>) => Promise<T>;
     storage: {
-        delete: (key: string) => Promise<boolean>;
+        delete: (key: string | ReadonlyArray<string>) => Promise<boolean>;
         deleteAlarm: () => Promise<void>;
         get: <T = unknown>(key: string) => Promise<T | undefined>;
         getAlarm: () => Promise<number | null>;
         list: <T = unknown>(options?: NodeShardKvListOptions) => Promise<Map<string, T>>;
-        put: (key: string, value: unknown) => Promise<void>;
+        put: (...args: [key: string, value: unknown] | [entries: Record<string, unknown>]) => Promise<void>;
         setAlarm: (scheduledTime: Date | number) => Promise<void>;
         sql: {
             readonly databaseSize?: number;
@@ -121,14 +121,14 @@ export const createNodeShardState = (shard: NodeShard, onBlockConcurrency?: (wor
         // this has to carry the real key rather than an opaque id.
         id: { name: shard.shardKey },
         storage: {
-            delete: (key) => shard.kv.delete(key),
+            delete: (key: string | ReadonlyArray<string>) => (Array.isArray(key) ? shard.kv.deleteMany(key) : shard.kv.delete(key as string)),
             deleteAlarm: async () => {
                 await shard.shard.alarms.delete();
             },
             get: (key) => shard.kv.get(key),
             getAlarm: async () => shard.shard.alarms.get(),
             list: (options) => shard.kv.list(options),
-            put: (key, value) => shard.kv.put(key, value),
+            put: (key: string | Record<string, unknown>, value?: unknown) => (typeof key === "string" ? shard.kv.put(key, value) : shard.kv.putMany(key)),
             setAlarm: async (scheduledTime) => {
                 await shard.shard.alarms.set(scheduledTime);
             },

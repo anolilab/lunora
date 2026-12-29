@@ -913,12 +913,13 @@ const createNodeR2Bucket = (options: NodeR2BucketOptions): R2BucketLike => {
                 const filePath = join(directory, encodeKey(key));
 
                 // eslint-disable-next-line no-await-in-loop -- one file at a time, as the prune below walks shared parents
-                await unlinkIfPresent(filePath);
-                // Starting at the key's own path, not its parent: the key may itself
-                // be an empty directory left by an earlier prefix, and the unlink
-                // above reads that as "no object here" rather than removing it.
-                // eslint-disable-next-line no-await-in-loop -- see above
-                await pruneEmptyDirectories(filePath, directory);
+                await withKeyLock(key, async () => {
+                    await unlinkIfPresent(filePath);
+                    // Starting at the key's own path, not its parent: the key may itself
+                    // be an empty directory left by an earlier prefix, and the unlink
+                    // above reads that as "no object here" rather than removing it.
+                    await pruneEmptyDirectories(filePath, directory);
+                });
             }
         },
 
@@ -1135,25 +1136,20 @@ const createNodeR2Bucket = (options: NodeR2BucketOptions): R2BucketLike => {
 
             const onlyIf = putOptions?.onlyIf;
 
-            if (onlyIf !== undefined) {
-                // A conditional put is checked and published under a per-key lock,
-                // so two of them in this process cannot both pass the check.
-                return withKeyLock(key, async () => {
-                    if (!(await meetsCondition(filePath, directory, onlyIf))) {
-                        await unlinkIfPresent(temporaryPath);
+            // Every publication and delete of a key shares one lock: a conditional
+            // write must not check the ETag while an ordinary write or delete lands
+            // between the check and the rename.
+            return withKeyLock(key, async () => {
+                if (onlyIf !== undefined && !(await meetsCondition(filePath, directory, onlyIf))) {
+                    await unlinkIfPresent(temporaryPath);
 
-                        return null; // eslint-disable-line unicorn/no-null -- the R2 binding answers `null` for a missing object
-                    }
+                    return null; // eslint-disable-line unicorn/no-null -- the R2 binding answers `null` for a missing object
+                }
 
-                    await publish(temporaryPath, filePath, key);
+                await publish(temporaryPath, filePath, key);
 
-                    return toObject(key, meta);
-                });
-            }
-
-            await publish(temporaryPath, filePath, key);
-
-            return toObject(key, meta);
+                return toObject(key, meta);
+            });
         }) as R2BucketLike["put"],
     };
 };

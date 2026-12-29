@@ -529,7 +529,7 @@ describe("legacy-id migration eviction (memory + D1)", () => {
         // different PK from the new `wp2_` id, so `ON CONFLICT(id)` never touches it.
         const legacyId = legacyWebPushId(endpoint);
 
-        await store.put({ createdAt: 1, endpoint, id: legacyId, keys: webPushSub.keys, kind: "web-push", lastSeenAt: 1, userId: "u1" });
+        await store.put({ createdAt: 1, endpoint, id: legacyId, keys: webPushSub.keys, kind: "web-push", lastSeenAt: 1, revision: 0, userId: "u1" });
 
         await expect(store.get(legacyId)).resolves.toBeDefined();
 
@@ -555,7 +555,7 @@ describe("legacy-id migration eviction (memory + D1)", () => {
         const { endpoint } = webPushSub;
         const legacyId = legacyWebPushId(endpoint);
 
-        await store.put({ createdAt: 1, endpoint, id: legacyId, keys: webPushSub.keys, kind: "web-push", lastSeenAt: 1, userId: null });
+        await store.put({ createdAt: 1, endpoint, id: legacyId, keys: webPushSub.keys, kind: "web-push", lastSeenAt: 1, revision: 0, userId: null });
 
         await store.put(normalizeRegisterInput({ subscription: webPushSub, userId: "u1" }, 2));
 
@@ -570,7 +570,7 @@ describe("legacy-id migration eviction (memory + D1)", () => {
         const token = "device-token-legacy";
         const legacyId = legacyFcmId(token);
 
-        await store.put({ createdAt: 1, id: legacyId, kind: "fcm", lastSeenAt: 1, token, userId: "u2" });
+        await store.put({ createdAt: 1, id: legacyId, kind: "fcm", lastSeenAt: 1, revision: 0, token, userId: "u2" });
 
         const current = await store.put(normalizeRegisterInput({ kind: "fcm", token, userId: "u2" }, 2));
 
@@ -735,6 +735,27 @@ describe("re-register status parity (memory + D1)", () => {
     });
 });
 
+describe("registration revision parity (memory + D1)", () => {
+    const stores: ReadonlyArray<readonly [string, () => ReturnType<typeof memorySubscriptionStore>]> = [
+        ["memory", () => memorySubscriptionStore()],
+        ["d1", () => d1SubscriptionStore(fakeD1())],
+    ];
+
+    it.each(stores)("advances the revision on a same-millisecond re-register and fences pruning (%s)", async (_name, makeStore) => {
+        expect.hasAssertions();
+
+        const store = makeStore();
+        const first = await store.put(normalizeRegisterInput({ subscription: webPushSub, userId: "u1" }, 100));
+        const second = await store.put(normalizeRegisterInput({ subscription: webPushSub, userId: "u1" }, 100));
+
+        expect(second.revision).toBe(first.revision + 1);
+
+        await expect(store.deleteIfUnchanged(first.id, first.revision)).resolves.toBe(false);
+        await expect(store.get(first.id)).resolves.toMatchObject({ revision: second.revision });
+        await expect(store.deleteIfUnchanged(second.id, second.revision)).resolves.toBe(true);
+    });
+});
+
 describe("put ownership parity (memory + D1)", () => {
     const stores: ReadonlyArray<readonly [string, () => ReturnType<typeof memorySubscriptionStore>]> = [
         ["memory", () => memorySubscriptionStore()],
@@ -797,6 +818,7 @@ describe("put ownership parity (memory + D1)", () => {
             keys: webPushSub.keys,
             kind: "web-push",
             lastSeenAt: 1,
+            revision: 0,
             userId: "victim",
         });
 

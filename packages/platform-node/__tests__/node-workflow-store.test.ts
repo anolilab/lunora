@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createNodeWorkflowStore } from "../src/node-workflow-store";
 
@@ -113,6 +113,73 @@ describe("createNodeWorkflowStore", () => {
         await expect(store.acquire!("run-1", "token-a", 0)).resolves.toBe(true);
         await expect(store.acquire!("run-1", "token-b", 60_000)).resolves.toBe(true);
         await expect(store.acquire!("run-1", "token-c", 60_000)).resolves.toBe(false);
+    });
+
+    it("forgets an alias claim only when it published the deleted run", async () => {
+        expect.assertions(2);
+
+        const store = createNodeWorkflowStore(new Database(freshPath()));
+
+        await store.claimAlias("caller", "token", "greet");
+        await store.setAliasRun("caller", "token", "run-1");
+
+        await store.forgetAlias("caller", "run-2");
+
+        await expect(store.aliasClaim("caller")).resolves.toMatchObject({ runId: "run-1", status: "published" });
+
+        await store.forgetAlias("caller", "run-1");
+
+        await expect(store.aliasClaim("caller")).resolves.toBeUndefined();
+    });
+
+    it("renews an unpublished alias claim's lease without publishing it", async () => {
+        expect.assertions(3);
+
+        vi.useFakeTimers();
+
+        try {
+            const store = createNodeWorkflowStore(new Database(freshPath()));
+
+            vi.setSystemTime(0);
+
+            await expect(store.claimAlias("caller", "first", "greet")).resolves.toStrictEqual({ status: "claimed" });
+
+            vi.setSystemTime(20_000);
+
+            await expect(store.renewAlias("caller", "first")).resolves.toBe(true);
+
+            vi.setSystemTime(40_000);
+
+            await expect(store.claimAlias("caller", "second", "greet")).resolves.toStrictEqual({ status: "pending" });
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("publishes a recorded candidate run on takeover after the claim lease expired", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers();
+
+        try {
+            const store = createNodeWorkflowStore(new Database(freshPath()));
+
+            vi.setSystemTime(0);
+            await store.claimAlias("caller", "token", "greet");
+            await store.save(run({ runId: "run-9" }));
+
+            await expect(store.recordAliasRun("caller", "token", "run-9")).resolves.toBe(true);
+
+            vi.setSystemTime(31_000);
+
+            await expect(store.claimAlias("caller", "next", "greet")).resolves.toStrictEqual({
+                definitionId: "greet",
+                runId: "run-9",
+                status: "published",
+            });
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("delete drops the lease with the run", async () => {

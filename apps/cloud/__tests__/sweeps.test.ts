@@ -389,6 +389,7 @@ describe(usageRollbackPorts, () => {
             organizationId: "org_a",
             periodStart: 777,
             quantity: 12,
+            usageKey: "readback:cloudflare-wfp:default:requests:requests:100:900:dep_a:",
             windowEnd: 900,
             windowStart: 100,
         });
@@ -498,8 +499,8 @@ describe(usageRollbackPorts, () => {
 
     it("inserts the scope's checkpoint row on its first advance and patches it after", async () => {
         const insert = vi.fn<ControlPlaneDatabase["insert"]>(() => Promise.resolve("cp_new"));
-        const patch = vi.fn<ControlPlaneDatabase["patch"]>(() => Promise.resolve(undefined));
-        const first = fakeControlPlaneDb({ deployments: [], usageCheckpoints: [] }, { insert, patch });
+        const patchIf = vi.fn<NonNullable<ControlPlaneDatabase["patchIf"]>>(() => Promise.resolve({ applied: true }));
+        const first = fakeControlPlaneDb({ deployments: [], usageCheckpoints: [] }, { insert, patchIf });
 
         const firstPorts = await usageRollbackPorts(first, source([], "acct_1"), {
             attribution: () => undefined,
@@ -511,11 +512,11 @@ describe(usageRollbackPorts, () => {
         await firstPorts.setCheckpoint(4242);
 
         expect(insert).toHaveBeenCalledWith("usageCheckpoints", { readAtMs: 4242, scopeKey: "acct_1", target: "cloudflare-wfp", updatedAt: 1000 });
-        expect(patch).not.toHaveBeenCalled();
+        expect(patchIf).not.toHaveBeenCalled();
 
         const later = fakeControlPlaneDb(
             { deployments: [], usageCheckpoints: [{ _id: "cp_1", readAtMs: 4242, scopeKey: "acct_1", target: "cloudflare-wfp" }] },
-            { insert, patch },
+            { insert, patchIf },
         );
 
         const laterPorts = await usageRollbackPorts(later, source([], "acct_1"), {
@@ -527,7 +528,39 @@ describe(usageRollbackPorts, () => {
 
         await laterPorts.setCheckpoint(5000);
 
-        expect(patch).toHaveBeenCalledWith("usageCheckpoints", "cp_1", { readAtMs: 5000, updatedAt: 2000 });
+        expect(patchIf).toHaveBeenCalledWith("usageCheckpoints", "cp_1", {
+            patch: { readAtMs: 5000, updatedAt: 2000 },
+            where: { readAtMs: 4242 },
+        });
+    });
+
+    it("aborts every later claim after a checkpoint insert race instead of adopting a newer winner", async () => {
+        let checkpointReads = 0;
+        const raced = { _id: "cp_winner", readAtMs: 9000, scopeKey: "acct_1", target: "cloudflare-wfp" };
+        const database = fakeControlPlaneDb(
+            { deployments: [] },
+            {
+                findMany: (...args) => {
+                    if (args[0] === "usageCheckpoints") {
+                        checkpointReads += 1;
+
+                        return Promise.resolve({ page: checkpointReads === 1 ? [] : [raced] });
+                    }
+
+                    return Promise.resolve({ page: [] });
+                },
+                insert: () => Promise.reject(new Error("unique constraint")),
+            },
+        );
+        const ports = await usageRollbackPorts(database, source([], "acct_1"), {
+            attribution: () => undefined,
+            family: "requests",
+            now: 10_000,
+            target: "cloudflare-wfp",
+        });
+
+        await expect(ports.setCheckpoint(10_000)).resolves.toBe(false);
+        await expect(ports.setCheckpoint(11_000)).resolves.toBe(false);
     });
 
     it("starts a scope with no checkpoint and no old cell column from nothing (the bootstrap window applies)", async () => {

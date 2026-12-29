@@ -30,6 +30,8 @@ export interface ControlPlaneDatabase {
     ) => Promise<{ continueCursor?: null | string; isDone?: boolean; page: unknown[] }>;
     insert: (table: string, document: Record<string, unknown>) => Promise<unknown>;
     patch: (table: string, id: string, patch: Record<string, unknown>) => Promise<unknown>;
+    /** Compare-and-set patch: applies only while the row matches `where`. */
+    patchIf: (table: string, id: string, args: { patch: Record<string, unknown>; where: Record<string, unknown> }) => Promise<{ applied: boolean }>;
 }
 
 /** Follow `continueCursor` until the store reports `isDone`. Mirrors `lunora/paginate.ts`'s `collectAll`. */

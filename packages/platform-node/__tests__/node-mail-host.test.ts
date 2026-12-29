@@ -2173,7 +2173,7 @@ describe(createNodeMailHost, () => {
             vi.spyOn(statement, "run").mockImplementation(function requeueAfterSettle(this: { source: string }, ...parameters: unknown[]) {
                 const result = run.apply(this, parameters);
 
-                if (this.source === "UPDATE _lunora_queue_messages SET state = 'dead' WHERE id = ?") {
+                if (this.source.startsWith("UPDATE _lunora_queue_messages SET state = 'dead' WHERE id = ?")) {
                     queueMicrotask(() => {
                         requeued.push(...mail.deadLetters.list().map((parked) => mail.deadLetters.requeue(parked.id)));
                     });

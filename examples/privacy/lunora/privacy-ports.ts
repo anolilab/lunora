@@ -7,7 +7,7 @@
  * (`@lunora/privacy/workflow`). The wire format and the method table are the package's.
  */
 import type { ArchivePort, DataPort, Dataset, PrivacyPorts, RequestStore, StorePort } from "@lunora/privacy";
-import { ERASE_BATCH, fromRequestRow, isTerminal, OPEN_STATUSES, toRequestPatch, toRequestRow } from "@lunora/privacy";
+import { ERASE_BATCH, fromRequestRow, isTerminal, matchesClaimGuard, OPEN_STATUSES, toRequestPatch, toRequestRow } from "@lunora/privacy";
 import { LunoraError } from "lunorash/errors";
 
 import type { Doc as Document_ } from "./_generated/dataModel";
@@ -86,14 +86,20 @@ const requestStore = (ctx: LocalContext): RequestStore => {
             return batches.flat().map((row) => fromRequestRow(row));
         },
         // One mutation is one transaction on the shard, so this read and write cannot interleave with another claim.
-        claim: async (id, from, patch) => {
+        claim: async (id, from, patch, guard) => {
             const row = await rowFor(ctx, id);
 
             if (row?.status !== from) {
                 return false;
             }
 
-            await writerOf(ctx).patch("privacy_requests", row._id, toRequestPatch(patch));
+            const record = fromRequestRow(row);
+
+            if (guard !== undefined && !matchesClaimGuard(record, guard)) {
+                return false;
+            }
+
+            await writerOf(ctx).patch("privacy_requests", row._id, toRequestPatch(patch, record));
 
             return true;
         },
@@ -101,7 +107,7 @@ const requestStore = (ctx: LocalContext): RequestStore => {
             const row = await rowFor(ctx, id);
 
             if (row !== undefined) {
-                await writerOf(ctx).patch("privacy_requests", row._id, toRequestPatch(patch));
+                await writerOf(ctx).patch("privacy_requests", row._id, toRequestPatch(patch, fromRequestRow(row)));
             }
         },
     };

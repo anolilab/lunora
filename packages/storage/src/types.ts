@@ -66,6 +66,16 @@ export interface UploadOptions {
     customMetadata?: Record<string, string>;
 
     /**
+     * Optional compare-and-swap preconditions for a keyed upload. `ifNoneMatch`
+     * refuses when an object already exists (create-only); `ifMatch` requires the
+     * current ETag to match. Without either, a keyed upload is an ordinary
+     * replace, matching object-store semantics.
+     */
+    ifMatch?: string;
+
+    ifNoneMatch?: boolean;
+
+    /**
      * Maximum body size in bytes. For `ArrayBuffer`/`Blob` sources the length is
      * known up front and rejected before the upload starts.
      *

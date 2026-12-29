@@ -379,10 +379,16 @@ export const markVerified = internalMutation
         if (event !== null) {
             const project = (await context.db.get("projects", existing.projectId)) as null | { name?: string };
 
-            await enqueueNotification(context, existing.organizationId, event, {
-                detail: domainNotificationDetail(event, existing.hostname),
-                project: project?.name ?? "project",
-            });
+            await enqueueNotification(
+                context,
+                existing.organizationId,
+                event,
+                {
+                    detail: domainNotificationDetail(event, existing.hostname),
+                    project: project?.name ?? "project",
+                },
+                `${event}:${id}:${String(existing.updatedAt ?? existing.createdAt)}:${String(existing.verifiedAt ?? "unverified")}`,
+            );
         }
     });
 

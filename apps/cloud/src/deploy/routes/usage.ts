@@ -117,10 +117,19 @@ export const handleUsageRoute = async (request: Request, environment: RouterEnv)
     const organizationId = nonEmptyString(usage?.["organizationId"]);
     const kind = nonEmptyString(usage?.["kind"]);
     const deploymentId = usage?.["deploymentId"];
+    const idempotencyKey = usage?.["idempotencyKey"];
     const quantity = usage?.["quantity"];
     const periodStart = usage?.["periodStart"];
 
-    if (!deployKey || !organizationId || !kind || typeof quantity !== "number" || typeof periodStart !== "number" || !isOptionalString(deploymentId)) {
+    if (
+        !deployKey ||
+        !organizationId ||
+        !kind ||
+        typeof quantity !== "number" ||
+        typeof periodStart !== "number" ||
+        !isOptionalString(deploymentId) ||
+        !isOptionalString(idempotencyKey)
+    ) {
         return jsonError(400, "deployKey, organizationId and kind are required strings, quantity and periodStart numbers");
     }
 
@@ -128,6 +137,7 @@ export const handleUsageRoute = async (request: Request, environment: RouterEnv)
         const id = await context.runMutation<string>(api.usage.ingest, {
             deploymentId,
             deployKey,
+            ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
             // Which meters exist is the mutation's validator to decide.
             kind,
             organizationId,

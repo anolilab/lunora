@@ -257,6 +257,12 @@ interface PrivacyWorkflowContext {
 }
 ```
 
+### `RequestClaimGuard` (type)
+
+```ts
+type RequestClaimGuard = Partial<Pick<RequestRecord, "extendedDueAt">>;
+```
+
 ### `RequestRecord` (interface)
 
 ```ts
@@ -285,6 +291,7 @@ interface RequestRow {
     readonly expiresAt?: number;
     readonly extendedDueAt?: number;
     readonly nothingErased?: boolean;
+    readonly openKey?: null | string;
     readonly reason?: string;
     readonly receivedAt: number;
     readonly requestId: string;
@@ -306,7 +313,7 @@ type RequestStatus = (typeof REQUEST_STATUSES)[number];
 ```ts
 interface RequestStore {
     addEvent: (requestId: string, at: Date, kind: string, detail?: string) => Promise<void>;
-    claim: (id: string, from: RequestStatus, patch: Partial<Omit<RequestRecord, "id">>) => Promise<boolean>;
+    claim: (id: string, from: RequestStatus, patch: Partial<Omit<RequestRecord, "id">>, guard?: Partial<Pick<RequestRecord, "extendedDueAt">>) => Promise<boolean>;
     findOpen: (subjectId: string, type: RequestType) => Promise<RequestRecord | undefined>;
     get: (id: string) => Promise<RequestRecord | undefined>;
     insert: (record: RequestRecord) => Promise<void>;
@@ -472,6 +479,12 @@ const fromRequestRow: (row: RequestRow) => RequestRecord;
 const isTerminal: (status: RequestStatus) => boolean;
 ```
 
+### `matchesClaimGuard` (const)
+
+```ts
+const matchesClaimGuard: (record: Partial<RequestClaimGuard>, guard: RequestClaimGuard) => boolean;
+```
+
 ### `privacyExtension` (const)
 
 ```ts
@@ -495,7 +508,7 @@ const storageObjectsDataset: (prefix: (subjectId: string) => string) => Dataset;
 ### `toRequestPatch` (const)
 
 ```ts
-const toRequestPatch: (patch: Partial<Omit<RequestRecord, "id">>) => Partial<Omit<RequestRow, "requestId">>;
+const toRequestPatch: (patch: Partial<Omit<RequestRecord, "id">>, current?: RequestRecord) => Partial<Omit<RequestRow, "requestId">>;
 ```
 
 ### `toRequestRow` (const)

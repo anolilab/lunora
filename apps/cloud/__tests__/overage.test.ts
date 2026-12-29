@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { CreditsLedgerPort, OverageFleetPorts, OverageOrgInput } from "../src/billing/overage";
-import { includedUsageFor, overageCreditsOwed, planOverageDebit, reconcileAllOverages, reconcileOverage } from "../src/billing/overage";
+import {
+    includedUsageFor,
+    overageCreditsOwed,
+    planOverageDebit,
+    reconcileAllOverages,
+    reconcileOverage,
+    WatermarkClaimLostError,
+} from "../src/billing/overage";
 
 /** Prepaid-credits overage billing on Creem. */
 
@@ -119,6 +126,12 @@ describe(reconcileOverage, () => {
         const ledger: CreditsLedgerPort = { balance: () => Promise.resolve(500), debit: () => Promise.reject(new Error("must not be called")) };
 
         await expect(reconcileOverage(input, ledger, () => Promise.reject(new Error("d1 down")))).rejects.toThrow("d1 down");
+    });
+
+    it("does not debit when another run already advanced the watermark", async () => {
+        const ledger: CreditsLedgerPort = { balance: () => Promise.resolve(500), debit: () => Promise.reject(new Error("must not be called")) };
+
+        await expect(reconcileOverage(input, ledger, () => Promise.reject(new WatermarkClaimLostError()))).resolves.toStrictEqual({ status: "none" });
     });
 });
 

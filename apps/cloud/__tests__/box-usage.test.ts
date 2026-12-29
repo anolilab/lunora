@@ -123,6 +123,7 @@ describe("recording a box's usage report", () => {
                 periodStart: periodStartOf(windowStart),
                 placementRef: "box_1",
                 quantity: 42,
+                usageKey: `box:box_1:${String(windowStart)}:dep_web:requests`,
                 windowEnd: windowStart + MINUTE,
                 windowStart,
             },
@@ -164,8 +165,9 @@ describe("recording a box's usage report", () => {
         await expect(recordBoxReport(store, BOX, report(NOW - MINUTE, [...junk, { alias: "web", requests: 5 }]), NOW)).resolves.toStrictEqual({
             recorded: 1,
         });
-        // The duplicate check, the box's projects, and that one project's live deployments.
-        expect(reads()).toBe(3);
+        // The duplicate check, the box's projects, that one project's live
+        // deployments, and the per-alias usage-key dedupe lookup.
+        expect(reads()).toBe(4);
     });
 
     it("counts nothing for an alias whose project is in another organization", async () => {

@@ -74,10 +74,16 @@ export const onEnter = async (context: MutationContext, id: Id<"deployments">, e
             reference: existing.scriptName,
         });
 
-        await enqueueNotification(context, existing.organizationId, "deployment.failed", {
-            detail: "Open the deployment in the dashboard for its log.",
-            project: await projectNameOf(context, existing.projectId),
-        });
+        await enqueueNotification(
+            context,
+            existing.organizationId,
+            "deployment.failed",
+            {
+                detail: "Open the deployment in the dashboard for its log.",
+                project: await projectNameOf(context, existing.projectId),
+            },
+            `deployment.failed:${id}:${existing.status}`,
+        );
     }
 };
 

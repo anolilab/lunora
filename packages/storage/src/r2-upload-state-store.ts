@@ -229,6 +229,23 @@ class R2UploadStateStore extends MetaStorage {
         await this.bucket.delete(this.getMetaName(id));
     }
 
+    /** Delete the state only while the live lease still carries `token`. */
+    public async deleteLeased(id: string, token: string): Promise<void> {
+        const stored = await this.read(id);
+
+        if (stored === undefined) {
+            return;
+        }
+
+        const { lock } = stored.state.upload;
+
+        if (lock?.token !== token || lock.expiresAt <= Date.now()) {
+            throwErrorCode(ERRORS.FILE_CONFLICT, "This request's lease on the upload expired; resume from the current offset");
+        }
+
+        await this.bucket.delete(this.getMetaName(id));
+    }
+
     private async load(id: string): Promise<{ etag: string; state: UploadState | undefined } | undefined> {
         const object = await this.bucket.get(this.getMetaName(id));
 

@@ -95,6 +95,8 @@ export interface BookedRefund {
 
 export interface PaymentSession {
     readonly amount: Money;
+    /** Webhook events recorded atomically as applied to this row; store-maintained replay guard. */
+    readonly appliedEventIds?: ReadonlyArray<string>;
 
     /**
      * The refunds counted in {@link PaymentSession.refundedAmount}, oldest first; absent means none recorded. A refund
@@ -131,6 +133,8 @@ export interface PaymentSession {
 }
 
 export interface Subscription {
+    /** Webhook events recorded atomically as applied to this row; store-maintained replay guard. */
+    readonly appliedEventIds?: ReadonlyArray<string>;
     readonly cancelAtPeriodEnd: boolean;
     readonly createdAt: number;
     readonly currentPeriodEnd?: number;
@@ -592,6 +596,7 @@ export interface ApplyResult {
         | "invalid_refund_amount"
         | "ok"
         | "orphaned"
+        | "processing"
         | "stale"
         | "unhandled"
         | "unstorable";

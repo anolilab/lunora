@@ -1,5 +1,6 @@
 import { LunoraError } from "@lunora/errors";
 
+import { getBroadcastInflight } from "./broadcast-inflight";
 import { DEFAULT_PUSH_CONCURRENCY, mapWithConcurrency } from "./map-with-concurrency";
 import { isGoneError, kindOfId } from "./subscriptions/normalize";
 import type { BroadcastOutcome, BroadcastResult, LunoraPush, PushContent, SubscriptionFilter } from "./types";
@@ -12,6 +13,8 @@ import type { BroadcastOutcome, BroadcastResult, LunoraPush, PushContent, Subscr
  * {@link runPushBroadcastPage}'s continuation semantics).
  */
 interface PushBroadcastJob {
+    /** Identity of this enqueued delivery, retained across broker redelivery of the same message. */
+    deliveryId?: string;
     /** Subscription filter (which devices/users to target; `filter.after` resumes a paged broadcast). */
     filter?: SubscriptionFilter;
     /** The push payload to deliver (the `to` target is derived per subscription). */
@@ -121,8 +124,8 @@ interface QueueProducerLike {
  * await enqueuePushBroadcast(ctx.queues.push, { payload: { body: "…", title: "New drop" } });
  * ```
  */
-const enqueuePushBroadcast = (queue: QueueProducerLike, job: Omit<PushBroadcastJob, "type">): Promise<void> =>
-    queue.send({ ...job, type: "lunora.push.broadcast" });
+const enqueuePushBroadcast = (queue: QueueProducerLike, job: Omit<PushBroadcastJob, "deliveryId" | "type">): Promise<void> =>
+    queue.send({ ...job, deliveryId: crypto.randomUUID(), type: "lunora.push.broadcast" });
 
 /**
  * The filter for the next message of a paged broadcast, or `undefined` when the
@@ -276,6 +279,10 @@ const jobProblem = (job: unknown): string | undefined => {
         return `\`type\` is not "lunora.push.broadcast"`;
     }
 
+    if (job["deliveryId"] !== undefined && (typeof job["deliveryId"] !== "string" || job["deliveryId"] === "")) {
+        return "`deliveryId` is not a non-empty string";
+    }
+
     const { payload } = job;
 
     if (!isPlainObject(payload)) {
@@ -349,6 +356,11 @@ const jobProblem = (job: unknown): string | undefined => {
  * check matters beyond tidiness: `retryIds: {}` would otherwise broadcast to the whole audience,
  * and `retryIds: "abc"` would send to each character.
  */
+// Concurrent deliveries of the same queue page in one isolate share one execution:
+// the broadcast page has no durable per-recipient claim, so two overlapping runs
+// would send every push twice. The registry lives on the shared notify runtime
+// (one per definition/env), so fresh per-request facades still coalesce while
+// separate deployments stay isolated.
 const runPushBroadcastPage = async (push: LunoraPush, job: PushBroadcastJob): Promise<PushBroadcastPageOutcome> => {
     // The parameter is typed, but a queue body is whatever was enqueued.
     const problem = jobProblem(job);
@@ -357,17 +369,37 @@ const runPushBroadcastPage = async (push: LunoraPush, job: PushBroadcastJob): Pr
         throw new LunoraError("VALIDATION_ERROR", `@lunora/notify: malformed push broadcast job (${problem})`);
     }
 
-    if (job.retryIds !== undefined && job.retryIds.length > 0) {
-        return runRetryIds(push, job.payload, job.retryIds);
+    const key = typeof job.deliveryId === "string" && job.deliveryId !== "" ? job.deliveryId : undefined;
+    const running = getBroadcastInflight(push) as Map<string, Promise<PushBroadcastPageOutcome>>;
+    const existing = key === undefined ? undefined : running.get(key);
+
+    if (existing !== undefined) {
+        return existing;
     }
 
-    const page = await push.broadcastPage(job.payload, job.filter);
+    const execution = (async (): Promise<PushBroadcastPageOutcome> => {
+        if (job.retryIds !== undefined && job.retryIds.length > 0) {
+            return runRetryIds(push, job.payload, job.retryIds);
+        }
 
-    return {
-        failedIds: failedIdsOf(page.result.outcomes),
-        nextFilter: continuationFilter(job.filter, page.nextCursor, page.result.total),
-        result: page.result,
-    };
+        const page = await push.broadcastPage(job.payload, job.filter);
+
+        return {
+            failedIds: failedIdsOf(page.result.outcomes),
+            nextFilter: continuationFilter(job.filter, page.nextCursor, page.result.total),
+            result: page.result,
+        };
+    })().finally(() => {
+        if (key !== undefined && running.get(key) === execution) {
+            running.delete(key);
+        }
+    });
+
+    if (key !== undefined) {
+        running.set(key, execution);
+    }
+
+    return execution;
 };
 
 export { enqueuePushBroadcast, runPushBroadcastPage };

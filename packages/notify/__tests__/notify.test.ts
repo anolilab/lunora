@@ -256,7 +256,16 @@ describe("ctx.push lifecycle", () => {
         const { push, store } = setup();
         const legacyId = legacyWebPushId(okSub.endpoint);
 
-        await store.put({ createdAt: 1, endpoint: okSub.endpoint, id: legacyId, keys: okSub.keys, kind: "web-push", lastSeenAt: 1, userId: "victim" });
+        await store.put({
+            createdAt: 1,
+            endpoint: okSub.endpoint,
+            id: legacyId,
+            keys: okSub.keys,
+            kind: "web-push",
+            lastSeenAt: 1,
+            revision: 0,
+            userId: "victim",
+        });
 
         await push.register({ subscription: okSub, userId: "attacker" });
 
@@ -899,13 +908,32 @@ describe("broadcast batches status writes per page", () => {
         expect(rows.find((row) => row.endpoint?.includes("ok-1"))?.lastStatus).toBe("ok");
     });
 
+    it("reports a gone delivery whose row was refreshed as preserved rather than pruned", async () => {
+        expect.assertions(4);
+
+        const inner = memorySubscriptionStore();
+        const store: SubscriptionStore = { ...inner, applyOutcomes: undefined, deleteIfUnchanged: async () => false };
+        const pushProvider = mockPushProvider();
+        const { push } = createNotify(baseDefinition(store), {}, { engine: mockEngine({ push: pushProvider.provider }), silent: true });
+
+        await push.register({ subscription: goneSub });
+
+        const result = await push.broadcast({ body: "hi" });
+
+        expect(result.pruned).toBe(0);
+        expect(result.outcomes).toHaveLength(1);
+        expect(result.outcomes[0]).toMatchObject({ status: "gone" });
+        await expect(store.list()).resolves.toHaveLength(1);
+    });
+
     it("falls back to per-id calls when the store has no applyOutcomes", async () => {
         expect.hasAssertions();
 
         const inner = memorySubscriptionStore();
         const markStatus = vi.fn(inner.markStatus);
         const remove = vi.fn(inner.delete);
-        const store: SubscriptionStore = { ...inner, applyOutcomes: undefined, delete: remove, markStatus };
+        const removeUnchanged = vi.fn(inner.deleteIfUnchanged);
+        const store: SubscriptionStore = { ...inner, applyOutcomes: undefined, delete: remove, deleteIfUnchanged: removeUnchanged, markStatus };
         const { push } = createNotify(baseDefinition(store), {}, { engine: mockEngine({ push: mockPushProvider().provider }), silent: true });
 
         await push.register({ subscription: sub("ok-1") });
@@ -914,7 +942,8 @@ describe("broadcast batches status writes per page", () => {
         await push.broadcast({ body: "b" });
 
         expect(markStatus).toHaveBeenCalledTimes(2);
-        expect(remove).toHaveBeenCalledTimes(1);
+        expect(removeUnchanged).toHaveBeenCalledTimes(1);
+        expect(remove).not.toHaveBeenCalled();
     });
 
     it("a rejecting batch does not fail the broadcast", async () => {

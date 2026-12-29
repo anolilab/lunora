@@ -2,13 +2,14 @@ import { LunoraError } from "@lunora/errors";
 import { getAuthTables } from "better-auth/db";
 
 import { SENSITIVE_FIELDS } from "../../../shared/identity-claims";
+import { withKeyLock } from "../../../shared/keyed-lock";
 import { apiKeyConfigs } from "./api-key-config";
 import { CANONICAL_EMAIL_FIELD, canonicalEmail, canonicalHolders } from "./canonical-email";
 import type { LunoraAuth } from "./create-auth";
 import findAll from "./find-all";
 // Aliased: this module exposes methods of the same names, and a method body
 // calling an identically-named import is a needless double-take.
-import { createSignUpInvitation as issueSignUpInvitation, INVITATION_MODEL, isUsableInvitation } from "./invite-only";
+import { createSignUpInvitation as issueSignUpInvitation, hashSignUpInvitationToken, INVITATION_MODEL, isUsableInvitation } from "./invite-only";
 
 /**
  * A timestamp as it leaves the admin API: epoch-ms (better-auth stores `Date`s,
@@ -1217,18 +1218,56 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
             return undefined;
         }
 
-        await plane.createSignUpInvitation({ email, expiresInSeconds: ENSURE_INVITATION_TTL_SECONDS });
+        const issued = await plane.createSignUpInvitation({ email, expiresInSeconds: ENSURE_INVITATION_TTL_SECONDS });
+        // eslint-disable-next-line unicorn/no-null -- an unspent invitation stores SQL NULL for acceptedAt
+        const issuedAcceptedAt = (issued.acceptedAt ?? null) as null | string | number | boolean | Date;
+        const issuedTokenHash = await hashSignUpInvitationToken(issued.token ?? "");
 
         if (prior === null) {
-            return async () => plane.revokeSignUpInvitation({ email });
+            return async () => {
+                await withContext(async (context_) => {
+                    await context_.adapter.delete({
+                        model: INVITATION_MODEL,
+                        where: [
+                            { field: "email", value: email },
+                            { connector: "AND", field: "acceptedAt", value: issuedAcceptedAt },
+                            ...(typeof issuedTokenHash === "string" ? [{ connector: "AND" as const, field: "tokenHash", value: issuedTokenHash }] : []),
+                        ],
+                    });
+                });
+            };
         }
 
-        const { acceptedAt, expiresAt, invitedBy, tokenHash } = prior;
+        const {
+            acceptedAt: priorAcceptedAt,
+            expiresAt: priorExpiresAt,
+            invitedBy: priorInvitedBy,
+            tokenHash: priorTokenHash,
+        } = prior as {
+            acceptedAt: Date | null;
+            expiresAt: Date;
+            invitedBy: null | string;
+            tokenHash: string;
+        };
 
         return async () => {
-            await withContext(async (context_) =>
-                context_.adapter.update({ model: INVITATION_MODEL, update: { acceptedAt, expiresAt, invitedBy, tokenHash }, where }),
-            );
+            if (typeof issuedTokenHash !== "string") {
+                return;
+            }
+
+            await withContext(async (context_) => {
+                await context_.adapter.update({
+                    model: INVITATION_MODEL,
+                    update: { acceptedAt: priorAcceptedAt, expiresAt: priorExpiresAt, invitedBy: priorInvitedBy, tokenHash: priorTokenHash },
+                    // Only restore the row our own invitation write produced: a
+                    // concurrent acceptance or re-invite has already moved on.
+                    where: [
+                        { field: "email", value: email },
+                        { connector: "AND", field: "tokenHash", value: issuedTokenHash },
+                        { connector: "AND", field: "acceptedAt", value: issuedAcceptedAt },
+                    ],
+                });
+            });
         };
     };
 
@@ -1829,38 +1868,57 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
                 await context_.internalAdapter.updateUser(userId, { twoFactorEnabled: false });
             }),
 
-        impersonateUser: ({ userId }) =>
-            withContext(async (context_) => {
-                const user = await context_.internalAdapter.findUserById(userId);
+        impersonateUser: (() => {
+            const inflight = new Map<string, Promise<ImpersonationResult>>();
 
-                if (!user) {
-                    throw new LunoraAuthAdminError("user not found", "USER_NOT_FOUND");
+            return ({ userId }: { userId: string }): Promise<ImpersonationResult> => {
+                const running = inflight.get(userId);
+
+                if (running !== undefined) {
+                    return running;
                 }
 
-                const rawSeconds = options.impersonationSeconds;
-                let ttlSeconds = DEFAULT_IMPERSONATION_SECONDS;
+                const execution = withContext(async (context_) => {
+                    const user = await context_.internalAdapter.findUserById(userId);
 
-                if (rawSeconds !== undefined) {
-                    if (!Number.isInteger(rawSeconds) || !Number.isFinite(rawSeconds) || rawSeconds <= 0) {
-                        throw new LunoraAuthAdminError("impersonationSeconds must be a positive finite integer", "INVALID_IMPERSONATION_SECONDS");
+                    if (!user) {
+                        throw new LunoraAuthAdminError("user not found", "USER_NOT_FOUND");
                     }
 
-                    ttlSeconds = Math.min(rawSeconds, MAX_IMPERSONATION_SECONDS);
-                }
-                const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
-                const session = await context_.internalAdapter.createSession(
-                    userId,
-                    true,
-                    { expiresAt, impersonatedBy: options.impersonatedBy ?? userId },
-                    true,
-                );
+                    const rawSeconds = options.impersonationSeconds;
+                    let ttlSeconds = DEFAULT_IMPERSONATION_SECONDS;
 
-                return {
-                    expiresAt: session.expiresAt instanceof Date ? session.expiresAt.getTime() : expiresAt.getTime(),
-                    token: session.token,
-                    user: toUser(user),
-                };
-            }),
+                    if (rawSeconds !== undefined) {
+                        if (!Number.isInteger(rawSeconds) || !Number.isFinite(rawSeconds) || rawSeconds <= 0) {
+                            throw new LunoraAuthAdminError("impersonationSeconds must be a positive finite integer", "INVALID_IMPERSONATION_SECONDS");
+                        }
+
+                        ttlSeconds = Math.min(rawSeconds, MAX_IMPERSONATION_SECONDS);
+                    }
+                    const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
+                    const session = await context_.internalAdapter.createSession(
+                        userId,
+                        true,
+                        { expiresAt, impersonatedBy: options.impersonatedBy ?? userId },
+                        true,
+                    );
+
+                    return {
+                        expiresAt: session.expiresAt instanceof Date ? session.expiresAt.getTime() : expiresAt.getTime(),
+                        token: session.token,
+                        user: toUser(user),
+                    };
+                }).finally(() => {
+                    if (inflight.get(userId) === execution) {
+                        inflight.delete(userId);
+                    }
+                });
+
+                inflight.set(userId, execution);
+
+                return execution;
+            };
+        })(),
 
         listAccounts: ({ userId }) =>
             withContext(async (context_) => {
@@ -2148,45 +2206,54 @@ const createAuthAdmin = (auth: LunoraAuth, options: CreateAuthAdminOptions = {})
             }),
 
         setUserPassword: ({ newPassword, userId }) =>
-            withContext(async (context_) => {
-                assertPasswordLength(context_, newPassword);
+            withKeyLock(userId, () =>
+                withContext(async (context_) => {
+                    assertPasswordLength(context_, newPassword);
 
-                // Existence first: hashing is a deliberately expensive KDF, and an
-                // unknown user should not be able to make the admin plane pay it.
-                if (!(await context_.internalAdapter.findUserById(userId))) {
-                    throw new LunoraAuthAdminError("user not found", "USER_NOT_FOUND");
-                }
+                    // Existence first: hashing is a deliberately expensive KDF, and an
+                    // unknown user should not be able to make the admin plane pay it.
+                    if (!(await context_.internalAdapter.findUserById(userId))) {
+                        throw new LunoraAuthAdminError("user not found", "USER_NOT_FOUND");
+                    }
 
-                // `updatePassword` is an updateMany filtered on `providerId: "credential"`
-                // — zero matching rows is a silent no-op. A user created without a
-                // password (or via OAuth) has no credential account yet, so create it.
-                const accounts = await context_.internalAdapter.findAccounts(userId);
-                const hasCredential = accounts.some((account) => account.providerId === "credential");
+                    // `updatePassword` is an updateMany filtered on `providerId: "credential"`
+                    // — zero matching rows is a silent no-op. A user created without a
+                    // password (or via OAuth) has no credential account yet, so create it.
+                    const accounts = await context_.internalAdapter.findAccounts(userId);
+                    let hasCredential = false;
 
-                // Creating one on a deployment with email+password turned off would
-                // plant a password login that goes live the day the feature is enabled.
-                // Rotating an EXISTING credential stays allowed — that account was a
-                // deliberate act whenever it was made.
-                if (!hasCredential && context_.options.emailAndPassword?.enabled !== true) {
-                    throw new LunoraAuthAdminError("email/password sign-in is disabled for this deployment", "EMAIL_PASSWORD_DISABLED");
-                }
+                    for (const account of accounts) {
+                        if (account.providerId === "credential") {
+                            hasCredential = true;
+                            break;
+                        }
+                    }
 
-                const hashed = await context_.password.hash(newPassword);
+                    // Creating one on a deployment with email+password turned off would
+                    // plant a password login that goes live the day the feature is enabled.
+                    // Rotating an EXISTING credential stays allowed — that account was a
+                    // deliberate act whenever it was made.
+                    if (!hasCredential && context_.options.emailAndPassword?.enabled !== true) {
+                        throw new LunoraAuthAdminError("email/password sign-in is disabled for this deployment", "EMAIL_PASSWORD_DISABLED");
+                    }
 
-                if (hasCredential) {
-                    await context_.internalAdapter.updatePassword(userId, hashed);
-                } else {
-                    await context_.internalAdapter.linkAccount({
-                        // Same shape as the create-user path above: `accountId`, no
-                        // `issuer`, and not the `providerAccountId` 1.7.0's prereleases
-                        // briefly used.
-                        accountId: userId,
-                        password: hashed,
-                        providerId: "credential",
-                        userId,
-                    });
-                }
-            }),
+                    const hashed = await context_.password.hash(newPassword);
+
+                    if (hasCredential) {
+                        await context_.internalAdapter.updatePassword(userId, hashed);
+                    } else {
+                        await context_.internalAdapter.linkAccount({
+                            // Same shape as the create-user path above: `accountId`, no
+                            // `issuer`, and not the `providerAccountId` 1.7.0's prereleases
+                            // briefly used.
+                            accountId: userId,
+                            password: hashed,
+                            providerId: "credential",
+                            userId,
+                        });
+                    }
+                }),
+            ),
 
         unbanUser: ({ userId }) =>
             withContext(async (context_) => {

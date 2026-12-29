@@ -8,6 +8,7 @@
  */
 import { LunoraError } from "@lunora/errors";
 
+import { withKeyLock } from "../../../shared/keyed-lock";
 import type { DeadlinePolicy } from "./deadlines";
 import { DEFAULT_DEADLINES, dueAt, extendedDueAt } from "./deadlines";
 import type { RequestStatus, RequestType } from "./lifecycle";
@@ -40,7 +41,12 @@ interface RequestStore {
      * Apply the patch only if the request still holds `from`, and report whether it did. The host must
      * make the check and the write one step, so two callers that both read `from` cannot both win.
      */
-    claim: (id: string, from: RequestStatus, patch: Partial<Omit<RequestRecord, "id">>) => Promise<boolean>;
+    claim: (
+        id: string,
+        from: RequestStatus,
+        patch: Partial<Omit<RequestRecord, "id">>,
+        guard?: Partial<Pick<RequestRecord, "extendedDueAt">>,
+    ) => Promise<boolean>;
     /** The subject's request of this type that is not yet terminal, if any. */
     findOpen: (subjectId: string, type: RequestType) => Promise<RequestRecord | undefined>;
     get: (id: string) => Promise<RequestRecord | undefined>;
@@ -84,32 +90,45 @@ const openRequest = async (
         throw new LunoraError("PRIVACY_SESSION_NOT_FRESH", "Sign in again to request erasure.");
     }
 
-    const open = await store.findOpen(input.subjectId, input.type);
+    return withKeyLock(`${input.subjectId}\u0000${input.type}`, async () => {
+        const open = await store.findOpen(input.subjectId, input.type);
 
-    // A terminal request the app's store still returns (an expired export) does not block a new one.
-    if (open !== undefined && !isTerminal(open.status)) {
-        throw new LunoraError("PRIVACY_REQUEST_OPEN", `This subject already has an open ${input.type} request.`);
-    }
+        // A terminal request the app's store still returns (an expired export) does not block a new one.
+        if (open !== undefined && !isTerminal(open.status)) {
+            throw new LunoraError("PRIVACY_REQUEST_OPEN", `This subject already has an open ${input.type} request.`);
+        }
 
-    const { erasure } = input;
-    const due = dueAt(input.now, input.deadlines ?? DEFAULT_DEADLINES);
-    const starts: RequestStatus = input.type === "erasure" && erasure !== undefined && erasure.graceDays > 0 ? "grace" : "received";
-    const record: RequestRecord = {
-        dueAt: due,
-        id: input.id,
-        receivedAt: input.now,
-        status: starts,
-        subjectId: input.subjectId,
-        type: input.type,
-        ...(input.type === "erasure" && erasure !== undefined
-            ? { erasureGraceUntil: erasureGraceUntil(input.now, due, erasure.graceDays, erasure.drainBudgetDays) }
-            : {}),
-    };
+        const { erasure } = input;
+        const due = dueAt(input.now, input.deadlines ?? DEFAULT_DEADLINES);
+        const starts: RequestStatus = input.type === "erasure" && erasure !== undefined && erasure.graceDays > 0 ? "grace" : "received";
+        const record: RequestRecord = {
+            dueAt: due,
+            id: input.id,
+            receivedAt: input.now,
+            status: starts,
+            subjectId: input.subjectId,
+            type: input.type,
+            ...(input.type === "erasure" && erasure !== undefined
+                ? { erasureGraceUntil: erasureGraceUntil(input.now, due, erasure.graceDays, erasure.drainBudgetDays) }
+                : {}),
+        };
 
-    await store.insert(record);
-    await store.addEvent(record.id, input.now, "received");
+        try {
+            await store.insert(record);
+        } catch (error) {
+            const raced = await store.findOpen(input.subjectId, input.type);
 
-    return record;
+            if (raced !== undefined && !isTerminal(raced.status)) {
+                throw new LunoraError("PRIVACY_REQUEST_OPEN", `This subject already has an open ${input.type} request.`);
+            }
+
+            throw error;
+        }
+
+        await store.addEvent(record.id, input.now, "received");
+
+        return record;
+    });
 };
 
 /** Cancel a request the subject may still cancel. */
@@ -142,7 +161,10 @@ const extendRequest = async (store: RequestStore, input: { deadlines?: DeadlineP
 
     const extended = extendedDueAt(record.receivedAt, input.deadlines ?? DEFAULT_DEADLINES);
 
-    await store.update(record.id, { extendedDueAt: extended, reason: input.reason });
+    if (!(await store.claim(record.id, record.status, { extendedDueAt: extended, reason: input.reason }, { extendedDueAt: record.extendedDueAt }))) {
+        throw new LunoraError("UNPROCESSABLE", "This request cannot be extended any more.");
+    }
+
     await store.addEvent(record.id, input.now, "extended", input.reason);
 
     return { ...record, extendedDueAt: extended, reason: input.reason };

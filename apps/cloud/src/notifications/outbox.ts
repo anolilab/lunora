@@ -16,12 +16,14 @@ export const pendingDeliveryRow = <TChannel extends string, TOrganization extend
     message: NotificationMessage,
     organizationId: TOrganization,
     now: number,
+    eventKey?: string,
 ): {
     attempts: number;
     body: string;
     channelId: TChannel;
     createdAt: number;
     event: NotificationMessage["event"];
+    eventKey?: string;
     kind: NotificationKind;
     nextAttemptAt: number;
     organizationId: TOrganization;
@@ -35,6 +37,7 @@ export const pendingDeliveryRow = <TChannel extends string, TOrganization extend
         channelId: channel._id,
         createdAt: now,
         event: message.event,
+        ...(eventKey === undefined ? {} : { eventKey }),
         kind: channel.kind,
         nextAttemptAt: now,
         organizationId,

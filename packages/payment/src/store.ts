@@ -13,17 +13,35 @@ const customerKey = (provider: ProviderId, referenceId: string): string => `${pr
 const recordKey = (provider: ProviderId, id: string): string => `${provider}:${id}`;
 
 /** Applies a write to a revisioned row, returning whether it applied. An unguarded write always applies. */
-const applyRevisioned = <T extends { readonly revision?: number }>(rows: Map<string, T>, key: string, record: T, guard: RevisionGuard | undefined): boolean => {
-    const current = rows.get(key)?.revision;
+const applyRevisioned = <T extends { readonly appliedEventIds?: ReadonlyArray<string>; readonly revision?: number }>(
+    rows: Map<string, T>,
+    key: string,
+    record: T,
+    guard: RevisionGuard | undefined,
+    eventId?: string,
+): boolean => {
+    const currentRow = rows.get(key);
+    const current = currentRow?.revision;
 
     if (guard !== undefined && current !== guard.ifRevision) {
         return false;
     }
 
-    rows.set(key, { ...record, revision: (current ?? 0) + 1 });
+    const appliedEventIds =
+        eventId === undefined
+            ? (record.appliedEventIds ?? currentRow?.appliedEventIds)
+            : [...new Set([...(record.appliedEventIds ?? currentRow?.appliedEventIds ?? []), eventId])];
+
+    rows.set(key, {
+        ...record,
+        ...(appliedEventIds === undefined ? {} : { appliedEventIds }),
+        revision: (current ?? 0) + 1,
+    });
 
     return true;
 };
+
+export type WebhookClaim = { status: "claimed"; token: string } | { status: "completed" } | { status: "processing" };
 
 export interface PaymentStore {
     /**
@@ -31,6 +49,11 @@ export interface PaymentStore {
      * `false` means another writer moved it first, and nothing changed. A reference with no counter yet is at `0`.
      */
     bumpReferenceRevision: (referenceId: string, ifRevision: number) => Promise<boolean>;
+
+    /** Claim a provider webhook event for processing, with a lease that survives a crashed handler. */
+    claimWebhookEvent: (provider: ProviderId, eventId: string, type: string, now: number) => Promise<WebhookClaim>;
+    /** Mark a previously claimed webhook event complete, only while the claim token still matches. */
+    completeWebhookEvent: (provider: ProviderId, eventId: string, token: string) => Promise<void>;
 
     /**
      * Push a usage event's next forward retry out to `retryAt` (epoch ms), after a retry failed.
@@ -41,6 +64,7 @@ export interface PaymentStore {
 
     /** The `type` a claimed event id was recorded with (see {@link PaymentStore.markEventProcessed}), or `undefined` when unclaimed. */
     getEventClaim: (provider: ProviderId, eventId: string) => Promise<string | undefined>;
+
     getPaymentSession: (provider: ProviderId, id: string) => Promise<PaymentSession | undefined>;
 
     /** A payment session for `subscriptionId` that names an owner (non-blank `referenceId`), if any. */
@@ -114,6 +138,9 @@ export interface PaymentStore {
      */
     releaseEvent: (provider: ProviderId, eventId: string, ifType?: string) => Promise<void>;
 
+    /** Release a webhook claim after a failed apply, only while the claim token still matches. */
+    releaseWebhookEvent: (provider: ProviderId, eventId: string, token: string) => Promise<void>;
+
     /**
      * The period total for a `(referenceId, featureId)` pair since `since` (epoch ms).
      *
@@ -141,8 +168,8 @@ export interface PaymentStore {
      * Writes a session. With a `guard` the write applies only while the stored revision still equals
      * `guard.ifRevision`; the result says whether it did. Without one it always applies.
      */
-    upsertPaymentSession: (session: PaymentSession, guard?: RevisionGuard) => Promise<boolean>;
-    upsertSubscription: (subscription: Subscription, guard?: RevisionGuard) => Promise<boolean>;
+    upsertPaymentSession: (session: PaymentSession, guard?: RevisionGuard, eventId?: string) => Promise<boolean>;
+    upsertSubscription: (subscription: Subscription, guard?: RevisionGuard, eventId?: string) => Promise<boolean>;
 }
 
 /** The revision a guarded write expects to find. `undefined` matches a row with no revision yet, which includes a row that does not exist. */
@@ -203,7 +230,7 @@ export const overlayProviderSubscription = (existing: Subscription | undefined, 
 export class MemoryPaymentStore implements PaymentStore {
     private readonly customers = new Map<string, Customer>();
 
-    private readonly processedEvents = new Map<string, string>();
+    private readonly webhookClaims = new Map<string, { completedAt?: number; processedAt: number; token?: string; type: string }>();
 
     private readonly referenceRevisions = new Map<string, number>();
 
@@ -262,30 +289,72 @@ export class MemoryPaymentStore implements PaymentStore {
         return Promise.resolve(true);
     }
 
+    public claimWebhookEvent(provider: ProviderId, eventId: string, type: string, now: number, leaseMs: number = 5 * 60 * 1000): Promise<WebhookClaim> {
+        const key = recordKey(provider, eventId);
+        const existing = this.webhookClaims.get(key);
+
+        if (existing?.completedAt !== undefined) {
+            return Promise.resolve({ status: "completed" as const });
+        }
+
+        if (existing?.token !== undefined && existing.processedAt + leaseMs > now) {
+            return Promise.resolve({ status: "processing" as const });
+        }
+
+        const token = crypto.randomUUID();
+
+        this.webhookClaims.set(key, { processedAt: now, token, type });
+
+        return Promise.resolve({ status: "claimed" as const, token });
+    }
+
+    public completeWebhookEvent(provider: ProviderId, eventId: string, token: string): Promise<void> {
+        const key = recordKey(provider, eventId);
+        const existing = this.webhookClaims.get(key);
+
+        if (existing?.token === token) {
+            existing.completedAt = Date.now();
+        }
+
+        return Promise.resolve();
+    }
+
+    public releaseWebhookEvent(provider: ProviderId, eventId: string, token: string): Promise<void> {
+        const key = recordKey(provider, eventId);
+        const existing = this.webhookClaims.get(key);
+
+        if (existing?.token === token) {
+            this.webhookClaims.delete(key);
+        }
+
+        return Promise.resolve();
+    }
+
     public markEventProcessed(provider: ProviderId, eventId: string, type: string): Promise<boolean> {
         const key = recordKey(provider, eventId);
 
-        if (this.processedEvents.has(key)) {
+        if (this.webhookClaims.has(key)) {
             return Promise.resolve(false);
         }
 
-        this.processedEvents.set(key, type);
+        this.webhookClaims.set(key, { completedAt: 0, processedAt: 0, type });
 
         return Promise.resolve(true);
     }
 
     public releaseEvent(provider: ProviderId, eventId: string, ifType?: string): Promise<void> {
         const key = recordKey(provider, eventId);
+        const existing = this.webhookClaims.get(key);
 
-        if (ifType === undefined || this.processedEvents.get(key) === ifType) {
-            this.processedEvents.delete(key);
+        if (ifType === undefined || existing?.type === ifType) {
+            this.webhookClaims.delete(key);
         }
 
         return Promise.resolve();
     }
 
     public getEventClaim(provider: ProviderId, eventId: string): Promise<string | undefined> {
-        return Promise.resolve(this.processedEvents.get(recordKey(provider, eventId)));
+        return Promise.resolve(this.webhookClaims.get(recordKey(provider, eventId))?.type);
     }
 
     public deferUsageReport(provider: ProviderId, idempotencyKey: string, retryAt: number): Promise<void> {
@@ -352,16 +421,16 @@ export class MemoryPaymentStore implements PaymentStore {
         return Promise.resolve();
     }
 
-    public upsertPaymentSession(session: PaymentSession, guard?: RevisionGuard): Promise<boolean> {
+    public upsertPaymentSession(session: PaymentSession, guard?: RevisionGuard, eventId?: string): Promise<boolean> {
         const key = recordKey(session.provider, session.id);
         // As the database store patches (it omits an empty list): a write that omits the list, or carries an empty one,
         // keeps the stored one, so it cannot clear it.
         const bookedRefunds = session.bookedRefunds?.length ? session.bookedRefunds : this.sessions.get(key)?.bookedRefunds;
 
-        return Promise.resolve(applyRevisioned(this.sessions, key, bookedRefunds === undefined ? session : { ...session, bookedRefunds }, guard));
+        return Promise.resolve(applyRevisioned(this.sessions, key, bookedRefunds === undefined ? session : { ...session, bookedRefunds }, guard, eventId));
     }
 
-    public upsertSubscription(subscription: Subscription, guard?: RevisionGuard): Promise<boolean> {
-        return Promise.resolve(applyRevisioned(this.subscriptions, recordKey(subscription.provider, subscription.id), subscription, guard));
+    public upsertSubscription(subscription: Subscription, guard?: RevisionGuard, eventId?: string): Promise<boolean> {
+        return Promise.resolve(applyRevisioned(this.subscriptions, recordKey(subscription.provider, subscription.id), subscription, guard, eventId));
     }
 }

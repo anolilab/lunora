@@ -35,6 +35,9 @@ const privacyExtension: SchemaExtension<Record<"archive" | "events" | "requests"
             extendedDueAt: v.optional(v.number()),
             /** Set `true` when a failed erasure stopped before its tombstone, so it erased nothing. Absent or `false` blocks exports. */
             nothingErased: v.optional(v.boolean()),
+            // The open-request slot (`subjectId:type`) while the request is non-terminal; cleared by writing
+            // SQL NULL on a terminal transition. The unique index makes two concurrent opens impossible.
+            openKey: v.optional(v.string()),
             reason: v.optional(v.string()),
             receivedAt: v.number(),
             /** The id the package hands out. Stored as a column so the app's table row id stays the app's own. */
@@ -45,6 +48,7 @@ const privacyExtension: SchemaExtension<Record<"archive" | "events" | "requests"
             type: v.union(v.literal("export"), v.literal("erasure")),
         })
             .index("byRequestId", ["requestId"])
+            .index("byOpenKey", ["openKey"], { unique: true })
             .index("bySubject", ["subjectId", "type"])
             .index("byStatus", ["status", "dueAt"]),
     },

@@ -18,6 +18,7 @@
  * (`session-do.ts`) also remembers each window it processed, rows or not, and
  * caps how many reports a socket may send.
  */
+import { withKeyLock } from "../../../../shared/keyed-lock";
 import type { ControlPlaneStore } from "../d1-store";
 import type { ReportMessage } from "../hostd/protocol";
 
@@ -70,52 +71,73 @@ export const recordBoxReport = async (
     box: { _id: string; organizationId: string },
     report: ReportMessage,
     now: number,
-): Promise<ReportOutcome> => {
-    const { windowEnd, windowStart } = report;
+): Promise<ReportOutcome> =>
+    withKeyLock(`${box._id}\u0000${String(report.windowStart)}`, async () => {
+        const { windowEnd, windowStart } = report;
 
-    if (windowEnd - windowStart > MAX_REPORT_WINDOW_MS || windowStart < now - MAX_REPORT_AGE_MS || windowEnd > now + MAX_REPORT_SKEW_MS) {
-        return { dropped: "out-of-range" };
-    }
-
-    const { page: seen } = await database.findMany("platformUsage", { limit: 1, where: { placementRef: box._id, windowStart } });
-
-    if (seen.length > 0) {
-        return { dropped: "duplicate" };
-    }
-
-    const counted = report.perAlias.filter((entry) => entry.requests > 0);
-
-    if (counted.length === 0) {
-        return { recorded: 0 };
-    }
-
-    // Everything else the box named — another org's alias, a junk one — is
-    // dropped here, in memory, for no read at all.
-    const live = await liveAliasesOn(database, box);
-    let recorded = 0;
-
-    for (const entry of counted) {
-        const deploymentId = live.get(entry.alias);
-
-        if (deploymentId === undefined) {
-            continue;
+        if (windowEnd - windowStart > MAX_REPORT_WINDOW_MS || windowStart < now - MAX_REPORT_AGE_MS || windowEnd > now + MAX_REPORT_SKEW_MS) {
+            return { dropped: "out-of-range" };
         }
 
-        // eslint-disable-next-line no-await-in-loop -- one insert per alias the box actually serves
-        await database.insert("platformUsage", {
-            billable: false,
-            createdAt: now,
-            deploymentId,
-            kind: "requests",
-            organizationId: box.organizationId,
-            periodStart: periodStartOf(windowStart),
-            placementRef: box._id,
-            quantity: entry.requests,
-            windowEnd,
-            windowStart,
-        });
-        recorded += 1;
-    }
+        const { page: seen } = await database.findMany("platformUsage", { limit: 1, where: { placementRef: box._id, windowStart } });
 
-    return { recorded };
-};
+        if (seen.length > 0) {
+            return { dropped: "duplicate" };
+        }
+
+        const counted = report.perAlias.filter((entry) => entry.requests > 0);
+
+        if (counted.length === 0) {
+            return { recorded: 0 };
+        }
+
+        // Everything else the box named — another org's alias, a junk one — is
+        // dropped here, in memory, for no read at all.
+        const live = await liveAliasesOn(database, box);
+        let recorded = 0;
+
+        for (const entry of counted) {
+            const deploymentId = live.get(entry.alias);
+
+            if (deploymentId === undefined) {
+                continue;
+            }
+
+            const usageKey = `box:${box._id}:${String(windowStart)}:${deploymentId}:requests`;
+            // eslint-disable-next-line no-await-in-loop -- one dedupe lookup per alias the box serves
+            const { page: existing } = await database.findMany("platformUsage", { limit: 1, where: { organizationId: box.organizationId, usageKey } });
+
+            if (existing.length > 0) {
+                continue;
+            }
+
+            try {
+                // eslint-disable-next-line no-await-in-loop -- one insert per alias the box actually serves
+                await database.insert("platformUsage", {
+                    billable: false,
+                    createdAt: now,
+                    deploymentId,
+                    kind: "requests",
+                    organizationId: box.organizationId,
+                    periodStart: periodStartOf(windowStart),
+                    placementRef: box._id,
+                    quantity: entry.requests,
+                    usageKey,
+                    windowEnd,
+                    windowStart,
+                });
+            } catch (error) {
+                // eslint-disable-next-line no-await-in-loop -- confirm a concurrent report's insert
+                const { page: raced } = await database.findMany("platformUsage", { limit: 1, where: { organizationId: box.organizationId, usageKey } });
+
+                if (raced.length === 0) {
+                    throw error;
+                }
+
+                continue;
+            }
+            recorded += 1;
+        }
+
+        return { recorded };
+    });

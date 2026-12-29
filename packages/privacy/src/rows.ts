@@ -4,6 +4,7 @@
  * column layout is written once, next to the table, instead of in every app.
  */
 import type { RequestStatus, RequestType } from "./lifecycle";
+import { isTerminal } from "./lifecycle";
 import type { RequestRecord } from "./requests";
 
 /** The columns of a `privacy_requests` row. Dates are epoch milliseconds; `requestId` is the package's id. */
@@ -13,6 +14,7 @@ interface RequestRow {
     readonly expiresAt?: number;
     readonly extendedDueAt?: number;
     readonly nothingErased?: boolean;
+    readonly openKey?: null | string;
     readonly reason?: string;
     readonly receivedAt: number;
     readonly requestId: string;
@@ -28,6 +30,20 @@ const toDate = (millis: number | undefined): Date | undefined => (millis === und
 
 /** Keep only the keys whose value is set, so an unset optional column stays unset rather than `undefined`. */
 const defined = <T extends object>(value: T): T => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
+
+/** A subject id rewritten to the HMAC tombstone key (`tombstoneKeyOf`: 64 lowercase hex chars). */
+const RETIRED_SUBJECT_KEY = /^[0-9a-f]{64}$/u;
+
+const isRetiredSubject = (subjectId: string): boolean => RETIRED_SUBJECT_KEY.test(subjectId);
+
+/** The unique open-request slot only applies to live requests of a non-retired subject. */
+const openKeyOf = (status: RequestStatus, subjectId: string, type: RequestType): string | undefined => {
+    if (isTerminal(status) || isRetiredSubject(subjectId)) {
+        return undefined;
+    }
+
+    return `${subjectId}:${type}`;
+};
 
 /** A stored row as the package sees it: every date a `Date`. */
 const fromRequestRow = (row: RequestRow): RequestRecord =>
@@ -54,6 +70,7 @@ const toRequestRow = (record: RequestRecord): RequestRow =>
         expiresAt: toMillis(record.expiresAt),
         extendedDueAt: toMillis(record.extendedDueAt),
         nothingErased: record.nothingErased,
+        openKey: openKeyOf(record.status, record.subjectId, record.type),
         reason: record.reason,
         receivedAt: record.receivedAt.getTime(),
         requestId: record.id,
@@ -63,14 +80,43 @@ const toRequestRow = (record: RequestRecord): RequestRow =>
         type: record.type,
     });
 
-/** A `RequestStore.update` patch as row columns. Only the keys the patch sets are written; `subjectId` is one of them. */
-const toRequestPatch = (patch: Partial<Omit<RequestRecord, "id">>): Partial<Omit<RequestRow, "requestId">> =>
-    defined({
+/** The fields a conditional claim may guard on. */
+type RequestClaimGuard = Partial<Pick<RequestRecord, "extendedDueAt">>;
+
+/** Compare a claim's guard against the current record, comparing dates by instant. */
+const matchesClaimGuard = (record: Partial<RequestClaimGuard>, guard: RequestClaimGuard): boolean =>
+    Object.entries(guard).every(([key, expected]) => {
+        const actual = record[key as keyof RequestClaimGuard];
+
+        return actual === expected || (actual instanceof Date && expected instanceof Date && actual.getTime() === expected.getTime());
+    });
+
+/**
+ * A `RequestStore.update` patch as row columns. Only the keys the patch sets are written; `subjectId` is one of them.
+ * With `current`, `openKey` is recomputed from the merged request so re-keying or changing type releases the old slot.
+ */
+const toRequestPatch = (patch: Partial<Omit<RequestRecord, "id">>, current?: RequestRecord): Partial<Omit<RequestRow, "requestId">> => {
+    const status = patch.status ?? current?.status;
+    const subjectId = patch.subjectId ?? current?.subjectId;
+    const type = patch.type ?? current?.type;
+    let openKey: null | string | undefined;
+
+    if (status !== undefined) {
+        if (isTerminal(status) || (subjectId !== undefined && isRetiredSubject(subjectId))) {
+            // eslint-disable-next-line unicorn/no-null -- clearing the unique open-request slot requires SQL NULL
+            openKey = null;
+        } else if (subjectId !== undefined && type !== undefined) {
+            openKey = `${subjectId}:${type}`;
+        }
+    }
+
+    return defined({
         dueAt: toMillis(patch.dueAt),
         erasureGraceUntil: toMillis(patch.erasureGraceUntil),
         expiresAt: toMillis(patch.expiresAt),
         extendedDueAt: toMillis(patch.extendedDueAt),
         nothingErased: patch.nothingErased,
+        openKey,
         reason: patch.reason,
         receivedAt: toMillis(patch.receivedAt),
         status: patch.status,
@@ -78,5 +124,6 @@ const toRequestPatch = (patch: Partial<Omit<RequestRecord, "id">>): Partial<Omit
         subjectId: patch.subjectId,
         type: patch.type,
     });
+};
 
-export { fromRequestRow, type RequestRow, toRequestPatch, toRequestRow };
+export { fromRequestRow, matchesClaimGuard, type RequestClaimGuard, type RequestRow, toRequestPatch, toRequestRow };

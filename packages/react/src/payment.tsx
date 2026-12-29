@@ -18,6 +18,8 @@ type ProviderId = "autumn" | "creem" | "dev" | "dodopayments" | "polar" | "strip
  * `packages/payment/src/types.ts`.
  */
 interface Subscription {
+    /** Webhook events recorded atomically as applied to this row; store-maintained replay guard. */
+    readonly appliedEventIds?: ReadonlyArray<string>;
     readonly cancelAtPeriodEnd: boolean;
     readonly createdAt: number;
     readonly currentPeriodEnd?: number;

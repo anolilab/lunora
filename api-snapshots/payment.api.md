@@ -24,7 +24,7 @@ interface AdapterRegistry {
 ```ts
 interface ApplyResult {
     readonly applied: boolean;
-    readonly reason?: "duplicate" | "duplicate_subscription" | "illegal_transition" | "invalid_refund_amount" | "ok" | "orphaned" | "stale" | "unhandled" | "unstorable";
+    readonly reason?: "duplicate" | "duplicate_subscription" | "illegal_transition" | "invalid_refund_amount" | "ok" | "orphaned" | "processing" | "stale" | "unhandled" | "unstorable";
 }
 ```
 
@@ -286,6 +286,9 @@ class MemoryPaymentStore implements PaymentStore {
     listUnreportedUsage(provider: ProviderId, limit: number, now: number): Promise<UsageEvent[]>;
     getReferenceRevision(referenceId: string): Promise<number>;
     bumpReferenceRevision(referenceId: string, ifRevision: number): Promise<boolean>;
+    claimWebhookEvent(provider: ProviderId, eventId: string, type: string, now: number, leaseMs?: number): Promise<WebhookClaim>;
+    completeWebhookEvent(provider: ProviderId, eventId: string, token: string): Promise<void>;
+    releaseWebhookEvent(provider: ProviderId, eventId: string, token: string): Promise<void>;
     markEventProcessed(provider: ProviderId, eventId: string, type: string): Promise<boolean>;
     releaseEvent(provider: ProviderId, eventId: string, ifType?: string): Promise<void>;
     getEventClaim(provider: ProviderId, eventId: string): Promise<string | undefined>;
@@ -295,8 +298,8 @@ class MemoryPaymentStore implements PaymentStore {
     sumUsage(referenceId: string, featureId: string, since: number): Promise<number>;
     sumUsageByFeature(referenceId: string, featureIds: ReadonlyArray<string>, since: number): Promise<ReadonlyMap<string, number>>;
     upsertCustomer(customer: Customer): Promise<void>;
-    upsertPaymentSession(session: PaymentSession, guard?: RevisionGuard): Promise<boolean>;
-    upsertSubscription(subscription: Subscription, guard?: RevisionGuard): Promise<boolean>;
+    upsertPaymentSession(session: PaymentSession, guard?: RevisionGuard, eventId?: string): Promise<boolean>;
+    upsertSubscription(subscription: Subscription, guard?: RevisionGuard, eventId?: string): Promise<boolean>;
 }
 ```
 
@@ -494,6 +497,7 @@ interface PaymentRow extends Record<string, unknown> {
 ```ts
 interface PaymentSession {
     readonly amount: Money;
+    readonly appliedEventIds?: ReadonlyArray<string>;
     readonly bookedRefunds?: ReadonlyArray<BookedRefund>;
     readonly capturedAmount: Money;
     readonly createdAt: number;
@@ -520,6 +524,8 @@ type PaymentState = "authorized" | "canceled" | "captured" | "failed" | "initiat
 ```ts
 interface PaymentStore {
     bumpReferenceRevision: (referenceId: string, ifRevision: number) => Promise<boolean>;
+    claimWebhookEvent: (provider: ProviderId, eventId: string, type: string, now: number) => Promise<WebhookClaim>;
+    completeWebhookEvent: (provider: ProviderId, eventId: string, token: string) => Promise<void>;
     deferUsageReport: (provider: ProviderId, idempotencyKey: string, retryAt: number) => Promise<void>;
     getCustomerByReference: (provider: ProviderId, referenceId: string) => Promise<Customer | undefined>;
     getEventClaim: (provider: ProviderId, eventId: string) => Promise<string | undefined>;
@@ -533,11 +539,12 @@ interface PaymentStore {
     markUsageReported: (provider: ProviderId, idempotencyKey: string) => Promise<void>;
     recordUsage: (event: UsageEvent) => Promise<boolean>;
     releaseEvent: (provider: ProviderId, eventId: string, ifType?: string) => Promise<void>;
+    releaseWebhookEvent: (provider: ProviderId, eventId: string, token: string) => Promise<void>;
     sumUsage: (referenceId: string, featureId: string, since: number) => Promise<number>;
     sumUsageByFeature: (referenceId: string, featureIds: ReadonlyArray<string>, since: number) => Promise<ReadonlyMap<string, number>>;
     upsertCustomer: (customer: Customer) => Promise<void>;
-    upsertPaymentSession: (session: PaymentSession, guard?: RevisionGuard) => Promise<boolean>;
-    upsertSubscription: (subscription: Subscription, guard?: RevisionGuard) => Promise<boolean>;
+    upsertPaymentSession: (session: PaymentSession, guard?: RevisionGuard, eventId?: string) => Promise<boolean>;
+    upsertSubscription: (subscription: Subscription, guard?: RevisionGuard, eventId?: string) => Promise<boolean>;
 }
 ```
 
@@ -683,6 +690,7 @@ const SUBSCRIPTION_TERMINAL_STATES: ReadonlySet<SubscriptionState>;
 
 ```ts
 interface Subscription {
+    readonly appliedEventIds?: ReadonlyArray<string>;
     readonly cancelAtPeriodEnd: boolean;
     readonly createdAt: number;
     readonly currentPeriodEnd?: number;
@@ -1530,4 +1538,17 @@ type PolarSubscriptionReply = Pick<models.Subscription, "cancel_at_period_end" |
 interface RevisionGuard {
     readonly ifRevision: number | undefined;
 }
+```
+
+### `WebhookClaim` (type)
+
+```ts
+type WebhookClaim = {
+    status: "claimed";
+    token: string;
+} | {
+    status: "completed";
+} | {
+    status: "processing";
+};
 ```

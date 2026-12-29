@@ -7,6 +7,7 @@ const device = (overrides: Partial<PushSubscriptionDevice> & Pick<PushSubscripti
     return {
         createdAt: 0,
         lastSeenAt: 0,
+        revision: 0,
         ...overrides,
     };
 };

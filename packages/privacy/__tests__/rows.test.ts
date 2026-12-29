@@ -24,6 +24,7 @@ describe("the privacy_requests row mapping", () => {
         expect(row).toStrictEqual({
             dueAt: record.dueAt.getTime(),
             erasureGraceUntil: record.erasureGraceUntil?.getTime(),
+            openKey: "u1:erasure",
             receivedAt: NOW.getTime(),
             requestId: "r1",
             status: "grace",
@@ -38,6 +39,22 @@ describe("the privacy_requests row mapping", () => {
             expiresAt: NOW.getTime(),
             status: "ready",
             subjectId: "key",
+        });
+    });
+
+    it("releases the unique open slot for a retired subject while an active failed request keeps it", () => {
+        expect.hasAssertions();
+
+        const retired = "a".repeat(64);
+
+        expect(toRequestRow({ ...record, status: "failed", subjectId: retired, type: "export" }).openKey).toBeUndefined();
+        expect(toRequestPatch({ subjectId: retired }, { ...record, status: "failed", subjectId: "u1", type: "export" })).toMatchObject({
+            openKey: null,
+            subjectId: retired,
+        });
+        expect(toRequestPatch({ subjectId: "u2" }, { ...record, status: "failed", subjectId: "u1", type: "export" })).toMatchObject({
+            openKey: "u2:export",
+            subjectId: "u2",
         });
     });
 

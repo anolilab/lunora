@@ -58,18 +58,21 @@ describe(buildOverageReconcileData, () => {
 describe(overageFleetPorts, () => {
     it("inserts a fresh watermark, and advances an existing one only forward", async () => {
         const insert = vi.fn<ControlPlaneDatabase["insert"]>(() => Promise.resolve("id"));
-        const patch = vi.fn<ControlPlaneDatabase["patch"]>(() => Promise.resolve(undefined));
+        const patchIf = vi.fn<NonNullable<ControlPlaneDatabase["patchIf"]>>(() => Promise.resolve({ applied: true }));
         const database = fakeControlPlaneDb(
             { overageDebits: [{ _id: "w1", debitedCredits: 30, organizationId: "org_a", periodStart: 500 }] },
-            { insert, patch },
+            { insert, patchIf },
         );
 
         const ports = overageFleetPorts(database, noopLedger, 1000, new Map(), new Map());
 
-        // org_a already at 30 → advancing to 50 patches forward.
+        // org_a already at 30 → advancing to 50 compare-and-swaps forward.
         await ports.advanceWatermark("org_a", 500, 50);
 
-        expect(patch).toHaveBeenCalledWith("overageDebits", "w1", { debitedCredits: 50, updatedAt: 1000 });
+        expect(patchIf).toHaveBeenCalledWith("overageDebits", "w1", {
+            patch: { debitedCredits: 50, updatedAt: 1000 },
+            where: { debitedCredits: 30 },
+        });
 
         // org_b has no row → insert.
         await ports.advanceWatermark("org_b", 500, 10);

@@ -135,22 +135,23 @@ const storeSubscription = async (
     previous: Subscription | undefined,
     next: Subscription,
     guard?: RevisionGuard,
+    eventId?: string,
 ): Promise<SubscriptionWrite> => {
     const grantsAccess =
         ENTITLING_STATES.has(next.state) && (previous === undefined || !ENTITLING_STATES.has(previous.state) || previous.referenceId !== next.referenceId);
 
     if (!singleSubscriptionPerReference || !grantsAccess || next.referenceId.trim() === "") {
-        return (await store.upsertSubscription(next, guard)) ? "written" : "rejected";
+        return (await store.upsertSubscription(next, guard, eventId)) ? "written" : "rejected";
     }
 
     // Read before the check below: see `settleGrant`.
     const revision = await store.getReferenceRevision(next.referenceId);
 
     if (await hasOtherLiveSubscription(store, next.referenceId, next.provider, next.id)) {
-        return (await store.upsertSubscription(refusalRecord(previous, next), guard)) ? "refused" : "rejected";
+        return (await store.upsertSubscription(refusalRecord(previous, next), guard, eventId)) ? "refused" : "rejected";
     }
 
-    if (!(await store.upsertSubscription(next, guard))) {
+    if (!(await store.upsertSubscription(next, guard, eventId))) {
         return "rejected";
     }
 

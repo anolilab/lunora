@@ -111,6 +111,11 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { canonicalEmail } from "./canonical-email";
 import type { LunoraAuth } from "./create-auth";
 
+const BOOTSTRAP_MODEL = "signUpBootstrap";
+
+/** How long an unfinished bootstrap claim blocks another sign-up attempt. */
+const BOOTSTRAP_CLAIM_LEASE_MS = 30_000;
+
 /** The model name the invitations table is registered (and migrated) under. */
 const INVITATION_MODEL = "signUpInvitation";
 
@@ -401,8 +406,7 @@ const inviteOnly = (options: InviteOnlyOptions = {}): BetterAuthPlugin => {
     // early rather than staying open.
     let anonymousInstalled = false;
 
-    /** Whether this request falls inside the one-account bootstrap window. Closes it for good on the first miss. */
-    const inBootstrapWindow = async (adapter: AuthAdapter): Promise<boolean> => {
+    const hasNoRealUsers = async (adapter: AuthAdapter): Promise<boolean> => {
         if (!mayBootstrap) {
             return false;
         }
@@ -422,13 +426,70 @@ const inviteOnly = (options: InviteOnlyOptions = {}): BetterAuthPlugin => {
         // every NULL as an account, which errs toward closing.
         const anonymous = anonymousInstalled && users > 0 ? await adapter.count({ model: "user", where: [{ field: "isAnonymous", value: true }] }) : 0;
 
-        if (users - anonymous <= 0) {
-            return true;
+        if (users - anonymous > 0) {
+            mayBootstrap = false;
+
+            return false;
         }
 
-        mayBootstrap = false;
+        return true;
+    };
 
-        return false;
+    /** Whether a request may proceed without an invitation token; does not take the claim. */
+    const bootstrapSeatAvailable = async (adapter: AuthAdapter): Promise<boolean> => {
+        if (!(await hasNoRealUsers(adapter))) {
+            return false;
+        }
+
+        const claim = await adapter.findOne<Record<string, unknown>>({
+            model: BOOTSTRAP_MODEL,
+            where: [{ field: "claimKey", value: "global" }],
+        });
+        const expiresAt = claim?.["expiresAt"];
+
+        return claim === null || typeof expiresAt !== "number" || expiresAt <= Date.now();
+    };
+
+    /** Atomically take the one bootstrap seat, allowing recovery after a crashed/failed create. */
+    const claimBootstrap = async (adapter: AuthAdapter): Promise<boolean> => {
+        if (!(await bootstrapSeatAvailable(adapter))) {
+            return false;
+        }
+
+        const now = Date.now();
+        const expiresAt = now + BOOTSTRAP_CLAIM_LEASE_MS;
+
+        try {
+            await adapter.create({ data: { claimKey: "global", expiresAt }, model: BOOTSTRAP_MODEL });
+
+            return true;
+        } catch (error) {
+            const existing = await adapter.findOne<Record<string, unknown>>({
+                model: BOOTSTRAP_MODEL,
+                where: [{ field: "claimKey", value: "global" }],
+            });
+
+            if (existing === null) {
+                throw error;
+            }
+
+            const existingExpiresAt = existing["expiresAt"];
+
+            if (typeof existingExpiresAt === "number" && existingExpiresAt > now) {
+                return false;
+            }
+
+            const updated = await adapter.update({
+                model: BOOTSTRAP_MODEL,
+                update: { expiresAt },
+                where: [
+                    { field: "claimKey", value: "global" },
+                    ...(typeof existingExpiresAt === "number" ? [{ connector: "AND" as const, field: "expiresAt", value: existingExpiresAt }] : []),
+                ],
+            });
+
+            return updated !== null;
+        }
     };
 
     return {
@@ -463,7 +524,7 @@ const inviteOnly = (options: InviteOnlyOptions = {}): BetterAuthPlugin => {
                             refuse();
                         }
 
-                        if (await inBootstrapWindow(context.context.adapter)) {
+                        if (await bootstrapSeatAvailable(context.context.adapter)) {
                             return;
                         }
 
@@ -516,7 +577,7 @@ const inviteOnly = (options: InviteOnlyOptions = {}): BetterAuthPlugin => {
                     return;
                 }
 
-                if (await inBootstrapWindow(adapter)) {
+                if (await claimBootstrap(adapter)) {
                     return;
                 }
 
@@ -529,11 +590,19 @@ const inviteOnly = (options: InviteOnlyOptions = {}): BetterAuthPlugin => {
             // unique, so the only sign-up that reaches here for an address is the one
             // that got it.
             const after: UserCreateAfter = async (user) => {
+                if (anonymousInstalled && isAnonymousUser(user)) {
+                    return;
+                }
+
+                if (mayBootstrap) {
+                    await adapter.delete({ model: BOOTSTRAP_MODEL, where: [{ field: "claimKey", value: "global" }] }).catch(() => undefined);
+                }
+
                 const email = emailOf(user);
 
                 // An anonymous user's generated address marks no invitation spent,
                 // so the write is a wasted round trip.
-                if (email === undefined || (anonymousInstalled && isAnonymousUser(user))) {
+                if (email === undefined) {
                     return;
                 }
 
@@ -543,6 +612,12 @@ const inviteOnly = (options: InviteOnlyOptions = {}): BetterAuthPlugin => {
             return { options: { databaseHooks: { user: { create: { after, before } } } } };
         },
         schema: {
+            [BOOTSTRAP_MODEL]: {
+                fields: {
+                    claimKey: { required: true, type: "string", unique: true },
+                    expiresAt: { required: true, type: "number" },
+                },
+            },
             [INVITATION_MODEL]: {
                 fields: {
                     acceptedAt: { required: false, type: "date" },
@@ -605,17 +680,27 @@ const createSignUpInvitation = async (
     const context = await auth.$context;
     const where = [{ field: "email", value: email }];
 
-    /** Re-open the existing row. Also the recovery path when a concurrent insert won the unique index. */
-    const refresh = async (): Promise<null | Record<string, unknown>> =>
-        // eslint-disable-next-line unicorn/no-null -- see above.
-        context.adapter.update<Record<string, unknown>>({ model: INVITATION_MODEL, update: { acceptedAt: null, expiresAt, invitedBy, tokenHash }, where });
+    const existing = await context.adapter.findOne<Record<string, unknown>>({ model: INVITATION_MODEL, where });
 
-    if (await context.adapter.findOne({ model: INVITATION_MODEL, where })) {
-        const updated = await refresh();
+    if (existing) {
+        const snapshotHash = existing["tokenHash"];
+        // Conditional on the row we read: a concurrent issuer that already
+        // rotated the token must not have its link invalidated by our retry.
+        const updated = await context.adapter.update<Record<string, unknown>>({
+            model: INVITATION_MODEL,
+            // eslint-disable-next-line unicorn/no-null -- clearing a prior acceptance needs SQL NULL
+            update: { acceptedAt: null, expiresAt, invitedBy, tokenHash },
+            where: [
+                { field: "email", value: email },
+                ...(typeof snapshotHash === "string" ? [{ connector: "AND" as const, field: "tokenHash", value: snapshotHash }] : []),
+            ],
+        });
 
         if (updated) {
             return { ...toInvitation(updated), token };
         }
+
+        throw new LunoraError("CONFLICT", "this invitation was re-issued concurrently; ask again for the latest link");
     }
 
     try {
@@ -626,17 +711,15 @@ const createSignUpInvitation = async (
 
         return { ...toInvitation(created), token };
     } catch (error) {
-        // `email` is unique, so a concurrent invite for the same new address loses
-        // this insert with a backend-specific constraint error. Re-open the row the
-        // winner wrote rather than surfacing that; if there is no such row the
-        // insert failed for some other reason and the original error is the honest one.
-        const updated = await refresh();
+        const raced = await context.adapter.findOne<Record<string, unknown>>({ model: INVITATION_MODEL, where });
 
-        if (updated === null) {
-            throw error;
+        if (raced !== null) {
+            // Do not overwrite the winner's token hash: that would return a dead
+            // plaintext link to this caller and invalidate the winner's link.
+            throw new LunoraError("CONFLICT", "this invitation was issued concurrently; ask again for the latest link", { cause: error });
         }
 
-        return { ...toInvitation(updated), token };
+        throw error;
     }
 };
 
@@ -686,29 +769,21 @@ const revokeSignUpInvitation = async (auth: LunoraAuth, input: { email: string }
 /** Rows read per pass while pruning. Small enough to stay cheap on a scheduled worker, large enough that a backlog drains in few round-trips. */
 const PRUNE_PAGE = 100;
 
-/**
- * Delete the expired, unspent invitations in `invitations`, up to `budget`, and
- * report how many went.
- *
- * Deletes by `id` rather than by address: an operator re-inviting the same
- * address between the read and the delete updates that row in place, and matching
- * on the identifier at least keeps the delete pointed at the row that was
- * actually inspected. The adapter contract has no conditional delete, so a
- * re-invite landing inside that window still loses — it is an admin action racing
- * a cron, and the answer is to re-invite.
- */
-const deleteDead = async (adapter: AuthAdapter, invitations: SignUpInvitation[], now: number, budget: number): Promise<number> => {
-    const dead = invitations.filter((row) => row.acceptedAt === null && row.expiresAt.getTime() <= now).slice(0, budget);
+/** The stored expiry, whichever shape the adapter hands back (a Date, as better-auth maps it, or serialised). */
+const rowExpiryOf = (row: Record<string, unknown>): Date | undefined => {
+    const value = row["expiresAt"];
 
-    for (const invitation of dead) {
-        // Sequential rather than `Promise.all`: this runs on a scheduled worker
-        // against the same store as live sign-ups, and a burst of concurrent
-        // deletes is the wrong thing to spend that budget on.
-        // eslint-disable-next-line no-await-in-loop -- see above.
-        await adapter.delete({ model: INVITATION_MODEL, where: [{ field: "id", value: invitation.id }] });
+    if (value instanceof Date) {
+        return value;
     }
 
-    return dead.length;
+    if (typeof value === "number" || typeof value === "string") {
+        const date = new Date(value);
+
+        return Number.isNaN(date.getTime()) ? undefined : date;
+    }
+
+    return undefined;
 };
 
 /**
@@ -725,6 +800,69 @@ const deleteDead = async (adapter: AuthAdapter, invitations: SignUpInvitation[],
  * kind of thing that behaves differently on each of the three adapters this
  * package ships, and a prune job is not where that should be discovered.
  */
+
+/**
+ * Delete the expired, unspent invitations in `invitations`, up to `budget`, and
+ * report how many went.
+ *
+ * Deletes by `id` rather than by address: an operator re-inviting the same
+ * address between the read and the delete updates that row in place, and matching
+ * on the identifier at least keeps the delete pointed at the row that was
+ * actually inspected. The adapter contract has no conditional delete, so a
+ * re-invite landing inside that window still loses — it is an admin action racing
+ * a cron, and the answer is to re-invite.
+ */
+const deleteDead = async (
+    adapter: AuthAdapter,
+    invitations: SignUpInvitation[],
+    now: number,
+    budget: number,
+): Promise<{ movedLater: number; removed: number }> => {
+    const dead = invitations.filter((row) => row.acceptedAt === null && row.expiresAt.getTime() <= now).slice(0, budget);
+
+    let movedLater = 0;
+    let removed = 0;
+
+    for (const invitation of dead) {
+        // Sequential rather than `Promise.all`: this runs on a scheduled worker
+        // against the same store as live sign-ups, and a burst of concurrent
+        // deletes is the wrong thing to spend that budget on. The predicate is
+        // repeated in the delete so a concurrent re-invite of the same row wins.
+        // eslint-disable-next-line no-await-in-loop -- see above.
+        const count = await adapter.deleteMany({
+            model: INVITATION_MODEL,
+            where: [
+                { field: "id", value: invitation.id },
+                // eslint-disable-next-line unicorn/no-null -- unspent invitations store SQL NULL for acceptedAt
+                { connector: "AND", field: "acceptedAt", value: null },
+                { connector: "AND", field: "expiresAt", value: invitation.expiresAt },
+            ],
+        });
+
+        removed += count;
+
+        if (count === 0) {
+            // A guarded miss is either a spent row (still sorting among expired)
+            // or one re-invited to a later expiry (which moved behind them). The
+            // latter must not be counted as a survivor at its old position, or
+            // the next offset would skip an unread expired row.
+            // eslint-disable-next-line no-await-in-loop -- only on a guarded miss, to tell the two apart
+            const current = await adapter.findOne<Record<string, unknown>>({ model: INVITATION_MODEL, where: [{ field: "id", value: invitation.id }] });
+
+            if (current !== null) {
+                const currentExpiry = rowExpiryOf(current);
+                const { acceptedAt } = current;
+
+                if ((acceptedAt === null || acceptedAt === undefined) && currentExpiry instanceof Date && currentExpiry.getTime() > now) {
+                    movedLater += 1;
+                }
+            }
+        }
+    }
+
+    return { movedLater, removed };
+};
+
 const pruneSignUpInvitations = async (auth: LunoraAuth, options: { limit?: number } = {}): Promise<number> => {
     const requested = options.limit ?? MAX_LISTED;
 
@@ -760,7 +898,7 @@ const pruneSignUpInvitations = async (auth: LunoraAuth, options: { limit?: numbe
         const invitations = page.map((row) => toInvitation(row));
 
         // eslint-disable-next-line no-await-in-loop -- see above.
-        const removed = await deleteDead(context.adapter, invitations, now, budget - deleted);
+        const { movedLater, removed } = await deleteDead(context.adapter, invitations, now, budget - deleted);
 
         deleted += removed;
 
@@ -770,14 +908,23 @@ const pruneSignUpInvitations = async (auth: LunoraAuth, options: { limit?: numbe
             break;
         }
 
-        // Only by what survived. Deleting compacts the rows behind it, so
-        // advancing the full page length would step over that many unread rows —
-        // the spent-and-expired ones this pass deliberately kept.
-        offset += page.length - removed;
+        // Only by what stayed in the expired prefix. Deleting compacts the rows
+        // behind it, and a re-invited row moved to a later expiry behind them, so
+        // counting either as a survivor at its old position would skip unread rows.
+        offset += page.length - removed - movedLater;
     }
 
     return deleted;
 };
 
 export type { InviteOnlyOptions, IssuedSignUpInvitation, SignUpInvitation };
-export { createSignUpInvitation, INVITATION_MODEL, inviteOnly, isUsableInvitation, listSignUpInvitations, pruneSignUpInvitations, revokeSignUpInvitation };
+export {
+    createSignUpInvitation,
+    hashToken as hashSignUpInvitationToken,
+    INVITATION_MODEL,
+    inviteOnly,
+    isUsableInvitation,
+    listSignUpInvitations,
+    pruneSignUpInvitations,
+    revokeSignUpInvitation,
+};

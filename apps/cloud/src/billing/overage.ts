@@ -117,6 +117,14 @@ export interface CreditsLedgerPort {
 
 export type OverageOutcome = { credits: number; status: "debited" } | { status: "exhausted" } | { status: "none" };
 
+/** The watermark advance lost a race (or already held a later value); no debit may follow. */
+export class WatermarkClaimLostError extends Error {
+    public constructor() {
+        super("overage watermark was advanced by another writer");
+        this.name = "WatermarkClaimLostError";
+    }
+}
+
 /**
  * Reconcile one org's overage against its prepaid balance. Debits the owed
  * delta when the balance covers it; reports `exhausted` when it doesn't (the
@@ -150,7 +158,16 @@ export const reconcileOverage = async (
         return { status: "exhausted" };
     }
 
-    await commitWatermark?.(plan.owedCredits);
+    try {
+        await commitWatermark?.(plan.owedCredits);
+    } catch (error) {
+        if (error instanceof WatermarkClaimLostError) {
+            return { status: "none" };
+        }
+
+        throw error;
+    }
+
     await ledger.debit(input.organizationId, plan.debitCredits, plan.reference);
 
     return { credits: plan.debitCredits, status: "debited" };

@@ -102,7 +102,7 @@ const readOptionalNumber = (row: PaymentRow, key: string): number | undefined =>
 const readBoolean = (row: PaymentRow, key: string): boolean => row[key] === true;
 
 /** An optional `v.array(v.string())` column. Absent — or any non-array — reads as `undefined`. */
-const readStringArray = (row: PaymentRow, key: string): string[] | undefined => {
+const readStringArray = (row: Record<string, unknown>, key: string): string[] | undefined => {
     const value = row[key];
 
     return Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : undefined;
@@ -223,6 +223,7 @@ const rowToCustomer = (row: PaymentRow): Customer => {
 const sessionToRow = (session: PaymentSession): Record<string, unknown> => {
     return {
         amountMinor: toMinorUnitsColumn(session.amount.minorUnits, "amountMinor"),
+        ...(session.appliedEventIds === undefined ? {} : { appliedEventIds: [...session.appliedEventIds] }),
         capturedMinor: toMinorUnitsColumn(session.capturedAmount.minorUnits, "capturedMinor"),
         createdAt: session.createdAt,
         currency: session.amount.currency,
@@ -265,6 +266,7 @@ const rowToSession = (row: PaymentRow): PaymentSession => {
 
     return {
         amount: money(readMinorUnits(row, "amountMinor"), currency),
+        appliedEventIds: readStringArray(row, "appliedEventIds"),
         bookedRefunds: readBookedRefunds(row, currency),
         capturedAmount: money(readMinorUnits(row, "capturedMinor"), currency),
         createdAt: readNumber(row, "createdAt"),
@@ -282,6 +284,7 @@ const rowToSession = (row: PaymentRow): PaymentSession => {
 
 const subscriptionToRow = (subscription: Subscription): Record<string, unknown> => {
     return {
+        ...(subscription.appliedEventIds === undefined ? {} : { appliedEventIds: [...subscription.appliedEventIds] }),
         cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
         createdAt: subscription.createdAt,
         ...(subscription.currentPeriodEnd === undefined ? {} : { currentPeriodEnd: subscription.currentPeriodEnd }),
@@ -303,6 +306,7 @@ const subscriptionToRow = (subscription: Subscription): Record<string, unknown> 
 
 const rowToSubscription = (row: PaymentRow): Subscription => {
     return {
+        appliedEventIds: readStringArray(row, "appliedEventIds"),
         cancelAtPeriodEnd: readBoolean(row, "cancelAtPeriodEnd"),
         createdAt: readNumber(row, "createdAt"),
         currentPeriodEnd: readOptionalNumber(row, "currentPeriodEnd"),
@@ -358,25 +362,18 @@ const usageEventToRow = (event: UsageEvent): Record<string, unknown> => {
 };
 
 export const createDatabasePaymentStore = (database: PaymentDatabase): PaymentStore => {
-    // Customers carry no revision: they are not reconciled against the provider, so nothing guards them.
-    const upsertPlain = async (table: string, where: Record<string, unknown>, row: Record<string, unknown>): Promise<void> => {
-        const existing = await database.findFirst(table, where);
-
-        if (existing) {
-            await database.patch(table, existing._id, row);
-
-            return;
-        }
-
-        await database.insert(table, row);
-    };
-
     // Every write bumps the row's revision. An unguarded write applies unconditionally; a guarded one
     // applies only while the stored revision still matches the guard. For an existing row that is one
     // conditional patch. For an absent row there is no conditional insert, so the unique index decides:
     // a writer that inserted the row after our read makes ours fail, and that loss is reported like a
     // revision mismatch rather than as an error.
-    const upsertRevisioned = async (table: string, where: Record<string, unknown>, row: Record<string, unknown>, guard?: RevisionGuard): Promise<boolean> => {
+    const upsertRevisioned = async (
+        table: string,
+        where: Record<string, unknown>,
+        row: Record<string, unknown>,
+        guard?: RevisionGuard,
+        eventId?: string,
+    ): Promise<boolean> => {
         const existing = await database.findFirst(table, where);
         const current = existing === null ? undefined : readOptionalNumber(existing, "revision");
 
@@ -384,7 +381,12 @@ export const createDatabasePaymentStore = (database: PaymentDatabase): PaymentSt
             return false;
         }
 
-        const revised = { ...row, revision: (current ?? 0) + 1 };
+        const existingEvents = existing === null ? [] : (readStringArray(existing, "appliedEventIds") ?? []);
+        const appliedEventIds =
+            eventId === undefined
+                ? (readStringArray(row, "appliedEventIds") ?? existingEvents)
+                : [...new Set([...(readStringArray(row, "appliedEventIds") ?? existingEvents), eventId])];
+        const revised = { ...row, ...(appliedEventIds.length === 0 ? {} : { appliedEventIds }), revision: (current ?? 0) + 1 };
 
         if (existing === null) {
             if (guard === undefined) {
@@ -581,6 +583,86 @@ export const createDatabasePaymentStore = (database: PaymentDatabase): PaymentSt
             return true;
         },
 
+        claimWebhookEvent: async (provider, eventId, type, now) => {
+            const LEASE_MS = 5 * 60 * 1000;
+            const token = crypto.randomUUID();
+            let existing = await database.findFirst(PAYMENT_TABLES.events, { provider, providerEventId: eventId });
+
+            if (existing === null) {
+                try {
+                    await database.insert(PAYMENT_TABLES.events, {
+                        claimToken: token,
+                        processedAt: now,
+                        provider,
+                        providerEventId: eventId,
+                        type,
+                    });
+
+                    return { status: "claimed" as const, token };
+                } catch (error) {
+                    existing = await database.findFirst(PAYMENT_TABLES.events, { provider, providerEventId: eventId });
+
+                    if (existing === null) {
+                        throw error;
+                    }
+                }
+            }
+
+            if (existing["completedAt"] !== undefined) {
+                return { status: "completed" as const };
+            }
+
+            const processedAt = readNumber(existing, "processedAt");
+            const existingToken = existing["claimToken"];
+
+            // Rows written by the pre-claim log (no claim token, no completedAt)
+            // were already processed. Released claims carry processedAt 0, so
+            // they remain retryable and are not mistaken for legacy rows.
+            if ((existingToken === undefined || existingToken === null) && processedAt > 0) {
+                return { status: "completed" as const };
+            }
+
+            if (existingToken !== undefined && existingToken !== null && processedAt + LEASE_MS > now) {
+                return { status: "processing" as const };
+            }
+
+            const applied = await database.patchIf(
+                PAYMENT_TABLES.events,
+                existing._id,
+                // eslint-disable-next-line unicorn/no-null -- SQL bind values match absent nullable columns
+                { claimToken: existing["claimToken"] ?? null, completedAt: null, processedAt },
+                { claimToken: token, processedAt: now },
+            );
+
+            return applied ? { status: "claimed" as const, token } : { status: "processing" as const };
+        },
+
+        completeWebhookEvent: async (provider, eventId, token) => {
+            const existing = await database.findFirst(PAYMENT_TABLES.events, { provider, providerEventId: eventId });
+
+            if (existing === null) {
+                return;
+            }
+
+            await database.patchIf(PAYMENT_TABLES.events, existing._id, { claimToken: token }, { completedAt: Date.now() });
+        },
+
+        releaseWebhookEvent: async (provider, eventId, token) => {
+            const existing = await database.findFirst(PAYMENT_TABLES.events, { provider, providerEventId: eventId });
+
+            if (existing === null) {
+                return;
+            }
+
+            await database.patchIf(
+                PAYMENT_TABLES.events,
+                existing._id,
+                { claimToken: token },
+                // eslint-disable-next-line unicorn/no-null -- clearing the nullable claim column requires NULL
+                { claimToken: null, processedAt: 0 },
+            );
+        },
+
         releaseEvent: async (provider, eventId, ifType) => {
             // Roll back a claim whose apply threw, so the provider's retry re-processes it. The
             // delete races nothing the insert-claim doesn't already serialize: only the caller that
@@ -624,7 +706,15 @@ export const createDatabasePaymentStore = (database: PaymentDatabase): PaymentSt
 
             // The unique `by_idempotency` index is the real race guard in the DO: a concurrent
             // insert of the same key fails its OCC commit, so at most one caller wins.
-            await database.insert(PAYMENT_TABLES.usageEvents, usageEventToRow({ ...event, reportRetryAt: event.reportRetryAt ?? usageFirstDueAt(event) }));
+            try {
+                await database.insert(PAYMENT_TABLES.usageEvents, usageEventToRow({ ...event, reportRetryAt: event.reportRetryAt ?? usageFirstDueAt(event) }));
+            } catch (error) {
+                if ((await database.findFirst(PAYMENT_TABLES.usageEvents, { idempotencyKey: event.idempotencyKey, provider: event.provider })) !== null) {
+                    return false;
+                }
+
+                throw error;
+            }
 
             return true;
         },
@@ -649,18 +739,40 @@ export const createDatabasePaymentStore = (database: PaymentDatabase): PaymentSt
         // memory store writes — so a re-mint (race or provider-side customer replacement) updates the
         // reference's row in place instead of forking a second row the read path can never find.
         upsertCustomer: async (customer) => {
-            await upsertPlain(PAYMENT_TABLES.customers, { provider: customer.provider, referenceId: customer.referenceId }, customerToRow(customer));
+            const row = customerToRow(customer);
+            const existing = await database.findFirst(PAYMENT_TABLES.customers, { provider: customer.provider, referenceId: customer.referenceId });
+
+            if (existing) {
+                await database.patch(PAYMENT_TABLES.customers, existing._id, row);
+
+                return;
+            }
+
+            try {
+                await database.insert(PAYMENT_TABLES.customers, row);
+            } catch (error) {
+                const raced = await database.findFirst(PAYMENT_TABLES.customers, { provider: customer.provider, referenceId: customer.referenceId });
+
+                if (raced) {
+                    await database.patch(PAYMENT_TABLES.customers, raced._id, row);
+
+                    return;
+                }
+
+                throw error;
+            }
         },
 
-        upsertPaymentSession: async (session, guard) =>
-            upsertRevisioned(PAYMENT_TABLES.sessions, { provider: session.provider, providerSessionId: session.id }, sessionToRow(session), guard),
+        upsertPaymentSession: async (session, guard, eventId) =>
+            upsertRevisioned(PAYMENT_TABLES.sessions, { provider: session.provider, providerSessionId: session.id }, sessionToRow(session), guard, eventId),
 
-        upsertSubscription: async (subscription, guard) =>
+        upsertSubscription: async (subscription, guard, eventId) =>
             upsertRevisioned(
                 PAYMENT_TABLES.subscriptions,
                 { provider: subscription.provider, providerSubscriptionId: subscription.id },
                 subscriptionToRow(subscription),
                 guard,
+                eventId,
             ),
     };
 };

@@ -24,7 +24,8 @@ export type SubscriptionStatus = "expired" | "failed" | "ok";
 /** The delivery outcomes of one broadcast page, grouped for {@link SubscriptionStore.applyOutcomes}. */
 export interface SubscriptionOutcomes {
     failed: { error?: string; id: string }[];
-    gone: string[];
+    /** Gone subscriptions with the registration revision observed when they were sent to. */
+    gone: { id: string; revision: number }[];
     ok: string[];
 }
 
@@ -52,6 +53,8 @@ export interface StoredSubscription {
     lastStatus?: SubscriptionStatus;
     /** Arbitrary app metadata (device name, locale, topics, …). */
     metadata?: Record<string, unknown>;
+    /** Monotonic per-row registration revision; advanced by every `put` and used to fence gone-pruning. */
+    revision: number;
     /** FCM device registration token (fcm only). */
     token?: string;
     /** Owning user id, or `null` when anonymous. */
@@ -148,13 +151,17 @@ export interface SubscriptionStore {
     /**
      * Apply a whole broadcast page's delivery outcomes at once (best-effort):
      * `ok` ids are marked ok, `failed` ids marked failed with their error, `gone`
-     * ids deleted. OPTIONAL — when absent, `broadcast` calls `markStatus` /
-     * `delete` per id.
+     * ids deleted when their registration revision is unchanged. Resolves the ids
+     * actually removed. OPTIONAL — when absent, `broadcast` calls `markStatus` /
+     * `deleteIfUnchanged` per id.
      */
-    applyOutcomes?: (outcomes: SubscriptionOutcomes) => Promise<void>;
+    applyOutcomes?: (outcomes: SubscriptionOutcomes) => Promise<ReadonlyArray<string>>;
 
     /** Remove a subscription by id (idempotent). */
     delete: (id: string) => Promise<void>;
+
+    /** Delete only while the stored row still has `revision`; false when a re-registration superseded it. */
+    deleteIfUnchanged: (id: string, revision: number) => Promise<boolean>;
 
     /**
      * Remove a subscription by id ONLY if it is owned by `userId`, and report
@@ -225,14 +232,17 @@ export interface SubscriptionStore {
     put: (subscription: StoredSubscription) => Promise<StoredSubscription>;
 }
 
+/** Per-recipient status from a fan-out `broadcast`. */
+export type BroadcastOutcomeStatus = SubscriptionStatus | "gone";
+
 /** Per-recipient outcome from a fan-out `broadcast`. */
 export interface BroadcastOutcome {
     /** Delivery error message when `status` is not `ok`. */
     error?: string;
     /** The subscription this outcome belongs to. */
     id: string;
-    /** `expired` subscriptions were pruned from the store. */
-    status: SubscriptionStatus;
+    /** `expired` subscriptions were pruned from the store; `gone` hit a dead endpoint but a newer registration superseded it. */
+    status: BroadcastOutcomeStatus;
 }
 
 /** Aggregate result of a `broadcast`. */

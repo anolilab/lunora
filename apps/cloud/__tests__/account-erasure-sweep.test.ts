@@ -29,6 +29,7 @@ const pagedStore = (userIds: string[], pageSize: number): ControlPlaneDatabase =
         },
         insert: () => Promise.reject(new Error("unused")),
         patch: () => Promise.reject(new Error("unused")),
+        patchIf: () => Promise.reject(new Error("unused")),
     };
 };
 
@@ -42,6 +43,7 @@ const membersStore = (members: Record<string, string>[]): ControlPlaneDatabase =
                 : Promise.reject(new Error(`unexpected table ${table}`)),
         insert: () => Promise.reject(new Error("unused")),
         patch: () => Promise.reject(new Error("unused")),
+        patchIf: () => Promise.reject(new Error("unused")),
     };
 };
 

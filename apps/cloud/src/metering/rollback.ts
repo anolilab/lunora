@@ -95,8 +95,8 @@ export interface UsageRollbackPorts {
      * or undefined if that cannot be stated.
      */
     resolveResource: (resourceRef: string, window: UsageWindow) => UsageAttribution | undefined;
-    /** Advance the checkpoint to `ms`, after a window was read and recorded. */
-    setCheckpoint: (ms: number) => Promise<void>;
+    /** Claim/advance the checkpoint to `ms`; false means another run already owns that window. */
+    setCheckpoint: (ms: number) => Promise<boolean | undefined | void>;
 }
 
 export interface UsageRollbackResult {
@@ -264,7 +264,12 @@ export const runUsageRollback = async (ports: UsageRollbackPorts): Promise<Usage
         // the next run recorded it again — a double count. This way a failed
         // checkpoint records nothing, and a run that dies between the two loses
         // that part: the under-count direction, like a dropped ledger write.
-        await ports.setCheckpoint(part.untilMs);
+        const claimed = await ports.setCheckpoint(part.untilMs);
+
+        if (claimed === false) {
+            // Another run advanced this window first; its rows are authoritative.
+            continue;
+        }
 
         for (const row of rows) {
             result = addResults(result, await recordRow(ports, row, part));

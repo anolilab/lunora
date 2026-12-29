@@ -170,6 +170,7 @@ interface FakeRow {
     last_status: string | null;
     metadata: string | null;
     p256dh: string | null;
+    registration_revision: number;
     token: string | null;
     user_id: string | null;
 }
@@ -186,6 +187,10 @@ interface FakeRow {
  */
 const deleteMatches = (sql: string, row: FakeRow | undefined, bound: ReadonlyArray<unknown>): boolean => {
     if (row === undefined) {
+        return false;
+    }
+
+    if (sql.includes("registration_revision = ?2") && row.registration_revision !== bound[1]) {
         return false;
     }
 
@@ -224,7 +229,7 @@ const upsertRefused = (sql: string, existing: FakeRow | undefined, userId: unkno
  * status, and `markStatus` stays their only writer.
  */
 const upsertedRow = (existing: FakeRow | undefined, bound: ReadonlyArray<unknown>): FakeRow => {
-    const [id, kind, endpoint, p256dh, auth, token, userId, metadata, createdAt, lastSeenAt, lastStatus, lastError] = bound;
+    const [id, kind, endpoint, p256dh, auth, token, userId, metadata, createdAt, lastSeenAt, lastStatus, lastError, registrationRevision] = bound;
 
     return {
         auth: auth as string | null,
@@ -237,6 +242,7 @@ const upsertedRow = (existing: FakeRow | undefined, bound: ReadonlyArray<unknown
         last_status: (existing === undefined ? lastStatus : existing.last_status) as string | null,
         metadata: metadata as string | null,
         p256dh: p256dh as string | null,
+        registration_revision: existing === undefined ? (registrationRevision as number) : existing.registration_revision + 1,
         token: token as string | null,
         user_id: userId as string | null,
     };
@@ -366,25 +372,20 @@ const fakeD1 = (options: FakeD1Options = {}): D1Like => {
 
                 return (row ?? null) as T | null;
             },
+            // eslint-disable-next-line sonarjs/cognitive-complexity -- fake D1 statement dispatch mirrors each SQL verb branch
             run: async () => {
                 if (shouldFail(sql)) {
                     throw new Error(`fakeD1: injected failure on ${options.failOn ?? ""}`);
                 }
 
-                if (sql.startsWith("CREATE TABLE")) {
-                    return undefined;
-                }
-
                 if (sql.startsWith("INSERT")) {
                     const existing = rows.get(bound[0] as string);
 
-                    if (upsertRefused(sql, existing, bound[6])) {
-                        return undefined;
+                    if (!upsertRefused(sql, existing, bound[6])) {
+                        const row = upsertedRow(existing, bound);
+
+                        rows.set(row.id, row);
                     }
-
-                    const row = upsertedRow(existing, bound);
-
-                    rows.set(row.id, row);
 
                     return undefined;
                 }
@@ -396,16 +397,14 @@ const fakeD1 = (options: FakeD1Options = {}): D1Like => {
                 }
 
                 if (sql.startsWith("DELETE")) {
-                    // The legacy-row eviction carries an owner predicate, so a fake
-                    // that deletes by id alone reports the store as having removed a
-                    // row it is not allowed to touch.
                     const row = rows.get(bound[0] as string);
+                    const removed = row !== undefined && deleteMatches(sql, row, bound);
 
-                    if (row !== undefined && deleteMatches(sql, row, bound)) {
+                    if (removed) {
                         rows.delete(row.id);
                     }
 
-                    return undefined;
+                    return sql.includes("RETURNING") ? { results: removed ? [{ id: row.id }] : [] } : undefined;
                 }
 
                 if (sql.startsWith("UPDATE")) {
@@ -416,8 +415,6 @@ const fakeD1 = (options: FakeD1Options = {}): D1Like => {
                         existing.last_error = bound[2] as string | null;
                         existing.last_seen_at = bound[3] as number;
                     }
-
-                    return undefined;
                 }
 
                 return undefined;
@@ -429,9 +426,14 @@ const fakeD1 = (options: FakeD1Options = {}): D1Like => {
 
     return {
         batch: async (statements) => {
-            await Promise.all(statements.map(async (statement) => statement.run()));
+            const results: unknown[] = [];
 
-            return undefined;
+            for (const statement of statements) {
+                // eslint-disable-next-line no-await-in-loop -- mirrors D1's ordered batch execution
+                results.push(await statement.run());
+            }
+
+            return results;
         },
         prepare: prepared,
     };

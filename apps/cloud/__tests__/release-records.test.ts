@@ -26,14 +26,21 @@ const ORG = "org_1";
  * the emergency-stop check on `halts` and the organization (neither holds it
  * here) and the audit insert.
  */
-const makeCtx = (rows: Row[]): { ctx: MutationCtx; patched: { id: string; patch: Row }[] } => {
+const makeCtx = (
+    rows: Row[],
+    channels: Row[] = [],
+): { ctx: MutationCtx; deliveries: Row[]; inserted: { doc: Row; table: string }[]; patched: { id: string; patch: Row }[] } => {
     const patched: { id: string; patch: Row }[] = [];
     const byId = new Map(rows.map((row) => [row["_id"] as string, row]));
+    const deliveries: Row[] = [];
+    const inserted: { doc: Row; table: string }[] = [];
 
     const tables: Record<string, Row[]> = {
         deployments: rows,
         halts: [],
         members: [{ _id: "mem_1", organizationId: ORG, role: "owner", userId: "usr_1" }],
+        notificationChannels: channels,
+        notificationDeliveries: deliveries,
         projects: [],
     };
     const matches = (row: Row, where: Row): boolean => Object.entries(where).every(([key, value]) => row[key] === value);
@@ -57,10 +64,21 @@ const makeCtx = (rows: Row[]): { ctx: MutationCtx; patched: { id: string; patch:
             halts: { findMany: findMany("halts") },
             query: () => emptyQuery,
             findFirst: () => Promise.resolve(null),
-            get: (_table: string, id: string) => Promise.resolve(byId.get(id) ?? { _id: id, organizationId: ORG, slug: "web" }),
-            insert: () => Promise.resolve("row_1"),
+            get: (_table: string, id: string) => Promise.resolve(byId.get(id) ?? { _id: id, organizationId: ORG, name: "Acme", slug: "web" }),
+            insert: (table: string, doc: Row) => {
+                const id = `${table}_${String(inserted.length + 1)}`;
+
+                inserted.push({ doc, table });
+
+                if (table === "notificationDeliveries") {
+                    deliveries.push({ _id: id, ...doc });
+                }
+
+                return Promise.resolve(id);
+            },
             members: { findMany: findMany("members") },
             notificationChannels: { findMany: findMany("notificationChannels") },
+            notificationDeliveries: { findMany: findMany("notificationDeliveries") },
             patch: (_table: string, id: string, patch: Row) => {
                 patched.push({ id, patch });
 
@@ -78,7 +96,7 @@ const makeCtx = (rows: Row[]): { ctx: MutationCtx; patched: { id: string; patch:
         vectors: {},
     } as unknown as MutationCtx;
 
-    return { ctx, patched };
+    return { ctx, deliveries, inserted, patched };
 };
 
 const deployment = (over: Row = {}): Row => {
@@ -164,6 +182,40 @@ describe("deployments.rollback", () => {
 
         await expect(rollback.handler(ctx, { id: "dep_old" as never, organizationId: ORG as never })).rejects.toMatchObject({ code: "CONFLICT" });
         expect(patched).toStrictEqual([]);
+    });
+
+    it("queues a distinct notification for each later rollback of the same release pair", async () => {
+        expect.assertions(4);
+
+        const rows = [deployment({ _id: "dep_old", createdAt: 1, status: "superseded" }), deployment({ _id: "dep_live", createdAt: 2 })];
+        const channel = { _id: "chan_1", enabled: true, events: ["deployment.rolled_back"], kind: "slack", organizationId: ORG };
+        const { ctx, deliveries, inserted } = makeCtx(rows, [channel]);
+        const args = { expectedLiveId: "dep_live" as never, id: "dep_old" as never, organizationId: ORG as never };
+
+        await rollback.handler(ctx, args);
+
+        // The reverse move, then the same rollback again: the deployment ids repeat,
+        // but each rollback is a new transition with its own persisted audit id.
+        for (const row of rows) {
+            row["status"] = row["_id"] === "dep_old" ? "live" : "superseded";
+        }
+
+        await rollback.handler(ctx, {
+            expectedLiveId: "dep_old" as never,
+            id: "dep_live" as never,
+            organizationId: ORG as never,
+        });
+
+        for (const row of rows) {
+            row["status"] = row["_id"] === "dep_old" ? "superseded" : "live";
+        }
+
+        await rollback.handler(ctx, args);
+
+        expect(deliveries).toHaveLength(3);
+        expect(new Set(deliveries.map((row) => row["eventKey"])).size).toBe(3);
+        expect(inserted.filter((entry) => entry.table === "auditLog" && entry.doc["action"] === "deployment.rollback")).toHaveLength(3);
+        expect(deliveries.every((row) => row["status"] === "pending")).toBe(true);
     });
 
     it("refuses a deployment that is not a retained release", async () => {

@@ -43,6 +43,13 @@ export const notificationTables = {
     // sweep (src/notifications/sweep.ts) delivers them and stamps `delivered` or
     // `failed`. Rows denormalize the rendered message so the sweep needs no re-read.
     notificationDeliveries: defineTable({
+        // Lease held by the sweep currently delivering this row. A second sweep
+        // cannot claim the row until the lease expires or the holder releases it.
+        claimExpiresAt: v.optional(v.number()),
+        claimToken: v.optional(v.string()),
+        // Deterministic producer key (event + channel) so a retried lifecycle
+        // mutation cannot enqueue a second delivery for the same event.
+        eventKey: v.optional(v.string()),
         // Send attempts so far. A retryable failure reschedules the row at `nextAttemptAt`
         // (exponential backoff) until the attempt budget is spent, then it is `failed`.
         attempts: v.number(),
@@ -70,5 +77,6 @@ export const notificationTables = {
     })
         .global()
         .index("by_org", ["organizationId"])
+        .index("by_channel_event", ["channelId", "eventKey"], { unique: true })
         .index("by_status", ["status"]),
 };

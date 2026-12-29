@@ -22,7 +22,7 @@ const consentExtension: SchemaExtension<Record<"audit" | "domain" | "record" | "
         domain: defineTable({
             domainId: v.string(),
             host: v.string(),
-        }).index("byDomainId", ["domainId"]),
+        }).index("byDomainId", ["domainId"], { unique: true }),
 
         /**
          * One row per decision. `consentId` is derived from the subject, domain, policy and `givenAt`, so a
@@ -50,7 +50,7 @@ const consentExtension: SchemaExtension<Record<"audit" | "domain" | "record" | "
             uiSource: v.optional(v.string()),
             userAgent: v.optional(v.string()),
         })
-            .index("byConsentId", ["consentId"])
+            .index("byConsentId", ["consentId"], { unique: true })
             .index("bySubject", ["subjectId", "givenAt"]),
 
         subject: defineTable({
@@ -61,7 +61,7 @@ const consentExtension: SchemaExtension<Record<"audit" | "domain" | "record" | "
             secretHash: v.optional(v.string()),
             subjectId: v.string(),
         })
-            .index("bySubjectId", ["subjectId"])
+            .index("bySubjectId", ["subjectId"], { unique: true })
             .index("byExternalId", ["externalId"]),
     },
 });

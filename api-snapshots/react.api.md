@@ -1324,6 +1324,7 @@ type RedirectTrigger = () => Promise<RedirectTarget>;
 
 ```ts
 interface Subscription {
+    readonly appliedEventIds?: ReadonlyArray<string>;
     readonly cancelAtPeriodEnd: boolean;
     readonly createdAt: number;
     readonly currentPeriodEnd?: number;

@@ -15,12 +15,35 @@ import type { MutationCtx as MutationContext } from "./_generated/server";
 type ChannelRow = Document_<"notificationChannels">;
 
 /** Insert one pending delivery for a channel. */
-export const queueDelivery = (
+export const queueDelivery = async (
     context: MutationContext,
     channel: ChannelRow,
     message: NotificationMessage,
     organizationId: Id<"organizations">,
-): Promise<Id<"notificationDeliveries">> => context.db.insert("notificationDeliveries", pendingDeliveryRow(channel, message, organizationId, context.now));
+    eventKey?: string,
+): Promise<Id<"notificationDeliveries">> => {
+    if (eventKey !== undefined) {
+        const { page: existing } = await context.db.notificationDeliveries.findMany({ where: { channelId: channel._id, eventKey } });
+
+        if (existing.length > 0) {
+            return existing[0]._id;
+        }
+    }
+
+    try {
+        return await context.db.insert("notificationDeliveries", pendingDeliveryRow(channel, message, organizationId, context.now, eventKey));
+    } catch (error) {
+        if (eventKey !== undefined) {
+            const { page: raced } = await context.db.notificationDeliveries.findMany({ where: { channelId: channel._id, eventKey } });
+
+            if (raced.length > 0) {
+                return raced[0]._id;
+            }
+        }
+
+        throw error;
+    }
+};
 
 /**
  * Queue `event` for every enabled channel in the org that subscribes to it.
@@ -32,6 +55,7 @@ export const enqueueNotification = async (
     organizationId: Id<"organizations">,
     event: NotificationEvent,
     facts: NotificationFacts,
+    eventKey?: string,
 ): Promise<number> => {
     const { page } = await context.db.notificationChannels.findMany({ where: { organizationId } });
     const targets = channelsForEvent(page as unknown as ChannelRow[], event);
@@ -39,7 +63,7 @@ export const enqueueNotification = async (
 
     for (const channel of targets) {
         // eslint-disable-next-line no-await-in-loop -- a handful of channels per org; sequential keeps writes simple
-        await queueDelivery(context, channel, message, organizationId);
+        await queueDelivery(context, channel, message, organizationId, eventKey);
     }
 
     return targets.length;

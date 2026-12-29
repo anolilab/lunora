@@ -307,19 +307,42 @@ class R2BindingUploadStorage extends AbstractBaseStorage {
                 return throwErrorCode(ERRORS.FILE_NOT_FOUND);
             }
 
-            const { file, upload } = stored.state;
+            const { file } = stored.state;
 
             if (file.status !== "completed") {
-                await this.acquireLease(id, stored.state, stored.etag);
+                const token = await this.acquireLease(id, stored.state, stored.etag);
+                // Renew and confirm before touching the upload's parts/segments:
+                // another writer cannot take over while this lease is live, and
+                // cleanup removes only the files this state names.
+                const leased = await this.changeLeased(id, token, (state) => {
+                    return { ...state, upload: { ...state.upload, lock: { expiresAt: Date.now() + LEASE_MS, token } } };
+                });
+                const { upload: leasedUpload } = leased;
 
-                if (upload.uploadId !== undefined) {
+                if (leasedUpload.uploadId !== undefined) {
                     await this.bucket
-                        .resumeMultipartUpload(file.name, upload.uploadId)
+                        .resumeMultipartUpload(file.name, leasedUpload.uploadId)
                         .abort()
                         .catch(() => undefined);
                 }
 
-                await this.deleteSegments(id);
+                // List the whole prefix rather than only the segments still named in state:
+                // a consumed segment whose best-effort cleanup failed is no longer in `segments`
+                // but still sits under this upload's prefix. Listing first and re-checking the
+                // lease before deleting keeps the fence against a replacement writer, whose
+                // token makes its segment keys distinct from every key listed here.
+                const segmentKeys = await this.listSegmentKeys(id);
+
+                await this.renewLease(id, token);
+                await this.deleteListedKeys(segmentKeys);
+
+                await this.meta.deleteLeased(id, token);
+
+                const deleted: FileRecord = { ...file, status: "deleted" };
+
+                await this.onDelete(deleted);
+
+                return deleted;
             }
 
             await this.deleteMeta(id);
@@ -481,7 +504,7 @@ class R2BindingUploadStorage extends AbstractBaseStorage {
         });
     }
 
-    private async deleteSegments(id: string): Promise<void> {
+    private async listSegmentKeys(id: string): Promise<string[]> {
         const keys: string[] = [];
         let cursor: string | undefined;
 
@@ -494,11 +517,19 @@ class R2BindingUploadStorage extends AbstractBaseStorage {
             cursor = page.truncated === true ? page.cursor : undefined;
         } while (cursor !== undefined);
 
+        return keys;
+    }
+
+    private async deleteListedKeys(keys: ReadonlyArray<string>): Promise<void> {
         // R2 deletes at most 1000 keys per call.
         for (let index = 0; index < keys.length; index += 1000) {
             // eslint-disable-next-line no-await-in-loop -- one bulk delete per batch
             await this.bucket.delete(keys.slice(index, index + 1000));
         }
+    }
+
+    private async deleteSegments(id: string): Promise<void> {
+        await this.deleteListedKeys(await this.listSegmentKeys(id));
     }
 
     /**

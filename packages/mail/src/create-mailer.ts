@@ -281,10 +281,9 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
         // Mint the idempotency key HERE, at enqueue time — never inside the
         // consumer, where Cloudflare Queues' at-least-once redelivery would mint
         // a fresh key on every retry and defeat dedup entirely. A caller-supplied
-        // key wins; otherwise generate one so every queued send still carries a
-        // stable key a consumer can dedupe against. `randomSessionId` is the
-        // shared generator: `randomUUID` where available, Web Crypto bytes
-        // otherwise — a bare `crypto.randomUUID()` throws on runtimes lacking it.
+        // key wins; otherwise every independent enqueue gets its own identity so
+        // two deliberate sends of identical content are both delivered, while a
+        // redelivery of this queued message keeps the key it was enqueued with.
         const idempotencyKey = plain.idempotencyKey ?? randomSessionId();
 
         await options.queue.send(toQueuedPayload({ ...payload, idempotencyKey }));

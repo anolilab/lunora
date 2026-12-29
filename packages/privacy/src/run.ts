@@ -244,11 +244,17 @@ const setStatus = async (
         readonly patch?: Partial<Omit<RequestRecord, "id" | "status">>;
         readonly to: RequestStatus;
     },
-): Promise<void> => {
+): Promise<boolean> => {
     const status = transition(change.from, change.to);
+    const patched = await ports.store.claim(requestId, change.from, { ...change.patch, status });
 
-    await ports.store.update(requestId, { ...change.patch, status });
+    if (!patched) {
+        return false;
+    }
+
     await ports.store.addEvent(requestId, ports.now(), status, change.detail);
+
+    return true;
 };
 
 /**
@@ -349,9 +355,20 @@ const failStep = async (
             return status;
         }
 
-        await setStatus(scope.ports, requestId, { detail, from: status, patch: typeof patch === "function" ? patch(request) : patch, to: "failed" });
+        const failed = await setStatus(scope.ports, requestId, {
+            detail,
+            from: status,
+            patch: typeof patch === "function" ? patch(request) : patch,
+            to: "failed",
+        });
 
-        return "failed" as const;
+        if (failed) {
+            return "failed" as const;
+        }
+
+        const current = await requireRequest(scope.ports.store, requestId);
+
+        return current.status;
     });
 
 /** The erasure statuses that block an export of the subject: its data may be partly gone, or the subject was erased (again, for `restored`). */
@@ -678,9 +695,10 @@ const retireSubjectRequests = async (ports: PrivacyPorts, subjectId: string, key
  * keeps and nothing more. A retry finds the requests already rewritten and only completes this one.
  * The subject's own lookups by their id stop finding these requests, which is the point.
  */
-const completeErasure = async (ports: PrivacyPorts, requestId: string, subjectId: string, key: string): Promise<void> => {
+const completeErasure = async (ports: PrivacyPorts, requestId: string, subjectId: string, key: string): Promise<boolean> => {
     await retireSubjectRequests(ports, subjectId, key, requestId);
-    await setStatus(ports, requestId, { from: "processing", patch: { subjectId: key }, to: "completed" });
+
+    return setStatus(ports, requestId, { from: "processing", patch: { subjectId: key }, to: "completed" });
 };
 
 /** Expire the subject's ready exports. `completeErasure` does this for an erasure that finishes; a failed one needs it here too. */
@@ -818,7 +836,13 @@ const erasureRun = async (scope: RunScope, steps: StepRunner, requestId: string)
             await completeErasure(scope.ports, requestId, request.subjectId, keyOf(request));
         });
 
-        return { leftover: [], status: completed.status === "processing" ? "completed" : completed.status };
+        if (completed.status !== "processing") {
+            return { leftover: [], status: completed.status };
+        }
+
+        const current = await requireRequest(scope.ports.store, requestId);
+
+        return { leftover: [], status: current.status };
     } catch (error) {
         return {
             leftover: [],

@@ -77,6 +77,17 @@ const fakeDatabase = (tables: Record<string, Row[]>): ControlPlaneDatabase & { r
 
             return Promise.resolve(undefined);
         },
+        patchIf: (table, id, { patch, where }) => {
+            const row = (tables[table] ?? []).find((candidate) => candidate._id === id);
+
+            if (row === undefined || !Object.entries(where).every(([key, value]) => row[key] === value)) {
+                return Promise.resolve({ applied: false });
+            }
+
+            Object.assign(row, patch);
+
+            return Promise.resolve({ applied: true });
+        },
         rows: tables,
     };
 };
@@ -124,6 +135,7 @@ describe(expireUnverifiedDomains, () => {
             findMany: () => Promise.resolve({ page: [...remaining] }),
             insert: () => Promise.resolve(undefined),
             patch: () => Promise.resolve(undefined),
+            patchIf: () => Promise.resolve({ applied: false }),
         };
 
         return { database, remaining };

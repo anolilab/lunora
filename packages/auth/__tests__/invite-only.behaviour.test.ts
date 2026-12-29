@@ -25,7 +25,7 @@ const STRONG_PASSWORD = "correct horse battery staple";
 
 // better-auth's memory adapter needs each model pre-declared.
 const seedMemoryDatabase = (): Record<string, unknown[]> => {
-    return { account: [], session: [], signUpInvitation: [], user: [], verification: [] };
+    return { account: [], session: [], signUpBootstrap: [], signUpInvitation: [], user: [], verification: [] };
 };
 
 describe("inviteOnly", () => {
@@ -492,6 +492,62 @@ describe("inviteOnly", () => {
 
         expect(pruned).toBe(1);
         expect(invitationRow("dead@example.com")).toBeUndefined();
+    });
+
+    it("does not skip an expired invitation when a guarded deletion misses a concurrently refreshed row", async () => {
+        expect.assertions(3);
+
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+
+        for (let index = 0; index < 101; index += 1) {
+            // eslint-disable-next-line no-await-in-loop -- distinct rows, each must be stored before the prune
+            await createSignUpInvitation(auth, { email: `dead-${String(index)}@example.com`, expiresInSeconds: 60 });
+        }
+
+        vi.setSystemTime(new Date("2026-01-01T00:02:00Z"));
+
+        const context = (await auth.$context) as {
+            adapter: { findMany: (...args: never[]) => Promise<Record<string, unknown>[]>; update: (...args: never[]) => Promise<unknown> };
+        };
+        const { adapter } = context;
+        const originalFindMany = adapter.findMany.bind(adapter);
+        let refreshedEmail: string | undefined;
+
+        vi.spyOn(adapter, "findMany").mockImplementation(async (...args: never[]) => {
+            const rows = await originalFindMany(...args);
+            const options = args[0] as { model?: string; sortBy?: { field?: string } } | undefined;
+
+            if (refreshedEmail === undefined && options?.model === "signUpInvitation" && options.sortBy?.field === "expiresAt") {
+                const first = rows[0];
+
+                if (first !== undefined) {
+                    // The page was read before the refresh, so hand back its snapshot.
+                    const snapshot = rows.map((row) => {
+                        return { ...row };
+                    });
+
+                    refreshedEmail = String(first["email"]);
+                    await adapter.update({
+                        model: "signUpInvitation",
+                        update: { expiresAt: new Date(Date.now() + 3_600_000) },
+                        where: [{ field: "email", value: refreshedEmail }],
+                    } as never);
+                    return snapshot;
+                }
+            }
+
+            return rows;
+        });
+
+        const pruned = await pruneSignUpInvitations(auth);
+
+        expect(pruned).toBe(100);
+
+        const left = await listSignUpInvitations(auth);
+
+        expect(left).toHaveLength(1);
+        expect(left[0]?.email).toBe(refreshedEmail as string);
     });
 
     it("refuses a limit that is not a positive integer", async () => {

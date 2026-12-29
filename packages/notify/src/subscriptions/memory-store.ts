@@ -79,7 +79,18 @@ const memorySubscriptionStore = (): SubscriptionStore => {
 
             return Promise.resolve(capped);
         },
-        applyOutcomes: ({ failed, gone, ok }: SubscriptionOutcomes): Promise<void> => {
+        deleteIfUnchanged: (id: string, revision: number): Promise<boolean> => {
+            const stored = map.get(id);
+
+            if (stored?.revision !== revision) {
+                return Promise.resolve(false);
+            }
+
+            map.delete(id);
+
+            return Promise.resolve(true);
+        },
+        applyOutcomes: ({ failed, gone, ok }: SubscriptionOutcomes): Promise<ReadonlyArray<string>> => {
             const lastSeenAt = Date.now();
 
             for (const id of ok) {
@@ -98,11 +109,18 @@ const memorySubscriptionStore = (): SubscriptionStore => {
                 }
             }
 
-            for (const id of gone) {
-                map.delete(id);
+            const removed: string[] = [];
+
+            for (const { id, revision } of gone) {
+                const stored = map.get(id);
+
+                if (stored?.revision === revision) {
+                    map.delete(id);
+                    removed.push(id);
+                }
             }
 
-            return Promise.resolve();
+            return Promise.resolve(removed);
         },
         markStatus: (id: string, status: SubscriptionStatus, error?: string): Promise<void> => {
             const existing = map.get(id);
@@ -126,8 +144,11 @@ const memorySubscriptionStore = (): SubscriptionStore => {
                 return Promise.reject(refusal);
             }
 
-            // Preserve the original createdAt on re-register (upsert keeps first-seen time).
-            const merged: StoredSubscription = existing === undefined ? subscription : { ...existing, ...subscription, createdAt: existing.createdAt };
+            // Preserve the original createdAt on re-register (upsert keeps first-seen time), and
+            // advance the registration revision atomically so same-millisecond refreshes stay distinct.
+            const revision = Math.max(existing?.revision ?? 0, subscription.revision) + 1;
+            const merged: StoredSubscription =
+                existing === undefined ? { ...subscription, revision } : { ...existing, ...subscription, createdAt: existing.createdAt, revision };
 
             map.set(merged.id, merged);
 

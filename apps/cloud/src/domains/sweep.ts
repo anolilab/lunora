@@ -33,6 +33,7 @@ interface DomainRow {
     organizationId: string;
     projectId: string;
     txtToken: string;
+    updatedAt?: number;
     verifiedAt?: null | number;
 }
 
@@ -128,9 +129,27 @@ const announce = async (database: ControlPlaneDatabase, domain: DomainRow, event
     const project = (projectPage as unknown as ProjectRow[]).find((candidate) => candidate._id === domain.projectId);
     const message = renderNotification(event, { detail: domainNotificationDetail(event, domain.hostname), project: project?.name ?? "project" });
 
+    const eventKey = `${event}:${domain._id}:${String(domain.updatedAt ?? domain.createdAt ?? "")}:${String(domain.verifiedAt ?? "unverified")}`;
+
     for (const channel of targets) {
         // eslint-disable-next-line no-await-in-loop -- a handful of channels per transition; sequential keeps the writes simple
-        await database.insert("notificationDeliveries", pendingDeliveryRow(channel, message, domain.organizationId, now));
+        const { page: existing } = await database.findMany("notificationDeliveries", { limit: 1, where: { channelId: channel._id, eventKey } });
+
+        if (existing.length > 0) {
+            continue;
+        }
+
+        try {
+            // eslint-disable-next-line no-await-in-loop -- same sequential write
+            await database.insert("notificationDeliveries", pendingDeliveryRow(channel, message, domain.organizationId, now, eventKey));
+        } catch (error) {
+            // eslint-disable-next-line no-await-in-loop -- confirm a concurrent sweep queued this occurrence
+            const { page: raced } = await database.findMany("notificationDeliveries", { limit: 1, where: { channelId: channel._id, eventKey } });
+
+            if (raced.length === 0) {
+                throw error;
+            }
+        }
     }
 };
 

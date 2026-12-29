@@ -55,7 +55,9 @@ interface NodeShardKvListOptions extends ShardKvListOptions {
 
 /** A `ShardKvStore` whose `list` also takes the paging options. Keys always come back in key order. */
 interface NodeShardKvStore extends ShardKvStore {
+    deleteMany: (keys: ReadonlyArray<string>) => Promise<boolean>;
     list: <T = unknown>(options?: NodeShardKvListOptions) => Promise<Map<string, T>>;
+    putMany: (entries: Record<string, unknown>) => Promise<void>;
 }
 
 interface KvRow {
@@ -208,12 +210,21 @@ const createNodeShardKvStore = (database: Database.Database): NodeShardKvStore =
     };
 
     return {
-        // eslint-disable-next-line @typescript-eslint/require-await -- the contract's delete is async so a real host can await I/O; this one is synchronous SQLite
-        delete: async (key) => {
-            const result = deleteStatement.run(key);
+        // eslint-disable-next-line @typescript-eslint/require-await -- synchronous SQLite behind an async contract
+        delete: async (key) => deleteStatement.run(key).changes > 0,
+        // eslint-disable-next-line @typescript-eslint/require-await -- synchronous SQLite behind an async contract
+        deleteMany: async (keys) =>
+            database.transaction((batch: ReadonlyArray<string>) => {
+                let changed = false;
 
-            return result.changes > 0;
-        },
+                for (const key of batch) {
+                    if (deleteStatement.run(key).changes > 0) {
+                        changed = true;
+                    }
+                }
+
+                return changed;
+            })(keys),
         // eslint-disable-next-line @typescript-eslint/require-await -- see `delete`
         get: async <T = unknown>(key: string): Promise<T | undefined> => {
             const row = getStatement.get(key);
@@ -226,9 +237,17 @@ const createNodeShardKvStore = (database: Database.Database): NodeShardKvStore =
 
             return new Map(rowsFor(options).map((row) => [row.key, deserialize(row.value) as T]));
         },
-        // eslint-disable-next-line @typescript-eslint/require-await -- see `delete`
+        // eslint-disable-next-line @typescript-eslint/require-await -- synchronous SQLite behind an async contract
         put: async (key, value) => {
             putStatement.run(key, serialize(value));
+        },
+        // eslint-disable-next-line @typescript-eslint/require-await -- synchronous SQLite behind an async contract
+        putMany: async (entries) => {
+            database.transaction((batch: Record<string, unknown>) => {
+                for (const [key, value] of Object.entries(batch)) {
+                    putStatement.run(key, serialize(value));
+                }
+            })(entries);
         },
     };
 };

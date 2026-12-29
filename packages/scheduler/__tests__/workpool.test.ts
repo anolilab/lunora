@@ -1709,9 +1709,12 @@ describe("schedulerDO — a slot whose attempt may still be running", () => {
             reachOutcomeRead = resolve;
         });
 
-        // `/cancel` reads the job's outcome row after its header; hold it there.
+        // `/cancel` reads the job's outcome row after its header; hold only that
+        // read — the drain's dispatch also probes the same terminal row.
+        let heldOutcomeRead = false;
         state.storage.get = async <T = unknown>(key: string): Promise<T | undefined> => {
-            if (key === `done:${cancelled}`) {
+            if (key === `done:${cancelled}` && !heldOutcomeRead) {
+                heldOutcomeRead = true;
                 reachOutcomeRead();
                 await resumed;
             }

@@ -118,6 +118,20 @@ const consentReads = (ctx: Reader): ConsentReads => {
     };
 };
 
+const ensureRow = async (find: () => Promise<unknown>, insert: () => Promise<unknown>): Promise<void> => {
+    if ((await find()) !== undefined) {
+        return;
+    }
+
+    try {
+        await insert();
+    } catch (error) {
+        if ((await find()) === undefined) {
+            throw error;
+        }
+    }
+};
+
 /** The writes the port needs. Each one is a single transaction, so none of them can leave a partial decision. */
 const consentWrites = (ctx: Writer): ConsentWrites => {
     return {
@@ -139,7 +153,9 @@ const consentWrites = (ctx: Writer): ConsentWrites => {
             await ctx.db.patch("consent_subject", row._id, { ...link });
             await ctx.db.insert("consent_audit", defined({ ...audit }));
 
-            return true;
+            const stored = await subjectRow(ctx, subjectId);
+
+            return stored?.externalId === link.externalId && stored.identityProvider === link.identityProvider;
         },
         recordDecision: async (write: DecisionWrite): Promise<RecordConsentResult> => {
             const existing = await recordRow(ctx, write.record.consentId);
@@ -148,23 +164,35 @@ const consentWrites = (ctx: Writer): ConsentWrites => {
                 return { created: false, record: recordOf(existing) };
             }
 
-            if ((await subjectRow(ctx, write.subject.subjectId)) === undefined) {
-                await ctx.db.insert("consent_subject", defined({ ...write.subject }));
-            }
-
-            if ((await domainRow(ctx, write.domain.domainId)) === undefined) {
-                await ctx.db.insert("consent_domain", { ...write.domain });
-            }
-
-            await ctx.db.insert(
-                "consent_record",
-                defined({
-                    ...write.record,
-                    choice: jsonText(write.record.choice),
-                    metadata: jsonText(write.record.metadata),
-                    preferences: JSON.stringify(write.record.preferences),
-                }),
+            await ensureRow(
+                () => subjectRow(ctx, write.subject.subjectId),
+                () => ctx.db.insert("consent_subject", defined({ ...write.subject })),
             );
+            await ensureRow(
+                () => domainRow(ctx, write.domain.domainId),
+                () => ctx.db.insert("consent_domain", { ...write.domain }),
+            );
+
+            try {
+                await ctx.db.insert(
+                    "consent_record",
+                    defined({
+                        ...write.record,
+                        choice: jsonText(write.record.choice),
+                        metadata: jsonText(write.record.metadata),
+                        preferences: JSON.stringify(write.record.preferences),
+                    }),
+                );
+            } catch (error) {
+                const raced = await recordRow(ctx, write.record.consentId);
+
+                if (raced === undefined) {
+                    throw error;
+                }
+
+                return { created: false, record: recordOf(raced) };
+            }
+
             await ctx.db.insert("consent_audit", defined({ ...write.audit }));
 
             return { created: true, record: write.record };

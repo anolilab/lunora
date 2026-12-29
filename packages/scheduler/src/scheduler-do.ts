@@ -1414,6 +1414,22 @@ class SchedulerDO {
                 return;
             }
 
+            // A terminal record (dead-lettered or succeeded) must never be re-dispatched even when a
+            // prior attempt died between writing the terminal row and deleting its pending keys.
+            if (
+                (await this.state.storage.get(`${DEAD_PREFIX}${record.id}`)) !== undefined ||
+                (await this.state.storage.get(`${DONE_PREFIX}${record.id}`)) !== undefined
+            ) {
+                await this.state.storage.delete(claimKey);
+                await this.state.storage.delete([`${RETRY_PREFIX}${record.id}`, ...SchedulerDO.pendingKeys(record)]).catch(() => {
+                    // The terminal row already makes this record undispatchable; mark dirty so
+                    // the recovery walk retries the dangling pending keys instead of going clean.
+                    this.dirty = true;
+                });
+
+                return;
+            }
+
             // A pause can land while this record waits behind other lanes'
             // dispatches. Leave its due-time claim untouched so resume fires it.
             if (await this.isPaused()) {

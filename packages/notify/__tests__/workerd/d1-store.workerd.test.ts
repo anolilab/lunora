@@ -58,7 +58,11 @@ describe("d1SubscriptionStore (workerd)", () => {
         await expect(store.put(webPush("mine", "u2"))).rejects.toThrow(/registered to a different user/u);
         await expect(store.deleteOwned(mine.id, "u2")).resolves.toBe(false);
 
-        await store.applyOutcomes?.({ failed: [{ error: "503", id: other.id }], gone: [device.id], ok: [mine.id] });
+        const { applyOutcomes } = store;
+
+        expect(applyOutcomes).toBeDefined();
+
+        await applyOutcomes?.({ failed: [{ error: "503", id: other.id }], gone: [{ id: device.id, revision: device.revision }], ok: [mine.id] });
 
         await expect(store.get(mine.id)).resolves.toMatchObject({ lastStatus: "ok" });
         await expect(store.get(other.id)).resolves.toMatchObject({ lastError: "503", lastStatus: "failed" });

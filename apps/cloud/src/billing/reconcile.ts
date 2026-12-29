@@ -11,6 +11,7 @@ import type { ControlPlaneDatabase } from "../store";
 import { drainTable } from "../store";
 import { dunningGraceLapsed } from "./dunning";
 import type { OverageFleetPorts, OverageOrgInput } from "./overage";
+import { WatermarkClaimLostError } from "./overage";
 import { plansByReference } from "./plan-of";
 import type { PeriodUsage } from "./spend";
 import { isBillableUsage } from "./usage";
@@ -176,9 +177,32 @@ export const overageFleetPorts = (
             const existing = (page as DebitRow[])[0] as (DebitRow & { _id: string }) | undefined;
 
             if (!existing) {
-                await database.insert("overageDebits", { debitedCredits, organizationId, periodStart, updatedAt: now });
-            } else if (debitedCredits > existing.debitedCredits) {
-                await database.patch("overageDebits", existing._id, { debitedCredits, updatedAt: now });
+                try {
+                    await database.insert("overageDebits", { debitedCredits, organizationId, periodStart, updatedAt: now });
+
+                    return;
+                } catch (error) {
+                    const retry = await database.findMany("overageDebits", { where: { organizationId, periodStart } });
+
+                    if (retry.page.length > 0) {
+                        throw new WatermarkClaimLostError();
+                    }
+
+                    throw error;
+                }
+            }
+
+            if (debitedCredits <= existing.debitedCredits) {
+                throw new WatermarkClaimLostError();
+            }
+
+            const { applied } = await database.patchIf("overageDebits", existing._id, {
+                patch: { debitedCredits, updatedAt: now },
+                where: { debitedCredits: existing.debitedCredits },
+            });
+
+            if (!applied) {
+                throw new WatermarkClaimLostError();
             }
         },
         ledger,
