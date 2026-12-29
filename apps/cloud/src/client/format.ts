@@ -161,3 +161,6 @@ export const formatRelativeTime = (epochMs: number, now: number = Date.now()): s
 
     return `${String(Math.floor(hours / 24))}d ago`;
 };
+
+/** First letter of a name, for the square monogram logo mark. */
+export const initialOf = (name: string | undefined): string => name?.trim().charAt(0).toUpperCase() ?? "•";

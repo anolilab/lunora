@@ -6,8 +6,9 @@ import { useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 
+import { initialOf } from "./format";
 import type { OrgSummary } from "./OrganizationsSheet";
-import { initialOf, OrganizationsSheet } from "./OrganizationsSheet";
+import { OrganizationsSheet } from "./OrganizationsSheet";
 import type { OrgId } from "./types";
 
 /**

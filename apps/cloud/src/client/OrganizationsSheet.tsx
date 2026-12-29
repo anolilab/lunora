@@ -13,6 +13,7 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { cn } from "@/lib/utils";
 
 import { api } from "../../lunora/_generated/api";
+import { initialOf } from "./format";
 import type { PlanId } from "./plan-catalog";
 import { isPaidPlan, PLAN_CATALOG, planCard, planPriceId } from "./plan-catalog";
 import { Field, FieldForm, FormError } from "./section-ui";
@@ -31,9 +32,6 @@ interface OrganizationsSheetProps {
     organizations: ReadonlyArray<OrgSummary>;
     orgId: OrgId;
 }
-
-/** First letter of a name, for the square monogram logo mark. */
-export const initialOf = (name: string | undefined): string => name?.trim().charAt(0).toUpperCase() ?? "•";
 
 /**
  * A right-anchored panel over the current dashboard (no page switch) with two
