@@ -2,9 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import Database from "#sqlite";
+
+import type { SqliteDatabase } from "../src/drivers/sqlite-types";
 import { createNodeShardHost } from "../src/node-shard-host";
 
 /**
@@ -19,8 +21,7 @@ describe("createNodeShardHost alarms", () => {
         vi.useRealTimers();
     });
 
-    const alarmRowCount = (database: Database.Database): number =>
-        database.prepare<[], { n: number }>("SELECT count(*) AS n FROM _lunora_alarm").get()?.n ?? -1;
+    const alarmRowCount = (database: SqliteDatabase): number => database.prepare<[], { n: number }>("SELECT count(*) AS n FROM _lunora_alarm").get()?.n ?? -1;
 
     it("re-delivers an alarm whose handler threw, and stops once it succeeds", async () => {
         expect.assertions(3);

@@ -15,8 +15,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import { LunoraError } from "@lunora/errors";
 import type { ShardAlarms, ShardHost, ShardSqlCursor, ShardSqlExec, SqlRow } from "@lunora/platform";
-import Database from "better-sqlite3";
 
+import Database from "#sqlite";
+
+import type { SqliteDatabase } from "./drivers/sqlite-types";
+import prepareDatabase from "./prepare-database";
 import preparedStatement from "./prepared-statement";
 
 /**
@@ -65,13 +68,13 @@ const normalizeBinding = (value: unknown): SqliteBindable =>
     value === undefined ? null : (value as SqliteBindable);
 
 /**
- * Build the `ShardSqlExec` (sync) executor over one `better-sqlite3`
+ * Build the `ShardSqlExec` (sync) executor over one SQLite
  * connection.
  *
  * Picks `.all()` vs `.run()` by `Statement.reader`, not by sniffing for a leading
  * `select`: a `WITH … INSERT` or `RETURNING` statement is a writer without one.
  */
-const createSql = (database: Database.Database, assertOwnTurn: (action: string) => void): ShardSqlExec => {
+const createSql = (database: SqliteDatabase, assertOwnTurn: (action: string) => void): ShardSqlExec => {
     return {
         // A live getter: recomputed per read from PRAGMA, matching Cloudflare's
         // "recomputed on each read, do not cache" contract note.
@@ -174,7 +177,7 @@ const createSql = (database: Database.Database, assertOwnTurn: (action: string) 
  * land.
  */
 const createAlarms = (
-    database: Database.Database,
+    database: SqliteDatabase,
     transaction: { assertOwnTurn: (action: string) => void; inside: () => boolean },
     onAlarm?: () => Promise<void> | void,
     shardKey?: string,
@@ -740,7 +743,7 @@ interface NodeShardHostOptions {
 interface NodeShardHostParts {
     /** Settles once every alarm delivery running now (its handler and any retry write) has; `undefined` when none is. */
     alarmsSettled: () => Promise<unknown> | undefined;
-    database: Database.Database;
+    database: SqliteDatabase;
     dispose: () => void;
     drain: () => Promise<void>;
     host: ShardHost;
@@ -754,8 +757,8 @@ interface NodeShardHostParts {
 }
 
 /** Everything {@link createNodeShardHost} builds over an open `database`. It may throw partway; the caller then closes it. */
-const composeNodeShardHost = (database: Database.Database, options: NodeShardHostOptions): NodeShardHostParts => {
-    database.pragma("journal_mode = WAL");
+const composeNodeShardHost = (database: SqliteDatabase, options: NodeShardHostOptions): NodeShardHostParts => {
+    prepareDatabase(database);
 
     /**
      * Whether the caller is running inside this host's own `transaction`.
@@ -1112,7 +1115,7 @@ const composeNodeShardHost = (database: Database.Database, options: NodeShardHos
 };
 
 /**
- * Build a `ShardHost` over a real `better-sqlite3` database.
+ * Build a `ShardHost` over a real SQLite database.
  *
  * `runSerialized` and `transaction` share **one** boundary lock, because they
  * write **one** connection. With a lock each, a bare `transaction()` could

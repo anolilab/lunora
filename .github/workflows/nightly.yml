@@ -350,6 +350,11 @@
                   "path": "tests/e2e/playwright-report-cloud"
                   "retention-days": 7
 
+    # test.yml's `test-bun` without the paths-filter gate; both call the same workflow.
+    "test-bun":
+        "name": "Bun"
+        "uses": "./.github/workflows/test-bun.yml"
+
     # test.yml's `test-celld` without the paths-filter gate; both call the same workflow.
     "test-celld":
         "name": "celld integration (@lunora/platform-celld)"
@@ -432,7 +437,7 @@
         "runs-on": "ubuntu-latest"
         "timeout-minutes": 10
         "if": "always() && github.event_name == 'schedule'"
-        "needs": ["test-full", "test-workerd", "e2e", "templates-full", "test-celld", "test-mysql", "test-postgres", "e2e-cloud", "sdk-conformance"]
+        "needs": ["test-full", "test-workerd", "e2e", "templates-full", "test-bun", "test-celld", "test-mysql", "test-postgres", "e2e-cloud", "sdk-conformance"]
         "permissions":
             "issues": "write"
         "steps":
@@ -484,6 +489,7 @@
                       "| Workerd integration | ${{ needs.test-workerd.result }} |" \
                       "| E2E | ${{ needs.e2e.result }} |" \
                       "| Template scaffold matrix | ${{ needs.templates-full.result }} |" \
+                      "| Bun | ${{ needs.test-bun.result }} |" \
                       "| celld integration | ${{ needs.test-celld.result }} |" \
                       "| MySQL integration | ${{ needs.test-mysql.result }} |" \
                       "| Postgres integration | ${{ needs.test-postgres.result }} |" \

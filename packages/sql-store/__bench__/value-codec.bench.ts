@@ -1,6 +1,7 @@
 import type { ValidatorLike } from "@lunora/do";
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import { decodeGlobalRow } from "../src/ctx-db";
 import { sqliteDecode, sqliteEncode } from "../src/value-codec";
 
@@ -23,7 +24,11 @@ import { sqliteDecode, sqliteEncode } from "../src/value-codec";
  * standalone bench would emit noise-driven alerts while guarding nothing the
  * page bench above does not already cover. Same rule as
  * `packages/errors/__bench__/to-error-body.bench.ts`.
+ *
+ * Every bench but the page one runs its call {@link CALLS} times per sample (`tools/bench-batch.ts` says why).
  */
+
+const CALLS = 1000;
 
 const col = (kind: string): ValidatorLike => {
     return { _meta: { column: { notNull: true } }, kind };
@@ -84,10 +89,13 @@ const encodeObject = { nested: { a: 1, b: [1, 2, 3] }, source: "bench" };
 const encodeBytes = new Uint8Array([1, 2, 3, 4]);
 
 describe("decodeGlobalRow", () => {
-    test("single row — 10 columns", async ({ bench }) => {
-        await bench("single row — 10 columns", () => {
-            decodeGlobalRow(definition, singleRow);
-        }).run();
+    test(`single row — 10 columns ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `single row — 10 columns ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                decodeGlobalRow(definition, singleRow);
+            }),
+        ).run();
     });
 
     test("100-row page — 10 columns each", async ({ bench }) => {
@@ -100,47 +108,68 @@ describe("decodeGlobalRow", () => {
 });
 
 describe("sqliteDecode — per-column branches", () => {
-    test("bigint (decimal string)", async ({ bench }) => {
-        await bench("bigint (decimal string)", () => {
-            sqliteDecode("9007199254740993", "bigint");
-        }).run();
+    test(`bigint (decimal string) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `bigint (decimal string) ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                sqliteDecode("9007199254740993", "bigint");
+            }),
+        ).run();
     });
 
-    test("object (JSON text)", async ({ bench }) => {
-        await bench("object (JSON text)", () => {
-            sqliteDecode('{"nested":{"a":1,"b":[1,2,3]},"source":"bench"}', "object");
-        }).run();
+    test(`object (JSON text) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `object (JSON text) ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                sqliteDecode('{"nested":{"a":1,"b":[1,2,3]},"source":"bench"}', "object");
+            }),
+        ).run();
     });
 
-    test("union (JSON sniff, non-scalar)", async ({ bench }) => {
-        await bench("union (JSON sniff, non-scalar)", () => {
-            sqliteDecode('{"a":1}', "union");
-        }).run();
+    test(`union (JSON sniff, non-scalar) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `union (JSON sniff, non-scalar) ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                sqliteDecode('{"a":1}', "union");
+            }),
+        ).run();
     });
 
-    test("union (JSON sniff, plain scalar)", async ({ bench }) => {
-        await bench("union (JSON sniff, plain scalar)", () => {
-            sqliteDecode("just a string", "union");
-        }).run();
+    test(`union (JSON sniff, plain scalar) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `union (JSON sniff, plain scalar) ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                sqliteDecode("just a string", "union");
+            }),
+        ).run();
     });
 });
 
 describe("sqliteEncode — per-value branches", () => {
-    test("bigint", async ({ bench }) => {
-        await bench("bigint", () => {
-            sqliteEncode(9_007_199_254_740_993n);
-        }).run();
+    test(`bigint ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `bigint ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                sqliteEncode(9_007_199_254_740_993n);
+            }),
+        ).run();
     });
 
-    test("object (JSON.stringify)", async ({ bench }) => {
-        await bench("object (JSON.stringify)", () => {
-            sqliteEncode(encodeObject);
-        }).run();
+    test(`object (JSON.stringify) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `object (JSON.stringify) ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                sqliteEncode(encodeObject);
+            }),
+        ).run();
     });
 
-    test("bytes (Uint8Array passthrough)", async ({ bench }) => {
-        await bench("bytes (Uint8Array passthrough)", () => {
-            sqliteEncode(encodeBytes);
-        }).run();
+    test(`bytes (Uint8Array passthrough) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `bytes (Uint8Array passthrough) ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                sqliteEncode(encodeBytes);
+            }),
+        ).run();
     });
 });

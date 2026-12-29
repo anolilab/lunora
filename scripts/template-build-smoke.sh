@@ -687,18 +687,11 @@ fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + '\n');
     rm -rf "$unpack"
 }
 
-: > "$PACK_MANIFEST"
-for pkg_dir in "$REPO_ROOT"/packages/*/; do
-    pkg_name="$(node -e "try{process.stdout.write(require('$pkg_dir/package.json').name||'')}catch{}" 2>/dev/null)"
-    if [[ "$pkg_name" == @lunora/* || "$pkg_name" == "lunorash" ]]; then
-        pushd "$pkg_dir" >/dev/null
-        # `pnpm pack --pack-destination` prints the created tarball path on its
-        # last output line; normalize to an absolute path under PACK_DIR.
-        tarball_out="$(pnpm pack --pack-destination "$PACK_DIR" | tail -1)"
-        popd >/dev/null
-        stamp_next_version "$PACK_DIR/$(basename "$tarball_out")"
-        printf '%s\t%s\n' "$pkg_name" "$PACK_DIR/$(basename "$tarball_out")" >> "$PACK_MANIFEST"
-    fi
+node "$REPO_ROOT/scripts/pack-workspace.mjs" "$PACK_DIR" \
+    | node -e 'for (const row of Object.entries(JSON.parse(require("node:fs").readFileSync(0, "utf8")))) console.log(row.join("\t"));' > "$PACK_MANIFEST"
+
+for tarball in "$PACK_DIR"/*.tgz; do
+    stamp_next_version "$tarball"
 done
 
 tgz_count="$(ls "$PACK_DIR"/*.tgz 2>/dev/null | wc -l | tr -d ' ')"

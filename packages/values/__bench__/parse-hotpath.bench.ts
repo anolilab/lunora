@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import { v } from "../src/v";
 
 /*
@@ -24,7 +25,11 @@ import { v } from "../src/v";
  * function. That guard is a correctness fix, not overhead to remove, so the
  * object baseline is expected to stay marginally ahead — it is doing strictly
  * less work. Only a LARGE object-side gap indicates a real regression.
+ *
+ * Every bench runs its call {@link CALLS} times per sample (`tools/bench-batch.ts` says why).
  */
+
+const CALLS = 1000;
 
 type ParseContext = { path: (number | string)[] };
 
@@ -137,49 +142,70 @@ const recordBaseline = (input: Record<string, unknown>): Record<string, unknown>
 };
 
 describe("v.object — 5 fields", () => {
-    test("baseline (Object.keys + toInternal + path spread per field)", async ({ bench }) => {
-        await bench("baseline (Object.keys + toInternal + path spread per field)", () => {
-            objectBaseline(sampleUser);
-        }).run();
+    test(`baseline (Object.keys + toInternal + path spread per field) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `baseline (Object.keys + toInternal + path spread per field) ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                objectBaseline(sampleUser);
+            }),
+        ).run();
     });
 
-    test("optimized (hoisted entries + mutable path)", async ({ bench }) => {
-        await bench("optimized (hoisted entries + mutable path)", () => {
-            userObject.parse(sampleUser);
-        }).run();
+    test(`optimized (hoisted entries + mutable path) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `optimized (hoisted entries + mutable path) ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                userObject.parse(sampleUser);
+            }),
+        ).run();
     });
 });
 
 describe("v.array(v.string()) — 32 items", () => {
-    test("baseline (entries() + push + path spread)", async ({ bench }) => {
-        await bench("baseline (entries() + push + path spread)", () => {
-            arrayBaseline(sampleStringArray);
-        }).run();
+    test(`baseline (entries() + push + path spread) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `baseline (entries() + push + path spread) ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                arrayBaseline(sampleStringArray);
+            }),
+        ).run();
     });
 
-    test("optimized (push onto empty literal + mutable path)", async ({ bench }) => {
-        await bench("optimized (push onto empty literal + mutable path)", () => {
-            stringArray.parse(sampleStringArray);
-        }).run();
+    test(`optimized (push onto empty literal + mutable path) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `optimized (push onto empty literal + mutable path) ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                stringArray.parse(sampleStringArray);
+            }),
+        ).run();
     });
 
-    test("regression guard (Array.from({ length }) preallocation)", async ({ bench }) => {
-        await bench("regression guard (Array.from({ length }) preallocation)", () => {
-            arrayFromPreallocationRegression(sampleStringArray);
-        }).run();
+    test(`regression guard (Array.from({ length }) preallocation) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `regression guard (Array.from({ length }) preallocation) ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                arrayFromPreallocationRegression(sampleStringArray);
+            }),
+        ).run();
     });
 });
 
 describe("v.record(v.string(), v.string()) — 16 entries", () => {
-    test("baseline (proto-key skip + double path spread)", async ({ bench }) => {
-        await bench("baseline (proto-key skip + double path spread)", () => {
-            recordBaseline(sampleRecord);
-        }).run();
+    test(`baseline (proto-key skip + double path spread) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `baseline (proto-key skip + double path spread) ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                recordBaseline(sampleRecord);
+            }),
+        ).run();
     });
 
-    test("optimized (single push/pop per entry)", async ({ bench }) => {
-        await bench("optimized (single push/pop per entry)", () => {
-            stringRecord.parse(sampleRecord);
-        }).run();
+    test(`optimized (single push/pop per entry) ×${String(CALLS)}`, async ({ bench }) => {
+        await bench(
+            `optimized (single push/pop per entry) ×${String(CALLS)}`,
+            batched(CALLS, () => {
+                stringRecord.parse(sampleRecord);
+            }),
+        ).run();
     });
 });

@@ -17,7 +17,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { LunoraError } from "@lunora/errors";
 import type { DirectShardDirectory, PlatformCapabilities, R2BucketLike, SchedulerHost, ShardHost, ShardKvStore, SocketHost } from "@lunora/platform";
 import { NODE_CAPABILITIES } from "@lunora/platform";
-import Database from "better-sqlite3";
+
+import Database from "#sqlite";
 
 import { AGENT_RUN_OFF_DEFAULT_SHARD_MESSAGE, isAgentRunOffDefaultShard } from "../../../shared/scheduler-dispatch";
 import type { Drainable, DrainOptions, DrainResult } from "./drain-deadline";

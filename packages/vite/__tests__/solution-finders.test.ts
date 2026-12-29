@@ -17,7 +17,7 @@ const CODEGEN_MESSAGES = {
     notObjectLiteral: "defineSchema() expects an object literal",
     occ: 'optimistic concurrency conflict on "todos" — the row changed during this mutation; refetch and retry',
     reserved:
-        "table name \"insert\" is reserved — the generated shard binds each table's facade onto the same object that carries `ctx.db`'s own members, so this table would overwrite `ctx.db.insert` and every use of it would break. Rename the table.",
+        'table name "insert" is reserved — it is a member of `ctx.db`, which would hide this table: `ctx.db.insert` could never reach it. Rename the table.',
     schemaMissing: "defineSchema() not found in /app/lunora/schema.ts",
     uniqueLiteral: '`unique` must be a literal `true` or `false`, got "someFlag"',
     uniqueRuntime: 'unique constraint violation on "todos"',

@@ -1,5 +1,6 @@
-import Database from "better-sqlite3";
 import { describe, test } from "vitest";
+
+import Database from "#sqlite";
 
 import { createNodeShardHost } from "../src/node-shard-host";
 

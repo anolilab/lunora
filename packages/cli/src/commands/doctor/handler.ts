@@ -50,6 +50,7 @@ import type { DoctorOptions } from "./index";
 import checkObservabilitySampling from "./observability-checks";
 import checkQueryStringRedaction from "./observability-redaction-checks";
 import checkPaidProducts from "./paid-product-checks";
+import { checkBunVersion, checkNodeForWorkerd } from "./runtime-checks";
 import checkServices from "./service-checks";
 import checkSubdomains from "./subdomain-checks";
 
@@ -107,6 +108,9 @@ const DOCTOR_CODES = [
     "paid-product-bound",
     "paid-product-unknown",
     "r2-lifecycle-unset",
+    "runtime-bun-ok",
+    "runtime-bun-unsupported",
+    "runtime-node-missing",
     "scheduler-origin-missing",
     "schema-unreadable",
     "service-identity-caller-key-missing",
@@ -156,6 +160,9 @@ interface DoctorResult {
 }
 
 interface RunDoctorOptions {
+    /** The Bun release running the CLI (defaults to this process's own, `undefined` on Node). Overridable so the check is testable. */
+    bunVersion?: string;
+
     cwd?: string;
 
     /** The wrangler environment whose `.dev.vars.<env>` is checked, as `lunora env --env <name>` reads it; the bare `.dev.vars` when absent. */
@@ -173,6 +180,9 @@ interface RunDoctorOptions {
 
     /** The `fetch` the account checks call the Cloudflare API with — injectable so tests stay offline. */
     fetch?: typeof globalThis.fetch;
+    /** Whether the `node` on PATH is Node.js (defaults to asking it). Overridable so the check is testable. */
+    hasNode?: () => boolean;
+
     logger: Logger;
 
     /** Exit 1 on a warning too, so a CI job can gate on `.dev.vars` and the other advisories. */
@@ -1156,6 +1166,9 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
     // One memo for the run: the wrangler validator, the vector-index check and binding inference each need the schema facts.
     const cache = createDiscoveryCache();
 
+    const bunVersion = options.bunVersion ?? process.versions["bun"];
+
+    checkBunVersion(bunVersion, findings);
     checkWrangler(cwd, schemaDirectory, parsed, path, findings, cache);
     checkCloudflareCliConfig(cwd, findings);
     checkD1Placeholders(cwd, parsed, findings);
@@ -1183,6 +1196,7 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
     await checkCelldToolchain(cwd, options, findings);
     await checkDurableObjectClassBudget(cwd, parsed, options, findings);
     if ((readProjectTarget(cwd) ?? DEFAULT_TARGET) === "cloudflare") {
+        checkNodeForWorkerd(bunVersion, options.hasNode, findings);
         await checkCloudflareToken(parsed, options, findings);
         await checkSubdomains(
             parsed,

@@ -2021,7 +2021,7 @@ export default app.extend(() => ({ backupCron: "0 4 * * *" })).build();
             // Runtime: the database facade and ORM are built together for each
             // scheduler context. The outer ctx carries the matching ORM when it
             // gets a derived database context for a composed mutation.
-            expect(result.generated.shard).toContain('import { bindOrm, installTableFacades, tableFacadeDescriptors } from "@lunora/server";');
+            expect(result.generated.shard).toContain('import { bindOrm, createTableFacades, installTableFacades } from "@lunora/server";');
             expect(result.generated.shard).toContain("installTableFacades(db, LUNORA_TABLE_FACADES);");
             // Bound on first read, not once per table on every dispatch.
             expect(result.generated.shard).not.toContain("bindTableFacade(");
@@ -5665,7 +5665,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             // D1 `globalDb` internally while still firing the read-dependency /
             // change-broadcast hooks that drive live subscriptions; binding a global
             // facade straight to `globalDb` would skip those.
-            expect(output).toContain('const LUNORA_TABLE_FACADES = tableFacadeDescriptors(["messages", "users"]);');
+            expect(output).toContain('const LUNORA_TABLE_FACADES = createTableFacades(["messages", "users"]);');
             expect(output).toContain("installTableFacades(db, LUNORA_TABLE_FACADES);");
 
             // Reverse cross-backend relations: the `runRelationFanoutRead` override
@@ -5702,7 +5702,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             expect(output).not.toContain("globalDbStub");
             expect(output).not.toContain("config.d1");
             expect(output).not.toContain("d1?:");
-            expect(output).toContain('const LUNORA_TABLE_FACADES = tableFacadeDescriptors(["messages"]);');
+            expect(output).toContain('const LUNORA_TABLE_FACADES = createTableFacades(["messages"]);');
         });
 
         it("hoists the scheduler and threads it into createShardCtxDb for triggers", () => {

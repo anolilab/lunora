@@ -19,8 +19,8 @@ import { createShardCtxDb, RLS_UNWRAP_SYMBOL, runShardMigrations } from "@lunora
 import { beginDeferredSchedules } from "./deferred-schedules";
 import type { HeadroomScope } from "./dispatch-headroom";
 import { DispatchHeadroom } from "./dispatch-headroom";
-import type { FacadeEntry, FacadeWriterLike } from "./facade";
-import { bindTableFacade } from "./facade";
+import type { FacadeWriterLike } from "./facade";
+import { createTableFacades, installTableFacades } from "./facade";
 import type { DatabaseWriter, Schema } from "./types";
 
 /** The kind of a registered Lunora function. */
@@ -146,19 +146,11 @@ const createInProcessRuntime = (schema: Schema, options: InProcessRuntimeOptions
     // handle), re-budgeted at each top-level entry.
     const headroom = new DispatchHeadroom(options.headroomScope);
 
-    /**
-     * Glue the per-table facade (`ctx.db.notes.findMany(...)`) onto a writer,
-     * exactly as production's generated `buildCtx` does. Mutates in place:
-     * `ctx.db` must be ONE object carrying both the flat methods and the table
-     * accessors, and the `rls()` wrapper's `{ ...base }` spread only carries own
-     * enumerable keys.
-     */
-    const withTableFacades = (writer: DatabaseWriter): DatabaseWriter => {
-        const facade = writer as unknown as Record<string, FacadeEntry>;
+    const facades = createTableFacades(Object.keys(ddlSchema.tables));
 
-        for (const tableName of Object.keys(ddlSchema.tables)) {
-            facade[tableName] = bindTableFacade(writer as unknown as FacadeWriterLike, tableName);
-        }
+    /** Give a writer its tables (`ctx.db.notes.findMany(...)`) exactly as production's generated `buildCtx` does. */
+    const withTableFacades = (writer: DatabaseWriter): DatabaseWriter => {
+        installTableFacades(writer as unknown as FacadeWriterLike, facades);
 
         return writer;
     };

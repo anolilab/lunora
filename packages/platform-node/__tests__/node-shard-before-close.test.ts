@@ -1,7 +1,8 @@
 import { format } from "node:util";
 
-import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+import Database from "#sqlite";
 
 import { createNodeDurableObjectFactory } from "../src/node-durable-object";
 import { createNodeShardRegistry } from "../src/node-shard-registry";

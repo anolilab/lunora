@@ -78,6 +78,7 @@ import {
     runPreDeployChecks,
     validateMigrateDeployPreflight,
 } from "./checks";
+import { CONTAINER_RUNTIMES, NODE_TARGET_RUNTIMES, parseNodeTargetRuntime } from "./container-runtimes";
 import applySuppliedD1Ids from "./d1-ids";
 import { healthCheckTimeoutError } from "./health-check";
 import { generatedConfigPath, hasHyperdrivePlaceholder, provisionDeployHyperdrive } from "./hyperdrive";
@@ -1862,12 +1863,21 @@ const containerDeployRefusal = (options: DeployCommandOptions, cwd: string, targ
 const runNodeContainerDeploy = async (options: DeployCommandOptions, target: string): Promise<DeployCommandResult> => {
     const { logger } = options;
     const cwd = options.cwd ?? process.cwd();
+    const refuse = (error: string): DeployCommandResult => {
+        logger.error(error);
+
+        return { code: EXIT_CODE.USAGE, descriptor: undefined, error, validation: NO_VALIDATION };
+    };
+    const runtime = parseNodeTargetRuntime(options.runtime);
+
+    if (runtime === undefined) {
+        return refuse(`--runtime takes ${NODE_TARGET_RUNTIMES.join(" or ")}, not ${JSON.stringify(options.runtime)}`);
+    }
+
     const refusal = containerDeployRefusal(options, cwd, target);
 
     if (refusal !== undefined) {
-        logger.error(refusal);
-
-        return { code: EXIT_CODE.USAGE, descriptor: undefined, error: refusal, validation: NO_VALIDATION };
+        return refuse(refusal);
     }
 
     const gateError = runOpenShardGate(cwd, options, "deploy", []);
@@ -1898,7 +1908,7 @@ const runNodeContainerDeploy = async (options: DeployCommandOptions, target: str
     let artifact: Awaited<ReturnType<typeof buildNodeContainer>>;
 
     try {
-        artifact = await buildNodeContainer(cwd, options.spawner ?? defaultSpawner);
+        artifact = await buildNodeContainer(cwd, options.spawner ?? defaultSpawner, runtime);
     } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
 
@@ -1907,11 +1917,12 @@ const runNodeContainerDeploy = async (options: DeployCommandOptions, target: str
         return { code: 1, descriptor: undefined, error: message, validation: NO_VALIDATION };
     }
 
+    const { label } = CONTAINER_RUNTIMES[runtime];
     const context = relative(cwd, artifact.directory);
     const buildCommand = `docker build -t ${options.image ?? "<image>"} ${context}`;
     const required = artifact.env.filter((variable) => variable.required).map((variable) => variable.name);
 
-    logger.success(`wrote the Node container build context to ${context} (${artifact.files.join(", ")})`);
+    logger.success(`wrote the ${label} container build context to ${context} (${artifact.files.join(", ")})`);
 
     // Two kinds of schedule reach only the worker's scheduled() handler, which nothing calls in the container: createWorker's
     // own (backupCron, crons keys), named with their handler whether or not a declared cron shares the expression, since sharing
@@ -1924,12 +1935,12 @@ const runNodeContainerDeploy = async (options: DeployCommandOptions, target: str
     const neverRun = [...entrySchedules.map((entry) => `${entry.handler} "${entry.cron}"`), ...undeliveredTriggers.map((cron) => `triggers.crons "${cron}"`)];
 
     if (neverRun.length > 0) {
-        logger.warn(`the Node server never calls the worker's scheduled() handler, so these schedules never run: ${neverRun.join(", ")}`);
+        logger.warn(`the ${label} server never calls the worker's scheduled() handler, so these schedules never run: ${neverRun.join(", ")}`);
     }
 
     if (artifact.unbound.length > 0) {
         logger.warn(
-            `the Node server binds its own Durable Objects, crons, secrets, Hyperdrive and vars; these wrangler bindings are not bound, so reading one fails: ${artifact.unbound.join(", ")}`,
+            `the ${label} server binds its own Durable Objects, crons, secrets, Hyperdrive and vars; these wrangler bindings are not bound, so reading one fails: ${artifact.unbound.join(", ")}`,
         );
     }
 
@@ -1998,6 +2009,19 @@ const containerDeployTarget = (options: DeployCommandOptions, projectRoot: strin
     return target !== undefined && deploysAsContainer(target) ? target : undefined;
 };
 
+/** Why a hosted deploy cannot take a flag of the container deploy. Refused rather than ignored: the caller asked for something else. */
+const containerOnlyFlagError = (options: DeployCommandOptions): string | undefined => {
+    if (options.image !== undefined) {
+        return "--image builds the container a `--target node` deploy writes, and this deploy's target is not a container target";
+    }
+
+    if (options.runtime !== undefined) {
+        return "--runtime picks what runs the server a `--target node` deploy writes, and this deploy's target is not a container target";
+    }
+
+    return undefined;
+};
+
 /**
  * Run a deploy. In `--format json` mode the human/progress channel is already on
  * stderr (`defineHandler` routed it) and the Vercel-style summary is skipped, so
@@ -2019,21 +2043,12 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
         return runNodeContainerDeploy(options, containerTarget);
     }
 
-    // Refused rather than ignored: a caller asking for an image would otherwise get a hosted deploy it did not ask for.
-    if (options.image !== undefined) {
-        const message = "--image builds the container a `--target node` deploy writes, and this deploy's target is not a container target";
+    const usageError = containerOnlyFlagError(options) ?? healthCheckTimeoutError(options);
 
-        logger.error(message);
+    if (usageError !== undefined) {
+        logger.error(usageError);
 
-        return { code: EXIT_CODE.USAGE, descriptor: undefined, error: message, validation: NO_VALIDATION };
-    }
-
-    const timeoutError = healthCheckTimeoutError(options);
-
-    if (timeoutError !== undefined) {
-        logger.error(timeoutError);
-
-        return { code: EXIT_CODE.USAGE, descriptor: undefined, error: timeoutError, validation: NO_VALIDATION };
+        return { code: EXIT_CODE.USAGE, descriptor: undefined, error: usageError, validation: NO_VALIDATION };
     }
 
     // A refused deploy must not rewrite the project, and the client build rewrites `_generated/*` and `dist/`, so the refusals
@@ -2151,6 +2166,7 @@ const execute: CommandHandler<DeployOptions> = defineHandler<DeployOptions, Depl
         migrateAllowDestructive: options.migrateAllowDestructive === true,
         migrateYes: options.migrateYes === true,
         preview: options.preview === true,
+        runtime: options.runtime,
         // `--prebuilt` trusts a prior `lunora build`/`prepare`: skip codegen (and
         // thus the drift gate, which has no fresh snapshot to measure).
         skipCodegen: options.prebuilt === true,

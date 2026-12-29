@@ -76,60 +76,54 @@ const dataProperty = (value: unknown): PropertyDescriptor => {
 };
 
 /**
- * The db the shared table accessors bind over, stored on the object that holds
- * them. A shared getter cannot close over its db, and its `this` is not enough:
- * the telemetry proxy hands a getter the raw writer as receiver, and a facade
- * bound over that would bypass the proxy and drop out of the telemetry tally.
+ * On a db that inherits shared table accessors: what a table name reads as there.
+ * Held by the db, because a shared getter cannot close over one and its `this` is
+ * not enough: the telemetry proxy hands a getter the raw writer as receiver, and a
+ * facade bound over that would bypass the proxy and drop out of the telemetry tally.
  */
-const FACADE_OWNER = Symbol("lunora.facadeOwner");
+const TABLE_RESOLVER = Symbol("lunora.tableResolver");
 
-/** The first object on `start`'s prototype chain that holds the table accessors, or `start` when none does. */
-const facadeHolder = (start: object): object => {
+/** What {@link createTableFacades} returned, so a wrapper can tell a db's table accessors from any other prototype. */
+const knownFacades = new WeakSet<object>();
+
+/** A db that says what its tables read as. */
+interface TableHolder {
+    [TABLE_RESOLVER]: (tableName: string) => unknown;
+}
+
+const holdsTables = (candidate: object): candidate is TableHolder => Object.hasOwn(candidate, TABLE_RESOLVER);
+
+/** The first db on `start`'s prototype chain that says what a table reads as. */
+const tableHolder = (start: object): TableHolder | undefined => {
     let candidate: object | null = start;
 
     while (candidate !== null) {
-        if (Object.hasOwn(candidate, FACADE_OWNER)) {
+        if (holdsTables(candidate)) {
             return candidate;
         }
 
         candidate = Reflect.getPrototypeOf(candidate);
     }
 
-    return start;
+    return undefined;
 };
 
-/**
- * The getters {@link defineLazyEntry} and {@link tableFacadeDescriptors} install,
- * so a wrapper can tell an unread table entry from any other accessor by its
- * descriptor, without calling it.
- */
-const lazyEntryGetters = new WeakSet<object>();
+/** The table accessors `database` inherits, or `undefined` when it has none (a db whose tables were assigned by hand). */
+const facadesOf = (database: object): object | undefined => {
+    let candidate = Reflect.getPrototypeOf(database);
 
-/**
- * Install `target[key]` as an enumerable own getter that resolves once, on first
- * read, and swaps itself for the resolved value so identity is stable.
- */
-const defineLazyEntry = (target: object, key: string, resolve: () => unknown): void => {
-    const get = (): unknown => {
-        const value = resolve();
+    while (candidate !== null && !knownFacades.has(candidate)) {
+        candidate = Reflect.getPrototypeOf(candidate);
+    }
 
-        Object.defineProperty(target, key, dataProperty(value));
+    return candidate ?? undefined;
+};
 
-        return value;
-    };
-
-    lazyEntryGetters.add(get);
-
-    Object.defineProperty(target, key, {
-        configurable: true,
-        enumerable: true,
-        get,
-        // Assignment behaves as on a writable data property: on an object that
-        // inherits from `target` it shadows the entry rather than replacing it.
-        set(this: object, value: unknown) {
-            Object.defineProperty(this, key, dataProperty(value));
-        },
-    });
+/** Make `database` inherit `facades`, with `resolve` answering the first read of each table. */
+const inheritFacades = (database: object, facades: object, resolve: (tableName: string) => unknown): void => {
+    // Not enumerable, so a spread or `copyDatabaseEntries` cannot carry one db's bindings onto another.
+    Object.defineProperty(database, TABLE_RESOLVER, { configurable: true, enumerable: false, value: resolve, writable: true });
+    Object.setPrototypeOf(database, facades);
 };
 
 /**
@@ -611,61 +605,59 @@ export interface OrmLike {
     update: (table: string, id: string) => { set: (values: Record<string, unknown>) => Promise<void> };
 }
 
-/**
- * Re-point `target[tableName]` at a facade bound over `target` itself, but only
- * build it on first read. The key stays an enumerable own property (spreads and
- * `Object.keys` see it; a spread binds every table, as eager binding did), and
- * the first read swaps the getter for the bound value so identity is stable.
- */
-export const defineLazyFacade = (target: FacadeWriterLike, tableName: string): void => {
-    defineLazyEntry(target, tableName, () => bindTableFacade(target, tableName));
-};
+/** The accessors every `ctx.db` of one schema inherits, one per table. Made by {@link createTableFacades}. */
+export type TableFacades = Readonly<Record<string, unknown>>;
 
 /**
- * One lazy accessor descriptor per table, built once per isolate and installed
- * on every `ctx.db` by {@link installTableFacades}. Each getter behaves as a
- * {@link defineLazyFacade} entry: on first read it binds the facade over the db
- * the accessors were installed on and swaps itself for the bound value.
+ * One lazy accessor per table, built once per isolate and inherited by every
+ * `ctx.db` {@link installTableFacades} is given. The first read of a table on a db
+ * binds its facade over that db and keeps it there, so identity is stable.
  *
- * Null-prototype, so a table named `constructor` or `__proto__` is an ordinary key.
+ * Inherited, so a dispatch pays nothing per table. A table is therefore not an own
+ * key: `in` and `for…in` see it, `Object.keys` and a spread do not. A db's own
+ * member wins over a table of the same name, which codegen refuses anyway.
  */
-export const tableFacadeDescriptors = (tableNames: ReadonlyArray<string>): PropertyDescriptorMap => {
-    const descriptors = Object.create(null) as PropertyDescriptorMap;
+export const createTableFacades = (tableNames: ReadonlyArray<string>): TableFacades => {
+    const facades = {};
 
     for (const key of tableNames) {
-        const get = function (this: object): unknown {
-            const holder = facadeHolder(this);
-            const owner = (Object.hasOwn(holder, FACADE_OWNER) ? (holder as Record<symbol, unknown>)[FACADE_OWNER] : holder) as FacadeWriterLike;
-            const value = bindTableFacade(owner, key);
-
-            Object.defineProperty(holder, key, dataProperty(value));
-
-            return value;
-        };
-
-        lazyEntryGetters.add(get);
-        descriptors[key] = {
+        // Defined, not assigned: a table named `constructor` or `__proto__` is an ordinary key.
+        Object.defineProperty(facades, key, {
             configurable: true,
             enumerable: true,
-            get,
+            get(this: object): unknown {
+                const holder = tableHolder(this);
+
+                if (holder === undefined) {
+                    return undefined;
+                }
+
+                const value = holder[TABLE_RESOLVER](key);
+
+                Object.defineProperty(holder, key, dataProperty(value));
+
+                return value;
+            },
+            // Assignment behaves as on a writable data property: it lands on the db it was made on.
             set(this: object, value: unknown) {
                 Object.defineProperty(this, key, dataProperty(value));
             },
-        };
+        });
     }
 
-    return descriptors;
+    knownFacades.add(facades);
+
+    // Every request's db shares this object, so nothing may leave a value on it.
+    return Object.freeze(facades);
 };
 
 /**
- * Install the shared table accessors from {@link tableFacadeDescriptors} on `db`.
- * The owner is non-enumerable so spreads, `Object.keys` and
- * `copyDatabaseEntries` leave it behind. Through the telemetry proxy both
- * definitions land on the raw writer while the stored owner is the proxy.
+ * Give `database` the table accessors from {@link createTableFacades}, bound over
+ * `database` itself. Through the telemetry proxy they land on the raw writer while
+ * the facades still bind over the proxy.
  */
-export const installTableFacades = (database: FacadeWriterLike, descriptors: PropertyDescriptorMap): void => {
-    Object.defineProperty(database, FACADE_OWNER, { configurable: true, enumerable: false, value: database, writable: true });
-    Object.defineProperties(database, descriptors);
+export const installTableFacades = (database: FacadeWriterLike, facades: TableFacades): void => {
+    inheritFacades(database, facades, (tableName) => bindTableFacade(database, tableName));
 };
 
 /**
@@ -684,50 +676,38 @@ export const isFacadeEntry = (value: unknown): value is Record<string, unknown> 
 };
 
 /**
- * Complete a middleware's `ctx.db` wrapper with the base writer's entries: the
- * result is what `{ ...base, ...wrapped }` followed by a re-bind of every facade
- * entry gives, except that no unread table entry is built. A spread runs every
- * lazy getter, building a facade over `base` for each table only for the wrapper
- * to replace it.
+ * Complete a middleware's `ctx.db` wrapper with the base writer's entries: every
+ * enumerable own key of `base` that `wrapped` does not override, and its tables.
  *
- * SECURITY: an unread table entry is never copied as its descriptor. Its getter
- * closes over `base`, so a copied getter would build the facade over `base` and
- * read around the wrapper. With `rebindFacades` every facade entry, read or not,
- * is re-bound over `wrapped` (replacing a same-named override, as the re-bind
- * after a spread did); without it an unread entry becomes a lazy getter that
- * resolves `base[key]` on first read, which is what the spread would have held.
+ * SECURITY: a table must never reach the handler bound over `base`, which would
+ * read around the wrapper. With `rebindFacades` every table reads as a facade over
+ * `wrapped`, whether `base` inherits it, has bound it already or was assigned it by
+ * hand. Without it (a wrapper that guards no table) a table reads as whatever `base`
+ * holds for it.
  *
  * Non-enumerable keys stay behind, as with a spread: the RLS symbols are
  * non-enumerable so that a republished wrapper does not carry them.
  */
 export const copyDatabaseEntries = (wrapped: object, base: object, rebindFacades: boolean): void => {
     const source = base as Record<PropertyKey, unknown>;
+    const facades = facadesOf(base);
+    const bindOverWrapped = (tableName: string): FacadeEntry => bindTableFacade(wrapped as FacadeWriterLike, tableName);
 
-    for (const key of Reflect.ownKeys(base)) {
-        // `get` typed as a property, not a method: it is only compared, never called.
-        const descriptor: { enumerable?: boolean; get?: unknown } | undefined = Object.getOwnPropertyDescriptor(base, key);
+    if (facades !== undefined) {
+        inheritFacades(wrapped, facades, rebindFacades ? bindOverWrapped : (tableName) => source[tableName]);
+    }
 
-        if (descriptor?.enumerable !== true) {
-            continue;
-        }
+    const entries = Reflect.ownKeys(base).filter((key) => Object.getOwnPropertyDescriptor(base, key)?.enumerable === true);
 
-        const overridden = Object.hasOwn(wrapped, key);
-
-        if (typeof key === "string" && typeof descriptor.get === "function" && lazyEntryGetters.has(descriptor.get)) {
-            if (rebindFacades) {
-                defineLazyFacade(wrapped as FacadeWriterLike, key);
-            } else if (!overridden) {
-                defineLazyEntry(wrapped, key, () => source[key]);
-            }
-
-            continue;
-        }
-
+    for (const key of entries) {
         const value = source[key];
 
         if (rebindFacades && typeof key === "string" && isFacadeEntry(value)) {
-            defineLazyFacade(wrapped as FacadeWriterLike, key);
-        } else if (!overridden) {
+            // An inherited accessor binds it over `wrapped` on first read; one `base` was only assigned has none.
+            if (facades === undefined || !Object.hasOwn(facades, key)) {
+                Object.defineProperty(wrapped, key, dataProperty(bindOverWrapped(key)));
+            }
+        } else if (!Object.hasOwn(wrapped, key)) {
             Object.defineProperty(wrapped, key, dataProperty(value));
         }
     }

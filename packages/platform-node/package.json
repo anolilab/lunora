@@ -1,7 +1,7 @@
 {
     "name": "@lunora/platform-node",
     "version": "0.1.0-alpha.6",
-    "description": "Node implementation of the Lunora platform contracts: ShardHost, SocketHost, ShardDirectory, ShardKvStore, SchedulerHost over better-sqlite3 and an in-process socket registry (dev/test target)",
+    "description": "Node and Bun implementation of the Lunora platform contracts: ShardHost, SocketHost, ShardDirectory, ShardKvStore, SchedulerHost over SQLite and an in-process socket registry (dev/test target)",
     "keywords": [
         "better-sqlite3",
         "lunora",
@@ -31,6 +31,16 @@
     "main": "./dist/index.mjs",
     "module": "./dist/index.mjs",
     "types": "./dist/index.d.ts",
+    "imports": {
+        "#http": {
+            "bun": "./dist/drivers/http.bun.mjs",
+            "default": "./dist/drivers/http.node.mjs"
+        },
+        "#sqlite": {
+            "bun": "./dist/drivers/sqlite.bun.mjs",
+            "default": "./dist/drivers/sqlite.node.mjs"
+        }
+    },
     "exports": {
         ".": {
             "types": "./dist/index.d.ts",

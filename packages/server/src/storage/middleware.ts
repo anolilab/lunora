@@ -459,13 +459,12 @@ const storageRules = <Context extends StorageContextIn = StorageContextIn>(
         if (database !== undefined && system !== undefined && typeof system === "object") {
             const wrappedDatabase = { system: wrapSystemReader(system, storage.bucketName ?? "default", { assertAllowed, isAllowed }) };
 
-            // `ctx.db` is a literal of closures plus the per-table facade entries, all
-            // own-enumerable, so the copy keeps every one of them, unread entries still
-            // lazy; the RLS symbols are non-enumerable and stay behind, as they would
-            // with a spread. `runMiddlewareChain` shallow-MERGES the extension, so a
-            // `db` replaced here composes with `rls`/`mask` in either order — each of
-            // those copies whatever `ctx.db` it is handed and passes `system` through
-            // untouched.
+            // `ctx.db` is a literal of closures that inherits its table accessors, and the
+            // copy keeps both, unread tables still lazy; the RLS symbols are
+            // non-enumerable and stay behind, as they would with a spread.
+            // `runMiddlewareChain` shallow-MERGES the extension, so a `db` replaced here
+            // composes with `rls`/`mask` in either order — each of those copies whatever
+            // `ctx.db` it is handed and passes `system` through untouched.
             copyDatabaseEntries(wrappedDatabase, database, false);
             extension["db"] = wrappedDatabase;
         }

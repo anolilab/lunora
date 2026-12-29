@@ -36,6 +36,7 @@ import {
     readServiceBindings,
     refreshCodegenProject,
     runCodegen,
+    SCHEMA_SNAPSHOT_FILENAME,
 } from "@lunora/codegen";
 import { runPostCodegenHook } from "@lunora/config";
 import { resolveLazyFunctions } from "@lunora/config/cli";
@@ -624,9 +625,13 @@ export const startCodegenWatch = (options: CodegenWatcherOptions): CodegenWatche
                 return;
             }
 
-            // Skip writes to the generated output so regeneration doesn't retrigger itself, and the
-            // temporary file a studio write renames into place: the rename raises its own event.
-            if (filename.split(PATH_SEGMENT_SEPARATOR).includes("_generated") || filename.endsWith(STUDIO_WRITE_TEMP_SUFFIX)) {
+            // Skip codegen's own writes (the generated output and the schema baseline) so regeneration doesn't retrigger
+            // itself, and the temporary file a studio write renames into place: the rename raises its own event.
+            if (
+                filename.split(PATH_SEGMENT_SEPARATOR).includes("_generated") ||
+                filename === SCHEMA_SNAPSHOT_FILENAME ||
+                filename.endsWith(STUDIO_WRITE_TEMP_SUFFIX)
+            ) {
                 return;
             }
 

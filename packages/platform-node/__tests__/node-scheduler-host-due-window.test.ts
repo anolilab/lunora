@@ -3,9 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serialize } from "node:v8";
 
-import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import Database from "#sqlite";
+
+import type { SqliteDatabase } from "../src/drivers/sqlite-types";
 import { createNodeSchedulerHost } from "../src/node-scheduler-host";
 
 const NOW = new Date("2026-11-01T12:00:00Z");
@@ -29,7 +31,7 @@ const overriding = <T extends object>(target: T, name: string, replacement: Call
     });
 
 /** `database` with `method` wrapped on every statement whose SQL starts with `prefix`. */
-const wrapStatement = (database: Database.Database, prefix: string, method: "all" | "get", wrap: (run: Call) => Call): Database.Database =>
+const wrapStatement = (database: SqliteDatabase, prefix: string, method: "all" | "get", wrap: (run: Call) => Call): SqliteDatabase =>
     overriding(database, "prepare", (source) => {
         const statement = database.prepare(source as string);
 
@@ -37,12 +39,12 @@ const wrapStatement = (database: Database.Database, prefix: string, method: "all
     });
 
 /** Create the scheduler tables on `database` without leaving a host behind. */
-const createSchema = (database: Database.Database): void => {
+const createSchema = (database: SqliteDatabase): void => {
     createNodeSchedulerHost(database).dispose();
 };
 
 /** Write pending rows directly, as another process (or an earlier run) would have left them. */
-const seedJobs = (database: Database.Database, count: number, scheduledFor: number, claimedAt: number | null = null, prefix = "seeded"): string[] => {
+const seedJobs = (database: SqliteDatabase, count: number, scheduledFor: number, claimedAt: number | null = null, prefix = "seeded"): string[] => {
     const insert = database.prepare<[string, Buffer, number, number | null]>(
         "INSERT INTO _lunora_scheduler_jobs (id, function_path, args, scheduled_for, claimed_at) VALUES (?, 'jobs:run', ?, ?, ?)",
     );

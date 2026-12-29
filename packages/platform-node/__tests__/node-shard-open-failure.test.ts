@@ -2,37 +2,39 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type BetterSqlite3 from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { SqliteDatabase, SqliteOpenOptions } from "../src/drivers/sqlite-types";
 import { createNodeShardRegistry } from "../src/node-shard-registry";
 
 // Every connection the code under test opens, so a test can check none is left open after a failed shard open, and a switch
 // that makes the first write-mode setup step (the WAL pragma) throw on a database that opened fine.
 const recording = vi.hoisted(() => {
-    return { failSetup: false, opened: [] as BetterSqlite3.Database[] };
+    return { failSetup: false, opened: [] as SqliteDatabase[] };
 });
 
-vi.mock(import("better-sqlite3"), async (importOriginal) => {
+vi.mock(import("#sqlite"), async (importOriginal) => {
     const actual = await importOriginal();
     const Real = actual.default;
 
-    class Recording extends Real {
-        public constructor(...args: ConstructorParameters<typeof Real>) {
-            super(...args);
-            recording.opened.push(this);
-        }
+    // A constructor that returns the real connection, so the class behind it can be either driver's.
+    const Recording = function Recording(path: string, options?: SqliteOpenOptions): SqliteDatabase {
+        const database = new Real(path, options);
+        const pragma = database.pragma.bind(database);
 
-        public override pragma(source: string, options?: BetterSqlite3.PragmaOptions): unknown {
+        database.pragma = (source, pragmaOptions) => {
             if (recording.failSetup && source.startsWith("journal_mode")) {
                 throw new Error("forced setup failure");
             }
 
-            return super.pragma(source, options);
-        }
-    }
+            return pragma(source, pragmaOptions);
+        };
+        recording.opened.push(database);
 
-    return { ...actual, default: Recording as typeof Real };
+        return database;
+    };
+
+    return { ...actual, default: Recording as unknown as typeof Real };
 });
 
 describe("opening a shard that fails after its database opened", () => {

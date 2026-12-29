@@ -37,24 +37,25 @@ const policies = definePolicies([
 ]);
 
 /**
- * The facade detector the RLS middleware itself uses (`isFacadeEntry`): an own
- * property carrying the `findMany` + `withSearchIndex` pair. Reading the key set
- * off the live object is the point — a test naming `notes` would pass while
- * every other table stayed broken.
+ * The facade detector the RLS middleware itself uses (`isFacadeEntry`): a member
+ * carrying the `findMany` + `withSearchIndex` pair. Reading the key set off the
+ * live object is the point — a test naming `notes` would pass while every other
+ * table stayed broken. `for…in`, since a `ctx.db` inherits its tables.
  */
-const facadeTables = (database: unknown): string[] =>
-    Object.entries(database as Record<string, unknown>)
-        .filter(([, value]) => {
-            if (typeof value !== "object" || value === null) {
-                return false;
-            }
+const facadeTables = (database: unknown): string[] => {
+    const tables: string[] = [];
 
-            const candidate = value as Record<string, unknown>;
+    // eslint-disable-next-line guard-for-in, no-restricted-syntax -- the inherited members are the ones looked for
+    for (const name in database as Record<string, unknown>) {
+        const value = (database as Record<string, unknown>)[name];
 
-            return typeof candidate["findMany"] === "function" && typeof candidate["withSearchIndex"] === "function";
-        })
-        .map(([name]) => name)
-        .toSorted((a, b) => a.localeCompare(b));
+        if (typeof value === "object" && value !== null && "findMany" in value && "withSearchIndex" in value) {
+            tables.push(name);
+        }
+    }
+
+    return tables.toSorted((a, b) => a.localeCompare(b));
+};
 
 /**
  * The secure-by-default twin: under `.rls("required")` the facade is bound over

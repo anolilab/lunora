@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import readJson from "../../src/util/read-json";
-import { HOSTILE_BODY, TERMINAL_CONTROL } from "../helpers/terminal-control";
+import { HOSTILE_BODY } from "../helpers/terminal-control";
 
 describe(readJson, () => {
     it("returns the parsed body of a JSON answer", async () => {
@@ -11,10 +11,7 @@ describe(readJson, () => {
     });
 
     it("fails a body that is not JSON with a message that names it and quotes none of it", async () => {
-        expect.assertions(3);
-
-        // The platform's own parse error quotes the body raw: that is what reached the terminal before.
-        await expect(new Response(HOSTILE_BODY).json()).rejects.toThrow(TERMINAL_CONTROL);
+        expect.assertions(2);
 
         const failure = await readJson(new Response(HOSTILE_BODY), "the worker's answer").then(
             () => undefined,

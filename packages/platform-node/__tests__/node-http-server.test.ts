@@ -50,7 +50,124 @@ describe("createNodeHttpServer", () => {
         return new Response("ok");
     };
 
-    it("handles a response error mid-stream by cancelling the body instead of crashing", async () => {
+    it("ends a response whose body fails mid-stream, and keeps serving", async () => {
+        expect.assertions(2);
+
+        const server = await listen((incoming) => {
+            if (new URL(incoming.url).pathname === "/next") {
+                return new Response("still here");
+            }
+
+            let sent = false;
+
+            return new Response(
+                new ReadableStream<Uint8Array>({
+                    pull(controller) {
+                        if (sent) {
+                            throw new Error("the shard went away");
+                        }
+
+                        sent = true;
+                        controller.enqueue(new TextEncoder().encode("first"));
+                    },
+                }),
+            );
+        });
+
+        // A truncated body must not read as a complete one.
+        await expect(fetch(server.origin).then(async (response) => response.text())).rejects.toThrow(Error);
+        await expect(fetch(`${server.origin}/next`).then(async (response) => response.text())).resolves.toBe("still here");
+    });
+
+    it("writes a large streamed response only as fast as the client reads it", async () => {
+        expect.hasAssertions();
+
+        let pulls = 0;
+        const server = await listen(
+            () =>
+                new Response(
+                    new ReadableStream<Uint8Array>(
+                        {
+                            pull(controller) {
+                                pulls += 1;
+                                controller.enqueue(new Uint8Array(65_536));
+                            },
+                        },
+                        { highWaterMark: 0 },
+                    ),
+                ),
+        );
+        const socket = connect({ host: "127.0.0.1", port: Number(new URL(server.origin).port) });
+
+        socket.on("error", () => undefined);
+        await once(socket, "connect");
+        // Never read from: whatever the kernel does not take has to hold the body back.
+        socket.pause();
+        socket.write("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+
+        let before = -1;
+
+        // The body has stalled once a whole interval passes without another pull.
+        await vi.waitFor(
+            () => {
+                const moved = pulls !== before;
+
+                before = pulls;
+
+                expect(pulls).toBeGreaterThan(0);
+                expect(moved).toBe(false);
+            },
+            { interval: 100, timeout: 5000 },
+        );
+
+        // 512 pulls are 32 MiB, far over any socket buffer.
+        expect(pulls).toBeLessThan(512);
+
+        socket.destroy();
+    });
+
+    it("serves a request with a body and a signal on the configured origin", async () => {
+        expect.assertions(3);
+
+        const seen = Promise.withResolvers<Request>();
+        const aborted = Promise.withResolvers<undefined>();
+        const server = await createNodeHttpServer({
+            fetch: async (request) => {
+                if (request.method === "POST") {
+                    return new Response(`${request.url} ${request.headers.get("x-tenant") ?? ""} ${await request.text()}`);
+                }
+
+                request.signal.addEventListener("abort", () => {
+                    aborted.resolve(undefined);
+                });
+                seen.resolve(request);
+
+                return new Promise<Response>(() => {});
+            },
+            origin: "https://app.example",
+            port: 0,
+        });
+
+        servers.push(server);
+
+        const posted = await fetch(`${server.origin}/save?x=1`, { body: "payload", headers: { "x-tenant": "acme" }, method: "POST" });
+
+        await expect(posted.text()).resolves.toBe("https://app.example/save?x=1 acme payload");
+
+        const controller = new AbortController();
+        const client = fetch(`${server.origin}/slow`, { signal: controller.signal }).catch(() => undefined);
+
+        await expect(seen.promise.then((request) => request.url)).resolves.toBe("https://app.example/slow");
+
+        controller.abort();
+
+        await expect(aborted.promise).resolves.toBeUndefined();
+
+        await client;
+    });
+
+    // Only `node:http` hands the response over as an emitter whose unhandled 'error' ends the process.
+    it.runIf(process.versions["bun"] === undefined)("handles a response error mid-stream by cancelling the body instead of crashing", async () => {
         expect.hasAssertions();
 
         let cancelled = false;
@@ -173,6 +290,104 @@ describe("createNodeHttpServer", () => {
         });
     });
 
+    describe("a client that disconnects", () => {
+        /** Serve one request, disconnect its client while the handler holds it, and hand the test the request with the disconnect seen. */
+        const disconnected = async (onRequest: (request: Request) => void = () => {}): Promise<Request> => {
+            const arrived = Promise.withResolvers<Request>();
+            const server = await listen((incoming) => {
+                onRequest(incoming);
+                arrived.resolve(incoming);
+
+                return new Promise<Response>(() => {});
+            });
+            const socket = connect({ host: "127.0.0.1", port: Number(new URL(server.origin).port) });
+
+            socket.on("error", () => undefined);
+            await once(socket, "connect");
+            socket.write("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+
+            const request = await arrived.promise;
+
+            socket.destroy();
+            // Watched through copies made after the fact: nothing here reads the request's own signal, so a test can be the first to.
+            await vi.waitFor(() => {
+                const probe = new Request(request);
+
+                expect(probe.signal.aborted).toBe(true);
+            });
+
+            return request;
+        };
+
+        it("aborts a signal first read after it left", async () => {
+            expect.hasAssertions();
+
+            const request = await disconnected();
+
+            expect(request.signal.aborted).toBe(true);
+            expect(request.signal.reason).toMatchObject({ name: "AbortError" });
+            expect(() => {
+                request.signal.throwIfAborted();
+            }).toThrow(expect.objectContaining({ name: "AbortError" }));
+        });
+
+        it("aborts a copy and a clone made before it left, and fires their listeners once", async () => {
+            expect.hasAssertions();
+
+            const fired: string[] = [];
+            const copies: Request[] = [];
+
+            await disconnected((request) => {
+                const named: [string, Request][] = [
+                    ["clone", request.clone()],
+                    ["copy", new Request(request, { headers: { "x-copy": "1" } })],
+                ];
+
+                // A copy of a copy, as the worker makes when it strips a header and then caps the body.
+                named.push(["second copy", new Request(named[1]?.[1] as Request)]);
+
+                for (const [name, copy] of named) {
+                    copies.push(copy);
+                    copy.signal.addEventListener("abort", () => {
+                        fired.push(name);
+                    });
+                }
+            });
+
+            expect(copies.map((copy) => copy.signal.aborted)).toStrictEqual([true, true, true]);
+            expect(fired.toSorted((left, right) => left.localeCompare(right))).toStrictEqual(["clone", "copy", "second copy"]);
+        });
+
+        it("aborts work composed on the signal", async () => {
+            expect.hasAssertions();
+
+            let any: AbortSignal | undefined;
+
+            await disconnected((request) => {
+                any = AbortSignal.any([request.signal, new AbortController().signal]);
+            });
+
+            expect(any?.aborted).toBe(true);
+        });
+
+        it("leaves the signal alone when the response was finished", async () => {
+            expect.hasAssertions();
+
+            const seen: Request[] = [];
+            const server = await listen((incoming) => {
+                seen.push(incoming);
+
+                return new Response("ok", { headers: { connection: "close" } });
+            });
+            const response = await fetch(server.origin);
+
+            await response.text();
+            await server.close();
+
+            expect(seen.map((request) => request.signal.aborted)).toStrictEqual([false]);
+        });
+    });
+
     it("passes a body over 1 MiB to fetch intact, leaving the size cap to the worker", async () => {
         expect.hasAssertions();
 
@@ -262,6 +477,23 @@ describe("createNodeHttpServer", () => {
             });
 
             expect(received()).toContain("413");
+        });
+
+        it("answers a refused upload with a status that has no body", async () => {
+            expect.hasAssertions();
+
+            const server = await listen(async (request) => {
+                await request.body?.cancel();
+
+                return new Response(null, { status: 204 });
+            });
+            const { received, socket } = await openUpload(server);
+
+            await vi.waitFor(() => {
+                expect(received()).toContain("204");
+            });
+
+            socket.destroy();
         });
 
         it("stops reading a refused upload past the byte ceiling while the handler has not answered", async () => {
@@ -411,10 +643,11 @@ describe("createNodeHttpServer", () => {
 
     describe("request origin", () => {
         // Raw sockets: fetch cannot send a spoofed Host header or an absolute-form request target.
-        const sendRaw = (port: number, requestLine: string, host: string): Promise<string> =>
+        const sendRaw = (port: number, requestLine: string, host?: string): Promise<string> =>
             new Promise((resolve, reject) => {
                 const socket = connect(port, "127.0.0.1", () => {
-                    socket.write(`${requestLine} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+                    // Only HTTP/1.0 may leave the header out, as a load balancer's health check does.
+                    socket.write(`${requestLine} ${host === undefined ? "HTTP/1.0" : `HTTP/1.1\r\nHost: ${host}`}\r\nConnection: close\r\n\r\n`);
                 });
                 let data = "";
 
@@ -451,6 +684,18 @@ describe("createNodeHttpServer", () => {
             await sendRaw(port, "GET /path?q=1", "evil.example");
 
             expect(recorder.urls).toStrictEqual([`${server.origin}/path?q=1`]);
+        });
+
+        it.each([undefined, "", "evil/../admin"])("keeps the whole path when the Host header is %j", async (host) => {
+            expect.hasAssertions();
+
+            const recorder = recordUrls();
+            const server = await listen(recorder.fetch);
+            const port = Number(new URL(server.origin).port);
+
+            await sendRaw(port, "GET /a/b/c?next=http://evil.example/d", host);
+
+            expect(recorder.urls).toStrictEqual([`${server.origin}/a/b/c?next=http://evil.example/d`]);
         });
 
         it("ignores the scheme and authority of an absolute-form request target", async () => {
