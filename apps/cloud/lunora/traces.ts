@@ -131,10 +131,14 @@ export const list = query
  * the Traces list seamlessly shows "load older" results where the archive exists
  * and simply stops at the hot window where it doesn't. The client merges these
  * with the hot {@link list} rollups (deduping by `traceId`, hot wins). Members only.
+ *
+ * `errorOnly` filters like {@link list}. There is no `deploymentId`: an archived span
+ * record does not say which deployment it came from, so this reads the whole organization.
  */
 export const listArchived = action
     .use(rateLimit("archive"))
     .input({
+        errorOnly: v.optional(v.boolean()),
         from: v.number(),
         limit: v.optional(v.number()),
         organizationId: v.id("organizations"),
@@ -155,8 +159,8 @@ export const listArchived = action
 
         const spans = await store.readArchivedSpansInWindow({ from: args.from, limit: SCAN_LIMIT, organizationId: args.organizationId, to: args.to });
 
-        // Reuse the same fold as the hot `list`, then cap.
-        return foldObservationTraces(spans, SCAN_LIMIT).slice(0, limit);
+        // The same fold, filter and cap order as the hot `list`.
+        return filterTraces(foldObservationTraces(spans, SCAN_LIMIT), { errorOnly: args.errorOnly }).slice(0, limit);
     });
 
 /** Project a stored/archived span onto the wire {@link SpanView} (drops `_id` / `organizationId` / `serviceName`). */

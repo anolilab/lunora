@@ -11,11 +11,11 @@ import { Input } from "@/components/ui/input";
 import { api } from "../../lunora/_generated/api";
 import type { ProjectRuntime } from "../project-runtime";
 import { DEFAULT_RUNTIME } from "../project-runtime";
+import type { GitProvider } from "./repo-path";
+import { parseRepo, repoNameOf } from "./repo-path";
 import { RuntimeField } from "./RuntimeField";
 import { Field, FieldForm, FormError } from "./section-ui";
 import type { OrgId, ProjectId } from "./types";
-
-export type GitProvider = "github" | "gitlab";
 
 const PROVIDERS: ReadonlyArray<{ hint: string; icon: typeof GithubIcon; id: GitProvider; name: string }> = [
     { hint: "Push-to-deploy from a GitHub repository.", icon: GithubIcon, id: "github", name: "GitHub" },
@@ -42,26 +42,6 @@ const slugify = (value: string): string => {
     }
 
     return out;
-};
-
-const REPO_SCHEME_HOST = /^https?:\/\/[^/]+\//i;
-const REPO_SSH_PREFIX = /^git@[^:]+:/i;
-const REPO_GIT_SUFFIX = /\.git$/i;
-
-/**
- * Parse `owner/name` out of a repo path or URL (`https://github.com/owner/name`,
- * `git@gitlab.com:owner/name.git`, or a bare `owner/name`). Returns `null` when
- * the input doesn't carry at least an owner and a name.
- */
-const parseRepo = (input: string): null | string => {
-    const stripped = input.trim().replace(REPO_SCHEME_HOST, "").replace(REPO_SSH_PREFIX, "").replace(REPO_GIT_SUFFIX, "");
-    const parts = stripped.split("/").filter(Boolean);
-
-    if (parts.length < 2) {
-        return null;
-    }
-
-    return `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
 };
 
 interface ImportProjectDialogProps {
@@ -91,7 +71,7 @@ export const ImportProjectDialog = ({ onImported, onOpenChange, open, organizati
     const [error, setError] = useState<null | string>(null);
 
     const activeProvider = PROVIDERS.find((entry) => entry.id === selected);
-    const repoName = parseRepo(repo)?.split("/")[1] ?? "";
+    const repoName = repoNameOf(selected === null ? null : parseRepo(repo, selected));
 
     return (
         <Dialog onOpenChange={onOpenChange} open={open}>
@@ -148,7 +128,7 @@ export const ImportProjectDialog = ({ onImported, onOpenChange, open, organizati
                             action={() => {
                                 setError(null);
 
-                                const parsed = parseRepo(repo);
+                                const parsed = parseRepo(repo, activeProvider.id);
 
                                 if (parsed === null) {
                                     setError("Enter a repository as owner/name or a repo URL.");
@@ -156,7 +136,7 @@ export const ImportProjectDialog = ({ onImported, onOpenChange, open, organizati
                                     return;
                                 }
 
-                                const finalName = name.trim() === "" ? (parsed.split("/")[1] ?? parsed) : name.trim();
+                                const finalName = name.trim() === "" ? repoNameOf(parsed) : name.trim();
 
                                 void (async () => {
                                     try {

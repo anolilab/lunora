@@ -12,8 +12,9 @@ import type { MutationCtx } from "../../lunora/_generated/server";
  *
  * What it models:
  *
- * - **`where`** on the per-table `findMany` facades, by equality, plus the
- *   `{ lt }` / `{ gt }` operators the cutoff-filtered reads use.
+ * - **`where`** on the per-table `findMany` facades, by equality (`null` matches an
+ *   unset column, like SQL `IS NULL`), plus the `{ lt }` / `{ gt }` / `{ ne }`
+ *   operators the filtered reads use.
  * - **Table pinning** on the per-table facades: `get` answers null for an id of
  *   another table, and `patch`/`delete` refuse one, as the real facade does.
  * - **The explicit-`undefined` refusal** on `patch`, with the store's own message.
@@ -54,8 +55,21 @@ const isRange = (value: unknown): value is { gt?: number; lt?: number } => typeo
 const inRange = (actual: unknown, range: { gt?: number; lt?: number }): boolean =>
     typeof actual === "number" && (range.lt === undefined || actual < range.lt) && (range.gt === undefined || actual > range.gt);
 
-const matches = (row: Row, where: Row): boolean =>
-    Object.entries(where).every(([field, value]) => (isRange(value) ? inRange(row[field], value) : row[field] === value));
+const isNot = (value: unknown): value is { ne: unknown } => typeof value === "object" && value !== null && "ne" in value;
+
+const matchesField = (actual: unknown, expected: unknown): boolean => {
+    if (isRange(expected)) {
+        return inRange(actual, expected);
+    }
+
+    if (isNot(expected)) {
+        return actual !== expected.ne;
+    }
+
+    return expected === null ? actual == null : actual === expected;
+};
+
+const matches = (row: Row, where: Row): boolean => Object.entries(where).every(([field, value]) => matchesField(row[field], value));
 
 /** The store's `orderBy`: each key in turn, rows missing it sorting first. */
 const compareBy = (a: Row, b: Row, orderBy: ReadonlyArray<Record<string, "asc" | "desc">>): number => {
@@ -208,4 +222,4 @@ const owner = (organizationId: string, userId = "usr_1"): Row => {
 };
 
 export type { FakeCtx, Op, Row };
-export { makeCtx, owner };
+export { makeCtx, matches, owner };

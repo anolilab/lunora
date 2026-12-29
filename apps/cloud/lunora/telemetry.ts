@@ -298,14 +298,23 @@ export const ingest = mutation
         // fold below — the same OTLP payload feeds both. Best-effort per row so
         // one bad span never fails the batch or the Issue path.
         for (const observation of args.observations ?? []) {
-            // eslint-disable-next-line no-await-in-loop -- bounded batch; sequential keeps the writer simple
-            await context.db.insert("observations", {
-                ...observation,
-                createdAt: now,
-                deploymentId: args.deploymentId,
-                organizationId: key.organizationId,
-            });
+            try {
+                // eslint-disable-next-line no-await-in-loop -- bounded batch; sequential keeps the writer simple
+                await context.db.insert("observations", {
+                    ...observation,
+                    createdAt: now,
+                    deploymentId: args.deploymentId,
+                    organizationId: key.organizationId,
+                });
+            } catch (error) {
+                context.log.error("telemetry.ingest: span not stored", {
+                    error: error instanceof Error ? error.message : String(error),
+                    organizationId: key.organizationId,
+                    spanId: observation.spanId,
+                });
+            }
         }
+
         const { page: rulePage } = await context.db.alertRules.findMany({ where: { organizationId: args.organizationId } });
         const enabledRules = rulePage.filter((rule) => rule.enabled);
         // Count-crossing rules (issue/incident) evaluated per upserted group below.

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { installedProjects } from "../lunora/builds";
-import { activate, closePreview, create } from "../lunora/deployments";
+import { activate, cleanupExpiredPreviews, closePreview, create, pruneSuperseded, SUPERSEDED_RETENTION } from "../lunora/deployments";
 import { remove } from "../lunora/projects";
 import type { Row } from "./_helpers/fake-ctx";
-import { makeCtx, owner } from "./_helpers/fake-ctx";
+import { makeCtx, matches, owner } from "./_helpers/fake-ctx";
 
 /**
  * A project's release history is never deleted — pruned releases stay as
@@ -17,8 +17,6 @@ import { makeCtx, owner } from "./_helpers/fake-ctx";
 const PAGE = 1000;
 const ORG = "org_1";
 const PROJECT = "proj_1";
-
-const matches = (row: Row, where: Row): boolean => Object.entries(where).every(([field, value]) => row[field] === value);
 
 /** `findMany` as the store answers it: at most one page, resumed from `cursor`, in insertion order. */
 const pagedFindMany =
@@ -118,6 +116,36 @@ describe("deployment bookkeeping past the first page", () => {
         expect(ops).toContainEqual({ id: "dep_live", kind: "patch", patch: expect.objectContaining({ status: "destroyed" }) });
         // The live release is not torn down yet, so its alias stays claimed until the sweep has.
         expect(ops).not.toContainEqual({ id: "own_web", kind: "delete" });
+    });
+
+    it("destroys an expired preview behind a page of destroyed ones", async () => {
+        expect.assertions(2);
+
+        const history = destroyedHistory().map((row) => {
+            return { ...row, expiresAt: 1, kind: "preview" };
+        });
+        const { ctx, ops } = storeWith([...history, liveRow({ _id: "dep_preview", expiresAt: 1, kind: "preview" })]);
+
+        (ctx.db as unknown as Record<string, unknown>)["notificationChannels"] = { findMany: pagedFindMany([]) };
+
+        await expect(cleanupExpiredPreviews.handler(ctx, {})).resolves.toStrictEqual({ destroyed: 1 });
+        expect(ops).toContainEqual({ id: "dep_preview", kind: "patch", patch: expect.objectContaining({ status: "destroyed" }) });
+    });
+
+    it("prunes an alias whose superseded releases sit behind a page of kept ones", async () => {
+        expect.assertions(2);
+
+        // One superseded release per alias: every row of the first page is within the retention.
+        const kept = destroyedHistory().map((row, index) => {
+            return { ...row, alias: `app-${String(index)}`, status: "superseded" };
+        });
+        const releases = Array.from({ length: SUPERSEDED_RETENTION + 1 }, (_, index) =>
+            liveRow({ _id: `dep_web_${String(index)}`, createdAt: index, status: "superseded" }),
+        );
+        const { ctx, ops } = storeWith([...kept, ...releases]);
+
+        await expect(pruneSuperseded.handler(ctx, {})).resolves.toStrictEqual({ pruned: 1 });
+        expect(ops).toMatchObject([{ id: "dep_web_0", patch: { status: "destroyed" } }]);
     });
 });
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { deriveChecklistSteps } from "../lunora/onboarding";
+import { checklist, deriveChecklistSteps } from "../lunora/onboarding";
+import { makeCtx, owner } from "./_helpers/fake-ctx";
 
 /**
  * The onboarding checklist's derivation. The steps are
@@ -48,5 +49,40 @@ describe(deriveChecklistSteps, () => {
         const steps = deriveChecklistSteps({ deployments: [{ status: "superseded" }, { status: "live" }], keys: [{}], projects: 1 });
 
         expect(steps.every((step) => step.done)).toBe(true);
+    });
+});
+
+describe("onboarding.checklist", () => {
+    it("finds the active key and the live deployment behind any number of revoked and failed ones", async () => {
+        const history = Array.from({ length: 60 }, (_, index) => index);
+        const { ctx } = makeCtx({
+            deployKeys: [
+                ...history.map((index) => {
+                    return { _id: `key_${String(index)}`, organizationId: "org_1", revokedAt: 1 };
+                }),
+                { _id: "key_active", organizationId: "org_1" },
+            ],
+            deployments: [
+                { _id: "dep_live", createdAt: 1, organizationId: "org_1", status: "live" },
+                ...history.map((index) => {
+                    return { _id: `dep_${String(index)}`, createdAt: index + 2, organizationId: "org_1", status: "failed" };
+                }),
+            ],
+            members: [owner("org_1")],
+            projects: [{ _id: "proj_1", organizationId: "org_1" }],
+        });
+
+        await expect(checklist.handler(ctx, { organizationId: "org_1" as never })).resolves.toMatchObject({ complete: true });
+    });
+
+    it("leaves the key step undone when every key is revoked", async () => {
+        const { ctx } = makeCtx({
+            deployKeys: [{ _id: "key_1", organizationId: "org_1", revokedAt: 1 }],
+            members: [owner("org_1")],
+            projects: [{ _id: "proj_1", organizationId: "org_1" }],
+        });
+        const { steps } = await checklist.handler(ctx, { organizationId: "org_1" as never });
+
+        expect(steps.filter((step) => step.done).map((step) => step.id)).toStrictEqual(["project"]);
     });
 });

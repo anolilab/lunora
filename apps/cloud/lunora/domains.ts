@@ -46,6 +46,13 @@ const isRedirectTarget = (value: string): boolean => {
     }
 };
 
+/** Whether an organization may serve: not suspended, not over its cap. A missing row may not. */
+const isServing = async (context: QueryContext, organizationId: Id<"organizations">): Promise<boolean> => {
+    const organization = (await context.db.get("organizations", organizationId)) as AdmissionRow | null;
+
+    return organizationServing(organization, context.now, await orgPlan(context, organizationId));
+};
+
 /**
  * Refuse a domain write that would put an organization back on the edge while
  * it is suspended or its running spend already breaches its cap (plan 365
@@ -54,9 +61,7 @@ const isRedirectTarget = (value: string): boolean => {
  * @throws {LunoraError} `FORBIDDEN` while the organization is suspended or over its cap.
  */
 const assertServing = async (context: QueryContext, organizationId: Id<"organizations">): Promise<void> => {
-    const organization = (await context.db.get("organizations", organizationId)) as AdmissionRow | null;
-
-    if (!organizationServing(organization, context.now, await orgPlan(context, organizationId))) {
+    if (!(await isServing(context, organizationId))) {
         throw new LunoraError("FORBIDDEN", "this organization is suspended; custom domains cannot be added or verified until it recovers");
     }
 };
@@ -455,10 +460,9 @@ export const routeForHostname = query
 
             // A suspended, over-cap or missing organization's domains are refused
             // here too — redirects included, which the dispatcher answers before any
-            // plan lookup and so would otherwise skip the suspension check.
-            try {
-                await assertServing(context, domain.organizationId);
-            } catch {
+            // plan lookup and so would otherwise skip the suspension check. A failed read is
+            // thrown, not answered: the dispatcher caches a suspension, but never an error.
+            if (!(await isServing(context, domain.organizationId))) {
                 return { suspended: true };
             }
 

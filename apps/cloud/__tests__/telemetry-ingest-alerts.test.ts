@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { ingest as ingestTelemetry } from "../lunora/telemetry";
 import { hashDeployKey } from "../src/deploy/keys";
@@ -38,6 +38,7 @@ const store = async () =>
         deployments: [],
         incidents: [],
         issues: [],
+        observations: [],
     });
 
 const errorEvent = { functionPath: "messages:list", kind: "error", message: "boom", ts: 1 };
@@ -59,5 +60,29 @@ describe("telemetry.ingest result", () => {
         expect(ops.filter((op) => op.kind === "insert" && op.table === "alerts")).toMatchObject([
             { document: { channel: "slack", destination: SLACK_HOOK, organizationId: "org_1", status: "firing" } },
         ]);
+    });
+
+    it("keeps the rest of the batch when one span cannot be stored", async () => {
+        const { ctx, ops } = await store();
+        const insert = ctx.db.insert.bind(ctx.db);
+        const logged = vi.spyOn(ctx.log, "error");
+        const span = (spanId: string) => {
+            return { durationMs: 1, endedAt: 2, kind: "worker", level: "info", name: "messages:list", spanId, startedAt: 1, traceId: "t1" };
+        };
+
+        vi.spyOn(ctx.db, "insert").mockImplementation((table: string, document: Record<string, unknown>) =>
+            document["spanId"] === "bad" ? Promise.reject(new Error("row too large")) : insert(table as never, document as never),
+        );
+
+        const result = await ingestTelemetry.handler(ctx, {
+            deployKey: INGEST_KEY,
+            events: [errorEvent],
+            observations: [span("s1"), span("bad"), span("s2")],
+            organizationId: "org_1",
+        } as never);
+
+        expect(result).toMatchObject({ issues: 1 });
+        expect(ops.flatMap((op) => (op.kind === "insert" && op.table === "observations" ? [op.document["spanId"]] : []))).toStrictEqual(["s1", "s2"]);
+        expect(logged).toHaveBeenCalledWith(expect.any(String), { error: "row too large", organizationId: "org_1", spanId: "bad" });
     });
 });

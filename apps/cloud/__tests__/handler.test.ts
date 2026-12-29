@@ -326,12 +326,16 @@ describe("deploy kind is bounded by the key's type", () => {
         ["preview", "dev"],
         ["preview", "preview"],
     ])("allows a %s key deploying %s", async (type, kind) => {
+        const createDeployment = vi.fn<DeployBackend["createDeployment"]>(() => Promise.resolve({ deploymentId: "dep_1" }));
         const response = await handleDeployRequest(
             request("k", { bundle: BUNDLE, kind, projectId: "proj_1", scriptName: "s" }),
-            deps(withType(type as DeployTarget["type"]), okProvisioner),
+            deps({ ...withType(type as DeployTarget["type"]), createDeployment }, okProvisioner),
         );
+        const lines = await readLines(response);
 
-        expect(response.status).not.toBe(403);
+        expect(response.status).toBe(200);
+        expect(createDeployment).toHaveBeenCalledWith(expect.objectContaining({ kind }));
+        expect(lines.at(-1)).toMatchObject({ done: true, status: "live" });
     });
 
     /**
@@ -353,12 +357,16 @@ describe("deploy kind is bounded by the key's type", () => {
     });
 
     it("defaults to the key's own type when the caller names no kind", async () => {
+        const createDeployment = vi.fn<DeployBackend["createDeployment"]>(() => Promise.resolve({ deploymentId: "dep_1" }));
         const response = await handleDeployRequest(
             request("k", { bundle: BUNDLE, projectId: "proj_1", scriptName: "s" }),
-            deps(withType("preview"), okProvisioner),
+            deps({ ...withType("preview"), createDeployment }, okProvisioner),
         );
+        const lines = await readLines(response);
 
-        expect(response.status).not.toBe(403);
+        expect(response.status).toBe(200);
+        expect(createDeployment).toHaveBeenCalledWith(expect.objectContaining({ kind: "preview" }));
+        expect(lines.at(-1)).toMatchObject({ done: true, status: "live" });
     });
 });
 
