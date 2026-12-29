@@ -275,6 +275,14 @@ describe(runBoxSweep, () => {
         expect(zone.records.map((candidate) => candidate.name)).toStrictEqual([`*.${LIVE}.${DOMAIN}`, `${LIVE}.${DOMAIN}`]);
     });
 
+    it("deletes the records of a box whose revocation a status write overtook", async () => {
+        const zone = memoryZone([...boxRecords(LIVE), ...boxRecords(REVOKED)]);
+        const { run } = sweep({ boxes: [box({}), box({ _id: "box_revoked", revokedAt: NOW - 1, slug: REVOKED })], organizations: [] }, zone);
+
+        await expect(run).resolves.toMatchObject({ dns: { deleted: 2 } });
+        expect(zone.records.map((candidate) => candidate.name)).toStrictEqual([`*.${LIVE}.${DOMAIN}`, `${LIVE}.${DOMAIN}`]);
+    });
+
     it("keeps the records of a box enrolled while the sweep runs", async () => {
         const fresh = "bfresh00001";
         const zone = memoryZone([...boxRecords(LIVE)]);

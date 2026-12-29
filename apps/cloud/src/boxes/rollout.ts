@@ -41,6 +41,7 @@ import type { BoxVersions, UpgradeJob } from "../hostd/protocol";
 import { drainTable } from "../store";
 import { versionKey } from "./hostd-releases";
 import type { JobOutcome } from "./jobs";
+import { isRevoked } from "./revocation";
 import type { BoxSessionNamespace } from "./session-client";
 import { boxSession } from "./session-client";
 
@@ -242,6 +243,7 @@ interface DesiringBoxRow {
     allowDowngrade?: boolean | null;
     desiredReleaseId?: null | string;
     organizationId?: string;
+    revokedAt?: null | number;
     status: string;
     versions?: null | BoxVersions;
 }
@@ -273,7 +275,7 @@ export const resumeHostdRollouts = async (ports: {
     const byRelease = new Map<string, { allowDowngrade: boolean; boxes: RolloutTarget[]; releaseId: string }>();
 
     for (const row of rows) {
-        if (row.status !== "revoked" && row.desiredReleaseId != null) {
+        if (!isRevoked(row) && row.desiredReleaseId != null) {
             const allowDowngrade = row.allowDowngrade === true;
             const key = allowDowngrade ? `${row.desiredReleaseId} (rollback)` : row.desiredReleaseId;
             const group = byRelease.get(key) ?? { allowDowngrade, boxes: [], releaseId: row.desiredReleaseId };

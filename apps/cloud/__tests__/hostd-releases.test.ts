@@ -325,6 +325,7 @@ describe("rolling a release out", () => {
                 { _id: "box_todo", desiredReleaseId: "hostd-v1_1_0", status: "online", versions: old },
                 { _id: "box_away", desiredReleaseId: "hostd-v1_1_0", status: "offline", versions: old },
                 { _id: "box_revoked", desiredReleaseId: "hostd-v1_1_0", status: "revoked", versions: old },
+                { _id: "box_revoked_overtaken", desiredReleaseId: "hostd-v1_1_0", revokedAt: 1, status: "online", versions: old },
                 { _id: "box_free", status: "online", versions: old },
                 { _id: "box_lost", desiredReleaseId: "hostd-gone", status: "online", versions: old },
             ],
@@ -350,6 +351,7 @@ describe("rolling a release out", () => {
             box_free: null,
             box_lost: "hostd-gone",
             box_revoked: "hostd-v1_1_0",
+            box_revoked_overtaken: "hostd-v1_1_0",
             box_todo: null,
         });
     });

@@ -101,6 +101,14 @@ describe("pLACEMENT_HOSTS", () => {
     });
 });
 
+describe("a box whose revocation a status write overtook", () => {
+    it("reads as revoked", async () => {
+        const read = readerOver({ boxes: [{ ...BOX, revokedAt: 1 }] });
+
+        await expect(PLACEMENT_HOSTS.box.lookup(read, "box_1")).resolves.toMatchObject({ revoked: true });
+    });
+});
+
 describe(assertPlacementRef, () => {
     const read = readerOver({ boxes: [BOX, { ...BOX, _id: "box_revoked", status: "revoked" }], cloudflareAccounts: [ACCOUNT] });
 

@@ -22,6 +22,7 @@ import type { AlertChannel, EventRule } from "../telemetry/alerts";
 import { fireDeployRules } from "../telemetry/alerts";
 import type { StoredReleaseSummary } from "./hostd-releases";
 import { newestStableRelease } from "./hostd-releases";
+import { isRevoked } from "./revocation";
 
 /** How long a box may run an older celld before it alerts. */
 export const OUTDATED_ALERT_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
@@ -33,6 +34,7 @@ interface OutdatedBoxRow {
     enrolledAt?: null | number;
     name: string;
     organizationId: string;
+    revokedAt?: null | number;
     slug: string;
     status: string;
     versions?: null | BoxVersions;
@@ -60,7 +62,7 @@ export const runOutdatedBoxAlerts = async (database: ControlPlaneDatabase, optio
     const boxes = await drainTable<OutdatedBoxRow>(database, "boxes");
     const due = boxes.filter(
         (box) =>
-            box.status !== "revoked" &&
+            !isRevoked(box) &&
             box.versions != null &&
             box.versions.celld !== latest.versions.celld &&
             options.now - Math.max(latest.createdAt, box.enrolledAt ?? box.createdAt) > OUTDATED_ALERT_AFTER_MS,
