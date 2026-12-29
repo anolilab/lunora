@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.351](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.350...@lunora/runtime@1.0.0-alpha.351) (2026-12-29)
+
+- perf(runtime): cut the work around every http route (#2383)
+
 ## @lunora/runtime [1.0.0-alpha.350](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.349...@lunora/runtime@1.0.0-alpha.350) (2026-12-29)
 
 - perf(do): cut the repeated work around each request (#2379)

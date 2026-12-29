@@ -1,3 +1,7 @@
+## @lunora/platform-node [0.1.0-alpha.8](https://github.com/anolilab/lunora/compare/@lunora/platform-node@0.1.0-alpha.7...@lunora/platform-node@0.1.0-alpha.8) (2026-12-29)
+
+- perf(runtime): cut the work around every http route (#2383)
+
 ## @lunora/platform-node [0.1.0-alpha.7](https://github.com/anolilab/lunora/compare/@lunora/platform-node@0.1.0-alpha.6...@lunora/platform-node@0.1.0-alpha.7) (2026-12-29)
 
 - feat(platform-node): self-host and build Lunora apps on Bun (#2374)

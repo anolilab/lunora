@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.344](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.343...@lunora/server@1.0.0-alpha.344) (2026-12-29)
+
+- perf(runtime): cut the work around every http route (#2383)
+
 ## @lunora/server [1.0.0-alpha.343](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.342...@lunora/server@1.0.0-alpha.343) (2026-12-29)
 
 - perf(server)!: let every ctx.db inherit its tables (#2381)
