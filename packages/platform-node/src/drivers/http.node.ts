@@ -19,7 +19,7 @@ import {
     isEventStream,
     logHandlerFailure,
     MAX_INBOUND_FRAME_BYTES,
-    readChunks,
+    readRefusal,
     REFUSED_BODY_DRAIN_BYTES,
     REFUSED_BODY_DRAIN_MS,
     requestUrl,
@@ -233,31 +233,14 @@ const writeResponse = async (response: Response, outgoing: ServerResponse, onEve
  * headers, and its body. The socket is closed afterwards, because a refused
  * handshake has no connection to keep.
  */
-const writeRefusal = async (response: Response, socket: Duplex): Promise<void> => {
-    const reader = response.body?.getReader();
-    // A client that has gone will never read the refusal, so its body is cancelled rather than read to the end.
-    const cancel = (): void => {
-        reader?.cancel().catch(() => undefined);
-    };
+const writeRefusal = async (response: Response, socket: Duplex, signal: AbortSignal): Promise<void> => {
+    const body = await readRefusal(response, signal);
 
-    if (socket.destroyed) {
-        cancel();
-
-        return;
-    }
-
-    socket.once("close", cancel);
-
-    const chunks = reader === undefined ? [] : await readChunks(reader, []);
-
-    socket.off("close", cancel);
-
-    // A client that left mid-read has nothing to receive the refusal.
+    // A client that left has nothing to receive the refusal.
     if (!socket.writable) {
         return;
     }
 
-    const body = Buffer.concat(chunks);
     const lines = [
         `HTTP/1.1 ${String(response.status)} ${response.statusText || "Refused"}`,
         "connection: close",
@@ -395,7 +378,7 @@ const startHttpListener: StartHttpListener = async (options) => {
 
         if (client === undefined) {
             // Not an accepted upgrade: the worker refused it (401, 403, 426, 404), so that response is the answer.
-            await writeRefusal(response, socket);
+            await writeRefusal(response, socket, request.signal);
 
             return;
         }

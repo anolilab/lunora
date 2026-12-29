@@ -643,10 +643,11 @@ describe("createNodeHttpServer", () => {
 
     describe("request origin", () => {
         // Raw sockets: fetch cannot send a spoofed Host header or an absolute-form request target.
-        const sendRaw = (port: number, requestLine: string, host: string): Promise<string> =>
+        const sendRaw = (port: number, requestLine: string, host?: string): Promise<string> =>
             new Promise((resolve, reject) => {
                 const socket = connect(port, "127.0.0.1", () => {
-                    socket.write(`${requestLine} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+                    // Only HTTP/1.0 may leave the header out, as a load balancer's health check does.
+                    socket.write(`${requestLine} ${host === undefined ? "HTTP/1.0" : `HTTP/1.1\r\nHost: ${host}`}\r\nConnection: close\r\n\r\n`);
                 });
                 let data = "";
 
@@ -683,6 +684,18 @@ describe("createNodeHttpServer", () => {
             await sendRaw(port, "GET /path?q=1", "evil.example");
 
             expect(recorder.urls).toStrictEqual([`${server.origin}/path?q=1`]);
+        });
+
+        it.each([undefined, "", "evil/../admin"])("keeps the whole path when the Host header is %j", async (host) => {
+            expect.hasAssertions();
+
+            const recorder = recordUrls();
+            const server = await listen(recorder.fetch);
+            const port = Number(new URL(server.origin).port);
+
+            await sendRaw(port, "GET /a/b/c?next=http://evil.example/d", host);
+
+            expect(recorder.urls).toStrictEqual([`${server.origin}/a/b/c?next=http://evil.example/d`]);
         });
 
         it("ignores the scheme and authority of an absolute-form request target", async () => {

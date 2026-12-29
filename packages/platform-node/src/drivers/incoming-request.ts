@@ -8,16 +8,10 @@
 class IncomingRequest extends Request {
     #controller: AbortController | undefined;
 
-    #disconnected = false;
-
     /** The client went away: abort `signal`, and the signal of every copy, made before now or later. */
     public disconnect(): void {
-        if (this.#disconnected) {
-            return;
-        }
-
-        this.#disconnected = true;
-        this.#controller?.abort();
+        this.#controller ??= new AbortController();
+        this.#controller.abort();
 
         // `new Request(request, init)` follows the signal undici keeps inside `request`, not the property below, so that one has to
         // read as aborted too. Its own controller is out of reach, but a copy only looks at `aborted` and `reason`, and listens.
@@ -25,7 +19,7 @@ class IncomingRequest extends Request {
 
         Object.defineProperties(internal, {
             aborted: { configurable: true, value: true },
-            reason: { configurable: true, value: this.signal.reason as unknown },
+            reason: { configurable: true, value: this.#controller.signal.reason as unknown },
         });
         internal.dispatchEvent(new Event("abort"));
     }
@@ -37,10 +31,6 @@ class IncomingRequest extends Request {
 
     public readSignal(): AbortSignal {
         this.#controller ??= new AbortController();
-
-        if (this.#disconnected) {
-            this.#controller.abort();
-        }
 
         return this.#controller.signal;
     }

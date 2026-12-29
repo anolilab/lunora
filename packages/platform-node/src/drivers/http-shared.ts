@@ -42,7 +42,7 @@ const REFUSAL_BODY_LIMIT_BYTES = 65_536;
  * A body's chunks, read one at a time so the caller can cancel the reader midway, up to {@link REFUSAL_BODY_LIMIT_BYTES}. Past that the
  * reader is cancelled and the body truncated.
  */
-const readChunks = async (reader: ReadableStreamDefaultReader<Uint8Array>, chunks: Uint8Array[], total = 0): Promise<Uint8Array[]> => {
+const readChunks = async (reader: ReadableStreamDefaultReader<Uint8Array>, chunks: Uint8Array[] = [], total = 0): Promise<Uint8Array[]> => {
     const next = await reader.read();
 
     if (next.done) {
@@ -61,6 +61,31 @@ const readChunks = async (reader: ReadableStreamDefaultReader<Uint8Array>, chunk
     chunks.push(next.value);
 
     return readChunks(reader, chunks, total + next.value.byteLength);
+};
+
+/** The body of a refused upgrade, as much as is relayed. A client that has gone will never read it, so it is cancelled then. */
+const readRefusal = async (response: Response, signal: AbortSignal): Promise<Buffer<ArrayBuffer>> => {
+    const reader = response.body?.getReader();
+
+    if (reader === undefined) {
+        return Buffer.alloc(0);
+    }
+
+    const cancel = (): void => {
+        reader.cancel().catch(() => undefined);
+    };
+
+    if (signal.aborted) {
+        cancel();
+    } else {
+        signal.addEventListener("abort", cancel, { once: true });
+    }
+
+    const chunks = await readChunks(reader);
+
+    signal.removeEventListener("abort", cancel);
+
+    return Buffer.concat(chunks);
 };
 
 /**
@@ -91,7 +116,7 @@ export {
     isEventStream,
     logHandlerFailure,
     MAX_INBOUND_FRAME_BYTES,
-    readChunks,
+    readRefusal,
     REFUSED_BODY_DRAIN_BYTES,
     REFUSED_BODY_DRAIN_MS,
     requestUrl,

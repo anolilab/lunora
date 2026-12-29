@@ -37,6 +37,8 @@ declare module "bun" {
         requestIP: (request: Request) => { address: string } | null;
         /** Stop listening. Resolves once every connection has ended, which `true` does at once. */
         stop: (closeActiveConnections?: boolean) => Promise<void>;
+        /** Set how long the connection of `request` may be silent, in seconds up to 255. `0` lifts the limit, for later requests on it too. */
+        timeout: (request: Request, seconds: number) => void;
         upgrade: (request: Request, options: { data: Data }) => boolean;
     }
 
