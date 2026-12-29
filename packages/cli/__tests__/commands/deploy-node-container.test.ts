@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { runDeployCommand } from "../../src/commands/deploy/handler";
-import { NODE_DEPLOY_DIRECTORY, NODE_IMAGE } from "../../src/commands/deploy/node-container";
+import { BUN_IMAGE, NODE_DEPLOY_DIRECTORY, NODE_IMAGE } from "../../src/commands/deploy/node-container";
 import type { DeployCommandOptions } from "../../src/commands/deploy/types";
 import type { Logger } from "../../src/util/logger";
 import type { SpawnDescriptor, Spawner } from "../../src/util/spawn";
@@ -27,6 +27,9 @@ const BETTER_SQLITE3 = dirname(createRequire(join(PACKAGE_NODE_MODULES, "@lunora
 
 /** Values that must never reach a generated file, though the deploy runs with them in its environment and `.dev.vars`. */
 const SECRET_VALUES = { SESSION_SECRET: "session-value-7f3a91", STRIPE_KEY: "sk_test_value_4c2e88" };
+
+/** The runtime this suite runs on, which is the one it has to run the generated server on. */
+const RUNTIME = process.versions["bun"] === undefined ? "node" : "bun";
 
 /** A server run on the shared deploy: the server reads every one, so an absent one changes what the test sees. */
 const RUN_ENV = { SESSION_SECRET: "session-at-runtime" };
@@ -268,6 +271,41 @@ const callFunction = async (origin: string, functionPath: string, args: Record<s
     return response.json();
 };
 
+/**
+ * A preload that makes the runtime's HTTP server stop as usual and then report `failure` (an argument list), or nothing at all.
+ * The two runtimes' servers have nothing in common to patch.
+ */
+const faultyListener = (failure: string | undefined): string => {
+    if (RUNTIME === "node") {
+        const report = failure === undefined ? "" : `callback?.${failure};`;
+
+        return `import { Server } from "node:http";
+const close = Server.prototype.close;
+Server.prototype.close = function (callback) {
+    close.call(this);
+    ${report}
+    return this;
+};
+`;
+    }
+
+    const report = failure === undefined ? "" : `if (force) reject${failure};`;
+
+    return `const serve = Bun.serve;
+Bun.serve = (options) => {
+    const server = serve(options);
+    const stop = server.stop.bind(server);
+    server.stop = (force) => {
+        void stop(force);
+        return new Promise((_resolve, reject) => {
+            ${report}
+        });
+    };
+    return server;
+};
+`;
+};
+
 /** A running `server.mjs`, with milestones on its output. None of them is a timer. */
 interface ServerRun {
     child: ChildProcess;
@@ -436,7 +474,7 @@ describe("lunora deploy --target node", () => {
             }
 
             try {
-                result = await deploy(workdir);
+                result = await deploy(workdir, { runtime: RUNTIME });
             } finally {
                 for (const [name, value] of Object.entries(savedEnv)) {
                     if (value === undefined) {
@@ -450,7 +488,8 @@ describe("lunora deploy --target node", () => {
 
             artifact = join(workdir, NODE_DEPLOY_DIRECTORY);
 
-            if (result.code === 0) {
+            // The Bun server is one file: nothing beside it, so a leftover import of a package fails here as it would in the image.
+            if (result.code === 0 && RUNTIME === "node") {
                 mkdirSync(join(artifact, "node_modules"));
                 symlinkSync(BETTER_SQLITE3, join(artifact, "node_modules", "better-sqlite3"), "dir");
             }
@@ -460,13 +499,14 @@ describe("lunora deploy --target node", () => {
             rmSync(workdir, { force: true, recursive: true });
         });
 
-        it("writes the six files, and the server serves a query and a write when run with node", async () => {
-            expect.assertions(9);
+        it("writes the context, and the server serves a query and a write", async () => {
+            expect.assertions(4);
             expect(result).toMatchObject({ code: 0, container: { directory: artifact } });
-
-            for (const file of [".dockerignore", "Dockerfile", "package-lock.json", "package.json", "README.md", "server.mjs"]) {
-                expect(existsSync(join(artifact, file)), file).toBe(true);
-            }
+            expect(
+                readdirSync(artifact)
+                    .filter((file) => file !== "node_modules")
+                    .toSorted((left, right) => left.localeCompare(right)),
+            ).toStrictEqual([".dockerignore", "Dockerfile", ...(RUNTIME === "node" ? ["package-lock.json"] : []), "package.json", "README.md", "server.mjs"]);
 
             const data = dataDirectory();
             const run = startServer(artifact, data);
@@ -483,7 +523,7 @@ describe("lunora deploy --target node", () => {
             }
         });
 
-        it("pins the base image by digest, runs as the non-root node user and hands it the /data volume", () => {
+        it.runIf(RUNTIME === "node")("pins the base image by digest, runs as the non-root node user and hands it the /data volume", () => {
             expect.assertions(4);
 
             const buildFile = readFileSync(join(artifact, "Dockerfile"), "utf8");
@@ -513,7 +553,7 @@ describe("lunora deploy --target node", () => {
                 .split("\n")
                 .filter((line) => line !== "" && !line.startsWith("#"));
 
-            expect(rules).toStrictEqual(["*", "!package.json", "!package-lock.json", "!server.mjs"]);
+            expect(rules).toStrictEqual(["*", "!package.json", ...(RUNTIME === "node" ? ["!package-lock.json"] : []), "!server.mjs"]);
         });
 
         it("names the secrets in the README but bakes no secret value into any generated file", () => {
@@ -662,7 +702,7 @@ describe("lunora deploy --target node", () => {
                 await run.exited;
 
                 expect(outcome).toBe("exited");
-                expect(run.stderr()).toContain("127.0.0.1:8787");
+                expect(run.stderr()).toMatch(/127\.0\.0\.1:8787|Is port 8787 in use/u);
             } finally {
                 await new Promise<void>((resolve) => {
                     blocker.close(() => {
@@ -858,11 +898,7 @@ describe("lunora deploy --target node", () => {
                 // Fault injection from outside the product: a preload makes the HTTP server's close report a failure.
                 const preload = join(workdir, "failing-close.mjs");
 
-                writeFileSync(
-                    preload,
-                    `import { Server } from "node:http";\nconst close = Server.prototype.close;\nServer.prototype.close = function (callback) {\n    close.call(this);\n    callback?.(new Error("injected close failure"));\n    return this;\n};\n`,
-                    "utf8",
-                );
+                writeFileSync(preload, faultyListener(`(new Error("injected close failure"))`), "utf8");
 
                 const data = dataDirectory();
                 const run = startServer(artifact, data, RUN_ENV, ["--import", preload]);
@@ -944,11 +980,7 @@ describe("lunora deploy --target node", () => {
                 // a promise with no I/O behind it and Node ends the process once the event loop runs empty.
                 const preload = join(workdir, "stalled-close.mjs");
 
-                writeFileSync(
-                    preload,
-                    `import { Server } from "node:http";\nconst close = Server.prototype.close;\nServer.prototype.close = function () {\n    close.call(this);\n    return this;\n};\n`,
-                    "utf8",
-                );
+                writeFileSync(preload, faultyListener(undefined), "utf8");
 
                 const run = startServer(artifact, dataDirectory(), RUN_ENV, ["--import", preload]);
 
@@ -1027,6 +1059,77 @@ describe("lunora deploy --target node", () => {
             writeFixture(workdir);
 
             await expect(deploy(workdir, { frameworkBuild: false })).resolves.toMatchObject({ code: 0 });
+        });
+
+        it("writes a Bun context with --runtime bun: one bundle on Bun's own drivers, and nothing to install", async () => {
+            expect.assertions(8);
+
+            writeFixture(workdir);
+
+            const artifact = join(workdir, NODE_DEPLOY_DIRECTORY);
+            const calls: SpawnDescriptor[] = [];
+
+            // A Node deploy first: its lockfile must not stay behind in the Bun context.
+            await deploy(workdir);
+
+            await expect(deploy(workdir, { runtime: "bun", spawner: fakeNpm(calls) })).resolves.toMatchObject({
+                code: 0,
+                container: { files: [".dockerignore", "Dockerfile", "package.json", "README.md", "server.mjs"] },
+            });
+            expect(existsSync(join(artifact, "package-lock.json"))).toBe(false);
+            expect(calls.filter((call) => call.command === "npm")).toStrictEqual([]);
+
+            const bundle = readFileSync(join(artifact, "server.mjs"), "utf8");
+            const imported = [...bundle.matchAll(/^import [^;]* from "([^"]+)";$/gmu)].map((match) => match[1] ?? "");
+
+            expect(imported).toStrictEqual(expect.arrayContaining(["bun", "bun:sqlite"]));
+            expect(imported.filter((name) => name === "better-sqlite3" || name === "ws")).toStrictEqual([]);
+
+            const buildFile = readFileSync(join(artifact, "Dockerfile"), "utf8");
+
+            expect(buildFile.match(/^(?:FROM|USER|VOLUME|CMD) .*/gmu)).toStrictEqual([
+                `FROM ${BUN_IMAGE}`,
+                "USER bun",
+                'VOLUME ["/data"]',
+                'CMD ["bun", "server.mjs"]',
+            ]);
+            expect(BUN_IMAGE).toMatch(/^oven\/bun:\d+\.\d+\.\d+-slim@sha256:[\da-f]{64}$/u);
+            expect(readFileSync(join(artifact, "README.md"), "utf8")).toContain("Without Docker: `bun server.mjs` here.");
+        });
+
+        it("refuses a --runtime it does not know, and one for a target that does not deploy as a container", async () => {
+            expect.assertions(3);
+
+            writeFixture(workdir);
+
+            await expect(deploy(workdir, { runtime: "deno" })).resolves.toMatchObject({ code: 2, error: '--runtime takes node or bun, not "deno"' });
+            await expect(deploy(workdir, { runtime: "bun", target: "cloudflare" })).resolves.toMatchObject({
+                code: 2,
+                error: expect.stringContaining("--runtime picks what runs the server"),
+            });
+            expect(existsSync(join(workdir, "lunora", "_generated"))).toBe(false);
+        });
+
+        it("refuses --runtime bun over a platform-node without Bun drivers, naming the upgrade", async () => {
+            expect.assertions(1);
+
+            const old = mkdtempSync(join(tmpdir(), "lunora-old-platform-node-"));
+
+            try {
+                writeFileSync(
+                    join(old, "package.json"),
+                    JSON.stringify({ exports: { "./package.json": "./package.json" }, name: "@lunora/platform-node", version: "0.1.0-alpha.5" }),
+                    "utf8",
+                );
+                writeFixture(workdir, { extraModules: { "@lunora/platform-node": old } });
+
+                await expect(deploy(workdir, { runtime: "bun" })).resolves.toMatchObject({
+                    code: 1,
+                    error: expect.stringContaining("--runtime bun needs an @lunora/platform-node with Bun drivers"),
+                });
+            } finally {
+                rmSync(old, { force: true, recursive: true });
+            }
         });
 
         it("refuses --image for a target that does not deploy as a container, instead of deploying it", async () => {

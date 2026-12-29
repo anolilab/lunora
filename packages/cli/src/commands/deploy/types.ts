@@ -120,6 +120,7 @@ interface DeployCommandOptions {
      * answers. Nothing is pushed.
      */
     image?: string;
+
     /** Set to `false` to disable interactive spinners (test injection). */
     interactive?: boolean;
 
@@ -129,9 +130,9 @@ interface DeployCommandOptions {
      * missing-secret gate, because the preview passes its own secrets in {@link DeployCommandOptions.secretsFile}.
      */
     isolatedPreview?: boolean;
+
     /** Opt into per-module lazy function imports. */
     lazyFunctions?: boolean;
-
     logger: Logger;
 
     /**
@@ -180,10 +181,13 @@ interface DeployCommandOptions {
 
     /** Also write the upload form (`wrangler deploy --outfile`) here; `lunora build` profiles its startup. */
     outFile?: string;
+
     /** Refused on every target (see `PREVIEW_REFUSAL` in the handler); kept as an option so the refusal can say why. */
     preview?: boolean;
     /** Railpack-availability probe injected in tests. Defaults to a real `railpack --version` + `BUILDKIT_HOST` check. */
     railpackAvailable?: DockerProbe;
+    /** `--runtime <node|bun>`: with `--target node`, the runtime the written server is built for. Node by default. */
+    runtime?: string;
     /** Confirm prompt for the missing-secret offer; injected in tests. Defaults to the TTY prompt. */
     secretConfirm?: (message: string) => Promise<boolean>;
     /** Remote-secret lister for the missing-secret offer; injected in tests. Defaults to `wrangler secret list`. */

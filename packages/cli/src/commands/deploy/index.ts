@@ -12,6 +12,7 @@ const deployCommand: Command = {
         ["lunora deploy --dry-run", "Validate + bundle without publishing"],
         ["lunora deploy --target node", "Write a Node container build context to .lunora/deploy/node"],
         ["lunora deploy --target node --image my-app", "Same, then docker build it as my-app"],
+        ["lunora deploy --target node --runtime bun", "The same server on Bun, with nothing to compile in the image"],
         ["lunora deploy --migrate --migrate-yes --migrate-url <url>", "Deploy, then apply pending SQL and run the data migrations"],
         [
             "lunora deploy --migrate --migrate-yes --migrate-allow-destructive --migrate-url <url>",
@@ -122,6 +123,11 @@ const deployCommand: Command = {
             type: Boolean,
         },
         {
+            description: "With --target node: the runtime the server is built for, `node` (default) or `bun`",
+            name: "runtime",
+            type: String,
+        },
+        {
             description: "Deploy only the app, not the lunora.config services it binds (they deploy first by default)",
             name: "skip-services",
             type: Boolean,
@@ -165,6 +171,7 @@ export type DeployOptions = CreateOptions<{
     prebuilt: boolean | undefined;
     preview: boolean | undefined;
     root: string | undefined;
+    runtime: string | undefined;
     "skip-services": boolean | undefined;
     "smoke-load": boolean | undefined;
     "strict-advisories": boolean | undefined;

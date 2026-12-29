@@ -82,7 +82,8 @@ import applySuppliedD1Ids from "./d1-ids";
 import { healthCheckTimeoutError } from "./health-check";
 import { generatedConfigPath, hasHyperdrivePlaceholder, provisionDeployHyperdrive } from "./hyperdrive";
 import type { DeployOptions } from "./index";
-import { buildNodeContainer, readNodeDeployProject } from "./node-container";
+import type { NodeTargetRuntime } from "./node-container";
+import { buildNodeContainer, isNodeTargetRuntime, NODE_TARGET_RUNTIME_LABEL, NODE_TARGET_RUNTIMES, readNodeDeployProject } from "./node-container";
 import completeDeploy from "./post-deploy";
 import { offerMissingSecrets, warnDevVariablesNotPushed } from "./secrets";
 import type { DeployCommandData, DeployCommandOptions, DeployCommandResult } from "./types";
@@ -1846,6 +1847,10 @@ const containerDeployRefusal = (options: DeployCommandOptions, cwd: string, targ
         return `${refused.join(", ")} ${refused.length === 1 ? "does" : "do"} not apply to --target ${target}, which writes a container build context instead of a hosted deployment`;
     }
 
+    if (options.runtime !== undefined && !isNodeTargetRuntime(options.runtime)) {
+        return `--runtime takes ${NODE_TARGET_RUNTIMES.join(" or ")}, not ${JSON.stringify(options.runtime)}`;
+    }
+
     try {
         readNodeDeployProject(cwd);
 
@@ -1854,6 +1859,9 @@ const containerDeployRefusal = (options: DeployCommandOptions, cwd: string, targ
         return error instanceof Error ? error.message : String(error);
     }
 };
+
+/** The runtime the container's server is built for; {@link containerDeployRefusal} has refused any value that names none. */
+const containerRuntime = (options: DeployCommandOptions): NodeTargetRuntime => (options.runtime === "bun" ? "bun" : "node");
 
 /**
  * `lunora deploy --target node`: codegen for the target, then the container build context `buildNodeContainer` writes, then
@@ -1895,10 +1903,11 @@ const runNodeContainerDeploy = async (options: DeployCommandOptions, target: str
         return { code: 1, descriptor: undefined, error: codegen.error, validation: NO_VALIDATION };
     }
 
+    const runtime = containerRuntime(options);
     let artifact: Awaited<ReturnType<typeof buildNodeContainer>>;
 
     try {
-        artifact = await buildNodeContainer(cwd, options.spawner ?? defaultSpawner);
+        artifact = await buildNodeContainer(cwd, options.spawner ?? defaultSpawner, runtime);
     } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
 
@@ -1911,7 +1920,7 @@ const runNodeContainerDeploy = async (options: DeployCommandOptions, target: str
     const buildCommand = `docker build -t ${options.image ?? "<image>"} ${context}`;
     const required = artifact.env.filter((variable) => variable.required).map((variable) => variable.name);
 
-    logger.success(`wrote the Node container build context to ${context} (${artifact.files.join(", ")})`);
+    logger.success(`wrote the ${NODE_TARGET_RUNTIME_LABEL[runtime]} container build context to ${context} (${artifact.files.join(", ")})`);
 
     // Two kinds of schedule reach only the worker's scheduled() handler, which nothing calls in the container: createWorker's
     // own (backupCron, crons keys), named with their handler whether or not a declared cron shares the expression, since sharing
@@ -1998,6 +2007,19 @@ const containerDeployTarget = (options: DeployCommandOptions, projectRoot: strin
     return target !== undefined && deploysAsContainer(target) ? target : undefined;
 };
 
+/** Why a hosted deploy cannot take a flag of the container deploy. Refused rather than ignored: the caller asked for something else. */
+const containerOnlyFlagError = (options: DeployCommandOptions): string | undefined => {
+    if (options.image !== undefined) {
+        return "--image builds the container a `--target node` deploy writes, and this deploy's target is not a container target";
+    }
+
+    if (options.runtime !== undefined) {
+        return "--runtime picks what runs the server a `--target node` deploy writes, and this deploy's target is not a container target";
+    }
+
+    return undefined;
+};
+
 /**
  * Run a deploy. In `--format json` mode the human/progress channel is already on
  * stderr (`defineHandler` routed it) and the Vercel-style summary is skipped, so
@@ -2019,21 +2041,12 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
         return runNodeContainerDeploy(options, containerTarget);
     }
 
-    // Refused rather than ignored: a caller asking for an image would otherwise get a hosted deploy it did not ask for.
-    if (options.image !== undefined) {
-        const message = "--image builds the container a `--target node` deploy writes, and this deploy's target is not a container target";
+    const usageError = containerOnlyFlagError(options) ?? healthCheckTimeoutError(options);
 
-        logger.error(message);
+    if (usageError !== undefined) {
+        logger.error(usageError);
 
-        return { code: EXIT_CODE.USAGE, descriptor: undefined, error: message, validation: NO_VALIDATION };
-    }
-
-    const timeoutError = healthCheckTimeoutError(options);
-
-    if (timeoutError !== undefined) {
-        logger.error(timeoutError);
-
-        return { code: EXIT_CODE.USAGE, descriptor: undefined, error: timeoutError, validation: NO_VALIDATION };
+        return { code: EXIT_CODE.USAGE, descriptor: undefined, error: usageError, validation: NO_VALIDATION };
     }
 
     // A refused deploy must not rewrite the project, and the client build rewrites `_generated/*` and `dist/`, so the refusals
@@ -2151,6 +2164,7 @@ const execute: CommandHandler<DeployOptions> = defineHandler<DeployOptions, Depl
         migrateAllowDestructive: options.migrateAllowDestructive === true,
         migrateYes: options.migrateYes === true,
         preview: options.preview === true,
+        runtime: options.runtime,
         // `--prebuilt` trusts a prior `lunora build`/`prepare`: skip codegen (and
         // thus the drift gate, which has no fresh snapshot to measure).
         skipCodegen: options.prebuilt === true,
