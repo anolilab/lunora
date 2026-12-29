@@ -1249,18 +1249,17 @@ const startRefusal = async (cwd: string, options: DevOptions, logger: Logger): P
         return { code: EXIT_CODE.USAGE, message: usageError };
     }
 
-    if (options.worker === false || resolveDevTargetOrError(cwd, options.target).target !== "cloudflare") {
+    // Asked first: it answers at once on Node, and resolving the target loads every deploy driver.
+    const missingNode = options.worker === false ? undefined : missingNodeForWorkerd();
+
+    if (missingNode === undefined || resolveDevTargetOrError(cwd, options.target).target !== "cloudflare") {
         return undefined;
     }
 
-    const missingNode = missingNodeForWorkerd();
-
-    return missingNode === undefined
-        ? undefined
-        : {
-              code: EXIT_CODE.MISSING_DEPENDENCY,
-              message: `${missingNode}. Install Node.js 22.15 or later, or run \`lunora dev --target node\`, which serves the app on Bun itself.`,
-          };
+    return {
+        code: EXIT_CODE.MISSING_DEPENDENCY,
+        message: `${missingNode}. Install Node.js 22.15 or later, or run \`lunora dev --target node\`, which serves the app on Bun itself.`,
+    };
 };
 
 /** `lunora dev` handler (lazy-loaded via the command's `loader`). */
