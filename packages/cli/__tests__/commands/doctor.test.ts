@@ -135,7 +135,7 @@ describe("runDoctor", () => {
     });
 
     it("fails on a Bun older than the supported one, passes on a newer one, and says nothing on Node", async () => {
-        expect.assertions(4);
+        expect.assertions(5);
 
         seed(workdir, PLACEHOLDER_WRANGLER);
 
@@ -150,6 +150,8 @@ describe("runDoctor", () => {
         };
 
         await expect(bunFindings("1.4.4")).resolves.toStrictEqual([{ code: "runtime-bun-unsupported", level: "fail" }]);
+        // A prerelease of the minimum comes before it.
+        await expect(bunFindings(`${MINIMUM_BUN_VERSION}-canary.1`)).resolves.toStrictEqual([{ code: "runtime-bun-unsupported", level: "fail" }]);
         await expect(bunFindings(MINIMUM_BUN_VERSION)).resolves.toStrictEqual([{ code: "runtime-bun-ok", level: "pass" }]);
         await expect(bunFindings("1.10.0")).resolves.toStrictEqual([{ code: "runtime-bun-ok", level: "pass" }]);
         await expect(bunFindings()).resolves.toStrictEqual(process.versions["bun"] === undefined ? [] : [{ code: "runtime-bun-ok", level: "pass" }]);

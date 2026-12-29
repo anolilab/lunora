@@ -26,6 +26,8 @@ import {
     UNEXPORTED_CLASS_MARKER,
     validateWranglerProject,
 } from "@lunora/config/cloudflare";
+// eslint-disable-next-line e18e/ban-dependencies, import/no-extraneous-dependencies -- semver orders a prerelease before its release, as the `engines` range of the generated server does; the CLI bundles it, like features.ts and tunnel.ts do.
+import { lt } from "semver";
 
 import { isSecretKeyName } from "../../../../../shared/secret-key";
 import { describeAdminTokenSource, resolveAdminBearer } from "../../util/admin-token";
@@ -307,7 +309,7 @@ const checkBunVersion = (version: string | undefined, findings: Finding[]): void
         return;
     }
 
-    if (version.localeCompare(MINIMUM_BUN_VERSION, "en", { numeric: true }) < 0) {
+    if (lt(version, MINIMUM_BUN_VERSION)) {
         findings.push({
             code: "runtime-bun-unsupported",
             fix: "Run `bun upgrade`, or run the CLI on Node.",

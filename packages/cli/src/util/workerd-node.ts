@@ -5,8 +5,9 @@ import { spawnSync } from "node:child_process";
  * `PATH`, so finding the command proves nothing and it has to be asked.
  */
 const nodeOnPathIsNode = (): boolean => {
+    // No space or quote in the expression: the shell Windows needs for a `node.cmd` shim would split or strip it.
     // eslint-disable-next-line sonarjs/no-os-command-from-path -- whatever `node` the PATH gives is the question; fixed arguments
-    const { status, stdout } = spawnSync("node", ["-p", "typeof Bun"], { encoding: "utf8", shell: process.platform === "win32", timeout: 10_000 });
+    const { status, stdout } = spawnSync("node", ["-p", "process.versions.bun"], { encoding: "utf8", shell: process.platform === "win32", timeout: 10_000 });
 
     return status === 0 && stdout.trim() === "undefined";
 };
