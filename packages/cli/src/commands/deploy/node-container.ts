@@ -1162,14 +1162,20 @@ interface EsbuildPluginBuild {
     ) => void;
     onResolve: (
         options: { filter: RegExp },
-        callback: (args: { importer: string; kind: string; path: string; pluginData?: unknown; resolveDir: string }) => Promise<unknown>,
+        callback: (args: { importer: string; kind: string; path: string; pluginData?: unknown; resolveDir: string }) => unknown,
     ) => void;
     resolve: (path: string, options: { kind: string; pluginData: unknown; resolveDir: string }) => Promise<unknown>;
+}
+
+interface EsbuildPlugin {
+    name: string;
+    setup: (build: EsbuildPluginBuild) => void;
 }
 
 // esbuild plugin filters are Go regular expressions, which reject the `u` flag.
 const ANY_PATH = /.*/;
 const SCRIPT_FILE = /\.[cm]?[jt]sx?$/;
+const OPTIONAL_NATIVE_IMPORT = new RegExp(`^(?:${OPTIONAL_NATIVE_MODULES.join("|")})$`);
 
 /** Marks the resolve the alias hook starts itself, so it is not aliased a second time. */
 const ALIASED = Symbol("lunora-aliased");
@@ -1196,12 +1202,7 @@ const aliasTarget = (alias: Record<string, string>, specifier: string): string |
  * `define` is applied by compiling each app file on its own, `alias` by resolving an app file's imports, and everything
  * else, packages and CommonJS included, bundles as normal. Unlike wrangler, neither reaches dependencies.
  */
-const appScopedPlugin = (
-    esbuild: EsbuildApi,
-    projectRoot: string,
-    platformNodeDirectory: string,
-    project: NodeDeployProject,
-): { name: string; setup: (build: EsbuildPluginBuild) => void } => {
+const appScopedPlugin = (esbuild: EsbuildApi, projectRoot: string, platformNodeDirectory: string, project: NodeDeployProject): EsbuildPlugin => {
     // The generated server is esbuild's stdin, which it places at projectRoot/SERVER_SOURCEFILE though no such file exists: it
     // and any other path not on disk are the deploy's own, never app code.
     const serverEntry = join(projectRoot, SERVER_SOURCEFILE);
@@ -1255,6 +1256,27 @@ const appScopedPlugin = (
     };
 };
 
+/**
+ * Refuses an `import` of one of {@link OPTIONAL_NATIVE_MODULES} in a bundle for Bun, whose image installs nothing: left external,
+ * as they have to be, it would only fail once the container starts. A `require` is let through, since `ws` guards its own.
+ */
+const refuseNativeImportPlugin: EsbuildPlugin = {
+    name: "lunora-bun-native-import",
+    setup: (build) => {
+        build.onResolve({ filter: OPTIONAL_NATIVE_IMPORT }, (args) =>
+            args.kind === "import-statement"
+                ? {
+                      errors: [
+                          {
+                              text: `${args.path} is a native add-on, which the image for --runtime bun does not install. Remove the import, or deploy with --runtime node.`,
+                          },
+                      ],
+                  }
+                : undefined,
+        );
+    },
+};
+
 /** Bundle the generated entry and the app into `server.mjs`. */
 const bundleServer = async (
     esbuild: EsbuildApi,
@@ -1281,7 +1303,10 @@ const bundleServer = async (
         logLevel: "silent",
         outfile: join(directory, "server.mjs"),
         platform: "node",
-        plugins: scoped ? [appScopedPlugin(esbuild, paths.projectRoot, paths.platformNodeDirectory, project)] : [],
+        plugins: [
+            ...(runtime === "bun" ? [refuseNativeImportPlugin] : []),
+            ...(scoped ? [appScopedPlugin(esbuild, paths.projectRoot, paths.platformNodeDirectory, project)] : []),
+        ],
         stdin: { contents, loader: "js", resolveDir: paths.projectRoot, sourcefile: SERVER_SOURCEFILE },
         target: "node22",
     });
