@@ -20,7 +20,7 @@
                   "egress-policy": "audit"
 
             # `secrets.GITHUB_TOKEN` returns transient HTTP 401 mid-call;
-            # wrap with a two-shot retry (same pattern as cargo-test.yml).
+            # wrap with a two-shot retry.
             - "id": "labeler"
               "continue-on-error": true
               "uses": "actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13" # v7.0.0

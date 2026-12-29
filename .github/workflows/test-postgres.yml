@@ -1,0 +1,86 @@
+"name": "Postgres integration"
+
+# The one body of the `test-postgres` job that test.yml (behind its paths filter) and nightly.yml
+# (unconditionally) both call, so the two cannot drift.
+#
+# `@lunora/hyperdrive`'s suites that need a Postgres server: several connections racing, table locks and
+# prepared plans, none of which the embedded pglite of the unit run (one connection) can show. The suites are
+# the files that read `LUNORA_POSTGRES_URL` through the shared helper, found by grep so a new one cannot be missed.
+#
+# No `concurrency` here: a callee holding its caller's group deadlocks.
+"on": # yamllint disable-line rule:truthy
+    "workflow_call": # yamllint disable-line rule:empty-values
+
+"permissions":
+    "contents": "read" # to fetch code (actions/checkout)
+
+"jobs":
+    "suites":
+        "name": "suites"
+        "runs-on": "ubuntu-latest"
+        "timeout-minutes": 20
+        "services":
+            "postgres":
+                "image": "postgres:16@sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea"
+                "env":
+                    "POSTGRES_HOST_AUTH_METHOD": "trust"
+                "ports":
+                    - "5432:5432"
+                "options": >-
+                    --health-cmd "pg_isready -U postgres"
+                    --health-interval 2s
+                    --health-timeout 5s
+                    --health-retries 30
+        "steps":
+            - "name": "Harden Runner"
+              "uses": "step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c" # v2.24.1
+              "with":
+                  "egress-policy": "audit"
+
+            - "name": "Git checkout"
+              "uses": "anolilab/workflows/step/checkout-with-retry@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
+
+            - "name": "Setup resources and environment"
+              "uses": "anolilab/workflows/step/node@24c7a0fcf8d2b5c679592b083229f6abf2fda0e0" # v26.1.0
+              "with":
+                  "node-version": "22.24.0"
+                  "cache-prefix": "test-postgres"
+                  "install-node-gyp": "true"
+                  "skip-playwright": "true"
+                  "enable-nx-cache": "false"
+                  "npm-version": "11"
+                  "run-npm-audit": "false"
+                  "run-signatures-audit": "false"
+
+            - "name": "Build package and dependencies"
+              "run": |
+                  pnpm exec vis run build --query "project=hyperdrive"
+
+            - "name": "Run the Postgres suites against a real server"
+              "env":
+                  "LUNORA_POSTGRES_URL": "postgres://postgres@127.0.0.1:5432/postgres"
+              "run": |
+                  mapfile -t suites < <(cd packages/hyperdrive && grep -l '_helpers/postgres-url' __tests__/*.test.ts)
+                  if [ "${#suites[@]}" -eq 0 ]; then
+                    echo "::error::No suite uses the Postgres server helper."
+                    exit 1
+                  fi
+                  pnpm --filter "@lunora/hyperdrive" run test "${suites[@]}" \
+                      --reporter=default --reporter=json --outputFile.json=test-results/postgres.json
+
+            # The node -e script is JavaScript, its `${}` is not shell.
+            # arbitre ignore=SC2016
+            - "name": "Assert the suites executed their cases"
+              "run": |
+                  node -e '
+                      const { readFileSync } = require("node:fs");
+
+                      const report = JSON.parse(readFileSync("packages/hyperdrive/test-results/postgres.json", "utf8"));
+                      const passed = report.numPassedTests;
+                      const skipped = report.numPendingTests + report.numTodoTests;
+
+                      if (passed === 0 || skipped > 0) {
+                          console.error(`::error::The Postgres suites passed ${passed} and skipped ${skipped} cases. This job exists so the gate cannot pass by skipping.`);
+                          process.exit(1);
+                      }
+                  '
