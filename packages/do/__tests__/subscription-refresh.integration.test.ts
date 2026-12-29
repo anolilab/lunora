@@ -18,10 +18,6 @@
  * pushes when the result is a list and the diff falls below the delta cap. Tests
  * that need to assert "received an update" count all subscription frames (both
  * data and delta) for the relevant subId rather than restricting to type:"data".
- *
- * STOP condition pre-check: this file adds NO production code. All cases are
- * exercisable through the existing protected `executeSubscription`, `recordChangedTable`,
- * `webSocketMessage`, and `fetch` seams exposed by ShardDO.
  */
 import { LunoraError } from "@lunora/errors";
 import type { SocketAttachment, SubscriptionEnvelope } from "@lunora/shard-engine";
@@ -30,45 +26,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ShardDOState, SubscriptionOutcome } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
+import type { FakeWebSocket } from "./_helpers/fake-websocket";
+import { createFakeWebSocket } from "./_helpers/fake-websocket";
 
-// ---------------------------------------------------------------------------
-// Fake WebSocket — mirrors the shape in shard-do.test.ts.
-// Attachment persists per-socket (as it does in the Cloudflare runtime).
-// ---------------------------------------------------------------------------
-interface FakeWebSocket {
-    attachment: SocketAttachment | undefined;
-    close: (code?: number, reason?: string) => void;
-    closed: boolean;
-    deserializeAttachment: () => unknown;
-    send: (data: string) => void;
-    sent: string[];
-    serializeAttachment: (value: unknown) => void;
-}
-
-const createFakeWebSocket = (): FakeWebSocket => {
-    return {
-        attachment: undefined,
-        close() {
-            this.closed = true;
-        },
-        closed: false,
-        deserializeAttachment() {
-            return this.attachment;
-        },
-        send(data: string) {
-            this.sent.push(data);
-        },
-        sent: [],
-        serializeAttachment(value: unknown) {
-            this.attachment = value as SocketAttachment | undefined;
-        },
-    };
-};
-
-// ---------------------------------------------------------------------------
 // Fake DO state — omits `waitUntil` so `flushChangedTables` runs synchronously
 // inside the same microtask, making post-mutation assertions deterministic.
-// ---------------------------------------------------------------------------
 // Pass `waitUntilSink` to opt INTO a `waitUntil` that records scheduled work
 // (the coalescing test needs `flushChangedTables` to defer instead of awaiting
 // inline). Omit it for the default synchronous-flush behavior most cases rely on.
@@ -101,7 +63,6 @@ const createFakeState = (options: { waitUntilSink?: Promise<unknown>[] } = {}): 
     };
 };
 
-// ---------------------------------------------------------------------------
 // Configurable shard subclass.
 //
 // `executeSubscription` is overridden to return a per-functionPath outcome
@@ -109,7 +70,6 @@ const createFakeState = (options: { waitUntilSink?: Promise<unknown>[] } = {}): 
 // `handleRpc` records a table as changed when `changedTableOnRpc` is set;
 // the caller drives a real `shard.fetch(...)` POST so the full
 // fetch → handleRpc → flushChangedTables → refreshSubscriptions pipeline runs.
-// ---------------------------------------------------------------------------
 class SubscriptionRefreshShard extends ShardDO {
     /** Per-functionPath outcomes returned by executeSubscription. */
     public readonly outcomes = new Map<string, SubscriptionOutcome>();
@@ -162,9 +122,7 @@ class SubscriptionRefreshShard extends ShardDO {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Helpers
-// ---------------------------------------------------------------------------
 
 /** All subscription frames (data OR delta) for a given subId. */
 const subFrames = (ws: FakeWebSocket, subId: string): { id: string; type: string }[] =>
@@ -238,9 +196,7 @@ class BrokenRefreshShard extends SubscriptionRefreshShard {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Test suite
-// ---------------------------------------------------------------------------
 describe("shardDO: mutation → subscription-refresh pipeline", () => {
     let state: ReturnType<typeof createFakeState>;
 
@@ -248,7 +204,6 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
         state = createFakeState();
     });
 
-    // -------------------------------------------------------------------------
     // Case 1 — TARGETED REFRESH (the load-bearing assertion)
     //
     // Two sockets: A subscribed to `messages`, B subscribed to `settings`.
@@ -258,7 +213,6 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
     //
     // This is the primary assertion the plan was written to lock in: per-table
     // dependency tracking prevents cross-table refresh noise.
-    // -------------------------------------------------------------------------
     it("targeted refresh: only the socket subscribed to the written table receives a frame", async () => {
         expect.assertions(4);
 
@@ -307,7 +261,6 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
         expect(subFrames(wsB, "sub-B")).toHaveLength(1); // only the seed; no refresh
     });
 
-    // -------------------------------------------------------------------------
     // SETTLED FRAME — suppressed-list watermark for custom-mutator clients.
     //
     // A write touches a subscribed table but the query re-runs to a byte-identical
@@ -316,7 +269,6 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
     // silence would otherwise strand its optimistic overlay forever. The server
     // emits a lightweight `settled` frame carrying the client's watermark so the
     // overlay drops; a plain `useQuery` client (no `clientId`) gets nothing.
-    // -------------------------------------------------------------------------
     it("settled frame: a no-change refresh emits a settled frame to every subscriber", async () => {
         expect.assertions(6);
 
@@ -357,7 +309,6 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
         expect(settledFrames(wsB, "sub-B")).toHaveLength(1);
     });
 
-    // -------------------------------------------------------------------------
     // Case 2 — MEMO-MISS RE-RUNS TO BE SAFE
     //
     // A subscription has no memo (its first execute returned null so
@@ -367,7 +318,6 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
     //
     // Arranged by having executeSubscription return null on the first call
     // (seed) so no memo is stored, then return a real outcome on refresh.
-    // -------------------------------------------------------------------------
     it("memo-miss: a subscription with no memo re-executes when any table is written", async () => {
         expect.assertions(2);
 
@@ -409,7 +359,6 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
         expect(subFrames(ws, "sub-1")).toHaveLength(1);
     });
 
-    // -------------------------------------------------------------------------
     // Case 3 — DELIVERED DATA IS CORRECT
     //
     // After two sequential mutations to `messages`, socket A's final frame
@@ -423,7 +372,6 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
     // from deltas is not necessary here — the test's goal is to confirm the
     // pipeline delivers results for every mutation, not to re-test the delta
     // encoding that is covered by the subscriptionListDeltas tests.
-    // -------------------------------------------------------------------------
     it("delivered data is correct: each sequential mutation produces at least one new frame", async () => {
         expect.assertions(3);
 
@@ -474,7 +422,6 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
         expect(frameCountAfterSecondMutation).toBeGreaterThan(frameCountAfterFirstMutation);
     });
 
-    // -------------------------------------------------------------------------
     // Case 4 — A FAILING SUBSCRIPTION DOESN'T BREAK ITS SIBLINGS
     //
     // Socket A has two subscriptions on the same socket. One subscription
@@ -487,12 +434,11 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
     // failure mode with its own contract — see "a subscription whose seed
     // throws" below.
     //
-    // New behavior (after this fix): a throwing subscription is caught per-sub
-    // and the iteration continues. Assertions:
+    // A throwing subscription is caught per-sub and the iteration continues.
+    // Assertions:
     //   A. The fetch that triggered the mutation returns 200 (write succeeded).
     //   B. The healthy subscription ordered AFTER the broken one receives its frame.
     //   C. The broken subscription receives no frame (nothing to push since it threw).
-    // -------------------------------------------------------------------------
     it("a failing subscription does not abort the refresh of its siblings on the same socket", async () => {
         expect.assertions(3);
 
@@ -543,15 +489,11 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
         expect(brokenFrames).toHaveLength(0);
     });
 
-    // -------------------------------------------------------------------------
     // DO-01 — a swallowed refresh error is counted and logged, not silent.
     //
-    // Same broken/healthy pairing as the case above, but asserting the
-    // observability side rather than just "siblings still refresh": the
-    // `catch { continue; }` in `refreshSubscriptions` used to discard the error
-    // outright, so a live query that threw deterministically went silently
-    // stale for the life of the socket with nothing an operator could see.
-    // -------------------------------------------------------------------------
+    // Same broken/healthy pairing as the case above, asserting the observability
+    // side: a swallowed refresh error is counted and logged, or a live query that
+    // throws deterministically goes silently stale for the life of the socket.
     it("a failing subscription refresh increments subscriptionRefreshErrors and logs once, without blocking its sibling", async () => {
         expect.assertions(6);
 
@@ -603,7 +545,6 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
         expect(logsBody.result.entries.filter((entry) => entry.functionPath === "messages:broken" && entry.level === "error")).toHaveLength(2);
     });
 
-    // -------------------------------------------------------------------------
     // Case 5 — CROSS-SOCKET ISOLATION
     //
     // Socket A has a broken subscription that throws during refresh.
@@ -612,7 +553,6 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
     //
     // Assert: socket B receives its refresh push even though socket A's
     // subscription threw. The error on one socket must not affect other sockets.
-    // -------------------------------------------------------------------------
     it("cross-socket isolation: a failing subscription on socket A does not block socket B's refresh", async () => {
         expect.assertions(3);
 
@@ -674,7 +614,6 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
         expect(subFrames(wsB, "sub-healthy-B").length).toBeGreaterThan(1);
     });
 
-    // -------------------------------------------------------------------------
     // Case 6 — N sockets with an identical identity share ONE run per change
     //
     // N sockets (all anonymous here, so identical identity) subscribing to the
@@ -682,7 +621,6 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
     // `executeSubscription` only once for all of them; the refresh frame is still
     // delivered to every socket. The count is `socketCount + 1`: N seed runs plus
     // the one shared refresh run (ReactiveCache is opt-in and off here).
-    // -------------------------------------------------------------------------
     it("profile: N sockets on the same query+args with an identical identity ⇒ ONE executeSubscription run per change (shared across sockets)", async () => {
         expect.assertions(3);
 
@@ -729,12 +667,10 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
         expect(refreshed).toBe(true);
     });
 
-    // -------------------------------------------------------------------------
     // Token-expiry on the OUTBOUND push path. A passive subscriber sends no
     // inbound frames, so the only place its lapsed credential can be caught is
     // the refresh fan-out — which must drop it instead of pushing the user's
     // live data. (The inbound `webSocketMessage` check is covered separately.)
-    // -------------------------------------------------------------------------
     it("expired socket is dropped on refresh, never pushed the user's live data", async () => {
         expect.assertions(3);
 
@@ -763,21 +699,17 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
         expect(ws.closed).toBe(true);
     });
 
-    // -------------------------------------------------------------------------
     // Case 8 — DELIVERY DURABILITY (at-least-once on the next relevant flush)
     //
     // `pushSubscriptionData` advances a subscription's diff BASELINE only after
     // the frame actually leaves the socket. If a push throws (the socket's
     // outbound buffer is gone but the socket is still in `getWebSockets()`), the
-    // baseline must stay at the last DELIVERED value so the next write-flush
-    // re-sends. The pre-fix code advanced the baseline before/regardless of the
-    // send, so a single dropped frame combined with the no-op suppression guard
-    // (`existing.lastJson === json`) stranded the client on a stale value until
-    // it reconnected.
+    // baseline stays at the last DELIVERED value so the next write-flush re-sends.
+    // Advancing it would let the no-op suppression guard
+    // (`existing.lastJson === json`) strand the client on a stale value.
     //
     // We use an object result so every push is a full `{type:"data"}` snapshot
     // (no list-delta path), making the delivered-value sequence unambiguous.
-    // -------------------------------------------------------------------------
     it("delivery durability: a dropped frame keeps the diff baseline so the next refresh re-delivers", async () => {
         expect.assertions(3);
 
@@ -805,7 +737,7 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
         };
 
         // Mutate → value 2. The push throws and is swallowed; the client never
-        // sees it AND (with the fix) the baseline stays at the delivered value 1.
+        // sees it and the baseline stays at the delivered value 1.
         shard.outcomes.set("counter:get", { result: { value: 2 }, tables: new Set(["counter"]) });
         shard.changedTableOnRpc = "counter";
         await shard.writeRpc();
@@ -817,26 +749,22 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
         await shard.writeRpc();
 
         // The baseline never advanced past the delivered value 1, so value 2 is
-        // (re)delivered now. Pre-fix the baseline was corrupted to the never-sent
-        // value 2 and the no-op guard suppressed this push, stranding the client.
+        // (re)delivered now.
         expect(dataFrames(ws, "sub-A")).toStrictEqual([{ value: 1 }, { value: 2 }]);
     });
 
-    // -------------------------------------------------------------------------
     // Case 9 — FLUSH COALESCING (single-waiter)
     //
     // A burst of mutations that all land while a refresh pass is already in
     // flight must collapse into ONE additional pass, not one pass per write.
     // `flushChangedTables` merges each write's tables into a shared pending set
     // and only starts a drain when none is running; the drain loop picks up the
-    // merged tables in a single catch-up pass. Pre-coalescing, each write
-    // scheduled its own `refreshSubscriptions`, so N writes re-ran every live
-    // query N times.
+    // merged tables in a single catch-up pass. One pass per write would re-run
+    // every live query N times.
     //
     // The fake state here PROVIDES `waitUntil`, so `flushChangedTables` schedules
     // the drain and returns immediately — letting writes 2+ land while pass 1 is
     // blocked on a gate.
-    // -------------------------------------------------------------------------
     it("flush coalescing: writes during an in-flight refresh share a single extra pass", async () => {
         expect.assertions(2);
 
@@ -894,14 +822,13 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
         await Promise.all(pending);
 
         // Coalesced: 3 writes ⇒ 2 refresh passes (blocked first + one merged
-        // catch-up), not 3. Pre-coalescing this would have been one pass per write.
+        // catch-up), not 3.
         expect(shard.refreshExecs).toBe(2);
 
         // The socket still converged on the latest value (a frame was delivered).
         expect(subFrames(ws, "sub-A").length).toBeGreaterThan(1);
     });
 
-    // -------------------------------------------------------------------------
     // A SEED THAT THROWS FAILS ONE SUBSCRIPTION, NOT THE SOCKET
     //
     // The seed dispatches the real handler, so it can reject. Under the WS
@@ -910,7 +837,6 @@ describe("shardDO: mutation → subscription-refresh pipeline", () => {
     // subscription on it — and the client, which already saw this subscribe's
     // `ack` (which resets its reconnect backoff), reconnects, resubscribes and
     // throws again at the initial delay for the life of the page.
-    // -------------------------------------------------------------------------
     it("a subscription whose seed throws fails only itself, never the socket", async () => {
         expect.assertions(5);
 

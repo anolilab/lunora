@@ -16,12 +16,6 @@ import { createNodeShardState } from "../src/node-shard-state";
  * actually serves a request, and the repo has four separate SQLite-on-Node
  * implementations that "mirror" `ShardDO` without being it — so every suite
  * could agree with itself while the real path was broken.
- *
- * It was: `createNodeShardState.acceptWebSocket` discarded the handle and the
- * attachment, so a socket carried no subscriptions, no identity and no admin
- * flag, and every read returned `undefined` behind an optional-chain guard.
- * Green everywhere. This file exists so that class of failure has somewhere to
- * be caught.
  */
 
 /**
@@ -38,15 +32,14 @@ class TestShardDO extends ShardDO {
 }
 
 describe("shardDO on a Node-backed shard", () => {
-    const withShardDo = async <T>(run: (shardDo: TestShardDO, raw: { messages: unknown[] }) => Promise<T> | T): Promise<T> => {
+    const withShardDo = async <T>(run: (shardDo: TestShardDO) => Promise<T> | T): Promise<T> => {
         const registry = createNodeShardRegistry();
 
         try {
             const state = createNodeShardState(registry.shardFor("tenant-42"));
             const shardDo = new TestShardDO(state as never, {});
-            const raw = { messages: [] as unknown[] };
 
-            return await run(shardDo, raw);
+            return await run(shardDo);
         } finally {
             registry.close();
         }

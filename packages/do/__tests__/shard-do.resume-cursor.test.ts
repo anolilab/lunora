@@ -3,10 +3,11 @@ import { CDC_LOG_TABLE, readCdcEpoch, runShardMigrations } from "@lunora/shard-e
 import { describe, expect, it } from "vitest";
 
 import { claimsFingerprint } from "../../../shared/claims-fingerprint";
-import type { ShardDOState, SubscriptionOutcome } from "../src/shard-do";
+import type { SubscriptionOutcome } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import messagesSchema from "./_helpers/messages-schema";
 import createSqliteExec from "./_helpers/node-sqlite";
+import makeState from "./_helpers/shard-state";
 
 /**
  * Subscription resume cursor (Pillar 1b) over the real dispatch path
@@ -94,16 +95,6 @@ class GatedSubscriptionShard extends FixedSubscriptionShard {
         return outcome;
     }
 }
-
-const makeState = (database: ReturnType<typeof createSqliteExec>): ShardDOState => {
-    return {
-        acceptWebSocket() {},
-        getWebSockets() {
-            return [];
-        },
-        storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
-    };
-};
 
 const append = (sql: SqlExec, table: string): void => {
     sql.exec(`INSERT INTO "${CDC_LOG_TABLE}" (ts, "table", id, op, doc) VALUES (?, ?, ?, ?, ?)`, 1, table, "row", "insert", null);
@@ -199,118 +190,81 @@ describe("shardDO subscription resume cursor", () => {
         }
     });
 
-    it("re-snapshots when a read-set table changed since the cursor", async () => {
+    it.each([
+        {
+            cursor: 3,
+            name: "a read-set table changed since the cursor",
+            prep: (sql: SqlExec): void => {
+                append(sql, "messages");
+                append(sql, "messages");
+                // A change to a table the query reads → the cached value is stale.
+                append(sql, "messages");
+            },
+            sinceSeq: 2,
+        },
+        {
+            cursor: 3,
+            name: "the log was fully compacted but the watermark moved on",
+            prep: (sql: SqlExec): void => {
+                append(sql, "messages");
+                append(sql, "messages");
+                append(sql, "messages");
+                // Total compaction: every row is gone, but `sqlite_sequence` keeps the
+                // watermark at 3, so `cursor (3) > sinceSeq (1)` with an empty log and
+                // no retention floor. We have zero evidence the read-set is untouched.
+                sql.exec(`DELETE FROM "${CDC_LOG_TABLE}"`);
+            },
+            sinceSeq: 1,
+        },
+        {
+            cursor: 10_001,
+            name: "more than the scan cap changed since the cursor",
+            prep: (sql: SqlExec): void => {
+                // 10_001 changes to an UNRELATED table the query never reads. Were the
+                // scan uncapped this would resume (read-set untouched), but the cap
+                // (10_000) means a touching change could hide beyond the scanned page,
+                // so the server must conservatively re-snapshot.
+                sql.exec("BEGIN");
+
+                for (let index = 0; index < 10_001; index += 1) {
+                    append(sql, "other");
+                }
+
+                sql.exec("COMMIT");
+            },
+            sinceSeq: 0,
+        },
+        {
+            cursor: 3,
+            name: "the client's cursor fell below the retention floor",
+            prep: (sql: SqlExec): void => {
+                append(sql, "messages");
+                append(sql, "messages");
+                append(sql, "messages");
+                // Compact everything at or below seq 2 → retention floor is now 3, so
+                // the gap after the client's seq 1 is gone.
+                sql.exec(`DELETE FROM "${CDC_LOG_TABLE}" WHERE seq <= ?`, 2);
+            },
+            sinceSeq: 1,
+        },
+    ])("re-snapshots when $name", async ({ cursor, prep, sinceSeq }) => {
         expect.assertions(2);
 
         const database = createSqliteExec();
 
         try {
             runShardMigrations(database.sql, messagesSchema, { cdc: true });
-            append(database.sql, "messages");
-            append(database.sql, "messages");
-            // A change to a table the query reads → the cached value is stale.
-            append(database.sql, "messages");
+            prep(database.sql);
 
             const shard = new FixedSubscriptionShard(makeState(database), {});
             const ws = new FakeSocket();
 
-            await shard.webSocketMessage(ws as unknown as WebSocket, subscribeEnvelope(2));
+            await shard.webSocketMessage(ws as unknown as WebSocket, subscribeEnvelope(sinceSeq));
 
             const seed = ws.frames[1];
 
             expect(seed?.type).toBe("data");
-            expect(seed?.cursor).toBe(3);
-        } finally {
-            database.close();
-        }
-    });
-
-    it("re-snapshots when the log was fully compacted but the watermark moved on", async () => {
-        expect.assertions(2);
-
-        const database = createSqliteExec();
-
-        try {
-            runShardMigrations(database.sql, messagesSchema, { cdc: true });
-            append(database.sql, "messages");
-            append(database.sql, "messages");
-            append(database.sql, "messages");
-            // Total compaction: every row is gone, but `sqlite_sequence` keeps the
-            // watermark at 3, so `cursor (3) > sinceSeq (1)` with an empty log and
-            // no retention floor. We have zero evidence the read-set is untouched.
-            database.sql.exec(`DELETE FROM "${CDC_LOG_TABLE}"`);
-
-            const shard = new FixedSubscriptionShard(makeState(database), {});
-            const ws = new FakeSocket();
-
-            await shard.webSocketMessage(ws as unknown as WebSocket, subscribeEnvelope(1));
-
-            const seed = ws.frames[1];
-
-            expect(seed?.type).toBe("data");
-            expect(seed?.cursor).toBe(3);
-        } finally {
-            database.close();
-        }
-    });
-
-    it("re-snapshots when more than the scan cap changed since the cursor", async () => {
-        expect.assertions(2);
-
-        const database = createSqliteExec();
-
-        try {
-            runShardMigrations(database.sql, messagesSchema, { cdc: true });
-
-            // 10_001 changes to an UNRELATED table the query never reads. Were the
-            // scan uncapped this would resume (read-set untouched), but the cap
-            // (10_000) means a touching change could hide beyond the scanned page,
-            // so the server must conservatively re-snapshot.
-            database.sql.exec("BEGIN");
-
-            for (let index = 0; index < 10_001; index += 1) {
-                append(database.sql, "other");
-            }
-
-            database.sql.exec("COMMIT");
-
-            const shard = new FixedSubscriptionShard(makeState(database), {});
-            const ws = new FakeSocket();
-
-            await shard.webSocketMessage(ws as unknown as WebSocket, subscribeEnvelope(0));
-
-            const seed = ws.frames[1];
-
-            expect(seed?.type).toBe("data");
-            expect(seed?.cursor).toBe(10_001);
-        } finally {
-            database.close();
-        }
-    });
-
-    it("re-snapshots when the client's cursor fell below the retention floor", async () => {
-        expect.assertions(2);
-
-        const database = createSqliteExec();
-
-        try {
-            runShardMigrations(database.sql, messagesSchema, { cdc: true });
-            append(database.sql, "messages");
-            append(database.sql, "messages");
-            append(database.sql, "messages");
-            // Compact everything at or below seq 2 → retention floor is now 3.
-            database.sql.exec(`DELETE FROM "${CDC_LOG_TABLE}" WHERE seq <= ?`, 2);
-
-            const shard = new FixedSubscriptionShard(makeState(database), {});
-            const ws = new FakeSocket();
-
-            // Client last saw seq 1 — the gap (1, 3) was compacted away.
-            await shard.webSocketMessage(ws as unknown as WebSocket, subscribeEnvelope(1));
-
-            const seed = ws.frames[1];
-
-            expect(seed?.type).toBe("data");
-            expect(seed?.cursor).toBe(3);
+            expect(seed?.cursor).toBe(cursor);
         } finally {
             database.close();
         }

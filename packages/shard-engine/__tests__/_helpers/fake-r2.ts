@@ -1,20 +1,6 @@
 import type { R2BucketLike } from "@lunora/platform";
 
-/**
- * Code-unit ordering, which is what R2 sorts keys by.
- *
- * Deliberately NOT `localeCompare`: a locale collator ignores case and folds
- * punctuation, so it would reorder keys the real bucket keeps adjacent — and a
- * double that orders differently from the thing it doubles is worse than no
- * double at all.
- */
-const byKey = (a: string, b: string): number => {
-    if (a === b) {
-        return 0;
-    }
-
-    return a < b ? -1 : 1;
-};
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 
 /**
  * In-memory `R2BucketLike` for the changelog-archive tests.
@@ -39,10 +25,10 @@ const createFakeR2Bucket = (): R2BucketLike & { keys: () => string[] } => {
 
             return body === undefined ? null : ({ text: async () => body } as never);
         },
-        keys: () => [...objects.keys()].toSorted(byKey),
+        keys: () => [...objects.keys()].toSorted(compareCodeUnits),
         list: async (options?: { limit?: number; prefix?: string; startAfter?: string }) => {
             const matched = [...objects.keys()]
-                .toSorted(byKey)
+                .toSorted(compareCodeUnits)
                 .filter((key) => key.startsWith(options?.prefix ?? ""))
                 .filter((key) => options?.startAfter === undefined || key > options.startAfter);
 

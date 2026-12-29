@@ -56,9 +56,6 @@ class InvalidTransitionError extends LunoraError {
     }
 }
 
-/** Whether a value read from outside the package (a step result, a row) is a known status. */
-const isRequestStatus = (value: string): value is RequestStatus => (REQUEST_STATUSES as ReadonlyArray<string>).includes(value);
-
 /** Every status that is not terminal, for a `listOpen` that reads a status index once per status. */
 const OPEN_STATUSES: ReadonlyArray<RequestStatus> = REQUEST_STATUSES.filter((status) => !isTerminal(status));
 
@@ -101,7 +98,7 @@ const erasureGraceUntil = (receivedAt: Date, due: Date, graceDays: number, drain
     return new Date(Math.min(configured, capped));
 };
 
-export { canCancel, canExtend, canTransition, erasureGraceUntil, InvalidTransitionError, isRequestStatus, MIN_DRAIN_BUDGET_DAYS, OPEN_STATUSES, transition };
+export { canCancel, canExtend, canTransition, erasureGraceUntil, InvalidTransitionError, MIN_DRAIN_BUDGET_DAYS, OPEN_STATUSES, transition };
 
 /*
  * The status list, the terminal set and the overdue rule are shared with the Studio, which must not

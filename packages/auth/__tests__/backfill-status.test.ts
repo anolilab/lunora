@@ -2,7 +2,6 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { authBackfillStatus as exported } from "../src";
 import { authBackfillStatus } from "../src/backfill-status";
 import { BACKFILL_PAGE_ROWS, backfillCanonicalEmails } from "../src/canonical-email";
 import type { LunoraAuthOptions } from "../src/create-auth";
@@ -25,11 +24,6 @@ describe(authBackfillStatus, () => {
     afterEach(() => {
         vi.restoreAllMocks();
         database.close();
-    });
-
-    it("is exported from the package entry", () => {
-        expect.hasAssertions();
-        expect(exported).toBe(authBackfillStatus);
     });
 
     it("lists a row another account blocks, with that account's id, and none it can still fill", async () => {

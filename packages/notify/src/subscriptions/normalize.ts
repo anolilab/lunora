@@ -145,25 +145,11 @@ const kindOfId = (id: string): StoredSubscription["kind"] | undefined => {
     return id.startsWith("wp2_") || id.startsWith("wp_") ? "web-push" : undefined;
 };
 
-/**
- * The PREVIOUS 32-bit FNV-1a digest (8 hex) — the pre-`_2` id scheme. Kept ONLY so
- * a canonical `put` can evict the stale legacy-prefix row for the same identity (see
- * {@link legacyIdFor}).
- *
- * It has to reproduce the old algorithm byte-for-byte or it deletes the wrong row (or
- * none) and the duplicate-broadcast bug survives. That used to be a hand-maintained
- * copy of the algorithm with the requirement stated in prose; it now delegates to
- * `shared/fnv1a.ts`, which is the same digest the studio's mask preview and the
- * server's `"hash"` strategy use — so the requirement is enforced by there being one
- * implementation rather than by this comment being read.
- */
-const fnv1a32Hex = (input: string): string => fnv1aHex(input);
-
 /** The legacy (32-bit) store id a web-push endpoint had under the pre-`wp2_` scheme. */
-const legacyWebPushId = (endpoint: string): string => `wp_${fnv1a32Hex(endpoint)}`;
+const legacyWebPushId = (endpoint: string): string => `wp_${fnv1aHex(endpoint)}`;
 
 /** The legacy (32-bit) store id an FCM token had under the pre-`fcm2_` scheme. */
-const legacyFcmId = (token: string): string => `fcm_${fnv1a32Hex(token)}`;
+const legacyFcmId = (token: string): string => `fcm_${fnv1aHex(token)}`;
 
 /**
  * The legacy-prefix (`wp_`/`fcm_`) store id for the SAME device identity a canonical
@@ -172,6 +158,7 @@ const legacyFcmId = (token: string): string => `fcm_${fnv1a32Hex(token)}`;
  * the 32-bit scheme to the 64-bit `wp2_`/`fcm2_` scheme is not left as two rows: the
  * legacy row has a different PK, so the upsert's `ON CONFLICT(id)` never touches it,
  * and `broadcast` (which filters by no id) would otherwise deliver to it twice forever.
+ * The legacy digest must stay byte-identical, or the stale row is not evicted.
  */
 const legacyIdFor = (subscription: StoredSubscription): string | undefined => {
     if (subscription.kind === "fcm") {

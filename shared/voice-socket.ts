@@ -3,13 +3,33 @@
  * framework adapter ships (`@lunora/react`'s `useVoiceAgent` and its Angular /
  * Solid / Svelte / Vue siblings).
  *
- * These live in one place rather than five because five hand-kept copies is
- * exactly how the endpoint derivation drifted: four of them opened the socket on
- * the HTTP host even when the client was pointed at a separate WebSocket host,
- * and none of them read the close code the server uses to say "your credential
- * lapsed". A real package would create a runtime dependency edge between the
- * adapters for four pure functions, so this is inlined into each bundle instead.
+ * A real package would create a runtime dependency edge between the adapters for
+ * a few pure functions, so this is inlined into each bundle instead.
  */
+import { deriveWebSocketUrl } from "./ws-url";
+
+// The frame types mirror `@lunora/agent` rather than import it, so no adapter
+// pulls in the server-only module graph.
+
+/** The negotiated audio format the voice DO streams back. */
+type VoiceAudioFormat = "mp3" | "wav";
+
+/** A server-to-client control frame (JSON). Audio arrives as separate binary WebSocket messages. */
+type VoiceServerFrame =
+    | { audioFormat: VoiceAudioFormat; type: "ready" }
+    | { message: string; type: "error" }
+    | { text: string; type: "assistant_delta" }
+    | { text: string; type: "assistant_done" }
+    | { text: string; type: "user_transcript" }
+    | { type: "assistant_discarded" }
+    | { type: "interrupted" };
+
+/**
+ * A client-to-server control frame (JSON). `text` submits a typed turn (no audio);
+ * `commit` closes the current spoken utterance; `interrupt` barges in on an
+ * in-flight assistant turn.
+ */
+type VoiceClientFrame = { text: string; type: "text" } | { type: "commit" } | { type: "interrupt" };
 
 /**
  * The shard socket path `LunoraClient` appends when it derives `wsUrl` from
@@ -31,19 +51,6 @@ const VOICE_WS_PATH = "/_lunora/voice/";
  * indistinguishable from the network dropping.
  */
 const VOICE_TOKEN_EXPIRED_CLOSE_CODE = 4001;
-
-/** Swap an http(s) origin for its ws(s) equivalent — mirrors the client's own derivation. */
-const deriveWebSocketUrl = (url: string): string => {
-    if (url.startsWith("https://")) {
-        return `wss://${url.slice("https://".length)}`;
-    }
-
-    if (url.startsWith("http://")) {
-        return `ws://${url.slice("http://".length)}`;
-    }
-
-    return url;
-};
 
 /**
  * Derive the agent's export name from its voice reference. Codegen emits the
@@ -127,11 +134,8 @@ interface VoiceIdentitySource {
  * A voice socket's credential is fixed at the upgrade: the browser sends its
  * cookie once, and on React Native the client's wrapped `WebSocket` injects the
  * auth header once, at construction. Nothing re-credentials an already-open
- * socket. `LunoraClient` handles the equivalent on its own sockets by closing
- * them so the reconnect carries the new value ({@link file://../packages/client/src/lunora-client.ts}'s
- * `setWsToken`/`setAuthToken`), but that bounce never reached the voice socket —
- * so a sign-out or a user switch mid-call left the session running, and still
- * writing its `agents:*` thread, under the PREVIOUS user's identity.
+ * socket, so without this a sign-out or user switch mid-call would leave the
+ * session running under the PREVIOUS user's identity.
  *
  * Two signals, because neither covers every session kind. A token change is
  * keyed on the client's identity fingerprint, not the raw token: a routine JWT
@@ -186,3 +190,4 @@ const watchVoiceIdentity = (client: VoiceIdentitySource, prefix: string, onIdent
 };
 
 export { agentNameFromReference, voiceCloseError, voiceSocketUrl, watchVoiceIdentity };
+export type { VoiceAudioFormat, VoiceClientFrame, VoiceServerFrame };

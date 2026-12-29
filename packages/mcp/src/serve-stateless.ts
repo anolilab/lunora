@@ -13,6 +13,7 @@
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { HandleRequestOptions, WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 
+import { readBodyTextCapped } from "../../../shared/read-body-text-capped";
 import { markStateless } from "./stateless-server";
 
 /** A Web-Standard fetch handler: takes a `Request`, returns the MCP `Response`. */
@@ -49,64 +50,6 @@ interface ServeStatelessOptions extends HandleRequestOptions {
 const resolveLimit = (limit: number | undefined): number =>
     limit !== undefined && Number.isSafeInteger(limit) && limit >= 0 ? limit : DEFAULT_MAX_REQUEST_BYTES;
 
-/**
- * Drain a request body to text, aborting the moment cumulative bytes exceed
- * `limit`; `undefined` signals that abort.
- *
- * `request.text()` cannot serve here: it buffers the WHOLE body into the isolate
- * before any check can look at it, so a chunked POST — one that omits
- * `content-length`, or lies about it — pushes an arbitrary number of bytes
- * through before a size check ever runs. The limit has to be applied as the
- * bytes arrive, which also means counting UTF-8 bytes off the wire rather than
- * `String.length` (UTF-16 code units: 128 KiB of three-byte UTF-8 is ~43k units,
- * which a naive length check would wave through). The reader is cancelled on the
- * abort so the rest of the upload is never pulled.
- */
-const readBoundedText = async (request: Request, limit: number): Promise<string | undefined> => {
-    if (!request.body) {
-        return "";
-    }
-
-    const reader = request.body.getReader();
-    const decoder = new TextDecoder();
-    let total = 0;
-    let text = "";
-
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- drain the body stream until the reader signals `done`
-    while (true) {
-        // eslint-disable-next-line no-await-in-loop -- stream reads are inherently sequential; each chunk depends on the prior read
-        const { done, value } = await reader.read();
-
-        if (done) {
-            break;
-        }
-
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- a stream read can yield `done: false` with an undefined `value`; guard before reading byteLength
-        if (value) {
-            total += value.byteLength;
-
-            if (total > limit) {
-                // Stop pulling; release the underlying stream so the remaining
-                // chunks are never read into the isolate.
-                //
-                // NOT awaited. The paid gate screens `request.clone()`, whose
-                // body is one branch of a tee, and `tee()`'s cancel promise
-                // settles only once BOTH branches are cancelled — awaiting it
-                // there hangs the handler forever on the exact oversized request
-                // this limit exists to shed. Nothing downstream needs the
-                // cancellation to have completed.
-                reader.cancel().catch(() => undefined);
-
-                return undefined;
-            }
-
-            text += decoder.decode(value, { stream: true });
-        }
-    }
-
-    return text + decoder.decode();
-};
-
 /** Either a rejection to return as-is, or the parsed body to hand to the transport. */
 type ScreenedRequest = { parsedBody: unknown } | { response: Response };
 
@@ -126,7 +69,7 @@ const batchRefusal = (): Response => rpcError(400, -32_600, "batched requests ar
 
 /**
  * Read and JSON-parse a POST body, bounded by `maxRequestBytes` **as the bytes
- * arrive** ({@link readBoundedText}) rather than after the body is buffered, so
+ * arrive** ({@link readBodyTextCapped}) rather than after the body is buffered, so
  * a chunked upload carrying no honest `content-length` is cut off at the limit
  * instead of being read whole and measured afterwards. A nonsense limit is
  * itself rejected — see {@link resolveLimit}.
@@ -163,9 +106,11 @@ const readScreenedBody = async (request: Request, limit?: number): Promise<Scree
         return tooLarge;
     }
 
-    const body = await readBoundedText(request, maxRequestBytes);
+    // Not `request.text()`: that buffers the whole body before any check, and the limit
+    // counts UTF-8 bytes off the wire, not `String.length`.
+    const body = await readBodyTextCapped(request, maxRequestBytes);
 
-    if (body === undefined) {
+    if (body === null) {
         return tooLarge;
     }
 

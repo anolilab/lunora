@@ -97,36 +97,20 @@ describe("workflows admin routes", () => {
         expect(calls[0]).toMatchObject({ args: { status: "rollingBack", workflowName: "orders" }, method: "listInstances" });
     });
 
-    it("patches status for a valid lifecycle action", async () => {
+    it.each(["pause", "restart"])("patches status for a %s action", async (action) => {
         expect.assertions(2);
 
         const { calls, client } = fakeClient();
         const routes = buildWorkflowsAdminRoutes({ assertAdmin: allow, resolveWorkflowsClient: () => client });
 
         const response = await routes[WORKFLOWS_STATUS_PATH]?.(
-            post(WORKFLOWS_STATUS_PATH, { action: "pause", id: "i1", name: "orders" }),
+            post(WORKFLOWS_STATUS_PATH, { action, id: "i1", name: "orders" }),
             {},
             new URL(`https://app.test${WORKFLOWS_STATUS_PATH}`),
         );
 
         expect(response?.status).toBe(200);
-        expect(calls[0]).toStrictEqual({ args: { action: "pause", instanceId: "i1", workflowName: "orders" }, method: "setInstanceStatus" });
-    });
-
-    it("patches status for a restart action", async () => {
-        expect.assertions(2);
-
-        const { calls, client } = fakeClient();
-        const routes = buildWorkflowsAdminRoutes({ assertAdmin: allow, resolveWorkflowsClient: () => client });
-
-        const response = await routes[WORKFLOWS_STATUS_PATH]?.(
-            post(WORKFLOWS_STATUS_PATH, { action: "restart", id: "i1", name: "orders" }),
-            {},
-            new URL(`https://app.test${WORKFLOWS_STATUS_PATH}`),
-        );
-
-        expect(response?.status).toBe(200);
-        expect(calls[0]).toStrictEqual({ args: { action: "restart", instanceId: "i1", workflowName: "orders" }, method: "setInstanceStatus" });
+        expect(calls[0]).toStrictEqual({ args: { action, instanceId: "i1", workflowName: "orders" }, method: "setInstanceStatus" });
     });
 
     it("creates an instance, forwarding the optional id and params", async () => {

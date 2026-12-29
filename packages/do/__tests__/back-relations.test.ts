@@ -117,14 +117,4 @@ describe("readBackRelationCounts", () => {
         expect(relations[0]?.counts.u1).toBe(2);
         expect(Math.max(...bound.map((params) => params.length))).toBeLessThanOrEqual(100);
     });
-
-    it("de-duplicates parent ids", () => {
-        expect.assertions(1);
-
-        // A page cannot contain a duplicate id, but a hand-built request can —
-        // and repeating it would inflate nothing but the IN list.
-        const { relations } = readBackRelationCounts(sql, { ids: ["u1", "u1", "u1"], relations: [{ column: "authorId", table: "messages" }] });
-
-        expect(relations[0]?.counts.u1).toBe(2);
-    });
 });

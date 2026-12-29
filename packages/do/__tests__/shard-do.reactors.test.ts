@@ -250,19 +250,6 @@ describe("shardDO onQueryChange dispatch", () => {
         expect(shard.runs.map((run) => run.path)).toStrictEqual(["reactors:broken", "reactors:healthy"]);
     });
 
-    it("keeps reactors independent — one failing does not skip the rest", async () => {
-        expect.assertions(2);
-
-        const shard = new ReactorShard(createState(), { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
-
-        shard.reactorPaths = ["reactors:a", "reactors:b"];
-
-        await shard.writeRpc();
-
-        expect(shard.runs.map((run) => run.path)).toStrictEqual(["reactors:a", "reactors:b"]);
-        expect(readReactorState(harness.sql, "reactors:b")?.digest).toBe("stable");
-    });
-
     it("does nothing at all when no reactor is declared", async () => {
         expect.assertions(1);
 

@@ -51,7 +51,8 @@ describe("emitRequestLogEvent sharing the append-path redaction", () => {
         expect.assertions(1);
 
         const database = createSqliteExec();
-        const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+        vi.spyOn(console, "log").mockImplementation(() => undefined);
 
         try {
             const entry = dispatch();
@@ -63,7 +64,6 @@ describe("emitRequestLogEvent sharing the append-path redaction", () => {
 
             expect(maskCalls.count).toBe(2);
         } finally {
-            log.mockRestore();
             database.close();
         }
     });
@@ -87,7 +87,6 @@ describe("emitRequestLogEvent sharing the append-path redaction", () => {
                 expect(JSON.stringify(event.identity)).toBe(JSON.stringify(redactArgs(entry.identity, captureRaw)));
             }
         } finally {
-            log.mockRestore();
             database.close();
         }
     });

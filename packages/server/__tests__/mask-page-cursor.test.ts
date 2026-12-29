@@ -1,6 +1,3 @@
-import { DatabaseSync } from "node:sqlite";
-
-import type { SqlExec } from "@lunora/shard-engine";
 import { createShardCtxDb, runShardMigrations } from "@lunora/shard-engine";
 import { v } from "@lunora/values";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -10,6 +7,7 @@ import { createInProcessRuntime, resolveInProcessIdentity } from "../src/in-proc
 import type { MaskOptions, MaskPolicies, Middleware } from "../src/index";
 import { definePolicy, indexFieldsFromSchema, initLunora, mask, rls } from "../src/index";
 import { defineSchema, defineTable } from "../src/schema";
+import nodeSqlExec from "./_helpers/node-sqlite";
 
 /**
  * A masked column's raw value must not leave through a page cursor, a rank key, or a cursor forged to seek by it.
@@ -69,18 +67,6 @@ const lunora = initLunora.dataModel<Record<string, never>>().create();
 const maskForTest = (policies: MaskPolicies<any>, options?: MaskOptions<any>): Middleware<any, any> =>
     (mask as unknown as (p: MaskPolicies<any>, o?: MaskOptions<any>) => Middleware<any, any>)(policies, options);
 
-const nodeSqlExec = (): SqlExec => {
-    const database = new DatabaseSync(":memory:");
-
-    return {
-        exec: <Row>(query: string, ...params: unknown[]) => {
-            const rows = database.prepare(query).all(...(params as never[])) as Row[];
-
-            return { one: () => rows[0] as Row, [Symbol.iterator]: () => rows[Symbol.iterator](), toArray: () => rows };
-        },
-    };
-};
-
 /** The sort-key values a cursor carries, as a client could read them with nothing but base64. */
 const decodeCursorValues = (cursor: string): unknown[] => JSON.parse(Buffer.from(cursor.slice(2), "base64").toString("utf8")) as unknown[];
 
@@ -95,6 +81,17 @@ let raw: FacadeWriterLike;
 const insert = async (table: string, document: Record<string, unknown>): Promise<string> =>
     (raw as unknown as { insert: (name: string, row: Record<string, unknown>) => Promise<string> }).insert(table, document);
 
+const makeContext = (db: TestContext["db"]) =>
+    ({
+        auth: {
+            getIdentity: async () => {
+                return { roles: [], userId: "u1" };
+            },
+            userId: "u1",
+        },
+        db,
+    }) satisfies TestContext;
+
 /** Run `body` as a query behind `mask({ users: { ssn } })`, with `ctx.db` bound over the engine writer. */
 const asQuery = async <Result>(
     options: MaskOptions<any> | undefined,
@@ -104,18 +101,7 @@ const asQuery = async <Result>(
     lunora.query
         .use(maskForTest({ users: { ssn: strategy } }, options))
         .query(async ({ ctx }) => body(ctx.db as unknown as Db))
-        .handler(
-            {
-                auth: {
-                    getIdentity: async () => {
-                        return { roles: [], userId: "u1" };
-                    },
-                    userId: "u1",
-                },
-                db: raw,
-            } satisfies TestContext,
-            {},
-        );
+        .handler(makeContext(raw), {});
 
 /** Every raw SSN a page's cursors give away. */
 const leakedFrom = (page: Page): string[] =>
@@ -284,18 +270,7 @@ describe("mask — a masked column's raw value cannot leave through a cursor or 
                     .use(maskForTest({ users: { ssn: "redact" } }))
                     .use(maskForTest(second))
                     .query(async ({ ctx }) => body(ctx.db as unknown as Db))
-                    .handler(
-                        {
-                            auth: {
-                                getIdentity: async () => {
-                                    return { roles: [], userId: "u1" };
-                                },
-                                userId: "u1",
-                            },
-                            db: raw,
-                        } satisfies TestContext,
-                        {},
-                    );
+                    .handler(makeContext(raw), {});
 
             await expect(
                 stacked({ notes: { title: "redact" } }, async (db) => db.query("users").withIndex("by_ssn").paginate({ numItems: 2 })),
@@ -334,18 +309,7 @@ describe("mask — a masked column's raw value cannot leave through a cursor or 
             return lunora.query
                 .use(maskForTest({ profiles: { ssn: "redact" } }))
                 .query(async ({ ctx }) => body(ctx.db as unknown as Db))
-                .handler(
-                    {
-                        auth: {
-                            getIdentity: async () => {
-                                return { roles: [], userId: "u1" };
-                            },
-                            userId: "u1",
-                        },
-                        db: writer,
-                    },
-                    {},
-                );
+                .handler(makeContext(writer), {});
         };
 
         it("refuses an index over the masked column, naming it", async () => {
@@ -379,18 +343,7 @@ describe("mask — a masked column's raw value cannot leave through a cursor or 
             lunora.query
                 .use(maskForTest({ users: { ssn: "redact" } }))
                 .query(async ({ ctx }) => body(ctx.db as unknown as Db))
-                .handler(
-                    {
-                        auth: {
-                            getIdentity: async () => {
-                                return { roles: [], userId: "u1" };
-                            },
-                            userId: "u1",
-                        },
-                        db: withoutMap(),
-                    } satisfies TestContext,
-                    {},
-                );
+                .handler(makeContext(withoutMap()), {});
 
         it("an index over the masked column", async () => {
             expect.assertions(1);
@@ -424,18 +377,7 @@ describe("mask — a masked column's raw value cannot leave through a cursor or 
             const page = await lunora.query
                 .use(maskForTest({ users: { ssn: "redact" } }, withIndexFields))
                 .query(async ({ ctx }) => (ctx.db as unknown as Db).query("users").withIndex("by_name").paginate({ numItems: 2 }))
-                .handler(
-                    {
-                        auth: {
-                            getIdentity: async () => {
-                                return { roles: [], userId: "u1" };
-                            },
-                            userId: "u1",
-                        },
-                        db: withoutMap(),
-                    } satisfies TestContext,
-                    {},
-                );
+                .handler(makeContext(withoutMap()), {});
 
             expect(leakedFrom(page)).toStrictEqual([]);
         });
@@ -486,18 +428,7 @@ describe("mask — a masked column's raw value cannot leave through a cursor or 
             const page = await lunora.query
                 .use(maskForTest({ users: {} }))
                 .query(async ({ ctx }) => (ctx.db as unknown as Db).query("users").withIndex("by_ssn").paginate({ numItems: 2 }))
-                .handler(
-                    {
-                        auth: {
-                            getIdentity: async () => {
-                                return { roles: [], userId: "u1" };
-                            },
-                            userId: "u1",
-                        },
-                        db: raw,
-                    } satisfies TestContext,
-                    {},
-                );
+                .handler(makeContext(raw), {});
 
             expect(page.page.map((row) => row["ssn"])).toStrictEqual(SSNS.slice(0, 2));
         });

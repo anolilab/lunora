@@ -253,5 +253,3 @@ const pullExternalSourceIncrementalTick = async (
 
 export { isSoftDeleted, isSourceDue, pullExternalSourceIncrementalTick, pullExternalSourceTick };
 export type { ExternalSourceLike, SourceClientLike, SourceCursorLike, SourceRefresh };
-
-export { liftSourceId, normalizeSourceValue } from "./external-source-lift";

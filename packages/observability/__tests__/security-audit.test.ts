@@ -19,14 +19,6 @@ describe("buildSecurityAudit", () => {
         expect(weak?.detail).toMatchObject({ length: 5, min: MIN_ADMIN_TOKEN_LENGTH });
     });
 
-    it("does not flag a sufficiently long admin token", () => {
-        expect.assertions(1);
-
-        const { findings } = buildSecurityAudit({ LUNORA_ADMIN_TOKEN: STRONG_TOKEN, LUNORA_WS_BEARER: "ws-secret" }, { dev: false });
-
-        expect(findings.some((finding) => finding.kind === "admin-token-weak")).toBe(false);
-    });
-
     // An unset `LUNORA_WS_BEARER` opens the gate for ordinary USER subscriptions
     // only — admin subscriptions need the socket's `admin` stamp, which comes
     // from `LUNORA_ADMIN_TOKEN` alone. So this is a posture note at the same

@@ -230,20 +230,11 @@ interface HttpActionContext {
     runQuery: <R>(reference: unknown, args?: Record<string, unknown>) => Promise<R>;
 
     /**
-     * Deferred dispatch, present only when the worker declares a `schedulerDO`.
-     *
-     * "Receive webhook → enqueue the real work → return 200 immediately" is the
-     * most common HTTP-action shape there is, and without this every app
-     * hand-rolled a hop through a mutation. That hop is not a one-liner: a
-     * function reference cannot cross the RPC boundary, so targets had to be
-     * named by string and resolved shard-side — and on an endpoint reachable
-     * unauthenticated (a platform-signed webhook) a free-form target string is a
-     * "call any internal function" primitive, forcing a closed allow-list that
-     * needs an entry per target.
-     *
-     * Talking to the scheduler DO directly avoids all of it. This is no more
-     * privileged than the `run*` members beside it: the reference is a literal
-     * from the app's own source, never caller-supplied.
+     * Deferred dispatch, present only when the worker declares a `schedulerDO`, for
+     * "receive webhook, enqueue the real work, return 200". It is no more privileged
+     * than the `run*` members beside it: the reference is a literal from the app's
+     * own source, never caller-supplied. A free-form target string instead would be a
+     * "call any internal function" primitive on an unauthenticated webhook.
      */
     scheduler?: SchedulerContext;
 
@@ -251,9 +242,7 @@ interface HttpActionContext {
      * Object storage, present only when the app declared a `.storage(...)`.
      *
      * R2 is a worker binding, so an HTTP handler reaches it in the same place an
-     * action does — the previous omission was incidental rather than principled.
-     * (`db` stays absent, which is not the same category: an HTTP handler is not
-     * transactional.)
+     * action does. (`db` stays absent: an HTTP handler is not transactional.)
      *
      * Typed `unknown` so the runtime stays free of a `@lunora/storage`
      * dependency; the server side narrows it to the real `Storage`.
@@ -1163,10 +1152,6 @@ interface WorkerOptions {
      * on an operation whose own `authorize*` callback is configured (that
      * callback gates directly), but configuring only one of the two callbacks
      * does NOT cover the other operation.
-     *
-     * NOTE: this is a behaviour change from earlier alphas, where the same
-     * situation was warn-once-then-allow. Apps that relied on client-chosen
-     * shard keys without an `authorize*` callback must set this flag explicitly.
      */
     allowUnauthenticatedShardAccess?: boolean;
 
@@ -1629,10 +1614,7 @@ interface WorkerOptions {
      *
      * Export uses it to answer "every table" with a real list. Shard discovery is
      * driven by the table list — the coordinator unions each named table's live
-     * shard keys — so an export that names no tables discovers no shards. Before
-     * this existed, `lunora export` with no `--tables`, and the scheduled backup
-     * with `backupTables` omitted (documented as "back up every table"), wrote a
-     * file containing only `.global()` D1 rows and no shard-local rows at all.
+     * shard keys — so an export that names no tables discovers no shards.
      *
      * Optional so a hand-written worker still runs; absent, export falls back to
      * the default shard, which covers a single-DO deployment but cannot reach the
@@ -1987,12 +1969,7 @@ interface WorkerOptions {
      * receives, built over the same R2 bindings.
      *
      * This is what backs `ctx.storage` on an HTTP action. R2 is a worker binding,
-     * so an HTTP handler can reach it directly and needs no shard hop; omitting
-     * it left `HttpActionCtx` without storage, so a handler could not store an
-     * upload or mint a presigned URL. The requirement then propagated outward:
-     * any helper the ctx was threaded into had to be typed for the worst case,
-     * which barred every HTTP caller from the helper entirely — even on the
-     * branches that never touch storage.
+     * so an HTTP handler reaches it directly and needs no shard hop.
      *
      * Distinct from the `storage*` options below, which are the admin-gated
      * studio file-browser ops, not the app surface.
@@ -2232,12 +2209,6 @@ interface RequestTelemetryMeta {
 /**
  * Build the per-request context handed to every observability sink.
  *
- * `waitUntil` is the only conditional part — it needs an `ExecutionContext`, which
- * some entry points (an in-process `serverQuery`) may not have. Resource
- * detection is not gated on it: `env` and `request` are available on every path,
- * and gating them on an unrelated capability was silently blanking resource
- * attributes on the paths that lacked one.
- *
  * What crosses this boundary is deliberately narrow — a `waitUntil` and a thunk
  * that resolves a small allowlisted attribute bag. Sinks are user-extensible and
  * this context is fanned out to all of them, so raw `env` (every secret binding)
@@ -2261,12 +2232,7 @@ const buildSinkContext = (environment: unknown, request: Request, waitUntil?: (p
 const forwardWaitUntil = (source?: { waitUntil?: (promise: Promise<unknown>) => void }): { waitUntil?: (promise: Promise<unknown>) => void } =>
     source?.waitUntil ? { waitUntil: (promise): void => source.waitUntil?.(promise) } : {};
 
-/**
- * Project a dispatch's trace context onto the `ObservabilityEvent` fields that
- * carry it. One helper so the success and failure emits at every dispatch site
- * cannot drift on which of the four they set — the previous hand-copied spreads
- * had already diverged.
- */
+/** The `ObservabilityEvent` trace fields, in one place so the success and failure emits cannot drift. */
 const traceEventFields = (trace: DispatchTraceContext): Pick<ObservabilityEvent, "parentSpanId" | "spanId" | "traceFlags" | "traceId"> => {
     return {
         spanId: trace.spanId,
@@ -2430,13 +2396,6 @@ const assertExpectedSubject = (request: Request, identity: ResolvedIdentity | nu
     }
 };
 
-// The cross-shard orchestration (`migrate` / `rank` / `rankpage` / `shard-traffic`)
-// + `pitr`, data-movement (`export` / `import` / `sync` / `connector/sync` /
-// `apply`), static-introspection (`functions` / `cron-jobs` / `openapi` /
-// `openrpc` / `global/*`), `/_lunora/admin/storage/*`, `/_lunora/admin/vector/*`,
-// `/_lunora/admin/scheduled*`, and `/_lunora/admin/auth/*` paths + handlers live
-// in their sibling route modules.
-
 /**
  * Default base path the `@lunora/auth` handler mounts under, mirroring
  * `@lunora/auth`'s `DEFAULT_AUTH_BASE_PATH`. Inlined (not imported) so the
@@ -2578,11 +2537,9 @@ const hasLapsedCredential = ({ identity }: ForwardContext): boolean => identity 
 
 /**
  * Refuse a caller whose credential has lapsed, the HTTP counterpart of the
- * shard's `TOKEN_EXPIRED` / 4001 socket drop. Without it an identity whose
- * `exp` / `expiresAtMs` is already past was forwarded and ran as authenticated,
- * and a client could never tell "refresh your token" from "this write was
- * refused": the offline queue holds a write on `TOKEN_EXPIRED` and re-sends it
- * after `setAuthToken`, which only works if the server answers with that code.
+ * shard's `TOKEN_EXPIRED` / 4001 socket drop. The offline queue holds a write on
+ * `TOKEN_EXPIRED` and re-sends it after `setAuthToken`, which only works if the
+ * server answers with that code.
  */
 const assertLiveCredential = (resolved: ForwardContext): ForwardContext => {
     if (hasLapsedCredential(resolved)) {
@@ -2610,12 +2567,6 @@ const withoutLapsedCredential = (resolved: ForwardContext): ForwardContext => {
     // eslint-disable-next-line unicorn/no-null -- the public HttpActionContext anonymous sentinel is `null`
     return { caller: resolved.caller, claims: null, headers, identity: null, userId: null };
 };
-
-/**
- * Build the headers forwarded to the shard and the resolved identity, shared by
- * the RPC path and HTTP-action context. `userId` and `claims` mirror what the
- * DO reconstructs from the `x-lunora-userid` / `x-lunora-identity` headers.
- */
 
 /**
  * The per-event sink context for an invocation, or `undefined` when the platform
@@ -2924,9 +2875,8 @@ const resolveForwardContext = async (
     if (claims) {
         // UTF-8 -> base64url so any non-Latin-1 claim (a CJK/Cyrillic/Arabic name,
         // an emoji, …) stays a valid WebIDL `ByteString` header value. Decoded on
-        // the shard side by `parseIdentityHeader` (delegates to
-        // `decodeIdentityHeader`, which also still accepts a legacy raw-JSON
-        // value). See shared/identity-header.ts.
+        // the shard side by `decodeIdentityHeader`, which also still
+        // accepts a legacy raw-JSON value. See shared/identity-header.ts.
         headers["x-lunora-identity"] = memoizedIdentityHeader(claims);
     }
 
@@ -3373,13 +3323,6 @@ const buildUpgradeHeaders = (request: Request, forwardedHeaders: Record<string, 
 
     return headers;
 };
-
-/**
- * Constant-time-ish bearer check used by the admin endpoints. We accept the
- * token as a verbatim string match because the worker's existing
- * `Authorization` header handling is also plain — the per-shard gate is what
- * provides the constant-time check downstream.
- */
 
 /**
  * Admin check for a browser WebSocket upgrade, which can't set an
@@ -4533,11 +4476,6 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         message: string;
     }
 
-    // --- Shared admin-endpoint helpers --------------------------------------
-    // Every admin route shares the same "valid bearer, else 403; required option
-    // configured, else <CODE>_NOT_CONFIGURED 400" preamble. Centralizing it keeps
-    // the gate uniform — a change to the auth posture touches one place.
-
     /** Throw 403 unless the request carries a valid admin bearer. */
     const assertAdminAuthorized = (request: Request): void => {
         if (!requestIsAdmin(request)) {
@@ -4593,15 +4531,13 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         isAdmin: async (request) => {
             await recordAdminGrant(request);
 
-            // The ticket is for the upgrade it was minted for: on any other request a
-            // ticket lifted from a socket URL would lift the pause for that call.
-            const isUpgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
-
             if (requestIsAdmin(request)) {
                 return true;
             }
 
-            if (!isUpgrade) {
+            // The ticket is for the upgrade it was minted for: on any other request a
+            // ticket lifted from a socket URL would lift the pause for that call.
+            if (!isWebSocketUpgrade(request)) {
                 return false;
             }
 
@@ -5086,10 +5022,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
     /*
      * `__lunora_admin__:aiAvailable`, built from the SAME deps object as the chat
-     * op above — which is the whole point of it being worker-served. It used to be
-     * a shard handler narrowing `env.LUNORA_AI_OPT_IN` for itself, so the level the
-     * Studio displayed was a second answer rather than a report of the one the
-     * chat gate enforces.
+     * op above, so the level the Studio displays is the one the chat gate enforces.
      */
     const aiAvailable = buildAiAvailable(aiRpcDeps);
     const aiOneShotGate = buildAiOneShotGate(aiRpcDeps);
@@ -5111,7 +5044,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         const store = options.notifySubscriptionStore;
 
         if (store === undefined) {
-            return Response.json({ result: encodeWire({ subscriptions: [] }) }, { headers: { "content-type": "application/json" }, status: 200 });
+            return Response.json({ result: encodeWire({ subscriptions: [] }) });
         }
 
         const rawKind = args?.["kind"];
@@ -5157,7 +5090,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
         // Same envelope as the shard-forwarded admin ops — see the note on
         // `getAuthAuditLog`. `client.query()` reads `decodeWire(body.result)`.
-        return Response.json({ result: encodeWire({ subscriptions }) }, { headers: { "content-type": "application/json" }, status: 200 });
+        return Response.json({ result: encodeWire({ subscriptions }) });
     };
 
     /**
@@ -5264,10 +5197,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         exportReadsTable: (table) => exportReadsTable(options, table),
         exportSinks: options.exportSinks,
         defaultShardKey: defaultShard,
-        // Codegen supplies the schema's table list, so "every table" is a real list
-        // rather than an empty one. It used to be hardcoded empty with a note that
-        // the seam "stays for a host that can" enumerate — `listSchemaTables` is
-        // that host, and leaving this blind kept CDC sync and the export tap
+        // Codegen supplies the schema's table list. An empty one leaves CDC sync and the export tap
         // discovering no shards at all.
         knownTables: () => [...(options.listSchemaTables?.() ?? [])],
         queryCoordinator,
@@ -5656,10 +5586,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
         return {
             cancel: async (id) => await post<{ cancelled: boolean }>("/cancel", { id }),
-            // The DO answers `{ record }` — or `{}` for an id that matched
-            // nothing — never the bare record, so handing its body back broke the
-            // declared `Record<string, unknown> | null` and gave a caller
-            // `{ record: … }` where `createScheduler.get()` gives the record.
+            // The DO answers `{ record }`, or `{}` for an id that matched nothing, never the bare record.
             get: async (id) => {
                 const body = await call<{ record?: Record<string, unknown> }>(`/get?id=${encodeURIComponent(id)}`, { method: "GET" });
 
@@ -5738,12 +5665,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                     await assertShardAuthorized(identity, shardKey, false, functionPath, caller ?? undefined);
                 }
 
-                // Through the SAME dispatcher the `/_lunora/rpc` and `serverQuery` paths
-                // use, rather than a bare `forwardToShard`: that is what puts this call
-                // in the RPC event stream and under a `traceparent`-parented span, which
-                // a hand-rolled forward silently left out — a webhook route's work was
-                // absent from observability while the docs promised every dispatch is a
-                // span.
+                // Through the SAME dispatcher as the `/_lunora/rpc` and `serverQuery` paths, so the call is in the
+                // RPC event stream and under a `traceparent`-parented span.
                 //
                 // Wire-bracketed in both directions, as every dispatch hop is; see
                 // `create-dispatch-runner.ts`.
@@ -5763,11 +5686,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                     // app's own source, never a caller-supplied string, and the handler
                     // has already run whatever authorization it requires (the operator
                     // bearer on a cell-register route, a deploy-key lookup on an ingest
-                    // route). Without this the route's `ctx.run*` reached the shard as an
-                    // ordinary *client* RPC, and `handleRpc` — which refuses internals to
-                    // anything lacking this flag — answered FUNCTION_NOT_FOUND, so every
-                    // route delegating to an `internal*` function failed with a 500 that
-                    // named a function the registry demonstrably contained.
+                    // route).
                     //
                     // This widens visibility only. The shard reconstructs identity from
                     // the `x-lunora-*` headers independently of the flag, so the call
@@ -5964,29 +5883,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // request is app-only, so it also carries none of the user credentials the context ignored.
         const routedRequest = httpContext.caller === null ? request : withoutCallToken(request, "consume", "drop");
 
-        // In-process serverQuery fast-path (PLAN4 §2.2 / §5.3): an SSR loader
-        // running inside this worker can call `worker.serverQuery(request, env,
-        // api.foo.bar, args, { shardKey })` to reach a Lunora query without a
-        // self-`fetch` to `/_lunora/rpc`. It resolves identity + runs the
-        // per-shard authorization gate identically to `handleRpc`, then
-        // dispatches to the owning shard (the worker→DO hop is itself in-process
-        // — not a network self-fetch). `ctx.run*` now shares that dispatcher; what
-        // still separates them is the authorization gate, which `serverQuery` runs
-        // and `ctx.run*` deliberately does not (it dispatches as `x-lunora-system`
-        // on behalf of app-authored route code). `serverQuery` stays the
-        // identity-parity-guaranteed entrypoint for loaders.
-
-        // Error isolation (PLAN4 §1, §2.2): the `httpRouter` is the meta-framework
-        // SSR handler, the LOWEST-priority matcher — it only runs after auth,
-        // explicit routes, and the reserved `/_lunora/*` endpoints have all
-        // declined. A framework SSR render that THROWS must not propagate past
-        // this seam: containing it here (rather than letting it bubble to the
-        // top-level fetch catch) keeps a render fault framed as a plain 500 from
-        // the SSR plane and guarantees it can never interfere with the realtime
-        // plane. Reserved `/_lunora/*` requests are dispatched ahead of this call
-        // and on independent fetch invocations, so a single failed SSR render
-        // leaves queries / mutations / subscriptions (`/_lunora/rpc`, `/_lunora/ws`)
-        // fully serviceable.
+        // A thrown SSR render is contained here as a plain 500, so the realtime plane is unaffected.
         try {
             const response = await options.httpRouter.fetch(
                 routedRequest,
@@ -6276,7 +6173,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
      * agent's `VoiceSessionDO` keyed by `threadKey`, carrying the server-minted
      * `x-lunora-userid` / `x-lunora-identity` headers so the voice turn attributes
      * its thread writes to the caller. Returns 404 for an unknown agent and 400 for
-     * a missing `threadKey`; never throws (a thrown upgrade handler 500s a socket).
+     * a missing `threadKey`.
      */
     const handleVoiceUpgrade = async (request: Request, env: unknown, url: URL): Promise<Response> => {
         if (voiceAgents === undefined) {
@@ -6343,13 +6240,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                 throw new LunoraError("Forbidden shard", { code: "FORBIDDEN_SHARD", status: 403 });
             }
         } else {
-            // Every voice `threadKey` is client-supplied and there is no default
-            // voice shard, so — like the RPC/WS non-default-shard paths — this is
-            // default-denied without an `authorizeShard`: an unauthenticated caller
-            // must not be able to name an arbitrary threadKey and reach another
-            // tenant's shared agent thread. Throws a 403 `LunoraError` (rendered by
-            // the outer handler's `toErrorResponse`), overridable by
-            // `allowUnauthenticatedShardAccess: true` for RLS-only single-tenant apps.
+            // Default-denied with a 403 unless `allowUnauthenticatedShardAccess: true` (RLS-only single-tenant apps).
             guardUnauthenticatedShardAccess("shard");
         }
 
@@ -6533,10 +6424,6 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                           }),
                 },
                 sinkContext,
-                // No `sampling` fallback: `emitRpcEvent` ignores it whenever a
-                // settled `decision` is passed, so passing it here would only
-                // mislead a reader into thinking both are live.
-                undefined,
                 // The verdict `beginDispatchTrace` already settled — `trace.sampled`
                 // is the propagated bit (honoring a trusted upstream's sampled-out
                 // `00`), NOT `decision.isTraced`, so the export gate can never
@@ -6576,9 +6463,6 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                     ...buildErrorEvent(functionPath, Date.now() - rpcStartedAt, error, { shardKey }),
                 },
                 sinkContext,
-                // See the success path above: `sampling` is dead once a settled
-                // `decision` is passed, so it is omitted here too.
-                undefined,
                 { isTraced: trace.sampled, keepErrors: decision.keepErrors },
             );
             throw error;
@@ -6695,77 +6579,75 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // fail-closes on paid fan-out or a missing charge gate.
         const x402Tag = resolveX402Charge(envelope, options);
 
-        {
-            // Timing wraps the dispatch only — envelope parse + envelope
-            // guards + identity resolution happen above and are not part of
-            // the user-observable RPC duration we report.
-            const rpcStartedAt = Date.now();
-            const { observability } = options;
+        // Timing wraps the dispatch only — envelope parse + envelope
+        // guards + identity resolution happen above and are not part of
+        // the user-observable RPC duration we report.
+        const rpcStartedAt = Date.now();
+        const { observability } = options;
 
-            // Hand the request's `ctx.waitUntil` to sinks so a network sink's
-            // POST survives isolate teardown after the response returns.
-            const sinkContext = buildSinkContext(env, request, context && ((promise) => context.waitUntil?.(promise)));
+        // Hand the request's `ctx.waitUntil` to sinks so a network sink's
+        // POST survives isolate teardown after the response returns.
+        const sinkContext = buildSinkContext(env, request, context && ((promise) => context.waitUntil?.(promise)));
 
-            if (envelope.fanOut) {
-                // Built here, not above: the single-shard path builds its own in `dispatchSingleShard`.
-                const requestMeta = requestTelemetryMeta(request, url);
+        if (envelope.fanOut) {
+            // Built here, not above: the single-shard path builds its own in `dispatchSingleShard`.
+            const requestMeta = requestTelemetryMeta(request, url);
 
-                try {
-                    const result = await queryCoordinator.fanOut(shardDO, {
-                        args: envelope.args ?? {},
-                        fanOut: envelope.fanOut,
+            try {
+                const result = await queryCoordinator.fanOut(shardDO, {
+                    args: envelope.args ?? {},
+                    fanOut: envelope.fanOut,
+                    functionPath: envelope.functionPath,
+                    headers: forwardedHeaders,
+                });
+
+                emitRpcEvent(
+                    observability,
+                    {
+                        durationMs: Date.now() - rpcStartedAt,
+                        fanOut: {
+                            failed: result.failed,
+                            shards: result.ok + result.failed,
+                            table: envelope.fanOut.table,
+                        },
                         functionPath: envelope.functionPath,
-                        headers: forwardedHeaders,
-                    });
+                        ...requestMeta,
+                        ok: true,
+                    },
+                    sinkContext,
+                );
 
-                    emitRpcEvent(
-                        observability,
-                        {
-                            durationMs: Date.now() - rpcStartedAt,
-                            fanOut: {
-                                failed: result.failed,
-                                shards: result.ok + result.failed,
-                                table: envelope.fanOut.table,
-                            },
-                            functionPath: envelope.functionPath,
-                            ...requestMeta,
-                            ok: true,
-                        },
-                        sinkContext,
-                    );
-
-                    return Response.json(redactFanOutErrors(result), {
-                        headers: { "content-type": "application/json" },
-                        status: 200,
-                    });
-                } catch (error) {
-                    emitRpcEvent(
-                        observability,
-                        {
-                            ...buildErrorEvent(envelope.functionPath, Date.now() - rpcStartedAt, error, { fanOut: { table: envelope.fanOut.table } }),
-                            ...requestMeta,
-                        },
-                        sinkContext,
-                    );
-                    throw error;
-                }
+                return Response.json(redactFanOutErrors(result), {
+                    headers: { "content-type": "application/json" },
+                    status: 200,
+                });
+            } catch (error) {
+                emitRpcEvent(
+                    observability,
+                    {
+                        ...buildErrorEvent(envelope.functionPath, Date.now() - rpcStartedAt, error, { fanOut: { table: envelope.fanOut.table } }),
+                        ...requestMeta,
+                    },
+                    sinkContext,
+                );
+                throw error;
             }
-
-            const shardKey = routed.shardKey ?? defaultShard;
-
-            const dispatch = (): Promise<Response> =>
-                dispatchSingleShard(request, envelope.functionPath, envelope.args ?? {}, shardKey, forwardedHeaders, sinkContext, call);
-
-            // Paid procedure: run the injected x402 gate around the shard
-            // dispatch (challenge / verify / dispatch / settle). The gate's
-            // presence was already asserted above when `x402Tag` is set, so the
-            // `x402Charge` re-check here is only for the type system.
-            if (x402Tag && options.x402Charge) {
-                return options.x402Charge(forHook(request), { functionPath: envelope.functionPath, price: x402Tag.price }, dispatch, forwardWaitUntil(context));
-            }
-
-            return dispatch();
         }
+
+        const shardKey = routed.shardKey ?? defaultShard;
+
+        const dispatch = (): Promise<Response> =>
+            dispatchSingleShard(request, envelope.functionPath, envelope.args ?? {}, shardKey, forwardedHeaders, sinkContext, call);
+
+        // Paid procedure: run the injected x402 gate around the shard
+        // dispatch (challenge / verify / dispatch / settle). The gate's
+        // presence was already asserted above when `x402Tag` is set, so the
+        // `x402Charge` re-check here is only for the type system.
+        if (x402Tag && options.x402Charge) {
+            return options.x402Charge(forHook(request), { functionPath: envelope.functionPath, price: x402Tag.price }, dispatch, forwardWaitUntil(context));
+        }
+
+        return dispatch();
     };
 
     /**
@@ -6783,8 +6665,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     const handleBatchRpc = async (request: Request, env: unknown, context?: ExecutionContextLike): Promise<Response> => {
         assertMethod(request, "POST", "RPC batch");
 
-        // `readJsonBodyWithLimit` now rejects a non-object body (`null` / an array /
-        // a bare scalar) itself, matching what this handler used to check by hand.
+        // `readJsonBodyWithLimit` rejects a non-object body itself, so the cast below holds.
         const body = await readJsonBodyWithLimit(request);
         const { calls } = body as { calls?: unknown };
 
@@ -6927,7 +6808,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             eventFor: (entry: BatchEntry) => ObservabilityEvent,
         ): void => {
             for (const entry of entries) {
-                emitRpcEvent(observability, eventFor(entry), sinkContext, undefined, verdict);
+                emitRpcEvent(observability, eventFor(entry), sinkContext, verdict);
                 results.push(slotError(entry, status, code, message, documentationUrl));
             }
         };
@@ -6970,9 +6851,6 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                               }),
                     },
                     sinkContext,
-                    // No `sampling` fallback: `emitRpcEvent` ignores it whenever a
-                    // settled `decision` is passed — see `dispatchSingleShard`.
-                    undefined,
                     verdict,
                 );
             }
@@ -7087,56 +6965,25 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     };
 
     /**
-     * In-process server-query fast-path (PLAN4 §2.2 bullet 3 / §5.3 / risk #3).
+     * In-process server-query fast-path: an SSR loader running inside this worker calls a Lunora query
+     * without a self-`fetch` to `/_lunora/rpc`. The worker-to-ShardDO hop is the same Durable Object
+     * dispatch the HTTP path performs.
      *
-     * An SSR loader running INSIDE this same worker (the `httpRouter` seam) can
-     * call a Lunora query without a self-`fetch` to `/_lunora/rpc`. Skipping the
-     * loopback avoids re-entering `fetch()` — URL parse, the route table, and the
-     * `/api/auth/*` dispatch chain — for a request whose destination is already
-     * known. The worker→ShardDO hop (`forwardToShard` → `stub.fetch`) is *not* a
-     * network self-fetch; it is the same in-process Durable Object dispatch the
-     * HTTP path performs, and is unavoidable because the data lives in the DO and
-     * the worker holds no DB handle.
+     * SECURITY PARITY (the load-bearing contract): off the SAME inbound `request` it runs what
+     * {@link handleRpc} runs, in the same order (identity behind the contract-validation gate,
+     * `authorizeShard`, the x402 paywall, shard dispatch). The `Response` is byte-identical to
+     * `POST /_lunora/rpc`, except that the request's replay headers are not forwarded, so it never
+     * answers from a stored result.
      *
-     * IDENTITY / RLS / AUTH PARITY (the load-bearing contract). This runs the
-     * EXACT same security steps as {@link handleRpc}, in the same order, off the
-     * SAME inbound `request`:
+     * ONE THING THE CALLER MUST SUPPLY: an identity the platform provides out-of-band, such as
+     * `context.access` under a Worker-scoped Cloudflare Access policy, is not reachable from `request`,
+     * and this path has no `fetch` funnel to record it, so pass `callOptions.context`. Omitted under
+     * such a policy, the call resolves ANONYMOUS while the same user's `/_lunora/rpc` traffic is
+     * authenticated: the SSR loader renders empty (or 403s) and then hydrates fine.
      *
-     * 1. `forwardContext(request, env, publicResolveIdentity)` — the
-     * identical identity resolution (`resolveIdentity` behind the same
-     * contract-validation gate as the HTTP path, cookie / authorization /
-     * `x-d1-bookmark` forwarding, `x-lunora-userid` / `x-lunora-identity` header
-     * derivation). Same per-request auth context, byte-for-byte.
-     * 2. `authorizeRpcEnvelope({ functionPath, shardKey }, identity)` — the
-     * identical per-shard authorization gate (`authorizeShard`), so an
-     * unauthenticated / unauthorized call to an auth-gated function is rejected
-     * here exactly as it is on `/_lunora/rpc` (same `FORBIDDEN_SHARD` 403).
-     * 3. `resolveX402Charge(...)` — the identical paid-procedure gate, so a
-     * `.x402({ price })` function is paywalled here (402 challenge, verify,
-     * settle) exactly as it is on `/_lunora/rpc` and the REST surface.
-     * 4. `dispatchSingleShard(...)` — the identical shard routing, observability
-     * event, bookmark propagation, and `Response` shape.
-     *
-     * Result: byte-identical to what `POST /_lunora/rpc` returns for the same
-     * function reference, args, `shardKey`, and inbound request, except that the
-     * request's replay headers are not forwarded, so it never answers from a stored
-     * result. It returns the
-     * raw shard {@link Response} (the same object `handleRpc` returns) so callers
-     * and tests can compare it byte-for-byte against the HTTP path.
-     *
-     * ONE THING THE CALLER MUST SUPPLY. An identity that the platform provides
-     * out-of-band rather than on the request — `context.access` under a
-     * Worker-scoped Cloudflare Access policy — is not reachable from `request`
-     * alone. The HTTP path picks it up from the `fetch` funnel; a direct
-     * `serverQuery` has no funnel, so pass `callOptions.context`. Omit it under
-     * such a policy and this call resolves ANONYMOUS while the same user's
-     * `/_lunora/rpc` traffic is authenticated — an SSR loader renders empty (or
-     * 403s) and then hydrates fine, which is a miserable thing to debug.
-     *
-     * Fan-out is intentionally NOT reachable here: it is the cross-shard,
-     * coordinator-gated, privileged path. An SSR loader that needs fan-out uses
-     * the HTTP `/_lunora/rpc` envelope (with `authorizeFanOut`); this fast-path
-     * stays single-shard so the simpler, stricter `authorizeShard` parity holds.
+     * Fan-out is NOT reachable here: it is the privileged, coordinator-gated path. An SSR loader that
+     * needs it uses the HTTP envelope (with `authorizeFanOut`), so this stays single-shard under
+     * `authorizeShard`.
      */
     const serverQuery = async (
         request: Request,
@@ -7193,12 +7040,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             const headers = withoutReplayState(forwardedHeaders);
             const dispatch = (): Promise<Response> => dispatchSingleShard(request, functionPath, args, shardKey, headers, serverSinkContext);
 
-            // Step 4 of the parity contract: a `.x402({ price })` procedure is
-            // paywalled here exactly as on `/_lunora/rpc` and the REST surface
-            // (challenge / verify / dispatch / settle around the shard call). This
-            // transport used to dispatch straight through, so an SSR loader served
-            // every paid result free — no 402, no settlement — while the option's
-            // own JSDoc promised the paywall was fail-closed by construction.
+            // A `.x402` procedure is paywalled here exactly as on `/_lunora/rpc` and REST.
             const x402Tag = resolveX402Charge(envelope, options);
 
             if (x402Tag && options.x402Charge) {
@@ -7215,15 +7057,6 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             return toErrorResponse(error);
         }
     };
-
-    /**
-     * The worker's `scheduled()` entry: dispatch the firing cron trigger to the
-     * matching {@link WorkerOptions.crons} handler (if any) and run the built-in
-     * backup when the trigger matches {@link WorkerOptions.backupCron}. Both run
-     * when a user handler shares the backup's expression. Errors from each are
-     * collected and rethrown together so one failure neither masks the other nor
-     * is silently swallowed — the platform sees the cron invocation fail.
-     */
 
     /**
      * Wrap a NON-`fetch` worker trigger — a queue batch, a cron fire — in the same
@@ -7395,7 +7228,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
             // No admin token ⇒ the per-shard admin gate would reject the write;
             // skip silently so the SLO signal is simply absent.
-            if (!adminBearer || adminBearer.length === 0) {
+            if (!adminBearer) {
                 return;
             }
 

@@ -54,19 +54,29 @@ const pinningNamespace = (label: string, log: string[], pinnedTo: string[]): Sha
     };
 };
 
+/** The `messages:list` RPC, addressed to `shardKey`. */
+const rpcRequest = (shardKey = "__root__"): Request =>
+    new Request("https://app.example/_lunora/rpc", {
+        body: JSON.stringify({ args: {}, functionPath: "messages:list", shardKey }),
+        headers: { "content-type": "application/json" },
+        method: "POST",
+    });
+
+let warn: ReturnType<typeof vi.spyOn>;
+
+// eslint-disable-next-line vitest/require-top-level-describe -- shared by every describe in this file
+beforeEach(() => {
+    resetJurisdictionPinState();
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+});
+
+// eslint-disable-next-line vitest/require-top-level-describe -- shared by every describe in this file
+afterEach(() => {
+    warn.mockRestore();
+    resetJurisdictionPinState();
+});
+
 describe("createWorker with a declared jurisdiction", () => {
-    let warn: ReturnType<typeof vi.spyOn>;
-
-    beforeEach(() => {
-        resetJurisdictionPinState();
-        warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    });
-
-    afterEach(() => {
-        warn.mockRestore();
-        resetJurisdictionPinState();
-    });
-
     describe("where the runtime cannot pin (the local workerd)", () => {
         it.each([
             ["`lunora dev` / `wrangler dev`", { WORKER_ENV: "development" }],
@@ -84,15 +94,7 @@ describe("createWorker with a declared jurisdiction", () => {
                 voiceAgents: { support: localRuntimeNamespace("support", log) },
             });
 
-            const response = await worker.fetch(
-                new Request("https://app.example/_lunora/rpc", {
-                    body: JSON.stringify({ args: {}, functionPath: "messages:list", shardKey: "__root__" }),
-                    headers: { "content-type": "application/json" },
-                    method: "POST",
-                }),
-                env,
-                fakeContext,
-            );
+            const response = await worker.fetch(rpcRequest(), env, fakeContext);
 
             expect(response.status).toBeLessThan(500);
             expect(log).toContain("shard");
@@ -152,15 +154,7 @@ describe("createWorker with a declared jurisdiction", () => {
                 shardDO: pinningNamespace("shard", log, pinnedTo),
             });
 
-            await worker.fetch(
-                new Request("https://app.example/_lunora/rpc", {
-                    body: JSON.stringify({ args: {}, functionPath: "messages:list", shardKey: "__root__" }),
-                    headers: { "content-type": "application/json" },
-                    method: "POST",
-                }),
-                env ?? {},
-                fakeContext,
-            );
+            await worker.fetch(rpcRequest(), env ?? {}, fakeContext);
 
             expect(pinnedTo).toStrictEqual(["shard:eu", "scheduler:eu"]);
             expect(log).toContain("shard:PINNED");
@@ -185,15 +179,7 @@ describe("createWorker with a declared jurisdiction", () => {
                     shardDO: { ...view("shard", log), jurisdiction: throwing },
                 });
 
-                await worker.fetch(
-                    new Request("https://app.example/_lunora/rpc", {
-                        body: JSON.stringify({ args: {}, functionPath: "messages:list", shardKey: "__root__" }),
-                        headers: { "content-type": "application/json" },
-                        method: "POST",
-                    }),
-                    env ?? {},
-                    fakeContext,
-                );
+                await worker.fetch(rpcRequest(), env ?? {}, fakeContext);
 
                 expect(throwing).not.toHaveBeenCalled();
                 expect(log).toStrictEqual(["shard"]);
@@ -204,18 +190,6 @@ describe("createWorker with a declared jurisdiction", () => {
 });
 
 describe("placement hints with a declared jurisdiction", () => {
-    let warn: ReturnType<typeof vi.spyOn>;
-
-    beforeEach(() => {
-        resetJurisdictionPinState();
-        warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    });
-
-    afterEach(() => {
-        warn.mockRestore();
-        resetJurisdictionPinState();
-    });
-
     /** A shard namespace that records the placement hint every stub was resolved with. */
     const hintRecordingNamespace = (pins: boolean): { hints: unknown[]; namespace: ShardNamespaceLike } => {
         const hints: unknown[] = [];
@@ -251,15 +225,7 @@ describe("placement hints with a declared jurisdiction", () => {
     const serveOnce = async (namespace: ShardNamespaceLike, env: Record<string, unknown>): Promise<void> => {
         const worker = createWorker({ allowUnauthenticatedShardAccess: true, env, jurisdiction: "eu", shardDO: namespace, shardRegion: () => "weur" });
 
-        await worker.fetch(
-            new Request("https://app.example/_lunora/rpc", {
-                body: JSON.stringify({ args: {}, functionPath: "messages:list", shardKey: "org_1" }),
-                headers: { "content-type": "application/json" },
-                method: "POST",
-            }),
-            env,
-            fakeContext,
-        );
+        await worker.fetch(rpcRequest("org_1"), env, fakeContext);
     };
 
     it("sends the hint, and does not claim a residency pin, when development skipped the pin", async () => {
@@ -286,18 +252,6 @@ describe("placement hints with a declared jurisdiction", () => {
 });
 
 describe("several workers in one isolate", () => {
-    let warn: ReturnType<typeof vi.spyOn>;
-
-    beforeEach(() => {
-        resetJurisdictionPinState();
-        warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    });
-
-    afterEach(() => {
-        warn.mockRestore();
-        resetJurisdictionPinState();
-    });
-
     it("judges a worker given no `env` as strict, never by an earlier worker's development record", () => {
         expect.assertions(3);
 

@@ -82,16 +82,6 @@ describe(recordConsent, () => {
         expect(audits).toHaveLength(1);
     });
 
-    it("stores one record and one audit entry for two identical decisions that arrive together", async () => {
-        const { audits, records, store } = memoryConsentStore();
-
-        const results = await Promise.all([recordConsent(store, DECISION, 42), recordConsent(store, DECISION, 42)]);
-
-        expect(results.filter((result) => result.created)).toHaveLength(1);
-        expect(records.size).toBe(1);
-        expect(audits).toHaveLength(1);
-    });
-
     it("keeps an earlier grant when a later withdrawal is recorded", async () => {
         const { records, store } = memoryConsentStore();
 

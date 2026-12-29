@@ -2,8 +2,9 @@ import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createSqlCtxDb } from "../src/ctx-db";
-import type { SqlCtxExec } from "../src/sql-exec";
-import { createSqliteBatchHarness, createSqliteHarness, makeSqliteDialect } from "./_helpers/sqlite";
+import col from "./_helpers/col";
+import type { Harness } from "./_helpers/sqlite";
+import { makeSqliteDialect, routes } from "./_helpers/sqlite";
 
 /**
  * The `.global()` (D1) twin of the shard migrations that follow a schema edit: an index the schema no longer
@@ -16,29 +17,15 @@ import { createSqliteBatchHarness, createSqliteHarness, makeSqliteDialect } from
  */
 const dialect = makeSqliteDialect();
 
-const column = (kind: string, extra: Record<string, unknown> = {}): ValidatorLike => {
-    return { _meta: { column: { notNull: true, ...extra } }, kind };
-};
-
 const notes = (
     shape: Record<string, ValidatorLike>,
     indexes: { fields: string[]; name: string; unique?: boolean }[] = [],
     rankIndexes: unknown[] = [],
 ): SchemaLike => ({ tables: { notes: { indexes, rankIndexes, shape, shardMode: { kind: "global" } } } }) as never;
 
-const uniqueColumn = notes({ slug: column("string", { unique: true }) });
-const plainColumn = notes({ slug: column("string") });
-const withIndex = (unique: boolean): SchemaLike => notes({ slug: column("string") }, [{ fields: ["slug"], name: "by_slug", unique }]);
-
-interface Harness {
-    close: () => void;
-    exec: SqlCtxExec;
-}
-
-const routes: [string, () => Harness][] = [
-    ["statement by statement", createSqliteHarness],
-    ["batched", createSqliteBatchHarness],
-];
+const uniqueColumn = notes({ slug: col("string", { unique: true }) });
+const plainColumn = notes({ slug: col("string") });
+const withIndex = (unique: boolean): SchemaLike => notes({ slug: col("string") }, [{ fields: ["slug"], name: "by_slug", unique }]);
 
 let harness: Harness;
 
@@ -108,7 +95,7 @@ describe.each(routes)("global table migrations (%s) — an index that is no long
 });
 
 const rankedBy = (sortBy: { direction: "asc" | "desc"; field: string }[]): SchemaLike =>
-    notes({ name: column("string"), score: column("number") }, [], [{ name: "leaderboard", on: "notes", sortBy }]);
+    notes({ name: col("string"), score: col("number") }, [], [{ name: "leaderboard", on: "notes", sortBy }]);
 
 describe.each(routes)("global table migrations (%s) — a rank companion whose sortBy changed", (_route, makeHarness) => {
     beforeEach(() => {
@@ -170,7 +157,7 @@ describe.each(routes)("global table migrations (%s) — a rank companion whose s
         expect.assertions(2);
 
         const ranked = (name: string, sortBy: { direction: "asc" | "desc"; field: string }[]): SchemaLike =>
-            notes({ name: column("string"), score: column("number") }, [], [{ name, on: "notes", sortBy }]);
+            notes({ name: col("string"), score: col("number") }, [], [{ name, on: "notes", sortBy }]);
 
         const before = await migrate(ranked("leaderboard", [{ direction: "desc", field: "score" }]));
 
@@ -216,7 +203,7 @@ describe.each(routes)("global table migrations (%s) — a rank companion whose s
  * leave the table with no index at all.
  */
 describe.each(routes)("global table migrations (%s) — an index renamed to a name that differs only in case", (_route, makeHarness) => {
-    const shape = { body: column("string"), slug: column("string") };
+    const shape = { body: col("string"), slug: col("string") };
     const declared = (name: string, fields: string[]): SchemaLike => notes(shape, [{ fields, name, unique: true }]);
 
     beforeEach(() => {
@@ -258,9 +245,9 @@ describe.each(routes)("global table migrations (%s) — an index renamed to a na
     it("enforces a `.unique()` that moved to a field differing only in case", async () => {
         expect.assertions(1);
 
-        await migrate(notes({ slug: column("string", { unique: true }) }));
+        await migrate(notes({ slug: col("string", { unique: true }) }));
 
-        const writer = await migrate(notes({ Slug: column("string", { unique: true }) }));
+        const writer = await migrate(notes({ Slug: col("string", { unique: true }) }));
 
         await writer.insert("notes", { Slug: "dup" });
 

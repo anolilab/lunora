@@ -1,7 +1,7 @@
 import { isLunoraError } from "@lunora/errors";
 import { describe, expect, it } from "vitest";
 
-import type { DatabaseWriterLike, SchemaLike } from "../src/ctx-db";
+import type { DatabaseWriterLike, SchemaLike, SqlExec } from "../src/ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
 import { TransactionHeadroomTracker } from "../src/transaction-headroom";
 import messagesSchema from "./_helpers/messages-schema";
@@ -26,14 +26,13 @@ const fixedTime = 1_700_000_000_000;
  */
 type EraseWriter = DatabaseWriterLike & Required<Pick<DatabaseWriterLike, "asId" | "deleteAll" | "insertMany" | "wipeShard">>;
 
-const setupWriter = (): EraseWriter => {
-    const { sql } = createSqliteExec();
-
+const setupWriter = (globalDb?: DatabaseWriterLike, sql: SqlExec = createSqliteExec().sql): EraseWriter => {
     runShardMigrations(sql, messagesSchema);
 
     return createShardContextDatabase({
         broadcast: () => undefined,
         clock: () => fixedTime,
+        globalDb: globalDb && { writerFor: () => globalDb },
         schema: messagesSchema,
         sql,
     }) as EraseWriter;
@@ -110,17 +109,7 @@ describe("ctx-db.deleteAll", () => {
             },
         } as unknown as DatabaseWriterLike;
 
-        const { sql } = createSqliteExec();
-
-        runShardMigrations(sql, messagesSchema);
-
-        const writer = createShardContextDatabase({
-            broadcast: () => undefined,
-            clock: () => fixedTime,
-            globalDb: { writerFor: () => globalDb },
-            schema: messagesSchema,
-            sql,
-        }) as EraseWriter;
+        const writer = setupWriter(globalDb);
 
         // `profiles` is declared `.global()` in messagesSchema.
         const result = await writer.deleteAll("profiles");
@@ -149,17 +138,7 @@ describe("ctx-db.deleteAll", () => {
             },
         } as unknown as DatabaseWriterLike;
 
-        const { sql } = createSqliteExec();
-
-        runShardMigrations(sql, messagesSchema);
-
-        const writer = createShardContextDatabase({
-            broadcast: () => undefined,
-            clock: () => fixedTime,
-            globalDb: { writerFor: () => globalDb },
-            schema: messagesSchema,
-            sql,
-        }) as EraseWriter;
+        const writer = setupWriter(globalDb);
 
         await expect(writer.deleteAll("profiles", { hard: true })).resolves.toStrictEqual({ deleted: 1 });
         expect(listOptions.some((options) => options?.["includeDeleted"] === true)).toBe(true);
@@ -189,9 +168,6 @@ describe("ctx-db.deleteAll", () => {
         } as unknown as DatabaseWriterLike;
 
         const { sql } = createSqliteExec();
-
-        runShardMigrations(sql, messagesSchema);
-
         const statements: string[] = [];
         const spied: typeof sql = {
             exec: (query: string, ...bindings: unknown[]) => {
@@ -201,13 +177,7 @@ describe("ctx-db.deleteAll", () => {
             },
         };
 
-        const writer = createShardContextDatabase({
-            broadcast: () => undefined,
-            clock: () => fixedTime,
-            globalDb: { writerFor: () => globalDb },
-            schema: messagesSchema,
-            sql: spied,
-        }) as EraseWriter & Required<Pick<DatabaseWriterLike, "deleteWhere">>;
+        const writer = setupWriter(globalDb, spied) as EraseWriter & Required<Pick<DatabaseWriterLike, "deleteWhere">>;
         // The row probe tags each UNION branch with its source table.
         const probes = (): number => statements.filter((query) => query.includes("__t__")).length;
 
@@ -237,17 +207,7 @@ describe("ctx-db.deleteAll", () => {
                 return { continueCursor: null, isDone: true, page: [...rows.values()] };
             },
         } as unknown as DatabaseWriterLike;
-        const { sql } = createSqliteExec();
-
-        runShardMigrations(sql, messagesSchema);
-
-        const writer = createShardContextDatabase({
-            broadcast: () => undefined,
-            clock: () => fixedTime,
-            globalDb: { writerFor: () => globalDb },
-            schema: messagesSchema,
-            sql,
-        }) as EraseWriter;
+        const writer = setupWriter(globalDb);
 
         await writer.deleteAll("profiles");
 
@@ -279,17 +239,7 @@ describe("ctx-db.deleteAll", () => {
         } as unknown as DatabaseWriterLike;
 
         const deleteWhereThrough = async (globalDb: DatabaseWriterLike): Promise<void> => {
-            const { sql } = createSqliteExec();
-
-            runShardMigrations(sql, messagesSchema);
-
-            const writer = createShardContextDatabase({
-                broadcast: () => undefined,
-                clock: () => fixedTime,
-                globalDb: { writerFor: () => globalDb },
-                schema: messagesSchema,
-                sql,
-            }) as EraseWriter & Required<Pick<DatabaseWriterLike, "deleteWhere">>;
+            const writer = setupWriter(globalDb) as EraseWriter & Required<Pick<DatabaseWriterLike, "deleteWhere">>;
 
             await writer.deleteWhere("profiles", { userId: "u1" });
         };

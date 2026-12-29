@@ -19,10 +19,7 @@ export const authorizeSignedGet =
             return false;
         }
 
-        const verdict =
-            options.expectedHost === undefined
-                ? await verifySignedUrl(new URL(request.url), secret)
-                : await verifySignedUrl(new URL(request.url), secret, { expectedHost: options.expectedHost });
+        const verdict = await verifySignedUrl(new URL(request.url), secret, { expectedHost: options.expectedHost });
 
         return verdict.valid && verdict.method === "GET" && verdict.key === key && verdict.bucketName === options.bucketName;
     };

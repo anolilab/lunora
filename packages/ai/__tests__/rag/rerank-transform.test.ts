@@ -462,8 +462,7 @@ describe("embedding batching and cache", () => {
         const first = rag.index({ id: "a", text: ["alpha00000", "bravo11111"].join("") });
 
         await aStarted;
-        // The sibling runs to completion — including its `finally` — while `a`'s
-        // upserts are still pending.
+        // The sibling runs to completion while `a`'s upserts are still pending.
         await rag.index({ id: "b", text: ["charl22222", "delta33333"].join("") });
 
         releaseA();
@@ -472,7 +471,7 @@ describe("embedding batching and cache", () => {
         expect(counters.embedMany).toBe(2);
         expect(calls).toBe(4);
         // Every chunk resolved from its OWN call's batch; a single `embed` here
-        // means the sibling's `clear()` wiped this document's entries mid-flight.
+        // means the sibling evicted this document's entries mid-flight.
         expect(counters.embed).toBe(0);
     });
 

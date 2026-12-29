@@ -27,14 +27,6 @@
  * The HMAC envelope (base64url codec, key cache, constant-time verify via
  * `crypto.subtle.verify`) is `shared/hmac-url.ts` — the one canonical
  * definition, so a padding or verify fix there covers this token too.
- *
- * Like its siblings, this is deliberately **not** a package: consumers
- * (`@lunora/runtime` mints + verifies, `@lunora/do` verifies) import it by
- * relative path and the bundler (packem/rollup) inlines it — no runtime
- * dependency edge. Keep it genuinely zero-dependency (relative/built-in imports
- * only) or inlining breaks. Consumers must drop `outDir`/`rootDir` from their
- * `tsconfig.json` (a set `rootDir` raises TS6059 for this out-of-package file
- * under `tsc --noEmit`).
  */
 import { isValidAdminTokenName } from "./admin-token";
 import type { AdminTokenScope } from "./admin-token-scope";
@@ -224,11 +216,8 @@ const ADMIN_SOCKET_BINDING_CANONICAL = `${WS_ADMIN_TOKEN_VERSION}.admin-socket-b
  * admin read.
  *
  * The token itself authorizes ONCE, at the upgrade; the socket then lives for
- * hours. Rotating or clearing `LUNORA_ADMIN_TOKEN` closes the HTTP admin plane
- * on the next request, and without this it closed nothing on the socket plane —
- * a 60-second sub-token bought 60 seconds to OPEN a socket that then served
- * `runSql` output for the rest of its life. Comparing the stamped fingerprint
- * against the current one makes rotation a revocation there too.
+ * hours. Comparing the stamped fingerprint against the current one makes rotating
+ * or clearing `LUNORA_ADMIN_TOKEN` revoke open sockets too, not only HTTP calls.
  *
  * An HMAC rather than the token: the value rides a hibernation attachment that
  * admin introspection can summarise, and a fingerprint that leaks tells an
@@ -245,6 +234,4 @@ export {
     NAMED_WS_ADMIN_SOCKET_WINDOW_MS,
     verifyNamedWsAdminToken,
     verifyWsAdminToken,
-    WS_ADMIN_TOKEN_TTL_MS,
-    WS_ADMIN_TOKEN_VERSION,
 };

@@ -9,6 +9,8 @@
  * mirrored structurally rather than imported from `@standard-schema/spec`.
  */
 
+import { isPlainObject } from "./is-plain-object";
+
 /** The value kinds a flag resolves to — OpenFeature's boolean / number / string / structured (JSON) flags. */
 type FlagValue = boolean | number | string | { [key: string]: unknown } | unknown[] | null;
 
@@ -76,16 +78,6 @@ const checkFlagSchema = <Output extends FlagValue>(
     }
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> => {
-    if (typeof value !== "object" || value === null) {
-        return false;
-    }
-
-    const proto = Object.getPrototypeOf(value) as object | null;
-
-    return proto === null || proto === Object.prototype;
-};
-
 /**
  * Whether `value` is the caller's `fallback`, by JSON structure: a pushed or
  * provider value is decoded and is never the default object by identity. An
@@ -102,7 +94,7 @@ const isFlagDefault = (value: unknown, fallback: unknown): boolean => {
         return value.length === fallback.length && value.every((item, index) => isFlagDefault(item, fallback[index]));
     }
 
-    if (!isRecord(value) || !isRecord(fallback)) {
+    if (!isPlainObject(value) || !isPlainObject(fallback)) {
         return false;
     }
 

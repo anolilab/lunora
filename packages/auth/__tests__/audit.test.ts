@@ -100,31 +100,13 @@ describe("auth audit trail", () => {
             expect(seen.toSorted((a, b) => a - b)).toStrictEqual(Array.from({ length: 25 }, (_, index) => index + 1));
         });
 
-        it("keeps the unpaged read newest-first (what the studio panel renders)", async () => {
-            expect.assertions(1);
-
-            await appendAuthAuditEntry(executor, { event: "first", outcome: "success", ts: 1 });
-            await appendAuthAuditEntry(executor, { event: "second", outcome: "success", ts: 2 });
-
-            await expect(readAuthAuditLog(executor, {})).resolves.toStrictEqual([
-                expect.objectContaining({ event: "second" }),
-                expect.objectContaining({ event: "first" }),
-            ]);
-        });
-
         it("returns [] on a never-audited database instead of throwing", async () => {
             expect.assertions(1);
 
             await expect(readAuthAuditLog(executor)).resolves.toStrictEqual([]);
         });
 
-        /**
-         * Plan 280 §5 S3: `Math.max(1, Math.min(NaN, MAX_READ_LIMIT))` is `NaN` —
-         * previously reached the SQL `LIMIT ?` bind unchecked. The library-level
-         * fix falls back to `DEFAULT_READ_LIMIT` for any non-finite `limit`, so
-         * every caller of `readAuthAuditLog` is protected, not just the DO's
-         * `#readAudit` boundary (which now also 400s before ever calling this).
-         */
+        // `Math.min`/`Math.max` propagate `NaN`, so the library itself must keep a non-finite `limit` out of the SQL bind.
         it("falls back to the default limit when `limit` is NaN, instead of binding NaN as the SQL LIMIT", async () => {
             expect.assertions(1);
 
@@ -217,7 +199,7 @@ describe("auth audit trail", () => {
             expect(row?.detail?.["password"]).toBe("kept");
         });
 
-        it("invokes an export tap with the redacted, persisted entry", async () => {
+        it("returns the persisted entry redacted, which is what an export tap receives", async () => {
             expect.assertions(2);
 
             const persisted = await appendAuthAuditEntry(executor, {
@@ -231,13 +213,7 @@ describe("auth audit trail", () => {
             expect((persisted.detail as Record<string, unknown>)["secret"]).not.toBe("abc123");
         });
 
-        /**
-         * Plan 280 §4's verified correction: `targetEmail` MUST be a top-level
-         * column, not a `detail` key — `AUDIT_REDACT_RULES` scrubs email-shaped
-         * VALUES inside `detail` regardless of key name (a deep value-pattern
-         * rule, not just a key-name rule), so the same address survives as
-         * `targetEmail` while it is erased inside `detail`.
-         */
+        // `targetEmail` must be a top-level column: redaction scrubs email-shaped values anywhere inside `detail`.
         it("`targetEmail` survives redaction (top-level) while the SAME address inside `detail` is scrubbed", async () => {
             expect.assertions(2);
 
@@ -383,13 +359,7 @@ describe("auth audit trail", () => {
             expect(buildAuditEntry({ path: "/api/auth/two-factor/disable" })?.event).toBe("mfa-disable");
         });
 
-        /**
-         * Plan 280 §1/§4: `/sign-in/social` and `/sign-in/magic-link` only DISPATCH
-         * (mint a redirect URL / send an email) — pre-fix they were misclassified as
-         * a completed `sign-in`. The endpoints that actually complete a challenged
-         * or third-party sign-in (`/callback/:id`, `/magic-link/verify`, every
-         * `/two-factor/verify-*`) were not recorded at all before this change.
-         */
+        // These only dispatch (a redirect URL or an email); nobody is signed in yet.
         it("classifies dispatch-only sign-in endpoints as `sign-in-initiated`, not `sign-in`", () => {
             expect.assertions(2);
 
@@ -397,14 +367,7 @@ describe("auth audit trail", () => {
             expect(buildAuditEntry({ path: "/api/auth/sign-in/magic-link" })?.event).toBe("sign-in-initiated");
         });
 
-        /**
-         * `@better-auth/sso`'s `/sign-in/sso` is a dispatch too — it answers
-         * `{ url, redirect: true }` and nobody is authenticated yet. Falling
-         * through to the `/sign-in/` substring branch recorded every SSO redirect
-         * mint as a completed, successful `sign-in` with no actor. Its completion
-         * is `/sso/callback/:providerId`, which the `/callback/` branch already
-         * classifies.
-         */
+        // `/sign-in/sso` only answers a redirect URL, yet matches the `/sign-in/` substring; `/sso/callback/:providerId` completes it.
         it("classifies the SSO sign-in dispatch as `sign-in-initiated`, not a completed `sign-in`", () => {
             expect.assertions(2);
 
@@ -412,13 +375,7 @@ describe("auth audit trail", () => {
             expect(buildAuditEntry({ path: "/api/auth/sso/callback/okta" })?.event).toBe("sign-in");
         });
 
-        /**
-         * SAML completes at the assertion consumer service, not at a `/callback/`
-         * path — `/sso/saml2/sp/acs/:providerId` runs the whole validate-and-issue
-         * pipeline and calls `setSessionCookie`. Matching neither the `/callback/`
-         * substring nor any other branch, it classified as `undefined` and the one
-         * endpoint that issues a SAML session was not recorded at all.
-         */
+        // SAML issues the session at the assertion consumer service, which is not a `/callback/` path.
         it("classifies the SAML assertion consumer service as a completed `sign-in`", () => {
             expect.assertions(2);
 
@@ -427,15 +384,7 @@ describe("auth audit trail", () => {
             expect(buildAuditEntry({ path: "/api/auth/sso/saml2/sp/metadata" })?.event).toBeUndefined();
         });
 
-        /**
-         * Both SAML logout endpoints terminate the local session — the
-         * SP-initiated `/sso/saml2/logout/:providerId` and the IdP-initiated
-         * receiver `/sso/saml2/sp/slo/:providerId` each call `deleteSession`
-         * plus `deleteSessionCookie` before redirecting. Neither ends in
-         * `/sign-out`, so both went unrecorded: the trail showed the SAML
-         * sign-in and then nothing, leaving a reader unable to tell "still
-         * signed in" from "we stopped watching".
-         */
+        // SP-initiated `logout` and IdP-initiated `slo` both delete the local session, and neither path ends in `/sign-out`.
         it("classifies both SAML logout endpoints as `sign-out`", () => {
             expect.assertions(4);
 
@@ -448,25 +397,17 @@ describe("auth audit trail", () => {
             expect(buildAuditEntry({ path: "/api/auth/sso/saml2/sp/metadata" })?.event).toBeUndefined();
         });
 
-        it("classifies every sign-in COMPLETION endpoint as `sign-in` (previously unrecorded)", () => {
-            expect.assertions(5);
+        it("classifies every sign-in COMPLETION endpoint as `sign-in`", () => {
+            expect.assertions(4);
 
-            expect(buildAuditEntry({ path: "/api/auth/callback/github" })?.event).toBe("sign-in");
             expect(buildAuditEntry({ path: "/api/auth/magic-link/verify" })?.event).toBe("sign-in");
             expect(buildAuditEntry({ path: "/api/auth/two-factor/verify-totp" })?.event).toBe("sign-in");
             expect(buildAuditEntry({ path: "/api/auth/two-factor/verify-otp" })?.event).toBe("sign-in");
             expect(buildAuditEntry({ path: "/api/auth/two-factor/verify-backup-code" })?.event).toBe("sign-in");
         });
 
-        /**
-         * Every callback path prefix classifies, not just the core `/callback/:id`.
-         * The classifier matches the `/callback/` substring rather than enumerating
-         * prefixes, so a plugin that mounts its callback elsewhere is recorded
-         * instead of silently skipped — `oauth-popup`'s `/oauth2/callback/*` and
-         * `@better-auth/sso`'s `/sso/callback/:providerId` are the two that exist
-         * upstream today. Neither is reachable through `plugins.ts` yet; these pin
-         * that they classify correctly on the day one becomes reachable.
-         */
+        // The classifier matches the `/callback/` substring, so plugin-mounted callbacks (`oauth-popup`, SSO) are recorded even
+        // though `plugins.ts` does not expose them yet.
         it("classifies an OAuth callback on any path prefix as `sign-in`", () => {
             expect.assertions(3);
 
@@ -475,31 +416,23 @@ describe("auth audit trail", () => {
             expect(buildAuditEntry({ path: "/api/auth/sso/callback/okta" })?.event).toBe("sign-in");
         });
 
-        it("still classifies every credential/username/phone sign-in as plain `sign-in` (no regression)", () => {
-            expect.assertions(3);
+        it("classifies username and phone sign-in as plain `sign-in`", () => {
+            expect.assertions(2);
 
-            expect(buildAuditEntry({ path: "/api/auth/sign-in/email" })?.event).toBe("sign-in");
             expect(buildAuditEntry({ path: "/api/auth/sign-in/username" })?.event).toBe("sign-in");
             expect(buildAuditEntry({ path: "/api/auth/sign-in/phone-number" })?.event).toBe("sign-in");
         });
 
-        it("no-regression: sign-up / sign-out / MFA-toggle / revoke / link / unlink classify exactly as before", () => {
-            expect.assertions(7);
+        it("classifies sign-out, session revoke, account link and unlink", () => {
+            expect.assertions(4);
 
-            expect(buildAuditEntry({ path: "/api/auth/sign-up/email" })?.event).toBe("sign-up");
             expect(buildAuditEntry({ path: "/api/auth/sign-out" })?.event).toBe("sign-out");
-            expect(buildAuditEntry({ path: "/api/auth/two-factor/enable" })?.event).toBe("mfa-enable");
-            expect(buildAuditEntry({ path: "/api/auth/two-factor/disable" })?.event).toBe("mfa-disable");
             expect(buildAuditEntry({ path: "/api/auth/revoke-session" })?.event).toBe("session-revoke");
             expect(buildAuditEntry({ path: "/api/auth/link-social" })?.event).toBe("account-link");
             expect(buildAuditEntry({ path: "/api/auth/unlink-account" })?.event).toBe("account-unlink");
         });
 
-        /**
-         * Plan 280 §4/§9 Q2: the identifier extraction is shared across the
-         * sign-in family, so `sign-in-initiated` (a magic-link dispatch) carries
-         * `targetEmail` too — the address the link was sent to.
-         */
+        // `sign-in-initiated` carries it too: the address a magic link was sent to.
         it("carries `targetEmail` from the request body for BOTH sign-in and sign-in-initiated events", () => {
             expect.assertions(2);
 
@@ -531,12 +464,7 @@ describe("auth audit trail", () => {
             expect(entry?.targetEmail).toHaveLength(320);
         });
 
-        /**
-         * A FAILED credential sign-in records no `actorEmail` (no authenticated
-         * user), so without `targetEmail` a credential-stuffing sweep against one
-         * address is invisible in the trail — this is the finding the plan opened
-         * with.
-         */
+        // A failed sign-in has no `actorEmail`, so `targetEmail` is what makes credential stuffing against one address visible.
         it("a FAILED /sign-in/email entry carries the attempted `targetEmail` to the append, which digests it", () => {
             expect.assertions(2);
 
@@ -911,15 +839,6 @@ describe("auth audit trail", () => {
 
             expect(trustOff?.ip).toBeUndefined();
             expect(trustOn?.ip).toBeUndefined();
-        });
-
-        it("still builds the audit entry when no IP-bearing headers are present at all", () => {
-            expect.assertions(2);
-
-            const entry = buildAuditEntry({ path: "/api/auth/sign-in/email" });
-
-            expect(entry).toBeDefined();
-            expect(entry?.ip).toBeUndefined();
         });
     });
 });

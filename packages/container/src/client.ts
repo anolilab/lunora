@@ -13,7 +13,7 @@ import { readCapped } from "../../../shared/read-capped";
 import { SAMPLE_ERRORS_HEADER } from "../../../shared/sampling";
 import { containerBindingName } from "./define-container";
 import type { ContainerExecOptions, ContainerExecResult } from "./exec";
-import { CONTAINER_EXEC_HEADER, execViaFetch, pathMatchesAnyDecoding } from "./exec";
+import { CONTAINER_EXEC_HEADER, execViaFetch, pathMatchesAnyDecoding, RESERVED_PATH_SEGMENT, withoutSegmentParams } from "./exec";
 import type { DurableObjectJurisdiction } from "./jurisdiction";
 import { applyJurisdiction } from "./jurisdiction";
 import type {
@@ -413,19 +413,6 @@ const DEFAULT_COLD_START_BACKOFF_MS = 500;
 const TARGET_PORT_HEADER = "cf-container-target-port";
 
 /**
- * First path segment reserved for framework routes on the container — today
- * just the exec contract's `CONTAINER_EXEC_PATH`.
- */
-const RESERVED_PATH_SEGMENT = "__lunora";
-
-/** A path segment without its `;params` suffix (`__lunora;x` → `__lunora`). */
-const withoutSegmentParams = (segment: string): string => {
-    const semicolon = segment.indexOf(";");
-
-    return semicolon === -1 ? segment : segment.slice(0, semicolon);
-};
-
-/**
  * The leading path segment of `pathname` as a router would match it: empty
  * segments skipped, `;params` dropped (servlet-style routers strip them before
  * matching) and letter case folded (Express and most Node routers match
@@ -570,16 +557,6 @@ const COLD_START_START_FAILURE_BODY = "Failed to start container:";
  */
 const COLD_START_SENTINEL_SCAN_BYTES = 1024;
 
-/**
- * Read at most {@link COLD_START_SENTINEL_SCAN_BYTES} of a response body off a
- * clone, so the caller's `response` stays untouched.
- */
-const readBodyPrefix = async (response: Response): Promise<string> => {
-    const body = await readCapped(response.clone().body, COLD_START_SENTINEL_SCAN_BYTES);
-
-    return body.text;
-};
-
 /** True when a thrown error is one of the platform's cold-start/provisioning transients. */
 const isColdStartError = (error: unknown): boolean => error instanceof Error && COLD_START_ERROR_PATTERN.test(error.message);
 
@@ -601,9 +578,9 @@ const isColdStartTransient = async (response: Response): Promise<boolean> => {
     }
 
     try {
-        const body = await readBodyPrefix(response);
+        const { text } = await readCapped(response.clone().body, COLD_START_SENTINEL_SCAN_BYTES);
 
-        return body.includes(COLD_START_NO_INSTANCE_BODY) || body.startsWith(COLD_START_START_FAILURE_BODY);
+        return text.includes(COLD_START_NO_INSTANCE_BODY) || text.startsWith(COLD_START_START_FAILURE_BODY);
     } catch {
         // An unreadable/streaming body can't carry the sentinel we match — treat
         // it as a real (non-transient) response rather than retrying blindly.
@@ -638,7 +615,6 @@ const coldStartRetryingHandle = (
         // Only a string input can be re-issued safely; a pre-built Request
         // may carry a body that can be consumed only once.
         const totalAttempts = typeof input === "string" ? attempts : 1;
-        let lastError: unknown;
 
         for (let attempt = 0; attempt < totalAttempts; attempt += 1) {
             const isLastAttempt = attempt === totalAttempts - 1;
@@ -657,8 +633,6 @@ const coldStartRetryingHandle = (
                     return response;
                 }
             } catch (error: unknown) {
-                lastError = error;
-
                 // A non-transient throw (or the final attempt) propagates immediately.
                 if (isLastAttempt || !isColdStartError(error)) {
                     throw error;
@@ -666,9 +640,8 @@ const coldStartRetryingHandle = (
             }
         }
 
-        // Unreachable in practice (every iteration returns or throws), but
-        // keeps the control flow total for the type checker.
-        throw lastError instanceof Error ? lastError : new Error("ctx.containers: cold-start retry exhausted");
+        // Unreachable (the last attempt returns or throws); keeps the control flow total for the type checker.
+        throw new Error("ctx.containers: cold-start retry exhausted");
     };
 
     return {
@@ -878,8 +851,7 @@ const instanceHandleFor = (
 /**
  * Prefix of the instance names `.any()` / `.pool()` pick. Reserved, so a
  * `.get(name)` for an entity can never land on a pool member's Durable Object
- * and share its disk or lifecycle — `.get("pool-0")` used to BE the pool's
- * first instance, and its `destroy()` stopped a pool member.
+ * and share its disk or lifecycle.
  *
  * The pool keeps the `pool-N` names rather than moving to a new prefix: the
  * names are Durable Object ids, and renaming them would start a second set of
@@ -1183,10 +1155,7 @@ const createContainerTestContext = (handlers: Record<string, ContainerTestHandle
             // point. `.any()` fixes one instance for the life of the handle;
             // `.pool()` re-picks inside every request, so a stateful sequence
             // through one pooled handle lands on a different container with its
-            // own disk each time. The double used to pin `pool-0` for both,
-            // which made it more permissive than production in exactly that
-            // shape: "exec a build, then exec a test against its output" passed
-            // here and failed live. A test that needs a fixed instance asks for
+            // own disk each time. A test that needs a fixed instance asks for
             // one with `.get(name)`. Retry/backoff is still not simulated
             // (`attempts: 1` keeps a handler's own 5xx from looping).
             any: (count, options) =>

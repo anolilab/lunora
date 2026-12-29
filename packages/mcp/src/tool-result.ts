@@ -43,9 +43,7 @@ const jsonResultReplacer = (_key: string, value: unknown): unknown => {
     }
 
     if (ArrayBuffer.isView(value)) {
-        const view = value;
-
-        return toBase64(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+        return toBase64(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
     }
 
     return value;

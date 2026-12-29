@@ -1,7 +1,7 @@
-import type { AggregateIndexDefinitionLike, DatabaseWriterLike, SchemaLike, ValidatorLike } from "@lunora/do";
+import type { AggregateIndexDefinitionLike, DatabaseWriterLike, SchemaLike } from "@lunora/do";
 import { beforeAll, describe, test } from "vitest";
 
-import { createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
+import { col, createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
 import { createD1CtxDb as createD1ContextDatabase, runD1AggregateMigrations } from "../src/d1-ctx-db";
 
 /**
@@ -17,10 +17,6 @@ import { createD1CtxDb as createD1ContextDatabase, runD1AggregateMigrations } fr
 const ROW_COUNT = 10_000;
 const PROJECTS = 10;
 const CLOCK = 1_700_000_000_000;
-
-const col = (kind: string): ValidatorLike => {
-    return { _meta: { column: { notNull: true } }, kind };
-};
 
 const byProject: AggregateIndexDefinitionLike = {
     by: ["projectId"],

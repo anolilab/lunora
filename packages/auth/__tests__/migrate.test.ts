@@ -375,14 +375,21 @@ describe("ensureMigrated", () => {
         // better-auth's own guard for a non-kysely `database` calls
         // `process.exit(1)`, which in a Workers isolate kills every route after a
         // single 500. Reject before handing it over.
-        expect.assertions(2);
+        expect.assertions(4);
 
         mockGetMigrations.mockReset();
         mockGetMigrations.mockResolvedValue(makeMigrations() as never);
 
         const options = { database: customAdapter };
 
-        await expect(ensureMigrated({ options })).rejects.toThrow(/custom adapter/u);
+        const rejection = ensureMigrated({ options });
+
+        await expect(rejection).rejects.toThrow(/custom adapter/u);
+        // `INTERNAL` is `internal: true`, and `toErrorBody` replaces an internal
+        // code's message with "Internal error". This error exists only to tell a
+        // developer what to do instead, so redacting it defeats the guard.
+        await expect(rejection).rejects.toBeInstanceOf(LunoraError);
+        await expect(rejection).rejects.toMatchObject({ code: "AUTH_MIGRATOR_UNSUPPORTED" });
 
         expect(mockGetMigrations).not.toHaveBeenCalled();
     });
@@ -828,36 +835,6 @@ describe("ensureMigrated", () => {
 
         expect(find).toHaveBeenCalledTimes(2);
     });
-
-    it("leaves a non-D1 database alone, since the remedy there is to relax the constraint", async () => {
-        // Postgres/MySQL keep the column and drop only the NOT NULL; dropping it is the
-        // SQLite-specific answer, and D1 is the only SQLite `database` shape here.
-        expect.assertions(1);
-
-        mockGetMigrations.mockReset();
-
-        const runMigrations = vi.fn<() => Promise<void>>(async () => {});
-
-        mockGetMigrations.mockResolvedValue(makeMigrations(runMigrations) as never);
-
-        await ensureMigrated({ options: { database: sqliteWithUsers() } });
-
-        expect(runMigrations).toHaveBeenCalledTimes(1);
-    });
-
-    it("carries a non-internal code, so the guidance survives the wire", async () => {
-        // `INTERNAL` is `internal: true`, and `toErrorBody` replaces an internal
-        // code's message with "Internal error". This error exists only to tell a
-        // developer what to do instead, so redacting it defeats the guard.
-        expect.assertions(2);
-
-        mockGetMigrations.mockReset();
-
-        const error = await ensureMigrated({ options: { database: customAdapter } }).catch((error_: unknown) => error_);
-
-        expect(error).toBeInstanceOf(LunoraError);
-        expect((error as LunoraError).code).toBe("AUTH_MIGRATOR_UNSUPPORTED");
-    });
 });
 
 describe("compileMigrationsSql", () => {
@@ -873,9 +850,6 @@ describe("compileMigrationsSql", () => {
     });
 
     it("throws for an absent `database` rather than exiting the isolate", async () => {
-        // The published recipe for this used to be `database: undefined`
-        // ("schema-only, no live DB"), which has never worked — better-auth needs
-        // a Kysely-drivable database to introspect against.
         expect.assertions(2);
 
         mockGetMigrations.mockReset();

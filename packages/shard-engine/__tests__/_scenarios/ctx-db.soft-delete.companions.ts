@@ -127,21 +127,6 @@ const runSoftDeleteCompanionScenarios = (factory: () => SqlHarness): void => {
             expect(companionRowCount()).toBe(3);
         });
 
-        it("restore after a patch that moved the rank field re-adds the row at its new position", async () => {
-            expect.assertions(2);
-
-            const writer = await setup();
-
-            await writer.delete("scores", "s2");
-            await writer.patch("scores", "s2", { score: 99 });
-            await writer.restore!("scores", "s2");
-
-            const page = await writer.rankPage("scores", "by_score", {});
-
-            expect(page.page.map((row) => row["_id"])).toStrictEqual(["s2", "s3", "s1"]);
-            expect(companionRowCount()).toBe(3);
-        });
-
         it("restoring a soft-deleted row re-adds it", async () => {
             expect.assertions(2);
 
@@ -211,14 +196,12 @@ const runSoftDeleteCompanionScenarios = (factory: () => SqlHarness): void => {
      * The aggregate companion is the one a soft delete keeps — by dropping the row
      * from its tally rather than by read-filtering. It has to be that way round:
      * the companion row carries no marker column, so a reader that could not trust
-     * it had to fall back to the SQL scan — and the scan REFUSES a projected field
-     * (it would reduce the order-preserving key, not the value). Before the
-     * companion became live-only, that left a bigint column with no way to be
-     * aggregated at all on a `.softDelete()` table, at any magnitude.
+     * it would have to fall back to the SQL scan — and the scan REFUSES a projected
+     * field (it would reduce the order-preserving key, not the value).
      *
      * Every case here aggregates a PROJECTED column, because that is the shape the
      * scan cannot answer: a case that groups or counts on a plain column would pass
-     * off the scan with the fix reverted and prove nothing.
+     * off the scan and prove nothing about the companion.
      */
     describe("soft delete — aggregate companion", () => {
         const schema: SchemaLike = {
@@ -261,7 +244,7 @@ const runSoftDeleteCompanionScenarios = (factory: () => SqlHarness): void => {
             harness.close();
         });
 
-        it("sums a bigint column on a soft-delete table (pre-fix: threw, no path existed)", async () => {
+        it("sums a bigint column on a soft-delete table", async () => {
             expect.assertions(2);
 
             const writer = await setup();

@@ -39,7 +39,8 @@ interface Frame {
 }
 
 const TOP_N_FRAMES = 5;
-const HASH_LEN = 16;
+/** Hex length of the grouping hash. */
+export const HASH_LEN = 16;
 
 const IGNORE_PATH = [/node_modules\//, /^node:internal\//, /^node:async_hooks/, /async_hooks\.js/, /^webpack:\/\/\//];
 
@@ -78,14 +79,15 @@ export const fingerprint = (input: { type: string; stacktrace: string | null | u
 };
 
 export const fingerprintLog = (input: LogFingerprintInput): Fingerprint => {
+    const type = input.exceptionType || input.severity || "LogError";
+
     if (input.stacktrace && input.stacktrace.trim().length > 0) {
         return fingerprint({
-            type: input.exceptionType || input.severity || "LogError",
+            type,
             stacktrace: input.stacktrace,
         });
     }
 
-    const type = input.exceptionType || input.severity || "LogError";
     const service = input.service || "unknown";
     const normalized = normalizeMessage(input.body ?? "");
     const canonical = `log::${service}::${type}::${normalized}`;

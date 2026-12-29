@@ -217,7 +217,7 @@ interface CreateUploadHandlerOptions<Context = unknown> {
      * an admin token.
      *
      * Omitting it mounts an unauthenticated, unbounded-write endpoint, so
-     * doing so logs a one-time warning (per handler) unless `silent`/`public`
+     * doing so logs a one-time warning (per handler) unless `public`
      * says the omission is intentional.
      */
     authorize?: (context: UploadAuthzContext) => UploadAuthorizeResult<Context> | Promise<UploadAuthorizeResult<Context>>;
@@ -262,8 +262,6 @@ interface CreateUploadHandlerOptions<Context = unknown> {
      */
     public?: boolean;
 
-    /** Suppress the one-time default-open-authorize warning. Alias of `public`. */
-    silent?: boolean;
     /** The storage provider the bytes land in (R2 in prod, memory in tests). */
     storage: UploadStorage;
 }
@@ -390,32 +388,21 @@ const putTargetExists = async (id: string, storage: UploadStorage): Promise<bool
  *
  * Why not lean on `@visulima/storage` itself? Its `UploadOptions.maxFileSize`
  * only bounds the multipart-form parser (protocol `"multipart"`); the
- * `"tus"`/`"chunked-rest"` protocols instead validate against the storage
- * provider's own `maxUploadSize` — captured into a validator closure once, at
- * STORAGE construction time. `createUploadHandler` receives an
- * already-constructed `storage`, so it cannot tighten that cap after the
- * fact; this pre-check is what actually enforces `maxFileSize` for those two
- * protocols.
+ * `"tus"`/`"chunked-rest"` protocols validate against the storage provider's
+ * own `maxUploadSize`, captured when the STORAGE is constructed, which
+ * `createUploadHandler` cannot tighten afterwards.
  *
- * Each protocol declares the total in its own header, so all three are read and
- * the LARGEST is checked. TUS's create (`POST`) uses `Upload-Length`. A chunked
- * REST create sends `X-Chunked-Upload: true` with the total in `X-Total-Size`
- * and a zero (or absent) `Content-Length`, since the create carries no body —
- * reading `Content-Length` alone let every chunked-REST upload past the cap.
- * Single-shot REST requests carry the size in `Content-Length`. Taking the
- * largest rather than the first present means a request that declares a small
- * total beside a large body cannot pick the lenient header.
+ * `Upload-Length` (TUS create), `X-Total-Size` (chunked REST create, which has
+ * no body) and `Content-Length` (single-shot REST) are all read and the LARGEST
+ * wins, so a small total beside a large body cannot pick the lenient header.
  *
- * Deliberately skipped for `"multipart"`: there, `Content-Length` covers the
- * whole multipart body (boundaries + field headers, not just file bytes), so
- * comparing it to `maxFileSize` would false-reject a file that's actually
- * within the cap — the library's own accurate `maxFileSize` forwarding
- * already covers that protocol.
+ * Skipped for `"multipart"`: its `Content-Length` covers boundaries and field
+ * headers too, which would false-reject a file within the cap, and the
+ * library's own `maxFileSize` already covers that protocol.
  *
- * A TUS create with `Upload-Defer-Length` declares no total, so this check
- * could not bound it; the TUS route policy refuses that header instead.
+ * A TUS create with `Upload-Defer-Length` declares no total; the TUS route
+ * policy refuses that header instead.
  */
-
 const declaredUploadSize = (request: Request, protocol: UploadProtocol): number | undefined => {
     if (protocol === "multipart") {
         return undefined;
@@ -685,12 +672,12 @@ const createUploadHandler = <Context = unknown>(options: CreateUploadHandlerOpti
 
     const { authorize, maxFileSizeFor } = options;
 
-    if (authorize === undefined && !options.silent && !options.public) {
+    if (authorize === undefined && !options.public) {
         // One-time warning per handler instance — mirrors `@lunora/notify`'s
         // one-time unsafe-default warn (`packages/notify/src/notify.ts`).
         // eslint-disable-next-line no-console -- one-time misconfiguration warning, mirrors other unsafe-default fallbacks
         console.warn(
-            "@lunora/storage: createUploadHandler() has no `authorize` — this mounts an unauthenticated, unbounded-write endpoint. Pass an RLS `authorize` gate, or set `public: true` (or `silent: true`) to confirm this bucket is intentionally open.",
+            "@lunora/storage: createUploadHandler() has no `authorize` — this mounts an unauthenticated, unbounded-write endpoint. Pass an RLS `authorize` gate, or set `public: true` to confirm this bucket is intentionally open.",
         );
     }
 

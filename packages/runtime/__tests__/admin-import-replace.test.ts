@@ -274,9 +274,10 @@ const closeCluster = (): void => {
     }
 };
 
-describe("admin import — single-request replace", () => {
-    afterEach(closeCluster);
+// eslint-disable-next-line vitest/require-top-level-describe -- shared by every describe in this file
+afterEach(closeCluster);
 
+describe("admin import — single-request replace", () => {
     it("rewinds every shard and the global plane to exactly the imported rows", async () => {
         expect.assertions(4);
 
@@ -522,8 +523,6 @@ describe("admin import — single-request replace", () => {
 });
 
 describe("admin import — staged replace", () => {
-    afterEach(closeCluster);
-
     it("stages batches without touching the data, then swaps every shard in at commit", async () => {
         expect.assertions(7);
 
@@ -758,8 +757,6 @@ describe("admin import — staged replace", () => {
 });
 
 describe("admin import — staged replace of a bucket the worker does not declare", () => {
-    afterEach(closeCluster);
-
     it("refuses the record at staging, so the commit never prunes the default bucket", async () => {
         expect.assertions(3);
 
@@ -786,8 +783,6 @@ describe("admin import — staged replace of a bucket the worker does not declar
 });
 
 describe("admin import — staged replace of a record that names no bucket", () => {
-    afterEach(closeCluster);
-
     it("keeps the object in the default bucket it was written to, and prunes only the rest", async () => {
         expect.assertions(2);
 
@@ -813,8 +808,6 @@ describe("admin import — staged replace of a record that names no bucket", () 
 });
 
 describe("admin import — staged replace of a section its header does not declare", () => {
-    afterEach(closeCluster);
-
     it("refuses the record at staging rather than dropping it unread at a commit that reports success", async () => {
         expect.assertions(3);
 
@@ -840,8 +833,6 @@ describe("admin import — staged replace of a section its header does not decla
 });
 
 describe("admin import — staged replace with an auth row the store refuses", () => {
-    afterEach(closeCluster);
-
     it("refuses the commit before any shard is written, so a retry never meets a partial restore", async () => {
         expect.assertions(3);
 
@@ -875,8 +866,6 @@ const statusOf = async (pending: Promise<Response>): Promise<number> => {
 };
 
 describe("admin import and export — the auth section needs the root admin token", () => {
-    afterEach(closeCluster);
-
     /** The revocation store a named token needs; nothing is ever revoked here. */
     const revocations: ShardNamespaceLike = {
         get: () => {
@@ -1305,8 +1294,6 @@ describe("admin import and export — the auth section needs the root admin toke
 });
 
 describe("admin import — concurrent commits of one session", () => {
-    afterEach(closeCluster);
-
     it("refuses a second commit while the first runs a step, so it never prunes keys from records the first dropped", async () => {
         expect.assertions(3);
 
@@ -1415,8 +1402,6 @@ const stageLines = async (worker: ReturnType<typeof createWorker>, session: stri
 };
 
 describe("admin import — staged replace of chunked sections", () => {
-    afterEach(closeCluster);
-
     // Moves 32 MiB through export, sealed staging and a multipart commit, all production code: 1.2 s locally, 4.3 s
     // under v8 coverage, and CI's coverage leg ran these files about 15 times slower again, past 60 s. Timing out also
     // leaks this test's work into the next one, which then counts that work's assertions as its own.
@@ -1657,8 +1642,6 @@ describe("admin import — staged replace of chunked sections", () => {
 });
 
 describe("admin import — staged replace fails closed", () => {
-    afterEach(closeCluster);
-
     it("refuses to commit a session whose batch never finished", async () => {
         expect.assertions(4);
 

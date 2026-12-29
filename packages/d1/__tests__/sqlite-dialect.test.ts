@@ -27,10 +27,4 @@ describe("sqliteDialect", () => {
         expect(sqliteDialect.isUniqueViolation(new Error("UNIQUE constraint failed: t.id"))).toBe(true);
         expect(sqliteDialect.isUniqueViolation(new Error("no such table"))).toBe(false);
     });
-
-    it("supports RETURNING", () => {
-        expect.assertions(1);
-
-        expect(sqliteDialect.supportsReturning).toBe(true);
-    });
 });

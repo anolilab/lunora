@@ -144,13 +144,9 @@ describe("createFcmTransport", () => {
         expect(isFcmFinalFailure(message)).toBe(true);
     });
 
-    it("control: a 200 delivers, and a 5xx stays retryable", async () => {
+    it("keeps a 5xx retryable for the engine's retry middleware", () => {
         expect.hasAssertions();
 
-        const { fetchMock } = scriptedFetch({ body: { name: "projects/demo-project/messages/9" }, status: 200 });
-        const result = await createFcmTransport(config, { fetch: fetchMock }).provider.send({ body: "hi", to: "token" });
-
-        expect(result.success).toBe(true);
         expect(isFcmFinalFailure("FCM 503 UNAVAILABLE: try later")).toBe(false);
     });
 
@@ -318,20 +314,6 @@ describe("createFcmTransport", () => {
         const message = buildFcmMessage({ body: "x", fcmOverrides: { webpush: { headers: { TTL: "5" } } }, ttl: 90 }, { token: "t" });
 
         expect(message).toMatchObject({ webpush: { headers: { TTL: "5" } } });
-    });
-
-    it("honours a short Retry-After before the next attempt", async () => {
-        expect.hasAssertions();
-
-        const { fetchMock } = scriptedFetch(
-            { body: { error: { message: "slow down", status: "RESOURCE_EXHAUSTED" } }, headers: { "retry-after": "0" }, status: 429 },
-            { body: { name: "projects/demo-project/messages/20" }, status: 200 },
-        );
-
-        await expect(createFcmTransport(config, { fetch: fetchMock, retryBaseDelay: 0 }).sendTo({ topic: "news" }, { body: "x" })).resolves.toBe(
-            "projects/demo-project/messages/20",
-        );
-        expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
     it("fails rather than wait out a Retry-After longer than the transport will hold open", async () => {

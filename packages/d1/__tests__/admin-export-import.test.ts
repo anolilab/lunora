@@ -96,20 +96,20 @@ const mergedSchema: SchemaLike = {
 let harness: ReturnType<typeof createD1Exec>;
 let writer: DatabaseWriterLike;
 
+const SETTINGS_DDL = `CREATE TABLE "settings" (
+    "id" TEXT PRIMARY KEY,
+    "_creationTime" INTEGER NOT NULL,
+    "_version" INTEGER,
+    "name" TEXT,
+    "nickname" TEXT,
+    "note" TEXT,
+    "value" TEXT
+)`;
+
 describe("d1 admin export/import globals", () => {
     beforeEach(() => {
         harness = createD1Exec();
-        harness.ddl(
-            `CREATE TABLE "settings" (
-            "id" TEXT PRIMARY KEY,
-            "_creationTime" INTEGER NOT NULL,
-            "_version" INTEGER,
-            "name" TEXT,
-            "nickname" TEXT,
-            "note" TEXT,
-            "value" TEXT
-        )`,
-        );
+        harness.ddl(SETTINGS_DDL);
 
         writer = createD1ContextDatabase({ clock: () => FIXED_CLOCK, exec: harness.exec, schema });
     });
@@ -299,12 +299,7 @@ describe("d1 admin export/import globals", () => {
         it("reports a row with no usable `table` as BAD_ROW rather than skipping it", async () => {
             expect.assertions(3);
 
-            // The global/shard routing check ran first, so
-            // `schema.tables[undefined]?.shardMode?.kind !== "global"` bucketed a
-            // corrupt row as "shard-local, not mine". The import then reported
-            // success with zero errors and an operator could not tell a malformed
-            // line from a legitimately-elsewhere one. The shard-engine twin
-            // reports BAD_ROW for the identical input.
+            // The global/shard routing check must not bucket a row with an unknown `table` as "shard-local, not mine".
             const result = await importGlobalRows(writer, schema, {
                 rows: [{ doc: { _id: "s1", name: "theme", value: "dark" } } as never, { doc: { _id: "s2" }, table: 123 } as never],
             });
@@ -343,14 +338,7 @@ describe("d1 admin export/import globals", () => {
             expect(result.errors[0]).toMatchObject({ code: "VALIDATION_ERROR", table: "settings" });
         });
 
-        /**
-         * A `.global()` table stores real columns, so a key it does not declare
-         * has nowhere to go — the writer dropped it and the import still answered
-         * `{"conflicts":0,"errors":[],"inserted":{"settings":1}}`. A snapshot
-         * taken before a `title → heading` rename therefore restored as
-         * `{"heading": null}` and reported success. The shard twin errors with
-         * `unexpected field "…"` on the identical input; this half now does too.
-         */
+        // A `.global()` table stores real columns, so dropping an undeclared key (e.g. after a rename) would lose data silently.
         it("rejects a field the table does not declare rather than dropping it and reporting success", async () => {
             expect.assertions(3);
 
@@ -568,56 +556,7 @@ describe("d1 admin export/import globals", () => {
             fresh.close();
         });
 
-        it("roundtrip: export then re-import into a fresh D1 produces identical rows", async () => {
-            expect.assertions(3);
-
-            await writer.insert("settings", { _id: "s1", name: "theme", value: "dark" }, { allowExplicitId: true });
-            await writer.insert("settings", { _id: "s2", name: "lang", value: "en" }, { allowExplicitId: true });
-
-            const exported: unknown[] = [];
-
-            for await (const row of exportGlobalRows(harness.exec, schema, {})) {
-                exported.push(row);
-            }
-
-            const fresh = createD1Exec();
-
-            fresh.ddl(
-                `CREATE TABLE "settings" (
-                "id" TEXT PRIMARY KEY,
-                "_creationTime" INTEGER NOT NULL,
-                "_version" INTEGER,
-                "name" TEXT,
-                "nickname" TEXT,
-                "note" TEXT,
-                "value" TEXT
-            )`,
-            );
-
-            const freshWriter = createD1ContextDatabase({ clock: () => FIXED_CLOCK, exec: fresh.exec, schema });
-
-            const result = await importGlobalRows(freshWriter, schema, {
-                rows: exported as { doc: Record<string, unknown>; table: string }[],
-            });
-
-            expect(result.inserted).toEqual({ settings: 2 });
-            expect(result.errors).toEqual([]);
-
-            const reload = await freshWriter.get("settings", "s1");
-
-            expect(reload).toMatchObject({ name: "theme", value: "dark" });
-
-            fresh.close();
-        });
-
-        /*
-         * A `.global()` table stores real columns, so an unset `v.optional(...)`
-         * field is a SQL NULL — which the export decoder emitted as
-         * `"nickname": null` and the importer then fed to
-         * `optional(string).parse(null)`. That throws, so EVERY row that simply
-         * had no value for an optional column was reported as a validation error
-         * and silently missing from the restored table.
-         */
+        // An unset optional column is a SQL NULL: exporting it as `null` makes `optional(string).parse(null)` throw on import.
         it("round-trips a row whose optional column was never set", async () => {
             expect.assertions(4);
 
@@ -634,17 +573,7 @@ describe("d1 admin export/import globals", () => {
 
             const fresh = createD1Exec();
 
-            fresh.ddl(
-                `CREATE TABLE "settings" (
-                "id" TEXT PRIMARY KEY,
-                "_creationTime" INTEGER NOT NULL,
-                "_version" INTEGER,
-                "name" TEXT,
-                "nickname" TEXT,
-                "note" TEXT,
-                "value" TEXT
-            )`,
-            );
+            fresh.ddl(SETTINGS_DDL);
 
             const freshWriter = createD1ContextDatabase({ clock: () => FIXED_CLOCK, exec: fresh.exec, schema });
             const result = await importGlobalRows(freshWriter, schema, { rows: exported });
@@ -686,17 +615,7 @@ describe("d1 admin export/import globals", () => {
 
             const fresh = createD1Exec();
 
-            fresh.ddl(
-                `CREATE TABLE "settings" (
-                "id" TEXT PRIMARY KEY,
-                "_creationTime" INTEGER NOT NULL,
-                "_version" INTEGER,
-                "name" TEXT,
-                "nickname" TEXT,
-                "note" TEXT,
-                "value" TEXT
-            )`,
-            );
+            fresh.ddl(SETTINGS_DDL);
 
             const freshWriter = createD1ContextDatabase({ clock: () => FIXED_CLOCK, exec: fresh.exec, schema });
             const result = await importGlobalRows(freshWriter, schema, { rows: exported });
@@ -710,11 +629,7 @@ describe("d1 admin export/import globals", () => {
             fresh.close();
         });
 
-        // Plan 118: the insert-failure catch now routes through `toErrorBody`
-        // instead of embedding a caught error's raw `.code`/`.message` directly —
-        // pin that an unrecognized throw (no D1 driver error here carries a
-        // `LunoraError`-shaped code/status) is redacted rather than leaking raw
-        // error text into the admin import response.
+        // An error without a `LunoraError` shape must be redacted, not echoed into the admin import response.
         it("an unrecognized insert failure is redacted instead of leaking the raw error message", async () => {
             expect.assertions(2);
 

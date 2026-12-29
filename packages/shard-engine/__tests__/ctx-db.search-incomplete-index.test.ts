@@ -5,6 +5,7 @@ import type { DatabaseWriterLike, SchemaLike } from "../src/ctx-db";
 import { backfillSearchIndexes, createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
 import { searchIndexCoversTable } from "../src/ctx-db-backfill";
 import { SEARCH_STATE_TABLE } from "../src/ctx-db-search-state";
+import FTS5_IN_BUILD from "./_helpers/fts5-in-build";
 import createSqliteExec from "./_helpers/node-sqlite";
 
 /**
@@ -28,21 +29,6 @@ import createSqliteExec from "./_helpers/node-sqlite";
  * and — the reason the reader refuses rather than falling back to the scan — that
  * the scan is NOT an equivalent answer at this scale.
  */
-
-/** Whether this Node build's `node:sqlite` carries the FTS5 module (22.14 does not, 22.23 and 24 do). */
-const FTS5_IN_BUILD = ((): boolean => {
-    const probe = createSqliteExec();
-
-    try {
-        probe.raw(`CREATE VIRTUAL TABLE "__fts5_build_probe__" USING fts5(x)`);
-
-        return true;
-    } catch {
-        return false;
-    } finally {
-        probe.close();
-    }
-})();
 
 /**
  * Rows to seed. Comfortably past two 500-row backfill pages AND past
@@ -133,7 +119,6 @@ const writerFor = (schema: SchemaLike): DatabaseWriterLike => {
     });
 };
 
-/** How many rows the companion currently holds — the index's coverage, independent of any analyzer. */
 /** Indexed documents — the companion also holds a text-less sentinel row with an empty id. */
 const indexedRows = (): number =>
     Number(
@@ -188,9 +173,8 @@ describe("search over a still-backfilling index", () => {
 
             await seedThenDeployIndex();
 
-            // Both needles exist and both match. The prefix holds `t100` and not
-            // `t1100`, so the pre-fix reader answered `["t100"]` — a complete-looking
-            // result set silently missing half its matches.
+            // Both needles exist and both match, but the prefix holds only `t100`: answering from it would be a
+            // complete-looking result set silently missing half its matches.
             await expect(searchTitles("needle")).rejects.toThrow(/still backfilling/u);
 
             // Proof the prefix is real and partial: migration indexed rows 1-500 and
@@ -288,16 +272,14 @@ describe("search over a still-backfilling index", () => {
             backfillSearchIndexes(harness.sql, indexedSchema);
 
             // A COMPLETE index over `body`, then a deploy that points it at
-            // `title`. The companion still holds a row per document — but the text
-            // in those rows is the body, so `covered` latching on the finished
-            // `body` walk had the reader answer a `title` search with `body`
-            // matches for the whole re-walk. That is not stale analysis; it is a
-            // different column's answer.
+            // `title`. The companion still holds a row per document, but the text
+            // in those rows is the body: the finished `body` walk must not count as
+            // covering `title`. That is not stale analysis; it is a different
+            // column's answer.
             runShardMigrations(harness.sql, refieldedSchema);
 
             expect(indexedRows()).toBe(ROW_COUNT);
-            // `needle` is in the BODY of two rows and in no title at all, so this
-            // answered a title search with body matches from past the re-walk's cursor.
+            // `needle` is in the BODY of two rows and in no title at all, so any match here is a body match.
             await expect(searchTitles("needle", refieldedSchema)).rejects.toThrow(/still backfilling/u);
             expect(searchIndexCoversTable(harness.sql, "docs", refieldedSchema.tables["docs"]!.searchIndexes![0]!)).toBe(false);
         });

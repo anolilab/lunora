@@ -131,10 +131,6 @@ const IDEMPOTENCY_CONFLICT_STATUS = 409;
  * retry only dead-letters the message and a wrong drop loses it.
  */
 const isRetryableProviderError = (rawError: unknown): boolean => {
-    if (!(rawError instanceof Error)) {
-        return true;
-    }
-
     const status = providerStatusOf(rawError);
 
     if (status !== undefined && status >= 100 && status <= 599) {

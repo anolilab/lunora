@@ -221,6 +221,21 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
         syncGlobals,
     } = deps;
 
+    /** POST behind the admin bearer: the method is answered first, then the gate, before `handler` reads anything. */
+    const adminPost =
+        (handler: (request: Request, env: unknown) => Promise<Response>) =>
+        async (request: Request, env: unknown): Promise<Response> => {
+            const wrongMethod = methodGuard(request, ["POST"]);
+
+            if (wrongMethod) {
+                return wrongMethod;
+            }
+
+            assertAdmin(request);
+
+            return await handler(request, env);
+        };
+
     // An import learns what it carries only from its body (or, at commit, from the staged manifest).
     const importGate =
         (request: Request): AuthorizeImport =>
@@ -232,15 +247,7 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
             authTableGate.assertAllowed(request, tables);
         };
 
-    const handleExport = async (request: Request, env: unknown): Promise<Response> => {
-        const wrongMethod = methodGuard(request, ["POST"]);
-
-        if (wrongMethod) {
-            return wrongMethod;
-        }
-
-        assertAdmin(request);
-
+    const handleExport = adminPost(async (request, env) => {
         const body = await parseExportBody(request);
         // A whole-deployment export carries the default sections (never `auth`,
         // which must be asked for by name); one that names tables carries none
@@ -308,7 +315,7 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
         });
 
         return new Response(stream, { headers: { "content-type": "application/x-ndjson" }, status: 200 });
-    };
+    });
 
     /**
      * Streaming-export feed (Fivetran/Airbyte-style). The caller posts a
@@ -331,15 +338,7 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
      * `.global()` changelog archive, so nothing seals a fork with no consumer
      * present. `globalCursor` stays a bare integer.
      */
-    const handleCdcSync = async (request: Request, env: unknown): Promise<Response> => {
-        const wrongMethod = methodGuard(request, ["POST"]);
-
-        if (wrongMethod) {
-            return wrongMethod;
-        }
-
-        assertAdmin(request);
-
+    const handleCdcSync = adminPost(async (request, env) => {
         const raw = await readJsonBodyWithLimit(request);
         const cursors = typeof raw["cursors"] === "object" && raw["cursors"] !== null ? (raw["cursors"] as Record<string, number>) : {};
         const epochs = typeof raw["epochs"] === "object" && raw["epochs"] !== null ? (raw["epochs"] as Record<string, string>) : {};
@@ -365,7 +364,7 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
         const global = page && { ...page, changes: authTableGate.readableChanges(request, page.changes) };
 
         return Response.json({ global, shards: shardResult.shards }, { status: 200 });
-    };
+    });
 
     /**
      * Turn-key incremental-sync source for warehouse connectors (Fivetran custom
@@ -393,15 +392,7 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
      * "caught up" for good. Any other failure (a timeout, a transport error) leaves
      * the shard's position where it was, and the next sync reads it again.
      */
-    const handleConnectorSync = async (request: Request, env: unknown): Promise<Response> => {
-        const wrongMethod = methodGuard(request, ["POST"]);
-
-        if (wrongMethod) {
-            return wrongMethod;
-        }
-
-        assertAdmin(request);
-
+    const handleConnectorSync = adminPost(async (request, env) => {
         const raw = await readJsonBodyWithLimit(request);
         const state = decodeConnectorCursor(raw["cursor"]);
         const limit = typeof raw["limit"] === "number" && raw["limit"] > 0 ? raw["limit"] : undefined;
@@ -466,7 +457,7 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
         const page: ConnectorSyncPage = { changes, hasMore, nextCursor };
 
         return Response.json(page, { status: 200 });
-    };
+    });
 
     /**
      * Replay endpoint (`POST /_lunora/admin/apply`) for a connector replaying a
@@ -477,15 +468,7 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
      * plus optional `globalChanges`. Applies them via `applyCdcChanges` and
      * returns the counts.
      */
-    const handleApplyCdc = async (request: Request, env: unknown): Promise<Response> => {
-        const wrongMethod = methodGuard(request, ["POST"]);
-
-        if (wrongMethod) {
-            return wrongMethod;
-        }
-
-        assertAdmin(request);
-
+    const handleApplyCdc = adminPost(async (request, env) => {
         const raw = await readJsonBodyWithLimit(request);
         const rawBatches = Array.isArray(raw["batches"]) ? raw["batches"] : [];
         const batches = rawBatches
@@ -511,7 +494,7 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
         const globalApplied = globalChanges.length > 0 && applyGlobals ? await applyGlobals({ changes: globalChanges }) : 0;
 
         return Response.json({ applied: shardResult.applied + globalApplied, failed: shardResult.failed, ok: shardResult.ok }, { status: 200 });
-    };
+    });
 
     /**
      * Which tables a replace import replaces, or `undefined` for an append.
@@ -576,18 +559,10 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
             return Response.json(replaced, { status: 502 });
         }
 
-        return Response.json(replaced, { headers: { "content-type": "application/json" }, status: replaced.failed.length > 0 ? 207 : 200 });
+        return Response.json(replaced, { status: replaced.failed.length > 0 ? 207 : 200 });
     };
 
-    const handleImport = async (request: Request, env: unknown): Promise<Response> => {
-        const wrongMethod = methodGuard(request, ["POST"]);
-
-        if (wrongMethod) {
-            return wrongMethod;
-        }
-
-        assertAdmin(request);
-
+    const handleImport = adminPost(async (request, env) => {
         const { searchParams } = new URL(request.url);
         // `?dryRun=true` checks the body and reports what it would reject, writing nothing.
         const dryRun = searchParams.get("dryRun") === "true";
@@ -638,11 +613,8 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
         // Answering 200 there makes a partial write indistinguishable from a clean
         // one to every client that checks the status code and nothing else — 207
         // Multi-Status says "read the body", which is exactly the situation.
-        return Response.json(body, {
-            headers: { "content-type": "application/json" },
-            status: result.failed.length > 0 ? 207 : 200,
-        });
-    };
+        return Response.json(body, { status: result.failed.length > 0 ? 207 : 200 });
+    });
 
     /** The `{ session }` body of a commit / abort. */
     const readSession = async (request: Request): Promise<string> => {
@@ -662,15 +634,7 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
      * nothing was written, abort it; 502 `partial` when a step failed after
      * others landed — send the commit again.
      */
-    const handleImportCommit = async (request: Request, env: unknown): Promise<Response> => {
-        const wrongMethod = methodGuard(request, ["POST"]);
-
-        if (wrongMethod) {
-            return wrongMethod;
-        }
-
-        assertAdmin(request);
-
+    const handleImportCommit = adminPost(async (request, env) => {
         const session = await readSession(request);
         const { headers: forwardedHeaders } = await resolveForwardContext(request, env);
         const result = await importSession.commit(forwardedHeaders, session, importGate(request));
@@ -678,23 +642,15 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
         const status: number = ({ committed: 200, partial: 502, refused: 409 } as Record<string, number | undefined>)[result.status] ?? 500;
 
         return Response.json(result, { status });
-    };
+    });
 
     /** `POST /_lunora/admin/import/abort` `{ session }`: drop a staged replace that has not begun committing (409 once it has). */
-    const handleImportAbort = async (request: Request, env: unknown): Promise<Response> => {
-        const wrongMethod = methodGuard(request, ["POST"]);
-
-        if (wrongMethod) {
-            return wrongMethod;
-        }
-
-        assertAdmin(request);
-
+    const handleImportAbort = adminPost(async (request, env) => {
         const session = await readSession(request);
         const { headers: forwardedHeaders } = await resolveForwardContext(request, env);
 
         return Response.json(await importSession.abort(forwardedHeaders, session), { status: 200 });
-    };
+    });
 
     /**
      * Drive one drain pass of the continuous CDC export tap (plan 170) for a named
@@ -707,15 +663,7 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
      * result (`delivered`, `cursors`, `failures`, `hasMore`, `shards`). Intended to
      * be poked by a cron or an external scheduler; safe to call repeatedly.
      */
-    const handleExportTapRun = async (request: Request, env: unknown): Promise<Response> => {
-        const wrongMethod = methodGuard(request, ["POST"]);
-
-        if (wrongMethod) {
-            return wrongMethod;
-        }
-
-        assertAdmin(request);
-
+    const handleExportTapRun = adminPost(async (request, env) => {
         if (exportSinks === undefined || Object.keys(exportSinks).length === 0 || exportCursorStore === undefined) {
             throw new LunoraError("Export-tap endpoint requires `exportSinks` + `exportCursorStore` on the worker", {
                 code: "EXPORT_TAP_NOT_CONFIGURED",
@@ -752,8 +700,8 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
             tables: probeTables,
         });
 
-        return Response.json(result, { headers: { "content-type": "application/json" }, status: 200 });
-    };
+        return Response.json(result, { status: 200 });
+    });
 
     return {
         [APPLY_PATH]: handleApplyCdc,

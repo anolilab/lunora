@@ -31,13 +31,14 @@ const schema: SchemaLike = {
 let harness: ReturnType<typeof createSqliteExec>;
 const alarmBox: { scheduled: null | number } = { scheduled: null };
 
-const makeState = (): ShardDOState => {
+/** Tracks accepted sockets so a global-shape subscription is visible to `pollGlobalShapes`. */
+const makeStateWithSockets = (sockets: FakeWebSocket[]): ShardDOState => {
     return {
-        acceptWebSocket() {
-            /* no sockets in this tier */
+        acceptWebSocket(ws) {
+            sockets.push(ws as unknown as FakeWebSocket);
         },
         getWebSockets() {
-            return [];
+            return sockets as unknown as WebSocket[];
         },
         storage: {
             setAlarm(scheduledTime) {
@@ -49,6 +50,8 @@ const makeState = (): ShardDOState => {
         },
     };
 };
+
+const makeState = (): ShardDOState => makeStateWithSockets([]);
 
 /** A shard whose `pollExternalSources` materializes an in-memory tenant slice — the role codegen fills with a Hyperdrive read. */
 class SourcedShard extends ShardDO {
@@ -143,26 +146,6 @@ const createFakeWebSocket = (): FakeWebSocket => {
         sent: [],
         serializeAttachment(value: unknown) {
             this.attachment = value as SocketAttachment | undefined;
-        },
-    };
-};
-
-/** State factory for {@link SourcedAndGlobalShard} — unlike {@link makeState}, it tracks accepted sockets so a global-shape subscription is visible to `pollGlobalShapes`. */
-const makeStateWithSockets = (sockets: FakeWebSocket[]): ShardDOState => {
-    return {
-        acceptWebSocket(ws) {
-            sockets.push(ws as unknown as FakeWebSocket);
-        },
-        getWebSockets() {
-            return sockets as unknown as WebSocket[];
-        },
-        storage: {
-            setAlarm(scheduledTime) {
-                alarmBox.scheduled = typeof scheduledTime === "number" ? scheduledTime : scheduledTime.getTime();
-
-                return Promise.resolve();
-            },
-            sql: harness.sql as unknown as ShardDOState["storage"]["sql"],
         },
     };
 };

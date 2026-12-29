@@ -1,6 +1,7 @@
+import { envOptionalPositiveInt } from "@lunora/shard-engine";
 import { describe, expect, it } from "vitest";
 
-import { parseApplyCdcArgs, parsePositiveInt } from "../src/admin-rpc-args";
+import { parseApplyCdcArgs } from "../src/admin-rpc-args";
 
 describe(parseApplyCdcArgs, () => {
     it.each([null, undefined, 3, "x", []])("rejects a %s entry as BAD_REQUEST, not a TypeError", (entry) => {
@@ -10,7 +11,7 @@ describe(parseApplyCdcArgs, () => {
     });
 });
 
-describe(parsePositiveInt, () => {
+describe("request log retention parsing", () => {
     it.each([
         ["42", 42],
         [" 7 ", 7],
@@ -23,6 +24,6 @@ describe(parsePositiveInt, () => {
     ])("reads %j as %j", (raw, expected) => {
         expect.assertions(1);
 
-        expect(parsePositiveInt(raw)).toBe(expected);
+        expect(envOptionalPositiveInt({ LUNORA_REQUEST_LOG_RETENTION: raw }, "LUNORA_REQUEST_LOG_RETENTION")).toBe(expected);
     });
 });

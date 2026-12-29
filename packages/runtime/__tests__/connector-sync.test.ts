@@ -223,12 +223,9 @@ describe("connector sync endpoint", () => {
     });
 
     it("forwards `defaultShardKey` so a root-DO app is synced instead of fanning out to nothing", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
-        // A registry only knows the keys registered for `.shardBy(...)` tables, so
-        // a plain root-DO app discovers `[]`. Without the fallback this route
-        // returned `200 { changes: [], hasMore: false }` — a warehouse connector
-        // reads "caught up" forever against a full database.
+        // A root-DO app discovers no shard keys, so without the fallback the connector reads "caught up" forever.
         const { orchestrateCdcSync, worker } = createSyncWorker({
             logs: { __root__: [{ doc: { _id: "m1" }, id: "m1", op: "insert", seq: 1, table: "messages" }] },
         });
@@ -236,17 +233,12 @@ describe("connector sync endpoint", () => {
         await syncPage(worker, { tables: ["messages"] });
 
         expect(orchestrateCdcSync.mock.calls[0]?.[1].defaultShardKey).toBe("__root__");
-        // Same fallback the sibling `/sync` route has always passed.
-        expect(orchestrateCdcSync).toHaveBeenCalledTimes(1);
     });
 
     it("reports hasMore on a full shard page when the caller passed no `limit`", async () => {
         expect.assertions(2);
 
-        // `limit` is optional and the shard clamps an absent one to 1000, so
-        // comparing the page length against `undefined` claimed "caught up" while
-        // a full page was pending: a cron poking this route with no limit drained
-        // 1000 rows per tick out of an arbitrarily large backlog.
+        // The shard clamps an absent `limit` to 1000, so `hasMore` must compare against that, not `undefined`.
         const { worker } = createSyncWorker({
             logs: {
                 c1: Array.from({ length: 1200 }, (_value, index) => {

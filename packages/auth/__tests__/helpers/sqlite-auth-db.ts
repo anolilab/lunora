@@ -52,6 +52,47 @@ const runInTransaction = async (database: DatabaseSync, statements: ReadonlyArra
     }
 };
 
+interface FakeD1Statement {
+    all: () => Promise<{ results: Record<string, unknown>[] }>;
+    bind: (...bound: unknown[]) => FakeD1Statement;
+    query: string;
+    run: () => Promise<void>;
+    values: unknown[];
+}
+
+interface FakeD1 {
+    batch: (statements: FakeD1Statement[]) => Promise<void>;
+    prepare: (query: string) => FakeD1Statement;
+}
+
+/** A D1 binding over a real `node:sqlite` database: statements execute, so a missing table fails as it does on D1. */
+const fakeD1 = (database: DatabaseSync): FakeD1 => {
+    const statement = (query: string, values: unknown[] = []): FakeD1Statement => {
+        return {
+            all: async (): Promise<{ results: Record<string, unknown>[] }> => {
+                return { results: database.prepare(query).all(...(values as never[])) };
+            },
+            bind: (...bound: unknown[]) => statement(query, bound),
+            query,
+            run: async (): Promise<void> => {
+                database.prepare(query).run(...(values as never[]));
+            },
+            values,
+        };
+    };
+
+    return {
+        batch: async (statements) =>
+            runInTransaction(
+                database,
+                statements.map(({ query, values }) => {
+                    return { params: values, sql: query };
+                }),
+            ),
+        prepare: (query: string) => statement(query),
+    };
+};
+
 /** SQLite column affinity for a better-auth field type — `date` is REAL, as Lunora's own DDL declares `v.date()`. */
 const affinity = (type: ReadonlyArray<string> | string): string => {
     if (type === "number" || type === "date") {
@@ -86,4 +127,4 @@ const materialiseAuthSchema = (database: DatabaseSync, options: LunoraAuthOption
     }
 };
 
-export { executorFor, materialiseAuthSchema, runInTransaction };
+export { executorFor, fakeD1, materialiseAuthSchema, runInTransaction };

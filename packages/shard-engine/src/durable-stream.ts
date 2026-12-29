@@ -34,7 +34,7 @@ import type { ErrorBody } from "@lunora/errors";
 import { sql as dsql } from "drizzle-orm";
 
 import type { SqlExec } from "./ctx-db";
-import { runDrizzle } from "./do-exec";
+import { addMissingColumns, runDrizzle } from "./do-exec";
 
 const STREAM_RUNS_TABLE = "__stream_runs";
 const STREAM_CHUNKS_TABLE = "__stream_chunks";
@@ -93,21 +93,7 @@ const migrateDurableStreams = (sql: SqlExec): void => {
         )`,
     );
 
-    // A table created by an earlier build lacks the failure's detail columns, and `CREATE TABLE IF NOT EXISTS` will not
-    // add them. Pragma-checked rather than blindly ALTERed: this runs on every cold start, and an ALTER
-    // that raises "duplicate column" each time is a failed statement per wake. Same shape as
-    // `ctx-db-search-state.ts`.
-    const columns = new Set(
-        runDrizzle<{ name: string }>(sql, dsql`PRAGMA table_info(${dsql.identifier(STREAM_RUNS_TABLE)})`)
-            .toArray()
-            .map((column) => column.name),
-    );
-
-    for (const column of ["docs_url", "hint", "why"]) {
-        if (!columns.has(column)) {
-            runDrizzle(sql, dsql`ALTER TABLE ${dsql.identifier(STREAM_RUNS_TABLE)} ADD COLUMN ${dsql.identifier(column)} TEXT`);
-        }
-    }
+    addMissingColumns(sql, STREAM_RUNS_TABLE, { docs_url: "TEXT", hint: "TEXT", why: "TEXT" });
 
     runDrizzle(
         sql,
@@ -170,12 +156,8 @@ const readStreamRun = (sql: SqlExec, runKey: string): DurableStreamRun | undefin
 };
 
 /**
- * Drop every chunk under a run key.
- *
- * All three reclamation paths — a fresh claim, an explicit delete, and a
- * terminal whose run row a sweep already took — need exactly this, and each
- * carried its own copy. The sweep's own delete is deliberately NOT one of them:
- * it is scoped by a subselect over `__stream_runs` and takes many keys at once.
+ * Drop every chunk under a run key. The sweep does not use this: its delete is
+ * scoped by a subselect over `__stream_runs` and takes many keys at once.
  */
 const deleteStreamChunks = (sql: SqlExec, runKey: string): void => {
     runDrizzle(sql, dsql`DELETE FROM ${dsql.identifier(STREAM_CHUNKS_TABLE)} WHERE run_key = ${runKey}`);

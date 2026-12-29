@@ -92,32 +92,11 @@ const hashInput = (input: unknown): number => {
 
 /**
  * Override the global hash salt so generated values shift to a different (but
- * still deterministic) mapping. Accepts a string secret or a {@link Uint32Array}
- * key. Pass `0` / an empty string to reset.
+ * still deterministic) mapping. Pass `0` to reset.
  */
-const setHashKey = (key: number | string | Uint32Array): void => {
-    if (typeof key === "number") {
-        // eslint-disable-next-line no-bitwise -- `>>> 0` coerces the key to the unsigned 32-bit salt
-        hashSalt = key >>> 0;
-
-        return;
-    }
-
-    if (typeof key === "string") {
-        hashSalt = cyrb53(key, 0) % 0x1_00_00_00_00;
-
-        return;
-    }
-
-    // Fold the key words into a single 32-bit salt.
-    let folded = 0;
-
-    for (const word of key) {
-        // eslint-disable-next-line no-bitwise -- XOR-multiply folding, coerced to unsigned 32-bit: the bit ops are the algorithm
-        folded = Math.imul(folded ^ word, 2_654_435_761) >>> 0;
-    }
-
-    hashSalt = folded;
+const setHashKey = (key: number): void => {
+    // eslint-disable-next-line no-bitwise -- `>>> 0` coerces the key to the unsigned 32-bit salt
+    hashSalt = key >>> 0;
 };
 
 export { hashInput, setHashKey };

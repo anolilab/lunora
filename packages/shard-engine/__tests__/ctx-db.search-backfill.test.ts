@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { DatabaseWriterLike, SchemaLike } from "../src/ctx-db";
 import { backfillSearchIndexes, createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
+import FTS5_IN_BUILD from "./_helpers/fts5-in-build";
 import createSqliteExec from "./_helpers/node-sqlite";
 
 /**
@@ -19,21 +20,6 @@ import createSqliteExec from "./_helpers/node-sqlite";
  * document table, which never consults a companion — so there is no staleness
  * to observe and nothing here to assert.
  */
-
-/** Whether this Node build's `node:sqlite` carries the FTS5 module (22.14 does not, 22.23 and 24 do). */
-const FTS5_IN_BUILD = ((): boolean => {
-    const probe = createSqliteExec();
-
-    try {
-        probe.raw(`CREATE VIRTUAL TABLE "__fts5_build_probe__" USING fts5(x)`);
-
-        return true;
-    } catch {
-        return false;
-    } finally {
-        probe.close();
-    }
-})();
 
 /** The schema as it was BEFORE the search index was declared — how the pre-existing rows got written. */
 const priorSchema: SchemaLike = {
@@ -106,7 +92,6 @@ const writerFor = (schema: SchemaLike): DatabaseWriterLike => {
     });
 };
 
-/** How many rows the `by_body` companion currently holds — the index's coverage, independent of any analyzer. */
 /** Indexed documents — the companion also holds a text-less sentinel row with an empty id. */
 const indexedRows = (): number =>
     Number(
@@ -254,10 +239,8 @@ describe.runIf(FTS5_IN_BUILD)("staged search index backfill", () => {
 
         /*
          * Changing `language` invalidates every stored token, so the next pass
-         * re-walks the table from the top. It used to `DELETE FROM` the companion
-         * first: a COMPLETE index dropped to zero rows and came back 500 at a
-         * time, while the read path queried it regardless — on a 1M-row table,
-         * thousands of requests answered from a fraction of the rows.
+         * re-walks the table from the top. The companion is never emptied for it:
+         * the read path keeps querying it during the rebuild.
          */
         const first = backfillSearchIndexes(harness.sql, reanalyzedSchema, { maxPages: 1 });
 
@@ -267,8 +250,6 @@ describe.runIf(FTS5_IN_BUILD)("staged search index backfill", () => {
         expect(indexedRows()).toBe(620);
         // And "serving" is the point of keeping them: a read mid-rebuild returns
         // both needles — `t10` re-analyzed under `de`, `t610` still under `en`.
-        // Refusing until the walk finished would be the deleted DELETE by another
-        // route: the rows are all there, nothing about them is missing.
         await expect(searchTitles("needle", reanalyzedSchema)).resolves.toStrictEqual(["t610", "t10"]);
     });
 

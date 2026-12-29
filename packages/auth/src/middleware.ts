@@ -224,40 +224,33 @@ export interface LunoraAuthApiContext<Auth extends LunoraAuth> {
 }
 
 /**
- * Build a Lunora middleware that mounts a better-auth instance's plugin API
- * onto `ctx.authApi`. Compose it with `.use(...)` once per builder and every
- * downstream handler gets typed access to the plugin endpoints — no more
- * importing the auth instance directly from every query/mutation file.
+ * Shape of the middleware {@link withAuthPlugins} returns: a callable generic
+ * over the incoming ctx so chaining `.use(...)` preserves whatever ctx fields
+ * the upstream middleware already installed. Lives as its own interface
+ * because TypeScript doesn't allow declaring `const fn: <CtxIn>() => ...` —
+ * the generic must live on a callable type alias or interface.
+ */
+export type WithAuthPluginsMiddleware<Auth extends LunoraAuth> = <ContextIn>(options: {
+    ctx: ContextIn;
+    next: MiddlewareNext<ContextIn>;
+}) => Promise<ContextIn & LunoraAuthApiContext<Auth>>;
+
+/**
+ * Build a Lunora middleware that mounts a better-auth instance's plugin API onto
+ * `ctx.authApi`. Compose it with `.use(...)` once per builder.
  *
- * # ⚠️ SECURITY: headers are load-bearing for authorization
+ * The surface is fully privileged and header-less calls skip authorization; see
+ * {@link LunoraAuthApiContext.authApi}.
  *
- * `ctx.authApi` is the **full privileged** better-auth surface (`auth.api`):
- * `banUser`, `setRole`, impersonation, `createOrganization`, `removeMember`,
- * and so on. better-auth authorizes these from the caller's session carried in
- * the `headers` you pass. **Called without `headers`, better-auth treats the
- * invocation as a trusted server-side call and skips session authorization
- * altogether** — so a header-less `ctx.authApi.banUser(...)` from any procedure
- * runs with full privileges regardless of who the caller is. This is an
- * authorization bypass, not just a missing convenience.
- *
- * To make that bypass fail loudly instead of silently, this middleware wraps
- * `ctx.authApi` in a **runtime header guard by default**: any endpoint called
- * without a `headers` property throws {@link LunoraAuthHeadersError}. The guard
- * mirrors the static `auth_api_call_without_headers` advisor lint exactly, so
- * the two agree on what counts as a header-bearing call.
- *
- * - **Default (safe):** `withAuthPlugins(auth)` — header-less calls throw.
- * - **Per-call opt-out (preferred):** `ctx.authApi.withoutHeaders().banUser(…)`
- * for a deliberate, audited unauthenticated server-to-server call.
+ * - **Default (safe):** `withAuthPlugins(auth)`: header-less calls throw {@link LunoraAuthHeadersError}.
+ * - **Per-call opt-out (preferred):** `ctx.authApi.withoutHeaders().banUser(…)`, for a
+ * deliberate, audited server-to-server call with no inbound request. Authenticate with
+ * whatever bearer token your auth instance is configured to honour.
  * - **Whole-middleware opt-out (loud):** `withAuthPlugins(auth, { enforceHeaders: false })`
- * disables the guard entirely; only do this once every call site is audited.
+ * disables the guard; only do this once every call site is audited.
  *
- * Lunora's procedure context does not currently carry the raw request headers
- * (only the resolved identity — see `AuthState` in `@lunora/server`), so
- * this middleware **cannot** pre-bind headers for you and does **not** do so.
- * You MUST pass `Headers` explicitly into **every** `ctx.authApi.*` call. A
- * procedure has no inbound `Headers` object, so rebuild one from what the
- * transport forwarded in `args`:
+ * A procedure has no inbound `Headers` object, so rebuild one from what the transport
+ * forwarded in `args`:
  *
  * ```ts
  * // lunora/orgs.ts
@@ -273,10 +266,10 @@ export interface LunoraAuthApiContext<Auth extends LunoraAuth> {
  *     );
  * ```
  *
- * `ctx.authApi` is a PROCEDURE-context surface — this middleware installs it
- * through the builder's `.use()` chain, which `httpAction` / `httpRoute` do not
- * have (see `HttpActionCtx` in `@lunora/server`). An HTTP action already holds
- * the real inbound `Headers`, so call the auth instance there directly:
+ * `ctx.authApi` is a PROCEDURE-context surface, installed through the builder's `.use()`
+ * chain, which `httpAction` / `httpRoute` do not have (see `HttpActionCtx` in
+ * `@lunora/server`). An HTTP action already holds the real inbound `Headers`, so call the
+ * auth instance there directly:
  *
  * ```ts
  * export const createOrgHttp = httpAction(async (ctx, request) => {
@@ -286,25 +279,7 @@ export interface LunoraAuthApiContext<Auth extends LunoraAuth> {
  *     return Response.json(org);
  * });
  * ```
- *
- * For internal server-to-server calls where there is no inbound request
- * (e.g. a scheduled job that creates the system org), opt out explicitly with
- * `ctx.authApi.withoutHeaders()` and authenticate with whatever bearer token
- * your auth instance is configured to honour.
  */
-
-/**
- * Shape of the middleware {@link withAuthPlugins} returns: a callable generic
- * over the incoming ctx so chaining `.use(...)` preserves whatever ctx fields
- * the upstream middleware already installed. Lives as its own interface
- * because TypeScript doesn't allow declaring `const fn: <CtxIn>() => ...` —
- * the generic must live on a callable type alias or interface.
- */
-export type WithAuthPluginsMiddleware<Auth extends LunoraAuth> = <ContextIn>(options: {
-    ctx: ContextIn;
-    next: MiddlewareNext<ContextIn>;
-}) => Promise<ContextIn & LunoraAuthApiContext<Auth>>;
-
 export const withAuthPlugins = <Auth extends LunoraAuth>(auth: Auth, options: WithAuthPluginsOptions = {}): WithAuthPluginsMiddleware<Auth> => {
     const enforceHeaders = options.enforceHeaders ?? true;
 
@@ -320,9 +295,6 @@ export const withAuthPlugins = <Auth extends LunoraAuth>(auth: Auth, options: Wi
     // (instead of a fresh object) is critical: the structural mirror of
     // `Middleware` says the return value IS the new ctx, so returning anything
     // narrower would drop upstream fields.
-    return async <ContextIn>({ next }: { ctx: ContextIn; next: MiddlewareNext<ContextIn> }): Promise<ContextIn & LunoraAuthApiContext<Auth>> => {
-        const extended = await next({ ctx: { authApi } });
-
-        return extended;
-    };
+    return async <ContextIn>({ next }: { ctx: ContextIn; next: MiddlewareNext<ContextIn> }): Promise<ContextIn & LunoraAuthApiContext<Auth>> =>
+        next({ ctx: { authApi } });
 };

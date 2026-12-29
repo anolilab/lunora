@@ -16,7 +16,7 @@ const fakeContext: ExecutionContextLike = {
     waitUntil: () => undefined,
 };
 
-const workerResolving = (identity: ResolvedIdentity | null) => {
+const workerResolving = (identity: ResolvedIdentity | null | ((request: Request) => ResolvedIdentity | null)) => {
     const seen: { request: Request; shard: string }[] = [];
     const namespace: ShardNamespaceLike = {
         get: (id) => {
@@ -30,7 +30,11 @@ const workerResolving = (identity: ResolvedIdentity | null) => {
         },
         idFromName: (name) => name,
     };
-    const worker = createWorker({ allowUnauthenticatedShardAccess: true, resolveIdentity: () => identity, shardDO: namespace });
+    const worker = createWorker({
+        allowUnauthenticatedShardAccess: true,
+        resolveIdentity: typeof identity === "function" ? identity : () => identity,
+        shardDO: namespace,
+    });
 
     return { namespace, seen, worker };
 };
@@ -66,24 +70,9 @@ describe("socket re-auth route", () => {
     it("re-resolves a cookie session with no bearer, as the browser client's periodic re-auth sends it", async () => {
         expect.assertions(3);
 
-        const seen: Request[] = [];
-        const namespace: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: (request: Request) => {
-                        seen.push(request);
-
-                        return Promise.resolve(Response.json({ ok: true }));
-                    },
-                };
-            },
-            idFromName: (name) => name,
-        };
-        const worker = createWorker({
-            allowUnauthenticatedShardAccess: true,
-            resolveIdentity: (request) => (request.headers.get("cookie") === "session=abc" ? { orgId: "org-a", userId: "user_42" } : null),
-            shardDO: namespace,
-        });
+        const { namespace, seen, worker } = workerResolving((request) =>
+            request.headers.get("cookie") === "session=abc" ? { orgId: "org-a", userId: "user_42" } : null,
+        );
         const response = await worker.fetch(
             new Request("https://app.example/_lunora/ws/reauth", {
                 body: JSON.stringify({ connectionId: "conn-1" }),
@@ -95,8 +84,8 @@ describe("socket re-auth route", () => {
         );
 
         expect(response.status).toBe(200);
-        expect(seen[0]?.headers.get("x-lunora-userid")).toBe("user_42");
-        expect(seen[0]?.headers.get("cookie")).toBeNull();
+        expect(seen[0]?.request.headers.get("x-lunora-userid")).toBe("user_42");
+        expect(seen[0]?.request.headers.get("cookie")).toBeNull();
     });
 
     it("drops identity headers the caller forged", async () => {

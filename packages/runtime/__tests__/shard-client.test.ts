@@ -144,25 +144,14 @@ describe("createShardClient", () => {
     });
 
     it("withholds the paywall marker from a `system: false` client, which is an end-user RPC", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         const { calls, namespace } = createNamespace(() => ok(null));
 
         await createShardClient(namespace, { shardKey: "u1", system: false }).as({ userId: "u1" }).call("billing:premiumReport", {});
 
         expect(calls[0]?.headers[ORIGIN_PAYWALL_HEADER]).toBeUndefined();
-        expect(calls[0]?.headers["x-lunora-system"]).toBeUndefined();
-    });
-
-    it("drops the system flag when the caller opts out", async () => {
-        expect.assertions(2);
-
-        const { calls, namespace } = createNamespace(() => ok(null));
-
-        await createShardClient(namespace, { shardKey: "u1", system: false }).as({ userId: "u1" }).call("mcp:listNodes", {});
-
-        // Behaves exactly like an end-user RPC, so an accidental `internal.*` call is
-        // rejected by the shard instead of quietly succeeding.
+        // Without the system flag the shard rejects an accidental `internal.*` call.
         expect(calls[0]?.headers["x-lunora-system"]).toBeUndefined();
         expect(calls[0]?.headers["x-lunora-userid"]).toBe("u1");
     });
@@ -293,10 +282,7 @@ describe("createShardClient", () => {
 
         const { namespace } = createNamespace(() => ok([{ _id: "n1", text: "hi" }]));
 
-        // The shape codegen emits: a phantom marker carrying kind/args/return. This is
-        // the assertion that the `call` signature actually threads it through, rather
-        // than degrading everything to `unknown` (which the earlier `never` constraint
-        // silently did for any real ref).
+        // Codegen emits a phantom marker carrying kind/args/return; `call` must thread it through, not degrade to `unknown`.
         const listNodes: ShardFunctionReference<{ userId: string }, { _id: string; text: string }[]> = { __lunoraRef: "mcp:listNodes" };
 
         const nodes = await createShardClient(namespace, { shardKey: "u1" }).call(listNodes, { userId: "u1" });

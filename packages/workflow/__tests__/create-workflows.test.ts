@@ -1,50 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { BRANCH_MARKER_KEY, BRANCH_MARKER_REJECTION } from "../../../shared/branch-marker";
 import createWorkflows from "../src/create-workflows";
-import type { WorkflowBindingLike, WorkflowCreateBatchOptions, WorkflowCreateBatchResult, WorkflowCreateOptions, WorkflowInstanceLike } from "../src/types";
-
-const fakeInstance = (id: string): WorkflowInstanceLike => {
-    return {
-        delete: async () => undefined,
-        id,
-        pause: async () => undefined,
-        restart: async () => undefined,
-        resume: async () => undefined,
-        sendEvent: async () => undefined,
-        status: async () => {
-            return { status: "running" };
-        },
-        subscribe: async () => {
-            return {
-                next: async () => {
-                    return { done: true, value: undefined };
-                },
-            };
-        },
-        terminate: async () => undefined,
-    };
-};
-
-const fakeBinding = (): WorkflowBindingLike => {
-    return {
-        create: vi.fn<() => Promise<WorkflowInstanceLike>>(async () => fakeInstance("inst-1")),
-        createBatch: vi.fn<(options: WorkflowCreateBatchOptions) => Promise<WorkflowCreateBatchResult>>(async (options: WorkflowCreateBatchOptions) => {
-            const entries: ReadonlyArray<WorkflowCreateOptions> = "instances" in options ? options.instances : [];
-
-            return { created: entries.map((_: WorkflowCreateOptions, index: number) => fakeInstance(`inst-${String(index)}`)), errors: [] };
-        }),
-        deleteBatch: async (ids: ReadonlyArray<string>) => {
-            return {
-                deleted: ids.map((id) => {
-                    return { id };
-                }),
-                errors: [],
-            };
-        },
-        get: vi.fn<(id: string) => Promise<WorkflowInstanceLike>>(async (id: string) => fakeInstance(id)),
-    };
-};
+import { fakeBinding } from "./workflow-doubles";
 
 describe("createWorkflows", () => {
     it("resolves a handle and forwards create/get/createBatch/deleteBatch", async () => {

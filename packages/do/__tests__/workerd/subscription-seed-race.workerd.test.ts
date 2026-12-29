@@ -15,6 +15,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import type { TestSyncDO } from "./test-worker";
+import waitFor from "./wait-for";
 
 interface Frame {
     cursor?: number;
@@ -25,24 +26,6 @@ interface Frame {
 }
 
 const newStub = (name: string): DurableObjectStub<TestSyncDO> => env.SYNC.get(env.SYNC.idFromName(name));
-
-const waitFor = async (predicate: () => boolean | Promise<boolean>, timeoutMs = 3000): Promise<void> => {
-    const deadline = Date.now() + timeoutMs;
-
-    while (Date.now() < deadline) {
-        // eslint-disable-next-line no-await-in-loop -- polling loop
-        if (await predicate()) {
-            return;
-        }
-
-        // eslint-disable-next-line no-await-in-loop -- polling loop must wait between predicate checks
-        await new Promise((resolve) => {
-            setTimeout(resolve, 10);
-        });
-    }
-
-    throw new Error("waitFor timed out");
-};
 
 const rpc = async (stub: DurableObjectStub<TestSyncDO>, functionPath: string, args: Record<string, unknown> = {}): Promise<unknown> => {
     const response = await stub.fetch("https://sync.internal/rpc", {
@@ -86,7 +69,7 @@ const raceSeedAgainstWrite = async (stub: DurableObjectStub<TestSyncDO>, options
     const { frames, socket } = await openSocket(stub);
 
     socket.send(JSON.stringify({ id: "s1", query: { args: {}, functionPath: "race:list" }, type: "subscribe" }));
-    await waitFor(() => frames("s1").some((frame) => frame.type === "ack"));
+    await waitFor(() => frames("s1").some((frame) => frame.type === "ack"), { timeoutMs: 3000 });
 
     // The seed has read COUNT = 1 and is parked on timer I/O. Commit a write.
     await rpc(stub, "messages:send", { _id: "m2", channelId: "c1", text: "t2" });
@@ -94,7 +77,7 @@ const raceSeedAgainstWrite = async (stub: DurableObjectStub<TestSyncDO>, options
     await rpc(stub, "race:release");
     // `settled` flips as the parked run returns; the push decision follows in
     // the same microtask chain, before the next event reaches the DO.
-    await waitFor(async () => ((await rpc(stub, "race:status")) as { result: { settled: boolean } }).result.settled);
+    await waitFor(async () => ((await rpc(stub, "race:status")) as { result: { settled: boolean } }).result.settled, { timeoutMs: 3000 });
     await new Promise((resolve) => {
         setTimeout(resolve, 50);
     });
@@ -136,7 +119,7 @@ describe("subscription seed racing a write (workerd)", () => {
         socket.send(
             JSON.stringify({ id: "s2", query: { args: {}, functionPath: "race:list", sinceEpoch: seed?.epoch, sinceSeq: seed?.cursor }, type: "subscribe" }),
         );
-        await waitFor(() => frames("s2").some((frame) => frame.type !== "ack"));
+        await waitFor(() => frames("s2").some((frame) => frame.type !== "ack"), { timeoutMs: 3000 });
         socket.close();
 
         expect(frames("s2").filter((frame) => frame.type !== "ack")).toStrictEqual([expect.objectContaining({ data: { count: 2 }, type: "data" })]);

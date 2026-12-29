@@ -1,4 +1,3 @@
-import { isDevelopmentEnvironment } from "../../../shared/dev-environment";
 import { VERSION_METADATA_BINDING } from "../../../shared/worker-version";
 import type { DeployInfo, SettingEntry, SettingsResult } from "./introspect";
 
@@ -139,20 +138,6 @@ const readDeployInfo = (rawEnv: unknown): DeployInfo => {
 };
 
 /**
- * Whether the worker is running in a development environment, derived from the
- * same `CF_ENV`/`ENVIRONMENT`/`WORKER_ENV`/`NODE_ENV` vars the Settings view
- * surfaces. Used to decide whether the request log captures raw args/identity
- * (dev) or redacts them (prod — PLAN3 §3.3 PII open question).
- *
- * Defaults to FALSE (production-safe): a real deploy that sets none of these
- * vars is treated as production and stays redacted. Every var that is set must
- * name development (the rule mail capture and the dev payment provider use), so
- * a production deploy that also carries a leftover `NODE_ENV=development` keeps
- * redacting rather than writing raw arguments and identity to its request log.
- */
-const isDevEnvironment = (rawEnv: unknown): boolean => isDevelopmentEnvironment(rawEnv);
-
-/**
  * Build the read-only settings view from the Worker `env`. String entries are
  * classified `secret` (masked, name- or framework-driven) or `var` (masked
  * preview); every non-string binding becomes a `binding` entry exposing only its
@@ -206,4 +191,5 @@ const buildSettings = (rawEnv: unknown): SettingsResult => {
     return { deploy: readDeployInfo(env), settings };
 };
 
-export { buildSettings, isDevEnvironment, readDeployInfo };
+export { buildSettings, readDeployInfo };
+export { isDevelopmentEnvironment as isDevEnvironment } from "../../../shared/dev-environment";

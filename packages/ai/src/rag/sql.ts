@@ -2,8 +2,8 @@
  * The injected SQL seam the durable RAG stores share.
  *
  * `@lunora/ai` depends on no database. A store is handed an executor instead,
- * so the same adapter runs on a Durable Object's SQLite, D1, `node:sqlite`, or
- * Postgres over Hyperdrive — and this package stays free of every one of them.
+ * so the same adapter runs on a Durable Object's SQLite, D1, or `node:sqlite` —
+ * and this package stays free of every one of them.
  *
  * The statements the stores emit are SQLite-shaped (`ON CONFLICT … DO UPDATE`,
  * `CREATE INDEX IF NOT EXISTS`, `?` placeholders), so the executor must front a
@@ -19,13 +19,24 @@ import { isBareIdentifier } from "../../../../shared/bare-identifier";
  * Run one statement and return its rows.
  *
  * Rows come back as plain objects keyed by column name — the shape
- * `SqlStorage#exec().toArray()`, D1's `.all().results`, and `postgres.js` all
- * already produce. A statement returning nothing yields an empty array.
+ * `SqlStorage#exec().toArray()` and D1's `.all().results` already produce. A
+ * statement returning nothing yields an empty array.
  *
  * May be synchronous: a Durable Object's SQLite is, and forcing it through a
  * promise would add a microtask per row batch for nothing.
  */
 type RagSqlExec = (sql: string, parameters: ReadonlyArray<unknown>) => Promise<ReadonlyArray<Record<string, unknown>>> | ReadonlyArray<Record<string, unknown>>;
+
+/**
+ * The value bound for a SQL NULL. `null` is not interchangeable with
+ * `undefined` here — drivers bind `undefined` as "no parameter" or reject it
+ * outright, so the codebase's no-`null` rule does not apply.
+ */
+// eslint-disable-next-line unicorn/no-null -- a SQL NULL binding; `undefined` is not accepted by the drivers
+const SQL_NULL = null;
+
+/** `undefined` and `""` are the same namespace — the un-namespaced one. */
+const namespaceKey = (namespace: string | undefined): string => namespace ?? "";
 
 /** A comma-separated `?` placeholder list for `count` bound parameters. */
 const placeholderList = (count: number): string => Array.from<string>({ length: count }).fill("?").join(", ");
@@ -148,4 +159,4 @@ const readJsonColumn = (value: unknown): unknown => {
 };
 
 export type { RagSqlExec };
-export { assertSafeIdentifier, cosineSimilarity, IN_LIST_BUDGET, inListBatches, placeholderList, readJsonColumn };
+export { assertSafeIdentifier, cosineSimilarity, IN_LIST_BUDGET, inListBatches, namespaceKey, placeholderList, readJsonColumn, SQL_NULL };

@@ -5,19 +5,7 @@ import { RateLimiter } from "../src/rate-limiter";
 import { createSqlStore } from "../src/store";
 import type { RateLimitConfig, RateLimitStore } from "../src/types";
 import createSqliteSql from "./_helpers/node-sqlite";
-
-/** Park-Miller generator: a fixed seed makes any failure reproducible. */
-const seeded = (seed: number): (() => number) => {
-    let state = seed;
-
-    return () => {
-        state = (state * 48_271) % 2_147_483_647;
-
-        return state / 2_147_483_647;
-    };
-};
-
-const between = (random: () => number, low: number, high: number): number => low + Math.floor(random() * (high - low + 1));
+import { between, seeded } from "./_helpers/random";
 
 // The probe below needs refill still incomplete at HALF the retention horizon: an entry idle past that
 // point must still decide differently from a fresh key. The token bucket and carried-capacity fixed

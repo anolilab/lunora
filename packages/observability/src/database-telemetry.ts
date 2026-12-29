@@ -33,7 +33,7 @@ import type { SpanEvent } from "../../../shared/span-event";
 import type { TraceAnchor } from "./context-telemetry";
 import type { SensitiveScope } from "./request-log";
 import { NO_SENSITIVE_SCOPE, redactArgs } from "./request-log";
-import { sqlOperationName, sqlSystemOf } from "./sql-operation";
+import { sqlOperationName } from "./sql-operation";
 import { toErrorType } from "./trace-context";
 
 /**
@@ -101,7 +101,7 @@ const INSTRUMENTED_METHODS = new Set([
  * `patchWhere` (gated inline instead) and includes `deleteAll`/`query`, which
  * take a table name but produce no span here. This set answers a pure arity
  * question — "is `arguments[0]` the table name?" — and the two memberships
- * differ. They were once the same identifier in two packages.
+ * differ.
  */
 const TABLE_FIRST_METHODS = new Set([
     "aggregate",
@@ -531,7 +531,8 @@ const instrumentSqlClient = <T extends SqlClientLike>(client: T, deps: DatabaseT
         return client;
     }
 
-    const system = sqlSystemOf(client.dbSystem);
+    // The semconv's `other_sql` is for a hand-built client that stamped no system.
+    const system = client.dbSystem ?? "other_sql";
 
     return instrumentMethods(
         client,

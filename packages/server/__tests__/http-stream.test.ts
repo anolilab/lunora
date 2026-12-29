@@ -204,13 +204,7 @@ describe("httpRoute stream() terminal", () => {
 });
 
 describe("httpRoute stream() mid-stream cancel", () => {
-    // On a consumer cancel the pump breaks, but the terminal `event: complete`
-    // frame was enqueued unconditionally onto a controller that is already
-    // closed. That throws a `TypeError`, which the catch below logged as a bogus
-    // "unhandled stream handler error", then threw AGAIN out of the error frame
-    // and out of `finally`'s `close()` — so `start()` rejected unhandled on every
-    // mid-stream disconnect, and a real handler error in the same turn was
-    // masked by the transport error.
+    // The terminal frame must not be enqueued onto the controller `cancel()` closed: that throws and masks a real handler error.
     it("does not enqueue a terminal frame after the consumer cancels", async () => {
         expect.assertions(1);
 
@@ -241,9 +235,9 @@ describe("httpRoute stream() mid-stream cancel", () => {
             setTimeout(resolve, 0);
         });
 
-        errors.mockRestore();
-
         expect(errors).not.toHaveBeenCalled();
+
+        errors.mockRestore();
     });
 });
 
@@ -405,10 +399,7 @@ describe("httpRoute.stream — .output() is enforced per chunk", () => {
     it("parses every chunk through the declared output validator", async () => {
         expect.assertions(1);
 
-        // `applyOutput`'s contract: "Every result-parsing site (RPC, REST, any
-        // future transport) must route through this helper". SSE was the one that
-        // did not — `.output()` was accepted, type-checked against, and then
-        // silently discarded, so a chunk went straight to `JSON.stringify`.
+        // `applyOutput`'s contract covers every result-parsing transport, SSE included.
         const route = httpRoute
             .get("/tick")
             .output(v.object({ id: v.string() }))
@@ -458,10 +449,7 @@ describe("httpRoute.stream — the wire codec brackets every data frame", () => 
         const response = await dispatch(route, "GET", "/rich", new Request("https://x.example/rich"));
         const { events } = await readSse(response);
 
-        // Raw `JSON.stringify` flattened the Date to an ISO string and `NaN` to
-        // `null` — both still typed as the declared chunk type on the client —
-        // and threw outright on the bigint, killing the stream mid-flight with a
-        // redacted "Internal error" frame.
+        // Raw `JSON.stringify` would flatten the Date and `NaN`, and throw on the bigint.
         expect(events.map((entry) => entry.event)).toEqual(["message", "message", "message", "complete"]);
         expect(events.slice(0, 3).map((entry) => entry.data)).toEqual([
             { at: ["$lunora.wire$", "date", 1_700_000_000_000] },

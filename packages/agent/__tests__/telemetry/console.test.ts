@@ -2,14 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ConsoleLogLevel } from "../../src/telemetry/console";
 import { consoleTelemetry } from "../../src/telemetry/console";
-
-/**
- * The ai@7 `Telemetry` event shapes are broad and churn across patch releases;
- * these tests intentionally pass minimal fixtures to exercise the logger's
- * defensive partial-field reads. `evt` widens a fixture to the callback's event
- * type without fabricating (and then having to maintain) every unrelated field.
- */
-const evt = (fixture: Record<string, unknown>): never => fixture as unknown as never;
+import { evt } from "./model-fixtures";
 
 interface Entry {
     fields: Record<string, unknown>;
@@ -167,17 +160,6 @@ describe(consoleTelemetry, () => {
         }).not.toThrow();
 
         expect(entries.length).toBeGreaterThan(0);
-    });
-
-    it("defaults to a globalThis.console-backed logger", () => {
-        const info = vi.spyOn(globalThis.console, "info").mockImplementation(() => undefined);
-        const telemetry = consoleTelemetry();
-
-        telemetry.onStart?.(evt({ operationId: "ai.generateText" }));
-
-        expect(info).toHaveBeenCalledTimes(1);
-
-        info.mockRestore();
     });
 
     it("routes the default logger to the matching console method per level (error/warn/info)", () => {

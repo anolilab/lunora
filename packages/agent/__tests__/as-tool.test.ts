@@ -306,17 +306,6 @@ describe(agentAsTool, () => {
 });
 
 describe("sub-agent recursion bound", () => {
-    it("stamps the child's delegation depth on the run params", async () => {
-        const binding = mockAgentBinding(["complete"]);
-        const { run } = runWithChildThread([{ content: "the answer", role: "assistant", seq: 0 }]);
-        const tool = agentAsTool({ description: "d", name: "research", wait: immediate });
-
-        await tool.execute({ prompt: "go" }, context({ ResearchAgentWorkflow: binding }, run));
-
-        // A top-level run is depth 0, so its child runs at depth 1.
-        expect(binding.created[0]?.params).toStrictEqual({ depth: 1, input: "go", threadKey: "thread-1::sub::research::call_9" });
-    });
-
     it("increments the parent's depth rather than restarting from zero", async () => {
         const binding = mockAgentBinding(["complete"]);
         const { run } = runWithChildThread([{ content: "the answer", role: "assistant", seq: 0 }]);

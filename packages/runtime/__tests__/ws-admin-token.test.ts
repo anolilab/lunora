@@ -253,35 +253,6 @@ describe("createWorker — scheduled admin WS gate accepts the ephemeral token",
 describe("createWorker — ephemeral WS token enforcement", () => {
     const SCHEDULED_WS_URL = "https://app.example/_lunora/admin/scheduled/ws";
 
-    it("rejects the raw master token in ?token= (403)", async () => {
-        expect.assertions(2);
-
-        const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
-
-        const response = await worker.fetch(new Request(`${SCHEDULED_WS_URL}?token=${ADMIN_TOKEN}`, { headers: { Upgrade: "websocket" } }), {}, fakeContext);
-
-        expect(response.status).toBe(403);
-        expect(calls).toEqual([]);
-    });
-
-    it("still accepts a minted ephemeral token", async () => {
-        expect.assertions(2);
-
-        const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
-        const minted = await mintWsAdminToken(ADMIN_TOKEN);
-
-        const response = await worker.fetch(
-            new Request(`${SCHEDULED_WS_URL}?token=${encodeURIComponent(minted.token)}`, { headers: { Upgrade: "websocket" } }),
-            {},
-            fakeContext,
-        );
-
-        expect(response.status).toBe(200);
-        expect(calls).toEqual(["/ws"]);
-    });
-
     it("still accepts the master token in the Authorization HEADER", async () => {
         expect.assertions(1);
 

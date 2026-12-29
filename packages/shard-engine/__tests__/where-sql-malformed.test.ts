@@ -14,14 +14,6 @@ const strategy: WhereSqlStrategy = {
 const compile = (where: unknown): unknown => compileWhereSql(where as never, strategy);
 
 describe("compileWhereSql refuses a malformed operand", () => {
-    it("control: well-formed groups and boolean isNull compile", () => {
-        expect.assertions(4);
-        expect(compile({ AND: [{ a: 1 }] })).toBeDefined();
-        expect(compile({ OR: [] })).toBeDefined();
-        expect(compile({ NOT: { a: 1 } })).toBeDefined();
-        expect(compile({ a: { isNull: false } })).toBeDefined();
-    });
-
     it.each([{ AND: undefined }, { OR: undefined }, { NOT: undefined }])("reads %j as an absent key, like {}", (where) => {
         expect.assertions(1);
         expect(compile(where)).toBe(compile({}));

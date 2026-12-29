@@ -1,6 +1,5 @@
 /**
- * The static-introspection admin routes, extracted from `create-worker.ts`
- * (mirroring `./auth-admin-routes`). These are the read-only endpoints the studio
+ * The static-introspection admin routes. These are the read-only endpoints the studio
  * polls to discover a deployment's shape: the function registry, the cron map,
  * the OpenAPI / OpenRPC specs, and the `.global()` (D1) tables. Each reaches the
  * admin gate, option registry, and request helpers through injected deps, so the
@@ -199,7 +198,7 @@ const buildIntrospectionAdminRoutes = (deps: IntrospectionAdminRouteDeps): Recor
             })
             .toSorted((a, b) => a.path.localeCompare(b.path));
 
-        return Response.json({ functions }, { headers: { "content-type": "application/json" }, status: 200 });
+        return Response.json({ functions });
     };
 
     const handleCronJobs = (request: Request): Response => {
@@ -228,7 +227,7 @@ const buildIntrospectionAdminRoutes = (deps: IntrospectionAdminRouteDeps): Recor
             )
             .toSorted((a, b) => a.name.localeCompare(b.name));
 
-        return Response.json({ jobs }, { headers: { "content-type": "application/json" }, status: 200 });
+        return Response.json({ jobs });
     };
 
     const handleArchitecture = async (request: Request): Promise<Response> => {
@@ -267,7 +266,7 @@ const buildIntrospectionAdminRoutes = (deps: IntrospectionAdminRouteDeps): Recor
             message: "global endpoints require a `globalIntrospector` on the worker",
         });
 
-        return Response.json(await introspector.listTables(), { headers: { "content-type": "application/json" }, status: 200 });
+        return Response.json(await introspector.listTables());
     };
 
     const handleGlobalTablePage = async (request: Request): Promise<Response> => {
@@ -289,7 +288,7 @@ const buildIntrospectionAdminRoutes = (deps: IntrospectionAdminRouteDeps): Recor
 
         const page = await introspector.readTablePage({ ...parsePaging(request), filters: parseGlobalFilters(queryParameter(url, "filters")), table });
 
-        return Response.json(page, { headers: { "content-type": "application/json" }, status: 200 });
+        return Response.json(page);
     };
 
     const handleGlobalFacet = async (request: Request): Promise<Response> => {
@@ -320,7 +319,7 @@ const buildIntrospectionAdminRoutes = (deps: IntrospectionAdminRouteDeps): Recor
             table,
         });
 
-        return Response.json(result, { headers: { "content-type": "application/json" }, status: 200 });
+        return Response.json(result);
     };
 
     return {

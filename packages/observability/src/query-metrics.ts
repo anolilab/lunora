@@ -27,6 +27,7 @@
 import type { SqlExec } from "@lunora/shard-engine";
 
 import { fnv1aHex } from "../../../shared/fnv1a";
+import { createCapAdmitter } from "./cap-admitter";
 import { pruneOncePerWindow } from "./prune-marker";
 import { runSql } from "./run-sql";
 
@@ -180,16 +181,6 @@ const ensureQueryMetricsTable = (sql: SqlExec): void => {
 /** Floor a timestamp to its bucket start. */
 const bucketFloor = (at: number): number => Math.floor(at / QUERY_BUCKET_MS) * QUERY_BUCKET_MS;
 
-/**
- * Stable 8-char hash of a normalised statement — the bucket table's compact key.
- *
- * FNV-1a, the same construction `shared/schema-snapshot.ts` uses: the bucket
- * table holds one row per statement PER WINDOW, so keying it on the full
- * statement text would multiply the storage. The text lives once in the lifetime
- * table and is joined back on read.
- */
-const hashStatement = (normalized: string): string => fnv1aHex(normalized);
-
 /** Index of the first histogram edge at or above `durationMs`; the last index is the overflow bucket. */
 const latencyBucketIndex = (durationMs: number): number => {
     const found = LATENCY_BUCKET_EDGES.findIndex((edge) => durationMs <= edge);
@@ -290,7 +281,7 @@ const recordQueryBucket = (
                  rows_written = rows_written + excluded.rows_written,
                  ${column} = ${column} + excluded.${column}`;
 
-        runSql(sql, upsert, hashStatement(normalized), bucketFloor(now), execCount, durationMs, rowsRead, rowsWritten, execCount);
+        runSql(sql, upsert, fnv1aHex(normalized), bucketFloor(now), execCount, durationMs, rowsRead, rowsWritten, execCount);
 
         // Prune once per WINDOW, detected by the bucket changing rather than by
         // sampling a 50ms slice of it. In a DO `Date.now()` is pinned to the last
@@ -410,7 +401,7 @@ const readQueryInsights = (sql: SqlExec, rangeMs: number, now: number = Date.now
     const textByHash = new Map<string, string>();
 
     for (const row of runSql<{ normalized_sql: string }>(sql, `SELECT normalized_sql FROM "${QUERY_METRICS_TABLE}"`)) {
-        textByHash.set(hashStatement(row.normalized_sql), row.normalized_sql);
+        textByHash.set(fnv1aHex(row.normalized_sql), row.normalized_sql);
     }
 
     const entries = rows.map((row): QueryInsightEntry => {
@@ -452,70 +443,8 @@ const readQueryInsights = (sql: SqlExec, rangeMs: number, now: number = Date.now
     return { buckets, capped: trackedStatements >= QUERY_METRICS_MAX_STATEMENTS, entries, trackedStatements };
 };
 
-/**
- * Normalised statements this handle has confirmed are already tracked in the
- * lifetime table — once a statement is in here, {@link admitStatement} skips
- * the cap check entirely on every later execution of it. Bounded implicitly
- * by {@link QUERY_METRICS_MAX_STATEMENTS} for the same reason
- * `function-metrics.ts`'s `knownPaths` is: a statement is only ever added
- * once confirmed tracked, and a rejected one is never added. A `WeakMap` so a
- * torn-down shard's handle is collectable; a fresh handle (a new isolate
- * after hibernation) starts cold and re-verifies.
- */
-const knownStatements = new WeakMap<SqlExec, Set<string>>();
-
-const knownStatementsFor = (sql: SqlExec): Set<string> => {
-    let set = knownStatements.get(sql);
-
-    if (set === undefined) {
-        set = new Set<string>();
-        knownStatements.set(sql, set);
-    }
-
-    return set;
-};
-
-/**
- * Admit `normalized` against the distinct-statement cap without an
- * unconditional `SELECT COUNT(*)` on every execution. Same shape as
- * `function-metrics.ts`'s `admitPath`: a known statement is free, a
- * first-sight one pays one indexed PK lookup to tell "already tracked" from
- * "genuinely new", and only a genuinely new statement reaches the actual
- * `COUNT(*)` gate — the rare case once the leaderboard has warmed up.
- *
- * At the cap, a brand-new statement is refused rather than evicting an
- * existing one — protecting the incumbent leaderboard from a flood of
- * one-off statement shapes (ad-hoc SQL, a dynamic query builder) is the
- * reason this cap exists, so a flood must not be able to trade away the
- * app's own tracked statements. `readQueryInsights`'s `capped` is the
- * read-side signal for this.
- */
-const admitStatement = (sql: SqlExec, normalized: string): boolean => {
-    const known = knownStatementsFor(sql);
-
-    if (known.has(normalized)) {
-        return true;
-    }
-
-    const alreadyTracked =
-        runSql<{ c: number }>(sql, `SELECT 1 AS c FROM "${QUERY_METRICS_TABLE}" WHERE normalized_sql = ? LIMIT 1`, normalized).toArray().length > 0;
-
-    if (alreadyTracked) {
-        known.add(normalized);
-
-        return true;
-    }
-
-    const countRow = runSql<{ n: number }>(sql, `SELECT COUNT(*) AS n FROM "${QUERY_METRICS_TABLE}"`).one();
-
-    if (countRow.n >= QUERY_METRICS_MAX_STATEMENTS) {
-        return false;
-    }
-
-    known.add(normalized);
-
-    return true;
-};
+/** Distinct-statement cap. `readQueryInsights`'s `capped` is the read-side signal that new statements are being refused. */
+const admitStatement = createCapAdmitter({ keyColumn: "normalized_sql", max: QUERY_METRICS_MAX_STATEMENTS, table: QUERY_METRICS_TABLE });
 
 /**
  * Record one statement's activity. Creates the table on first call. Silently

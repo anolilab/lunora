@@ -97,9 +97,7 @@ describe(diffExternalSource, () => {
         const [change] = changes;
 
         expect(change).toMatchObject({ id: "d1", op: "insert", table: "documents" });
-        // `projectColumns` returns a null-prototype object (prototype-pollution safe);
-        // spread into a plain object so the structural check ignores the prototype.
-        expect({ ...change?.doc }).toStrictEqual({ _id: "d1", title: "keep" });
+        expect(change?.doc).toStrictEqual({ _id: "d1", title: "keep" });
     });
 
     it("carries no document on a delete", () => {

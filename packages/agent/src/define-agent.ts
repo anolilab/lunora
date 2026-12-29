@@ -5,7 +5,7 @@ import { agentAsTool } from "./as-tool";
 import { approvalTimeoutMs } from "./component-shared";
 import { isInjectedMemorySource } from "./memory";
 import isPositiveInteger from "./positive-integer";
-import { RESERVED_SKILL_NAME, SKILL_NAME_PATTERN } from "./skill";
+import { assertSkillName } from "./skill";
 import type {
     AgentConfig,
     AgentDefinition,
@@ -122,19 +122,7 @@ const assertValidSkillNames = (skills: ReadonlyArray<SkillDefinition>): void => 
     const seen = new Set<string>();
 
     for (const skill of skills) {
-        if (typeof skill.name !== "string" || !SKILL_NAME_PATTERN.test(skill.name)) {
-            throw new LunoraError(
-                "INTERNAL",
-                `@lunora/agent: skill \`name\` must be a valid identifier (letters, digits, _ or -, starting with a letter), got ${JSON.stringify(skill.name)}`,
-            );
-        }
-
-        if (skill.name === RESERVED_SKILL_NAME) {
-            throw new LunoraError(
-                "INTERNAL",
-                `@lunora/agent: skill name "${RESERVED_SKILL_NAME}" is reserved (it keys the agent's own \`memory\` source / the \`memory:retrieve\` step) — choose another name`,
-            );
-        }
+        assertSkillName(skill.name);
 
         if (seen.has(skill.name)) {
             throw new LunoraError(
@@ -280,8 +268,6 @@ const defineAgent = (config: AgentConfig): AgentDefinition => {
         throw new LunoraError("INTERNAL", "@lunora/agent: `maxTurns` must be a positive integer");
     }
 
-    // Same policy as `maxTurns`: `voice.maxTurns: 0` used to fall back to the
-    // 100-turn default silently, while `maxTurns: 0` threw.
     if (config.voice?.maxTurns !== undefined && !isPositiveInteger(config.voice.maxTurns)) {
         throw new LunoraError("INTERNAL", "@lunora/agent: `voice.maxTurns` must be a positive integer");
     }
@@ -291,9 +277,6 @@ const defineAgent = (config: AgentConfig): AgentDefinition => {
 
     const skills = config.skills ?? [];
 
-    // Skill names key each skill's `knowledge` memory source (durable step
-    // `memory:retrieve:<name>`); validate identifier shape, the reserved
-    // `"default"` key, and uniqueness before they are used (see the helper).
     assertValidSkillNames(skills);
 
     // A semantic source needs its RAG `source`; a graph source may omit it.
@@ -335,9 +318,7 @@ const defineAgent = (config: AgentConfig): AgentDefinition => {
     // `asTool` ignores the parent config — it delegates by the child's export
     // name (its `ctx.exports` key) — so a plain function works as the method.
     // It is runtime-only: codegen discovers agents by AST, never by evaluating
-    // the object, so the extra property does not perturb emission. Each override
-    // only replaces `...config` when a skill actually changed it, so an agent
-    // with no skills is byte-identical to before.
+    // the object, so the extra property does not perturb emission.
     return {
         ...config,
         asTool: agentAsTool,

@@ -171,12 +171,9 @@ const parseQuery = (body: Record<string, unknown>): PipelineLogQuery => {
     assignNumber("untilTs");
     assignNumber("limit");
 
-    // The cursor is `{ ts, seen? }`. `seen` is NOT optional decoration: the
-    // reader resumes INCLUSIVELY (`ts <= cursorTs`) and uses those row hashes to
-    // drop the boundary rows it already emitted. Forwarding `ts` alone — which
-    // this route did — re-emits every row sharing the boundary `ts`, and when a
-    // whole page shares one `ts` (routine at the 500-row default) the boundary
-    // never advances and "Load more" returns the identical page forever.
+    // The cursor is `{ ts, seen? }` and `seen` is required: the reader resumes inclusively
+    // (`ts <= cursorTs`) and drops the already-emitted boundary rows by those hashes.
+    // Without it a page sharing one `ts` never advances.
     const rawCursor = body["cursor"];
 
     if (typeof rawCursor === "object" && rawCursor !== null) {
@@ -252,7 +249,7 @@ const buildLogArchiveAdminRoutes = (deps: LogArchiveAdminRouteDeps): Record<stri
         const reader = createReader(client, { columnMap: config.columnMap, namespace: config.namespace, table: config.table });
         const page: PipelineLogPage = await reader.query(query);
 
-        return Response.json(page, { headers: { "content-type": "application/json" }, status: 200 });
+        return Response.json(page);
     };
 
     return { [LOG_ARCHIVE_PATH]: handleLogArchive };
@@ -260,6 +257,4 @@ const buildLogArchiveAdminRoutes = (deps: LogArchiveAdminRouteDeps): Record<stri
 
 export type { LogArchiveAdminRouteDeps, LogArchiveConfig };
 export { buildLogArchiveAdminRoutes, LOG_ARCHIVE_PATH, resolveLogArchiveFromEnv };
-// Re-exported from its source (also imported above for local use); keeps the
-// runtime's public surface (`@lunora/runtime`) stable now the constant lives in `shared/`.
 export { LOG_ARCHIVE_NOT_CONFIGURED } from "../../../shared/log-archive";

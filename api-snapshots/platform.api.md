@@ -19,16 +19,6 @@ interface AnalyticsEngineDataPoint {
 }
 ```
 
-### `AnalyticsEngineDataPointLike` (interface)
-
-```ts
-interface AnalyticsEngineDataPointLike {
-    blobs?: string[];
-    doubles?: number[];
-    indexes?: string[];
-}
-```
-
 ### `AnalyticsEngineDatasetLike` (interface)
 
 ```ts
@@ -371,21 +361,6 @@ interface QueueBindingLike<Body = unknown> {
 type QueueContentType = "bytes" | "json" | "text" | "v8";
 ```
 
-### `QueueMessageLike` (interface)
-
-```ts
-interface QueueMessageLike<Body = unknown> {
-    ack: () => void;
-    readonly attempts: number;
-    readonly body: Body;
-    readonly id: string;
-    retry: (options?: {
-        delaySeconds?: number;
-    }) => void;
-    readonly timestamp: Date;
-}
-```
-
 ### `QueueRetryOptions` (interface)
 
 ```ts
@@ -407,23 +382,6 @@ interface QueueSendBatchOptions {
 ```ts
 interface QueueSendOptions {
     contentType?: QueueContentType;
-    delaySeconds?: number;
-}
-```
-
-### `QueueSendOptionsLike` (interface)
-
-```ts
-interface QueueSendOptionsLike {
-    delaySeconds?: number;
-}
-```
-
-### `QueueSendRequestLike` (interface)
-
-```ts
-interface QueueSendRequestLike<Body = unknown> {
-    body: Body;
     delaySeconds?: number;
 }
 ```
@@ -847,30 +805,10 @@ interface TwoStepShardDirectory {
 }
 ```
 
-### `VectorMatchLike` (interface)
-
-```ts
-interface VectorMatchLike {
-    id: string;
-    metadata?: Record<string, unknown>;
-    score: number;
-}
-```
-
 ### `VectorMetric` (type)
 
 ```ts
 type VectorMetric = "cosine" | "euclidean" | "dot-product";
-```
-
-### `VectorRecordLike` (interface)
-
-```ts
-interface VectorRecordLike {
-    id: string;
-    metadata?: Record<string, unknown>;
-    values: number[];
-}
 ```
 
 ### `VectorValues` (type)

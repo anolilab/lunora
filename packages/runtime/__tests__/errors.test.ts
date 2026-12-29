@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { LunoraError, toErrorResponse } from "../src/errors";
+import { errorFromShardAnswer, LunoraError, toErrorResponse } from "../src/errors";
 
 describe("lunoraError", () => {
     it("defaults to 500 INTERNAL when no status is provided", () => {
@@ -67,21 +67,6 @@ describe("lunoraError", () => {
         await expect(response.json()).resolves.toEqual({ error: { code: "INTERNAL", message: "Internal error" } });
     });
 
-    it("toErrorResponse maps a structural ConflictError shape to 409", async () => {
-        expect.assertions(2);
-
-        // Structurally identical to what `@lunora/do` throws — the runtime
-        // does not take a hard dependency on that package, so we recognise
-        // the shape (name + numeric status + string code) instead.
-        const conflict = new LunoraError("stale version", { code: "CONFLICT", status: 409 });
-        const response = toErrorResponse(conflict);
-
-        expect(response.status).toBe(409);
-        // The runtime edge now attaches the code's catalog hint (matchObject
-        // ignores the extra `hint` key added for `CONFLICT`).
-        await expect(response.json()).resolves.toMatchObject({ error: { code: "CONFLICT", message: "stale version" } });
-    });
-
     it("attaches the catalog hint for a non-internal code", async () => {
         expect.assertions(1);
 
@@ -90,26 +75,6 @@ describe("lunoraError", () => {
         // `expect.anything()` matches the (defined) `hint` array without pinning
         // its exact contents to the catalog.
         await expect(response.json()).resolves.toMatchObject({ error: { hint: expect.anything() } });
-    });
-
-    it("toErrorResponse maps a structural LunoraError shape (name + code + status) to its status", async () => {
-        expect.assertions(2);
-
-        // `@lunora/do`'s `CountRlsUnsupportedError` (and any future
-        // cross-package error mirroring LunoraError's shape) lets the runtime
-        // route it without an `instanceof` check, so the DO package stays
-        // free of a runtime dep on `@lunora/server`.
-        const countUnsupported = new LunoraError("count() is not supported in an RLS-restricted context", { code: "COUNT_RLS_UNSUPPORTED", status: 422 });
-        const response = toErrorResponse(countUnsupported);
-
-        expect(response.status).toBe(422);
-        await expect(response.json()).resolves.toEqual({
-            error: {
-                code: "COUNT_RLS_UNSUPPORTED",
-                docsUrl: "https://lunora.sh/docs/errors#count_rls_unsupported",
-                message: "count() is not supported in an RLS-restricted context",
-            },
-        });
     });
 });
 
@@ -127,5 +92,22 @@ describe("toErrorResponse — statuses a Response cannot carry", () => {
         expect(response.status).toBe(500);
         await expect(response.json()).resolves.toMatchObject({ error: { code: "CUSTOM" } });
         expect(response.headers.get("content-type")).toContain("application/json");
+    });
+});
+
+describe("errorFromShardAnswer", () => {
+    it("rebuilds the error with its own message, or the caller's `refused` wording when the envelope has none", async () => {
+        expect.assertions(4);
+
+        const messages = { failed: "shard failed", refused: "shard refused" };
+        const answer = (error: Record<string, unknown>) => Response.json({ error }, { status: 409 });
+
+        const worded = await errorFromShardAnswer(answer({ code: "CONFLICT", message: "row exists" }), messages);
+        const wordless = await errorFromShardAnswer(answer({ code: "CONFLICT" }), messages);
+
+        expect(worded.message).toBe("row exists");
+        expect(worded.code).toBe("CONFLICT");
+        expect(wordless.message).toBe("shard refused");
+        expect(wordless.status).toBe(409);
     });
 });

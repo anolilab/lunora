@@ -37,6 +37,13 @@ const initializeBody = {
     },
 } as const;
 
+const oversized = {
+    id: 1,
+    jsonrpc: "2.0",
+    method: "tools/call",
+    params: { arguments: { path: "z".repeat(DEFAULT_MAX_REQUEST_BYTES) }, name: "lunora_run_query" },
+};
+
 describe("createMcpFetchHandler", () => {
     afterEach(() => {
         vi.restoreAllMocks();
@@ -167,12 +174,6 @@ describe("createMcpFetchHandler", () => {
         expect.assertions(2);
 
         const handle = createMcpFetchHandler({ client: mockClient() });
-        const oversized = {
-            id: 1,
-            jsonrpc: "2.0",
-            method: "tools/call",
-            params: { arguments: { path: "z".repeat(DEFAULT_MAX_REQUEST_BYTES) }, name: "lunora_run_query" },
-        };
         const response = await handle(mcpRequest(oversized));
 
         expect(response.status).toBe(413);
@@ -232,12 +233,6 @@ describe("createMcpFetchHandler", () => {
         expect.assertions(2);
 
         const handle = createMcpFetchHandler({ client: mockClient(), maxRequestBytes });
-        const oversized = {
-            id: 1,
-            jsonrpc: "2.0",
-            method: "tools/call",
-            params: { arguments: { path: "z".repeat(DEFAULT_MAX_REQUEST_BYTES) }, name: "lunora_run_query" },
-        };
         const response = await handle(mcpRequest(oversized));
 
         expect(response.status).toBe(413);

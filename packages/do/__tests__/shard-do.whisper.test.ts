@@ -60,15 +60,14 @@ class WhisperShard extends ShardDO {
     }
 }
 
-const makeShard = (sockets: FakeSocket[]): WhisperShard => {
-    const state = {
+const stateFor = (sockets: FakeSocket[]): ShardDOState =>
+    ({
         acceptWebSocket() {},
         getWebSockets: () => sockets,
         storage: { sql: {} },
-    } as unknown as ShardDOState;
+    }) as unknown as ShardDOState;
 
-    return new WhisperShard(state, {});
-};
+const makeShard = (sockets: FakeSocket[]): WhisperShard => new WhisperShard(stateFor(sockets), {});
 
 const send = async (shard: WhisperShard, ws: FakeSocket, envelope: Record<string, unknown>): Promise<void> => {
     await shard.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(envelope));
@@ -82,15 +81,7 @@ class RoomWhisperShard extends WhisperShard {
     }
 }
 
-const makeRoomShard = (sockets: FakeSocket[]): WhisperShard => {
-    const state = {
-        acceptWebSocket() {},
-        getWebSockets: () => sockets,
-        storage: { sql: {} },
-    } as unknown as ShardDOState;
-
-    return new RoomWhisperShard(state, {});
-};
+const makeRoomShard = (sockets: FakeSocket[]): WhisperShard => new RoomWhisperShard(stateFor(sockets), {});
 
 /** A room whose message handler outlasts the sender's revalidation window, then broadcasts. */
 class LapsingRoomShard extends RoomWhisperShard {
@@ -115,7 +106,7 @@ describe("shardDO room handler outliving the sender's deadline", () => {
         const joinedAt = Date.now();
         const a = new FakeSocket({ revalidateAt: joinedAt + 60_000, subs: {}, userId: "user-a" });
         const b = new FakeSocket({ revalidateAt: joinedAt + 600_000, subs: {}, userId: "user-b" });
-        const shard = new LapsingRoomShard({ acceptWebSocket() {}, getWebSockets: () => [a, b], storage: { sql: {} } } as unknown as ShardDOState, {});
+        const shard = new LapsingRoomShard(stateFor([a, b]), {});
 
         await send(shard, a, { topic: "room:r1", type: "whisper_subscribe" });
         await send(shard, b, { topic: "room:r1", type: "whisper_subscribe" });
@@ -324,7 +315,7 @@ describe("shardDO token-expiry", () => {
     });
 
     it("stops DELIVERING whispers to an expired socket, not just accepting them from it", async () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         const a = new FakeSocket({ revalidateAt: Date.now() + 600_000, subs: {}, userId: "user-a" });
         // A passive receiver: it joined the topic while its credential was live
@@ -346,7 +337,6 @@ describe("shardDO token-expiry", () => {
         });
 
         expect(withoutAck(b)).toHaveLength(1);
-        expect(withoutAck(b)[0]?.type).not.toBe("whisper");
         expect(withoutAck(b)[0]?.code).toBe("TOKEN_EXPIRED");
         expect(b.closes[0]).toEqual({ code: 4001, reason: "token_expired" });
     });
@@ -436,19 +426,8 @@ class ThrowingAuthorizedShard extends AuthorizedShard {
     }
 }
 
-const makeAuthorizedShard = (
-    sockets: FakeSocket[],
-    paths: string[],
-    verdicts: Record<string, (event: Record<string, unknown>) => unknown>,
-): AuthorizedShard => {
-    const state = {
-        acceptWebSocket() {},
-        getWebSockets: () => sockets,
-        storage: { sql: {} },
-    } as unknown as ShardDOState;
-
-    return new AuthorizedShard(state, paths, verdicts);
-};
+const makeAuthorizedShard = (sockets: FakeSocket[], paths: string[], verdicts: Record<string, (event: Record<string, unknown>) => unknown>): AuthorizedShard =>
+    new AuthorizedShard(stateFor(sockets), paths, verdicts);
 
 const sendTo = async (shard: AuthorizedShard, ws: FakeSocket, envelope: Record<string, unknown>): Promise<void> => {
     await shard.webSocketMessage(ws as unknown as WebSocket, JSON.stringify(envelope));
@@ -554,11 +533,7 @@ describe("shardDO whisper authorization", () => {
         expect.assertions(1);
 
         const a = new FakeSocket({ subs: {}, userId: "user-a" });
-        const shard = new ThrowingAuthorizedShard(
-            { acceptWebSocket() {}, getWebSockets: () => [a], storage: { sql: {} } } as unknown as ShardDOState,
-            ["whisper:authorize"],
-            { "whisper:authorize": () => true },
-        );
+        const shard = new ThrowingAuthorizedShard(stateFor([a]), ["whisper:authorize"], { "whisper:authorize": () => true });
 
         await sendTo(shard, a, { topic: "room:r1", type: "whisper_subscribe" }).catch(() => undefined);
 

@@ -2,16 +2,13 @@ import type { DatabaseWriterLike, SchemaLike, ValidatorLike } from "@lunora/shar
 import { describe, expect, it } from "vitest";
 
 import { createSqlCtxDb } from "../src/ctx-db";
+import col from "./_helpers/col";
 import { createSqliteBatchHarness, makeSqliteDialect } from "./_helpers/sqlite";
 
 /**
  * The soft-delete marker is the engine's own on a `.global()` table: a caller write that names it would soft-delete (or
  * restore) a row under the update or insert policy alone. Only `delete()` and `restore()` change it.
  */
-
-const col = (kind: string, extra: Record<string, unknown> = {}): ValidatorLike => {
-    return { _meta: { column: { notNull: true, ...extra } }, kind };
-};
 
 const optionalNumber: ValidatorLike = {
     _meta: { column: { notNull: true }, inner: { _meta: { column: { notNull: true } }, kind: "number" } },

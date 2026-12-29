@@ -25,7 +25,6 @@ interface Frame {
     type: string;
 }
 
-/** Round-trips the hibernation attachment and records sent frames. */
 /** The frames a socket got other than the join ack, so a "nothing delivered" check stays about delivery. */
 const withoutAck = (socket: { frames: Frame[] }): Frame[] => socket.frames.filter((frame) => frame.type !== "whisper_subscribed");
 

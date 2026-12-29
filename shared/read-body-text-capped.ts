@@ -10,49 +10,17 @@
  * zero-dependency (relative imports only) or bundler inlining breaks.
  */
 
+import { readCapped } from "./read-capped";
+
 /**
  * Returns the body as text, or `null` when it exceeds `limit` bytes. Over budget,
  * the stream is cancelled before more bytes are pulled. A missing body decodes to
  * `""`.
  */
 const readBodyTextCapped = async (request: Request, limit: number): Promise<string | null> => {
-    if (!request.body) {
-        return "";
-    }
+    const { overflowed, text } = await readCapped(request.body, limit);
 
-    const reader = request.body.getReader();
-    const decoder = new TextDecoder();
-    let total = 0;
-    let text = "";
-
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- drain the body stream until the reader signals `done`
-    while (true) {
-        // eslint-disable-next-line no-await-in-loop -- stream reads are inherently sequential; each chunk depends on the prior read
-        const { done, value } = await reader.read();
-
-        if (done) {
-            break;
-        }
-
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- a stream read can yield `done: false` with an undefined `value`; guard before reading byteLength
-        if (value) {
-            total += value.byteLength;
-
-            if (total > limit) {
-                // Stop pulling more bytes; release the underlying stream. Not awaited: a
-                // cloned stream's cancel settles only once every copy is cancelled.
-                reader.cancel().catch(() => {});
-
-                return null;
-            }
-
-            text += decoder.decode(value, { stream: true });
-        }
-    }
-
-    text += decoder.decode();
-
-    return text;
+    return overflowed ? null : text;
 };
 
 export { readBodyTextCapped };

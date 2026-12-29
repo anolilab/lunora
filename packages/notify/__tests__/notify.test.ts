@@ -52,19 +52,19 @@ describe("ctx.push lifecycle", () => {
         await push.register({ subscription: okSub, userId: "u1" });
         await push.register({ kind: "fcm", token: "device-token-xyz", userId: "u2" });
 
-        for (const surface of [await push.list()]) {
-            expect(surface).toHaveLength(2);
+        const surface = await push.list();
 
-            for (const device of surface) {
-                // The register() call stored keys/token; the facade must never surface them.
-                expect(device).not.toHaveProperty("keys");
-                expect(device).not.toHaveProperty("token");
-            }
+        expect(surface).toHaveLength(2);
 
-            // The non-secret fields the admin page renders survive the projection.
-            expect(surface.find((device) => device.kind === "web-push")).toMatchObject({ endpoint: okSub.endpoint, userId: "u1" });
-            expect(surface.find((device) => device.kind === "fcm")).toMatchObject({ kind: "fcm", userId: "u2" });
+        for (const device of surface) {
+            // The register() call stored keys/token; the facade must never surface them.
+            expect(device).not.toHaveProperty("keys");
+            expect(device).not.toHaveProperty("token");
         }
+
+        // The non-secret fields the admin page renders survive the projection.
+        expect(surface.find((device) => device.kind === "web-push")).toMatchObject({ endpoint: okSub.endpoint, userId: "u1" });
+        expect(surface.find((device) => device.kind === "fcm")).toMatchObject({ kind: "fcm", userId: "u2" });
 
         // The projection is a facade concern: the raw store row still carries the
         // secrets (only the internal SubscriptionStore, which handlers don't hold,
@@ -641,7 +641,7 @@ describe("ctx.push.broadcast pagination (plan 222 / NOTIFY-01)", () => {
 });
 
 describe("ctx.push.broadcast zero/negative limit (plan 279)", () => {
-    it("broadcast({ limit: 0 }) delivers to nobody and returns the all-zero aggregate", async () => {
+    it.each([0, -5])("broadcast({ limit: %i }) delivers to nobody and returns the all-zero aggregate", async (limit) => {
         expect.hasAssertions();
 
         const { push, sends } = setup();
@@ -649,20 +649,7 @@ describe("ctx.push.broadcast zero/negative limit (plan 279)", () => {
         await push.register({ subscription: okSub });
         await push.register({ subscription: { endpoint: "https://push.example/ok2", keys: { auth: "a", p256dh: "p" } } });
 
-        const result = await push.broadcast({ body: "zero", title: "t" }, { limit: 0 });
-
-        expect(sends).toHaveLength(0);
-        expect(result).toStrictEqual({ failed: 0, outcomes: [], pruned: 0, sent: 0, total: 0 });
-    });
-
-    it("broadcast({ limit: -5 }) behaves the same as limit: 0 (negative limits deliver to nobody)", async () => {
-        expect.hasAssertions();
-
-        const { push, sends } = setup();
-
-        await push.register({ subscription: okSub });
-
-        const result = await push.broadcast({ body: "negative", title: "t" }, { limit: -5 });
+        const result = await push.broadcast({ body: "zero", title: "t" }, { limit });
 
         expect(sends).toHaveLength(0);
         expect(result).toStrictEqual({ failed: 0, outcomes: [], pruned: 0, sent: 0, total: 0 });
@@ -1422,15 +1409,14 @@ describe("web-push send-time DNS-rebinding guard", () => {
     });
 });
 
-describe("mixed-kind push routing", () => {
-    // `allowedPushOrigins` names the fixture origin so no DoH round-trip happens
-    // and routing is the only behavior under test.
-    // `retryBaseDelay: 0` keeps the router's in-router group retry instant: these
-    // doubles fail on purpose, and the production backoff would spend ~1 s per
-    // partial proving something the delay has no bearing on.
-    const routerOptions = { allowedPushOrigins: ["https://push.example"], retryBaseDelay: 0 };
-    const sub = (path: string) => JSON.stringify({ endpoint: `https://push.example/${path}`, keys: { auth: "a", p256dh: "p" } });
+// `allowedPushOrigins` names the fixture origin so no DoH round-trip happens.
+// `retryBaseDelay: 0` keeps the router's in-router group retry instant: these
+// doubles fail on purpose, and the production backoff would spend ~1 s per
+// partial proving something the delay has no bearing on.
+const routerOptions = { allowedPushOrigins: ["https://push.example"], retryBaseDelay: 0 };
+const routedTarget = (path: string) => JSON.stringify({ endpoint: `https://push.example/${path}`, keys: { auth: "a", p256dh: "p" } });
 
+describe("mixed-kind push routing", () => {
     /** `1 + GROUP_RETRIES` in `providers.ts` — total attempts a partial's failed group gets. */
     const GROUP_ATTEMPTS = 4;
 
@@ -1441,12 +1427,12 @@ describe("mixed-kind push routing", () => {
         const fcm = mockPushProvider();
         const router = routingPushProvider({ ...routerOptions, fcm: fcm.provider, webPush: webPush.provider });
 
-        const receipt = await router.send({ body: "b", to: [sub("ok"), "device-token-1"] });
+        const receipt = await router.send({ body: "b", to: [routedTarget("ok"), "device-token-1"] });
 
         // Each provider sees ONLY its own kind — an FCM token must never reach
         // the Web Push transport (or the reverse).
         expect(webPush.sends).toHaveLength(1);
-        expect(webPush.sends[0]?.to).toBe(sub("ok"));
+        expect(webPush.sends[0]?.to).toBe(routedTarget("ok"));
         expect(fcm.sends).toHaveLength(1);
         expect(fcm.sends[0]?.to).toBe("device-token-1");
         expect(receipt.success).toBe(true);
@@ -1459,11 +1445,11 @@ describe("mixed-kind push routing", () => {
         const fcm = mockPushProvider();
         const router = routingPushProvider({ ...routerOptions, fcm: fcm.provider, webPush: webPush.provider });
 
-        await router.send({ body: "b", to: [sub("one"), sub("two")] });
+        await router.send({ body: "b", to: [routedTarget("one"), routedTarget("two")] });
         await router.send({ body: "b", to: ["device-token-1", "device-token-2"] });
 
         expect(webPush.sends).toHaveLength(1);
-        expect(webPush.sends[0]?.to).toStrictEqual([sub("one"), sub("two")]);
+        expect(webPush.sends[0]?.to).toStrictEqual([routedTarget("one"), routedTarget("two")]);
         expect(fcm.sends).toHaveLength(1);
         expect(fcm.sends[0]?.to).toStrictEqual(["device-token-1", "device-token-2"]);
     });
@@ -1475,7 +1461,7 @@ describe("mixed-kind push routing", () => {
         const fcm = mockPushProvider();
         const router = routingPushProvider({ ...routerOptions, fcm: fcm.provider, webPush: webPush.provider });
 
-        const receipt = await router.send({ body: "b", to: [sub("ok"), "device-token-1"] });
+        const receipt = await router.send({ body: "b", to: [routedTarget("ok"), "device-token-1"] });
 
         // One receipt describes two provider calls: dropping either half's id
         // leaves the caller holding a message id that names half the send.
@@ -1490,7 +1476,7 @@ describe("mixed-kind push routing", () => {
         // No `fcm` channel: the FCM half is undeliverable from the start.
         const router = routingPushProvider({ ...routerOptions, webPush: webPush.provider });
 
-        await expect(router.send({ body: "b", to: [sub("ok"), "device-token-1"] })).rejects.toThrow(/no `fcm` channel is configured/);
+        await expect(router.send({ body: "b", to: [routedTarget("ok"), "device-token-1"] })).rejects.toThrow(/no `fcm` channel is configured/);
 
         // Both channels are resolved before either send, so the throw leaves
         // nothing delivered — a partial delivery reported as a total failure is
@@ -1505,7 +1491,7 @@ describe("mixed-kind push routing", () => {
         const fcm = mockPushProvider();
         const router = routingPushProvider({ ...routerOptions, fcm: fcm.provider, webPush: webPush.provider });
 
-        const receipt = await router.send({ body: "b", to: [sub("throw"), "device-token-1"] });
+        const receipt = await router.send({ body: "b", to: [routedTarget("throw"), "device-token-1"] });
 
         // A throwing transport must not cancel the sibling group's send.
         expect(fcm.sends).toHaveLength(1);
@@ -1520,7 +1506,7 @@ describe("mixed-kind push routing", () => {
         const fcm = mockPushProvider();
         const router = routingPushProvider({ ...routerOptions, fcm: fcm.provider, webPush: webPush.provider });
 
-        const receipt = await router.send({ body: "b", to: [sub("fail"), "fail-token"] });
+        const receipt = await router.send({ body: "b", to: [routedTarget("fail"), "fail-token"] });
 
         expect(receipt.success).toBe(false);
         expect((receipt.error as AggregateError).errors).toHaveLength(2);
@@ -1535,7 +1521,7 @@ describe("mixed-kind push routing", () => {
 
         // The web-push target succeeds; the FCM token fails (mock 503) on every
         // attempt the router gives it.
-        const receipt = await router.send({ body: "b", to: [sub("ok"), "fail-token"] });
+        const receipt = await router.send({ body: "b", to: [routedTarget("ok"), "fail-token"] });
 
         expect(webPush.sends).toHaveLength(1);
         expect(fcm.sends).toHaveLength(GROUP_ATTEMPTS);
@@ -1550,13 +1536,13 @@ describe("mixed-kind push routing", () => {
         const fcm = mockFlakyPushProvider(1);
         const router = routingPushProvider({ ...routerOptions, fcm: fcm.provider, webPush: webPush.provider });
 
-        const receipt = await router.send({ body: "b", to: [sub("ok"), "device-token-1"] });
+        const receipt = await router.send({ body: "b", to: [routedTarget("ok"), "device-token-1"] });
 
         // The whole point of retrying INSIDE the router: the narrowed payload for
         // the failed group still exists here, so the group that already delivered
         // is never POSTed a second time.
         expect(webPush.sends).toHaveLength(1);
-        expect(webPush.sends[0]?.to).toBe(sub("ok"));
+        expect(webPush.sends[0]?.to).toBe(routedTarget("ok"));
         expect(fcm.sends).toHaveLength(2);
         expect(fcm.sends.map((send) => send.to)).toStrictEqual(["device-token-1", "device-token-1"]);
 
@@ -1586,7 +1572,7 @@ describe("mixed-kind push routing", () => {
         };
         const router = routingPushProvider({ ...routerOptions, fcm, webPush: mockPushProvider().provider });
 
-        const receipt = await router.send({ body: "b", to: [sub("ok"), "device-token-1"] });
+        const receipt = await router.send({ body: "b", to: [routedTarget("ok"), "device-token-1"] });
 
         // Two attempts, not the full four: the second answered "gone", and the
         // remaining budget would have been spent on a device already deleted.
@@ -1603,7 +1589,7 @@ describe("mixed-kind push routing", () => {
 
         // `gone-token` answers FCM's real dead-token phrasing. Re-POSTing a device
         // the facade is about to delete buys nothing but subrequests.
-        const receipt = await router.send({ body: "b", to: [sub("ok"), "gone-token"] });
+        const receipt = await router.send({ body: "b", to: [routedTarget("ok"), "gone-token"] });
 
         expect(fcm.sends).toHaveLength(1);
         expect(receipt.success).toBe(false);
@@ -1615,12 +1601,6 @@ describe("mixed-kind push routing under the resilience middleware", () => {
     // `send` with the WHOLE payload. These drive the real facade, the real router
     // and the real `attachResilience` (through `mockEngine`) because the
     // interaction between the three is the behaviour under test.
-    // `retryBaseDelay: 0` keeps the router's in-router group retry instant: these
-    // doubles fail on purpose, and the production backoff would spend ~1 s per
-    // partial proving something the delay has no bearing on.
-    const routerOptions = { allowedPushOrigins: ["https://push.example"], retryBaseDelay: 0 };
-    const sub = (path: string) => JSON.stringify({ endpoint: `https://push.example/${path}`, keys: { auth: "a", p256dh: "p" } });
-
     const mixedSend = (to: ReadonlyArray<string>) => {
         const webPush = mockPushProvider();
         const fcm = mockPushProvider();
@@ -1635,7 +1615,7 @@ describe("mixed-kind push routing under the resilience middleware", () => {
 
         // The web-push target is accepted; the FCM token answers a transient 503
         // on every attempt.
-        const { fcm, send, webPush } = mixedSend([sub("ok"), "fail-token"]);
+        const { fcm, send, webPush } = mixedSend([routedTarget("ok"), "fail-token"]);
         const [receipt] = await send();
 
         // The failed group is re-attempted; the delivered one is not. Retrying at
@@ -1657,7 +1637,7 @@ describe("mixed-kind push routing under the resilience middleware", () => {
     it("still retries when BOTH groups fail — there is no delivery to duplicate", async () => {
         expect.hasAssertions();
 
-        const { fcm, send, webPush } = mixedSend([sub("fail"), "fail-token"]);
+        const { fcm, send, webPush } = mixedSend([routedTarget("fail"), "fail-token"]);
 
         await send();
 
@@ -1672,12 +1652,6 @@ describe("push circuit-breaker scope", () => {
     // FCM, or mixed — arrives at the breaker under the same provider id. These
     // drive the real facade, router and `attachResilience` because the breaker's
     // key is only observable through all three.
-    // `retryBaseDelay: 0` keeps the router's in-router group retry instant: these
-    // doubles fail on purpose, and the production backoff would spend ~1 s per
-    // partial proving something the delay has no bearing on.
-    const routerOptions = { allowedPushOrigins: ["https://push.example"], retryBaseDelay: 0 };
-    const sub = (path: string) => JSON.stringify({ endpoint: `https://push.example/${path}`, keys: { auth: "a", p256dh: "p" } });
-
     /** `CIRCUIT_THRESHOLD` in `providers.ts` — consecutive failures that open a circuit. */
     const THRESHOLD = 5;
 
@@ -1700,11 +1674,11 @@ describe("push circuit-breaker scope", () => {
         // consecutive failures and no more.
         for (let attempt = 0; attempt < THRESHOLD; attempt += 1) {
             // eslint-disable-next-line no-await-in-loop -- the breaker counts CONSECUTIVE failures; concurrent sends would not be
-            await notify.send({ push: { body: "b", to: [sub("ok"), "fail-token"] } });
+            await notify.send({ push: { body: "b", to: [routedTarget("ok"), "fail-token"] } });
         }
 
         const delivered = webPush.sends.length;
-        const [receipt] = await notify.send({ push: { body: "b", to: sub("ok") } });
+        const [receipt] = await notify.send({ push: { body: "b", to: routedTarget("ok") } });
 
         // FCM is down; web-push has accepted every single send. Shedding it here
         // stops healthy browsers receiving anything at all.
@@ -1721,7 +1695,7 @@ describe("push circuit-breaker scope", () => {
 
             for (let attempt = 0; attempt < partials; attempt += 1) {
                 // eslint-disable-next-line no-await-in-loop -- the breaker counts CONSECUTIVE failures; concurrent sends would not be
-                await notify.send({ push: { body: "b", to: [sub("ok"), "fail-token"] } });
+                await notify.send({ push: { body: "b", to: [routedTarget("ok"), "fail-token"] } });
             }
 
             const attempted = fcm.sends.length;
@@ -1755,7 +1729,7 @@ describe("push circuit-breaker scope", () => {
 
         const attempted = fcm.sends.length;
         const [shed] = await notify.send({ push: { body: "b", to: "fail-token" } });
-        const [browser] = await notify.send({ push: { body: "b", to: sub("ok") } });
+        const [browser] = await notify.send({ push: { body: "b", to: routedTarget("ok") } });
 
         // Shedding is the breaker's job and it still does it: the FCM leg never
         // reaches the provider again. The browser leg was never measured against
@@ -1773,7 +1747,7 @@ describe("push circuit-breaker scope", () => {
 
         await openFcmCircuit(notify);
 
-        const [receipt] = await notify.send({ push: { body: "b", to: [sub("ok"), "fail-token"] } });
+        const [receipt] = await notify.send({ push: { body: "b", to: [routedTarget("ok"), "fail-token"] } });
 
         // A send with one healthy transport is never shed — it has a delivery to
         // make. The open transport's leg is still attempted and still fails, so
@@ -2117,12 +2091,36 @@ describe("ctx.push topics and conditions", () => {
         await expect(push.broadcast({ body: "x" })).resolves.toBeDefined();
     });
 
-    it("opens the FCM circuit on repeated 401s, so later sends stop reaching FCM", async () => {
+    it.each([
+        {
+            body: { error: { message: "credentials revoked", status: "UNAUTHENTICATED" } },
+            // The circuit opens after five failures, so the sixth send never reaches FCM.
+            fetches: 5,
+            status: 401,
+            title: "opens the FCM circuit on repeated 401s, so later sends stop reaching FCM",
+        },
+        {
+            body: { error: { message: "bad request", status: "INVALID_ARGUMENT" } },
+            fetches: 6,
+            status: 400,
+            title: "does not open the FCM circuit on per-request 400s",
+        },
+        {
+            body: { error: { details: [{ errorCode: "SENDER_ID_MISMATCH" }], message: "token belongs to another sender", status: "PERMISSION_DENIED" } },
+            fetches: 6,
+            status: 403,
+            title: "does not open the FCM circuit on a token's SENDER_ID_MISMATCH",
+        },
+        {
+            body: { error: { message: "Requested entity was not found.", status: "NOT_FOUND" } },
+            fetches: 5,
+            status: 404,
+            title: "opens the FCM circuit on a bare 404 NOT_FOUND, which a wrong project id also produces",
+        },
+    ])("$title", async ({ body, fetches, status }) => {
         expect.hasAssertions();
 
-        const fetchSpy = vi
-            .spyOn(globalThis, "fetch")
-            .mockImplementation(async () => Response.json({ error: { message: "credentials revoked", status: "UNAUTHENTICATED" } }, { status: 401 }));
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(body, { status }));
         const store = memorySubscriptionStore();
         const { push } = createNotify(fcmDefinition(store), {}, { silent: true });
 
@@ -2134,27 +2132,7 @@ describe("ctx.push topics and conditions", () => {
             await push.send(stored.id, { body: "x" });
         }
 
-        expect(fetchSpy).toHaveBeenCalledTimes(5);
-    });
-
-    it("does not open the FCM circuit on per-request 400s", async () => {
-        expect.hasAssertions();
-
-        const fetchSpy = vi
-            .spyOn(globalThis, "fetch")
-            .mockImplementation(async () => Response.json({ error: { message: "bad request", status: "INVALID_ARGUMENT" } }, { status: 400 }));
-        const store = memorySubscriptionStore();
-        const { push } = createNotify(fcmDefinition(store), {}, { silent: true });
-
-        for (let index = 0; index < 6; index += 1) {
-            // eslint-disable-next-line no-await-in-loop -- sends are sequential so each failure is seen in order
-            const stored = await push.register({ kind: "fcm", token: `bad-${String(index)}` });
-
-            // eslint-disable-next-line no-await-in-loop -- see above
-            await push.send(stored.id, { body: "x" });
-        }
-
-        expect(fetchSpy).toHaveBeenCalledTimes(6);
+        expect(fetchSpy).toHaveBeenCalledTimes(fetches);
     });
 
     it("refuses an invalid TTL before reading the subscription store", async () => {
@@ -2192,31 +2170,6 @@ describe("ctx.push topics and conditions", () => {
         await push.send(stored.id, { body: "x" });
 
         expect(fetchSpy).toHaveBeenCalledTimes(1);
-    });
-
-    it("does not open the FCM circuit on a token's SENDER_ID_MISMATCH", async () => {
-        expect.hasAssertions();
-
-        const fetchSpy = vi
-            .spyOn(globalThis, "fetch")
-            .mockImplementation(async () =>
-                Response.json(
-                    { error: { details: [{ errorCode: "SENDER_ID_MISMATCH" }], message: "token belongs to another sender", status: "PERMISSION_DENIED" } },
-                    { status: 403 },
-                ),
-            );
-        const store = memorySubscriptionStore();
-        const { push } = createNotify(fcmDefinition(store), {}, { silent: true });
-
-        for (let index = 0; index < 6; index += 1) {
-            // eslint-disable-next-line no-await-in-loop -- sends are sequential so the circuit sees each failure in order
-            const stored = await push.register({ kind: "fcm", token: `other-sender-${String(index)}` });
-
-            // eslint-disable-next-line no-await-in-loop -- see above
-            await push.send(stored.id, { body: "x" });
-        }
-
-        expect(fetchSpy).toHaveBeenCalledTimes(6);
     });
 
     it("prunes a device the production engine reports as UNREGISTERED", async () => {
@@ -2258,26 +2211,6 @@ describe("ctx.push topics and conditions", () => {
         const { notify } = createNotify(baseDefinition(store), {}, { engine: mockEngine({ push: alwaysFails }), log, silent: true });
 
         await expect(notify.send({ push: { body: "x", to: "device-1" } })).resolves.toHaveLength(1);
-    });
-
-    it("opens the FCM circuit on a bare 404 NOT_FOUND, which a wrong project id also produces", async () => {
-        expect.hasAssertions();
-
-        const fetchSpy = vi
-            .spyOn(globalThis, "fetch")
-            .mockImplementation(async () => Response.json({ error: { message: "Requested entity was not found.", status: "NOT_FOUND" } }, { status: 404 }));
-        const store = memorySubscriptionStore();
-        const { push } = createNotify(fcmDefinition(store), {}, { silent: true });
-
-        for (let index = 0; index < 6; index += 1) {
-            // eslint-disable-next-line no-await-in-loop -- sends are sequential so the circuit sees each failure in order
-            const stored = await push.register({ kind: "fcm", token: `unknown-project-${String(index)}` });
-
-            // eslint-disable-next-line no-await-in-loop -- see above
-            await push.send(stored.id, { body: "x" });
-        }
-
-        expect(fetchSpy).toHaveBeenCalledTimes(5);
     });
 
     it("does not count FCM-only overrides for a broadcast filtered to Web Push", async () => {

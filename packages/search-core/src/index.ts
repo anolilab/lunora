@@ -55,7 +55,6 @@ export { isSearchLanguage, isSearchStrategy, SEARCH_LANGUAGES, SEARCH_STRATEGIES
 export type { SearchBuilderLike, SearchPage, SearchPagePlan, SearchStageLike } from "./query";
 export {
     assertSearchWithinCap,
-    buildFtsMatch,
     createSearchBuilder,
     encodeSearchCursor,
     finishSearchPage,
@@ -69,7 +68,6 @@ export {
     searchPageScan,
     searchTermRange,
     searchTerms,
-    tokenizeSearch,
 } from "./query";
 export {
     analyzedSearchText,
@@ -81,8 +79,6 @@ export {
     FTS_TOKEN_COLUMN,
     ftsTableName,
     MAX_INDEXED_TOKENS,
-    resolveSearchField,
     searchTextUnchanged,
-    splitSearchTokens,
     stringifySearchText,
 } from "./text";

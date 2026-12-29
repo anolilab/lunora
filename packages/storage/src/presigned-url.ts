@@ -16,9 +16,10 @@
  */
 import { LunoraError } from "@lunora/errors";
 
+import { toHex } from "../../../shared/hex";
 import { validateTtlSeconds } from "../../../shared/hmac-url";
 import { memoizePromise } from "../../../shared/promise-memo";
-import { assertNoDotSegment, toHex } from "./internal";
+import assertNoDotSegment from "./internal";
 import type { R2S3Credentials } from "./types";
 
 /** R2's S3 region alias — always `auto`. */

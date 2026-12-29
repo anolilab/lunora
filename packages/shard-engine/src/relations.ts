@@ -36,6 +36,7 @@
 import { LunoraError } from "@lunora/errors";
 import type { ValidationError, ValidationPath } from "@lunora/values";
 
+import { bytesOf } from "../../../shared/bytes-of";
 import { tableColumns } from "./do-sql";
 import { applySelect } from "./query-args";
 import type {
@@ -58,14 +59,8 @@ import type { WhereInput } from "./where-types";
  * The relation-scoped hooks a read hands down to {@link resolveWith}, pulled off
  * `args` as a unit.
  *
- * Every backend's `findMany` calls `resolveWith` from TWO places (the unpaged and
- * the paged branch), so there are four hand-written call sites across
- * `@lunora/shard-engine` and `@lunora/sql-store` that each have to re-list these
- * fields. That is not hypothetical bookkeeping: the sql-store pair silently
- * drifted from the shard-engine pair and stopped forwarding `relationBaseWhere`
- * at all, which dropped row-level security from every `with` hop on that backend.
- * Spreading this instead means a third relation-scoped hook is added in one place
- * and cannot be forgotten at a call site.
+ * Spread these rather than re-listing them at each `resolveWith` call site: a call site that drops
+ * `relationBaseWhere` drops row-level security from every `with` hop.
  */
 const relationHooks = (
     args: Pick<QueryArgs, "relationBaseWhere" | "relationMask">,
@@ -153,10 +148,7 @@ const MAX_LINK_ROWS = 10_000;
  * Bucket every child row from a set of pages by the foreign-key value it carries,
  * preserving the order the pages were read in.
  *
- * Lifted out of `loadMany` so the fan-out/batched decision above it stays
- * readable; both branches produce a list of pages and both group them the same
- * way. `project` runs per page rather than per row so a caller's masking sees a
- * whole page at a time.
+ * `project` runs per page rather than per row so a caller's masking sees a whole page at a time.
  */
 const groupByForeignKey = (
     pages: Record<string, unknown>[][],
@@ -284,14 +276,6 @@ const resolveWith = async (options: ResolveWithOptions): Promise<void> => {
             throw new LunoraError("INTERNAL", `unknown relation "${name}" on table "${tableName}"`);
         }
 
-        // Backend routing is the injected `fetcher`/`counter`'s job, not the
-        // loader's. A **global** (D1) parent → **shard-local** child is now
-        // supported: the D1 ctx-db routes such a child's read/count to an
-        // injected cross-shard reader built on the Query Coordinator's
-        // RLS-correct `fanOut`. If that capability isn't wired, the injected
-        // fetcher throws a clear "not supported" error — so we no longer
-        // pre-throw here. The forward direction and same-backend relations are
-        // unaffected.
         return relation;
     };
 
@@ -408,11 +392,6 @@ const resolveWith = async (options: ResolveWithOptions): Promise<void> => {
          * empty. So a capped relation fans out one bounded read per parent key
          * instead, in parallel, the same shape `fanOutScalarCounts` already uses
          * for `_count` on the backends whose grouped count has to degrade.
-         *
-         * Slicing after an unbounded fetch (what this did) meant a 100-parent
-         * page asking for 5 children each materialized EVERY child of all 100
-         * parents and threw away all but 500 rows — unbounded in exactly the way
-         * a `limit` reads as preventing.
          *
          * ponytail: P bounded reads instead of 1 unbounded one, and only up to
          * {@link MAX_FANOUT_READS} of them. A window function
@@ -938,14 +917,6 @@ const isPlain = (value: object): boolean => {
     return prototype === Object.prototype || prototype === null;
 };
 
-const bytesOf = (value: unknown): Uint8Array | undefined => {
-    if (value instanceof ArrayBuffer) {
-        return new Uint8Array(value);
-    }
-
-    return ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined;
-};
-
 /**
  * Structural equality over what a column stores: primitives, dates, byte buffers (by content),
  * arrays and plain objects. Any other object (a `Map`, a class instance) is never equal to
@@ -1370,11 +1341,6 @@ const parseColumn = (
  * object field, a doubly-wrapped optional). Every other column keeps storing what the caller supplied: their parsers are
  * idempotent, and adopting a normalised result (`v.bytes()` turning a view into
  * an `ArrayBuffer`) would change how a column is stored, not just validate it.
- *
- * Lives here (alongside `applyOnDelete`) rather than in each backend's
- * `ctx-db.ts` so DO + D1 share one implementation instead of two drift-prone
- * copies. The signature is intentionally `validator.parse?` so the unit-test
- * fakes (which never carry a runtime parser) keep working.
  */
 const runRowValidators = (definition: TableDefinitionLike, document: Record<string, unknown>, options: RowValidatorOptions = {}): Record<string, unknown> => {
     let parsed: Record<string, unknown> | undefined;
@@ -1416,8 +1382,6 @@ const runRowValidators = (definition: TableDefinitionLike, document: Record<stri
             continue;
         }
 
-        // Re-parse the field; the validator's own ValidationError carries the
-        // refinement message and propagates up to the caller unchanged.
         const result = parseColumn(
             (input) => validator.parse?.(input),
             { field, serverDefault: validator._meta?.column?.serverDefault !== undefined, value: document[field] },

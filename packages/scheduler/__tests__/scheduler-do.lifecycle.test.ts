@@ -2,19 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SchedulerDO, TERMINAL_RETENTION_MS } from "../src/scheduler-do";
 import type { ScheduledJobView, ScheduleRecord } from "../src/types";
-import { BlockingScheduler, post, scheduleDue } from "./blocking-scheduler";
+import { BlockingScheduler, pinClock, post, scheduleDue } from "./blocking-scheduler";
 import { createFakeSocket, createFakeState, createFakeStateWithSockets } from "./fake-state";
 
 const env = { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" };
-
-/** Pin `Date.now()` only; timers and promises run for real. */
-const pinClock = (at: number): ((to: number) => void) => {
-    const now = vi.spyOn(Date, "now").mockReturnValue(at);
-
-    return (to: number) => {
-        now.mockReturnValue(to);
-    };
-};
 
 const getJob = async (scheduler: SchedulerDO, id: string): Promise<ScheduledJobView | undefined> => {
     const response = await scheduler.fetch(new Request(`https://scheduler.internal/get?id=${id}`));

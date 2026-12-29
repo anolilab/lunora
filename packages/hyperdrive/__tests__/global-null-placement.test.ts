@@ -6,6 +6,7 @@ import { createHyperdriveGlobalCtxDb } from "../src/global";
 import { mysqlDialect, postgresDialect } from "../src/global-dialect";
 import type { MysqlHarness } from "./_helpers/mysql-mem";
 import { tryCreateMysqlHarness } from "./_helpers/mysql-mem";
+import { COMBOS, nullPlacementOrder, pageAll } from "./_helpers/null-placement";
 import type { PgliteHarness } from "./_helpers/pglite-exec";
 import createPgliteHarness from "./_helpers/pglite-exec";
 
@@ -50,39 +51,6 @@ const ROWS: [string, null | number][] = [
     ["h", null],
 ];
 
-interface Combo {
-    nulls: "first" | "last";
-    sort: "asc" | "desc";
-}
-
-const COMBOS: Combo[] = [
-    { nulls: "first", sort: "asc" },
-    { nulls: "last", sort: "asc" },
-    { nulls: "first", sort: "desc" },
-    { nulls: "last", sort: "desc" },
-];
-
-/** The order a correct engine returns: by score with NULLs where asked, ties by id in the sort's direction. */
-const expected = ({ nulls, sort }: Combo): string[] => {
-    const sign = sort === "asc" ? 1 : -1;
-
-    return ROWS.toSorted(([leftId, left], [rightId, right]) => {
-        if (left !== right) {
-            if (left === null) {
-                return nulls === "first" ? -1 : 1;
-            }
-
-            if (right === null) {
-                return nulls === "first" ? 1 : -1;
-            }
-
-            return (left - right) * sign;
-        }
-
-        return leftId.localeCompare(rightId) * sign;
-    }).map(([id]) => id);
-};
-
 let mysql: MysqlHarness;
 let mysqlUnavailable: string | undefined;
 let pg: PgliteHarness;
@@ -100,27 +68,6 @@ const seed = async (engine: "mysql" | "postgres"): Promise<DatabaseWriterLike> =
     }
 
     return writer;
-};
-
-/** Page through the table three rows at a time and return every id in the order the pages came back. */
-const pageAll = async (writer: DatabaseWriterLike, combo: Combo): Promise<string[]> => {
-    const seen: string[] = [];
-    let cursor: null | string | undefined;
-
-    for (let guard = 0; guard < 10; guard += 1) {
-        // eslint-disable-next-line no-await-in-loop -- each page needs the previous page's cursor
-        const page = await writer.findMany("items", { cursor, limit: 3, orderBy: [{ score: combo }] });
-
-        seen.push(...page.page.map((row) => String(row["_id"])));
-
-        if (page.isDone) {
-            return seen;
-        }
-
-        cursor = page.continueCursor;
-    }
-
-    throw new Error("paging did not terminate");
 };
 
 describe.each([["postgres"], ["mysql"]] as const)("global store — orderBy null placement on %s", (engine) => {
@@ -166,8 +113,8 @@ describe.each([["postgres"], ["mysql"]] as const)("global store — orderBy null
             const writer = await seed(engine);
             const unpaged = await writer.findMany("items", { orderBy: [{ score: combo }] });
 
-            expect(unpaged.page.map((row) => String(row["_id"]))).toStrictEqual(expected(combo));
-            await expect(pageAll(writer, combo)).resolves.toStrictEqual(expected(combo));
+            expect(unpaged.page.map((row) => String(row["_id"]))).toStrictEqual(nullPlacementOrder(ROWS, combo));
+            await expect(pageAll(writer, "items", "score", combo)).resolves.toStrictEqual(nullPlacementOrder(ROWS, combo));
         },
         TEST_TIMEOUT,
     );

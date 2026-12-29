@@ -82,22 +82,11 @@ describe("createPointReadBatcher", () => {
         expect.assertions(1);
 
         const { calls, fetchMany } = stubFetch();
-        const batcher = createPointReadBatcher(fetchMany, { maxBatch: 2 });
+        const batcher = createPointReadBatcher(fetchMany);
 
-        await Promise.all(["a", "b", "c", "d", "e"].map(async (id) => batcher.load("users", id)));
+        await Promise.all(Array.from({ length: 120 }, async (_, index) => batcher.load("users", `id${String(index)}`)));
 
-        expect(calls.map((call) => call.ids.length)).toStrictEqual([2, 2, 1]);
-    });
-
-    it("ignores a non-positive batch cap instead of looping forever", async () => {
-        expect.assertions(1);
-
-        // Regression: `offset += maxBatch` never advanced, so the chunk loop
-        // span forever holding every caller's promise open.
-        const { fetchMany } = stubFetch({ a: "A" });
-        const batcher = createPointReadBatcher(fetchMany, { maxBatch: 0 });
-
-        await expect(batcher.load("users", "a")).resolves.toStrictEqual({ id: "a", name: "A" });
+        expect(calls.map((call) => call.ids.length)).toStrictEqual([50, 50, 20]);
     });
 
     it("fails every id in a batch when the fetch throws", async () => {

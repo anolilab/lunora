@@ -1,3 +1,4 @@
+import { fromBase64, toBase64 } from "../../../shared/base64";
 import type { SecretValueHost, SecretValuePutOptions, SecretValueStore, SecretValueTakeOptions } from "./secret-value-host";
 import { assertSecretValueSize } from "./secret-value-host";
 
@@ -79,18 +80,6 @@ interface SealedEnvelope {
     iv: string;
     keyId: string;
 }
-
-const toBase64 = (bytes: Uint8Array): string => {
-    let binary = "";
-
-    for (const byte of bytes) {
-        binary += String.fromCodePoint(byte);
-    }
-
-    return btoa(binary);
-};
-
-const fromBase64 = (encoded: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(encoded), (char) => char.codePointAt(0) ?? 0);
 
 /**
  * Load one key from its base64 form. The stamp is the first 8 bytes of

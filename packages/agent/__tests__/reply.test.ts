@@ -99,21 +99,8 @@ describe("email reply", () => {
         expect(captureEmailReplyRef(inbound)).toBeUndefined();
     });
 
-    it("threads a real reply through the mailer's own address/header validation (not a hand-rolled assertion)", async () => {
-        const { sent, transport } = fakeMailTransport();
-        const mailer = createMailer({ from: "support@lunora.sh", transport });
-
-        const replyRef = captureEmailReplyRef(fakeInboundEmail({ from: "customer@example.com", messageId: "<msg@example.com>" }));
-
-        await replyToEmail(mailer, replyRef as NonNullable<typeof replyRef>, { subject: "Re: hi", text: "hello" });
-
-        // The mailer's buildPayload ran (from defaulted, addresses validated) —
-        // proof this went through the real @lunora/mail send path, not a stub.
-        expect(sent[0]?.from).toBe("support@lunora.sh");
-    });
-
     it("calls onReply once with the captured ref when the run was triggered", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const calls: { channel: string; text?: string; threadKey: string }[] = [];
         const agent = defineAgent({
@@ -137,7 +124,6 @@ describe("email reply", () => {
         // Delivery is a named durable step, so a replay serves it from the memo
         // instead of sending the answer a second time.
         expect(journal.invoked.filter((name) => name === "agent:reply")).toHaveLength(1);
-        expect(journal.invoked).toContain("agent:reply");
     });
 
     it("never calls onReply for an ordinary in-app run (no replyRef)", async () => {

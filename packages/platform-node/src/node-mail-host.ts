@@ -42,10 +42,7 @@ import { defineQueue } from "@lunora/queue";
 import type Database from "better-sqlite3";
 
 import { setEnvironmentValues } from "../../../shared/dev-environment";
-import { allowReservedQueueName, createNodeQueueHost, preparedSendOf, RESERVED_MAIL_QUEUE_NAME } from "./node-queue-host";
-
-/** The queue name the registry's `wrangler.jsonc` example gives the mail queue. */
-const MAIL_QUEUE_NAME = RESERVED_MAIL_QUEUE_NAME;
+import { allowReservedQueueName, createNodeQueueHost, preparedSendOf, RESERVED_MAIL_QUEUE_NAME as MAIL_QUEUE_NAME } from "./node-queue-host";
 
 /** Sends claimed per batch; the batch runs them one after another. */
 const MAIL_BATCH_SIZE = 10;
@@ -97,9 +94,7 @@ const ROW_KEY_SQL = "CASE WHEN content_type = 'json' AND json_valid(CAST(body AS
 /**
  * How long a key remembers the content it was first queued with: as long as its
  * delivery history and attempt marks, one horizon for all of a key's evidence.
- * At 24 hours, a key used one to fifteen days earlier took new content at
- * enqueue and the new mail was then dropped as a late repeat of the old send;
- * now the reuse is refused at enqueue, where the producer sees it.
+ * A reuse with other content is thus refused at enqueue, where the producer sees it.
  */
 const MAIL_KEY_CONTENT_TTL_MS = MAIL_EVIDENCE_TTL_MS;
 
@@ -125,8 +120,6 @@ interface NodeMailHostOptions {
      */
     transport?: MailTransport;
 }
-
-/** Queued mail delivery for one Node process. */
 
 /**
  * Why a send sits in `deadLetters`: its retries ran out (`retries_exhausted`); its idempotency key
@@ -380,17 +373,11 @@ interface KeyClaims {
     take: (key: string, fingerprint: string, messageId: string, enqueuedAt: number) => TakeOutcome;
 }
 
-/*
- * A key's deliveries are numbered across every queue row that carries it, and
- * that number, not the row's own `attempts`, is what `consumeQueuedSend` keys
- * its attempt marks on. With row attempts, a second row of one key started over
- * at 1: it skipped the late-redelivery check altogether, and its marks overwrote
- * the first row's, so a definite failure there could hide an outcome-unknown one.
- * Row attempts still drive the queue's retry budget.
- */
 /** The named parameters of the delivery-history upsert (better-sqlite3 binds `@name`, not `?NNN`). */
 type NextDeliveryParameters = { enqueued: number; excluded: string; expires: number; key: string; now: number };
 
+// `delivery` numbers a key across every queue row carrying it, and `consumeQueuedSend` keys its attempt marks on it:
+// row `attempts` restart at 1 on a second row of one key, which would overwrite the first row's marks.
 type TakeOutcome = { delivery: number; firstDeliveredAt: number; outcome: "taken" } | { outcome: "busy" } | { outcome: "conflict" };
 
 /**

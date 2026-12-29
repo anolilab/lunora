@@ -9,6 +9,7 @@ import { ALERTS_TICK_INTERVAL_MS } from "../src/alerts-runner";
 import type { ShardDOState } from "../src/shard-do";
 import DeclaredAlertsShard from "./_helpers/declared-alerts-shard";
 import createSqliteExec from "./_helpers/node-sqlite";
+import { sqliteTransaction } from "./_helpers/sqlite-transaction";
 
 /**
  * `__lunora_admin__:getAlerts` and `setAlertState`, driven through `fetch` so the real admin gate (the
@@ -118,22 +119,8 @@ describe("alert admin RPCs", () => {
                     return Promise.resolve();
                 },
                 sql: sql as unknown as ShardDOState["storage"]["sql"],
-                // The platform's atomic boundary, which the in-memory handle has no equivalent of: roll back when the closure throws.
-                transaction: async <T>(run: () => Promise<T>): Promise<T> => {
-                    harness.raw("BEGIN");
-
-                    try {
-                        const result = await run();
-
-                        harness.raw("COMMIT");
-
-                        return result;
-                    } catch (error) {
-                        harness.raw("ROLLBACK");
-
-                        throw error;
-                    }
-                },
+                // The platform's atomic boundary, which the in-memory handle has no equivalent of.
+                transaction: sqliteTransaction(harness),
             } as unknown as ShardDOState["storage"],
         };
     };

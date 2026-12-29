@@ -17,6 +17,8 @@ import { APIError, BASE_ERROR_CODES } from "@better-auth/core/error";
 import type { BetterAuthOptions } from "better-auth";
 import { getAuthTables } from "better-auth/db";
 
+import { quoteIdentifier } from "../../../shared/quote-identifier";
+
 /** The logical (and, unless an app renames it, physical) name of the column. */
 const CANONICAL_EMAIL_FIELD = "emailCanonical";
 
@@ -311,8 +313,6 @@ const withCanonicalEmailValue = (row: Record<string, unknown>, table: string, co
 
 const BACKFILL_PAGE_ROWS = 200;
 
-const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
-
 /**
  * The method of `SqlExecutor` the backfill uses, declared here rather than imported:
  * `create-auth.ts` imports this module, and `sql-store.ts` would drag the store into every
@@ -338,7 +338,7 @@ type BackfillSteps<R> = Generator<BackfillStep, R, Record<string, unknown>[]>;
 const BACKFILL_STATE_TABLE = "__lunora_auth_backfill__";
 
 const readBackfillState = function* readBackfillState(name: string): BackfillSteps<unknown> {
-    const table = quote(BACKFILL_STATE_TABLE);
+    const table = quoteIdentifier(BACKFILL_STATE_TABLE);
 
     yield { params: [], sql: `CREATE TABLE IF NOT EXISTS ${table} ("name" TEXT NOT NULL PRIMARY KEY, "cursor" TEXT NOT NULL)` };
 
@@ -350,7 +350,7 @@ const readBackfillState = function* readBackfillState(name: string): BackfillSte
 
 /** Record where the backfill's next run resumes; `undefined` starts it from the beginning. */
 const writeBackfillState = function* writeBackfillState(name: string, cursor: unknown): BackfillSteps<void> {
-    const table = quote(BACKFILL_STATE_TABLE);
+    const table = quoteIdentifier(BACKFILL_STATE_TABLE);
 
     yield cursor === undefined
         ? { params: [name], sql: `DELETE FROM ${table} WHERE "name" = ?` }
@@ -446,7 +446,7 @@ const BACKFILL_MAX_PAGES = 5;
 const BACKFILL_MAX_PAGES_SYNC = 20;
 
 /** An alias that cannot be the name of the table it is used beside. */
-const aliasBeside = (table: string, name: string): string => quote(`${table}__${name}`);
+const aliasBeside = (table: string, name: string): string => quoteIdentifier(`${table}__${name}`);
 
 /** A page's rows to fill as `[rowid, email, canonical]`: the first per canonical value, as two in one statement would both pass `NOT EXISTS`. */
 const pageFills = (rows: Record<string, unknown>[]): Map<string, [unknown, string, string]> => {
@@ -485,9 +485,9 @@ const pageFills = (rows: Record<string, unknown>[]): Map<string, [unknown, strin
  * starts over and fills a duplicate the operator has since resolved.
  */
 const backfillSteps = function* backfillSteps(column: CanonicalEmailColumn, maxPages: number, tally: BackfillTally): BackfillSteps<void> {
-    const table = quote(column.table);
-    const canonical = quote(column.canonical);
-    const email = quote(column.email);
+    const table = quoteIdentifier(column.table);
+    const canonical = quoteIdentifier(column.canonical);
+    const email = quoteIdentifier(column.email);
     const values = aliasBeside(column.table, "v");
     const held = aliasBeside(column.table, "held");
     // Keyed on the physical names: another auth configuration's table in the same database has its own rowids.
@@ -791,7 +791,6 @@ export {
     duplicateRows,
     foldSafeKey,
     MAX_REPORTED_DUPLICATES,
-    quote,
     readBackfillState,
     runBackfill,
     runBackfillSync,

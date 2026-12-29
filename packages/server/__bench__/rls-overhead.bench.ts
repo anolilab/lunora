@@ -19,80 +19,59 @@ import { bindTableFacade, definePolicy, initLunora, rls } from "../src/index";
  * exactly what a per-request dispatch does in production.
  */
 
-interface FakeCall {
-    args: unknown;
-    method: string;
-    tableOrId?: string;
+interface FakeWriter {
+    count: (tableName: string, whereOrArgs?: unknown) => Promise<number>;
+    delete: (id: string) => Promise<void>;
+    findFirst: (tableName: string, args?: unknown) => Promise<Record<string, unknown> | null>;
+    findFirstOrThrow: (tableName: string, args?: unknown) => Promise<Record<string, unknown>>;
+    findMany: (tableName: string, args?: unknown) => Promise<{ continueCursor: null | string; isDone: boolean; page: Record<string, unknown>[] }>;
+    get: (id: string) => Promise<Record<string, unknown> | null>;
+    insert: (tableName: string, document: Record<string, unknown>) => Promise<string>;
+    patch: (id: string, patch: Record<string, unknown>) => Promise<void>;
+    query: (tableName: string) => never;
+    replace: (id: string, document: Record<string, unknown>) => Promise<void>;
 }
 
-interface FakeDatabase {
-    calls: FakeCall[];
-    writer: {
-        count: (tableName: string, whereOrArgs?: unknown) => Promise<number>;
-        delete: (id: string) => Promise<void>;
-        findFirst: (tableName: string, args?: unknown) => Promise<Record<string, unknown> | null>;
-        findFirstOrThrow: (tableName: string, args?: unknown) => Promise<Record<string, unknown>>;
-        findMany: (tableName: string, args?: unknown) => Promise<{ continueCursor: null | string; isDone: boolean; page: Record<string, unknown>[] }>;
-        get: (id: string) => Promise<Record<string, unknown> | null>;
-        insert: (tableName: string, document: Record<string, unknown>) => Promise<string>;
-        patch: (id: string, patch: Record<string, unknown>) => Promise<void>;
-        query: (tableName: string) => never;
-        replace: (id: string, document: Record<string, unknown>) => Promise<void>;
-    };
-}
-
-const createFakeDatabase = (): FakeDatabase => {
-    const calls: FakeCall[] = [];
-
+const createFakeWriter = (): FakeWriter => {
     return {
-        calls,
-        writer: {
-            async count(tableName, whereOrArgs) {
-                calls.push({ args: whereOrArgs, method: "count", tableOrId: tableName });
+        async count() {
+            return 0;
+        },
 
-                return 0;
-            },
+        async delete() {
+            /* noop */
+        },
 
-            async delete(id) {
-                calls.push({ args: undefined, method: "delete", tableOrId: id });
-            },
+        async findFirst() {
+            return null;
+        },
 
-            async findFirst(tableName, args) {
-                calls.push({ args, method: "findFirst", tableOrId: tableName });
+        async findFirstOrThrow(tableName) {
+            throw new Error(`not found: ${tableName}`);
+        },
 
-                return null;
-            },
+        async findMany() {
+            return { continueCursor: null, isDone: true, page: [] };
+        },
 
-            async findFirstOrThrow(tableName) {
-                throw new Error(`not found: ${tableName}`);
-            },
+        async get() {
+            return null;
+        },
 
-            async findMany(tableName, args) {
-                calls.push({ args, method: "findMany", tableOrId: tableName });
+        async insert() {
+            return "new-id";
+        },
 
-                return { continueCursor: null, isDone: true, page: [] };
-            },
+        async patch() {
+            /* noop */
+        },
 
-            async get() {
-                return null;
-            },
+        query() {
+            throw new Error("query() not used in this bench");
+        },
 
-            async insert(tableName, document) {
-                calls.push({ args: document, method: "insert", tableOrId: tableName });
-
-                return "new-id";
-            },
-
-            async patch() {
-                /* noop */
-            },
-            query() {
-                throw new Error("query() not used in this bench");
-            },
-
-            async replace() {
-                /* noop */
-            },
+        async replace() {
+            /* noop */
         },
     };
 };
@@ -101,13 +80,11 @@ const lunora = initLunora.dataModel<Record<string, never>>().create();
 
 interface BenchContext {
     auth: { roles?: ReadonlyArray<string>; userId: null | string };
-    db: FakeDatabase["writer"];
+    db: FakeWriter;
 }
 
 const buildContext = (): BenchContext => {
-    const database = createFakeDatabase();
-
-    return { auth: { roles: [], userId: "user_42" }, db: database.writer };
+    return { auth: { roles: [], userId: "user_42" }, db: createFakeWriter() };
 };
 
 // 60 facade-bound tables: the per-request rebind cost scales with schema size.

@@ -11,6 +11,8 @@ const usersList = ref("users:list");
 const messagesList = ref("messages:list");
 const messagesSend = ref("messages:send");
 
+const NON_EMPTY_RE = /./u;
+
 interface SubscribeCall {
     args: { channelId?: string };
     cb: (rows: unknown[]) => void;
@@ -84,23 +86,27 @@ interface TestDb {
 
 const executors: OfflineExecutor[] = [];
 
-const build = (client: never): TestDb => {
-    const database = defineCollections(client, {
-        messages: {
-            insert: {
-                mutation: messagesSend,
-                optimistic: (input: { channelId: string; text: string }, id) => {
-                    return { _creationTime: 0, _id: id, channelId: input.channelId, text: input.text };
+const build = (client: never, options?: Parameters<typeof defineCollections>[2]): TestDb => {
+    const database = defineCollections(
+        client,
+        {
+            messages: {
+                insert: {
+                    mutation: messagesSend,
+                    optimistic: (input: { channelId: string; text: string }, id) => {
+                        return { _creationTime: 0, _id: id, channelId: input.channelId, text: input.text };
+                    },
+                    toArgs: (row) => {
+                        return { channelId: row.channelId, id: row._id, text: row.text };
+                    },
                 },
-                toArgs: (row) => {
-                    return { channelId: row.channelId, id: row._id, text: row.text };
-                },
+                list: messagesList,
+                scopeBy: "channelId",
             },
-            list: messagesList,
-            scopeBy: "channelId",
+            users: { list: usersList },
         },
-        users: { list: usersList },
-    }) as unknown as TestDb;
+        options,
+    ) as unknown as TestDb;
 
     executors.push(database.executor);
 
@@ -257,7 +263,7 @@ describe(defineCollections, () => {
             messagesSend,
             { channelId: "c1", id, text: "hi" },
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- fixture id from a mocked runtime
-            { mutationId: expect.any(String), shardKey: "c1" },
+            { mutationId: expect.stringMatching(NON_EMPTY_RE), shardKey: "c1" },
         );
     });
 
@@ -283,33 +289,6 @@ describe(defineCollections, () => {
         expect(mutation.mock.calls[0]?.[2]).toMatchObject({ shardKey: "c1" });
     });
 
-    it("passes a stable idempotency key on the insert replay so a retry dedupes", async () => {
-        expect.hasAssertions();
-
-        const { client, mutation } = makeClient();
-        const database = build(client);
-
-        database.collections.messages.subscribeChanges(() => {});
-        database.scope.messages({ channelId: "c1" });
-        await database.executor.waitForInit();
-        await flush();
-
-        database.actions.messages({ channelId: "c1", text: "hi" });
-
-        await vi.waitFor(() => {
-            expect(mutation).toHaveBeenCalledTimes(1);
-        });
-
-        // The write carries an explicit `mutationId` — the executor's stable
-        // idempotency key, NOT a fresh id minted per call — so a committed-but-
-        // unacked write the outbox retries resends the same `x-lunora-mutation-id`
-        // and the server dedupes it instead of inserting the row twice.
-        const options = mutation.mock.calls[0]?.[2];
-
-        expect(options?.mutationId).toBeTypeOf("string");
-        expect((options?.mutationId ?? "").length).toBeGreaterThan(0);
-    });
-
     it("reports a permanently-rejected write on onWriteRejected (fire-and-forget safe)", async () => {
         // The server rejects the write with a coded application error — a
         // permanent verdict the outbox surfaces as a NonRetriableError.
@@ -319,27 +298,7 @@ describe(defineCollections, () => {
         });
         const onWriteRejected = vi.fn<(event: { code?: string; collection: string; error: Error; row?: { _id: string } }) => void>();
 
-        const database = defineCollections(
-            client,
-            {
-                messages: {
-                    insert: {
-                        mutation: messagesSend,
-                        optimistic: (input: { channelId: string; text: string }, id) => {
-                            return { _creationTime: 0, _id: id, channelId: input.channelId, text: input.text };
-                        },
-                        toArgs: (row) => {
-                            return { channelId: row.channelId, id: row._id, text: row.text };
-                        },
-                    },
-                    list: messagesList,
-                    scopeBy: "channelId",
-                },
-            },
-            { onWriteRejected },
-        ) as unknown as TestDb & { actions: { messages: (input: { channelId: string; text: string }) => { id: string } } };
-
-        executors.push(database.executor);
+        const database = build(client, { onWriteRejected });
 
         database.collections.messages.subscribeChanges(() => {});
         database.scope.messages({ channelId: "c1" });

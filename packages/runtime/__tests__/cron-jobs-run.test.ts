@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { ExecutionContextLike } from "../src/create-worker";
-import { createWorker } from "../src/create-worker";
+import { createWorker, NOOP_EXECUTION_CONTEXT as fakeContext } from "../src/create-worker";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
-
-const fakeContext: ExecutionContextLike = {
-    passThroughOnException: () => undefined,
-    waitUntil: () => undefined,
-};
 
 const ADMIN_TOKEN = "admin-bear";
 const RUN_PATH = "https://app.example/_lunora/admin/cron-jobs/run";

@@ -410,7 +410,7 @@ describe("explainProcedureAccess", () => {
             expect(() => explainProcedureAccess(procedure(caseRead), { ...remove, row: { title: "ada" } })).toThrow(/only the store resolves/u);
         });
 
-        it("refuses a list-less AND, which SQL used to drop where the matcher failed it", () => {
+        it("refuses a list-less AND", () => {
             expect.assertions(1);
 
             const junkRead = definePolicy({ on: "read", table: "docs", when: () => ({ AND: "junk" }) as never });

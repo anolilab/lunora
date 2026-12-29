@@ -52,6 +52,7 @@
 
 import type { FunctionCallStat, FunctionScanAttribution, SqlExec } from "@lunora/shard-engine";
 
+import { createCapAdmitter } from "./cap-admitter";
 import { pruneOncePerWindow } from "./prune-marker";
 import { runSql } from "./run-sql";
 
@@ -346,73 +347,8 @@ const ensureFunctionMetricsTables = (sql: SqlExec): void => {
     ensuredHandles.add(sql);
 };
 
-/**
- * Paths this handle has confirmed are already tracked in the accumulator
- * table — once a path is in here, {@link admitPath} skips the cap check
- * entirely on every later dispatch for it. Bounded implicitly by
- * {@link FUNCTION_METRICS_MAX_PATHS}: a path is only ever added once it's
- * confirmed tracked (admitted-under-the-cap or found already present), and a
- * rejected path is never added, so this can't grow past the cap itself. A
- * `WeakMap` so a torn-down shard's handle is collectable; a fresh handle (a
- * new isolate after hibernation) starts cold and re-verifies.
- */
-const knownPaths = new WeakMap<SqlExec, Set<string>>();
-
-const knownPathsFor = (sql: SqlExec): Set<string> => {
-    let set = knownPaths.get(sql);
-
-    if (set === undefined) {
-        set = new Set<string>();
-        knownPaths.set(sql, set);
-    }
-
-    return set;
-};
-
-/**
- * Admit `path` against the distinct-path cap without an unconditional
- * `SELECT COUNT(*)` on every dispatch. Mirrors `metric-history.ts`'s
- * series-cap check. A path this handle has already confirmed tracked
- * ({@link knownPaths}) is admitted with no SQL at all — the steady-path case
- * once every registered function has been seen once. A first-sight path pays
- * one indexed PK lookup to tell "already tracked" (admitted, no count needed
- * — an existing path always keeps accumulating past the cap) from "genuinely
- * new to this shard". Only a genuinely new path reaches the actual
- * `COUNT(*)` gate, which is the rare case after warm-up (a few thousand
- * registered functions is already far beyond any real app). This is what
- * keeps the cap honest: a cache that instead guessed at the row count
- * without re-verifying a first-sight path against the table would let a
- * steady trickle of new paths slip past the limit indefinitely.
- */
-const admitPath = (sql: SqlExec, path: string): boolean => {
-    const known = knownPathsFor(sql);
-
-    if (known.has(path)) {
-        return true;
-    }
-
-    const alreadyTracked = runSql<{ c: number }>(sql, `SELECT 1 AS c FROM "${FUNCTION_METRICS_TABLE}" WHERE path = ? LIMIT 1`, path).toArray().length > 0;
-
-    if (alreadyTracked) {
-        known.add(path);
-
-        return true;
-    }
-
-    const pathCountRow = runSql<{ n: number }>(sql, `SELECT COUNT(*) AS n FROM "${FUNCTION_METRICS_TABLE}"`).one();
-
-    // At capacity: refuse the new path rather than evict an existing one —
-    // protecting the incumbent leaderboard from a flood of one-off paths is
-    // the reason this cap exists, so admission is refused, not traded away.
-    // `readFunctionMetricsTotals`'s `capped` is the read-side signal for this.
-    if (pathCountRow.n >= FUNCTION_METRICS_MAX_PATHS) {
-        return false;
-    }
-
-    known.add(path);
-
-    return true;
-};
+/** Distinct-path cap. `readFunctionMetricsTotals`'s `capped` is the read-side signal that new paths are being refused. */
+const admitPath = createCapAdmitter({ keyColumn: "path", max: FUNCTION_METRICS_MAX_PATHS, table: FUNCTION_METRICS_TABLE });
 
 /**
  * Persist one completed dispatch: a single upsert into the accumulator row and

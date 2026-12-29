@@ -167,23 +167,6 @@ class SpanBuffer {
 /** Default number of traces {@link foldTraces} returns, newest first. */
 const DEFAULT_TRACE_LIMIT = 50;
 
-/** Bucket spans by their trace id, preserving arrival order within each group. */
-const groupByTrace = (spans: ReadonlyArray<SpanEvent>): Map<string, SpanEvent[]> => {
-    const byTrace = new Map<string, SpanEvent[]>();
-
-    for (const span of spans) {
-        const group = byTrace.get(span.traceId);
-
-        if (group === undefined) {
-            byTrace.set(span.traceId, [span]);
-        } else {
-            group.push(span);
-        }
-    }
-
-    return byTrace;
-};
-
 /**
  * Pick the span a trace hangs off, in three explicitly-ordered cases:
  *
@@ -227,9 +210,7 @@ const depthResolver = (anchor: SpanEvent, byId: ReadonlyMap<string, SpanEvent>):
         // memoized on the way back down.
         const chain: SpanEvent[] = [];
         const seen = new Set<string>();
-        // Never undefined: the walk `break`s before it would assign an absent
-        // parent (see the `parent === undefined` guard below), so the loop is
-        // driven entirely by its internal `break`s rather than a head condition.
+        // Never undefined: the walk `break`s before assigning an absent parent.
         let current = span;
         let base = 0;
 
@@ -319,13 +300,7 @@ const bucketByParent = (rows: ReadonlyArray<TraceSpan>, rootSpanId: string): { c
  * — each span immediately followed by its whole subtree, siblings in start
  * order.
  *
- * This cannot be a comparator. Pre-order depends on a span's whole ancestor
- * chain, and `(offsetMs, depth)` sees only the span itself: with a parent, its
- * child `a`, `a`'s child `a1` and `a`'s sibling `b` all at offset 0, it emits
- * `parent, a, b, a1`, putting `a1` under the wrong parent in the waterfall.
- * Offset ties are the normal case here rather than an edge case — see the note
- * on {@link TraceSummary.spans} about `Date.now()` on Workers — so this is not
- * a rarity worth tolerating.
+ * A walk rather than a comparator: see {@link TraceSummary.spans}.
  */
 const preOrderSpans = (rows: ReadonlyArray<TraceSpan>, rootSpanId: string): TraceSpan[] => {
     const { childrenOf, roots } = bucketByParent(rows, rootSpanId);
@@ -386,7 +361,7 @@ interface FoldedTraces {
  * @param limit Maximum number of traces to return, newest first.
  */
 const foldTraces = (spans: ReadonlyArray<SpanEvent>, limit: number = DEFAULT_TRACE_LIMIT): FoldedTraces => {
-    const byTrace = groupByTrace(spans);
+    const byTrace = Map.groupBy(spans, (span) => span.traceId);
 
     // Newest-first and truncated to `limit` BEFORE folding, so a full ring only
     // pays the fold cost for the traces actually returned. This runs on every
@@ -451,4 +426,4 @@ const foldTraces = (spans: ReadonlyArray<SpanEvent>, limit: number = DEFAULT_TRA
 };
 
 export type { FoldedTraces, TraceSpan, TraceSummary };
-export { DEFAULT_TRACE_LIMIT, foldTraces, SpanBuffer };
+export { foldTraces, SpanBuffer };

@@ -395,17 +395,7 @@ Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 ### `SensitiveScope` (interface)
 
-```ts
-interface SensitiveScope {
-    add: (values: ReadonlyArray<string>, names?: ReadonlyArray<string>) => void;
-    clear: () => void;
-    fields: <T extends Record<string, unknown> | undefined>(bag: T) => T;
-    hold: () => () => void;
-    name: (name: string) => string;
-    text: (text: string) => string;
-    value: <T>(value: T) => T;
-}
-```
+Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `SessionDO` (class)
 
@@ -854,7 +844,7 @@ interface TelemetrySink {
     fuseCloudflareTraces?: boolean;
     instrumentDatabase?: DatabaseInstrumentation;
     metricHistory?: boolean | MetricHistoryOptions;
-    onLog?: (event: LogEventInput, context?: LogSinkContext) => void;
+    onLog?: (event: LogEvent, context?: LogSinkContext) => void;
     onMetric?: (event: MetricEvent, context?: LogSinkContext) => void;
     onSpan?: (event: SpanEvent, context?: LogSinkContext) => void;
     traceFetch?: boolean | {

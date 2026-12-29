@@ -360,6 +360,30 @@ describe("runDataMigration", () => {
         });
     });
 
+    /** Parks the first `findMany` until `release()`, so a test can race a second runner against the first one's live claim. */
+    const gateFirstFindMany = (writer: DatabaseWriterLike): { gatedWriter: DatabaseWriterLike; release: () => void } => {
+        let release: () => void = () => {};
+        const released = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let gated = false;
+
+        const original = writer.findMany.bind(writer);
+        const gatedWriter: DatabaseWriterLike = {
+            ...writer,
+            findMany: async (table, options) => {
+                if (!gated) {
+                    gated = true;
+                    await released;
+                }
+
+                return original(table, options);
+            },
+        };
+
+        return { gatedWriter, release };
+    };
+
     describe("runDataMigration — concurrent runners", () => {
         it("two simultaneous run() calls migrate the table exactly once (one wins, the loser no-ops)", async () => {
             expect.assertions(4);
@@ -368,35 +392,17 @@ describe("runDataMigration", () => {
 
             await seed(writer);
 
-            // Gate the first `findMany` so the second runner can enter the
-            // read-decide window before the first persists any progress — the
-            // exact interleave two overlapping migrate requests hit on one DO.
-            let release: () => void = () => {};
-            const firstFindManyEntered = new Promise<void>((resolve) => {
-                release = resolve;
-            });
-            let gated = false;
+            // Park the first runner's batch so the second one reads and decides before any progress is persisted: the
+            // interleave two overlapping migrate requests hit on one DO.
+            const { gatedWriter, release } = gateFirstFindMany(writer);
 
-            const original = writer.findMany.bind(writer);
-            const gatedWriter: DatabaseWriterLike = {
-                ...writer,
-                findMany: async (table, options) => {
-                    if (!gated) {
-                        gated = true;
-                        // Let the second runner run up to its own claim before
-                        // the first runner's first batch resolves.
-                        await firstFindManyEntered;
-                    }
-
-                    return original(table, options);
-                },
-            };
-
-            const first = runDataMigration({ migration: bumpVersion, sql: harness.sql, writer: gatedWriter });
+            // Same fixed clock for both, so the loser cannot win on a stale timeout: only the in-flight claim blocks it.
+            const at = 1_700_000_000_000;
+            const first = runDataMigration({ clock: () => at, migration: bumpVersion, sql: harness.sql, writer: gatedWriter });
 
             // Second runner races in while the first is parked on the gate. It
             // must lose the atomic claim and no-op without touching a row.
-            const second = await runDataMigration({ migration: bumpVersion, sql: harness.sql, writer: gatedWriter });
+            const second = await runDataMigration({ clock: () => at, migration: bumpVersion, sql: harness.sql, writer: gatedWriter });
 
             expect(second.status).toBe("in_progress");
             expect(second.processed).toBe(0);
@@ -494,51 +500,6 @@ describe("runDataMigration", () => {
             expect(observedUpdatedAt.some((stamp) => stamp > claimStamp)).toBe(true);
         });
 
-        it("an in-flight claim (parked mid-batch) blocks a second runner even at the same wall-clock", async () => {
-            expect.assertions(2);
-
-            const writer = setupWriter();
-
-            await seed(writer);
-
-            // Gate the first runner inside its first batch so its claim is held
-            // (not yet released) when the second runner attempts to claim.
-            let release: () => void = () => {};
-            const firstFindManyEntered = new Promise<void>((resolve) => {
-                release = resolve;
-            });
-            let gated = false;
-
-            const original = writer.findMany.bind(writer);
-            const gatedWriter: DatabaseWriterLike = {
-                ...writer,
-                findMany: async (table, options) => {
-                    if (!gated) {
-                        gated = true;
-                        await firstFindManyEntered;
-                    }
-
-                    return original(table, options);
-                },
-            };
-
-            // Same fixed clock for both — so the loser cannot win on a stale
-            // timeout; it must lose purely because the claim is in-flight.
-            const at = 1_700_000_000_000;
-            const first = runDataMigration({ clock: () => at, migration: bumpVersion, sql: harness.sql, writer: gatedWriter });
-            const blocked = await runDataMigration({ clock: () => at, migration: bumpVersion, sql: harness.sql, writer: gatedWriter });
-
-            expect(blocked.status).toBe("in_progress");
-
-            release();
-            await first;
-
-            // Migrated exactly once despite the overlap.
-            const snapshot = await allUsers(writer);
-
-            expect(snapshot.map((document) => document["version"])).toEqual([1, 1, 1, 1, 1]);
-        });
-
         it("an in-flight up claim blocks an opposite-direction down runner", async () => {
             expect.assertions(3);
 
@@ -559,30 +520,10 @@ describe("runDataMigration", () => {
 
             // Park the `up` runner mid-batch so its claim is live and freshly
             // heartbeated when the `down` arrives.
-            let release: () => void = () => {};
-            const upEnteredBatch = new Promise<void>((resolve) => {
-                release = resolve;
-            });
-            let gated = false;
+            const { gatedWriter, release } = gateFirstFindMany(writer);
 
-            const original = writer.findMany.bind(writer);
-            const gatedWriter: DatabaseWriterLike = {
-                ...writer,
-                findMany: async (table, options) => {
-                    if (!gated) {
-                        gated = true;
-                        await upEnteredBatch;
-                    }
-
-                    return original(table, options);
-                },
-            };
-
-            // Same wall-clock for both: the down can only lose on liveness, and
-            // `direction` must not be its own way out. It used to be — the claim
-            // treated any opposite-direction row as claimable and the state
-            // delete was unconditional, so the down erased the live up's claim
-            // and both rewrote `users` through `writer.replace`.
+            // Same wall-clock for both: the down can only lose on liveness. An opposite `direction` must not make a live
+            // claim claimable, or both runners rewrite `users`.
             const at = 1_700_000_000_000;
             const up = runDataMigration({ clock: () => at, migration: versioned, sql: harness.sql, writer: gatedWriter });
             const down = await runDataMigration({ clock: () => at, direction: "down", migration: versioned, sql: harness.sql, writer: gatedWriter });
@@ -830,12 +771,10 @@ describe("runDataMigration", () => {
             expect(first).toMatchObject({ processed: 2, status: "in_progress" });
 
             /*
-             * Age the stored cursor to the prefix builds before the bump minted.
-             * `decodeCursor` refuses it outright, so the resume threw `invalid
-             * cursor` and re-persisted `failed` carrying the same cursor —
-             * wedging every later run of this migration, with no reset. The
-             * payload itself is untouched: this runner's key list is fixed, so it
-             * is `[_creationTime, _id]` on both sides of the bump.
+             * Age the stored cursor to an older version prefix: the runner must
+             * resume from it rather than fail on it, which would re-persist
+             * `failed` with the same cursor. The payload is untouched: this
+             * runner's key list is fixed at `[_creationTime, _id]`.
              */
             harness.raw(`UPDATE "${DATA_MIGRATION_STATE_TABLE}" SET cursor = ? || substr(cursor, 3) WHERE id = ?`, priorPrefix, "bump-version");
 

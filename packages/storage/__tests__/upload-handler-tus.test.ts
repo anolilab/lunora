@@ -78,10 +78,10 @@ describe("checksummed TUS chunks", () => {
     it("drops Tus-Checksum-Algorithm from OPTIONS on a route that refuses checksums, and keeps it where they are verified", async () => {
         expect.hasAssertions();
 
-        const refusing = await createUploadHandler({ silent: true, storage: new MemoryStorage({ path: "/upload" }) }).fetch(
+        const refusing = await createUploadHandler({ public: true, storage: new MemoryStorage({ path: "/upload" }) }).fetch(
             new Request(ENDPOINT, { method: "OPTIONS" }),
         );
-        const verifying = await createUploadHandler({ silent: true, storage: new Md5MemoryStorage({ path: "/upload" }) }).fetch(
+        const verifying = await createUploadHandler({ public: true, storage: new Md5MemoryStorage({ path: "/upload" }) }).fetch(
             new Request(ENDPOINT, { method: "OPTIONS" }),
         );
 
@@ -100,7 +100,7 @@ describe("checksummed TUS chunks", () => {
         expect.hasAssertions();
 
         const authorize = vi.fn<() => boolean>(() => true);
-        const route = createUploadHandler({ authorize, silent: true, storage: new MemoryStorage({ path: "/upload" }) });
+        const route = createUploadHandler({ authorize, public: true, storage: new MemoryStorage({ path: "/upload" }) });
         const tus = tusDriver(route);
         const plain = await tus.create(4, { filename: "plain.bin" });
         const summed = await tus.create(4, { filename: "summed.bin" });
@@ -120,7 +120,7 @@ describe("checksummed TUS chunks", () => {
     it("refuses a buffered checksummed chunk just over 16 MiB (413) before reading any of it", async () => {
         expect.hasAssertions();
 
-        const route = createUploadHandler({ silent: true, storage: new Md5MemoryStorage({ path: "/upload" }) });
+        const route = createUploadHandler({ public: true, storage: new Md5MemoryStorage({ path: "/upload" }) });
         const tus = tusDriver(route);
         const location = await tus.create(32 * MiB, { filename: "big.bin" });
         const length = 16 * MiB + 1;
@@ -137,7 +137,7 @@ describe("checksummed TUS chunks", () => {
     it("verifies and stores a buffered checksummed 5 MiB chunk", async () => {
         expect.hasAssertions();
 
-        const route = createUploadHandler({ silent: true, storage: new Md5MemoryStorage({ path: "/upload" }) });
+        const route = createUploadHandler({ public: true, storage: new Md5MemoryStorage({ path: "/upload" }) });
         const bytes = new Uint8Array(5 * MiB).fill(42);
         const tus = tusDriver(route);
         const location = await tus.create(bytes.byteLength, { filename: "five.bin" });

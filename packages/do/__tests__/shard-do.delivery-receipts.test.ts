@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DISPATCH_CLAIM_CEILING_MS } from "../../../shared/dispatch-claim";
 import type { ShardDOState } from "../src/shard-do";
 import { cleanupDatabases, gate, permit, setup, TestShard } from "./_helpers/delivery-authorization";
+import { withTransaction } from "./_helpers/sqlite-transaction";
 
 const request = (mutationId = "operation") =>
     new Request("https://shard.internal/rpc", {
@@ -48,42 +49,10 @@ class ReceiptMutationShard extends TestShard {
     }
 }
 
-const transactionalState = (test: ReturnType<typeof setup>): ShardDOState =>
-    ({
-        ...test.state,
-        storage: {
-            ...test.state.storage,
-            transaction: async <T>(run: () => Promise<T>): Promise<T> => {
-                test.database.sql.exec("BEGIN");
-
-                try {
-                    const value = await run();
-
-                    test.database.sql.exec("COMMIT");
-
-                    return value;
-                } catch (error) {
-                    test.database.sql.exec("ROLLBACK");
-
-                    throw error;
-                }
-            },
-        },
-    }) as ShardDOState;
-
 describe("delivery-authorized native receipts", () => {
     afterEach(cleanupDatabases);
 
     it.each([
-        {
-            failure: "old marker",
-            first: "old",
-            table: "__lunora_delivery_receipt",
-            condition: "NEW.epoch = 0",
-            expectedReplay: 409,
-            oldStatus: 500,
-            newStatus: 200,
-        },
         {
             failure: "old row",
             first: "old",
@@ -344,7 +313,7 @@ describe("delivery-authorized native receipts", () => {
 
         test.database.sql.exec("INSERT INTO receipt_effects(value) VALUES (0)");
 
-        const shard = new ReceiptMutationShard(transactionalState(test), {}, { deliveryAuthorization: test.authority }, () => {
+        const shard = new ReceiptMutationShard(withTransaction(test.state, test.database), {}, { deliveryAuthorization: test.authority }, () => {
             test.database.sql.exec("UPDATE receipt_effects SET value = value + 1");
         });
         let now = 100_000_000;

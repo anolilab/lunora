@@ -1,13 +1,4 @@
-/**
- * The one schedule-delay guard, and the code every surface throws.
- *
- * The guard used to be restated at five call sites throwing three different
- * codes (`INTERNAL` here and in the test harness, `INVALID_INPUT` in
- * `@lunora/server`'s deferred facade, `BAD_REQUEST` in the runtime's REST
- * scheduler client), so a test written against one path caught a code another
- * path never throws. These assertions pin the shared guard AND the code, since
- * the code is the half nothing was checking.
- */
+/** Pins the shared schedule-delay guard and the code every surface throws. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import createScheduler from "../src/create-scheduler";
@@ -40,26 +31,16 @@ describe("assertScheduleDelay", () => {
     });
 
     it.each([-1, Number.NaN, Number.POSITIVE_INFINITY])("rejects %p as INVALID_INPUT, naming the surface", (delayMs) => {
-        expect.assertions(2);
+        expect.assertions(1);
 
-        // `INVALID_INPUT` (400), never `INTERNAL`: `toErrorBody` replaces an
-        // internal-coded message with "Internal error", redacting the one
-        // sentence that tells the caller which argument to fix.
         expect(() => {
             assertScheduleDelay(delayMs, "ctx.scheduler.runAfter");
-        }).toThrow("ctx.scheduler.runAfter: `delayMs` must be a non-negative finite number");
-
-        const thrown = ((): unknown => {
-            try {
-                assertScheduleDelay(delayMs, "ctx.scheduler.runAfter");
-            } catch (error) {
-                return error;
-            }
-
-            return undefined;
-        })();
-
-        expect(thrown).toMatchObject({ code: "INVALID_INPUT" });
+        }).toThrow(
+            expect.objectContaining({
+                code: "INVALID_INPUT",
+                message: expect.stringContaining("ctx.scheduler.runAfter: `delayMs` must be a non-negative finite number"),
+            }),
+        );
     });
 });
 

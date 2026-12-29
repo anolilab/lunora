@@ -496,7 +496,7 @@ describe("createDynamicShardRegistry", () => {
 
     describe("authentication", () => {
         it("signs every route with the relay secret from env", async () => {
-            expect.assertions(2);
+            expect.assertions(1);
 
             const fakeDO = createFakeRegistryDO();
             const registry = createDynamicShardRegistry({ cacheTtlMs: 0, env, namespace: createFakeNamespace(fakeDO) });
@@ -507,7 +507,6 @@ describe("createDynamicShardRegistry", () => {
             await registry.snapshot();
 
             expect(fakeDO.calls.map((call) => call.path)).toStrictEqual(["/register", "/unregister", "/list", "/snapshot"]);
-            expect(fakeDO.calls).toHaveLength(4);
         });
 
         it.each([

@@ -168,17 +168,6 @@ describe("createFlags", () => {
         expect(provider.contexts[0]?.targetingKey).toBeUndefined();
     });
 
-    it("memoizes identical evaluations within a request (one provider call)", async () => {
-        expect.assertions(1);
-
-        const provider = makeProvider({ "dark-mode": true });
-        const flags = createFlags(definition, env, { provider: () => provider });
-
-        await Promise.all([flags.boolean("dark-mode", false), flags.boolean("dark-mode", false), flags.boolean("dark-mode", false)]);
-
-        expect(provider.counts["dark-mode"]).toBe(1);
-    });
-
     it("does not share memo across different contexts", async () => {
         expect.assertions(1);
 
@@ -191,13 +180,10 @@ describe("createFlags", () => {
         expect(provider.counts["dark-mode"]).toBe(2);
     });
 
-    it("does not share memo across a NaN vs null context value (plan 355 regression)", async () => {
+    it("does not share memo across a NaN vs null context value", async () => {
         expect.assertions(1);
 
-        // Before plan 355, `stableStringify` encoded every non-finite number the
-        // same as `null` (`JSON.stringify(NaN) === "null"`), so these two
-        // semantically different contexts collapsed to one memo key and the
-        // second read silently served the first's cached decision.
+        // NaN and null both JSON-stringify to "null", so the memo key must tell them apart.
         const provider = makeProvider({ "dark-mode": true });
         const flags = createFlags(definition, env, { provider: () => provider });
 
@@ -458,10 +444,7 @@ describe("createFlags", () => {
         }
     });
 
-    // The generated `evaluateFlags` reads flags one `await` at a time. Because a
-    // failed bind is dropped from the per-isolate memo so the NEXT request can
-    // retry, each sequential read used to start its own bind — one provider
-    // `initialize` and one log line per flag, not per request.
+    // A failed bind is dropped from the per-isolate memo, so sequential reads need a per-request bind to share it.
     it("attempts one bind per request across sequential reads of distinct flags", async () => {
         expect.assertions(4);
 

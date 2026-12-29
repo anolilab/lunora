@@ -84,6 +84,36 @@ const isIndexIntrospectionQuery = (query: string): boolean => PRAGMA_INDEX_LIST.
 const normaliseIndexedColumn = (raw: string): string => (raw.trim().split(WHITESPACE)[0] ?? "").replaceAll(IDENTIFIER_QUOTE, "").trim();
 
 /**
+ * Split `sql` at the first `(` and its matching close: the text between them, and whatever follows. `undefined`
+ * when there is no balanced pair.
+ */
+const matchingParenSpan = (sql: string): { inner: string; tail: string } | undefined => {
+    const open = sql.indexOf("(");
+
+    if (open === -1) {
+        return undefined;
+    }
+
+    let depth = 0;
+
+    for (let position = open; position < sql.length; position += 1) {
+        const character = sql[position];
+
+        if (character === "(") {
+            depth += 1;
+        } else if (character === ")") {
+            depth -= 1;
+
+            if (depth === 0) {
+                return { inner: sql.slice(open + 1, position), tail: sql.slice(position + 1) };
+            }
+        }
+    }
+
+    return undefined;
+};
+
+/**
  * Split a `CREATE INDEX` statement into its indexed columns and whatever follows
  * them (the partial-index predicate, if any).
  *
@@ -92,36 +122,16 @@ const normaliseIndexedColumn = (raw: string): string => (raw.trim().split(WHITES
  * swallow the column list and hide the predicate.
  */
 const parseIndexClause = (createSql: string): { columns: string[]; tail: string } => {
-    const open = createSql.indexOf("(");
+    const span = matchingParenSpan(createSql);
 
-    if (open === -1) {
-        return { columns: [], tail: "" };
-    }
-
-    let depth = 0;
-
-    for (let position = open; position < createSql.length; position += 1) {
-        const character = createSql[position];
-
-        if (character === "(") {
-            depth += 1;
-        } else if (character === ")") {
-            depth -= 1;
-
-            if (depth === 0) {
-                return {
-                    columns: createSql
-                        .slice(open + 1, position)
-                        .split(",")
-                        .map((column) => normaliseIndexedColumn(column))
-                        .filter((column) => column !== ""),
-                    tail: createSql.slice(position + 1),
-                };
-            }
-        }
-    }
-
-    return { columns: [], tail: "" };
+    return {
+        columns:
+            span?.inner
+                .split(",")
+                .map((column) => normaliseIndexedColumn(column))
+                .filter((column) => column !== "") ?? [],
+        tail: span?.tail ?? "",
+    };
 };
 
 /**
@@ -230,3 +240,5 @@ export const isD1Database = (value: unknown): value is D1Database =>
     value !== null &&
     typeof (value as { prepare?: unknown }).prepare === "function" &&
     typeof (value as { batch?: unknown }).batch === "function";
+
+export { matchingParenSpan };

@@ -370,23 +370,11 @@ const provisionOnSqlite = async (exec: SqlCtxExec, schema: SchemaLike, dialect: 
     // new one is created empty beside it.
     await applyGlobalRenames(exec, schema, dialect, database);
 
-    if (!exec.batch) {
-        await provisionGlobalTablesSequentially(exec, schema, dialect, database);
-
-        return;
-    }
-
-    const catalog = await readCatalog(exec, dialect);
-
-    if (catalog === undefined) {
-        await provisionGlobalTablesSequentially(exec, schema, dialect, database);
-
-        return;
-    }
+    const catalog = exec.batch ? await readCatalog(exec, dialect) : undefined;
 
     // The sequential route adopts the indexes a pre-ledger database already holds before it sweeps for stale ones; a batch
     // that created the ledger first would make it skip that.
-    if (predatesLedger(schema, catalog, database)) {
+    if (catalog === undefined || predatesLedger(schema, catalog, database)) {
         await provisionGlobalTablesSequentially(exec, schema, dialect, database);
 
         return;

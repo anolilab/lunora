@@ -1,12 +1,12 @@
 /**
- * The `/_lunora/admin/kv/*` route cluster, extracted from `create-worker.ts`
- * (mirrors `./vector-admin-routes`). Backs the studio's KV namespace browser:
+ * The `/_lunora/admin/kv/*` route cluster. Backs the studio's KV namespace browser:
  * list namespaces, browse keys with prefix filtering and cursor pagination,
  * read/write/delete individual values with metadata. All routes reach the admin
  * gate + the injected `kvIntrospector` through {@link KvAdminRouteDeps}, so
  * this module imports no runtime values from `create-worker`.
  */
 import { LunoraError } from "./errors";
+import { KV_MIN_EXPIRATION_SECONDS } from "./export-sections";
 import { assertMethod } from "./method-guard";
 
 const KV_NAMESPACES_PATH = "/_lunora/admin/kv/namespaces";
@@ -19,9 +19,6 @@ const KV_VALUE_PATH = "/_lunora/admin/kv/value";
  * 25 MiB value plus the JSON envelope (key/metadata) and string escaping.
  */
 const KV_VALUE_MAX_BODY_BYTES: number = 32 * 1_048_576;
-
-/** Minimum seconds a KV `expiration`/`expirationTtl` must span — Cloudflare rejects anything under 60. */
-const KV_MIN_EXPIRATION_SECONDS = 60;
 
 /** One KV namespace as the studio's KV browser surfaces it. */
 interface KvNamespaceSummary {
@@ -110,7 +107,7 @@ const buildKvAdminRoutes = (deps: KvAdminRouteDeps): Record<string, (request: Re
         });
 
     /** A 200 JSON response with the standard content-type header. */
-    const ok = (payload: unknown): Response => Response.json(payload, { headers: { "content-type": "application/json" }, status: 200 });
+    const ok = (payload: unknown): Response => Response.json(payload);
 
     /** Read + validate the `namespace` and `key` query params shared by the value GET/DELETE handlers. */
     const requireNamespaceAndKey = (request: Request, verb: string): { key: string; namespace: string } => {

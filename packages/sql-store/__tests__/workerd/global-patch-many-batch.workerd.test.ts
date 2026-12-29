@@ -11,45 +11,8 @@ import { CDC_LOG_TABLE } from "@lunora/shard-engine";
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import type { SqlCtxExec } from "../../src/ctx-db";
 import { createSqlCtxDb } from "../../src/ctx-db";
-import { col, d1Dialect, d1Exec } from "./_helpers/d1";
-
-/** The shared D1 exec plus `batch` over `env.DB.batch`, counting each kind of call; `before` runs ahead of each batch. */
-const countingExec = (
-    before: () => Promise<void> = async () => undefined,
-    onFailure: (error: unknown) => Promise<void> = async () => undefined,
-): { calls: { all: number; batch: number; run: number }; exec: SqlCtxExec } => {
-    const calls = { all: 0, batch: 0, run: 0 };
-
-    return {
-        calls,
-        exec: {
-            all: async (query, parameters) => {
-                calls.all += 1;
-
-                return d1Exec.all(query, parameters);
-            },
-            batch: async (statements) => {
-                calls.batch += 1;
-                await before();
-
-                try {
-                    await env.DB.batch(statements.map((statement) => env.DB.prepare(statement.sql).bind(...statement.params)));
-                } catch (error) {
-                    await onFailure(error);
-
-                    throw error;
-                }
-            },
-            run: async (query, parameters) => {
-                calls.run += 1;
-
-                return d1Exec.run(query, parameters);
-            },
-        },
-    };
-};
+import { col, countingD1Exec, d1Dialect } from "./_helpers/d1";
 
 /** One eligible table per test (D1 storage is shared across the tests in this file): no trigger, no companion index. */
 const notesSchema = (table: string): SchemaLike =>
@@ -86,7 +49,7 @@ describe("batched .global() patchMany on D1 in workerd", () => {
         expect.assertions(3);
 
         const table = "pm_fifty";
-        const { calls, exec } = countingExec();
+        const { calls, exec } = countingD1Exec();
         const writer = createSqlCtxDb({ cdc: true, dialect: d1Dialect, exec, schema: notesSchema(table) });
         const ids = ((await writer.insertMany?.(table, documents(50))) ?? []) as string[];
 
@@ -108,7 +71,7 @@ describe("batched .global() patchMany on D1 in workerd", () => {
         let moved = false;
         const seen: { atAbort?: string[]; message?: string; recordsAtAbort?: string[] } = {};
         let target = "";
-        const { exec } = countingExec(
+        const { exec } = countingD1Exec(
             async () => {
                 if (!moved && target !== "") {
                     moved = true;
@@ -147,7 +110,7 @@ describe("batched .global() patchMany on D1 in workerd", () => {
         const schema = {
             tables: { [table]: { indexes: [], shape: { body: col("string"), n: col("number"), ownerId: col("string") }, shardMode: { kind: "global" } } },
         } as never as SchemaLike;
-        const { calls, exec } = countingExec();
+        const { calls, exec } = countingD1Exec();
         const writer = createSqlCtxDb({ cdc: true, dialect: d1Dialect, exec, schema });
         const ids = ((await writer.insertMany?.(
             table,

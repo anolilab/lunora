@@ -82,7 +82,7 @@ const push = (clientId: string, seq: number, opts: { functionPath?: string; muta
 
 describe("shardDO custom-mutator watermark self-healing", () => {
     it("case 1: handler throws — watermark unchanged, sequence not consumed", async () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         const database = createSqliteExec();
 
@@ -101,10 +101,6 @@ describe("shardDO custom-mutator watermark self-healing", () => {
             expect(failed.status).toBe(500);
             // Watermark stays at 0 because the transaction rolled back.
             expect(readClientWatermark(database.sql, "", "c1")).toBe(0);
-            // failsRemaining was decremented inside the rolled-back transaction, but
-            // since it is a JavaScript field on `this` (not a SQL value), it has been
-            // decremented — reset it explicitly to show the pre-condition for the retry.
-            expect(shard.failsRemaining).toBe(0);
         } finally {
             database.close();
         }

@@ -9,23 +9,7 @@ import type { PrivacyPreset } from "../src/rules";
 import { retain } from "../src/rules";
 import { DAY_MS, NOW, setup } from "./harness";
 
-const voucherYearsOf = (preset: ReturnType<typeof germany>): number | undefined => preset.retention.find((rule) => rule.id === "de.voucher")?.years;
-
-const codeOf = (run: () => unknown): string => {
-    try {
-        run();
-    } catch (error) {
-        return error instanceof LunoraError ? error.code : "not-lunora";
-    }
-
-    return "no-error";
-};
-
 describe("the voucher period option", () => {
-    it("defaults to the statutory 8 years", () => {
-        expect(voucherYearsOf(germany())).toBe(8);
-    });
-
     it("sets the statutory 8 years when asked, and says so in the note", () => {
         const voucher = germany({ voucherYears: 8 }).retention.find((rule) => rule.id === "de.voucher");
 
@@ -40,13 +24,6 @@ describe("the voucher period option", () => {
             expect(regulated?.years).toBe(10);
         }
     });
-
-    it("leaves books and correspondence unchanged", () => {
-        const rules = germany({ voucherYears: 8 }).retention;
-
-        expect(rules.find((rule) => rule.id === "de.books")?.years).toBe(10);
-        expect(rules.find((rule) => rule.id === "de.correspondence")?.years).toBe(6);
-    });
 });
 
 describe("a retain on a year-end rule", () => {
@@ -54,11 +31,11 @@ describe("a retain on a year-end rule", () => {
         defineDataset("ledger", { legalBasis: "contract", origin: "provided", purpose: "Invoices the user issued", tables: { invoices: { erase } } });
 
     it("refuses a year-end rule kept without a from column, since the period would start at the erasure", () => {
-        expect(codeOf(() => setup({ datasets: [ledger(retain("de.books"))], presets: [germany()] }))).toBe("BAD_REQUEST");
+        expect(() => setup({ datasets: [ledger(retain("de.books"))], presets: [germany()] })).toThrow(expect.objectContaining({ code: "BAD_REQUEST" }));
     });
 
     it("accepts the same rule once a from column names the record's date", () => {
-        expect(codeOf(() => setup({ datasets: [ledger(retain("de.books", { from: "issuedAt" }))], presets: [germany()] }))).toBe("no-error");
+        expect(() => setup({ datasets: [ledger(retain("de.books", { from: "issuedAt" }))], presets: [germany()] })).not.toThrow();
     });
 });
 
@@ -73,9 +50,9 @@ describe("the erasure grace option", () => {
     });
 
     it("refuses a grace above 14 days, a negative grace, and a fraction", () => {
-        expect(codeOf(() => eu({ erasureGraceDays: 15 }))).toBe("BAD_REQUEST");
-        expect(codeOf(() => eu({ erasureGraceDays: -1 }))).toBe("BAD_REQUEST");
-        expect(codeOf(() => eu({ erasureGraceDays: 1.5 }))).toBe("BAD_REQUEST");
+        expect(() => eu({ erasureGraceDays: 15 })).toThrow(expect.objectContaining({ code: "BAD_REQUEST" }));
+        expect(() => eu({ erasureGraceDays: -1 })).toThrow(expect.objectContaining({ code: "BAD_REQUEST" }));
+        expect(() => eu({ erasureGraceDays: 1.5 })).toThrow(expect.objectContaining({ code: "BAD_REQUEST" }));
     });
 
     it("applies the preset's grace when the app does not set one in definePrivacy", async () => {

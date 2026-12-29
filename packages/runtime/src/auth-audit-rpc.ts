@@ -130,20 +130,10 @@ const stringArgument = (value: unknown): string | undefined => (typeof value ===
 /** Read a finite, non-negative numeric argument (`sinceSeq` / `limit`), else `undefined`. */
 const numericArgument = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined);
 
-/**
- * Build the `__lunora_admin__:getAuthAuditLog` handler. Admin-gated FIRST (403
- * `ADMIN_FORBIDDEN` for a non-admin, so the store is default-closed), then
- * `AUTH_AUDIT_NOT_CONFIGURED` (400) when no reader is wired. Passes the
- * `actorId` / `event` / `sinceSeq` / `limit` filters through to the reader, which
- * clamps `limit`. A backend/DB failure is logged server-side and returned as a
- * generic, code-tagged error so schema/driver internals never leak — mirroring
- * the auth-admin routes' posture.
- */
+/** Build the `__lunora_admin__:getAuthAuditLog` handler. */
 const buildGetAuthAuditLog = (deps: AuthAuditRpcDeps): AuthAuditRpcHandler => {
     const handle = async (request: Request, args: Record<string, unknown>): Promise<Response> => {
-        // Assert admin BEFORE the not-configured check so an unauthenticated
-        // caller can't probe whether the reader is wired — every caller without a
-        // bearer answers 403, exactly like the auth-admin routes.
+        // Assert admin BEFORE the not-configured check so an unauthenticated caller can't probe whether the reader is wired.
         deps.assertAdmin(request);
 
         const reader = deps.getReader();
@@ -187,13 +177,9 @@ const buildGetAuthAuditLog = (deps: AuthAuditRpcDeps): AuthAuditRpcHandler => {
 
         const result: AuthAuditLogResult = { entries };
 
-        // `{ result: encodeWire(...) }`, not the bare body: this op is served by
-        // the WORKER rather than forwarded to a shard, but the caller is the same
-        // `client.query()`, which reads `decodeWire(body.result)`. A bare body
-        // decodes to `undefined` — which TanStack Query rejects outright ("Query
-        // data cannot be undefined"), so the Studio panel never even renders its
-        // own error state. Mirrors `adminResponse` in `@lunora/do`.
-        return Response.json({ result: encodeWire(result) }, { headers: { "content-type": "application/json" }, status: 200 });
+        // Not the bare body: `client.query()` reads `decodeWire(body.result)`, so a bare body decodes to `undefined`.
+        // Mirrors `adminResponse` in `@lunora/do`.
+        return Response.json({ result: encodeWire(result) });
     };
 
     return handle;

@@ -15,7 +15,7 @@ const NO_WEBCRYPTO_ANY = /no WebCrypto/u;
  */
 describe(assertSecureRandom, () => {
     // Swaps the WEB Crypto global to model a runtime that lacks it, then restores it.
-    const withCrypto = async (value: unknown, run: () => void): Promise<void> => {
+    const withCrypto = (value: unknown, run: () => void): void => {
         const original = Object.getOwnPropertyDescriptor(globalThis, "crypto");
 
         Object.defineProperty(globalThis, "crypto", { configurable: true, value, writable: true });
@@ -30,36 +30,34 @@ describe(assertSecureRandom, () => {
                 delete (globalThis as { crypto?: unknown }).crypto;
             }
         }
-
-        await Promise.resolve();
     };
 
-    it("passes on a runtime with `crypto.randomUUID`", async () => {
+    it("passes on a runtime with `crypto.randomUUID`", () => {
         expect.assertions(1);
 
-        await withCrypto({ randomUUID: () => "id" }, () => {
+        withCrypto({ randomUUID: () => "id" }, () => {
             expect(() => {
                 assertSecureRandom("defineCollections");
             }).not.toThrow();
         });
     });
 
-    it("passes on a runtime with only `crypto.getRandomValues` (a non-secure origin)", async () => {
+    it("passes on a runtime with only `crypto.getRandomValues` (a non-secure origin)", () => {
         expect.assertions(1);
 
-        await withCrypto({ getRandomValues: (array: Uint8Array) => array }, () => {
+        withCrypto({ getRandomValues: (array: Uint8Array) => array }, () => {
             expect(() => {
                 assertSecureRandom("defineCollections");
             }).not.toThrow();
         });
     });
 
-    it("names the polyfill when the runtime has neither (Hermes)", async () => {
+    it("names the polyfill when the runtime has neither (Hermes)", () => {
         expect.assertions(2);
 
         // Hermes exposes a `crypto` binding that is missing both members — the
         // shape a bare `globalThis.crypto === undefined` check would wave through.
-        await withCrypto({}, () => {
+        withCrypto({}, () => {
             expect(() => {
                 assertSecureRandom("bindMutators");
             }).toThrow(NO_WEBCRYPTO);
@@ -70,10 +68,10 @@ describe(assertSecureRandom, () => {
         });
     });
 
-    it("throws when `crypto` is absent entirely", async () => {
+    it("throws when `crypto` is absent entirely", () => {
         expect.assertions(1);
 
-        await withCrypto(undefined, () => {
+        withCrypto(undefined, () => {
             expect(() => {
                 assertSecureRandom("defineCollections");
             }).toThrow(NO_WEBCRYPTO_ANY);

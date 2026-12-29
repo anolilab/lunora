@@ -12,14 +12,14 @@
  *
  * Each test owns its table; D1 storage is shared across this file.
  */
-import type { SchemaLike, TableReaderLike, ValidatorLike, WhereInput } from "@lunora/shard-engine";
+import type { SchemaLike, TableReaderLike, WhereInput } from "@lunora/shard-engine";
 import { whereFilter } from "@lunora/shard-engine";
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import type { SqlCtxExec } from "../../src/ctx-db";
 import { createSqlCtxDb } from "../../src/ctx-db";
-import { d1FtsDialect } from "./_helpers/d1";
+import { col, d1FtsDialect } from "./_helpers/d1";
 
 const ROWS = 510;
 
@@ -30,10 +30,6 @@ interface Meter {
     rowsRead: number;
 }
 
-const column = (kind: string): ValidatorLike => {
-    return { _meta: { column: { notNull: true } }, kind };
-};
-
 const schemaFor = (table: string): SchemaLike =>
     ({
         tables: {
@@ -41,12 +37,12 @@ const schemaFor = (table: string): SchemaLike =>
                 indexes: [],
                 searchIndexes: [{ field: "body", filterFields: [], name: "by_body" }],
                 shape: {
-                    body: column("string"),
-                    hidden: column("boolean"),
+                    body: col("string"),
+                    hidden: col("boolean"),
                     // Nullable: absent on every fourth row.
                     label: { _meta: { column: {}, inner: { kind: "string" } }, kind: "optional" },
-                    ownerId: column("string"),
-                    tier: column("number"),
+                    ownerId: col("string"),
+                    tier: col("number"),
                 },
                 shardMode: { kind: "global" },
             },
@@ -246,8 +242,7 @@ describe("global search reader behind a read policy (D1, workerd)", () => {
 
         // Pushed: the five rows plus the index-coverage probe. Not pushed: every
         // match its exact conjuncts keep (all of them without any), plus the
-        // probe, for the policy to filter. Before the push-down every policy read
-        // the 511.
+        // probe, for the policy to filter.
         const prefiltered = policy.prefilter === undefined ? ROWS : corpus().filter((row) => policy.prefilter!(row)).length;
 
         expect(meter.handedBack).toBe(policy.pushed ? 6 : prefiltered + 1);
@@ -278,7 +273,7 @@ describe("global search reader: a pushed policy within D1's parameter cap", () =
                     [table]: {
                         indexes: [],
                         searchIndexes: [{ field: "body", filterFields: [], name: "by_body" }],
-                        shape: { body: column("string"), ownerId: column("string") },
+                        shape: { body: col("string"), ownerId: col("string") },
                         shardMode: { kind: "global" },
                     },
                 },

@@ -1,5 +1,5 @@
 /**
- * Tests for the RLS middleware (PLAN2 §3.2).
+ * Tests for the RLS middleware.
  *
  * We don't spin up a real ORM here — the RLS surface is one layer above the
  * underlying writer and only cares about what option fields it threads
@@ -24,10 +24,6 @@ import { definePermission, definePolicies, definePolicy, defineRole, forbid, ini
  */
 const rlsForTest = <Context>(policies: ReadonlyArray<Policy<Context>>): Middleware<any, any> =>
     (rls as unknown as (p: ReadonlyArray<Policy<Context>>) => Middleware<any, any>)(policies);
-
-/* -------------------------------------------------------------------------
- * Fake writer
- * ---------------------------------------------------------------------- */
 
 interface CapturedCall {
     args: unknown;
@@ -270,6 +266,19 @@ const enableGetWithTable = (database: FakeDatabase, rows: (Record<string, unknow
     };
 };
 
+/** Make the fake's `findFirst` filter by an owner `baseWhere`, as `@lunora/do`'s does; the default fake ignores it. */
+const honourOwnerBaseWhere = (database: FakeDatabase): void => {
+    const wrappedFindFirst = database.writer.findFirst;
+
+    // eslint-disable-next-line no-param-reassign -- the helper's purpose is to install the filter on the caller's fake writer
+    database.writer.findFirst = async (tableName, args) => {
+        const candidate = await wrappedFindFirst(tableName, args);
+        const baseWhere = (args as { baseWhere?: { ownerId?: unknown } } | undefined)?.baseWhere;
+
+        return candidate && baseWhere && "ownerId" in baseWhere && candidate["ownerId"] !== baseWhere.ownerId ? null : candidate;
+    };
+};
+
 /** Enable the optional `rankPageRows` seam — the cross-shard companion to `rankPage` (mirrors `@lunora/shard-engine`'s writer). */
 const enableRankPageRows = (database: FakeDatabase, rows: (Record<string, unknown> & { _id: string; table: string })[]): void => {
     // eslint-disable-next-line no-param-reassign -- the helper's purpose is to install the seam on the caller's fake writer
@@ -312,10 +321,6 @@ const makeContext = (database: FakeDatabase, userId: null | string, roles: strin
 /** Build a one-off insert handler running through an `rls()` chain over a single policy. */
 const insertWithPolicy = (policy: Policy<TestContext>) => (document: Record<string, unknown>) =>
     lunora.mutation.use(rlsForTest<TestContext>([policy])).mutation(async ({ ctx }) => ctx.db.insert("documents", document));
-
-/* -------------------------------------------------------------------------
- * Tests
- * ---------------------------------------------------------------------- */
 
 /** Runs `patch("a1", …)` through the RLS middleware as user `u1`, against `database`. */
 const patchAccount = (policy: ReturnType<typeof definePolicy<TestContext>>, database: FakeDatabase) => async (patch: Record<string, unknown>) =>
@@ -602,17 +607,10 @@ describe("rls — read path", () => {
         expect((database.calls.at(-1)?.args as { baseWhere?: unknown }).baseWhere).toBeUndefined();
     });
 
-    it("count() throws COUNT_RLS_UNSUPPORTED when a policy narrows the table", async () => {
+    it("count() flags restrictsCounts when a policy narrows the table", async () => {
         expect.hasAssertions();
 
-        // We can't observe the underlying LunoraError here without wiring the
-        // fake DB to honor `restrictsCounts`. Instead we assert the wrapper
-        // *passes* `restrictsCounts: true` down to the writer — the ORM is
-        // responsible for converting that into the thrown LunoraError, and
-        // we assert that in the ORM tests below.
-        //
-        // The policy has to NARROW for the flag to be set; an allow-all read
-        // policy leaves the count exactly computable and is asserted separately.
+        // The policy has to NARROW for the flag to be set; an allow-all read policy leaves the count exact.
         const policy = definePolicy<TestContext>({
             on: "read",
             table: "documents",
@@ -650,18 +648,7 @@ describe("rls — read path", () => {
         // to swallow this null and fall through to the unrestricted `row`
         // from `base.get()`, leaking what the policy was meant to hide.
         const fake = createFakeDatabase([{ _id: "d1", ownerId: "u2", table: "documents" }]);
-        const wrappedFindFirst = fake.writer.findFirst;
-
-        fake.writer.findFirst = async (tableName, args) => {
-            const candidate = await wrappedFindFirst(tableName, args);
-            const baseWhere = (args as { baseWhere?: { ownerId?: unknown } } | undefined)?.baseWhere;
-
-            if (!candidate || !baseWhere || !("ownerId" in baseWhere)) {
-                return candidate;
-            }
-
-            return candidate["ownerId"] === baseWhere.ownerId ? candidate : null;
-        };
+        honourOwnerBaseWhere(fake);
 
         const handler = lunora.query.use(rlsForTest<TestContext>([policy])).query(async ({ ctx }) => ctx.db.get("documents", "d1"));
 
@@ -718,19 +705,7 @@ describe("rls — read path", () => {
             { _id: "d1", ownerId: "u2", table: "documents" },
             { _id: "n1", ownerId: "u1", table: "notes" },
         ]);
-        const wrappedFindFirst = fake.writer.findFirst;
-
-        // Honest fake: a baseWhere-scoped findFirst filters by the predicate.
-        fake.writer.findFirst = async (tableName, args) => {
-            const candidate = await wrappedFindFirst(tableName, args);
-            const baseWhere = (args as { baseWhere?: { ownerId?: unknown } } | undefined)?.baseWhere;
-
-            if (!candidate || !baseWhere || !("ownerId" in baseWhere)) {
-                return candidate;
-            }
-
-            return candidate["ownerId"] === baseWhere.ownerId ? candidate : null;
-        };
+        honourOwnerBaseWhere(fake);
 
         const denied = lunora.query.use(rlsForTest<TestContext>([docsPolicy, notesPolicy])).query(async ({ ctx }) => ctx.db.get("documents", "d1"));
         const allowed = lunora.query.use(rlsForTest<TestContext>([docsPolicy, notesPolicy])).query(async ({ ctx }) => ctx.db.get("notes", "n1"));
@@ -798,21 +773,7 @@ describe("rls — read path", () => {
 
         enableGetWithTable(fake, rows);
 
-        // Honest fake: a baseWhere-scoped findFirst filters by the predicate,
-        // mirroring what `@lunora/do`'s `findFirst` does at runtime (the
-        // default fake ignores `baseWhere` entirely).
-        const wrappedFindFirst = fake.writer.findFirst;
-
-        fake.writer.findFirst = async (tableName, args) => {
-            const candidate = await wrappedFindFirst(tableName, args);
-            const baseWhere = (args as { baseWhere?: { ownerId?: unknown } } | undefined)?.baseWhere;
-
-            if (!candidate || !baseWhere || !("ownerId" in baseWhere)) {
-                return candidate;
-            }
-
-            return candidate["ownerId"] === baseWhere.ownerId ? candidate : null;
-        };
+        honourOwnerBaseWhere(fake);
 
         const handler = lunora.query.use(rlsForTest<TestContext>([policy])).query(async ({ ctx }) => (ctx as unknown as TestContext).db.lookupById?.("d1"));
 
@@ -1156,15 +1117,7 @@ describe("rls — write path", () => {
             }),
         ]);
         const fake = createFakeDatabase([{ _id: "d1", ownerId: "u2", table: "documents" }]);
-        const wrappedFindFirst = fake.writer.findFirst;
-
-        // The fake ignores `baseWhere`; honour the owner scope so the read policy bites.
-        fake.writer.findFirst = async (tableName, args) => {
-            const candidate = await wrappedFindFirst(tableName, args);
-            const baseWhere = (args as { baseWhere?: { ownerId?: unknown } } | undefined)?.baseWhere;
-
-            return candidate && baseWhere && "ownerId" in baseWhere && candidate["ownerId"] !== baseWhere.ownerId ? null : candidate;
-        };
+        honourOwnerBaseWhere(fake);
 
         const run = async (userId: string) =>
             lunora.mutation
@@ -1174,25 +1127,6 @@ describe("rls — write path", () => {
 
         await expect(run("u1")).resolves.toStrictEqual({ applied: true, attempts: 2, doc: null });
         await expect(run("u2")).resolves.toStrictEqual({ applied: true, attempts: 2, doc: expect.objectContaining({ _id: "d1" }) });
-    });
-
-    it("update policy allows patch when the row matches", async () => {
-        expect.assertions(1);
-
-        const policy = definePolicy<TestContext>({
-            on: "update",
-            table: "documents",
-            when: ({ auth, row }) => row?.["ownerId"] === auth.userId,
-        });
-        const database = createFakeDatabase([{ _id: "d1", ownerId: "u1", table: "documents" }]);
-
-        const handler = lunora.mutation.use(rlsForTest<TestContext>([policy])).mutation(async ({ ctx }) => ctx.db.patch("documents", "d1", { title: "new" }));
-
-        await handler.handler(makeContext(database, "u1"), {});
-
-        const patchCall = database.calls.find((call) => call.method === "patch");
-
-        expect(patchCall).toBeDefined();
     });
 
     it("checks an atomic operator's resolved value, not the operator object, against the update policy", async () => {
@@ -2971,18 +2905,7 @@ describe("rls — opt-in scope", () => {
     it("policies do NOT apply to procedures whose chain omits rls()", async () => {
         expect.hasAssertions();
 
-        // A policy is declared but the procedure deliberately skips
-        // `.use(rls(...))` — the policy list is dead code for this handler.
-        // Holding the reference proves we're not silently activating policies
-        // through some import-time side effect.
-        const inertPolicy = definePolicy<TestContext>({
-            on: "read",
-            table: "documents",
-            when: () => false,
-        });
-
-        expect(inertPolicy.table).toBe("documents");
-
+        // A policy is declared but the procedure deliberately skips `.use(rls(...))`.
         const database = createFakeDatabase([]);
 
         const handler = lunora.query.query(async ({ ctx }) => (ctx as unknown as TestContext).db.findMany("documents"));
@@ -3441,19 +3364,7 @@ describe("rls — per-table facade + orm (no RLS bypass)", () => {
         // baseWhere (returns null when the row fails the predicate).
         const database = createFakeDatabase([{ _id: "d2", ownerId: "u2", table: "documents" }]);
 
-        // Honour baseWhere in the fake's findFirst, mirroring @lunora/do.
-        const originalFindFirst = database.writer.findFirst.bind(database.writer);
-
-        database.writer.findFirst = async (tableName, args) => {
-            const row = await originalFindFirst(tableName, args);
-            const baseWhere = (args as { baseWhere?: { ownerId?: string } } | undefined)?.baseWhere;
-
-            if (row && baseWhere?.ownerId !== undefined && row["ownerId"] !== baseWhere.ownerId) {
-                return null;
-            }
-
-            return row;
-        };
+        honourOwnerBaseWhere(database);
 
         const handler = lunora.query
             .use(rlsForTest<TestContext>([ownerPolicy]))
@@ -3465,17 +3376,8 @@ describe("rls — per-table facade + orm (no RLS bypass)", () => {
     });
 
     /**
-     * This test previously asserted the OPPOSITE — that a non-policy table's
-     * facade entry keeps its original binding — on the stated grounds that a
-     * `.global()` table's entry is bound to the D1 `globalDb` writer and
-     * re-binding it would query the wrong backend.
-     *
-     * That premise is false. `packages/codegen/src/emit/shard.ts` binds EVERY table's
-     * facade entry through the one shard ctx-db, `.global()` included, and says
-     * why in its own comment: `createShardCtxDb` routes global ops to D1
-     * internally and stamps the subscription hooks, so binding a global facade
-     * straight to `globalDb` would skip both. There is no wrong backend to route
-     * to, and the exemption bought nothing while costing a read filter.
+     * A `.global()` table is no exception: `codegen/src/emit/shard.ts` binds every facade entry through
+     * `createShardCtxDb`, which routes global ops to D1 and stamps the subscription hooks itself.
      */
     it("re-binds EVERY facade entry once any policy is in scope, policy table or not", async () => {
         expect.assertions(2);

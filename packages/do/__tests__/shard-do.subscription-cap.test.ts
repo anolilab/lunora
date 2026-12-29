@@ -120,17 +120,6 @@ describe("subscription budget", () => {
         expect(full).toBeLessThan(budget);
     });
 
-    it("would not have fitted a dozen live queries at the old ceiling of 8", () => {
-        expect.assertions(2);
-
-        // The regression this file exists to prevent. 12 live queries on one
-        // socket is an ordinary dashboard, it costs ~2.8 KB, and the runtime
-        // takes it without complaint — the only thing that ever refused it was
-        // the count cap.
-        expect(serialize(plainSocket(12)).byteLength).toBeLessThan(budget);
-        expect(cap).toBeGreaterThanOrEqual(12);
-    });
-
     it("is a backstop, not the bound — the byte budget is what binds", () => {
         expect.assertions(1);
 

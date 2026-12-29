@@ -872,6 +872,24 @@ describe("episodic memory", () => {
 });
 
 describe("approval resolution", () => {
+    /** Stage a pending approval marker the way the loop writes one, so the mutation has a tool name to grant. */
+    const stageMarker = async (context: unknown, toolName: string): Promise<void> => {
+        const { functions } = agentComponent();
+
+        await callMutation(functions.agentAppendMessage, context, {
+            approvalAgent: "support",
+            approvalSlot: "call_1",
+            content: `Awaiting approval to run tool "${toolName}".`,
+            expiresAt: Date.now() + 60_000,
+            messageKey: "wf-1:approval:call_1",
+            role: "tool",
+            status: "awaiting_approval",
+            threadKey: "t-1",
+            toolCallId: "call_1",
+            toolName,
+        });
+    };
+
     it("delivers the decision to the run's workflow instance via ctx.agents, scoped to the tool call", async () => {
         const { functions } = agentComponent();
         const owner = fakeDatabase({ userId: "user-a" });
@@ -879,18 +897,7 @@ describe("approval resolution", () => {
         const ctx = { ...owner.ctx, agents };
 
         await callMutation(functions.agentEnsureThread, ctx, { agent: "support", instanceId: "wf-1", key: "t-1", owner: "user-a" });
-        await callMutation(functions.agentAppendMessage, ctx, {
-            approvalAgent: "support",
-            approvalSlot: "call_1",
-            content: 'Awaiting approval to run tool "charge".',
-            expiresAt: Date.now() + 60_000,
-            messageKey: "wf-1:approval:call_1",
-            role: "tool",
-            status: "awaiting_approval",
-            threadKey: "t-1",
-            toolCallId: "call_1",
-            toolName: "charge",
-        });
+        await stageMarker(ctx, "charge");
 
         const result = await callMutation(functions.agentResolveApproval, ctx, {
             approvalSlot: "call_1",
@@ -930,24 +937,6 @@ describe("approval resolution", () => {
         // The foreign caller never reached the workflow binding.
         expect(sent).toStrictEqual([]);
     });
-
-    /** Stage a pending approval marker the way the loop writes one, so the mutation has a tool name to grant. */
-    const stageMarker = async (context: unknown, toolName: string): Promise<void> => {
-        const { functions } = agentComponent();
-
-        await callMutation(functions.agentAppendMessage, context, {
-            approvalAgent: "support",
-            approvalSlot: "call_1",
-            content: `Awaiting approval to run tool "${toolName}".`,
-            expiresAt: Date.now() + 60_000,
-            messageKey: "wf-1:approval:call_1",
-            role: "tool",
-            status: "awaiting_approval",
-            threadKey: "t-1",
-            toolCallId: "call_1",
-            toolName,
-        });
-    };
 
     it("approve_for_thread records a grant for the marker's tool, and the grant is listed, checked, and revocable", async () => {
         const { functions } = agentComponent();
@@ -1138,35 +1127,6 @@ describe("approval resolution", () => {
         await callMutation(functions.agentResolveApproval, ctx, {
             approvalSlot: "call_1",
             decision: "reject",
-            instanceId: "wf-1",
-            threadKey: "t-1",
-            toolCallId: "call_1",
-        });
-
-        await expect(
-            callMutation(functions.agentResolveApproval, ctx, {
-                approvalSlot: "call_1",
-                decision: "approve_for_thread",
-                instanceId: "wf-1",
-                threadKey: "t-1",
-                toolCallId: "call_1",
-            }),
-        ).rejects.toThrow(NO_PENDING_APPROVAL_PATTERN);
-        await expect(callMutation(functions.agentApprovalGrants, ctx, { key: "t-1" })).resolves.toStrictEqual([]);
-    });
-
-    it("an approve retires the marker, so an approve_for_thread that lands after it cannot record a thread-wide grant", async () => {
-        const { functions } = agentComponent();
-        const owner = fakeDatabase({ userId: "user-a" });
-        const { agents } = fakeAgents();
-        const ctx = { ...owner.ctx, agents };
-
-        await callMutation(functions.agentEnsureThread, ctx, { agent: "support", instanceId: "wf-1", key: "t-1", owner: "user-a" });
-        await stageMarker(ctx, "charge");
-
-        await callMutation(functions.agentResolveApproval, ctx, {
-            approvalSlot: "call_1",
-            decision: "approve",
             instanceId: "wf-1",
             threadKey: "t-1",
             toolCallId: "call_1",
@@ -1586,18 +1546,7 @@ describe("approval resolution", () => {
         const { ctx } = fakeDatabase({ userId: "user-a" });
 
         await callMutation(functions.agentEnsureThread, ctx, { agent: "support", instanceId: "wf-1", key: "t-1", owner: "user-a" });
-        await callMutation(functions.agentAppendMessage, ctx, {
-            approvalAgent: "support",
-            approvalSlot: "call_1",
-            content: 'Awaiting approval to run tool "charge".',
-            expiresAt: Date.now() + 60_000,
-            messageKey: "wf-1:approval:call_1",
-            role: "tool",
-            status: "awaiting_approval",
-            threadKey: "t-1",
-            toolCallId: "call_1",
-            toolName: "charge",
-        });
+        await stageMarker(ctx, "charge");
 
         await expect(
             callMutation(functions.agentResolveApproval, ctx, {

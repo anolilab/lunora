@@ -8,7 +8,8 @@
 // direction each suite needs.
 import { DatabaseSync } from "node:sqlite";
 
-import type { SqlCursor, SqlExec } from "../../src/ctx-db";
+import type { SqlCursor } from "../../src/ctx-db";
+import type { SqlHarness } from "./sql-harness";
 
 /**
  * Adapts Node's built-in `node:sqlite` engine to the `SqlExec` surface the
@@ -40,13 +41,7 @@ import type { SqlCursor, SqlExec } from "../../src/ctx-db";
  * `CREATE VIRTUAL TABLE … USING fts5(…)` alike — and leaves every other
  * statement untouched.
  */
-const createSqliteExec = (
-    options: { withoutFts5?: boolean } = {},
-): {
-    close: () => void;
-    raw: (query: string, ...params: unknown[]) => Record<string, unknown>[];
-    sql: SqlExec;
-} => {
+const createSqliteExec = (options: { withoutFts5?: boolean } = {}): SqlHarness => {
     const database = new DatabaseSync(":memory:");
 
     const cursor = <Row>(rows: Row[]): SqlCursor<Row> => {

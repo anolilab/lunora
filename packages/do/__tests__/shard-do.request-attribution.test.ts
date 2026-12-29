@@ -88,16 +88,6 @@ const rpc = (functionPath: string): Request =>
         method: "POST",
     });
 
-/** A gate plus its resolver, for parking a handler until the test releases it. */
-const gate = (): { open: () => void; wait: Promise<void> } => {
-    let open!: () => void;
-    const wait = new Promise<void>((resolve) => {
-        open = resolve;
-    });
-
-    return { open, wait };
-};
-
 describe("shardDO request-log attribution", () => {
     it("files cache-hit and read tables under the dispatch that produced them, not the one that finished last", async () => {
         expect.assertions(3);
@@ -107,35 +97,39 @@ describe("shardDO request-log attribution", () => {
         try {
             const shard = new AttributionShard(makeState(database), {}, { reactiveCache: {} });
 
-            const gateA = gate();
-            const gateB = gate();
-            const enteredA = gate();
-            const enteredB = gate();
+            const gateA = Promise.withResolvers<undefined>();
+            const gateB = Promise.withResolvers<undefined>();
+            const enteredA = Promise.withResolvers<undefined>();
+            const enteredB = Promise.withResolvers<undefined>();
 
-            shard.gates.set("notes:list", gateA.wait);
-            shard.gates.set("other:list", gateB.wait);
-            shard.entered.set("notes:list", enteredA.open);
-            shard.entered.set("other:list", enteredB.open);
+            shard.gates.set("notes:list", gateA.promise);
+            shard.gates.set("other:list", gateB.promise);
+            shard.entered.set("notes:list", () => {
+                enteredA.resolve(undefined);
+            });
+            shard.entered.set("other:list", () => {
+                enteredB.resolve(undefined);
+            });
 
             // B arrives while A is parked on an await. Each mints its own read
             // scope, so both are memoized and each reports only its own tables.
             const a = shard.fetch(rpc("notes:list"));
 
-            await enteredA.wait;
+            await enteredA.promise;
 
             const b = shard.fetch(rpc("other:list"));
 
-            await enteredB.wait;
+            await enteredB.promise;
 
             // Resume B only once A has resolved its cached query AND recorded its
             // own request-log entry — the window where the shared fields still held
             // A's numbers and B was about to read them as its own.
             shard.parkOnFlush = async () => {
-                gateB.open();
+                gateB.resolve(undefined);
 
                 await b;
             };
-            gateA.open();
+            gateA.resolve(undefined);
 
             await a;
             shard.flushRequestLog();
@@ -223,18 +217,20 @@ describe("shardDO ctx telemetry attribution", () => {
 
         try {
             const shard = new TelemetryShard(makeState(database), {});
-            const parked = gate();
-            const entered = gate();
+            const parked = Promise.withResolvers<undefined>();
+            const entered = Promise.withResolvers<undefined>();
 
-            shard.gates.set("a:run", parked.wait);
-            shard.entered.set("a:run", entered.open);
+            shard.gates.set("a:run", parked.promise);
+            shard.entered.set("a:run", () => {
+                entered.resolve(undefined);
+            });
 
             const a = shard.fetch(callerRpc("a:run", "alice", TRACE_A));
 
-            await entered.wait;
+            await entered.promise;
             await shard.fetch(callerRpc("b:run", "bob", TRACE_B));
 
-            parked.open();
+            parked.resolve(undefined);
             await a;
 
             const own = { functionPath: "a:run", traceId: TRACE_A, userId: "alice" };

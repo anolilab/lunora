@@ -1,9 +1,7 @@
+import { quoteIdentifier } from "../../../shared/quote-identifier";
 import CREATION_TIME_COLUMN from "./framework-columns";
 import { recordExecutorDatabase } from "./provision";
 import type { AuthRow, AuthStore, AuthWhereClause } from "./store";
-
-/** Double-quote a table/column identifier, escaping embedded quotes. */
-const quoteId = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 
 interface SqlFragment {
     params: unknown[];
@@ -85,7 +83,7 @@ const inFragment = (column: string, value: unknown, negated: boolean, insensitiv
 
 /** Compile one better-auth clause to a parameterized SQL fragment. */
 const compileClause = (clause: AuthWhereClause): SqlFragment => {
-    const column = quoteId(clause.field);
+    const column = quoteIdentifier(clause.field);
     const { mode, operator, value } = clause;
     const insensitive = mode === "insensitive";
 
@@ -140,14 +138,13 @@ const compileGroup = (clauses: ReadonlyArray<AuthWhereClause>, joiner: "AND" | "
  *
  * The list is PARTITIONED by `connector` into an AND group and an OR group, and
  * the two groups are then ANDed — the same grouping every persistent better-auth
- * adapter produces — and the same grouping `store.ts`'s `matchesWhere` applies,
+ * adapter produces, and the one `store.ts`'s `matchesWhere` applies,
  * which this must agree with clause for clause. Every group is parenthesized, so
  * SQL's `AND`-over-`OR` precedence cannot regroup it.
  *
- * Folding left-associatively instead — as this did — turns `[A, B(OR), C(OR)]`
- * into `A OR B OR C`, which returns rows failing `A`. On a credential lookup that
- * is an authentication bypass in shape. An empty list compiles to an empty
- * fragment; a list with no OR clause compiles to the same conjunction as before.
+ * Folding left-associatively instead would turn `[A, B(OR), C(OR)]` into
+ * `A OR B OR C`, which returns rows failing `A`. On a credential lookup that is
+ * an authentication bypass in shape. An empty list compiles to an empty fragment.
  */
 const compileWhere = (where: ReadonlyArray<AuthWhereClause>): SqlFragment => {
     const groups = [
@@ -230,7 +227,7 @@ const createSqlAuthStore = (executor: SqlExecutor): AuthStore => {
     const selectRows = (model: string, where: ReadonlyArray<AuthWhereClause>): Promise<AuthRow[]> => {
         const fragment = compileWhere(where);
 
-        return executor.all(`SELECT * FROM ${quoteId(model)}${whereSuffix(fragment)}`, fragment.params);
+        return executor.all(`SELECT * FROM ${quoteIdentifier(model)}${whereSuffix(fragment)}`, fragment.params);
     };
 
     // Answers per table, because both provenances exist on one database: a
@@ -265,17 +262,15 @@ const createSqlAuthStore = (executor: SqlExecutor): AuthStore => {
         }
 
         try {
-            await executor.all(`SELECT ${quoteId(model)}.${quoteId(CREATION_TIME_COLUMN)} FROM ${quoteId(model)} LIMIT 0`, []);
+            await executor.all(`SELECT ${quoteIdentifier(model)}.${quoteIdentifier(CREATION_TIME_COLUMN)} FROM ${quoteIdentifier(model)} LIMIT 0`, []);
         } catch (error) {
             // Only "no such column" is an ANSWER. A missing table (not migrated
             // yet) or a transient backend error is not, and caching it would pin
             // the store to `false` for the isolate's life — which is precisely the
             // state that takes `/api/auth/*` down, one memoised failure at a time.
-            if (!MISSING_COLUMN.test(error instanceof Error ? error.message : String(error))) {
-                return false;
+            if (MISSING_COLUMN.test(error instanceof Error ? error.message : String(error))) {
+                creationTimeColumns.set(model, false);
             }
-
-            creationTimeColumns.set(model, false);
 
             return false;
         }
@@ -288,7 +283,7 @@ const createSqlAuthStore = (executor: SqlExecutor): AuthStore => {
     return {
         consumeOne: async (model, where) => {
             const fragment = compileWhere(where);
-            const table = quoteId(model);
+            const table = quoteIdentifier(model);
 
             // One statement that finds and deletes a single row: the subquery
             // pins exactly one `rowid` (SQLite/D1 lack `DELETE … LIMIT`), the
@@ -305,22 +300,17 @@ const createSqlAuthStore = (executor: SqlExecutor): AuthStore => {
             const fragment = compileWhere(where);
             // `__count` rather than `count` so the alias can't collide with a real
             // column named `count`.
-            const [row] = await executor.all(`SELECT COUNT(*) AS __count FROM ${quoteId(model)}${whereSuffix(fragment)}`, fragment.params);
+            const [row] = await executor.all(`SELECT COUNT(*) AS __count FROM ${quoteIdentifier(model)}${whereSuffix(fragment)}`, fragment.params);
 
             return Number(row?.["__count"] ?? 0);
         },
         create: async (model, data) => {
-            // better-auth builds the INSERT from its own column list, so it can
-            // never supply `_creationTime` and every insert into a
-            // `defineTable`-backed table breached `NOT NULL`. Its durable rate
-            // limiter writes a row before every handler, so that took the whole of
-            // `/api/auth/*` down, not just sign-up.
-            //
-            // Spread `data` last so a caller that supplied its own `_creationTime` wins.
+            // better-auth never supplies `_creationTime`, which is NOT NULL on `defineTable`-backed tables, so
+            // fill it on tables that have the column. `data` spreads last so a caller-supplied value wins.
             const row: AuthRow = CREATION_TIME_COLUMN in data || !(await hasCreationTimeColumn(model)) ? data : { [CREATION_TIME_COLUMN]: Date.now(), ...data };
             const columns = Object.keys(row);
             const placeholders = columns.map(() => "?").join(", ");
-            const sql = `INSERT INTO ${quoteId(model)} (${columns.map((column) => quoteId(column)).join(", ")}) VALUES (${placeholders})`;
+            const sql = `INSERT INTO ${quoteIdentifier(model)} (${columns.map((column) => quoteIdentifier(column)).join(", ")}) VALUES (${placeholders})`;
 
             await executor.run(
                 sql,
@@ -332,7 +322,7 @@ const createSqlAuthStore = (executor: SqlExecutor): AuthStore => {
             return { ...data };
         },
         incrementOne: async (model, where, increment, set) => {
-            const table = quoteId(model);
+            const table = quoteIdentifier(model);
             const incrementColumns = Object.keys(increment);
             const setColumns = set ? Object.keys(set) : [];
             const fragment = compileWhere(where);
@@ -350,8 +340,8 @@ const createSqlAuthStore = (executor: SqlExecutor): AuthStore => {
                 // COALESCE(col, 0) so a NULL counter advances from 0 rather than staying
                 // NULL (`NULL + ? = NULL` in SQLite/D1) — matches the memory store, which
                 // treats a non-numeric/absent counter as 0.
-                ...incrementColumns.map((column) => `${quoteId(column)} = COALESCE(${quoteId(column)}, 0) + ?`),
-                ...setColumns.map((column) => `${quoteId(column)} = ?`),
+                ...incrementColumns.map((column) => `${quoteIdentifier(column)} = COALESCE(${quoteIdentifier(column)}, 0) + ?`),
+                ...setColumns.map((column) => `${quoteIdentifier(column)} = ?`),
             ].join(", ");
 
             // Guarded read-modify-write in one statement: the subquery pins a
@@ -370,10 +360,10 @@ const createSqlAuthStore = (executor: SqlExecutor): AuthStore => {
         read: async (model, query) => {
             const fragment = compileWhere(query.where);
             const parameters = [...fragment.params];
-            let sql = `SELECT * FROM ${quoteId(model)}${whereSuffix(fragment)}`;
+            let sql = `SELECT * FROM ${quoteIdentifier(model)}${whereSuffix(fragment)}`;
 
             if (query.sortBy) {
-                sql += ` ORDER BY ${quoteId(query.sortBy.field)} ${query.sortBy.direction === "asc" ? "ASC" : "DESC"}`;
+                sql += ` ORDER BY ${quoteIdentifier(query.sortBy.field)} ${query.sortBy.direction === "asc" ? "ASC" : "DESC"}`;
             }
 
             // Bind LIMIT/OFFSET as parameters too, so nothing but quoted identifiers
@@ -395,7 +385,7 @@ const createSqlAuthStore = (executor: SqlExecutor): AuthStore => {
             const fragment = compileWhere(where);
             // DELETE … RETURNING finds and deletes in one statement, so the count
             // is exactly the rows removed — no read-then-delete drift.
-            const deleted = await executor.all(`DELETE FROM ${quoteId(model)}${whereSuffix(fragment)} RETURNING *`, fragment.params);
+            const deleted = await executor.all(`DELETE FROM ${quoteIdentifier(model)}${whereSuffix(fragment)} RETURNING *`, fragment.params);
 
             return deleted.length;
         },
@@ -407,13 +397,13 @@ const createSqlAuthStore = (executor: SqlExecutor): AuthStore => {
                 return selectRows(model, where);
             }
 
-            const assignments = columns.map((column) => `${quoteId(column)} = ?`).join(", ");
+            const assignments = columns.map((column) => `${quoteIdentifier(column)} = ?`).join(", ");
             const fragment = compileWhere(where);
 
             // UPDATE … RETURNING applies the patch and hands back the post-update
             // rows in one statement — the result reflects committed DB state, not a
             // client-side merge of a separate pre-update read.
-            return executor.all(`UPDATE ${quoteId(model)} SET ${assignments}${whereSuffix(fragment)} RETURNING *`, [
+            return executor.all(`UPDATE ${quoteIdentifier(model)} SET ${assignments}${whereSuffix(fragment)} RETURNING *`, [
                 ...columns.map((column) => values[column]),
                 ...fragment.params,
             ]);

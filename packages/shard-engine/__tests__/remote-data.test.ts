@@ -27,6 +27,14 @@ import createSqliteExec from "./_helpers/node-sqlite";
 
 const PROXY = "http://127.0.0.1:4100/frame";
 
+/** A fetch the proxy never answers; it rejects only when the caller aborts. */
+const hangingFetch = async (_url: unknown, init?: RequestInit): Promise<Response> =>
+    new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+            reject(new Error("aborted"));
+        });
+    });
+
 interface Owner {
     changes: CdcChange[];
     epoch: string | undefined;
@@ -458,12 +466,7 @@ describe("remote-data follower", () => {
             const transport = createRemoteDataTransport(
                 { environment: "staging", key: "k", proxyUrl: PROXY, retries: 3, writes: false },
                 "tenant-7",
-                async (_url, init) =>
-                    new Promise<Response>((_resolve, reject) => {
-                        init?.signal?.addEventListener("abort", () => {
-                            reject(new Error("aborted"));
-                        });
-                    }),
+                hangingFetch,
             );
             const sent = transport.send({ sinceSeq: 0, type: "replica_pull" });
 
@@ -584,16 +587,7 @@ describe("remote-data write commits", () => {
         vi.useFakeTimers();
 
         try {
-            const transport = createRemoteDataTransport(
-                config,
-                "tenant-7",
-                async (_url, init) =>
-                    new Promise<Response>((_resolve, reject) => {
-                        init?.signal?.addEventListener("abort", () => {
-                            reject(new Error("aborted"));
-                        });
-                    }),
-            );
+            const transport = createRemoteDataTransport(config, "tenant-7", hangingFetch);
             const committed = transport.commit(set);
 
             await vi.advanceTimersByTimeAsync(30_000);

@@ -81,7 +81,7 @@ interface SchedulerEnv {
  * value the client already sends on its heartbeat).
  */
 const WS_KEEPALIVE_PING = "lunora-ping";
-/** Canned reply the runtime returns for {@link WS_KEEPALIVE_PING}; this class has no `webSocketMessage` handler at all, so before this auto-response existed the ping simply went unanswered. */
+/** Canned reply the runtime returns for {@link WS_KEEPALIVE_PING}; this class has no `webSocketMessage` handler to answer it. */
 const WS_KEEPALIVE_PONG = "lunora-pong";
 
 const HEADER_PREFIX = "id:";
@@ -234,10 +234,8 @@ const POOL_BACKPRESSURE_DELAY_MS = 1000;
  *
  * It matters because the runtime's `/_lunora/scheduler/dispatch` receiver
  * answers only AFTER the dispatched function has finished running: a dispatch's
- * latency is the whole job's latency, not a kick's. Draining one record at a
- * time therefore serialised every scheduled job in the app behind whichever one
- * was running, and made a workpool's `maxConcurrency` unreachable — only one job
- * was ever in flight, so the pool's semaphore never saw a second holder.
+ * latency is the whole job's latency, not a kick's: draining one at a time would
+ * serialise every job and make a workpool's `maxConcurrency` unreachable.
  *
  * The 15-minute alarm wall clock bounds the drain as a whole (one alarm
  * invocation), so this divides the wall time a given backlog needs by up to six;
@@ -252,13 +250,9 @@ const MAX_CONCURRENT_DISPATCHES = 6;
  * instance may fire it again, in milliseconds.
  *
  * {@link SchedulerDO.drainRecordGuarded} claims a due record BEFORE
- * {@link SchedulerDO.dispatch}'s outbound fetch. The claim used to delete the
- * record's `t:` index entry outright, which left an `id:` header with no index
- * whenever the instance was evicted mid-dispatch —
- * {@link SchedulerDO.reindexOrphanedRecords} then re-armed it and the successor
- * fired the job again ON SIGHT, while the first attempt could still be running
- * at the origin. The claim instead re-arms the record HERE, so it is never
- * unindexed, is never an orphan, and is not re-fired until this horizon passes.
+ * {@link SchedulerDO.dispatch}'s outbound fetch by moving its `t:` entry to
+ * this horizon, so an instance evicted mid-dispatch leaves no orphan for a
+ * successor to fire again while the first attempt may still be running.
  *
  * **The number is the platform's, not a tuning guess.** The only dispatch a
  * successor could collide with is one this scheduler itself started, and that
@@ -313,8 +307,8 @@ const TERMINAL_SWEEP_PASSES = 4;
 // anything >= 1e21 would additionally switch `String()` to exponential notation
 // and corrupt the index outright. ~year 33658, so no practical range is lost.
 const MAX_SCHEDULED_FOR_MS = 999_999_999_999_999;
-// Zero-padded to 15 digits so lexical order matches numeric order — see
-// indexKey(). MAX_SCHEDULED_FOR_MS is capped to the largest 15-digit value so
+// Zero-padded to 15 digits so lexical order matches numeric order.
+// MAX_SCHEDULED_FOR_MS is capped to the largest 15-digit value so
 // every accepted timestamp pads to exactly this width (never wider).
 const TIME_PAD = 15;
 const padTime = (n: number): string => String(n).padStart(TIME_PAD, "0");
@@ -533,9 +527,6 @@ interface TerminalRecord extends ScheduleRecord {
  */
 class SchedulerDO {
     private static indexKey(scheduledFor: number, id: string): string {
-        // Zero-pad so the lexical order matches numerical order. Use the shared
-        // padTime()/TIME_PAD so the pad width has a single source of truth and
-        // can't drift from the rest of the module (alarm()/rescheduleAlarm()).
         return `t:${padTime(scheduledFor)}:${id}`;
     }
 
@@ -795,8 +786,8 @@ class SchedulerDO {
      * when neither is present so the caller can reject the schedule.
      */
     private static resolveScheduleTarget(body: ScheduleRequestBody | undefined): { functionPath?: string; workflow?: string } | undefined {
-        const functionPath = typeof body?.functionPath === "string" && body.functionPath.length > 0 ? body.functionPath : undefined;
-        const workflow = typeof body?.workflow === "string" && body.workflow.length > 0 ? body.workflow : undefined;
+        const functionPath = optionalName(body?.functionPath);
+        const workflow = optionalName(body?.workflow);
 
         if (functionPath === undefined && workflow === undefined) {
             return undefined;
@@ -1047,21 +1038,9 @@ class SchedulerDO {
         }
         /* eslint-enable no-await-in-loop */
 
-        // Per-pool concurrency is gated by the durable `pool:<name>` row, which
-        // reservePoolSlot() reads FRESH from storage for every record, under the
-        // pool lock. We deliberately do NOT cache pool state across the drain:
-        // dispatch() awaits an outbound fetch, during which the DO input gate is
-        // open and a concurrent /complete can decrement the pool row. A stale
-        // cached copy written back afterwards would resurrect the completed
-        // job's slot and hold pool capacity until the claim ceiling reclaims it
-        // (see `SlotShare.at`).
-        //
-        // A drain is the only place an orphan can be minted (see
-        // reindexOrphanedRecords), so the store stops vouching for itself for
-        // exactly its duration: an instance that dies inside it leaves no
-        // CLEAN_KEY behind, and its successor runs the full walk.
-        // The marker delete sits inside the try: if it rejects, the drain is skipped (it must
-        // not run without the marker gone) and the finally still re-arms the clock.
+        // CLEAN_KEY is deleted before a non-empty drain (the only place an orphan can be minted) and written
+        // back only after a clean one. The delete sits inside the try: if it rejects, the drain is skipped and
+        // the finally still re-arms the clock.
         let draining = false;
 
         try {
@@ -1164,26 +1143,11 @@ class SchedulerDO {
         try {
             const headers: Record<string, string> = { "content-type": "application/json" };
 
-            // Authenticate the dispatch so the receiver route can reject anonymous
-            // callers (an unauthenticated receiver would execute arbitrary
-            // functions for anyone who can reach the origin). We HMAC-sign the
-            // exact JSON body together with the send time and the identity headers
-            // (see `schedulerDispatchCanonical`) and send it as a header; the
-            // runtime-side receiver re-derives the HMAC and compares.
+            // Signed with LUNORA_SCHEDULER_SECRET, else the LUNORA_ADMIN_TOKEN bearer. `/schedule` refuses with
+            // neither, so only a job stored before the secret was removed goes out unsigned.
             //
-            // Env vars (read at fire time, never from the request body):
-            //   LUNORA_SCHEDULER_SECRET — shared HMAC secret. Preferred.
-            //   LUNORA_ADMIN_TOKEN      — fallback bearer if no HMAC secret is set.
-            // With neither configured `/schedule` refuses up front (SCHEDULER_AUTH_NOT_CONFIGURED),
-            // so a job already stored before the secret was removed is the only unsigned dispatch left.
-            //
-            // Computed inside the try so a crypto.subtle failure routes to retry
-            // (return false) instead of throwing out of dispatch() — a throw would
-            // escape drainRecord()/alarm() and orphan the job (its time-index entry
-            // is already claimed/deleted by alarm() before dispatch runs, so an
-            // un-retried throw leaves a header with no index that can never re-fire).
-            // Stamped per attempt, so a retry signs with a fresh timestamp the receiver
-            // still accepts.
+            // Computed inside the try so a crypto.subtle failure retries instead of throwing out of dispatch()
+            // and orphaning the claimed job. Stamped per attempt, so a retry signs with a fresh timestamp.
             const timestamp = Date.now();
             const signature = await this.signDispatch(body, timestamp);
 
@@ -1201,23 +1165,7 @@ class SchedulerDO {
                 method: "POST",
             });
 
-            // Success is an explicit 2xx only. A 404 (receiver route missing),
-            // any other 4xx, or a 5xx is NOT treated as done — the caller
-            // (alarm()) keeps the record and routes it through recordRetry()
-            // rather than deleting it. A re-fire is deduplicated by `dedupKey`:
-            // the receiver spends it as the shard's replay-dedup
-            // `mutationId` for a function target and as the WORKFLOW INSTANCE id
-            // for a `workflow` target. Retry-after-failure is the easy case —
-            // this attempt is over before the next begins, so the dedup row (or
-            // the existing instance) is already there. The hard case is a
-            // re-fire that OVERLAPS a live attempt, which only an eviction can
-            // produce and which DISPATCH_LEASE_MS narrows. Every target kind now
-            // survives it: a mutation through the shard's single-writer gate, a
-            // workflow through its instance id, and an ACTION because the shard
-            // claims its dedup key before running the handler and answers a
-            // second delivery `409 DISPATCH_IN_PROGRESS` (#803). A 409 is not
-            // 2xx, so the record is re-armed — which is the point: the decline
-            // is "come back later", never "done".
+            // Any non-2xx is retried (deduplicated by `dedupKey`); a 409 decline is re-armed uncharged.
             //
             // Recognised by the header the shard's claim path alone sets: a
             // handler can throw an error with the code `DISPATCH_IN_PROGRESS` of its own,
@@ -1240,17 +1188,8 @@ class SchedulerDO {
     }
 
     /**
-     * Register the hibernation-safe ping/pong keepalive. The runtime answers a
-     * {@link WS_KEEPALIVE_PING} text frame with {@link WS_KEEPALIVE_PONG}
-     * WITHOUT waking this Durable Object, keeping an idle `/ws` subscription
-     * alive across hibernation with no billable wakeup and no dispatch. Without
-     * this, a client's heartbeat ping goes unanswered and its watchdog force-
-     * closes the socket every ~90s, defeating hibernation (each unanswered ping
-     * wakes the DO to reconnect) — mirrors `@lunora/do`'s
-     * `ShardDO.armWebSocketKeepalive`. The auto-response is per-instance, so
-     * this re-runs on every construction (including a post-hibernation wake).
-     * Guarded: the API and the `WebSocketRequestResponsePair` global are absent
-     * in the unit harness and on older runtimes, where it degrades to a no-op.
+     * Register the hibernation-safe ping/pong keepalive (see {@link WS_KEEPALIVE_PING}). The auto-response is
+     * per-instance, so this re-runs on every construction; a no-op on runtimes without the API.
      */
     private armWebSocketKeepalive(): void {
         const setter = this.state.setWebSocketAutoResponse;
@@ -1264,19 +1203,13 @@ class SchedulerDO {
 
     /**
      * Drain the due slice with up to {@link MAX_CONCURRENT_DISPATCHES} records in
-     * flight at once, so a slow job delays only its own lane instead of every
-     * other due job in the app (see the constant for why the drain used to
-     * serialise whole jobs, not just their kicks).
+     * flight at once, so a slow job delays only its own lane.
      *
-     * Lanes pull from the head of the slice, so records still ENTER dispatch in
-     * the slice's order — the same `t:<paddedTime>:<id>` order the sequential
-     * drain used. What is no longer implied is that they FINISH in that order,
-     * which was never a guarantee worth relying on anyway: two jobs due at the
-     * same instant already ran in storage-key (id) order rather than arrival
-     * order, a saturated pooled job is pushed {@link POOL_BACKPRESSURE_DELAY_MS}
-     * into the future ahead of its queue-mates, and a failed job re-enters at the
-     * end of a backoff. Nothing in the public surface documents an ordering
-     * guarantee; jobs that must be ordered must chain themselves.
+     * Lanes pull from the head of the slice, so records ENTER dispatch in the
+     * slice's `t:<paddedTime>:<id>` order. They need not FINISH in it, and nothing
+     * public guarantees ordering: a saturated pooled job is pushed
+     * {@link POOL_BACKPRESSURE_DELAY_MS} back and a failed one re-enters after its
+     * backoff. Jobs that must be ordered must chain themselves.
      *
      * {@link drainRecordGuarded} swallows every throw, so no lane can reject and
      * abandon its siblings.
@@ -1308,11 +1241,9 @@ class SchedulerDO {
      * Run `critical` with exclusive access to the `pool:<name>` rows.
      *
      * Every pool mutation is a read-modify-write (`loadPool` → mutate →
-     * `savePool`), and the two halves are separated by an `await`. That was safe
-     * while the drain ran one record at a time — the Durable Object input gate
-     * keeps a foreign event (a concurrent `/complete`) out while a storage
-     * operation is in flight, and nothing else in this instance could interleave.
-     * Concurrent lanes break exactly that assumption: lane A and lane B can both
+     * `savePool`), and the two halves are separated by an `await`. The input gate
+     * keeps a foreign event out while a storage operation is in flight, but not
+     * the drain's own concurrent lanes: lane A and lane B can both
      * issue their `get` before either `put` lands, both observe `inFlight: 0`,
      * and the second `put` then erases the first lane's reservation — the pool
      * oversubscribes and one holder's id is lost, so its slot is never released.
@@ -1337,50 +1268,20 @@ class SchedulerDO {
     }
 
     /**
-     * Claim + drain one due record with per-record fault isolation, so a storage
-     * throw can never abort the whole alarm pass (which would skip the remaining
-     * due records and the `rescheduleAlarm()` that re-arms the clock).
+     * Claim + drain one due record with per-record fault isolation, so a storage throw cannot abort the alarm
+     * pass or skip the `rescheduleAlarm()` that re-arms the clock.
      *
-     * The claim is a LEASE, not a deletion. The record's `t:` entry is moved
-     * from its due time to `now + DISPATCH_LEASE_MS` before
-     * {@link SchedulerDO.dispatch} is called, so this alarm pass (and the next)
-     * will not pick it up again, while the record is never left WITHOUT an index
-     * entry. That distinction is the whole point: deleting the entry outright
-     * made an instance evicted mid-dispatch leave an `id:` header with no index,
-     * which {@link SchedulerDO.reindexOrphanedRecords} re-armed and the
-     * successor fired AGAIN on sight — concurrently with an attempt that could
-     * still be running at the origin. A leased record is not an orphan, so the
-     * successor leaves it alone until the lease lapses; see
-     * {@link DISPATCH_LEASE_MS} for why that horizon is fifteen minutes and what
-     * it does and does not bound.
+     * The claim is a LEASE, not a deletion: the `t:` entry moves to `now + DISPATCH_LEASE_MS`, so the record
+     * is never unindexed, and is not an orphan a successor would re-fire beside a live attempt. It is released
+     * once the attempt settles, so the horizon only governs a lost instance.
      *
-     * The lease is released as soon as this instance knows the attempt settled —
-     * dispatched, re-armed for retry, backpressured, or dead-lettered — so the
-     * horizon only ever governs the one case nobody is left to report: a lost
-     * instance.
+     * A throw reaching the catch means the job was NOT dispatched ({@link drainRecord} swallows its own
+     * post-dispatch errors), so the due-time claim is re-asserted and it fires on the next alarm. Except: a
+     * record with a durable `dead:` row is TERMINAL and is never re-claimed.
      *
-     * A throw reaching here always means the job was NOT dispatched:
-     * {@link drainRecord} swallows its own post-dispatch cleanup errors and
-     * returns instead of throwing once a kick succeeds, so every escaping throw
-     * comes from the pre-dispatch or failed-dispatch paths. Nothing is in flight,
-     * so the lease is dropped and the due-time claim re-asserted — keeping the
-     * job re-fireable on the very next alarm (at-least-once) rather than letting
-     * a transient storage blip cost it a whole lease.
-     *
-     * With one exception, checked first: a record that already has a durable
-     * `dead:` row is TERMINAL, and re-claiming it would re-dispatch a job the
-     * dead-letter says is finished. See the comment on that branch.
-     *
-     * `claimKey` is the index key `alarm()` SELECTED this record under, passed
-     * down rather than recomputed. That is load-bearing, not tidiness: a lease
-     * moves the record's index entry and deliberately does NOT rewrite its
-     * `scheduledFor` (that field is the job's real due time, which `/list`,
-     * `/get`, `/dead` and the studio all show, and which `parkDead` preserves).
-     * So from the moment a lease is taken the live key and the key derivable
-     * from the record disagree — and a claim that recomputed it would delete a
-     * key that no longer exists while adding a second one, leaving the record
-     * indexed twice and dispatched twice. That is the same double-run the lease
-     * exists to close, re-entering through the expiry path.
+     * `claimKey` is the key `alarm()` SELECTED the record under. It must be passed, not recomputed: a lease
+     * moves the index entry without rewriting `scheduledFor` (the real due time that `/list`, `/get`, `/dead`
+     * and the studio show), so a recomputed key would miss the live one and index the record twice.
      */
     private async drainRecordGuarded(record: ScheduleRecord, claimKey: string): Promise<void> {
         // Derived once: the horizon must be the same value in the key written
@@ -1432,7 +1333,9 @@ class SchedulerDO {
 
             // A pause can land while this record waits behind other lanes'
             // dispatches. Leave its due-time claim untouched so resume fires it.
-            if (await this.isPaused()) {
+            const { paused } = await this.pauseState();
+
+            if (paused) {
                 return;
             }
 
@@ -1444,9 +1347,6 @@ class SchedulerDO {
             // that fails too, `reindexOrphanedRecords`) re-arms.
             await this.state.storage.delete(claimKey);
             await this.state.storage.put(leaseKey, record.id);
-            // Only now is `leaseKey` the record's live index key. `removeRecord`
-            // reads this so a `/cancel` landing mid-dispatch deletes the key that
-            // EXISTS rather than one derived from `scheduledFor`.
             this.activeLeases.set(SchedulerDO.leaseOf(record), leaseKey);
             await this.drainRecord(record);
         } catch {
@@ -1480,9 +1380,6 @@ class SchedulerDO {
                     return;
                 }
 
-                // Nothing was dispatched, so there is no in-flight attempt for the
-                // lease to protect: re-assert the due-time claim and drop it, which
-                // restores exactly the pre-lease recovery timing (the next alarm).
                 await this.state.storage.put(claimKey, record.id);
                 await this.state.storage.delete(leaseKey);
             } catch {
@@ -1521,25 +1418,9 @@ class SchedulerDO {
     }
 
     /**
-     * Process one due (already index-claimed) record within an alarm drain:
-     * apply the workpool concurrency gate, dispatch, and settle the result.
-     * A saturated pool re-arms the job (backpressure, no attempt charged); a
-     * free slot is reserved durably before dispatch and released immediately if
-     * the kick fails (success holds it until the runtime reports completion, and
-     * an in-progress decline holds it for the attempt still running).
-     * Success clears the `id:`/`retry:` rows; failure routes to
-     * {@link recordRetry}. Pool state is read FRESH from storage per record (see
-     * {@link reservePoolSlot}) and never held across the dispatch() await, so a
-     * concurrent /complete landing mid-dispatch can't be clobbered.
-     * Once a kick succeeds, post-dispatch cleanup (clearing the `id:`/`retry:`
-     * rows) is swallowed rather than allowed to throw, so a successful dispatch
-     * NEVER propagates an error to {@link drainRecordGuarded}: every throw that
-     * escapes comes from the pre-dispatch or failed-dispatch paths, where the job
-     * is still re-fireable and the guard safely re-claims the time index.
-     * @returns `true` only when the record was successfully dispatched (a 2xx
-     * kick); `false` on pool backpressure or a failed dispatch (the job is still
-     * re-fireable — already re-armed here). The value is informational (the guard
-     * branches on throw/no-throw, not on this boolean).
+     * Gate one claimed record on its workpool slot, dispatch it and settle the result; `false` (backpressure
+     * or a failed kick) means it is already re-armed. Once a kick succeeds, cleanup errors are swallowed, so
+     * every error that reaches {@link drainRecordGuarded} comes from before or from a failed dispatch.
      */
     private async drainRecord(record: ScheduleRecord): Promise<boolean> {
         const reserved = await this.reservePoolSlot(record);
@@ -1915,13 +1796,7 @@ class SchedulerDO {
         }
 
         if (!isIndexableTime(nextScheduledFor)) {
-            // The backoff ladder ran past the largest instant the `t:` index can
-            // represent (see isIndexableTime). Writing the key anyway is strictly
-            // worse than parking: the job would be invisible to every later alarm
-            // AND could pin the alarm in the past. A retry that cannot be
-            // scheduled is a job that will never run, and the dead-letter is
-            // exactly the surface for that — `/dead/retry` re-arms it for now,
-            // which is the only sane recovery anyway.
+            // An unindexable retry (see isIndexableTime) is dead-lettered; `/dead/retry` re-arms it for now.
             await this.parkDead(record, attempts, `at attempt ${String(attempts)}: the retry backoff exceeded the largest schedulable time`);
 
             return;
@@ -2035,10 +1910,10 @@ class SchedulerDO {
      */
     private async handleComplete(request: Request): Promise<Response> {
         const body = (await request.json().catch(() => undefined)) as { attempt?: string; dedupKey?: string; id?: string; pool?: string } | undefined;
-        const poolName = typeof body?.pool === "string" && body.pool.length > 0 ? body.pool : undefined;
-        const owner = typeof body?.dedupKey === "string" && body.dedupKey.length > 0 ? body.dedupKey : undefined;
-        const jobId = typeof body?.id === "string" && body.id.length > 0 ? body.id : undefined;
-        const attempt = typeof body?.attempt === "string" && body.attempt.length > 0 ? body.attempt : undefined;
+        const poolName = optionalName(body?.pool);
+        const owner = optionalName(body?.dedupKey);
+        const jobId = optionalName(body?.id);
+        const attempt = optionalName(body?.attempt);
 
         if (poolName === undefined) {
             return SchedulerDO.error(400, "INVALID_INPUT", "pool is required");
@@ -2078,11 +1953,10 @@ class SchedulerDO {
      */
     private async handlePoolRenew(request: Request): Promise<Response> {
         const body = (await request.json().catch(() => undefined)) as { attempt?: unknown; dedupKey?: unknown; id?: unknown; pool?: unknown } | undefined;
-        const text = (value: unknown): string | undefined => (typeof value === "string" && value.length > 0 ? value : undefined);
-        const attempt = text(body?.attempt);
-        const owner = text(body?.dedupKey);
-        const jobId = text(body?.id);
-        const poolName = text(body?.pool);
+        const attempt = optionalName(body?.attempt);
+        const owner = optionalName(body?.dedupKey);
+        const jobId = optionalName(body?.id);
+        const poolName = optionalName(body?.pool);
 
         if (attempt === undefined || owner === undefined || jobId === undefined || poolName === undefined) {
             return SchedulerDO.error(400, "INVALID_INPUT", "pool, id, dedupKey and attempt are required");
@@ -2704,12 +2578,6 @@ class SchedulerDO {
         return (await this.state.storage.get<DeploymentPauseState>(PAUSE_KEY)) ?? { paused: false };
     }
 
-    private async isPaused(): Promise<boolean> {
-        const state = await this.pauseState();
-
-        return state.paused;
-    }
-
     /**
      * `POST /instances/register { name }` — record a named scheduler instance, on
      * the instance that holds the pause flag, and answer the pause state it was
@@ -3079,34 +2947,12 @@ class SchedulerDO {
      * sits in `/list` and `/status.backlog` forever — never fires, never reaches
      * `/dead`.
      *
-     * **This is no longer how a lost dispatch looks.**
-     * {@link SchedulerDO.drainRecordGuarded} used to claim a record by deleting
-     * its `t:` entry outright, so an instance evicted mid-dispatch minted an
-     * orphan on every claimed record and this method re-fired each of them ON
-     * SIGHT — concurrently with attempts that could still have been running at
-     * the origin. The claim is a lease now (see {@link DISPATCH_LEASE_MS}): a
-     * claimed record keeps a `t:` entry at the lease horizon, so it is not an
-     * orphan, is not recovered here, and is re-fired by the ordinary alarm drain
-     * only once the lease lapses.
+     * A leased record (see {@link DISPATCH_LEASE_MS}) keeps a `t:` entry, so it is not an orphan.
      *
      * What still reaches this method is the residue of a storage failure — a
      * claim released with no lease written, or a pre-lease record written by an
      * older build — where nothing was dispatched and firing immediately is
      * exactly right.
-     *
-     * The dispatch is deduplicated by the record's `dedupKey`, which the receiver spends
-     * as `x-lunora-mutation-id` for a function target and as the workflow
-     * INSTANCE id for a `workflow` target. A mutation's dedup read runs inside
-     * the shard's single-writer gate, so a mutation is exactly-once even under a
-     * genuinely concurrent re-fire; a workflow re-attaches to the running
-     * instance rather than starting a second one. An ACTION takes no gate —
-     * gating one would let any caller freeze a whole shard for the length of an
-     * action's outbound I/O — and its dedup row is written only after the
-     * handler returns, so the cache alone could not tell "already ran" from
-     * "still running". The shard closes that itself (#803): it claims the dedup
-     * key before entering the handler and answers a second delivery of a live
-     * key `409 DISPATCH_IN_PROGRESS`, which is a non-2xx, so the record is
-     * re-armed rather than cleared.
      *
      * Bounded walks (all `t:` values, `pq:` rows, then all `id:` headers) rather
      * than a per-header `get`, so the cost is one pass over each prefix.
@@ -3331,7 +3177,9 @@ class SchedulerDO {
     private async rescheduleAlarm(): Promise<void> {
         // Paused, every held `t:` row is in the past: arming for it would spin.
         // Resume re-runs this with the flag gone.
-        if (await this.isPaused()) {
+        const { paused } = await this.pauseState();
+
+        if (paused) {
             await this.state.storage.deleteAlarm();
 
             return;

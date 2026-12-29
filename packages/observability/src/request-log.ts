@@ -48,7 +48,7 @@ import { normalizeLogFields, stringifyFieldValue } from "../../../shared/log-fie
 import type { IssueSeverity, IssueStatus } from "./issue-state";
 import { readIssueStates } from "./issue-state";
 import { isSmallJsonData } from "./json-data";
-import { runSql } from "./run-sql";
+import { runSql, SQL_NULL } from "./run-sql";
 
 /** Reserved append-only table backing the studio Logs tab. Auto-hidden from the data browser by the `__lunora` prefix. */
 const REQUEST_LOG_TABLE = "__lunora_reqlog__";
@@ -874,18 +874,10 @@ const createSensitiveScope = (values: ReadonlyArray<string>, names: ReadonlyArra
 const NO_SENSITIVE_SCOPE: SensitiveScope = { ...createSensitiveScope([]), add: () => undefined };
 
 /**
- * SQL handles whose request-log table (and its back-filled columns) have already
- * been ensured in this isolate. Every read and write path calls
- * {@link ensureRequestLogTable} defensively and `appendRequestLogRows` runs on
- * every write, so without memoizing, every write re-ran `CREATE TABLE IF
- * NOT EXISTS` plus the two back-fill `ALTER TABLE`s below — and an `ALTER` for a
- * column that already exists THROWS, so two SQLite errors were being constructed
- * and swallowed per dispatch forever. `getRequestLog`/`getIssues` pay it twice
- * per read, and `getIssues` is a wildcard subscription re-run on every flush.
- *
- * A `WeakSet` so a torn-down shard's handle is collectable, and a fresh handle (a
- * new isolate after hibernation) re-ensures, which is correct — the same pattern
- * and the same reasoning as `function-metrics.ts` and `metric-history.ts`.
+ * SQL handles already ensured in this isolate. Every read and write path calls
+ * {@link ensureRequestLogTable}, and re-running it is not free: an `ALTER TABLE`
+ * for an existing column THROWS. Weak, so a fresh handle after hibernation
+ * re-ensures.
  */
 const ensuredHandles = new WeakSet<SqlExec>();
 
@@ -896,19 +888,15 @@ const ensuredHandles = new WeakSet<SqlExec>();
  * `NULL`/empty when none was recorded. Idempotent, so read and write paths can
  * call it defensively.
  *
- * `error_fingerprint` is the {@link fingerprintError} grouping hash captured
- * from the RAW `error_message` at write time, before {@link buildRequestLogRow}
- * redacts it — see that function's docstring. `trace_id` is the dispatch's W3C
- * trace id, the correlation key to the span ring and to whatever collector
- * `otlpSink` ships to.
+ * `error_fingerprint` is the {@link fingerprintError} grouping hash of the RAW
+ * `error_message`, taken before {@link buildRequestLogRow} redacts it.
+ * `trace_id` is the dispatch's W3C trace id, the correlation key to the span
+ * ring and to whatever collector `otlpSink` ships to.
  *
- * Both are also added via a guarded `ALTER TABLE`, mirroring
- * `function-metrics.ts`'s `ensureFunctionMetricsTables`, so a shard whose
- * `__lunora_reqlog__` predates a column gains it on the next call without a
- * migration. SQLite has no `ADD COLUMN IF NOT EXISTS`, so the duplicate-column
- * error from a re-run (or from the freshly-created schema above) is swallowed
- * per column — the loop is what keeps one column's duplicate from skipping the
- * next column's add.
+ * Added columns also go through a guarded `ALTER TABLE`, so an older table gains
+ * them without a migration. SQLite has no `ADD COLUMN IF NOT EXISTS`; the
+ * duplicate-column error is swallowed per column so one duplicate cannot skip
+ * the next add.
  */
 const ensureRequestLogTable = (sql: SqlExec): void => {
     if (ensuredHandles.has(sql)) {
@@ -961,8 +949,7 @@ const encodeTables = (tables: string[] | undefined): string => JSON.stringify([.
  */
 const cacheHitColumn = (cacheHit: boolean | undefined): null | number => {
     if (cacheHit === undefined) {
-        // eslint-disable-next-line unicorn/no-null -- SQL NULL: cache hit/miss unknown (cache disabled or non-cached path).
-        return null;
+        return SQL_NULL;
     }
 
     return cacheHit ? 1 : 0;
@@ -1074,45 +1061,35 @@ const buildRequestLogRow = (entry: AppendRequestLogEntry, captureRaw = false): R
     return [
         entry.ts,
         entry.functionPath,
-        // eslint-disable-next-line unicorn/no-null -- SQL NULL is the correct value for a request with no shard key / anonymous caller / absent field.
-        entry.shardKey ?? null,
-        // eslint-disable-next-line unicorn/no-null -- anonymous request: no acting user.
-        entry.userId ?? null,
+        entry.shardKey ?? SQL_NULL,
+        entry.userId ?? SQL_NULL,
         // Identity claims (email/name/roles) are PII, so they're redacted by
         // default exactly like args — keeping the envelope's shape for the
         // studio while keeping raw PII out of the durable log. The opaque
         // `user_id` column above stays raw; it's the non-PII correlation key the
         // `getRequestLog` filters key on.
-        // eslint-disable-next-line unicorn/no-null -- anonymous request or no claims attached.
-        entry.identity === undefined ? null : redactedJson(entry.identity, captureRaw),
-        // eslint-disable-next-line unicorn/no-null -- no args were sent on this dispatch.
-        entry.redactedArgs === undefined ? null : redactedJson(entry.redactedArgs, captureRaw),
+        entry.identity === undefined ? SQL_NULL : redactedJson(entry.identity, captureRaw),
+        entry.redactedArgs === undefined ? SQL_NULL : redactedJson(entry.redactedArgs, captureRaw),
         entry.outcome,
-        // eslint-disable-next-line unicorn/no-null -- success path: no error message. Redacted like args/identity — see the module docstring on `redactArgs`.
-        entry.errorMessage === undefined ? null : String(redactArgs(entry.errorMessage, captureRaw)),
-        // eslint-disable-next-line unicorn/no-null -- success path, or a legacy row appended before this column existed.
-        errorFingerprint ?? null,
+        // Redacted like args/identity — see the module docstring on `redactArgs`.
+        entry.errorMessage === undefined ? SQL_NULL : String(redactArgs(entry.errorMessage, captureRaw)),
+        errorFingerprint ?? SQL_NULL,
         // Never redacted: a trace id is a random 32-hex identifier, not user
         // data, and redacting it would destroy the only thing it is for.
-        // eslint-disable-next-line unicorn/no-null -- dispatch with no ambient trace, or a legacy row appended before this column existed.
-        entry.traceId ?? null,
+        entry.traceId ?? SQL_NULL,
         // Deploy attribution, never redacted for the same reason as `trace_id`:
         // an opaque deployment id / version tag is Cloudflare's own identifier,
         // not user data, and it is the whole point of the column — grouping the
         // log by it is what answers "did this start with a deploy?".
-        // eslint-disable-next-line unicorn/no-null -- `version_metadata` binding not declared, or a legacy row appended before this column existed.
-        entry.deploymentId ?? null,
-        // eslint-disable-next-line unicorn/no-null -- binding absent, or the deploy carried no version tag.
-        entry.versionTag ?? null,
+        entry.deploymentId ?? SQL_NULL,
+        entry.versionTag ?? SQL_NULL,
         entry.durationMs,
         encodeTables(entry.tablesRead),
         encodeTables(entry.tablesWritten),
         cacheHitColumn(entry.cacheHit),
         entry.subscriptionsReRun ?? 0,
-        // eslint-disable-next-line unicorn/no-null -- local rows: no remote data source.
-        entry.dataSource?.environment ?? null,
-        // eslint-disable-next-line unicorn/no-null -- local rows: no remote data source.
-        entry.dataSource?.changelogSeq ?? null,
+        entry.dataSource?.environment ?? SQL_NULL,
+        entry.dataSource?.changelogSeq ?? SQL_NULL,
     ];
 };
 
@@ -1129,8 +1106,8 @@ const isShardRefusal = (error: unknown): boolean => isLunoraError(error) && erro
  * batches successful dispatches, so calls are rare, and a windowed trim let a
  * burst inside one minute grow the table far past `retention`.
  *
- * One statement per row rather than one multi-row `INSERT`: 17 bound
- * parameters per row would cross workerd's 100-parameter ceiling at six rows.
+ * One statement per row rather than one multi-row `INSERT`: one bound parameter
+ * per column (19 today) would cross workerd's 100-parameter ceiling at six rows.
  *
  * Not atomic: no synchronous transaction works on every host (`ShardHost.transaction`
  * is async, and a Durable Object rejects raw `BEGIN`/`COMMIT`). So a failing insert
@@ -1259,14 +1236,6 @@ const emitRequestLogEvent = (entry: AppendRequestLogEntry, options: RequestLogWr
     }
 };
 
-/**
- * The `ctx.log` event contract (shape + severity union) lives in
- * `shared/log-event.ts` (inlined into each `dist`) so the DO that builds these
- * events and the `@lunora/runtime` sink that consumes them agree by construction.
- * `LogEventInput` is the DO's historical name for the shared `LogEvent`.
- */
-type LogEventInput = LogEvent;
-
 /** Stable `type` tag distinguishing a per-call application-log event from the per-dispatch `"request"` event; both share `source: "lunora"`. */
 const LOG_EVENT_TYPE = "log";
 
@@ -1351,7 +1320,7 @@ const parseLogArgs = (args: unknown[], boundFields?: LogFields): { fields?: LogF
  * throw and drop the whole line, so serialisation falls back to a fields-free
  * line rather than losing the event.
  */
-const emitLogEvent = (input: LogEventInput, options: RequestLogWriteOptions = {}): void => {
+const emitLogEvent = (input: LogEvent, options: RequestLogWriteOptions = {}): void => {
     const captureRaw = options.captureRaw ?? false;
     const payload = {
         fields: input.fields === undefined ? undefined : redactArgs(input.fields, captureRaw),
@@ -1603,50 +1572,6 @@ const readRequestLog = (sql: SqlExec, options: ReadRequestLogOptions = {}): Requ
 };
 
 /**
- * Group the recent `error`-outcome request-log rows into stable **Issues**.
- *
- * A pure read-side aggregation over the bounded readout — no new storage beyond
- * the `error_fingerprint` column, no transport (see the module docstring): it
- * reads the recent `error` rows and folds them by grouping hash, matching the
- * grouping a cloud Incident uses. `@lunora/fingerprint`'s `fingerprintError`
- * canonical hash is `functionPath :: bucket(message)`, which collapses
- * per-occurrence noise — a route-scanner sweep (`/wp-admin`, `/.env`), a
- * per-request id in the message (`user 12345 not found`) — onto one Issue.
- * Container crashes fold in too, since they land as `error` rows under
- * `functionPath: "container:<name>"`.
- *
- * The grouping hash used per row is `row.error_fingerprint` when present —
- * computed by {@link buildRequestLogRow} from the RAW message, before
- * redaction, at write time — falling back to recomputing `fingerprintError`
- * from the stored (redacted) `error_message` only for a row written before that
- * column existed. `title`/`culprit` are always (re)computed from the stored
- * message here, so they track whatever `sampleMessage` shows (redacted, for a
- * post-migration row). A pre-migration fallback row's stored `error_message` is
- * itself still the original raw text (this redaction fix and the
- * `error_fingerprint` column ship together, so no row has a redacted message
- * without also having a stored hash), so its recomputed hash matches history —
- * it doesn't actually re-bucket in practice, but even if some future change
- * broke that invariant the blast radius is bounded: `__lunora_reqlog__` caps at
- * `REQUEST_LOG_RETENTION` rows per shard and ages out fast.
- *
- * Rows come back in `seq` (insert) order, which is NOT `ts` order: a container
- * lifecycle row carries the caller's envelope `ts`, so an out-of-order or
- * clock-skewed push can land an older-`ts` row at a higher `seq`. The
- * representative `title`/`sampleMessage` are therefore tracked by maximum `ts`,
- * not by first sighting, so they always describe the same occurrence `lastSeen`
- * points at. `culprit` needs no such tracking — it is derived from
- * `functionPath` alone, which is invariant across a group. Result is ordered
- * most-recently-active first.
- *
- * This projects only the four columns grouping needs (`function_path`,
- * `error_message`, `error_fingerprint`, `ts`) instead of going through
- * {@link readRequestLog}'s full 14-column hydrate + per-row `JSON.parse` of
- * args/identity/tables — none of which the fold reads. The `getIssues`
- * subscription carries the admin wildcard, so it re-runs on every write-flush;
- * keeping this read lean matters.
- */
-
-/**
  * Join each derived Issue with its persisted triage state, in place. A hash with
  * no state row keeps the implicit `open` default; otherwise status/assignee/
  * severity/`stateUpdatedAt` are folded in — with the auto-reopen rule: a
@@ -1677,6 +1602,20 @@ const applyIssueStates = (sql: SqlExec, issues: Map<string, ErrorIssue>): void =
     }
 };
 
+/**
+ * Group the recent `error`-outcome rows into **Issues**, most recently active
+ * first: a pure read-side fold by grouping hash (`functionPath ::
+ * bucket(message)`, so per-occurrence noise collapses onto one Issue). Container
+ * crashes fold in too, as `error` rows under `container:<name>`.
+ *
+ * The stored `error_fingerprint` (hashed from the RAW message) wins; a row
+ * without one is re-hashed from `error_message`. Rows arrive in `seq` order,
+ * which is NOT `ts` order (a container row carries the caller's `ts`), so
+ * `title`/`sampleMessage` follow the maximum `ts`, matching `lastSeen`.
+ *
+ * Only the four columns grouping needs are read: `getIssues` is a wildcard
+ * subscription that re-runs on every write-flush.
+ */
 const readErrorIssues = (sql: SqlExec, options: ReadIssuesOptions = {}): ErrorIssue[] => {
     ensureRequestLogTable(sql);
 
@@ -1774,7 +1713,6 @@ export type {
     AppendRequestLogEntry,
     ErrorIssue,
     IssuesResult,
-    LogEventInput,
     ReadIssuesOptions,
     ReadRequestLogOptions,
     RequestLogDataSource,
@@ -1785,4 +1723,4 @@ export type {
     RequestOutcome,
     SensitiveScope,
 };
-export { type ContextLogLevel } from "../../../shared/log-event";
+export { type ContextLogLevel, type LogEvent } from "../../../shared/log-event";

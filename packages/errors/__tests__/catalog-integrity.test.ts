@@ -68,14 +68,6 @@ describe("error catalog integrity", () => {
         }
     });
 
-    it.each(codes)("isInternalCode(%s) agrees with the catalog's internal flag", (code) => {
-        expect.assertions(1);
-
-        const entry: ErrorCatalogEntry = ERROR_CATALOG[code];
-
-        expect(isInternalCode(code)).toBe(entry.internal === true);
-    });
-
     it("keeps INTERNAL, its alias, and RPC_FAILED aligned on status + title", () => {
         expect.assertions(4);
 

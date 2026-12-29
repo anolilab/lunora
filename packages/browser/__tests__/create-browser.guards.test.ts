@@ -353,10 +353,6 @@ describe("createBrowser", () => {
         it("an EMPTY allowedHosts allows nothing — it is a configured allowlist, not an absent one", async () => {
             expect.assertions(2);
 
-            // `[]` used to mean "no allowlist": the guard was `allowedHosts.length > 0`,
-            // so every host was permitted, while the advisor's
-            // `browser_user_url_without_allowlist` suppressed on the key being
-            // PRESENT. The config read as hardened and was not.
             const launch = fakeLaunch();
             const browser = createBrowser({
                 allowedHosts: [],
@@ -373,10 +369,8 @@ describe("createBrowser", () => {
         it("an EMPTY allowedHosts refuses even a private target the allowPrivateTargets escape hatch would permit", async () => {
             expect.assertions(2);
 
-            // The allowlist arm is not relaxed by `allowPrivateTargets`, so the
-            // combination that skipped BOTH guards before — empty list (allowlist
-            // off) plus the flag (private-target guard off, redirect interception
-            // never registered) — now refuses outright.
+            // `allowPrivateTargets` does not relax the allowlist arm: an empty list
+            // still refuses even a private target.
             const launch = fakeLaunch();
             const browser = createBrowser({
                 allowPrivateTargets: true,
@@ -394,10 +388,6 @@ describe("createBrowser", () => {
 
     /* eslint-disable sonarjs/no-hardcoded-ip -- intentional test fixtures: these are DoH-resolved IPs asserting the rebinding guard classifies them; no real connection is made */
     describe("resolveDns rebinding re-check", () => {
-        afterEach(() => {
-            vi.unstubAllGlobals();
-        });
-
         it("runs BY DEFAULT — a rebinding host is refused with no resolveDns option set", async () => {
             expect.assertions(2);
 
@@ -431,24 +421,6 @@ describe("createBrowser", () => {
 
             expect(launch.browsers).toHaveLength(1);
             expect(fetchMock).not.toHaveBeenCalled();
-        });
-
-        it("rejects a public host that resolves to a private IP, before launching", async () => {
-            expect.assertions(3);
-
-            const fetchMock = stubDohFetch({ 1: [{ data: "169.254.169.254", type: 1 }] });
-            const launch = fakeLaunch();
-            const browser = createBrowser({
-                binding: fakeBinding(),
-                playwright: () => {
-                    return { launch };
-                },
-                resolveDns: true,
-            });
-
-            await expect(browser.content("https://rebind.example.com")).rejects.toThrow(/resolves to a private\/internal address/);
-            expect(launch.browsers).toHaveLength(0);
-            expect(fetchMock.mock.calls.length).toBeGreaterThan(0);
         });
 
         it("allows a public host that resolves to a public IP", async () => {

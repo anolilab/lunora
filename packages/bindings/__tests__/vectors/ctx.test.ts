@@ -38,6 +38,16 @@ const fakeIndex = (overrides: Partial<VectorizeIndexLike> = {}): VectorizeIndexL
     };
 };
 
+/** A `fakeIndex` whose `getByIds` reads each id back under the namespace `namespaceOf` gives it. */
+const indexWithNamespaces = (namespaceOf: (id: string) => string | undefined): VectorizeIndexLike =>
+    fakeIndex({
+        getByIds: vi.fn<VectorizeIndexLike["getByIds"]>(async (ids) =>
+            ids.map((id) => {
+                return { id, namespace: namespaceOf(id), values: [1, 2] };
+            }),
+        ),
+    });
+
 /**
  * A sharded index as tenant-a sees it. `own` reads back as its own. `bare`, `foreign`
  * and `unscoped` are stored under the bare row id, from before ids carried the shard:
@@ -182,7 +192,7 @@ describe("createContextVectors", () => {
         });
 
         it("runs a tokened delete after its writes succeed, and an untokened delete inline", async () => {
-            expect.assertions(6);
+            expect.assertions(5);
 
             const { context, flush, index } = harness();
             const order: string[] = [];
@@ -210,7 +220,6 @@ describe("createContextVectors", () => {
 
             expect(index.deleteByIds).toHaveBeenLastCalledWith(["later"]);
             expect(order).toStrictEqual(["delete", "hook-now", "delete", "hook-later"]);
-            expect(order).toHaveLength(4);
         });
 
         it("declares that deleteByIds honours the operation and afterDelete arguments", () => {
@@ -317,7 +326,7 @@ describe("createContextVectors", () => {
     });
 });
 
-describe("createContextVectors — namespace default (tenant isolation, plan 255)", () => {
+describe("createContextVectors — namespace default (tenant isolation)", () => {
     it("the 1-arg form forwards `undefined` (no behaviour change)", async () => {
         expect.assertions(1);
 
@@ -454,16 +463,10 @@ describe("createContextVectors — namespace default (tenant isolation, plan 255
         await expect(context.upsert("docs", { embed, id: "a", input: "hello" })).rejects.toThrow(/no shard key/);
     });
 
-    it("getByIds under a default namespace returns only the matching records for a sharded index (fails pre-fix: returns all)", async () => {
+    it("getByIds under a default namespace returns only the matching records for a sharded index", async () => {
         expect.assertions(1);
 
-        const index = fakeIndex({
-            getByIds: vi.fn<VectorizeIndexLike["getByIds"]>(async (ids: ReadonlyArray<string>): Promise<ReadonlyArray<VectorizeVector>> =>
-                ids.map((id) => {
-                    return { id, namespace: id.endsWith("a") ? "tenant-a" : "tenant-b", values: [1, 2] };
-                }),
-            ),
-        });
+        const index = indexWithNamespaces((id) => (id.endsWith("a") ? "tenant-a" : "tenant-b"));
         const lunora = createVectors({ indexes: { docs: index } });
         const context = createContextVectors(lunora, { namespace: "tenant-a", shardedIndexNames: ["docs"] });
 
@@ -475,13 +478,7 @@ describe("createContextVectors — namespace default (tenant isolation, plan 255
     it("getByIds fails closed on a record with no namespace at all", async () => {
         expect.assertions(1);
 
-        const index = fakeIndex({
-            getByIds: vi.fn<VectorizeIndexLike["getByIds"]>(async (ids: ReadonlyArray<string>): Promise<ReadonlyArray<VectorizeVector>> =>
-                ids.map((id) => {
-                    return { id, values: [1, 2] };
-                }),
-            ),
-        });
+        const index = indexWithNamespaces(() => undefined);
         const lunora = createVectors({ indexes: { docs: index } });
         const context = createContextVectors(lunora, { namespace: "tenant-a", shardedIndexNames: ["docs"] });
 
@@ -493,13 +490,7 @@ describe("createContextVectors — namespace default (tenant isolation, plan 255
     it("getByIds with no default namespace passes every record through unfiltered", async () => {
         expect.assertions(1);
 
-        const index = fakeIndex({
-            getByIds: vi.fn<VectorizeIndexLike["getByIds"]>(async (ids: ReadonlyArray<string>): Promise<ReadonlyArray<VectorizeVector>> =>
-                ids.map((id) => {
-                    return { id, namespace: id.endsWith("a") ? "tenant-a" : "tenant-b", values: [1, 2] };
-                }),
-            ),
-        });
+        const index = indexWithNamespaces((id) => (id.endsWith("a") ? "tenant-a" : "tenant-b"));
         const lunora = createVectors({ indexes: { docs: index } });
         const context = createContextVectors(lunora);
 
@@ -518,13 +509,7 @@ describe("createContextVectors — namespace default (tenant isolation, plan 255
         // positional `namespace` argument — this must not be silently
         // dropped, or RAG's own explicit namespace (its `effectiveNamespace`)
         // never reaches Vectorize and its head-read always misses.
-        const index = fakeIndex({
-            getByIds: vi.fn<VectorizeIndexLike["getByIds"]>(async (ids: ReadonlyArray<string>): Promise<ReadonlyArray<VectorizeVector>> =>
-                ids.map((id) => {
-                    return { id, namespace: "tenant-b", values: [1, 2] };
-                }),
-            ),
-        });
+        const index = indexWithNamespaces(() => "tenant-b");
         const lunora = createVectors({ indexes: { docs: index } });
         const context = createContextVectors(lunora, { namespace: "tenant-a", shardedIndexNames: ["docs"] });
 
@@ -543,16 +528,10 @@ describe("createContextVectors — namespace default (tenant isolation, plan 255
         await expect(context.getByIds("docs", ["a"])).rejects.toThrow(/no shard key/);
     });
 
-    it("deleteByIds under a default namespace only deletes the matching subset for a sharded index (fails pre-fix: deletes all)", async () => {
+    it("deleteByIds under a default namespace only deletes the matching subset for a sharded index", async () => {
         expect.assertions(3);
 
-        const index = fakeIndex({
-            getByIds: vi.fn<VectorizeIndexLike["getByIds"]>(async (ids: ReadonlyArray<string>): Promise<ReadonlyArray<VectorizeVector>> =>
-                ids.map((id) => {
-                    return { id, namespace: id.endsWith("a") ? "tenant-a" : "tenant-b", values: [1, 2] };
-                }),
-            ),
-        });
+        const index = indexWithNamespaces((id) => (id.endsWith("a") ? "tenant-a" : "tenant-b"));
         const lunora = createVectors({ indexes: { docs: index } });
         const context = createContextVectors(lunora, { namespace: "tenant-a", shardedIndexNames: ["docs"] });
 
@@ -565,13 +544,7 @@ describe("createContextVectors — namespace default (tenant isolation, plan 255
     it("deleteByIds under a default namespace is a no-op (skips the underlying delete) when nothing matches", async () => {
         expect.assertions(1);
 
-        const index = fakeIndex({
-            getByIds: vi.fn<VectorizeIndexLike["getByIds"]>(async (ids: ReadonlyArray<string>): Promise<ReadonlyArray<VectorizeVector>> =>
-                ids.map((id) => {
-                    return { id, namespace: "tenant-b", values: [1, 2] };
-                }),
-            ),
-        });
+        const index = indexWithNamespaces(() => "tenant-b");
         const lunora = createVectors({ indexes: { docs: index } });
         const context = createContextVectors(lunora, { namespace: "tenant-a", shardedIndexNames: ["docs"] });
 
@@ -596,13 +569,7 @@ describe("createContextVectors — namespace default (tenant isolation, plan 255
     it("deleteByIds accepts an explicit trailing namespace argument that wins over the constructor default (the @lunora/ai/rag facade path)", async () => {
         expect.assertions(1);
 
-        const index = fakeIndex({
-            getByIds: vi.fn<VectorizeIndexLike["getByIds"]>(async (ids: ReadonlyArray<string>): Promise<ReadonlyArray<VectorizeVector>> =>
-                ids.map((id) => {
-                    return { id, namespace: "tenant-b", values: [1, 2] };
-                }),
-            ),
-        });
+        const index = indexWithNamespaces(() => "tenant-b");
         const lunora = createVectors({ indexes: { docs: index } });
         const context = createContextVectors(lunora, { namespace: "tenant-a", shardedIndexNames: ["docs"] });
 
@@ -859,7 +826,7 @@ describe("createVectorSyncHook", () => {
         await hook({ doc: { body: null }, id: "m1", op: "update", table: "messages" });
 
         // No upsert, and the stale vector is deleted rather than silently left
-        // searchable (Finding 50).
+        // searchable.
         expect(vectors.upserts).toEqual([]);
         expect(vectors.deletes).toEqual([["messages-body", ["m1"]]]);
     });
@@ -1098,7 +1065,7 @@ describe("createVectorSyncHook", () => {
 
         // The cross-tenant exposure is the vectors themselves (ids/scores leak),
         // not just metadata — so a namespace-less sync warns even with no
-        // metadata declared (Finding 49).
+        // metadata declared.
         expect(warn).toHaveBeenCalledTimes(1);
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('index "warn-no-metadata" syncs vectors without a namespace'));
 

@@ -32,11 +32,7 @@ describe("shouldCaptureQueue", () => {
     it("falls back to environment detection for a value that is not an explicit override", () => {
         expect.assertions(3);
 
-        // The empty string is what wrangler supplies for a declared-but-unset
-        // var, and it used to return `false` here — dev capture off, silently,
-        // with the studio's Queues panel showing nothing consumed. `@lunora/mail`
-        // warns and falls through for exactly these inputs, which this docblock
-        // already claimed to mirror.
+        // The empty string is what wrangler supplies for a declared-but-unset var.
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
         expect(shouldCaptureQueue({ LUNORA_QUEUE_CAPTURE: "", WORKER_ENV: "development" })).toBe(true);
@@ -137,19 +133,6 @@ describe("createQueueCaptureSink", () => {
         expect(JSON.parse(init.body as string)).toStrictEqual({ args: { messages }, functionPath: "__lunora_admin__:recordQueueMessage" });
     });
 
-    it("passes an abort signal on the capture fetch", async () => {
-        expect.assertions(2);
-
-        const ns = namespace();
-
-        await createQueueCaptureSink({ LUNORA_ADMIN_TOKEN: "tok", SHARD: { get: ns.get, idFromName: ns.idFromName } })([record()]);
-
-        const [, init] = ns.fetch.mock.calls[0] as [string, RequestInit];
-
-        expect(init.signal).toBeInstanceOf(AbortSignal);
-        expect(init.signal?.aborted).toBe(false);
-    });
-
     it("aborts the capture fetch when the root shard never responds", async () => {
         expect.assertions(1);
 
@@ -194,10 +177,7 @@ describe("createQueueCaptureSink", () => {
             return { fetch };
         });
 
-        // A 401 from a stale/rotated LUNORA_ADMIN_TOKEN (or a shard-side 500) used to
-        // be indistinguishable from success — the response was never inspected. It must
-        // now surface so `dispatchQueueBatch` can log it; the sink reads the body first
-        // so it's consumed (unread bodies warn in workerd) and feeds the diagnostic.
+        // The sink reads the body before throwing, so workerd does not warn about an unread one.
         await expect(createQueueCaptureSink({ LUNORA_ADMIN_TOKEN: "tok", SHARD: { get, idFromName } })([record()])).rejects.toThrow(
             /capture write to the root shard failed \(401/u,
         );

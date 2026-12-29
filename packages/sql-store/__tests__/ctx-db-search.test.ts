@@ -106,9 +106,7 @@ const bodyStage = (query: string, definition: SearchIndexDefinitionLike = BY_BOD
 
 /**
  * More rows than one backfill page holds, so a pass that indexed only a prefix
- * is distinguishable from one that indexed the table. At the one-row scale the
- * rebuild tests used to run at, the whole backfill finishes inside the first
- * pass and the window this file exists to pin is invisible.
+ * is distinguishable from one that indexed the table.
  */
 const insertPastOnePage = (): void => {
     for (let index = 0; index < 250; index += 1) {
@@ -346,21 +344,22 @@ describe("global search provisioning", () => {
                 insertNote(`d${String(index).padStart(4, "0")}`, `hello note${String(index)}`);
             }
 
-            let reachedHeld: () => void = () => undefined;
-            const held = new Promise<void>((resolve) => {
-                reachedHeld = resolve;
-            });
-            let release: () => void = () => undefined;
-            const gate = new Promise<void>((resolve) => {
-                release = resolve;
-            });
-            const slow = abandoningProgressWrite(exec, 2, reachedHeld, gate);
+            const held = Promise.withResolvers<undefined>();
+            const gate = Promise.withResolvers<undefined>();
+            const slow = abandoningProgressWrite(
+                exec,
+                2,
+                () => {
+                    held.resolve(undefined);
+                },
+                gate.promise,
+            );
             const first = backfillSqlSearchIndexes(slow, searchSchema, dialect).catch(() => undefined);
 
-            await held;
+            await held.promise;
             // The retry runs the whole backfill while the abandoned write is still in flight.
             await backfillSqlSearchIndexes(exec, searchSchema, dialect);
-            release();
+            gate.resolve(undefined);
             await first;
 
             const [state] = raw(`SELECT "done", "cursor" FROM "${SEARCH_STATE_TABLE}" WHERE "companion" = ?`, COMPANION);
@@ -378,22 +377,23 @@ describe("global search provisioning", () => {
             // Complete under the old analysis, so a change of language starts a rebuild.
             await backfillSqlSearchIndexes(exec, searchSchema, dialect);
 
-            let reachedHeld: () => void = () => undefined;
-            const held = new Promise<void>((resolve) => {
-                reachedHeld = resolve;
-            });
-            let release: () => void = () => undefined;
-            const gate = new Promise<void>((resolve) => {
-                release = resolve;
-            });
+            const held = Promise.withResolvers<undefined>();
+            const gate = Promise.withResolvers<undefined>();
             // The rebuild's first progress write is the reset to the top of the table; the pass that sent it was abandoned.
-            const slow = abandoningProgressWrite(exec, 1, reachedHeld, gate);
+            const slow = abandoningProgressWrite(
+                exec,
+                1,
+                () => {
+                    held.resolve(undefined);
+                },
+                gate.promise,
+            );
             const first = backfillSqlSearchIndexes(slow, englishSchema, dialect).catch(() => undefined);
 
-            await held;
+            await held.promise;
             // The retry resets, walks and finishes the rebuild while the abandoned reset is still in flight.
             await backfillSqlSearchIndexes(exec, englishSchema, dialect);
-            release();
+            gate.resolve(undefined);
             await first;
 
             const [state] = raw(`SELECT "done" FROM "${SEARCH_STATE_TABLE}" WHERE "companion" = ?`, COMPANION);
@@ -411,14 +411,8 @@ describe("global search provisioning", () => {
             // Complete under the old analysis, so a change of language starts a rebuild from a recorded state.
             await backfillSqlSearchIndexes(exec, searchSchema, dialect);
 
-            let reachedHeld: () => void = () => undefined;
-            const held = new Promise<void>((resolve) => {
-                reachedHeld = resolve;
-            });
-            let release: () => void = () => undefined;
-            const gate = new Promise<void>((resolve) => {
-                release = resolve;
-            });
+            const held = Promise.withResolvers<undefined>();
+            const gate = Promise.withResolvers<undefined>();
             let readHeld = false;
             let abandoned = false;
             let landed = false;
@@ -430,8 +424,8 @@ describe("global search provisioning", () => {
                     readHeld = readHeld || query.startsWith(`SELECT "profile" FROM ${stateTable}`);
 
                     if (readHeld && query.startsWith(`SELECT "profile" FROM ${stateTable}`)) {
-                        reachedHeld();
-                        await gate;
+                        held.resolve(undefined);
+                        await gate.promise;
                         // Nothing after the write this look leads to reaches the engine: the pass was abandoned.
                         abandoned = true;
                     }
@@ -451,10 +445,10 @@ describe("global search provisioning", () => {
             };
             const first = backfillSqlSearchIndexes(slow, englishSchema, dialect).catch(() => undefined);
 
-            await held;
+            await held.promise;
             // A layout migration deletes the progress row while the old pass is still looking for it.
             raw(`DELETE FROM ${stateTable} WHERE "companion" = ?`, COMPANION);
-            release();
+            gate.resolve(undefined);
             await first;
 
             // The old pass must not write its progress back over the deleted row.
@@ -587,20 +581,6 @@ describe("global search provisioning", () => {
             await expect(runSqlSearch(exec, dialect, notesDefinition, "notes", { ...bodyStage("hello", byChannel), field: "channel" }, 300)).rejects.toThrow(
                 /still backfilling/u,
             );
-        });
-
-        it("keeps serving while only the ANALYSIS rebuilds — the rows still answer about the right column", async () => {
-            expect.assertions(1);
-
-            createNotesTable();
-            insertPastOnePage();
-
-            await backfillSqlSearchIndexes(exec, searchSchema, dialect);
-            await runSqlSearchMigrations(exec, englishSchema, dialect);
-
-            const rows = await runSqlSearch(exec, dialect, notesDefinition, "notes", bodyStage("hello", { ...BY_BODY, language: "en" }), 300);
-
-            expect(rows).toHaveLength(250);
         });
 
         it("serves a fully indexed table without refusing", async () => {

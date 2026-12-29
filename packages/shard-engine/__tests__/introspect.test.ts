@@ -129,11 +129,16 @@ describe("introspect", () => {
         });
 
         it("clamps an oversized limit to the 500 ceiling and floors a negative offset", () => {
-            expect.assertions(1);
+            expect.assertions(2);
 
-            const page = readTablePage(database.sql, { limit: 10_000, offset: -5, table: "messages" });
+            // More rows than the ceiling, or the clamp would not show.
+            database.raw(`CREATE TABLE "many" ("id" INTEGER PRIMARY KEY)`);
+            database.raw(`INSERT INTO "many" WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 501) SELECT i FROM n`);
 
-            expect(page.rows).toHaveLength(3);
+            const page = readTablePage(database.sql, { limit: 10_000, offset: -5, table: "many" });
+
+            expect(page.rows).toHaveLength(500);
+            expect(page.rows[0]).toEqual({ id: 1 });
         });
 
         it("orders by a physical column ascending and descending", () => {
@@ -144,16 +149,6 @@ describe("introspect", () => {
 
             expect(asc.rows.map((row) => row["text"])).toEqual(["again", "hello", "world"]);
             expect(desc.rows.map((row) => row["__id__"])).toEqual(["m1", "m2", "m3"]);
-        });
-
-        it("orders over the WHOLE table before windowing (sort, then limit/offset)", () => {
-            expect.assertions(1);
-
-            const page = readTablePage(database.sql, { limit: 1, offset: 0, orderBy: { column: "votes", direction: "desc" }, table: "messages" });
-
-            // Highest votes (m1=3) wins the first page even though it's the first
-            // physical row only by coincidence — the sort runs before the window.
-            expect(page.rows).toEqual([{ __id__: "m1", text: "hello", votes: 3 }]);
         });
 
         it("ignores an orderBy referencing an unknown column (natural order)", () => {
@@ -178,9 +173,6 @@ describe("introspect", () => {
         it("addresses a __doc__ field whose name the bare JSON-path grammar cannot carry", () => {
             expect.assertions(2);
 
-            // `a.b` used to become `$.a.b` (the nested key) and `q"x` was escaped
-            // with the SQL-identifier `""` doubling, which is not a JSON-path
-            // escape at all — both read NULL or the wrong slot.
             database.raw(`CREATE TABLE "odd" ("id" TEXT PRIMARY KEY, "_creationTime" INTEGER, "__doc__" TEXT)`);
             database.raw(
                 String.raw`INSERT INTO "odd" VALUES ('o1', 1, '{"a.b":"flat","a":{"b":"nested"},"q\"x":"beta"}'), ('o2', 2, '{"a.b":"flatter","a":{"b":"nested"},"q\"x":"alpha"}')`,

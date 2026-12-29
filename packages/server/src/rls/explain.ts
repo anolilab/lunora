@@ -16,10 +16,10 @@ import { isPlainObject } from "@lunora/wire";
 
 import decide from "./decision";
 import type { AuthLike } from "./middleware";
-import { buildPolicyAuth, computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, forbidsFirst, indexRolePermissions, matchesWhere } from "./middleware";
+import { buildPolicyAuth, computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, forbidsFirst, indexRolePermissions } from "./middleware";
 import { isDeny } from "./predicates";
 import type { Policy, PolicyContext, PolicyDecision, PolicyOperation, Role, WhereInput } from "./types";
-import { containsRelationPredicate, isOperatorBag, keepsWhere, provesWhere, readersAgree, readersDisagree, refutesWhere } from "./where-match";
+import { containsRelationPredicate, isOperatorBag, keepsWhere, matchesWhere, provesWhere, readersAgree, readersDisagree, refutesWhere } from "./where-match";
 
 /**
  * The caller to explain a decision for. Roles are deliberately not a field:

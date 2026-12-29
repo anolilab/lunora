@@ -1,15 +1,13 @@
 import { jsonSchema, tool } from "@ai-sdk/provider-utils";
 import { isLunoraError, LunoraError } from "@lunora/errors";
-// Repo-root inlined helper (see packages/wire/src/stable-key.ts) — the canonical
-// code-point-stable, recursively-sorted encoder, used here to give a source's
-// `metadata` one canonical form to hash (see `sourceIdentity`).
 import { isPlainObject, stableStringify } from "@lunora/wire";
 import type { EmbeddingModel } from "ai";
 
+import { concurrentMap } from "../../../../shared/concurrent";
 import type { AiMetrics, AiSpan, AiTracer } from "../types";
 import { modelIdOf, recordUsage } from "../usage";
 import fixedWindowChunks from "./chunk";
-import { concurrentMap, INDEX_CONCURRENCY } from "./concurrent";
+import { INDEX_CONCURRENCY } from "./concurrent";
 import { contentHash } from "./helpers";
 import type { FusionLeg } from "./hybrid-rank";
 import { hybridRank } from "./hybrid-rank";
@@ -247,20 +245,13 @@ const parseChunkVectorId = (id: string, namespace: string | undefined): { chunkI
     return { chunkIndex, sourceId: body.slice(0, separator) };
 };
 
-const sha256Hex = async (text: string): Promise<string> => contentHash(new TextEncoder().encode(text));
-
 /**
  * The canonical encoding of everything an `index()` call writes onto a source's
  * vectors — its body, its `metadata`, and its `importance`.
  *
- * The re-index short-circuit compares a hash of this, not of `text` alone.
- * `metadata` is what scopes a document: `rlsFilter` and `metadataFilter` both
- * evaluate against it, so hashing the body only made a tenant move over an
- * unchanged body (`{ orgId: "org-a" }` → `{ orgId: "org-b" }`) report
- * `{ unchanged: true }` while every vector kept the OLD `orgId` — the previous
- * tenant kept retrieving the document forever and the new one never saw it.
- * `importance` is written onto every chunk and multiplied into its score, so it
- * belongs here for the same reason.
+ * The re-index short-circuit compares a hash of this, not of `text` alone:
+ * `metadata` (the `rlsFilter`/`metadataFilter` input) and `importance` are written
+ * onto the vectors, so they are hashed with the text.
  *
  * `stableStringify` sorts object keys at every depth, so re-syncing the same
  * metadata written in a different key order is still the cheap no-op it was. It
@@ -599,7 +590,7 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
     // the *effective* namespace: `withModelTag` maps the caller's (tenant)
     // namespace to the namespace/id space actually written to Vectorize + the
     // text store. Un-versioned indexes (`modelTag === undefined`) are the
-    // identity map, so their chunk ids/namespaces are byte-identical to before.
+    // identity map.
     const modelTag = config.embeddingModelVersion;
     const withModelTag = (namespace: string | undefined): string | undefined => {
         if (modelTag === undefined) {
@@ -611,9 +602,7 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
 
     return (context: RagContext): Rag => {
         // The store is what decides the limits from here on. Absent a custom
-        // one this wraps `ctx.vectors` and declares exactly the Vectorize
-        // constants the retrieval code used to hard-code, so the default path
-        // is unchanged.
+        // one this wraps `ctx.vectors` and declares the Vectorize limits.
         const store: RagVectorStore = config.store ? config.store(context) : vectorizeStore(requireVectors(context.vectors), config.index);
         const topKCeiling = textStore ? store.capabilities.maxTopK : store.capabilities.maxTopKWithMetadata;
 
@@ -924,7 +913,7 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             // cannot be encoded still needs a stored hash, so it falls back to
             // the body and forfeits only the short-circuit below.
             const identity = sourceIdentity(input);
-            const hash = await sha256Hex(identity ?? input.text);
+            const hash = await contentHash(new TextEncoder().encode(identity ?? input.text));
             const previous = await readHead(input.id, effectiveNamespace);
 
             // Unchanged content is a no-op re-sync: skip chunking, embedding,
@@ -1201,13 +1190,8 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
         /** Resolve a named filter or pass a literal filter through. */
         const resolveFilter = (filter: Record<string, unknown> | string | undefined): Record<string, unknown> | undefined => {
             if (typeof filter === "string") {
-                // `Object.hasOwn`, not a plain index: `config.filters?.["constructor"]`
-                // (or `toString`, `valueOf`, …) resolves to an inherited
-                // `Object.prototype` member, which is truthy, so the NOT_FOUND guard
-                // was skipped and `resolved.filter` came back `undefined` — an
-                // UNFILTERED retrieval, in a package whose `matchesMetadataFilter`
-                // otherwise fails closed. Siblings here already do it this way (see
-                // `pricing.ts`, `source.ts`).
+                // `Object.hasOwn`, not a plain index: an inherited name ("constructor") would resolve
+                // truthy, skip the NOT_FOUND guard and retrieve UNFILTERED.
                 const resolved = config.filters !== undefined && Object.hasOwn(config.filters, filter) ? config.filters[filter] : undefined;
 
                 if (!resolved) {
@@ -1297,12 +1281,10 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
          *
          * `importance` and the caller `metadata` live on the VECTOR record —
          * neither leg carries them, and `StoredRagChunk.metadata` deliberately
-         * excludes the internal `__rag*` keys that hold importance. Hard-coding
-         * `importance: 1` gave a source demoted to `importance: 0` full weight on
-         * every keyword hit (the case hybrid retrieval exists to create) and
-         * blanked `sources[].metadata`. One `getByIds` over the ids the vector
-         * leg did NOT already return recovers both from the single source of
-         * truth; ids it did return need no round trip.
+         * excludes the internal `__rag*` keys that hold importance, so a hard-coded
+         * `importance: 1` would give a demoted source full weight. One `getByIds`
+         * over the ids the vector leg did NOT already return recovers both from
+         * the single source of truth; ids it did return need no round trip.
          */
         const hydrateFusionLeg = async (
             matches: ReadonlyArray<{ id: string; score: number; text: string }>,
@@ -1435,13 +1417,9 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
 
             const minScore = options?.minScore;
 
-            // Chunks the vector leg SCORED and rejected for `minScore`. The
-            // lexical leg must not hand them back: a lexical-only hit the vector
-            // leg never scored is legitimately not gated (its BM25 score is not
-            // on the cosine scale — see `hybridRank`'s docs), but re-admitting
-            // one that failed the caller's threshold contradicts an explicit
-            // instruction about that exact chunk, and made `minScore` unreachable
-            // for the whole retrieval the moment a `lexicalStore` was attached.
+            // Chunks the vector leg scored and rejected for `minScore`; no other leg may
+            // re-admit them. A lexical-only hit the vector leg never scored is not gated
+            // (BM25 is not on the cosine scale, see `hybridRank`).
             const belowMinScore = new Set<string>();
 
             const runVectorLeg = async (searchQuery: string): Promise<RetrievedChunk[]> => {
@@ -1478,18 +1456,10 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
                 return kept;
             };
 
-            // Every ranked list that will be fused, in leg order. They are
-            // COLLECTED and fused once at the end rather than folded in one at a
-            // time: `hybridRank` multiplies each chunk's `importance` into the
-            // score it returns, so feeding a fused list back in as a leg makes
-            // the next pass derive its ranks from an ordering importance already
-            // weighted — and then weight it again. A source demoted to
-            // importance 0.1 lost a further ~5% per extra pass that way, with
-            // the penalty growing in the number of passes rather than staying
-            // the one multiplication the weighting is defined as.
-            //
-            // Leg 0 is the primary vector ranking, which is also `hybridRank`'s
-            // tie-break ordering.
+            // Every ranked list to fuse, in leg order, collected and fused ONCE:
+            // `hybridRank` multiplies `importance` into the score it returns, so feeding
+            // a fused list back in as a leg would weight it twice. Leg 0, the primary
+            // vector ranking, is also the tie-break ordering.
             const legs: FusionLeg[] = [{ chunks: await runVectorLeg(primaryQuery) }];
 
             // Multi-query expansion: each rewrite is its own ranking. Sequential
@@ -1559,16 +1529,10 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
                 legs.push({ chunks: await readableOnly(await hydrateFusionLeg(admissible, fusedIds, effectiveNamespace), sourceScope), weight: "proximity" });
             }
 
-            // Fuse the legs — ONCE, so `importance` is applied exactly once. A
-            // lone leg is returned as it stands: `hybridRank` would replace its
-            // cosine scores with RRF ones, and with nothing to fuse them against
-            // that only moves `score` off the scale `minScore` is documented on.
-            // Empty legs are dropped BEFORE the decision: a lexical store that
-            // matched nothing, or an extra query that returned nothing, still
-            // pushes a leg, and counting it made a one-signal retrieval take the
-            // fusion path — replacing cosine scores with RRF ones with nothing to
-            // fuse them against, which is exactly what the single-leg path exists
-            // to avoid.
+            // Fuse once. A lone leg stays as it is, so `score` keeps the cosine scale
+            // `minScore` is documented on. Empty legs are dropped BEFORE counting, or a
+            // lexical store that matched nothing would push a one-signal retrieval onto
+            // the fusion path and its RRF scores.
             const scoring = legs.filter((leg) => leg.chunks.length > 0);
             let chunks = scoring.length > 1 ? [...hybridRank(scoring)] : [...(scoring[0]?.chunks ?? [])];
 

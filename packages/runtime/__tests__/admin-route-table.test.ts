@@ -22,25 +22,10 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import type { ExecutionContextLike } from "../src/create-worker";
 import { createWorker } from "../src/create-worker";
-import type { ShardNamespaceLike } from "../src/resolve-shard";
+import { fakeContext, noopNamespace } from "./helpers/admin-fixtures";
 
 const SOURCE_DIRECTORY = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
-
-const fakeContext: ExecutionContextLike = {
-    passThroughOnException: () => undefined,
-    waitUntil: () => undefined,
-};
-
-const noopNamespace: ShardNamespaceLike = {
-    get: () => {
-        return { fetch: async () => new Response("not used", { status: 200 }) };
-    },
-    idFromName: (name) => {
-        return { __name: name };
-    },
-};
 
 /**
  * Every `/_lunora/admin/...` route path the runtime declares, deduplicated.
@@ -79,8 +64,6 @@ const adminPaths = (): string[] => {
         }
     }
 
-    // Every candidate is walked, prefix constants included — an unmounted prefix
-    // answers 404, which is itself a refusal.
     // By UTF-16 code unit, the repo's ordering convention — `localeCompare` is not
     // stable across machines (`shared/rest-surface.ts` spells out why).
     return [...found].toSorted((a, b) => (a < b ? -1 : Number(a > b)));
@@ -146,9 +129,6 @@ describe("admin route table — every declared admin path is default-closed", ()
     it("refuses every one of them with no credential", async () => {
         expect.assertions(2);
 
-        // No `adminToken`, no `adminGate`: `requestIsAdmin` fails closed with no
-        // token configured, so EVERY admin path must refuse before it reads a
-        // body, resolves an option, or touches a shard.
         const { answered, forbidden } = await walkAdminPaths();
 
         expect(answered).toEqual([]);

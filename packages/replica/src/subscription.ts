@@ -12,24 +12,18 @@ type StateChangeCallback = (state: Readonly<Record<string, unknown>>) => void;
  */
 type EventCallback = (entry: EventLogEntry) => void;
 
-// ── Internal subscription records ──────────────────────────────────────
-
 interface StateSub {
     callback: StateChangeCallback;
-    id: string;
     kind: "state";
 }
 
 interface EventSub {
     callback: EventCallback;
     eventType: string;
-    id: string;
     kind: "event";
 }
 
 type Subscription = StateSub | EventSub;
-
-// ── SubscriptionManager ────────────────────────────────────────────────
 
 /**
  * Manages subscriptions to state changes and individual event types
@@ -59,21 +53,14 @@ type Subscription = StateSub | EventSub;
  * @experimental
  */
 class SubscriptionManager {
-    readonly #subscriptions = new Map<string, Subscription>();
-    #nextId = 0;
+    readonly #subscriptions = new Set<Subscription>();
 
-    // ── Registration ──────────────────────────────────────────────────
-
-    /** Mint an id, store the subscription under it, and return its unsubscribe function. */
-    #register(sub: Omit<EventSub, "id"> | Omit<StateSub, "id">): () => void {
-        const id = String(this.#nextId);
-
-        this.#nextId += 1;
-
-        this.#subscriptions.set(id, { ...sub, id });
+    /** Store the subscription and return its unsubscribe function. */
+    #register(sub: Subscription): () => void {
+        this.#subscriptions.add(sub);
 
         return () => {
-            this.#subscriptions.delete(id);
+            this.#subscriptions.delete(sub);
         };
     }
 
@@ -95,13 +82,11 @@ class SubscriptionManager {
         return this.#register({ kind: "event", eventType, callback });
     }
 
-    // ── Notification ──────────────────────────────────────────────────
-
     /**
      * Notify all state-change subscribers with the current state.
      */
     public notifyState(state: Readonly<Record<string, unknown>>): void {
-        for (const sub of this.#subscriptions.values()) {
+        for (const sub of this.#subscriptions) {
             if (sub.kind === "state") {
                 try {
                     sub.callback(state);
@@ -116,7 +101,7 @@ class SubscriptionManager {
      * Notify event-type subscribers whose `eventType` matches.
      */
     public notifyEvent(entry: EventLogEntry): void {
-        for (const sub of this.#subscriptions.values()) {
+        for (const sub of this.#subscriptions) {
             if (sub.kind === "event" && sub.eventType === entry.type) {
                 try {
                     sub.callback(entry);
@@ -126,8 +111,6 @@ class SubscriptionManager {
             }
         }
     }
-
-    // ── Introspection ─────────────────────────────────────────────────
 
     /**
      * Return the total number of active subscriptions.

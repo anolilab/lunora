@@ -1,7 +1,7 @@
-import type { DatabaseWriterLike, SchemaLike, ValidatorLike } from "@lunora/do";
+import type { DatabaseWriterLike, SchemaLike } from "@lunora/do";
 import { beforeAll, describe, test } from "vitest";
 
-import { createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
+import { col, createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
 import { createD1CtxDb as createD1ContextDatabase } from "../src/d1-ctx-db";
 
 /**
@@ -13,10 +13,6 @@ import { createD1CtxDb as createD1ContextDatabase } from "../src/d1-ctx-db";
 const LOG_ROWS = 50_000;
 const TABLES = 20;
 const DELTA = 20;
-
-const col = (kind: string): ValidatorLike => {
-    return { _meta: { column: { notNull: true } }, kind };
-};
 
 const schema: SchemaLike = {
     tables: Object.fromEntries(

@@ -5,6 +5,7 @@ import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import messagesSchema from "./_helpers/messages-schema";
 import createSqliteExec from "./_helpers/node-sqlite";
+import { sqliteTransaction } from "./_helpers/sqlite-transaction";
 
 /**
  * `ShardDO` memoizes `__cdc_log` presence and the `__cdc_meta` epoch per
@@ -69,21 +70,7 @@ const buildState = (): ShardDOState =>
             getCurrentBookmark: async () => "bm-current",
             onNextSessionRestoreBookmark: async (bookmark: string) => `undo-of-${bookmark}`,
             sql: database.sql,
-            transaction: async <T>(run: () => Promise<T>): Promise<T> => {
-                database.sql.exec("BEGIN");
-
-                try {
-                    const result = await run();
-
-                    database.sql.exec("COMMIT");
-
-                    return result;
-                } catch (error) {
-                    database.sql.exec("ROLLBACK");
-
-                    throw error;
-                }
-            },
+            transaction: sqliteTransaction(database),
         },
     }) as unknown as ShardDOState;
 

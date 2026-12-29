@@ -10,7 +10,6 @@
  */
 import { LunoraError } from "@lunora/errors";
 
-import type { AbortDeadline } from "../../../shared/abort-deadline";
 import { abortDeadline } from "../../../shared/abort-deadline";
 import { isPlainObject } from "../../../shared/is-plain-object";
 import { readCapped } from "../../../shared/read-capped";
@@ -164,6 +163,19 @@ const pathMatchesAnyDecoding = (pathname: string, matches: (form: string) => boo
     return true;
 };
 
+/**
+ * First path segment reserved for framework routes on the container — today
+ * just the exec contract's `CONTAINER_EXEC_PATH`.
+ */
+const RESERVED_PATH_SEGMENT = "__lunora";
+
+/** A path segment without its `;params` suffix (`__lunora;x` → `__lunora`). */
+const withoutSegmentParams = (segment: string): string => {
+    const semicolon = segment.indexOf(";");
+
+    return semicolon === -1 ? segment : segment.slice(0, semicolon);
+};
+
 /** How much of a failed exec response body is quoted back in the thrown error. */
 const EXEC_ERROR_BODY_LIMIT = 512;
 
@@ -283,14 +295,6 @@ const toExecResult = (parsed: unknown): ContainerExecResult | undefined => {
 };
 
 /**
- * Combine a caller's `signal` with a `timeoutMs` deadline. Thin wrapper over
- * `shared/abort-deadline.ts` (which carries the weak-hold rationale for why
- * this is not `AbortSignal.timeout`), supplying the exec-specific abort reason.
- */
-const execDeadline = (signal: AbortSignal | undefined, timeoutMs: number | undefined): AbortDeadline =>
-    abortDeadline(signal, timeoutMs, () => new LunoraError("INTERNAL", `ctx.containers: exec timed out after ${String(timeoutMs)}ms`));
-
-/**
  * Build `ContainerHandle.exec` over a handle's own `fetch`, so the exec
  * contract inherits every behaviour that `fetch` already has — cold-start
  * retry, `.port()` routing, pool re-picking, trace propagation. Defining it once
@@ -313,7 +317,11 @@ const execViaFetch =
 
         const limit = request.maxOutputBytes ?? DEFAULT_EXEC_MAX_OUTPUT_BYTES;
 
-        const deadline = execDeadline(signal, request.timeoutMs);
+        const deadline = abortDeadline(
+            signal,
+            request.timeoutMs,
+            () => new LunoraError("INTERNAL", `ctx.containers: exec timed out after ${String(request.timeoutMs)}ms`),
+        );
 
         // The whole call, not just the fetch: `fetch` resolves on HEADERS, so
         // disposing the deadline around the request alone clears the timer
@@ -387,4 +395,13 @@ const execViaFetch =
     };
 
 export type { ContainerExecOptions, ContainerExecResult, ExecRequestBody };
-export { CONTAINER_EXEC_HEADER, CONTAINER_EXEC_PATH, DEFAULT_EXEC_MAX_OUTPUT_BYTES, execViaFetch, parseExecRequest, pathMatchesAnyDecoding };
+export {
+    CONTAINER_EXEC_HEADER,
+    CONTAINER_EXEC_PATH,
+    DEFAULT_EXEC_MAX_OUTPUT_BYTES,
+    execViaFetch,
+    parseExecRequest,
+    pathMatchesAnyDecoding,
+    RESERVED_PATH_SEGMENT,
+    withoutSegmentParams,
+};

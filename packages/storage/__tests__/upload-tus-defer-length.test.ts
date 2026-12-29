@@ -39,7 +39,7 @@ describe.each(PROVIDERS)("a TUS upload's declared length over %s", (_name, makeS
     it("stores an upload that declares its Upload-Length within maxFileSize", async () => {
         expect.hasAssertions();
 
-        const tus = tusDriver(createUploadHandler({ maxFileSize: CAP, silent: true, storage: makeStorage() }));
+        const tus = tusDriver(createUploadHandler({ maxFileSize: CAP, public: true, storage: makeStorage() }));
         const location = await tus.create(CHUNK);
         const response = await tus.patch(location, 0, new Uint8Array(CHUNK).fill(65));
 
@@ -64,7 +64,7 @@ describe.each(PROVIDERS)("a TUS upload's declared length over %s", (_name, makeS
     it("does not offer creation-defer-length on OPTIONS", async () => {
         expect.hasAssertions();
 
-        const route = createUploadHandler({ maxFileSize: CAP, silent: true, storage: makeStorage() });
+        const route = createUploadHandler({ maxFileSize: CAP, public: true, storage: makeStorage() });
         const response = await route.fetch(new Request(TUS_ENDPOINT, { method: "OPTIONS" }));
         const extensions = (response.headers.get("tus-extension") ?? "").split(",").map((extension) => extension.trim());
 

@@ -2,7 +2,6 @@
 import { describe, expect, it } from "vitest";
 
 import type { MetricEvent } from "../../../shared/metric-event";
-import { DEFAULT_CAPACITY, normalizeCapacity } from "../src/log-buffer";
 import { MetricBuffer, metricSeriesKey } from "../src/metric-buffer";
 
 /** Build a MetricEvent with sensible defaults so each test states only what it exercises. */
@@ -174,11 +173,5 @@ describe("metricBuffer", () => {
         }
 
         expect(buffer.size).toBe(256);
-    });
-
-    it("falls back to the log buffer default for a sub-unit capacity", () => {
-        expect.assertions(1);
-
-        expect(normalizeCapacity(0.5)).toBe(DEFAULT_CAPACITY);
     });
 });

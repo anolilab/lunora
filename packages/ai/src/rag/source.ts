@@ -23,7 +23,8 @@
  */
 import { LunoraError } from "@lunora/errors";
 
-import { concurrentForEach, concurrentMap } from "./concurrent";
+import { concurrentMap } from "../../../../shared/concurrent";
+import { concurrentForEach } from "./concurrent";
 import { guessMimeTypeFromExtension } from "./helpers";
 import type { Rag } from "./types";
 
@@ -292,8 +293,6 @@ const defineRagSource = (rag: Rag, options: RagSourceOptions = {}): RagSourceSyn
             });
         }
 
-        // Sorted so a report is comparable across runs — the objects were
-        // processed concurrently, so arrival order is not meaningful.
         return {
             indexed: report.indexed.toSorted(byKey),
             pruned: report.pruned.toSorted(byKey),

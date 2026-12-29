@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { sqlOperationName, sqlSystemOf } from "../src/sql-operation";
+import { sqlOperationName } from "../src/sql-operation";
 
 /**
- * The only two things `ctx.sql` telemetry reads off a client and its
- * statements. The operation must stay low-cardinality and must never carry
+ * What `ctx.sql` telemetry reads off a statement. The operation must stay low-cardinality and must never carry
  * anything past the leading keyword.
  */
 
@@ -36,17 +35,5 @@ describe(sqlOperationName, () => {
         expect.assertions(1);
 
         expect(sqlOperationName(42)).toBe("OTHER");
-    });
-});
-
-describe(sqlSystemOf, () => {
-    it.each([
-        ["postgresql", "postgresql"],
-        ["mysql", "mysql"],
-        [undefined, "other_sql"],
-    ])("reports an adapter stamp of %s as %s", (dbSystem, expected) => {
-        expect.assertions(1);
-
-        expect(sqlSystemOf(dbSystem)).toBe(expected);
     });
 });

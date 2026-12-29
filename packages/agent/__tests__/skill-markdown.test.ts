@@ -50,14 +50,6 @@ describe(skillFromMarkdown, () => {
         expect(skillFromMarkdown(nested).name).toBe("triage");
     });
 
-    it("parses list-valued keys it does not read, instead of choking on them", () => {
-        expect.assertions(1);
-
-        // `allowed-tools` is a list; a scalar-only reader would throw or mis-read
-        // the `name` that follows it.
-        expect(skillFromMarkdown(SKILL).instructions).toBe("Reproduce the report before proposing a cause.\n\nCite the failing test.");
-    });
-
     it("rejects a non-string name as a type error, not as a missing name", () => {
         expect.assertions(2);
 

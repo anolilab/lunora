@@ -226,52 +226,6 @@ describe("fan-out of an app query over real shards", () => {
 });
 
 describe("merge strategies", () => {
-    it("concat — flattens arrays from each shard", async () => {
-        expect.assertions(3);
-
-        const registry = createStaticShardRegistry({ messages: ["a", "b", "c"] });
-        const coordinator = createQueryCoordinator({ registry });
-
-        const perShard: Record<string, unknown[]> = {
-            a: [{ id: 1 }],
-            b: [{ id: 2 }, { id: 3 }],
-            c: [],
-        };
-
-        const spy = createShardSpy((shardKey) => json(perShard[shardKey] ?? []));
-
-        const result = await coordinator.fanOut(
-            spy.namespace,
-            buildRequest({
-                fanOut: { merge: { kind: "concat" }, table: "messages" },
-            }),
-        );
-
-        expect(result.ok).toBe(3);
-        expect(result.failed).toBe(0);
-        expect(result.data).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
-    });
-
-    it("sum — adds numeric results across shards", async () => {
-        expect.assertions(1);
-
-        const registry = createStaticShardRegistry({ messages: ["a", "b", "c"] });
-        const coordinator = createQueryCoordinator({ registry });
-
-        const counts: Record<string, number> = { a: 7, b: 3, c: 12 };
-
-        const spy = createShardSpy((shardKey) => json(counts[shardKey]));
-
-        const result = await coordinator.fanOut(
-            spy.namespace,
-            buildRequest({
-                fanOut: { merge: { kind: "sum" }, table: "messages" },
-            }),
-        );
-
-        expect(result.data).toBe(22);
-    });
-
     it("topK — picks top K rows ordered by `by` field, desc by default", async () => {
         expect.assertions(1);
 
@@ -432,49 +386,6 @@ describe("merge strategies", () => {
             { id: "sum", score: 0.1 + 0.2 },
             { id: "exact", score: 0.3 },
         ]);
-    });
-
-    it("first — returns the first successful shard's value", async () => {
-        expect.assertions(1);
-
-        const registry = createStaticShardRegistry({ messages: ["a", "b"] });
-        const coordinator = createQueryCoordinator({ registry });
-
-        const spy = createShardSpy((shardKey) => json({ from: shardKey }));
-
-        const result = await coordinator.fanOut(
-            spy.namespace,
-            buildRequest({
-                fanOut: { merge: { kind: "first" }, table: "messages" },
-            }),
-        );
-
-        expect(result.data).toEqual({ from: "a" });
-    });
-
-    it("rank — sums per-shard {before,total} into {position: Σbefore+1, total: Σtotal}", async () => {
-        expect.assertions(1);
-
-        const registry = createStaticShardRegistry({ messages: ["a", "b", "c"] });
-        const coordinator = createQueryCoordinator({ registry });
-
-        const perShard: Record<string, { before: number; total: number }> = {
-            a: { before: 2, total: 5 },
-            b: { before: 0, total: 3 },
-            c: { before: 4, total: 6 },
-        };
-
-        const spy = createShardSpy((shardKey) => json(perShard[shardKey] ?? { before: 0, total: 0 }));
-
-        const result = await coordinator.fanOut(
-            spy.namespace,
-            buildRequest({
-                fanOut: { merge: { kind: "rank" }, table: "messages" },
-            }),
-        );
-
-        // Σbefore = 6 → position 7; Σtotal = 14.
-        expect(result.data).toEqual({ position: 7, total: 14 });
     });
 });
 

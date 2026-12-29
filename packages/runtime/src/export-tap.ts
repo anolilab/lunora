@@ -20,6 +20,7 @@
  * un-advanced so the next pass re-delivers, while other shards (and the shard's
  * own writes) proceed unaffected.
  */
+import { compareCodeUnits } from "../../../shared/compare-code-units";
 import type { WebhookDeliveryIdentity } from "../../../shared/webhook-signature";
 import { mergeWebhookHeaders, signWebhookDelivery } from "../../../shared/webhook-signature";
 import { shardCdcPageSize } from "./connector-cdc";
@@ -287,16 +288,10 @@ const runExportTap = async (options: RunExportTapOptions): Promise<ExportTapResu
             // eslint-disable-next-line no-await-in-loop -- shards drained sequentially; a per-shard failure must not abort the others (handled below)
             await deliverWithRetry(sink, batch, maxRetries, initialBackoffMs, maxBackoffMs, sleep);
 
-            // Ack: advance the cursor. At-least-once — the cursor moves only after
-            // the sink confirms receipt.
             nextCursors[shard.shardKey] = position;
             delivered += changes.length;
 
-            // Against the page size the SHARD applied, not the caller's `limit`:
-            // `limit` is optional on the tap and the shard defaults an absent one
-            // to 1000, so this used to report `hasMore: false` while a full page
-            // was still pending — a cron drained 1000 rows per tick and called it
-            // caught up.
+            // Against the page size the SHARD applied: `limit` is optional here and the shard defaults it.
             if (rawChanges.length >= shardCdcPageSize(limit)) {
                 hasMore = true;
             }
@@ -308,18 +303,12 @@ const runExportTap = async (options: RunExportTapOptions): Promise<ExportTapResu
         }
     }
 
-    // Persist whatever progress we made — partial advancement is safe and is the
-    // point of at-least-once + a durable cursor.
     await cursorStore.write(sink.name, nextCursors);
 
     return { cursors: toFeedPosition(nextCursors).cursors, delivered, failures, hasMore, shards: feed.shards.length };
 };
 
-/**
- * Define a custom export sink. A thin identity wrapper that validates the shape
- * and gives call sites a named factory symmetric with `defineExportSink` in the
- * plan. The `deliver` contract: resolve on durable acceptance, reject otherwise.
- */
+/** Validate and return a custom export sink; `deliver` resolves on durable acceptance and rejects otherwise. */
 const defineExportSink = (config: ExportSink): ExportSink => {
     if (typeof config.name !== "string" || config.name.length === 0) {
         throw new Error("defineExportSink: `name` must be a non-empty string");
@@ -398,15 +387,6 @@ const matchesWebhookFilter = (change: ExportChange, filter: WebhookExportFilter)
     return change.op === "upsert" ? filter.actions.includes("insert") || filter.actions.includes("update") : filter.actions.includes(change.op);
 };
 
-/** Orders by UTF-16 code unit; `localeCompare` would differ between runtimes. */
-const byCodeUnit = (a: string, b: string): number => {
-    if (a === b) {
-        return 0;
-    }
-
-    return a < b ? -1 : 1;
-};
-
 /**
  * Canonical, order-independent text for a filter, so the same subscription always yields the same identity.
  * Entries are percent-encoded (a table name may contain `,` or `;`, which would otherwise make two different
@@ -418,7 +398,7 @@ const webhookFilterId = (filter: WebhookExportFilter): string => {
         values
             ? values
                   .map((value) => encodeURIComponent(value))
-                  .toSorted(byCodeUnit)
+                  .toSorted(compareCodeUnits)
                   .join(",")
             : "";
 

@@ -3,10 +3,8 @@
  * seam, drizzle rendering, idempotent DDL, the row decoder, and the keyset page
  * walker.
  *
- * Extracted from `ctx-db.ts` so the store core is not the only place these can
- * live — `ctx-db-search.ts` needs the same primitives, and importing them from
- * `ctx-db.ts` would be a cycle. Mirrors how `@lunora/do` splits `do-exec` /
- * `do-sql` out from its own ctx-db.
+ * Separate from `ctx-db.ts` because `ctx-db-search.ts` needs these too, and
+ * importing them from `ctx-db.ts` would be a cycle.
  */
 
 import { LunoraError } from "@lunora/errors";
@@ -297,13 +295,7 @@ const tableColumns = (definition: TableDefinitionLike): [string, ColumnMetaLike]
     return columns;
 };
 
-/**
- * Run a composable drizzle {@link SQL} read through the (string-based) exec:
- * render it for the dialect's engine — quoting + placeholders handled by drizzle
- * — then run the resulting `{ sql, params }`. The exec interface is unchanged, so
- * D1/PlanetScale execs need no edits; the per-engine `?`→`$N` / `"…"`→backtick
- * rewrites become redundant once every site is on this path.
- */
+/** Render a composable drizzle {@link SQL} read for the dialect's engine, then run it through `exec.all`. */
 const queryAll = (exec: SqlCtxExec, dialect: SqlDialect, query: SQL): Promise<Record<string, unknown>[]> => {
     const { params, sql: text } = dialect.render(query);
 
@@ -351,22 +343,15 @@ const nextRowVersion = {
 
 /**
  * Run several write statements as one round trip when the exec exposes
- * {@link SqlCtxExec.batch}; falls back to the historical sequential
- * `run()`-per-statement loop when it doesn't, so an exec built before `batch`
- * existed keeps working unchanged.
+ * {@link SqlCtxExec.batch}, else one `run()` per statement.
  *
  * **The statements must be mutually independent.** An implementation MAY
  * reorder or parallelize across the array — the Hyperdrive Postgres and MySQL
  * adapters dispatch every element with `Promise.all` — so nothing here may rely
  * on array order between elements. A purge-then-insert pair belongs in separate
- * sequential {@link queryRun} calls, not one `queryBatch`. (D1's own binding
- * `batch` happens to preserve order and run atomically; that is one
- * engine's guarantee, not this function's contract.)
- *
- * The one place that renders and dispatches a companion write batch — the
- * search-index chunk insert, the aggregate tally backfill, and the rank-tuple
- * backfill all route through this instead of each re-deriving the
- * has-`batch`-or-fall-back branch.
+ * sequential {@link queryRun} calls, not one `queryBatch`. D1's own binding
+ * `batch` happens to preserve order and run atomically; that is one engine's
+ * guarantee, not this function's contract.
  */
 const queryBatch = async (exec: SqlCtxExec, dialect: SqlDialect, queries: ReadonlyArray<SQL>): Promise<void> => {
     if (queries.length === 0) {
@@ -622,12 +607,9 @@ const indexState = async (exec: SqlCtxExec, dialect: SqlDialect, table: string, 
  */
 interface SqlCtxExec {
     all: (sql: string, parameters: ReadonlyArray<unknown>) => Promise<Record<string, unknown>[]>;
-    // Optional, mirroring `SqlExec.batch` (see dialect.ts): run several
-    // mutually-independent write statements as one round trip. No caller
-    // consumes a return value — some engines dispatch these concurrently, so
-    // there's no ordered result to report — hence `void`. Absent it,
-    // `queryBatch` falls back to the sequential `run()` loop every companion
-    // write used before this existed.
+    // Optional, mirroring `SqlExec.batch` (see dialect.ts). Statements must be
+    // mutually independent: some engines dispatch them concurrently, so there is
+    // no ordered result to report (hence `void`).
     batch?: (statements: ReadonlyArray<{ params: ReadonlyArray<unknown>; sql: string }>) => Promise<void>;
     // Optional. An exec over a replicated store (D1 sessions) exposes a sibling
     // that reads the primary, for a read that must see every committed write
@@ -754,20 +736,9 @@ const decodeRow = (definition: TableDefinitionLike, row: Record<string, unknown>
     return decodeGlobalRow(definition, row);
 };
 
-/** Decode a result set into documents, dropping any row that fails to decode. */
-const decodeRows = (definition: TableDefinitionLike, rows: ReadonlyArray<Record<string, unknown>>): Record<string, unknown>[] => {
-    const documents: Record<string, unknown>[] = [];
-
-    for (const row of rows) {
-        const decoded = decodeRow(definition, row);
-
-        if (decoded) {
-            documents.push(decoded);
-        }
-    }
-
-    return documents;
-};
+/** Decode a result set into documents. */
+const decodeRows = (definition: TableDefinitionLike, rows: ReadonlyArray<Record<string, unknown>>): Record<string, unknown>[] =>
+    rows.map((row) => decodeGlobalRow(definition, row));
 
 /** Fixed page size for the keyset-paged table scans the backfill helpers use. */
 const BACKFILL_BATCH_SIZE = 500;
@@ -789,9 +760,8 @@ const readRowsPage = (
 /**
  * Stream rows of `tableName` to `onDoc` in `id`-keyset order, decoding each row
  * into a document first. Pages by the last row's `id` (not OFFSET) so an
- * unbounded table never has to fit in a single result buffer. Rows that fail to
- * decode are skipped. Shared by the aggregate-, rank-counter and search-index
- * backfills.
+ * unbounded table never has to fit in a single result buffer. Shared by the
+ * aggregate-, rank-counter and search-index backfills.
  *
  * `options.after` resumes past an id already handled and `options.limit` bounds
  * the walk — together they let the search backfill index a table one bounded
@@ -820,12 +790,8 @@ const forEachRowPaged = async (
         const pageRows = await readRowsPage(exec, dialect, tableName, cursorId, pageSize);
 
         for (const row of pageRows) {
-            const decoded = decodeRow(definition, row);
-
-            if (decoded) {
-                // eslint-disable-next-line no-await-in-loop -- an async `onDoc` (the search backfill) writes companion rows on the single shared connection; sequential is the point.
-                await onDoc(decoded);
-            }
+            // eslint-disable-next-line no-await-in-loop -- an async `onDoc` (the search backfill) writes companion rows on the single shared connection; sequential is the point.
+            await onDoc(decodeGlobalRow(definition, row));
         }
 
         cursorId = pageRows.at(-1)?.["id"] as string | undefined;

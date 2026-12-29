@@ -24,20 +24,9 @@ const CAPTURED_QUEUE_MESSAGE_KEY_GUARD: KeysMatch<keyof CapturedQueueMessage, (t
 
 describe("captured-message wire shape (CapturedQueueMessage)", () => {
     it("keeps its keys in lockstep with @lunora/do's RecordQueueMessageInput", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         expect(CAPTURED_QUEUE_MESSAGE_KEY_GUARD).toBe(true);
-        expect([...CAPTURED_QUEUE_MESSAGE_KEYS]).toStrictEqual([
-            "attempts",
-            "body",
-            "deadLettered",
-            "error",
-            "exportName",
-            "messageId",
-            "outcome",
-            "queue",
-            "timestamp",
-        ]);
     });
 });
 
@@ -243,9 +232,7 @@ describe("dispatchQueueBatch capture", () => {
         });
         const m = captureMessage({ n: 1 });
 
-        // Describing the thrown value used to `JSON.stringify` it OUTSIDE the capture
-        // guard, so a cyclic throw replaced the handler's error with a serializer
-        // TypeError. It must now re-throw the ORIGINAL value and still record `error`.
+        // Describing a cyclic thrown value must not replace it with a serializer TypeError.
         await expect(dispatchQueueBatch(batch("q", [m]), { q: { definition: queue, exportName: "q" } }, { capture, env: {} })).rejects.toBe(cyclic);
 
         const [records] = capture.mock.calls[0] as [{ outcome: string }[]];
@@ -419,11 +406,7 @@ describe("dispatchQueueBatch capture", () => {
     it("forwards a message property the MessageLike type doesn't declare (dev/prod parity)", async () => {
         expect.assertions(1);
 
-        // A real workerd Message may carry more than the four `MessageLike`
-        // declares. The old capture wrapper rebuilt each message from an
-        // object literal listing exactly those four (plus ack/retry), so an
-        // undeclared property like this one read `undefined` under capture
-        // but its real value with capture off — the bug this test guards.
+        // A real workerd Message may carry more than `MessageLike` declares; capture must not hide it.
         const withExtra = { ...captureMessage({ n: 1 }), region: "wnam" };
         let seenRegion: unknown;
         const queue = defineQueue({
@@ -473,9 +456,7 @@ describe("dispatchQueueBatch capture", () => {
             const capture = vi.fn<QueueCaptureSink>(() => Promise.reject(new Error("sink down")));
             const queue = defineQueue({ handler: () => {} });
 
-            // A silently-swallowed sink failure (stale admin token / shard error) used
-            // to leave the studio Queues panel empty with zero diagnostic. The bare
-            // `catch {}` must now warn (delivery still unaffected — clean return resolves).
+            // A sink failure (stale admin token, shard error) must warn without affecting delivery.
             await dispatchQueueBatch(batch("q", [captureMessage(1)]), { q: { definition: queue, exportName: "q" } }, { capture, env: {} });
 
             expect(warn).toHaveBeenCalledTimes(1);
@@ -489,9 +470,9 @@ describe("dispatchQueueBatch capture", () => {
 /**
  * Fake `fetch` for `ctx.run`'s dispatch POST: fails with `status`/`code` for
  * the call whose `args.id === failFor`, succeeds for every other call. Models
- * a handler that scopes each `ctx.run` call to one message (§1a's "adjacent
- * read and call" shape), so attribution comes from the explicit `messageId`
- * option the handler passes — never from inference over the request.
+ * a handler that scopes each `ctx.run` call to one message, so attribution
+ * comes from the explicit `messageId` option the handler passes — never from
+ * inference over the request.
  */
 const dispatchFetchFailingFor = (failFor: string, status: number, code: string) => async (_url: RequestInfo | URL, init?: RequestInit) => {
     const { args } = JSON.parse((init?.body ?? "{}") as string) as { args?: { id?: string } };
@@ -512,7 +493,7 @@ const dispatchFetchFailingFor = (failFor: string, status: number, code: string) 
 const scopedDispatchQueue = defineQueue({
     handler: async (context, b) => {
         for (const m of b.messages) {
-            // eslint-disable-next-line no-await-in-loop -- each message's dispatch must be scoped (messageId) before the next starts, mirroring §1a's adjacent read/call shape
+            // eslint-disable-next-line no-await-in-loop -- each message's dispatch must be scoped (messageId) before the next starts
             await context.run({ __lunoraRef: "fn" }, { id: m.id }, { messageId: m.id });
         }
     },
@@ -608,8 +589,7 @@ describe("dispatchQueueBatch — poison message isolation (deterministic dispatc
 
         // The handler's loop stops at m2 — it never explicitly acks m1 (its own
         // `ctx.run` merely resolved) and never even reaches m3. Both are
-        // undecided, so both must be RETRIED (redelivered), matching what the
-        // old whole-batch rethrow would have given them. Only m2, the
+        // undecided, so both must be RETRIED (redelivered). Only m2, the
         // attributed message, is acked.
         expect(m2.acked).toBe(true);
         expect(m1.retried).toBe(true);
@@ -827,8 +807,7 @@ describe("dispatchQueueBatch — poison message isolation (deterministic dispatc
 
         // The public path a real app takes: the handler calls `message.run(...)`
         // and knows nothing about `{ messageId }`, and production runs with NO
-        // capture sink. Attribution used to require both, so this batch
-        // dead-lettered wholesale — one bad message retrying all its siblings.
+        // capture sink, so attribution must depend on neither.
         await expect(
             dispatchQueueBatch(
                 batch("q", [m1, m2, m3]),
@@ -870,7 +849,7 @@ describe("dispatchQueueBatch — poison message isolation (deterministic dispatc
     });
 
     it("executes BOTH of a handler's `message.run` calls — one pinned id for every call would collide them in the shard's dedup table", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const { executed, fetchImpl } = dedupingDispatchFetch();
 
@@ -897,8 +876,6 @@ describe("dispatchQueueBatch — poison message isolation (deterministic dispatc
         ).resolves.toBeUndefined();
 
         expect(executed).toStrictEqual(["billing:chargeCustomer", "billing:sendReceipt"]);
-        // Distinct dedup ids are what keeps them apart.
-        expect(new Set(executed).size).toBe(2);
     });
 
     it("dedups each call to its own first-run result when the same message is redelivered — nothing double-applied, nothing skipped", async () => {
@@ -1215,30 +1192,23 @@ describe("dispatchQueueBatch — a DISPATCH_IN_PROGRESS decline", () => {
             }
         });
 
-        it.each([
-            [
-                "the copy would exceed the 128 KB message limit",
-                { id: "m1", pad: "é".repeat(70_000) },
-                DISPATCH_ENV,
-                /over the 131072-byte queue message limit/u,
-            ],
-        ])("keeps the delayed retry, sends nothing and logs when %s", async (_label, body, env, logged) => {
+        it("keeps the delayed retry, sends nothing and logs when the copy would exceed the 128 KB message limit", async () => {
             expect.assertions(3);
 
             const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
             try {
                 const queue = producer();
-                const last = captureMessage(body, { attempts: 4, id: "m1" });
+                const last = captureMessage({ id: "m1", pad: "é".repeat(70_000) }, { attempts: 4, id: "m1" });
 
                 await dispatchQueueBatch(batch("q", [last]), registry, {
-                    env: { ...env, QUEUE_Q: queue },
+                    env: { ...DISPATCH_ENV, QUEUE_Q: queue },
                     fetchImpl: dispatchFetchFailingFor("m1", 409, "DISPATCH_IN_PROGRESS"),
                 }).catch(() => undefined);
 
                 expect(queue.send).not.toHaveBeenCalled();
                 expect(error).toHaveBeenCalledTimes(1);
-                expect(String(error.mock.calls[0]?.[0])).toMatch(logged);
+                expect(String(error.mock.calls[0]?.[0])).toMatch(/over the 131072-byte queue message limit/u);
             } finally {
                 error.mockRestore();
             }

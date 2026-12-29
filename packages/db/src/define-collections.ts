@@ -505,7 +505,7 @@ const defineCollections = <D extends Record<string, AnyDef>>(client: LunoraClien
             id: name,
             // `AnyDef` erases `list` to `any` (`TList = any`); it's a `FunctionReference` here.
             list: definition.list as FunctionReference,
-            ...(definition.load === undefined ? {} : { load: definition.load }),
+            load: definition.load,
             onError: definition.onError,
             scopeBy: definition.scopeBy,
             shardKey: definition.shardKey,
@@ -528,14 +528,10 @@ const defineCollections = <D extends Record<string, AnyDef>>(client: LunoraClien
 
                 for (const [mutationIndex, mutation] of transaction.mutations.entries()) {
                     const row = mutation.modified as unknown as Row;
-                    // Replay under the executor's stable idempotency key (suffixed
-                    // with the mutation's index so a batched transaction's writes
-                    // stay distinct), NOT a fresh id minted per call: a
-                    // committed-but-unacked write the outbox retries then resends the
-                    // same `x-lunora-mutation-id` and the server dedupes it instead
-                    // of inserting the row twice. Mirrors the reserved
-                    // `__lunora_outbox__` handler, which replays under
-                    // `meta.idempotencyKey`.
+                    // Replay under the executor's stable idempotency key, suffixed with
+                    // the mutation's index so a batch stays distinct: a committed-but-unacked
+                    // write the outbox retries resends the same `x-lunora-mutation-id` and
+                    // the server dedupes it instead of inserting the row twice.
                     const mutationId = `${idempotencyKey}:${String(mutationIndex)}`;
 
                     // `shardKey` routes the write to the DO the collection's `list`
@@ -748,13 +744,9 @@ const defineCollections = <D extends Record<string, AnyDef>>(client: LunoraClien
             // scope: a row for another channel belongs to that channel's shard).
             const shardKey =
                 definition.shardKey ?? (definition.scopeBy === undefined ? undefined : scopedShardKey(definition.scopeBy, row, "the inserted row"));
-            // Built from `createOfflineTransaction` rather than the executor's
-            // `createOfflineAction`, which takes no `metadata`: the identity and
-            // shard have to be captured HERE, while the issuing session is still
-            // the current one. Both are persisted with the transaction and
-            // restored with it, so a replay after a reload still knows them.
-            // Captured HERE, with identity and shard, because this is the composing
-            // moment — see `WriteProvenance.baselineSeq`.
+            // Built from `createOfflineTransaction` because `createOfflineAction` takes no
+            // `metadata`, and provenance must be captured while the issuing session is
+            // still current (see `WriteProvenance.baselineSeq`). It persists with the write.
             const version = client.writeVersionStamp();
             const metadata: WriteProvenance = {
                 baselineSeq: client.currentBaseline(shardKey),

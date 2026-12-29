@@ -4,25 +4,6 @@
  *
  * Drop it into a `.use()` chain on any mutation/action/query to give the
  * handler access to the event log without reaching for the DO client directly.
- *
- * ## Usage
- *
- * ```ts
- * import { eventsContext } from "@lunora/replica";
- * import { EventLogDOClient } from "@lunora/replica";
- *
- * const client = new EventLogDOClient({
- *   env,
- *   fetch: (req) => env.EVENT_LOG_DO.get(id).fetch(req),
- *   instance: id.toString(),
- * });
- *
- * export const track = mutation
- *   .use(eventsContext(client))
- *   .mutation(async ({ ctx, args }) => {
- *     await ctx.events.append([{ type: "user.didThing", payload: args }]);
- *   });
- * ```
  */
 import type { Middleware } from "@lunora/server";
 
@@ -82,25 +63,25 @@ export interface EventsContextOutput {
  * with `MutationCtx`, `ActionCtx`, or `QueryCtx` equally.
  * @param client A configured {@link EventLogDOClient} instance.
  * @returns A Lunora middleware that injects `ctx.events`.
- *
+ * @example
  * ```ts
  * const client = new EventLogDOClient({
- * env,
- * fetch: (req) => env.EVENTS.get(id).fetch(req),
- * instance: id.toString(),
+ *     env,
+ *     fetch: (req) => env.EVENTS.get(id).fetch(req),
+ *     instance: id.toString(),
  * });
  *
  * export const logEvent = mutation
- * .use(eventsContext(client))
- * .mutation(async ({ ctx, args }) => {
- * const [entry] = await ctx.events.append([{ type: "order.placed", payload: args }]);
- * return entry;
- * });
+ *     .use(eventsContext(client))
+ *     .mutation(async ({ ctx, args }) => {
+ *         const [entry] = await ctx.events.append([{ type: "order.placed", payload: args }]);
+ *
+ *         return entry;
+ *     });
  * ```
  * @experimental
  */
-export const eventsContext = <Context>(client: EventLogDOClient): Middleware<Context, Context & EventsContextOutput> => {
-    const facade: EventsFacade = client;
-
-    return async ({ ctx: _context, next }) => next({ ctx: { events: facade } });
-};
+export const eventsContext =
+    <Context>(client: EventLogDOClient): Middleware<Context, Context & EventsContextOutput> =>
+    async ({ next }) =>
+        next({ ctx: { events: client } });

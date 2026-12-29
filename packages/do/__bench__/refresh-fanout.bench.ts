@@ -1,8 +1,9 @@
 import type { SocketAttachment, SubscriptionEnvelope } from "@lunora/shard-engine";
-import { afterAll, describe, test, vi } from "vitest";
+import { describe, test } from "vitest";
 
 import type { ShardDOState, SubscriptionOutcome } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
+import { freezeDate } from "./shared";
 
 /**
  * One write's live-query re-run across N sockets watching the SAME query under
@@ -23,11 +24,7 @@ import { ShardDO } from "../src/shard-do";
  * sockets before its measured call, by a share that depends on the runner's speed.
  * Frozen, each measured write reaches all N sockets.
  */
-vi.useFakeTimers({ now: new Date("2026-01-01T00:00:00Z"), toFake: ["Date"] });
-
-afterAll(() => {
-    vi.useRealTimers();
-});
+freezeDate();
 
 interface FakeWebSocket {
     attachment: SocketAttachment | undefined;

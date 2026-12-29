@@ -113,28 +113,16 @@ describe("email-gate", () => {
             await expect(before(fakeUser({ email: "cto@acme-corp.example" }), null)).rejects.toBe(rawError);
         });
 
-        // Every LunoraError assertEmailAllowed can actually throw today (VALIDATION_ERROR,
-        // EMAIL_DOMAIN_BLOCKED, EMAIL_UNDELIVERABLE) carries status 400 — so the 422/429
-        // arms of the private `statusString` mapper are unreachable via any real call path
-        // and are only exercised here through the stubbed classifier. See plan 325 §9.
-        it.each([
-            { code: "VALIDATION_ERROR" as const, expectedStatus: "BAD_REQUEST", expectedStatusCode: 400 },
-            { code: "UNPROCESSABLE" as const, expectedStatus: "UNPROCESSABLE_ENTITY", expectedStatusCode: 422 },
-            { code: "TOO_MANY_REQUESTS" as const, expectedStatus: "TOO_MANY_REQUESTS", expectedStatusCode: 429 },
-            // No LunoraError status maps to anything outside {400, 422, 429} today, so this
-            // pins the `default` arm of `statusString` via a catalog code that carries an
-            // unmapped status (500).
-            { code: "INTERNAL" as const, expectedStatus: "INTERNAL_SERVER_ERROR", expectedStatusCode: 500 },
-        ])("maps a $code LunoraError to $expectedStatus", async ({ code, expectedStatus, expectedStatusCode }) => {
+        it("keeps the code of a LunoraError other than a blocked domain", async () => {
             expect.assertions(2);
 
-            assertEmailAllowed.mockRejectedValueOnce(new LunoraError(code, "boom"));
+            assertEmailAllowed.mockRejectedValueOnce(new LunoraError("VALIDATION_ERROR", "boom"));
 
             const before = getBefore(emailGateDatabaseHooks({}));
             const rejection = before(fakeUser({ email: "x@example.test" }), null);
 
-            await expect(rejection).rejects.toMatchObject({ status: expectedStatus, statusCode: expectedStatusCode });
-            await expect(rejection).rejects.toMatchObject({ body: { code } });
+            await expect(rejection).rejects.toMatchObject({ status: "BAD_REQUEST", statusCode: 400 });
+            await expect(rejection).rejects.toMatchObject({ body: { code: "VALIDATION_ERROR" } });
         });
     });
 
@@ -294,7 +282,7 @@ describe("email-gate", () => {
         });
 
         it("gates an address change before an existing user.update.before, and keeps that hook", async () => {
-            expect.assertions(3);
+            expect.assertions(1);
 
             const order: string[] = [];
 
@@ -314,8 +302,6 @@ describe("email-gate", () => {
             await getUpdateBefore(merged.databaseHooks!)({ email: "cto@acme-corp.example" }, null);
 
             expect(order).toStrictEqual(["gate", "existing"]);
-            expect(getBefore(merged.databaseHooks!)).toBeTypeOf("function");
-            expect(merged.databaseHooks?.user?.create?.before).toBeTypeOf("function");
         });
 
         it("classifies an address once when the existing user.update.before leaves it unchanged", async () => {

@@ -51,28 +51,11 @@ export const createBucketStorage = (buckets: Record<string, Storage>, options: {
         throw new LunoraError("INTERNAL", `@lunora/storage: default bucket "${options.default}" is not in the bucket map (have: ${names.join(", ")})`);
     }
 
-    // The bare `ctx.storage` is tagged with the name of the bucket it delegates
-    // to, never with `"default"` over some other binding: the tag is what
-    // `storageRules` matches, so tagging `{ avatars }`'s only bucket `"default"`
-    // would leave a `{ bucket: "avatars" }` rule gating `bucket("avatars")` and
-    // not the bare accessor that reaches the very same R2 bucket.
     const defaultTag = options.default ?? (buckets.default ? "default" : firstName);
-    const defaultBinding = buckets[defaultTag];
 
-    // Belt-and-suspenders + type narrowing: `buckets[firstName]` is runtime-present
-    // (it's the first `Object.keys` entry, and the empty case already threw), but
-    // strict index access types it `Storage | undefined`, so this both narrows
-    // `defaultBinding` to `Storage` and guards the (unreachable) hole.
-    if (defaultBinding === undefined) {
-        throw new LunoraError("INTERNAL", `@lunora/storage: default bucket "${defaultTag}" is not in the bucket map (have: ${names.join(", ")})`);
-    }
-
-    const addressable = [...new Set([defaultTag, ...names])];
-
-    // Resolve `name` to a fresh, immutably-tagged accessor. `defaultTag` maps to
-    // the default binding; any other name to its registered bucket (unknown →
-    // throw). Spreading the target's (closure-based, `this`-free) methods, then
-    // layering the bucket identity + selector, keeps each accessor independent.
+    // Resolve `name` to a fresh, immutably-tagged accessor (unknown → throw).
+    // Spreading the target's (closure-based, `this`-free) methods, then layering
+    // the bucket identity + selector, keeps each accessor independent.
     const make = (name: string): BucketStorage => {
         // Own-property check, not truthiness: a prototype key ("constructor",
         // "toString", "__proto__", …) resolves to an inherited Object.prototype
@@ -80,11 +63,10 @@ export const createBucketStorage = (buckets: Record<string, Storage>, options: {
         // that is an empty spread of a function — no `delete`/`download`, but a
         // `bucketName` tag `storageRules` would then match rules against.
         // Mirrors `@lunora/bindings`' vector and KV introspectors.
-        const registered = Object.hasOwn(buckets, name) ? buckets[name] : undefined;
-        const target = name === defaultTag ? defaultBinding : registered;
+        const target = Object.hasOwn(buckets, name) ? buckets[name] : undefined;
 
         if (!target) {
-            throw new LunoraError("INTERNAL", `@lunora/storage: no bucket registered for "${name}". Known buckets: ${addressable.join(", ")}`);
+            throw new LunoraError("INTERNAL", `@lunora/storage: no bucket registered for "${name}". Known buckets: ${names.join(", ")}`);
         }
 
         return { ...target, bucket: (next: string) => make(next), bucketName: name };

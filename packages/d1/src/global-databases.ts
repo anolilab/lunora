@@ -219,11 +219,11 @@ const createRoutedGlobalImportStaging = (schema: SchemaLike, execs: GlobalDataba
 
     return {
         // A session names no table when it is abandoned, so every database drops what it staged under it.
-        abort: async (request: { generation: string; session: string }): Promise<void> => {
+        abort: async (request) => {
             await Promise.all(Object.values(execs).map((exec) => abortStagedGlobalRows(exec, request.session, request.generation)));
         },
         assertScope,
-        commit: (request: { generation: string; session: string; staged: boolean; tables: ReadonlyArray<string> }) => {
+        commit: (request) => {
             const { database, exec } = forTables(request.tables);
 
             return commitStagedGlobalRows(
@@ -233,12 +233,7 @@ const createRoutedGlobalImportStaging = (schema: SchemaLike, execs: GlobalDataba
                 request,
             );
         },
-        stage: (request: {
-            generation: string;
-            rows: ReadonlyArray<{ doc: Record<string, unknown>; line: number; table: string }>;
-            session: string;
-            tables: ReadonlyArray<string>;
-        }) => {
+        stage: (request) => {
             const { database, exec } = forTables(request.tables);
 
             return stageGlobalRows(exec, schema, { ...request, database });

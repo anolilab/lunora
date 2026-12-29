@@ -1,6 +1,7 @@
 import { LunoraError } from "@lunora/errors";
 
-import { concurrentMap, UPSERT_EMBED_CONCURRENCY } from "./concurrent";
+import { concurrentMap } from "../../../../shared/concurrent";
+import UPSERT_EMBED_CONCURRENCY from "./concurrent";
 import type {
     LunoraVectors,
     LunoraVectorsOptions,

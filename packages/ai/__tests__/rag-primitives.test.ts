@@ -1,8 +1,9 @@
 import { LunoraError } from "@lunora/errors";
 import { describe, expect, it, vi } from "vitest";
 
+import { concurrentMap } from "../../../shared/concurrent";
 import { defineRag, fixedWindowChunks, hybridRank } from "../src/rag";
-import { concurrentForEach, concurrentMap } from "../src/rag/concurrent";
+import { concurrentForEach } from "../src/rag/concurrent";
 import type { RagContext, RagVectors, RagVectorUpsertInput, RetrievedChunk } from "../src/rag/types";
 
 // The defineRag wiring test embeds through the AI SDK — stub `embed` with a
@@ -140,41 +141,6 @@ describe(concurrentMap, () => {
         expect(results).toStrictEqual(["item-0", "item-1", "item-2", "item-3"]);
     });
 
-    it("never exceeds the concurrency limit", async () => {
-        expect.assertions(1);
-
-        let inFlight = 0;
-        let peak = 0;
-        const atLimit = Promise.withResolvers<undefined>();
-        const release = Promise.withResolvers<undefined>();
-
-        const run = concurrentMap(
-            Array.from({ length: 12 }, (_, index) => index),
-            3,
-            async () => {
-                inFlight += 1;
-                peak = Math.max(peak, inFlight);
-
-                if (inFlight === 3) {
-                    atLimit.resolve(undefined);
-                }
-
-                // Every call stays in flight until the limit's worth has started.
-                await release.promise;
-
-                inFlight -= 1;
-            },
-        );
-
-        await atLimit.promise;
-        // A limit that let more through would have started them by now.
-        await drained();
-        release.resolve(undefined);
-        await run;
-
-        expect(peak).toBe(3);
-    });
-
     it("passes each item with its index and handles an empty input", async () => {
         expect.assertions(2);
 
@@ -218,12 +184,7 @@ describe(concurrentMap, () => {
 
         await expect(run).rejects.toThrow("boom");
 
-        // Item 1 was already in flight (claimed alongside item 0, the two
-        // workers' first pulls) when item 0 rejected, so it's allowed to
-        // settle — quiescing in-flight work, not cancelling it. Items 2-5 must
-        // never start: unlike `@lunora/bindings/vectors`' reference this used
-        // to keep pulling and burning embedder + Vectorize calls for every
-        // remaining chunk after the caller's `catch` ran.
+        // Item 1 was already in flight when item 0 rejected, so it settles; items 2-5 never start.
         expect(started.toSorted((a, b) => a - b)).toStrictEqual([0, 1]);
         expect(processed).toStrictEqual([1]);
     });
@@ -235,8 +196,11 @@ describe(concurrentMap, () => {
     });
 });
 
-describe(concurrentForEach, () => {
-    it("never exceeds the concurrency limit", async () => {
+describe("concurrency limit", () => {
+    it.each<[string, (items: number[], limit: number, function_: () => Promise<void>) => Promise<unknown>]>([
+        ["concurrentMap", concurrentMap],
+        ["concurrentForEach", concurrentForEach],
+    ])("%s never exceeds the concurrency limit", async (_name, helper) => {
         expect.assertions(1);
 
         let inFlight = 0;
@@ -244,7 +208,7 @@ describe(concurrentForEach, () => {
         const atLimit = Promise.withResolvers<undefined>();
         const release = Promise.withResolvers<undefined>();
 
-        const run = concurrentForEach(
+        const run = helper(
             Array.from({ length: 12 }, (_, index) => index),
             3,
             async () => {
@@ -270,7 +234,9 @@ describe(concurrentForEach, () => {
 
         expect(peak).toBe(3);
     });
+});
 
+describe(concurrentForEach, () => {
     it("pulls from a generator only as capacity frees", async () => {
         expect.assertions(2);
 
@@ -487,11 +453,8 @@ describe(hybridRank, () => {
     it("writes the fused score back so a caller re-sorting by score keeps the fusion", () => {
         expect.assertions(3);
 
-        // The regression this guards: hybridRank used to return chunks still
-        // carrying their raw cosine / BM25 scores. `retrieve()` re-sorts by
-        // `score` to apply importance weighting, so the fusion was computed and
-        // then immediately discarded — and since BM25 is unbounded while cosine
-        // is [0, 1], every lexical-only hit was promoted above every vector hit.
+        // `retrieve()` re-sorts by `score` to apply importance weighting, so the fused score
+        // must be written back: BM25 is unbounded while cosine is [0, 1].
         const vectorChunk = chunk("doc#0", { score: 0.9 });
         const lexicalOnly = chunk("doc#1", { score: 3.2 });
 

@@ -1,6 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 
-import type { SqlCursor, SqlExec } from "@lunora/shard-engine";
+import type { SqlCursor } from "@lunora/shard-engine";
+
+import type { SqlHarness } from "./sql-harness";
 
 /**
  * Adapts Node's built-in `node:sqlite` engine to the `SqlExec` surface the
@@ -8,19 +10,13 @@ import type { SqlCursor, SqlExec } from "@lunora/shard-engine";
  *
  * This runs statements through a real SQLite build — so `json_extract`,
  * expression indexes, UNIQUE constraints, type affinity, and `ORDER BY`
- * collation all behave the way they will inside a Durable Object. Every DO
- * ctx-db suite uses this harness; the old hand-rolled regex SQL emulator it
- * replaced is gone (only the `messages-schema` fixture survives it).
+ * collation all behave the way they will inside a Durable Object.
  *
  * We never touch `DatabaseSync#exec` (which the repo's secret-scan hook
  * flags) — every statement goes through `prepare(...).all(...)`, which both
  * executes DDL/DML and returns rows for `SELECT`.
  */
-const createSqliteExec = (): {
-    close: () => void;
-    raw: (query: string, ...params: unknown[]) => Record<string, unknown>[];
-    sql: SqlExec;
-} => {
+const createSqliteExec = (): SqlHarness => {
     const database = new DatabaseSync(":memory:");
 
     const cursor = <Row>(rows: Row[]): SqlCursor<Row> => {

@@ -121,7 +121,7 @@ describe("createWorker — code-defined cron jobs", () => {
     });
 
     it("starts a workflow instance for a workflow-targeting cron job", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const shard = createShardSpy();
         const created: { params?: unknown }[] = [];
@@ -145,7 +145,6 @@ describe("createWorker — code-defined cron jobs", () => {
         // The workflow binding's create() is called with args as params; no shard dispatch.
         expect(created).toStrictEqual([{ params: { region: "eu" } }]);
         expect(shard.calls).toHaveLength(0);
-        expect(created).toHaveLength(1);
     });
 
     it("starts the workflow off the Worker's ctx.exports, where Cloudflare exposes exported workflows", async () => {

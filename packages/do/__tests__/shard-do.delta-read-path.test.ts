@@ -14,10 +14,10 @@ import {
 } from "@lunora/shard-engine";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { createFakeR2Bucket } from "../../shard-engine/__tests__/_helpers/fake-r2";
 import { cdcArchiveBucket } from "../src/cdc-retention";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
-import { createFakeR2Bucket } from "./_helpers/fake-r2";
 import messagesSchema from "./_helpers/messages-schema";
 import createSqliteExec from "./_helpers/node-sqlite";
 
@@ -898,13 +898,7 @@ describe("delta-sync read path", () => {
             // never ask below 5, and this watermark says so too.
             expect(harness.sql.exec(`SELECT id FROM messages WHERE id IN ('p1', 'p2', 'p3')`).toArray()).toHaveLength(3);
 
-            // What the page DOES carry now is the witness. #771 pinned these keys
-            // as exactly `["changes", "cursor"]` — the observation that a seal from
-            // any other witness on this shard changed nothing a `cdcSync` consumer
-            // could see, because the result had no field to carry the re-minted
-            // epoch through. That gap is what this change closes, so the assertion
-            // is kept and inverted rather than deleted: the shape it pinned is now
-            // the shape that would be wrong.
+            // The page carries the re-minted epoch.
             expect(Object.keys(page)).toStrictEqual(["changes", "cursor", "epoch"]);
             expect(page.epoch).toBe(shard.cdcEpoch());
         });

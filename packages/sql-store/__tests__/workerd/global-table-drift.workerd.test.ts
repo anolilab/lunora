@@ -17,48 +17,14 @@
  * Each test owns a table name rather than a database — D1 storage is shared
  * across the tests in this file.
  */
-import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
-import { renderSql } from "@lunora/shard-engine/sql";
+import type { SchemaLike } from "@lunora/shard-engine";
 import { env } from "cloudflare:test";
-import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import asSql from "../../src/as-sql";
 import type { SqlCtxExec } from "../../src/ctx-db";
 import { runSqlGlobalTableMigrations } from "../../src/ctx-db-global-provisioning";
-import type { SqlDialect } from "../../src/dialect";
 import { OCC_VERSION_COLUMN } from "../../src/sql-exec";
-
-const UNIQUE_VIOLATION_RE = /unique constraint failed/iu;
-
-/** SQLite storage affinity per declared column kind — the mapping `@lunora/d1`'s real dialect uses. */
-const SQL_AFFINITY: Record<string, string> = { boolean: "INTEGER", number: "REAL" };
-
-const sqliteDialect: SqlDialect = {
-    columnType: (kind) => SQL_AFFINITY[kind ?? ""] ?? "TEXT",
-    companionTypes: {
-        autoincrementPrimaryKey: "INTEGER PRIMARY KEY AUTOINCREMENT",
-        integer: "INTEGER",
-        key: "TEXT",
-        real: "REAL",
-        text: "TEXT",
-    },
-    frameworkColumns: () => [
-        { name: "id", type: "TEXT PRIMARY KEY" },
-        { name: "_creationTime", type: "REAL NOT NULL" },
-    ],
-    isUniqueViolation: (error) => error instanceof Error && UNIQUE_VIOLATION_RE.test(error.message),
-    maxTableColumns: 100,
-    name: "sqlite",
-    render: (query) => renderSql("sqlite", asSql(query)),
-    supportsFts5: false,
-    supportsReturning: true,
-    tableExists: (table) => sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${table}`,
-};
-
-const col = (kind: string): ValidatorLike => {
-    return { _meta: { column: { notNull: true } }, kind };
-};
+import { col, d1Dialect } from "./_helpers/d1";
 
 /** One `.global()` table declaring two field columns on top of the framework ones. */
 const schemaFor = (table: string): SchemaLike =>
@@ -155,7 +121,7 @@ describe("global table drift on D1 in workerd", () => {
 
         const { exec, statements } = recordingExec();
 
-        await runSqlGlobalTableMigrations(exec, schemaFor(table), sqliteDialect);
+        await runSqlGlobalTableMigrations(exec, schemaFor(table), d1Dialect);
 
         const ddl = await tableDdl(table);
 
@@ -179,7 +145,7 @@ describe("global table drift on D1 in workerd", () => {
 
         const { exec, statements } = recordingExec();
 
-        await runSqlGlobalTableMigrations(exec, schemaFor(table), sqliteDialect);
+        await runSqlGlobalTableMigrations(exec, schemaFor(table), d1Dialect);
 
         // A probe stuck on "throws" would pass the drift case above and land here:
         // `ADD COLUMN` on a column that exists fails, and the failure is not caught.
@@ -199,8 +165,8 @@ describe("global table drift on D1 in workerd", () => {
         const isolate = racingIsolates();
 
         const results = await Promise.allSettled([
-            runSqlGlobalTableMigrations(isolate(), schemaFor(table), sqliteDialect),
-            runSqlGlobalTableMigrations(isolate(), schemaFor(table), sqliteDialect),
+            runSqlGlobalTableMigrations(isolate(), schemaFor(table), d1Dialect),
+            runSqlGlobalTableMigrations(isolate(), schemaFor(table), d1Dialect),
         ]);
 
         expect(results.map((result) => result.status)).toStrictEqual(["fulfilled", "fulfilled"]);
@@ -238,7 +204,7 @@ describe("global table drift on D1 in workerd", () => {
                 },
             },
             schema,
-            sqliteDialect,
+            d1Dialect,
         );
 
         // The UPDATE names a column only the ALTER before it in the same batch creates.
@@ -268,6 +234,6 @@ describe("global table drift on D1 in workerd", () => {
             },
         } as never;
 
-        await expect(runSqlGlobalTableMigrations(recordingExec().exec, schema, sqliteDialect)).rejects.toMatchObject({ code: "UNIQUE_INDEX_DUPLICATES" });
+        await expect(runSqlGlobalTableMigrations(recordingExec().exec, schema, d1Dialect)).rejects.toMatchObject({ code: "UNIQUE_INDEX_DUPLICATES" });
     });
 });

@@ -91,6 +91,47 @@ const fakeAdapter = (overrides: Partial<PaymentAdapter> = {}): PaymentAdapter =>
     };
 };
 
+/** An adapter whose plan change lands on a new subscription id, `sub_2`. */
+const planMoveAdapter = (): PaymentAdapter =>
+    fakeAdapter({
+        getSubscriptionStatus: async () => {
+            return { ...subscription("user_1", "active"), id: "sub_2", priceId: "price_2" };
+        },
+        updateSubscription: async (_id, patch) => {
+            return { ...subscription("user_1", "active"), id: "sub_2", priceId: patch.priceId ?? "price_2" };
+        },
+    });
+
+/**
+ * Stripe's idempotency window: a key seen before replays the original response and issues nothing.
+ * The unchanged `refundId` is what identifies the replay.
+ */
+const keyedReplayAdapter = (captured: PaymentSession): { adapter: PaymentAdapter; issued: bigint[] } => {
+    const byKey = new Map<string, { amount: bigint; refundId: string }>();
+    const issued: bigint[] = [];
+    const adapter = fakeAdapter({
+        refundPayment: async (input) => {
+            const key = input.idempotencyKey ?? "";
+            const replayed = byKey.get(key);
+
+            if (replayed) {
+                return { ...captured, refundedAmount: money(replayed.amount, "USD"), refundId: replayed.refundId };
+            }
+
+            const amount = input.amount?.minorUnits ?? captured.capturedAmount.minorUnits;
+
+            issued.push(amount);
+            byKey.set(key, { amount, refundId: `re_${String(issued.length)}` });
+
+            return { ...captured, refundedAmount: money(amount, "USD"), refundId: `re_${String(issued.length)}` };
+        },
+    });
+
+    return { adapter, issued };
+};
+
+const PENDING_MESSAGE = "a refund on this session is still pending; retry once it settles";
+
 describe("createPayment", () => {
     it("derives an outbound idempotency key for checkout", async () => {
         expect.assertions(1);
@@ -300,26 +341,6 @@ describe("createPayment", () => {
         ).rejects.toMatchObject({ code: "FORBIDDEN" });
     });
 
-    it("enforces authorization on the referenceId", async () => {
-        expect.assertions(1);
-
-        const payment = createPayment({
-            adapter: fakeAdapter(),
-            authorize: (referenceId) => referenceId === "user_1",
-            store: new MemoryPaymentStore(),
-        });
-
-        await expect(
-            payment.createCheckout({
-                cancelUrl: "https://x/cancel",
-                mode: "payment",
-                priceId: "price_1",
-                referenceId: "user_2",
-                successUrl: "https://x/ok",
-            }),
-        ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    });
-
     it("denies checkout for a foreign reference and never reaches the provider", async () => {
         expect.assertions(2);
 
@@ -423,7 +444,7 @@ describe("createPayment", () => {
     });
 
     it("ignores a caller-supplied customerId, forwarding the store's customer for the reference", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         // Capture whatever `customerId` the facade actually hands the provider.
         let forwarded: string | undefined = "unset";
@@ -452,11 +473,10 @@ describe("createPayment", () => {
         } as CheckoutRequest);
 
         expect(forwarded).toBe("cus_legit");
-        expect(forwarded).not.toBe("cus_victim");
     });
 
     it("ignores a caller-supplied customerId on an empty store, minting a fresh customer instead", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         let forwarded: string | undefined = "unset";
         const adapter = fakeAdapter({
@@ -479,7 +499,6 @@ describe("createPayment", () => {
         } as CheckoutRequest);
 
         expect(forwarded).toBe("cus_1");
-        expect(forwarded).not.toBe("cus_victim");
     });
 
     it("starts an unbound checkout, storing no customer, when the adapter can't give the reference one", async () => {
@@ -1567,27 +1586,7 @@ describe("createPayment", () => {
 
         await store.upsertPaymentSession(captured);
 
-        // Stripe's idempotency window: a key seen before replays the original response and issues
-        // nothing. The `refundId` comes back unchanged, which is what identifies it as a replay.
-        const byKey = new Map<string, { amount: bigint; refundId: string }>();
-        const issued: bigint[] = [];
-        const adapter = fakeAdapter({
-            refundPayment: async (input) => {
-                const key = input.idempotencyKey ?? "";
-                const replayed = byKey.get(key);
-
-                if (replayed) {
-                    return { ...captured, refundedAmount: money(replayed.amount, "USD"), refundId: replayed.refundId };
-                }
-
-                const amount = input.amount?.minorUnits ?? captured.capturedAmount.minorUnits;
-
-                issued.push(amount);
-                byKey.set(key, { amount, refundId: `re_${String(issued.length)}` });
-
-                return { ...captured, refundedAmount: money(amount, "USD"), refundId: `re_${String(issued.length)}` };
-            },
-        });
+        const { adapter, issued } = keyedReplayAdapter(captured);
         const payment = createPayment({ adapter, authorize: (referenceId) => referenceId === "user_1", store });
 
         await payment.refundPayment({ amount: money(2000, "USD"), sessionId: "pi_1" });
@@ -1615,25 +1614,7 @@ describe("createPayment", () => {
 
         await store.upsertPaymentSession(captured);
 
-        const byKey = new Map<string, { amount: bigint; refundId: string }>();
-        const issued: bigint[] = [];
-        const adapter = fakeAdapter({
-            refundPayment: async (input) => {
-                const key = input.idempotencyKey ?? "";
-                const replayed = byKey.get(key);
-
-                if (replayed) {
-                    return { ...captured, refundedAmount: money(replayed.amount, "USD"), refundId: replayed.refundId };
-                }
-
-                const amount = input.amount?.minorUnits ?? captured.capturedAmount.minorUnits;
-
-                issued.push(amount);
-                byKey.set(key, { amount, refundId: `re_${String(issued.length)}` });
-
-                return { ...captured, refundedAmount: money(amount, "USD"), refundId: `re_${String(issued.length)}` };
-            },
-        });
+        const { adapter } = keyedReplayAdapter(captured);
         const observer = vi.fn<PaymentObserver>();
         const payment = createPayment({ adapter, authorize: (referenceId) => referenceId === "user_1", observability: observer, store });
 
@@ -1944,8 +1925,6 @@ describe("createPayment", () => {
     });
 
     describe("a refund the provider has not settled yet", () => {
-        const PENDING_MESSAGE = "a refund on this session is still pending; retry once it settles";
-
         const pendingSetup = async (provider: "dodopayments" | "polar" | "stripe", answer: "pending" | "settled" = "pending") => {
             const store = new MemoryPaymentStore();
             const session = { ...paymentSession("user_1"), id: "ord_1", provider };
@@ -2068,8 +2047,6 @@ describe("createPayment", () => {
     });
 
     describe("settlePendingRefund", () => {
-        const PENDING_MESSAGE = "a refund on this session is still pending; retry once it settles";
-
         const settleSetup = async (provider: "dodopayments" | "polar", owner = "user_1", store: MemoryPaymentStore = new MemoryPaymentStore()) => {
             const session = { ...paymentSession(owner), id: "ord_1", provider };
 
@@ -2927,12 +2904,9 @@ describe("createPayment", () => {
     it("carries the orphan 500 through the documented route, which cannot see `handleWebhook`'s Response", async () => {
         expect.assertions(4);
 
-        // The documented wiring: an `httpAction` at the edge forwards the raw body into an
-        // `internalAction`, which calls `handleWebhook` inside the shard. Only JSON crosses
-        // that `ctx.runAction` hop, so the Response — and the deliberate 500 on an orphaned
-        // event — is reconstructed at the edge or lost. It used to be lost: the route
-        // answered `Response.json(result)`, every provider saw 200, and the out-of-order
-        // event was acknowledged, its claim released, never redelivered.
+        // The documented wiring forwards the raw body from an `httpAction` into an `internalAction`
+        // that calls `handleWebhook`. Only JSON crosses `ctx.runAction`, so the edge must rebuild the
+        // status: a 200 on an orphaned event acknowledges it and it is never redelivered.
         const orphan: WebhookAction = {
             eventId: "evt_orphan_route",
             priceId: "price_2",
@@ -2991,10 +2965,7 @@ describe("createPayment", () => {
         const response = await payment.handleWebhook(new Request("https://app.test/payment/webhook", { body: "{}", method: "POST" }));
 
         expect(response.status).toBe(400);
-        // Plan 118: the `LunoraPaymentError` branch now goes through `toErrorBody`
-        // rather than reading `.message` directly — pin that a recognized payment
-        // error still echoes its own message verbatim (no `PaymentErrorCode` is
-        // catalog-marked internal, so this branch never redacts).
+        // A code the error catalog does not mark internal echoes its own message.
         await expect(response.json()).resolves.toEqual({ error: "bad signature" });
     });
 
@@ -3010,10 +2981,6 @@ describe("createPayment", () => {
 
         const response = await payment.handleWebhook(new Request("https://app.test/payment/webhook", { body: "{}", method: "POST" }));
 
-        // `PROVIDER_ERROR` maps to 502 in `LunoraPaymentError`'s own status map —
-        // distinct from `WEBHOOK_SIGNATURE_INVALID`'s 400 above — confirming
-        // `toErrorBody`'s status for this branch tracks `error.status`, not a
-        // hardcoded literal.
         expect(response.status).toBe(502);
         await expect(response.json()).resolves.toEqual({ error: "upstream provider timed out" });
     });
@@ -3021,13 +2988,8 @@ describe("createPayment", () => {
     it("redacts CONFIG_INVALID's message, which names server-side wiring", async () => {
         expect.assertions(2);
 
-        // `LunoraPaymentError` is a `LunoraError` SUBCLASS, and the catalog gate
-        // that keeps every minted code registered could not see subclass mints —
-        // so all six payment codes were unregistered, and `isInternalCode` treats
-        // an unregistered code as client-safe. This 500 therefore echoed "webhook
-        // secret not configured" (and elsewhere the adapter/provider names) to
-        // whoever POSTed the webhook. Registered `internal: true`, the status
-        // still travels and the message does not.
+        // `isInternalCode` treats an unregistered code as client-safe, so this code must be registered
+        // `internal: true`: the status travels, the server-side wiring message does not.
         const adapter = fakeAdapter({
             parseWebhook: async () => {
                 throw new LunoraPaymentError("CONFIG_INVALID", "webhook secret not configured");
@@ -3065,30 +3027,25 @@ describe("createPayment — attach / check / track", () => {
         return { ...subscription(referenceId, "active"), currentPeriodStart: 1000 };
     };
 
-    it("attach defaults mode to subscription", async () => {
+    it.each([
+        { expected: "subscription", mode: undefined },
+        { expected: "payment", mode: "payment" as const },
+    ])("attach forwards mode $expected to the provider", async ({ expected, mode }) => {
         expect.assertions(1);
 
-        const payment = createPayment({ adapter: fakeAdapter(), authorize: () => true, store: new MemoryPaymentStore() });
+        let forwarded: string | undefined;
+        const adapter = fakeAdapter({
+            createCheckout: async (input) => {
+                forwarded = input.mode;
 
-        const result = await payment.attach({ cancelUrl: "https://x/cancel", priceId: "price_1", referenceId: "user_1", successUrl: "https://x/ok" });
-
-        expect(result.url).toMatch(/^https:\/\/pay\.test\/checkout:stripe:[0-9a-f]{64}$/);
-    });
-
-    it("attach honors an explicit one-time payment mode", async () => {
-        expect.assertions(1);
-
-        const payment = createPayment({ adapter: fakeAdapter(), authorize: () => true, store: new MemoryPaymentStore() });
-
-        const result = await payment.attach({
-            cancelUrl: "https://x/cancel",
-            mode: "payment",
-            priceId: "price_1",
-            referenceId: "user_1",
-            successUrl: "https://x/ok",
+                return { id: "cs_1", provider: "stripe", url: "https://pay.test/ok" };
+            },
         });
+        const payment = createPayment({ adapter, authorize: () => true, store: new MemoryPaymentStore() });
 
-        expect(result.url).toMatch(/^https:\/\/pay\.test\/checkout:stripe:[0-9a-f]{64}$/);
+        await payment.attach({ cancelUrl: "https://x/cancel", mode, priceId: "price_1", referenceId: "user_1", successUrl: "https://x/ok" });
+
+        expect(forwarded).toBe(expected);
     });
 
     it("check throws when entitlements are not configured", async () => {
@@ -3287,11 +3244,8 @@ describe("createPayment — attach / check / track", () => {
 
         await payment.track({ featureId: "api_calls", quantity: 30, referenceId: "user_1" });
 
-        // Two isolates reconcile the same reference at once. Under the old
-        // read-then-append-a-delta scheme both read `used = 30` and both appended
-        // their own delta (+20 and +50), landing at 100 — the period double-counted
-        // and `balance = limit - used` wrong. Appending the absolute target makes
-        // the pair resolve to ONE of the two values instead.
+        // Two isolates reconcile at once. Appending the absolute target resolves to one of the two
+        // values; appending per-caller deltas would count both.
         await Promise.all([
             payment.track({ featureId: "api_calls", mode: "set", quantity: 50, referenceId: "user_1" }),
             payment.track({ featureId: "api_calls", mode: "set", quantity: 80, referenceId: "user_1" }),
@@ -4100,14 +4054,7 @@ describe("createPayment — updateSubscription / resumeSubscription", () => {
         await store.upsertSubscription(subscription("user_1", "active"));
         await store.upsertSubscription({ ...subscription("user_1", "canceled"), id: "sub_2", priceId: "price_2" });
 
-        const adapter = fakeAdapter({
-            getSubscriptionStatus: async () => {
-                return { ...subscription("user_1", "active"), id: "sub_2", priceId: "price_2" };
-            },
-            updateSubscription: async (_id, patch) => {
-                return { ...subscription("user_1", "active"), id: "sub_2", priceId: patch.priceId ?? "price_2" };
-            },
-        });
+        const adapter = planMoveAdapter();
         const payment = createPayment({ adapter, authorize: (referenceId) => referenceId === "user_1", store });
 
         await expect(payment.updateSubscription("sub_1", { priceId: "price_2" })).resolves.toMatchObject({ id: "sub_2", state: "active" });
@@ -4244,14 +4191,7 @@ describe("createPayment — updateSubscription / resumeSubscription", () => {
             },
         }) as PaymentStore;
 
-        const adapter = fakeAdapter({
-            getSubscriptionStatus: async () => {
-                return { ...subscription("user_1", "active"), id: "sub_2", priceId: "price_2" };
-            },
-            updateSubscription: async (_id, patch) => {
-                return { ...subscription("user_1", "active"), id: "sub_2", priceId: patch.priceId ?? "price_2" };
-            },
-        });
+        const adapter = planMoveAdapter();
         const payment = createPayment({ adapter, authorize: (referenceId) => referenceId === "user_1", store: failing });
 
         await expect(payment.updateSubscription("sub_1", { priceId: "price_2" })).rejects.toThrow("database unavailable");
@@ -4353,14 +4293,7 @@ describe("createPayment — updateSubscription / resumeSubscription", () => {
             },
         }) as PaymentStore;
 
-        const adapter = fakeAdapter({
-            getSubscriptionStatus: async () => {
-                return { ...subscription("user_1", "active"), id: "sub_2", priceId: "price_2" };
-            },
-            updateSubscription: async (_id, patch) => {
-                return { ...subscription("user_1", "active"), id: "sub_2", priceId: patch.priceId ?? "price_2" };
-            },
-        });
+        const adapter = planMoveAdapter();
         const payment = createPayment({ adapter, authorize: (referenceId) => referenceId === "user_1", store: failing });
 
         const failure = await payment.updateSubscription("sub_1", { priceId: "price_2" }).catch((error: unknown) => error);
@@ -4576,14 +4509,7 @@ describe("createPayment — updateSubscription / resumeSubscription", () => {
             },
         }) as PaymentStore;
 
-        const adapter = fakeAdapter({
-            getSubscriptionStatus: async () => {
-                return { ...subscription("user_1", "active"), id: "sub_2", priceId: "price_2" };
-            },
-            updateSubscription: async (_id, patch) => {
-                return { ...subscription("user_1", "active"), id: "sub_2", priceId: patch.priceId ?? "price_2" };
-            },
-        });
+        const adapter = planMoveAdapter();
         const payment = createPayment({ adapter, authorize: (referenceId) => referenceId === "user_1", store: racing });
 
         await expect(payment.updateSubscription("sub_1", { priceId: "price_2" })).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
@@ -4611,14 +4537,7 @@ describe("createPayment — updateSubscription / resumeSubscription", () => {
             },
         }) as PaymentStore;
 
-        const adapter = fakeAdapter({
-            getSubscriptionStatus: async () => {
-                return { ...subscription("user_1", "active"), id: "sub_2", priceId: "price_2" };
-            },
-            updateSubscription: async (_id, patch) => {
-                return { ...subscription("user_1", "active"), id: "sub_2", priceId: patch.priceId ?? "price_2" };
-            },
-        });
+        const adapter = planMoveAdapter();
         const payment = createPayment({ adapter, authorize: (referenceId) => referenceId === "user_1", store: racing });
 
         await expect(payment.updateSubscription("sub_1", { priceId: "price_2" })).rejects.toMatchObject({ code: "INVALID_TRANSITION" });
@@ -4645,14 +4564,7 @@ describe("createPayment — updateSubscription / resumeSubscription", () => {
             },
         }) as PaymentStore;
 
-        const adapter = fakeAdapter({
-            getSubscriptionStatus: async () => {
-                return { ...subscription("user_1", "active"), id: "sub_2", priceId: "price_2" };
-            },
-            updateSubscription: async (_id, patch) => {
-                return { ...subscription("user_1", "active"), id: "sub_2", priceId: patch.priceId ?? "price_2" };
-            },
-        });
+        const adapter = planMoveAdapter();
         const payment = createPayment({ adapter, authorize: (referenceId) => referenceId === "user_1", store: racing });
 
         await expect(payment.updateSubscription("sub_1", { priceId: "price_2" })).rejects.toMatchObject({ code: "INVALID_TRANSITION" });

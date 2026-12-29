@@ -18,10 +18,7 @@ import type { TableDiff } from "../src/table-diff";
  *     on the way in (at any nesting depth).
  *  2. Values that differ derive different ids.
  *
- * The encoding itself is `JSON.stringify` over a key-sorted copy, so there is no
- * hand-rolled escaping to pin — `JSON.stringify`'s own rules for `undefined`,
- * `NaN`, `-0`, `toJSON`, and string escaping apply unchanged. The sort CHOICE
- * (code unit, not locale) is covered in `apply-diff.test.ts`.
+ * The encoding is `stableWireKey`. The sort choice (code unit, not locale) is covered in `apply-diff.test.ts`.
  */
 
 const diffOf = (data: Record<string, unknown>, id = "d"): TableDiff => {
@@ -172,9 +169,7 @@ describe("derived id determinism", () => {
 
         const data = { name: "alice" };
 
-        // The diff that CARRIED the row is not part of its identity. It used to
-        // be, and since `subscribeToMirror` stamps each frame with `Date.now()`,
-        // a re-emitted un-keyed row landed under a fresh key every frame.
+        // The carrying diff is not part of the identity: `subscribeToMirror` stamps each frame with `Date.now()`.
         expect(derived(data, "diff-a")).toBe(derived(data, "diff-b"));
 
         // Same for a non-string id arriving from untyped wire JSON.

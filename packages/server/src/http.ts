@@ -1,6 +1,6 @@
 import { isLunoraError, LunoraError, resolveDocumentationUrl, toErrorBody } from "@lunora/errors";
 import type { Infer, Validator, ValidatorKind } from "@lunora/values";
-import { ValidationError } from "@lunora/values";
+import { parseValidatorMap, ValidationError } from "@lunora/values";
 import { encodeWire } from "@lunora/wire";
 import type { Context } from "hono";
 import { Hono } from "hono";
@@ -13,7 +13,6 @@ import { isSafeHeaderValue, SSE_HEADERS, SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_MS, 
 import applyOutput from "./apply-output";
 import type { EmptyArgs } from "./builder/index";
 import routeCacheControl from "./cache-control";
-import { parseValidatorMap } from "./functions";
 import { checkedMaxBytes, readRouteBody } from "./route-body";
 import type { ActionCtx as ActionContext, ArgsValidator, InferArgs } from "./types";
 
@@ -253,8 +252,6 @@ const errorResponse = (error: unknown): Response => {
     // through to the rethrow below, which escapes hono as a bare
     // `500 text/plain` — losing the code, status, hint and `data`.
     if (isLunoraError(error)) {
-        // `data` goes out wire-encoded, as an RPC error's does: it is how a 429 tells the caller how long to wait.
-        // Data the codec refuses (a cycle, a class instance) is left out rather than losing the code and status.
         const { body, redacted, status } = toErrorBody(error, {
             encodeData: encodeErrorData,
             fallbackCode: "INTERNAL_SERVER_ERROR",
@@ -1037,8 +1034,6 @@ const buildStreamHandler =
         // Already disconnected before we even started — return an empty body
         // and never construct the pump or run the user handler.
         if (request.signal.aborted) {
-            ac.abort();
-
             return new Response("", { headers: SSE_HEADERS });
         }
 
@@ -1256,15 +1251,6 @@ const httpRoute: HttpRoute = {
     query: makeRouteFactory("QUERY"),
 };
 
-/**
- * True when `value` is safe to use as an HTTP header field-value: no CR, LF, or
- * NUL. Guards against response-header injection / `Headers`-construction throws
- * when reflecting attacker-influenced object metadata (e.g. a stored
- * `Content-Type`). Exported (see the `export {}` at the file end) so an `httpAction`
- * handler can guard a request-derived header value before writing it — the fix the
- * `http_action_response_header_injection` advisor lint points to.
- */
-
 export { httpAction, httpRoute, httpRouter, isHttpRouter, lastEventId, sseEvent };
 
 export type {
@@ -1290,4 +1276,5 @@ export type {
     SseEvent,
 };
 
+// Public so an `httpAction` can guard a request-derived header value: the fix the `http_action_response_header_injection` advisor lint points to.
 export { isSafeHeaderValue } from "../../../shared/sse";

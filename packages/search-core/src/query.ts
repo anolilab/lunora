@@ -2,12 +2,10 @@
  * The query surface of `.searchIndex()`: what a search accepts, how a match is
  * ranked, and how a page of results is addressed.
  *
- * The split from `search-text.ts` is *asked* vs *stored*. That module owns the
- * indexing side — what a token is, what text a companion holds, how far a
- * backfill has progressed — and its decisions are frozen into stored indexes.
- * This one owns the read side, whose decisions are re-made on every query and
- * can change without invalidating anything: the caps, the builder's guards, the
- * ranking, the paging algebra.
+ * The split from `text.ts` is *asked* vs *stored*. That module's decisions are
+ * frozen into stored indexes; the ones here (the caps, the builder's guards, the
+ * ranking, the paging algebra) are re-made on every query and can change without
+ * invalidating anything.
  *
  * Both halves are shared by every backend for the same reason. The two engines
  * execute a search very differently — JS scoring over a JSON blob in the DO, SQL
@@ -76,32 +74,11 @@ export const MAX_SEARCH_FILTERS = 8;
 export const MAX_SEARCH_SCAN = 1024;
 
 /**
- * Split a search string into lowercased alphanumeric tokens. The Unicode
- * `\p{L}\p{N}` class guarantees tokens carry no SQL/FTS metacharacters, so they
- * need no escaping beyond the literal-phrase quoting {@link buildFtsMatch} adds.
- *
- * Repeated terms collapse to one — `.search("text", "cat cat")` is the same
- * query as `.search("text", "cat")` under the AND semantics every path
- * implements. De-duplication keeps the last occurrence so the caller's final
- * term stays final and still gets prefix matching.
- */
-export const tokenizeSearch = (query: string, analyzer: SearchAnalyzer): string[] => analyzer.query(query);
-
-/**
  * The terms `.search()` counts `text` as, on an index declared with `language` (omit it for an index without one):
  * lower-cased, accent-folded, CJK runs split into character pairs, repeats and the language's stopwords removed. A
  * search whose terms number more than {@link MAX_SEARCH_TERMS} is refused, so an app trims its input until they fit.
  */
-export const searchTerms = (text: string, language?: SearchLanguage): string[] => tokenizeSearch(text, createSearchAnalyzer(language));
-
-/**
- * Render tokens as an FTS5 MATCH expression: each token is a quoted literal
- * phrase (neutralizes reserved words), the final token gains a trailing `*` for
- * prefix matching (asterisk outside the quotes), and they AND together so every
- * token must be present — mirroring the fallback scorer's conjunction semantics.
- */
-export const buildFtsMatch = (tokens: ReadonlyArray<string>): string =>
-    tokens.map((token, index) => (index === tokens.length - 1 ? `"${token}"*` : `"${token}"`)).join(" AND ");
+export const searchTerms = (text: string, language?: SearchLanguage): string[] => createSearchAnalyzer(language).query(text);
 
 /**
  * Score a document's analyzed token stream against the query tokens with AND
@@ -110,12 +87,8 @@ export const buildFtsMatch = (tokens: ReadonlyArray<string>): string =>
  * sum of occurrences, giving a coarse term-frequency relevance order — the
  * ranking the inverted index reproduces in SQL as `SUM(occurrences)`.
  *
- * Takes the token array rather than the document text on purpose. The caller
- * (the DO's no-FTS5 fallback scan) already has to analyze the document to know
- * what the other layouts would have stored, so a text-shaped entry point made it
- * join those tokens into a string and re-run the entire fold + match + filter
- * pipeline to split them apart again — per candidate row, up to the scan cap.
- * Pair this with `analyzedSearchTokens`.
+ * Takes `analyzedSearchTokens`'s array, not text, so the scan never joins and
+ * re-tokenizes each candidate document.
  */
 export const scoreTokens = (documentTokens: ReadonlyArray<string>, tokens: ReadonlyArray<string>): number => {
     if (documentTokens.length === 0) {
@@ -252,7 +225,7 @@ export const createSearchBuilder = (stage: SearchStageLike, tableName: string, a
                 );
             }
 
-            const terms = tokenizeSearch(query, analyzer).length;
+            const terms = analyzer.query(query).length;
 
             if (terms > MAX_SEARCH_TERMS) {
                 throw new LunoraError(

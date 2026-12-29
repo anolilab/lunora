@@ -9,6 +9,7 @@
  */
 
 import { toBase64Url } from "./base64";
+import { compareCodeUnits } from "./compare-code-units";
 
 /** Claims a refreshed credential re-issues on every refresh; they say when it was minted and until when, not who it names. */
 const VOLATILE_CLAIMS = new Set(["exp", "expiresAtMs", "iat", "jti", "nbf"]);
@@ -21,7 +22,7 @@ const canonical = (value: unknown): string => {
     if (typeof value === "object" && value !== null) {
         const entries = Object.entries(value as Record<string, unknown>)
             .filter(([, item]) => item !== undefined)
-            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+            .sort(([a], [b]) => compareCodeUnits(a, b));
 
         return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(",")}}`;
     }

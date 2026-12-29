@@ -52,14 +52,14 @@ interface ArchiveFile {
  * Compress the files into one ZIP with DEFLATE. The entry times are the caller's
  * clock, so two runs over the same data give the same bytes.
  */
-const buildArchive = (files: ReadonlyArray<ArchiveFile>, generatedAt: Date, level: 0 | 1 | 6 | 9 = 6): Uint8Array => {
+const buildArchive = (files: ReadonlyArray<ArchiveFile>, generatedAt: Date): Uint8Array => {
     const encoder = new TextEncoder();
-    const entries: Record<string, [Uint8Array, { level: 0 | 1 | 6 | 9; mtime: Date }]> = {};
+    const entries: Record<string, [Uint8Array, { level: 6; mtime: Date }]> = {};
 
     for (const file of files) {
         const data = typeof file.data === "string" ? encoder.encode(file.data) : file.data;
 
-        entries[file.path] = [data, { level, mtime: generatedAt }];
+        entries[file.path] = [data, { level: 6, mtime: generatedAt }];
     }
 
     return zipSync(entries);

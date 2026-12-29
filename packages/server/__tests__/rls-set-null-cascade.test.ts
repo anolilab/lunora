@@ -1,6 +1,3 @@
-import { DatabaseSync } from "node:sqlite";
-
-import type { SqlExec } from "@lunora/shard-engine";
 import { v } from "@lunora/values";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -10,6 +7,7 @@ import { createInProcessRuntime, resolveInProcessIdentity } from "../src/in-proc
 import type { Middleware, Policy } from "../src/index";
 import { definePolicy, forbid, initLunora, rls } from "../src/index";
 import { defineSchema, defineTable } from "../src/schema";
+import nodeSqlExec from "./_helpers/node-sqlite";
 
 /**
  * An `onDelete: "set null"` rewrite of a holder row meets the holder table's update forbids on the row it would store,
@@ -31,18 +29,6 @@ const lunora = initLunora.dataModel<Record<string, never>>().create();
 
 const rlsForTest = (policies: ReadonlyArray<Policy<TestContext>>): Middleware<any, any> =>
     (rls as unknown as (p: ReadonlyArray<Policy<TestContext>>) => Middleware<any, any>)(policies);
-
-const nodeSqlExec = (): SqlExec => {
-    const database = new DatabaseSync(":memory:");
-
-    return {
-        exec: <Row>(query: string, ...params: unknown[]) => {
-            const rows = database.prepare(query).all(...(params as never[])) as Row[];
-
-            return { one: () => rows[0] as Row, [Symbol.iterator]: () => rows[Symbol.iterator](), toArray: () => rows };
-        },
-    };
-};
 
 let runtime: ReturnType<typeof createInProcessRuntime>;
 let raw: FacadeWriterLike;

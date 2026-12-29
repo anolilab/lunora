@@ -19,7 +19,7 @@ const ENDPOINT = "https://test.local/upload";
 const STATE_PREFIX = "_lunora/uploads/";
 const B64 = (value: string): string => Buffer.from(value).toString("base64");
 
-const handlerOver = (bucket: R2UploadBucket) => createUploadHandler({ silent: true, storage: createR2BindingUploadStorage(bucket) });
+const handlerOver = (bucket: R2UploadBucket) => createUploadHandler({ public: true, storage: createR2BindingUploadStorage(bucket) });
 
 type Handler = ReturnType<typeof handlerOver>;
 
@@ -382,31 +382,12 @@ describe(createR2BindingUploadStorage, () => {
         const bytes = pattern(600_000);
         const location = await driver.create(bytes.byteLength);
 
-        let release: (() => void) | undefined;
-        const gate = new Promise<void>((resolve) => {
-            release = resolve;
-        });
-        let pulled = 0;
-        const slowBody = new ReadableStream<Uint8Array>({
-            async pull(controller) {
-                if (pulled === 0) {
-                    pulled += 1;
-                    controller.enqueue(bytes.slice(0, 300_000));
-
-                    return;
-                }
-
-                await gate;
-                controller.enqueue(bytes.slice(300_000));
-                controller.close();
-            },
-        });
-
-        const inFlight = driver.patch(location, 0, slowBody);
+        const paused = pausedBody(bytes.slice(0, 300_000), bytes.slice(300_000));
+        const inFlight = driver.patch(location, 0, paused.body);
 
         // Let the first request take the lease and start reading.
         await vi.waitFor(() => {
-            expect(pulled).toBe(1);
+            expect(paused.pulled()).toBe(1);
         });
 
         // Same isolate: `@visulima/storage`'s TUS handler refuses it before the provider.
@@ -414,7 +395,7 @@ describe(createR2BindingUploadStorage, () => {
         // Another isolate: the provider's lease refuses it.
         await expect(elsewhere.patch(location, 0, bytes)).resolves.toHaveProperty("status", 409);
 
-        release?.();
+        paused.release();
 
         const finished = await inFlight;
 
@@ -431,8 +412,7 @@ describe(createR2BindingUploadStorage, () => {
         const location = await driver.create(bytes.byteLength);
         const id = location.split("/").pop() ?? "";
         const stateKey = `${STATE_PREFIX}${id}.json`;
-        const stored = bucket.objects.get(stateKey);
-        const state = JSON.parse(new TextDecoder().decode(stored?.bytes)) as { upload: Record<string, unknown> };
+        const state = readState(bucket, location);
 
         // A lock left behind by an isolate that never came back.
         state.upload.lock = { expiresAt: Date.now() - 1, token: "dead-writer" };
@@ -582,7 +562,7 @@ describe(createR2BindingUploadStorage, () => {
         expect.hasAssertions();
 
         const bucket = createFakeR2UploadBucket();
-        const handler = createUploadHandler({ protocol: "multipart", silent: true, storage: createR2BindingUploadStorage(bucket) });
+        const handler = createUploadHandler({ protocol: "multipart", public: true, storage: createR2BindingUploadStorage(bucket) });
         const bytes = pattern(70_000);
         const form = new FormData();
 
@@ -641,7 +621,7 @@ describe(createR2BindingUploadStorage, () => {
         const handler = createUploadHandler({
             maxFileSize: 1024 * 1024,
             maxFileSizeFor: () => 10,
-            silent: true,
+            public: true,
             storage: createR2BindingUploadStorage(bucket),
         });
         const created = await handler.fetch(
@@ -665,7 +645,7 @@ describe(createR2BindingUploadStorage, () => {
 
         try {
             const bucket = createFakeR2UploadBucket();
-            const handler = createUploadHandler({ silent: true, storage: createR2BindingUploadStorage(bucket, { expiration: { maxAge: 1 } }) });
+            const handler = createUploadHandler({ public: true, storage: createR2BindingUploadStorage(bucket, { expiration: { maxAge: 1 } }) });
             const driver = tusDriver(handler);
             const location = await driver.create(5, { filename: "a.txt" });
 
@@ -884,10 +864,6 @@ describe(createR2BindingUploadStorage, () => {
 
                 return {
                     ...upload,
-                    abort: upload.abort,
-                    complete: upload.complete,
-                    key: upload.key,
-                    uploadId: upload.uploadId,
                     uploadPart: async (partNumber, value) => {
                         uploads += 1;
 
@@ -970,7 +946,7 @@ describe("chunked REST over the R2 binding", () => {
     });
 
     const chunkedHandlerOver = (bucket: R2UploadBucket): Handler =>
-        createUploadHandler({ protocol: "chunked-rest", silent: true, storage: createR2BindingUploadStorage(bucket) });
+        createUploadHandler({ protocol: "chunked-rest", public: true, storage: createR2BindingUploadStorage(bucket) });
 
     /** The stored object of a chunked-REST upload, keyed by its id. */
     const storedUpload = (bucket: ReturnType<typeof createFakeR2UploadBucket>, location: string) => bucket.objects.get(uploadId(location));
@@ -1213,8 +1189,7 @@ describe("chunked REST over the R2 binding", () => {
             expect(requests.filter((request) => request.startsWith("GET"))).toStrictEqual([]);
         });
 
-        // The client sends one chunk at a time since storage-client 1.0.8, so its chunks arrive in
-        // the order the provider's lease takes them; four in parallel used to race into a 409.
+        // The client sends one chunk at a time, so they arrive in the order the provider's lease takes them.
         it("sends a multi-chunk upload, which arrives intact", async () => {
             expect.hasAssertions();
 

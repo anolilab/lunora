@@ -1,5 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 
+import type { ValidatorLike } from "@lunora/shard-engine";
+
 import type { D1Exec } from "../../src/d1-ctx-db";
 
 /**
@@ -67,4 +69,9 @@ const createD1Exec = (): { close: () => void; ddl: (query: string) => void; exec
     };
 };
 
-export { createD1Exec, FTS5_IN_BUILD };
+/** A NOT NULL column validator of the given kind. */
+const col = (kind: string): ValidatorLike => {
+    return { _meta: { column: { notNull: true } }, kind };
+};
+
+export { col, createD1Exec, FTS5_IN_BUILD };

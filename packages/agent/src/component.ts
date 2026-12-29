@@ -1,7 +1,7 @@
 import { LunoraError } from "@lunora/errors";
 import type { SecretValueHost } from "@lunora/platform";
 import { SecretValueTooLargeError } from "@lunora/platform";
-import type { DatabaseWriter, SchemaExtension, TableDefinition } from "@lunora/server";
+import type { DatabaseReader, DatabaseWriter, SchemaExtension, TableDefinition } from "@lunora/server";
 import { defineSchemaExtension, defineTable, initLunora } from "@lunora/server";
 import type { Infer } from "@lunora/values";
 import { v } from "@lunora/values";
@@ -409,13 +409,11 @@ const agentExtension: SchemaExtension<
 // generated server inside a package), same as the presence component.
 const { mutation, query } = initLunora.dataModel().create();
 
-/**
- * The writer the queue helpers take. Named from `@lunora/server`'s exported
- * `DatabaseWriter` rather than derived through three levels of `Parameters`
- * indexing off the builder — the derivation was correct and told the next
- * reader nothing about what the type actually is.
- */
-type QueueDatabase = DatabaseWriter;
+const threadByKey = (database: DatabaseReader, key: string) =>
+    database
+        .query(THREADS_TABLE)
+        .withIndex("byKey", (q) => q.eq("key", key))
+        .first();
 
 /**
  * The pending approval marker a decision answers, refused unless the call is still awaiting one. Every decision goes
@@ -428,7 +426,7 @@ type QueueDatabase = DatabaseWriter;
  * so more than one match is refused rather than guessed at.
  */
 const pendingApprovalMarker = async (
-    database: QueueDatabase,
+    database: DatabaseWriter,
     threadKey: string,
     instanceId: string,
     toolCallId: string,
@@ -462,7 +460,7 @@ const pendingApprovalMarker = async (
  * Record a thread-scoped approval grant for the tool of the pending marker. The tool name comes from the stored
  * marker row, never from the client, so an approve cannot grant a tool the paused run did not ask for.
  */
-const grantApprovalForThread = async (database: QueueDatabase, threadKey: string, agent: string, marker: Record<string, unknown>): Promise<void> => {
+const grantApprovalForThread = async (database: DatabaseWriter, threadKey: string, agent: string, marker: Record<string, unknown>): Promise<void> => {
     // A marker with no deadline (one written before deadlines were recorded) cannot show its window is still open,
     // so it grants nothing: every marker this code writes carries one.
     if (typeof marker["expiresAt"] !== "number") {
@@ -524,7 +522,7 @@ const ownedSecretThread = (thread: Record<string, unknown> | null, auth: { userI
  * decision already taken, or a double submit) is a CONFLICT, so a late supply
  * stores nothing.
  */
-const pendingSecretMarker = async (database: QueueDatabase, thread: Record<string, unknown>, toolCallId: string): Promise<Record<string, unknown>> => {
+const pendingSecretMarker = async (database: DatabaseWriter, thread: Record<string, unknown>, toolCallId: string): Promise<Record<string, unknown>> => {
     const { instanceId, key: threadKey } = thread as { instanceId?: unknown; key: string };
     const marker =
         typeof instanceId === "string"
@@ -542,7 +540,7 @@ const pendingSecretMarker = async (database: QueueDatabase, thread: Record<strin
 };
 
 /** The request row for one tool call on a thread, or `undefined` (a pre-change thread has none). */
-const secretRequestOf = async (database: QueueDatabase, threadKey: string, toolCallId: string): Promise<Record<string, unknown> | undefined> => {
+const secretRequestOf = async (database: DatabaseWriter, threadKey: string, toolCallId: string): Promise<Record<string, unknown> | undefined> => {
     const request = await database
         .query(REQUESTS_TABLE)
         .withIndex("byThreadCall", (q) => q.eq("threadKey", threadKey).eq("toolCallId", toolCallId))
@@ -557,7 +555,7 @@ const secretRequestOf = async (database: QueueDatabase, threadKey: string, toolC
  * no further turn, so two matches are refused rather than guessed at.
  */
 const pendingSecretRequestForCall = async (
-    database: QueueDatabase,
+    database: DatabaseWriter,
     threadKey: string,
     instanceId: unknown,
     callId: string,
@@ -591,7 +589,7 @@ const secretValueTtlMs = (expiresAt: number, now: number): number => Math.max(AG
  * while the value is being stored. A missing row (a thread paused before this table
  * existed) refuses the same way, so nothing is stored for it.
  */
-const openSecretRequestOrThrow = async (database: QueueDatabase, threadKey: string, toolCallId: string, now: number): Promise<Record<string, unknown>> => {
+const openSecretRequestOrThrow = async (database: DatabaseWriter, threadKey: string, toolCallId: string, now: number): Promise<Record<string, unknown>> => {
     const request = await secretRequestOf(database, threadKey, toolCallId);
 
     if (request?.["status"] !== "pending" || now >= (request["expiresAt"] as number)) {
@@ -634,7 +632,7 @@ const secretWaitHandle = (
  * seq counter until it finishes and hands it over in one mutation.
  */
 const enqueueRun = async (
-    database: QueueDatabase,
+    database: DatabaseWriter,
     args: { agent: string; instanceId: string | undefined; key: string; priorInstanceId: string },
     now: number,
 ): Promise<EnsureThreadOutcome> => {
@@ -686,7 +684,7 @@ const enqueueRun = async (
  * lifecycle (create / continue / replay) and this stays about the policy.
  */
 const applyConcurrencyPolicy = async (
-    database: QueueDatabase,
+    database: DatabaseWriter,
     args: {
         agent: string;
         existingId: string;
@@ -821,7 +819,7 @@ const unstartedSuccessorOf = (thread: Record<string, unknown>, instanceId: strin
  * recognise that replay for what it is.
  */
 const handToNextRun = async (
-    database: QueueDatabase,
+    database: DatabaseWriter,
     thread: Record<string, unknown>,
     finished: { error?: string; instanceId?: string; usage?: Infer<typeof USAGE_VALIDATOR> },
     now: number,
@@ -858,19 +856,12 @@ const handToNextRun = async (
  * End the run that owns `thread`: hand it to the next parked run and return that
  * run's instance id, or write the terminal status when nobody is waiting.
  *
- * Owning the thread is not the same as still running on it. The terminal write
- * leaves `instanceId` naming this run, so a writer that marks the thread live
- * again WITHOUT taking ownership — `agentEnsureThread` dispatched with no
- * `instanceId`, which is what the voice turn and the inbound paths do — leaves a
- * finished run reading as the owner of a thread someone else is holding. Anything
- * parked since then is waiting for that holder, not for this run: waking it would
- * put two writers on the shared `seq` counter, the one thing the queue exists to
- * prevent. Re-applying the terminal status is still right (it is absolute, and the
- * re-dispatch of a completion whose reply was lost has to converge), so only the
- * DEQUEUE is withheld — the holder's own release hands the thread on.
+ * A writer can mark the thread live again WITHOUT taking ownership (see the
+ * `completedInstanceId` column), so a run already marked completed re-applies the
+ * terminal status but does not dequeue: the holder's own release hands the thread on.
  */
 const endOwnedRun = async (
-    database: QueueDatabase,
+    database: DatabaseWriter,
     thread: Record<string, unknown>,
     run: { error?: string; instanceId: string; status: "cancelled" | "error" | "idle"; usage?: Infer<typeof USAGE_VALIDATOR> },
     now: number,
@@ -958,10 +949,7 @@ export const agentComponent = (): AgentComponent => {
         })
         .mutation(async ({ args, ctx: context }): Promise<EnsureThreadOutcome> => {
             const now = Date.now();
-            const existing = await context.db
-                .query(THREADS_TABLE)
-                .withIndex("byKey", (q) => q.eq("key", args.key))
-                .first();
+            const existing = await threadByKey(context.db, args.key);
 
             if (existing) {
                 // The owner is immutable: a run started for a different
@@ -1081,10 +1069,7 @@ export const agentComponent = (): AgentComponent => {
                 return { seq: existing["seq"] as number };
             }
 
-            const thread = await context.db
-                .query(THREADS_TABLE)
-                .withIndex("byKey", (q) => q.eq("key", args.threadKey))
-                .first();
+            const thread = await threadByKey(context.db, args.threadKey);
 
             if (!thread) {
                 throw new Error(`@lunora/agent: cannot append to unknown thread "${args.threadKey}" — run agentEnsureThread first`);
@@ -1171,10 +1156,7 @@ export const agentComponent = (): AgentComponent => {
             usage: v.optional(USAGE_VALIDATOR),
         })
         .mutation(async ({ args, ctx: context }): Promise<void> => {
-            const thread = await context.db
-                .query(THREADS_TABLE)
-                .withIndex("byKey", (q) => q.eq("key", args.key))
-                .first();
+            const thread = await threadByKey(context.db, args.key);
 
             if (!thread || (args.ifInstanceId !== undefined && thread["instanceId"] !== args.ifInstanceId)) {
                 return;
@@ -1210,10 +1192,7 @@ export const agentComponent = (): AgentComponent => {
      * for when that rebuild fails. Internal: the loop is the only reader.
      */
     const agentHistory = query.input({ configKey: v.optional(v.string()), key: v.string() }).query(async ({ args, ctx: context }): Promise<AgentHistory> => {
-        const thread = await context.db
-            .query(THREADS_TABLE)
-            .withIndex("byKey", (q) => q.eq("key", args.key))
-            .first();
+        const thread = await threadByKey(context.db, args.key);
         const summary = thread?.["summary"] as string | null | undefined;
         const through = thread?.["summaryThroughSeq"] as number | null | undefined;
         const rebuiltSeq = thread?.["summaryRebuiltSeq"] as number | null | undefined;
@@ -1249,20 +1228,13 @@ export const agentComponent = (): AgentComponent => {
      * still own the thread, so a second call (after ownership has already moved
      * on) is a no-op rather than a second dequeue that skips someone's turn.
      *
-     * INVARIANT the empty-queue branch rests on. That branch writes the terminal
-     * status but leaves `instanceId` naming this run, so a re-dispatched
-     * completion (the loop's body re-runs on every workflow activation) passes
-     * the ownership check a second time and re-reads the queue. Re-writing the
-     * terminal status then is right — it is absolute and converges — and finding
-     * the queue still empty is not luck: a run can only park here while the
-     * thread is `"running"`/`"awaiting_input"` under a DIFFERENT instance (see
-     * `agentEnsureThread`), and this branch just moved it to a terminal status.
-     * The next run to take the thread stamps its own `instanceId`, which retires
-     * this one. What would break it is a writer that marks the thread live again
-     * WITHOUT taking ownership: the finished run would still read as the owner,
-     * and could hand the thread — and wake — a run parked behind whoever is
-     * actually holding it. Any new such writer needs a stored completion marker
-     * here, because none of the columns this reads would distinguish the two.
+     * INVARIANT: the empty-queue branch writes the terminal status but leaves
+     * `instanceId` naming this run, so a re-dispatched completion re-reads the
+     * queue. It is still empty: a run only parks while the thread is
+     * `"running"`/`"awaiting_input"` under a DIFFERENT instance, and the next
+     * owner stamps its own `instanceId`. A writer that marks the thread live
+     * WITHOUT taking ownership breaks this and needs a stored completion marker
+     * (see the `completedInstanceId` column).
      */
     const agentCompleteRun = mutation
         .input({
@@ -1273,10 +1245,7 @@ export const agentComponent = (): AgentComponent => {
             usage: v.optional(USAGE_VALIDATOR),
         })
         .mutation(async ({ args, ctx: context }): Promise<{ dequeued?: string }> => {
-            const thread = await context.db
-                .query(THREADS_TABLE)
-                .withIndex("byKey", (q) => q.eq("key", args.key))
-                .first();
+            const thread = await threadByKey(context.db, args.key);
 
             if (thread?.["instanceId"] === args.instanceId) {
                 const dequeued = await endOwnedRun(context.db, thread, args, Date.now());
@@ -1363,10 +1332,7 @@ export const agentComponent = (): AgentComponent => {
      * takes nobody else off the queue.
      */
     const agentReleaseThread = mutation.input({ key: v.string() }).mutation(async ({ args, ctx: context }): Promise<RunRelease> => {
-        const thread = await context.db
-            .query(THREADS_TABLE)
-            .withIndex("byKey", (q) => q.eq("key", args.key))
-            .first();
+        const thread = await threadByKey(context.db, args.key);
 
         if (!thread) {
             return {};
@@ -1404,10 +1370,7 @@ export const agentComponent = (): AgentComponent => {
             state: v.any(),
         })
         .mutation(async ({ args, ctx: context }): Promise<void> => {
-            const thread = await context.db
-                .query(THREADS_TABLE)
-                .withIndex("byKey", (q) => q.eq("key", args.key))
-                .first();
+            const thread = await threadByKey(context.db, args.key);
 
             if (!thread) {
                 return;
@@ -1437,16 +1400,13 @@ export const agentComponent = (): AgentComponent => {
     };
 
     // KEEP IN SYNC: the arg/return TYPES of the public queries (here and
-    // `agentPendingApprovals` above) are mirrored by hand into codegen's
+    // `agentPendingApprovals` below) are mirrored by hand into codegen's
     // `syntheticAgentApiFunctions` (emit/api.ts) — codegen cannot statically
     // read this package's types, and only the arg key sets are drift-tested.
     // Changing an input or return shape here means updating the emitted
     // `api.agents.*` reference types there too.
     const agentThread = query.input({ key: v.string() }).query(async ({ args, ctx: context }): Promise<Record<string, unknown> | undefined> => {
-        const thread = await context.db
-            .query(THREADS_TABLE)
-            .withIndex("byKey", (q) => q.eq("key", args.key))
-            .first();
+        const thread = await threadByKey(context.db, args.key);
 
         return readableThread(thread, context.auth);
     });
@@ -1459,10 +1419,7 @@ export const agentComponent = (): AgentComponent => {
     // Same owner gate as agentThread; returns `undefined` when unknown/forbidden
     // or before any state was seeded.
     const agentState = query.input({ key: v.string() }).query(async ({ args, ctx: context }): Promise<Record<string, unknown> | undefined> => {
-        const thread = await context.db
-            .query(THREADS_TABLE)
-            .withIndex("byKey", (q) => q.eq("key", args.key))
-            .first();
+        const thread = await threadByKey(context.db, args.key);
 
         return readableThread(thread, context.auth)?.["state"] as Record<string, unknown> | undefined;
     });
@@ -1473,10 +1430,7 @@ export const agentComponent = (): AgentComponent => {
     const agentMessages = query
         .input({ key: v.string(), limit: v.optional(v.number()) })
         .query(async ({ args, ctx: context }): Promise<Record<string, unknown>[]> => {
-            const thread = await context.db
-                .query(THREADS_TABLE)
-                .withIndex("byKey", (q) => q.eq("key", args.key))
-                .first();
+            const thread = await threadByKey(context.db, args.key);
 
             // Same gate as agentThread: an owned thread's history only answers
             // for its owner; unknown and forbidden are both the empty thread.
@@ -1639,10 +1593,7 @@ export const agentComponent = (): AgentComponent => {
             toolCallId: v.string(),
         })
         .mutation(async ({ args, ctx: context }): Promise<{ resolved: boolean }> => {
-            const thread = await context.db
-                .query(THREADS_TABLE)
-                .withIndex("byKey", (q) => q.eq("key", args.threadKey))
-                .first();
+            const thread = await threadByKey(context.db, args.threadKey);
 
             const readable = readableThread(thread, context.auth);
 
@@ -1697,7 +1648,6 @@ export const agentComponent = (): AgentComponent => {
                     ...(args.decision === "approve_for_thread" ? { scope: "thread" } : {}),
                     ...(args.note === undefined ? {} : { note: args.note }),
                 },
-                // Scoped per tool call — see the doc comment above.
                 type: `agent-approval:${args.approvalSlot}`,
             });
 
@@ -1729,14 +1679,7 @@ export const agentComponent = (): AgentComponent => {
     const agentSupplySecret = mutation
         .input({ secret: v.sensitive(v.string()), threadKey: v.string(), toolCallId: v.string() })
         .mutation(async ({ args, ctx: context }): Promise<{ resolved: boolean }> => {
-            const thread = ownedSecretThread(
-                await context.db
-                    .query(THREADS_TABLE)
-                    .withIndex("byKey", (q) => q.eq("key", args.threadKey))
-                    .first(),
-                context.auth,
-                "supply or decline a secret on it",
-            );
+            const thread = ownedSecretThread(await threadByKey(context.db, args.threadKey), context.auth, "supply or decline a secret on it");
             const store = secretStoreOf(context);
             const pending = await pendingSecretRequestForCall(context.db, args.threadKey, thread["instanceId"], args.toolCallId, Date.now());
             const slot = pending["toolCallId"] as string;
@@ -1803,14 +1746,7 @@ export const agentComponent = (): AgentComponent => {
     const agentDeclineSecret = mutation
         .input({ threadKey: v.string(), toolCallId: v.string() })
         .mutation(async ({ args, ctx: context }): Promise<{ resolved: boolean }> => {
-            const thread = ownedSecretThread(
-                await context.db
-                    .query(THREADS_TABLE)
-                    .withIndex("byKey", (q) => q.eq("key", args.threadKey))
-                    .first(),
-                context.auth,
-                "supply or decline a secret on it",
-            );
+            const thread = ownedSecretThread(await threadByKey(context.db, args.threadKey), context.auth, "supply or decline a secret on it");
             const pending = await pendingSecretRequestForCall(context.db, args.threadKey, thread["instanceId"], args.toolCallId, Date.now());
             const slot = pending["toolCallId"] as string;
             const marker = await pendingSecretMarker(context.db, thread, slot);
@@ -2006,10 +1942,7 @@ export const agentComponent = (): AgentComponent => {
                 args,
                 ctx: context,
             }): Promise<{ createdAt: number; expiresAt: number; label?: string; status: string; toolCallId: string; toolName: string }[]> => {
-                const thread = await context.db
-                    .query(THREADS_TABLE)
-                    .withIndex("byKey", (q) => q.eq("key", args.threadKey))
-                    .first();
+                const thread = await threadByKey(context.db, args.threadKey);
 
                 ownedSecretThread(thread, context.auth, "list its secret requests");
 
@@ -2060,10 +1993,7 @@ export const agentComponent = (): AgentComponent => {
      * lists nothing, so key-guessing leaks nothing.
      */
     const agentApprovalGrants = query.input({ key: v.string() }).query(async ({ args, ctx: context }): Promise<{ createdAt: number; toolName: string }[]> => {
-        const thread = await context.db
-            .query(THREADS_TABLE)
-            .withIndex("byKey", (q) => q.eq("key", args.key))
-            .first();
+        const thread = await threadByKey(context.db, args.key);
 
         if (readableThread(thread, context.auth) === undefined) {
             return [];
@@ -2105,10 +2035,7 @@ export const agentComponent = (): AgentComponent => {
     const agentRevokeApprovalGrant = mutation
         .input({ threadKey: v.string(), toolName: v.string() })
         .mutation(async ({ args, ctx: context }): Promise<{ revoked: boolean }> => {
-            const thread = await context.db
-                .query(THREADS_TABLE)
-                .withIndex("byKey", (q) => q.eq("key", args.threadKey))
-                .first();
+            const thread = await threadByKey(context.db, args.threadKey);
 
             if (readableThread(thread, context.auth) === undefined) {
                 throw new LunoraError("FORBIDDEN", `@lunora/agent: not allowed to revoke approvals on thread "${args.threadKey}"`);
@@ -2173,7 +2100,7 @@ export const agentComponent = (): AgentComponent => {
                 );
             }
 
-            // Fail-closed per-agent gate — see the doc comment. Only an agent
+            // Fail-closed per-agent gate. Only an agent
             // explicitly marked `publicRun: true` may be started over the public
             // RPC boundary; every other agent is refused, so declaring an agent
             // never exposes it to arbitrary clients.
@@ -2199,10 +2126,7 @@ export const agentComponent = (): AgentComponent => {
             // matches or the thread is ownerless). A retry that races the
             // not-yet-written thread row falls through to `handle.run` — the
             // `agentEnsureThread` concurrency guard is the backstop there.
-            const inflight = await context.db
-                .query(THREADS_TABLE)
-                .withIndex("byKey", (q) => q.eq("key", args.threadKey))
-                .first();
+            const inflight = await threadByKey(context.db, args.threadKey);
 
             if (inflight) {
                 const status = inflight["status"] as string;
@@ -2218,19 +2142,13 @@ export const agentComponent = (): AgentComponent => {
                 }
 
                 // A thread's owner is immutable (see agentEnsureThread's owner
-                // gate): an authenticated caller may never (re)start a run on a
-                // thread owned by a DIFFERENT identity. The workflow bootstrap
-                // rejects this too, but only AFTER a workflow instance has been
-                // spawned — so an authenticated caller could amplify billable
-                // compute by targeting known/guessed foreign threadKeys. Reject
-                // here, before `handle.run`, so no doomed instance is started.
-                // The match is EXACT, exactly as the bootstrap's is: a caller
-                // whose token resolves to NO identity (`owner === undefined`)
-                // does not match an owned thread either — admitting it let an
-                // unauthenticated request append to a stranger's history (read
-                // back into the owner's next model turn), burn the owner's
-                // inference budget, and under `onConcurrentRun: "replace"`
-                // terminate the owner's in-flight run.
+                // gate). The workflow bootstrap rejects a foreign caller too, but
+                // only AFTER an instance has spawned, which would let a caller
+                // amplify billable compute against guessed threadKeys, so reject
+                // before `handle.run`. The match is EXACT: an unauthenticated
+                // caller (`owner === undefined`) must not reach an owned thread
+                // (appending to its history, burning the owner's budget, or
+                // terminating its run under `onConcurrentRun: "replace"`).
                 if (inflightOwner !== owner) {
                     throw new LunoraError("FORBIDDEN", `@lunora/agent: thread "${args.threadKey}" belongs to another owner`);
                 }

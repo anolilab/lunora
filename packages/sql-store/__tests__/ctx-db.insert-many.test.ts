@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SqlCtxExec } from "../src/ctx-db";
 import { createSqlCtxDb } from "../src/ctx-db";
 import type { SqlDialect } from "../src/dialect-types";
-import { createSqliteBatchHarness, makeSqliteDialect } from "./_helpers/sqlite";
+import { createSqliteBatchHarness, makeSqliteDialect, recording, rowsOf } from "./_helpers/sqlite";
 
 /**
  * `insertMany` on a `.global()` table: an eligible table's rows go to D1 as multi-row INSERTs in one ordered,
@@ -30,47 +30,6 @@ const notes = (extra: Record<string, unknown> = {}): SchemaLike =>
         },
     }) as never;
 
-/** Every exec call, by kind, and the SQL each statement sent. */
-const recording = (
-    exec: SqlCtxExec,
-    extra: Partial<SqlCtxExec> = {},
-): { calls: { all: number; batch: number; run: number }; exec: SqlCtxExec; reset: () => void; statements: string[] } => {
-    const calls = { all: 0, batch: 0, run: 0 };
-    const statements: string[] = [];
-
-    return {
-        calls,
-        exec: {
-            all: async (query, parameters) => {
-                calls.all += 1;
-                statements.push(query);
-
-                return exec.all(query, parameters);
-            },
-            batch: async (batch) => {
-                calls.batch += 1;
-                statements.push(...batch.map((statement) => statement.sql));
-
-                await (exec.batch as NonNullable<SqlCtxExec["batch"]>)(batch);
-            },
-            run: async (query, parameters) => {
-                calls.run += 1;
-                statements.push(query);
-
-                return exec.run(query, parameters);
-            },
-            ...extra,
-        },
-        reset: () => {
-            calls.all = 0;
-            calls.batch = 0;
-            calls.run = 0;
-            statements.length = 0;
-        },
-        statements,
-    };
-};
-
 const documents = (count: number): Record<string, unknown>[] =>
     Array.from({ length: count }, (_, index) => {
         return { body: `b${String(index)}`, n: index, slug: `s${String(index)}` };
@@ -80,15 +39,6 @@ const isRowInsert =
     (table: string) =>
     (statement: string): boolean =>
         statement.startsWith(`insert into "${table}"`) || statement.startsWith(`INSERT INTO "${table}"`);
-
-/** `node:sqlite` rows have a null prototype; spread them so they compare as plain objects. */
-const rowsOf = (database: ReturnType<typeof createSqliteBatchHarness>["database"], query: string): Record<string, unknown>[] =>
-    database
-        .prepare(query)
-        .all()
-        .map((row) => {
-            return { ...row };
-        });
 
 let harness: ReturnType<typeof createSqliteBatchHarness>;
 

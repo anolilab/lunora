@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // names do to the cache.
 import { createProcedureChargeGate } from "../../x402/src/charge/procedure";
 import { createWorker } from "../src/create-worker";
-import { fakeCache } from "./helpers/edge-cache";
+import { contextWith, fakeCache } from "./helpers/edge-cache";
 
 /**
  * A paid (`.x402`) procedure on the public REST surface. The edge-cache lookup
@@ -77,15 +77,6 @@ const shardReturning = (body: unknown) => {
     };
 };
 
-const collectingContext = () => {
-    const pending: Promise<unknown>[] = [];
-
-    return {
-        context: { passThroughOnException: () => undefined, waitUntil: (promise: Promise<unknown>) => pending.push(promise) },
-        settled: () => Promise.all(pending),
-    };
-};
-
 /** Answer a 402 challenge the way `@x402/fetch` (v2) does: a `PAYMENT-SIGNATURE` header. */
 const paymentSignatureFor = (challenge: Response): string => {
     const required = JSON.parse(atob(challenge.headers.get("payment-required") ?? "")) as { accepts: unknown[]; resource: unknown };
@@ -127,7 +118,7 @@ describe("paid (.x402) procedures on the REST surface", () => {
         const facilitator = stubFacilitator();
         const shard = shardReturning({ premium: "report" });
         const { cache, entries } = fakeCache();
-        const { context, settled } = collectingContext();
+        const { context, settled } = contextWith();
         const worker = createWorker({
             functions: { "reports:premium": { expose: { cache: { maxAge: 60, scope: "private" }, rest: true }, kind: "query", x402: { price: "$0.05" } } },
             restEdgeCache: cache,

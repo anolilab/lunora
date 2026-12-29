@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { createSqlCtxDb } from "../src/ctx-db";
 import type { SqlCtxExec } from "../src/sql-exec";
+import col from "./_helpers/col";
 import { createSqliteHarness, makeSqliteDialect } from "./_helpers/sqlite";
 
 /**
@@ -12,21 +13,17 @@ import { createSqliteHarness, makeSqliteDialect } from "./_helpers/sqlite";
  */
 const dialect = makeSqliteDialect();
 
-const column = (kind: string): ValidatorLike => {
-    return { _meta: { column: { notNull: true } }, kind };
-};
-
 const globalTable = (shape: Record<string, ValidatorLike>, indexes: { fields: string[]; name: string; unique?: boolean }[]): SchemaLike =>
     ({ tables: { notes: { indexes, rankIndexes: [], shape, shardMode: { kind: "global" } } } }) as never;
 
 const schemaWithIndexes = (indexCount: number): SchemaLike => {
-    const shape: Record<string, ValidatorLike> = { slug: column("string") };
+    const shape: Record<string, ValidatorLike> = { slug: col("string") };
     const indexes: { fields: string[]; name: string }[] = [];
 
     for (let index = 0; index < indexCount; index += 1) {
         const field = `f${String(index)}`;
 
-        shape[field] = column("string");
+        shape[field] = col("string");
         indexes.push({ fields: [field], name: `by_${field}` });
     }
 
@@ -86,7 +83,7 @@ describe("case-variant index names in one provisioning pass", () => {
         expect.assertions(3);
 
         // Both declarations fold to `notes_by_slug`: the second is UNIQUE on a different column, so it must replace the first.
-        const schema = globalTable({ slug: column("string"), title: column("string") }, [
+        const schema = globalTable({ slug: col("string"), title: col("string") }, [
             { fields: ["slug"], name: "by_slug" },
             { fields: ["title"], name: "BY_SLUG", unique: true },
         ]);

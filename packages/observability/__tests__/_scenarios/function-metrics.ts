@@ -604,16 +604,11 @@ const runFunctionMetricsScenarios = (factory: () => SqlHarness): void => {
             // "posts:list" as a known path.
             recordFunctionMetric(sql, dispatch({ path: "posts:list" }));
 
-            const original = sql.exec.bind(sql);
-            const seen: string[] = [];
-
-            vi.spyOn(sql, "exec").mockImplementation((query: string, ...parameters: unknown[]) => {
-                seen.push(query);
-
-                return (original as any)(query, ...parameters);
-            });
+            const execSpy = vi.spyOn(sql, "exec");
 
             recordFunctionMetric(sql, dispatch({ path: "posts:list" }));
+
+            const seen = execSpy.mock.calls.map(([query]) => query);
 
             expect(seen.some((query) => query.includes("ALTER TABLE"))).toBe(false);
             expect(seen.some((query) => query.includes("COUNT(*)"))).toBe(false);

@@ -3,14 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import createScheduler from "../src/create-scheduler";
 import { SchedulerDO } from "../src/scheduler-do";
 import type { DurableObjectNamespaceLike, ScheduleRecord } from "../src/types";
+import { post } from "./blocking-scheduler";
 import { createFakeState } from "./fake-state";
-
-const post = (path: string, body: unknown): Request =>
-    new Request(`https://scheduler.internal${path}`, {
-        body: JSON.stringify(body),
-        headers: { "content-type": "application/json" },
-        method: "POST",
-    });
 
 const get = (path: string): Request => new Request(`https://scheduler.internal${path}`, { method: "GET" });
 

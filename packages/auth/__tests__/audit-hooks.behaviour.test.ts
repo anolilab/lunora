@@ -10,19 +10,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { readAuthAuditLog } from "../src/audit";
 import { withAuthAudit } from "../src/audit-hooks";
 import { createAuth } from "../src/create-auth";
-import type { SqlExecutor } from "../src/sql-store";
+import { executorFor } from "./helpers/sqlite-auth-db";
 
 /**
- * Plan 280 S0 — pins the better-auth `1.7.1` after-hook contract that
- * `audit-hooks.ts`'s classifier rewrite depends on, against a REAL better-auth
- * instance (in-memory adapter, no mocks). This suite is a gate: if any pinned
- * assumption below turns out false, the classifier design in the plan changes
- * (or the plan's S1 item stops), per the plan's own §8 STOP condition.
- *
- * Each captured entry mirrors exactly what `audit-hooks.ts`'s `AuditHookContext`
- * reads off the real context — `path`, `context.returned`, `context.newSession`,
- * `context.session`, and (the thing under test) `body` — so the pins are a
- * direct readout of the shape the classifier will see, not a paraphrase of it.
+ * Pins the better-auth `1.7.1` after-hook contract `audit-hooks.ts` depends on, against a real instance:
+ * what the hook reads off the context, and that any non-`undefined` return replaces the endpoint's response.
  */
 
 const SECRET = "x".repeat(32);
@@ -46,15 +38,7 @@ const hasKey = (value: unknown, key: string): boolean => typeof value === "objec
 const sortedKeysOf = (value: unknown): string[] =>
     typeof value === "object" && value !== null ? Object.keys(value).toSorted((a, b) => a.localeCompare(b)) : [];
 
-/**
- * Captures instead of recording, so each pin reads real context. Returns
- * `undefined`, NOT `{}` — see the "hooks.after return value" describe block
- * below: returning a bare `{}` (which is what the shipped `authAuditHook`
- * does today) is a confirmed, severe bug that replaces EVERY hooked
- * endpoint's response body with `{}`. Using the correct (`undefined`) return
- * here keeps the rest of this suite's pins measuring real endpoint behaviour
- * instead of the bug's fallout.
- */
+/** Captures instead of recording, so each pin reads real context. Returns `undefined` to leave the response alone. */
 const capturingAfterHook = (): ReturnType<typeof createAuthMiddleware> =>
     createAuthMiddleware(async (ctx) => {
         captured.push({
@@ -122,7 +106,7 @@ const totpCode = (rawSecretBase32: string): string => {
 };
 /* eslint-enable no-bitwise */
 
-describe("better-auth 1.7.1 after-hook contract (plan 280 S0 gate)", () => {
+describe("better-auth 1.7.1 after-hook contract", () => {
     let database: Record<string, unknown[]>;
 
     beforeEach(() => {
@@ -130,22 +114,6 @@ describe("better-auth 1.7.1 after-hook contract (plan 280 S0 gate)", () => {
         captured = [];
     });
 
-    /**
-     * UNPLANNED, SEVERE FINDING surfaced by this gate (not one of the three
-     * assumptions the plan named, but load-bearing for the whole feature):
-     * `authAuditHook`'s handler ends with `return {};` — its own docblock
-     * justifies this as "must return an object: returning `undefined` would
-     * throw". That justification is FALSE for `1.7.1`, and the `{}` it
-     * returns instead is not inert: `runAfterHooks` (better-auth's
-     * `dispatch.mjs`) treats ANY non-undefined value the handler resolves to
-     * as the endpoint's new response and overwrites `context.context.returned`
-     * with it. A bare `{}` therefore REPLACES every hooked endpoint's real
-     * response body with `{}` on the wire — sign-up, sign-in, everything.
-     * `undefined` does not throw and leaves the response untouched (proven
-     * below on both sides). This is a live production bug in the shipped hook,
-     * independent of the classification rewrite; the fix (S1) is a one-line
-     * change to `audit-hooks.ts`'s trailing `return {};`.
-     */
     describe("hooks.after return value: `{}` clobbers the response, `undefined` does not", () => {
         const bodyOf = async (afterHandler: ReturnType<typeof createAuthMiddleware>): Promise<string> => {
             const database2: Record<string, unknown[]> = seedMemoryDatabase();
@@ -217,14 +185,7 @@ describe("better-auth 1.7.1 after-hook contract (plan 280 S0 gate)", () => {
             expect.assertions(2);
 
             const sqlite = new DatabaseSync(":memory:");
-            const auditExecutor: SqlExecutor = {
-                all: (sql, parameters) => Promise.resolve(sqlite.prepare(sql).all(...(parameters as never[])) as Record<string, unknown>[]),
-                run: (sql, parameters) => {
-                    sqlite.prepare(sql).run(...(parameters as never[]));
-
-                    return Promise.resolve();
-                },
-            };
+            const auditExecutor = executorFor(sqlite);
             const replacement = { replaced: true };
 
             const auth = createAuth(
@@ -264,14 +225,7 @@ describe("better-auth 1.7.1 after-hook contract (plan 280 S0 gate)", () => {
             expect.assertions(1);
 
             const sqlite = new DatabaseSync(":memory:");
-            const auditExecutor: SqlExecutor = {
-                all: (sql, parameters) => Promise.resolve(sqlite.prepare(sql).all(...(parameters as never[])) as Record<string, unknown>[]),
-                run: (sql, parameters) => {
-                    sqlite.prepare(sql).run(...(parameters as never[]));
-
-                    return Promise.resolve();
-                },
-            };
+            const auditExecutor = executorFor(sqlite);
             const options = {
                 // TEST-NET-1 stands in for the proxy network.
                 advanced: { ipAddress: { trustedProxies: ["192.0.2.0/24"] } },

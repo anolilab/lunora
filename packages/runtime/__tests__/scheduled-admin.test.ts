@@ -90,12 +90,23 @@ const recordingScheduler = (): { calls: { body: string; method: string; pathname
     return { calls, idArgs, namespace };
 };
 
+/** An admin-authorised request; a body makes it a POST unless `method` says otherwise. */
+const adminRequest = (path: string, body?: unknown, method = body === undefined ? "GET" : "POST"): Request =>
+    new Request(`https://app.example${path}`, {
+        headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
+        method,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+
+const makeWorker = (schedulerDO?: ShardNamespaceLike, schedulerInstanceName?: string): ReturnType<typeof createWorker> =>
+    createWorker({ adminToken: ADMIN_TOKEN, schedulerDO, schedulerInstanceName, shardDO: noopNamespace });
+
 describe("createWorker — scheduled admin endpoints", () => {
     it("list rejects without a valid admin bearer (403)", async () => {
         expect.assertions(1);
 
         const { namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
         const response = await worker.fetch(new Request("https://app.example/_lunora/admin/scheduled", { method: "GET" }), {}, fakeContext);
 
@@ -105,13 +116,9 @@ describe("createWorker — scheduled admin endpoints", () => {
     it("list reports SCHEDULER_NOT_CONFIGURED when no namespace is bound (400)", async () => {
         expect.assertions(2);
 
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, shardDO: noopNamespace });
+        const worker = makeWorker();
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled", { headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, method: "GET" }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled"), {}, fakeContext);
 
         expect(response.status).toBe(400);
 
@@ -124,13 +131,9 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(4);
 
         const { calls, idArgs, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled", { headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, method: "GET" }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled"), {}, fakeContext);
 
         expect(response.status).toBe(200);
 
@@ -145,13 +148,9 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(1);
 
         const { idArgs, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, schedulerInstanceName: "tenant-a", shardDO: noopNamespace });
+        const worker = makeWorker(namespace, "tenant-a");
 
-        await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled", { headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, method: "GET" }),
-            {},
-            fakeContext,
-        );
+        await worker.fetch(adminRequest("/_lunora/admin/scheduled"), {}, fakeContext);
 
         expect(idArgs).toEqual(["tenant-a"]);
     });
@@ -160,13 +159,9 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(1);
 
         const { namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled", { headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, method: "POST" }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled", undefined, "POST"), {}, fakeContext);
 
         expect(response.status).toBe(405);
     });
@@ -175,7 +170,7 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(2);
 
         const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
         const response = await worker.fetch(new Request("https://app.example/_lunora/admin/scheduled/status", { method: "GET" }), {}, fakeContext);
 
@@ -187,13 +182,9 @@ describe("createWorker — scheduled admin endpoints", () => {
     it("status reports SCHEDULER_NOT_CONFIGURED when no namespace is bound (400)", async () => {
         expect.assertions(2);
 
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, shardDO: noopNamespace });
+        const worker = makeWorker();
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled/status", { headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, method: "GET" }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled/status"), {}, fakeContext);
 
         expect(response.status).toBe(400);
 
@@ -206,13 +197,9 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(4);
 
         const { calls, idArgs, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled/status", { headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, method: "GET" }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled/status"), {}, fakeContext);
 
         expect(response.status).toBe(200);
 
@@ -227,13 +214,9 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(1);
 
         const { idArgs, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, schedulerInstanceName: "tenant-a", shardDO: noopNamespace });
+        const worker = makeWorker(namespace, "tenant-a");
 
-        await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled/status", { headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, method: "GET" }),
-            {},
-            fakeContext,
-        );
+        await worker.fetch(adminRequest("/_lunora/admin/scheduled/status"), {}, fakeContext);
 
         expect(idArgs).toEqual(["tenant-a"]);
     });
@@ -242,13 +225,9 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(1);
 
         const { namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled/status", { headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, method: "POST" }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled/status", undefined, "POST"), {}, fakeContext);
 
         expect(response.status).toBe(405);
     });
@@ -257,17 +236,9 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(3);
 
         const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled/cancel", {
-                body: JSON.stringify({ id: "j1" }),
-                headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
-                method: "POST",
-            }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled/cancel", { id: "j1" }), {}, fakeContext);
 
         expect(response.status).toBe(200);
 
@@ -281,17 +252,9 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(2);
 
         const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled/cancel", {
-                body: JSON.stringify({}),
-                headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
-                method: "POST",
-            }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled/cancel", {}), {}, fakeContext);
 
         expect(response.status).toBe(400);
         expect(calls).toEqual([]);
@@ -301,13 +264,9 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(3);
 
         const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled/dead", { headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, method: "GET" }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled/dead"), {}, fakeContext);
 
         expect(response.status).toBe(200);
 
@@ -321,13 +280,9 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(2);
 
         const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled/history", { headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, method: "GET" }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled/history"), {}, fakeContext);
 
         await expect(response.json()).resolves.toMatchObject({ records: [{ id: "j1", state: "succeeded" }] });
         expect(calls).toEqual([{ body: "", method: "GET", pathname: "/history" }]);
@@ -337,13 +292,9 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(2);
 
         const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled/cron-runs", { headers: { authorization: `Bearer ${ADMIN_TOKEN}` } }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled/cron-runs"), {}, fakeContext);
 
         await expect(response.json()).resolves.toMatchObject({ runs: [{ name: "digest", status: "skipped" }] });
         expect(calls).toEqual([{ body: "", method: "GET", pathname: "/cron/runs" }]);
@@ -353,11 +304,9 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(4);
 
         const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
-        const authorization = `Bearer ${ADMIN_TOKEN}`;
-
-        const hit = await worker.fetch(new Request("https://app.example/_lunora/admin/scheduled/job?id=j1", { headers: { authorization } }), {}, fakeContext);
-        const missing = await worker.fetch(new Request("https://app.example/_lunora/admin/scheduled/job", { headers: { authorization } }), {}, fakeContext);
+        const worker = makeWorker(namespace);
+        const hit = await worker.fetch(adminRequest("/_lunora/admin/scheduled/job?id=j1"), {}, fakeContext);
+        const missing = await worker.fetch(adminRequest("/_lunora/admin/scheduled/job"), {}, fakeContext);
         const anonymous = await worker.fetch(new Request("https://app.example/_lunora/admin/scheduled/job?id=j1"), {}, fakeContext);
 
         await expect(hit.json()).resolves.toMatchObject({ record: { id: "j1", state: "running" } });
@@ -370,13 +319,9 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(1);
 
         const { namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled/dead", { headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, method: "POST" }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled/dead", undefined, "POST"), {}, fakeContext);
 
         expect(response.status).toBe(405);
     });
@@ -385,17 +330,9 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(3);
 
         const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled/dead/retry", {
-                body: JSON.stringify({ id: "j9" }),
-                headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
-                method: "POST",
-            }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled/dead/retry", { id: "j9" }), {}, fakeContext);
 
         expect(response.status).toBe(200);
 
@@ -409,17 +346,9 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(3);
 
         const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled/dead/cancel", {
-                body: JSON.stringify({ id: "j9" }),
-                headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
-                method: "POST",
-            }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled/dead/cancel", { id: "j9" }), {}, fakeContext);
 
         expect(response.status).toBe(200);
 
@@ -433,26 +362,10 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(3);
 
         const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
-        const retry = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled/dead/retry", {
-                body: JSON.stringify({}),
-                headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
-                method: "POST",
-            }),
-            {},
-            fakeContext,
-        );
-        const cancel = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled/dead/cancel", {
-                body: JSON.stringify({}),
-                headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
-                method: "POST",
-            }),
-            {},
-            fakeContext,
-        );
+        const retry = await worker.fetch(adminRequest("/_lunora/admin/scheduled/dead/retry", {}), {}, fakeContext);
+        const cancel = await worker.fetch(adminRequest("/_lunora/admin/scheduled/dead/cancel", {}), {}, fakeContext);
 
         expect(retry.status).toBe(400);
         expect(cancel.status).toBe(400);
@@ -463,7 +376,7 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(1);
 
         const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
         await worker.fetch(
             new Request("https://app.example/_lunora/admin/scheduled/ws", { headers: { authorization: `Bearer ${ADMIN_TOKEN}`, Upgrade: "websocket" } }),
@@ -478,7 +391,7 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(2);
 
         const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
         const response = await worker.fetch(
             new Request(`https://app.example/_lunora/admin/scheduled/ws?token=${ADMIN_TOKEN}`, { headers: { Upgrade: "websocket" } }),
@@ -494,7 +407,7 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(2);
 
         const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
         const response = await worker.fetch(
             new Request("https://app.example/_lunora/admin/scheduled/ws", { headers: { Upgrade: "websocket" } }),
@@ -510,7 +423,7 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(1);
 
         const { namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
         const response = await worker.fetch(
             new Request(`https://app.example/_lunora/admin/scheduled/ws?token=${ADMIN_TOKEN}`, { method: "GET" }),
@@ -525,17 +438,9 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(3);
 
         const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled/pool/release", {
-                body: JSON.stringify({ id: "j1", pool: "mail" }),
-                headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
-                method: "POST",
-            }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled/pool/release", { id: "j1", pool: "mail" }), {}, fakeContext);
 
         expect(response.status).toBe(200);
 
@@ -549,17 +454,9 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(2);
 
         const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/scheduled/pool/release", {
-                body: JSON.stringify({ id: "j1" }),
-                headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
-                method: "POST",
-            }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled/pool/release", { id: "j1" }), {}, fakeContext);
 
         expect(response.status).toBe(400);
         expect(calls).toEqual([]);
@@ -569,7 +466,7 @@ describe("createWorker — scheduled admin endpoints", () => {
         expect.assertions(2);
 
         const { calls, namespace } = recordingScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: namespace, shardDO: noopNamespace });
+        const worker = makeWorker(namespace);
 
         const response = await worker.fetch(
             new Request("https://app.example/_lunora/admin/scheduled/pool/release", {
@@ -629,12 +526,6 @@ describe("scheduler instances", () => {
         };
     };
 
-    const adminRequest = (path: string, body?: unknown): Request =>
-        new Request(`https://app.example${path}`, {
-            headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
-            ...(body === undefined ? {} : { body: JSON.stringify(body), method: "POST" }),
-        });
-
     it("lists every instance, the primary first", async () => {
         expect.assertions(1);
 
@@ -642,7 +533,7 @@ describe("scheduler instances", () => {
 
         scheduler.registered.push("tenant-a", "tenant-b");
 
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: scheduler.namespace, shardDO: noopNamespace });
+        const worker = makeWorker(scheduler.namespace);
         const response = await worker.fetch(adminRequest("/_lunora/admin/scheduled/instances"), {}, fakeContext);
 
         await expect(response.json()).resolves.toStrictEqual({ instances: ["default", "tenant-a", "tenant-b"] });
@@ -652,7 +543,7 @@ describe("scheduler instances", () => {
         expect.assertions(2);
 
         const scheduler = instancedScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: scheduler.namespace, shardDO: noopNamespace });
+        const worker = makeWorker(scheduler.namespace);
         const response = await worker.fetch(new Request("https://app.example/_lunora/admin/scheduled/instances"), {}, fakeContext);
 
         expect(response.status).toBe(403);
@@ -673,7 +564,7 @@ describe("scheduler instances", () => {
         expect.assertions(1);
 
         const scheduler = instancedScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: scheduler.namespace, shardDO: noopNamespace });
+        const worker = makeWorker(scheduler.namespace);
         const url = `/_lunora/admin/scheduled${route}`;
 
         await worker.fetch(adminRequest(`${url}${url.includes("?") ? "&" : "?"}instance=tenant-a`, body), {}, fakeContext);
@@ -689,7 +580,7 @@ describe("scheduler instances", () => {
         expect.assertions(1);
 
         const scheduler = instancedScheduler();
-        const worker = createWorker({ adminToken: ADMIN_TOKEN, schedulerDO: scheduler.namespace, shardDO: noopNamespace });
+        const worker = makeWorker(scheduler.namespace);
 
         await worker.fetch(
             new Request("https://app.example/_lunora/admin/scheduled/ws?instance=tenant-a", {

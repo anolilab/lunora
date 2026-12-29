@@ -10,23 +10,29 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExecutionContextLike, ShardingInfo } from "../src/create-worker";
 import { createWorker } from "../src/create-worker";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
+import { fakeContext, noopNamespace } from "./helpers/admin-fixtures";
 import chunkedBody from "./helpers/chunked-body";
 
-const fakeContext: ExecutionContextLike = {
-    passThroughOnException: () => undefined,
-    waitUntil: () => undefined,
-};
-
-const noopNamespace: ShardNamespaceLike = {
-    get: () => {
-        return { fetch: async () => new Response("not used", { status: 200 }) };
-    },
-    idFromName: (name) => {
-        return { __name: name };
-    },
-};
-
 const ADMIN_TOKEN = "admin-bear";
+
+/** A full coordinator whose every method is an uncalled stub, except those in `overrides`. */
+const coordinatorWith = (overrides: Record<string, unknown> = {}): Record<string, unknown> => {
+    return {
+        fanOut: vi.fn<() => never>(),
+        orchestrateApplyCdc: vi.fn<() => never>(),
+        orchestrateCdcSync: vi.fn<() => never>(),
+        orchestrateExport: vi.fn<() => never>(),
+        orchestrateImport: vi.fn<() => never>(),
+        orchestrateImportSession: vi.fn<() => never>(),
+        orchestrateMigration: vi.fn<() => never>(),
+        orchestrateRank: vi.fn<() => never>(),
+        orchestrateRankPage: vi.fn<() => never>(),
+        orchestrateShardTraffic: vi.fn<() => never>(),
+        registry: {},
+        shardKeysForTables: vi.fn<() => never>(),
+        ...overrides,
+    };
+};
 
 /**
  * A chunked request body that streams just over the 1 MiB `MAX_BODY_BYTES`
@@ -39,20 +45,7 @@ describe("createWorker — admin export endpoint", () => {
         expect.assertions(1);
 
         const worker = createWorker({
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith() as never,
             shardDO: noopNamespace,
         });
 
@@ -74,20 +67,7 @@ describe("createWorker — admin export endpoint", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith() as never,
             shardDO: noopNamespace,
         });
 
@@ -101,20 +81,7 @@ describe("createWorker — admin export endpoint", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith() as never,
             shardDO: noopNamespace,
         });
 
@@ -144,20 +111,7 @@ describe("createWorker — admin export endpoint", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: orchestrateExport as never,
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateExport }) as never,
             shardDO: noopNamespace,
         });
 
@@ -189,22 +143,11 @@ describe("createWorker — admin export endpoint", () => {
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
             listSchemaTables: () => ["users", "posts"],
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
+            queryCoordinator: coordinatorWith({
                 orchestrateExport: vi.fn<() => Promise<unknown>>(async () => {
                     return { failed: 0, ok: 1, shards: [{ rows: [{ doc: { _id: "u1" }, table: "users" }], shardKey: "__root__" }] };
-                }) as never,
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+                }),
+            }) as never,
             shardDO: noopNamespace,
         });
 
@@ -229,22 +172,11 @@ describe("createWorker — admin export endpoint", () => {
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
             listSchemaTables: () => ["users", "settings"],
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
+            queryCoordinator: coordinatorWith({
                 orchestrateExport: vi.fn<() => Promise<unknown>>(async () => {
                     return { failed: 0, ok: 1, shards: [{ rows: [{ doc: { _id: "u1" }, table: "users" }], shardKey: "__root__" }] };
-                }) as never,
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+                }),
+            }) as never,
             resolveTableSharding: (table: string): ShardingInfo | undefined =>
                 table === "settings" ? { mode: { kind: "global" } } : { mode: { kind: "root" } },
             shardDO: noopNamespace,
@@ -281,20 +213,7 @@ describe("createWorker — admin export endpoint", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: orchestrateExport as never,
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateExport }) as never,
             shardDO: noopNamespace,
         });
 
@@ -408,20 +327,7 @@ describe("createWorker — admin export endpoint", () => {
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
             exportGlobals: exportGlobals as never,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: orchestrateExport as never,
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateExport }) as never,
             resolveTableSharding: (table: string): ShardingInfo | undefined =>
                 table === "settings" ? { mode: { kind: "global" } } : { mode: { kind: "root" } },
             shardDO: noopNamespace,
@@ -483,20 +389,7 @@ describe("createWorker — admin import endpoint", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: orchestrateImport as never,
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateImport }) as never,
             shardDO: noopNamespace,
         });
 
@@ -520,20 +413,7 @@ describe("createWorker — admin import endpoint", () => {
         // cancelling out each other's diagnostics is the whole bug.
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: orchestrateImport as never,
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateImport }) as never,
             shardDO: noopNamespace,
         });
 
@@ -570,20 +450,7 @@ describe("createWorker — admin import endpoint", () => {
         // again as an error. Every row here fails, which is where 2N shows up.
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: orchestrateImport as never,
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateImport }) as never,
             // Recognises `users` as global, but no `importGlobals` is wired — so
             // every row lands on the GLOBAL_NOT_CONFIGURED path.
             resolveTableSharding: (): ShardingInfo => {
@@ -621,20 +488,7 @@ describe("createWorker — admin import endpoint", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: orchestrateImport as never,
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateImport }) as never,
             resolveTableSharding: (table: string): ShardingInfo | undefined =>
                 table === "messages" ? { mode: { field: "channelId", kind: "shardBy" } } : { mode: { kind: "root" } },
             shardDO: noopNamespace,
@@ -676,20 +530,7 @@ describe("createWorker — admin import endpoint", () => {
         const importBody = async (lines: ReadonlyArray<unknown>): Promise<{ body: { inserted?: Record<string, number> }; status: number }> => {
             const worker = createWorker({
                 adminToken: ADMIN_TOKEN,
-                queryCoordinator: {
-                    fanOut: vi.fn<() => never>(),
-                    orchestrateApplyCdc: vi.fn<() => never>(),
-                    orchestrateCdcSync: vi.fn<() => never>(),
-                    orchestrateExport: vi.fn<() => never>(),
-                    orchestrateImport: orchestrateImport as never,
-                    orchestrateImportSession: vi.fn<() => never>(),
-                    orchestrateMigration: vi.fn<() => never>(),
-                    orchestrateRank: vi.fn<() => never>(),
-                    orchestrateRankPage: vi.fn<() => never>(),
-                    orchestrateShardTraffic: vi.fn<() => never>(),
-                    shardKeysForTables: vi.fn<() => never>(),
-                    registry: {} as never,
-                },
+                queryCoordinator: coordinatorWith({ orchestrateImport }) as never,
                 resolveTableSharding: (): ShardingInfo => {
                     return { mode: { kind: "root" } };
                 },
@@ -776,20 +617,7 @@ describe("createWorker — admin import endpoint", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: orchestrateImport as never,
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateImport }) as never,
             shardDO: noopNamespace,
         });
 
@@ -821,20 +649,7 @@ describe("createWorker — admin import endpoint", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: orchestrateImport as never,
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateImport }) as never,
             shardDO: noopNamespace,
         });
 
@@ -880,20 +695,7 @@ describe("createWorker — admin import endpoint", () => {
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
             importGlobals: importGlobals as never,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: orchestrateImport as never,
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateImport }) as never,
             resolveTableSharding: (table: string): ShardingInfo | undefined =>
                 table === "settings" ? { mode: { kind: "global" } } : { mode: { kind: "root" } },
             shardDO: noopNamespace,
@@ -936,20 +738,7 @@ describe("createWorker — admin import endpoint", () => {
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
             importGlobals: importGlobals as never,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: orchestrateImport as never,
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateImport }) as never,
             resolveTableSharding: (table: string): ShardingInfo | undefined =>
                 table === "settings" ? { mode: { kind: "global" } } : { mode: { kind: "root" } },
             shardDO: noopNamespace,
@@ -989,20 +778,7 @@ describe("createWorker — admin import endpoint", () => {
             const worker = createWorker({
                 adminToken: ADMIN_TOKEN,
                 importGlobals: importGlobals as never,
-                queryCoordinator: {
-                    fanOut: vi.fn<() => never>(),
-                    orchestrateApplyCdc: vi.fn<() => never>(),
-                    orchestrateCdcSync: vi.fn<() => never>(),
-                    orchestrateExport: vi.fn<() => never>(),
-                    orchestrateImport: orchestrateImport as never,
-                    orchestrateImportSession: vi.fn<() => never>(),
-                    orchestrateMigration: vi.fn<() => never>(),
-                    orchestrateRank: vi.fn<() => never>(),
-                    orchestrateRankPage: vi.fn<() => never>(),
-                    orchestrateShardTraffic: vi.fn<() => never>(),
-                    shardKeysForTables: vi.fn<() => never>(),
-                    registry: {} as never,
-                },
+                queryCoordinator: coordinatorWith({ orchestrateImport }) as never,
                 resolveTableSharding: (table: string): ShardingInfo | undefined =>
                     table === "settings" ? { mode: { kind: "global" } } : { mode: { kind: "root" } },
                 shardDO: noopNamespace,
@@ -1047,20 +823,7 @@ describe("createWorker — admin import endpoint", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: orchestrateImport as never,
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateImport }) as never,
             resolveTableSharding: (table: string): ShardingInfo | undefined =>
                 table === "settings" ? { mode: { kind: "global" } } : { mode: { kind: "root" } },
             shardDO: noopNamespace,
@@ -1089,20 +852,7 @@ describe("createWorker — admin import endpoint", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: orchestrateImport as never,
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                shardKeysForTables: vi.fn<() => never>(),
-                registry: {} as never,
-            },
+            queryCoordinator: coordinatorWith({ orchestrateImport }) as never,
             shardDO: noopNamespace,
         });
 
@@ -1131,20 +881,7 @@ describe("createWorker — admin import endpoint", () => {
             const worker = createWorker({
                 adminToken: ADMIN_TOKEN,
                 importGlobals: importGlobals as never,
-                queryCoordinator: {
-                    fanOut: vi.fn<() => never>(),
-                    orchestrateApplyCdc: vi.fn<() => never>(),
-                    orchestrateCdcSync: vi.fn<() => never>(),
-                    orchestrateExport: vi.fn<() => never>(),
-                    orchestrateImport: orchestrateImport as never,
-                    orchestrateImportSession: vi.fn<() => never>(),
-                    orchestrateMigration: vi.fn<() => never>(),
-                    orchestrateRank: vi.fn<() => never>(),
-                    orchestrateRankPage: vi.fn<() => never>(),
-                    orchestrateShardTraffic: vi.fn<() => never>(),
-                    shardKeysForTables: vi.fn<() => never>(),
-                    registry: {} as never,
-                },
+                queryCoordinator: coordinatorWith({ orchestrateImport }) as never,
                 resolveTableSharding: (table: string): ShardingInfo | undefined =>
                     table === "settings" ? { mode: { kind: "global" } } : { mode: { kind: "root" } },
                 shardDO: noopNamespace,
@@ -1236,20 +973,7 @@ describe("createWorker — admin import endpoint", () => {
             const worker = createWorker({
                 adminToken: ADMIN_TOKEN,
                 importGlobals: importGlobals as never,
-                queryCoordinator: {
-                    fanOut: vi.fn<() => never>(),
-                    orchestrateApplyCdc: vi.fn<() => never>(),
-                    orchestrateCdcSync: vi.fn<() => never>(),
-                    orchestrateExport: vi.fn<() => never>(),
-                    orchestrateImport: orchestrateImport as never,
-                    orchestrateImportSession: vi.fn<() => never>(),
-                    orchestrateMigration: vi.fn<() => never>(),
-                    orchestrateRank: vi.fn<() => never>(),
-                    orchestrateRankPage: vi.fn<() => never>(),
-                    orchestrateShardTraffic: vi.fn<() => never>(),
-                    shardKeysForTables: vi.fn<() => never>(),
-                    registry: {} as never,
-                },
+                queryCoordinator: coordinatorWith({ orchestrateImport }) as never,
                 resolveTableSharding: (table: string): ShardingInfo | undefined =>
                     table === "settings" ? { mode: { kind: "global" } } : { mode: { field: "orgId", kind: "shardBy" } },
                 shardDO: noopNamespace,
@@ -1434,20 +1158,7 @@ describe("backup registry snapshot → admin import", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: orchestrateImport as never,
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateImport }) as never,
             resolveTableSharding: (): ShardingInfo => {
                 return { mode: { kind: "root" } };
             },
@@ -1513,20 +1224,7 @@ describe("import streaming — large body", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: orchestrateImport as never,
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateImport }) as never,
             shardDO: noopNamespace,
         });
 
@@ -1570,20 +1268,7 @@ describe("import streaming — large body", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: orchestrateExport as never,
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateExport }) as never,
             shardDO: noopNamespace,
         });
 
@@ -1597,9 +1282,7 @@ describe("import streaming — large body", () => {
             fakeContext,
         );
 
-        // Read the body incrementally — the test crashes if the runtime
-        // materialises a 10k-row body in memory and the `for await` was added
-        // for nothing.
+        // Read incrementally, so the 10k-row response is never buffered whole.
         let lineCount = 0;
         const reader = response.body!.getReader();
         const decoder = new TextDecoder();
@@ -1658,20 +1341,7 @@ describe("admin sync (CDC streaming export)", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync,
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateCdcSync }) as never,
             shardDO: noopNamespace,
             syncGlobals,
         });
@@ -1710,20 +1380,7 @@ describe("admin sync (CDC streaming export)", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync,
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateCdcSync }) as never,
             shardDO: noopNamespace,
         });
 
@@ -1752,22 +1409,11 @@ describe("admin sync (CDC streaming export)", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
+            queryCoordinator: coordinatorWith({
                 orchestrateCdcSync: async () => {
                     return { failed: 0, ok: 0, shards: [] };
                 },
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            }) as never,
             shardDO: noopNamespace,
         });
 
@@ -1794,20 +1440,7 @@ describe("admin sync (CDC streaming export)", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync,
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateCdcSync }) as never,
             shardDO: noopNamespace,
         });
 
@@ -1858,23 +1491,6 @@ describe("createWorker — jurisdiction pins the export/import fan-out", () => {
                 },
             },
             pinned,
-        };
-    };
-
-    const coordinatorWith = (overrides: Record<string, unknown>): Record<string, unknown> => {
-        return {
-            fanOut: vi.fn<() => never>(),
-            orchestrateApplyCdc: vi.fn<() => never>(),
-            orchestrateCdcSync: vi.fn<() => never>(),
-            orchestrateExport: vi.fn<() => never>(),
-            orchestrateImport: vi.fn<() => never>(),
-            orchestrateImportSession: vi.fn<() => never>(),
-            orchestrateMigration: vi.fn<() => never>(),
-            orchestrateRank: vi.fn<() => never>(),
-            orchestrateRankPage: vi.fn<() => never>(),
-            orchestrateShardTraffic: vi.fn<() => never>(),
-            registry: {},
-            ...overrides,
         };
     };
 
@@ -1954,20 +1570,7 @@ describe("admin apply (CDC replay)", () => {
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
             applyGlobals,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc,
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateApplyCdc }) as never,
             shardDO: noopNamespace,
         });
 
@@ -2003,20 +1606,7 @@ describe("admin apply (CDC replay)", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc,
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateApplyCdc }) as never,
             shardDO: noopNamespace,
         });
 
@@ -2076,20 +1666,7 @@ describe("admin import — a shard the fan-out never reached", () => {
         // slice of the dataset silently missing.
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: partialImport as never,
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateImport: partialImport }) as never,
             shardDO: noopNamespace,
         });
 
@@ -2122,20 +1699,7 @@ describe("admin import — a shard the fan-out never reached", () => {
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: cleanImport as never,
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorWith({ orchestrateImport: cleanImport }) as never,
             shardDO: noopNamespace,
         });
 

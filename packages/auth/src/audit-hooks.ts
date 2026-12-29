@@ -18,7 +18,7 @@ import { createAuthMiddleware, getOAuthState } from "better-auth/api";
 import { onCloudflareEdge } from "../../../shared/on-cloudflare-edge";
 import type { AppendAuthAuditEntry, AppendAuthAuditOptions, AuthAuditEvent, AuthAuditOutcome } from "./audit";
 import { appendAuthAuditEntry } from "./audit";
-import { registerAuditBeforeHook, registerAuditHookConfig, registerAuditRunConfig } from "./audit-hook-configs";
+import { AUDIT_BEFORE_HOOKS, AUDIT_HOOK_CONFIGS, AUDIT_RUN_CONFIGS } from "./audit-hook-configs";
 import type { SqlExecutor } from "./sql-store";
 
 /** Configuration for {@link authAuditHook}. */
@@ -56,7 +56,7 @@ interface AuthAuditHookConfig extends AppendAuthAuditOptions {
  *
  * `body` is the parsed request body better-auth's middleware context exposes
  * as `ctx.body` — pinned present and populated (e.g. `.email`) in the after-hook
- * by `__tests__/audit-hooks.behaviour.test.ts` (plan 280 S0).
+ * by `__tests__/audit-hooks.behaviour.test.ts`.
  */
 interface AuditHookContext {
     body?: Record<string, unknown>;
@@ -293,69 +293,18 @@ const branchEventForPath = (normalized: string): AuthAuditEvent | undefined => {
  * `undefined` for endpoints not worth auditing (session reads, config, …). Match
  * is by suffix so a caller `basePath` prefix (`/api/auth`) never affects it.
  *
- * Sign-in is split by what the endpoint actually DOES (plan 280 §4):
+ * Sign-in is split by what the endpoint does. `/sign-in/social`, `/sign-in/magic-link` and SSO's `/sign-in/sso`
+ * only dispatch (redirect URL or email, nobody authenticated yet), so they are `sign-in-initiated`. Credential
+ * sign-ins, `/callback/` (incl. `/sso/callback/:providerId`), `/magic-link/verify`, the SAML ACS
+ * `/sso/saml2/sp/acs/:providerId` and every `/two-factor/verify-*` issue a session, so they are `sign-in`.
  *
- * - `/sign-in/social`, `/sign-in/magic-link` and `@better-auth/sso`'s
- * `/sign-in/sso` only DISPATCH — the first mints a provider redirect URL, the
- * second sends an email, the third answers `{ url, redirect: true }` pointing
- * at the identity provider's authorization endpoint. Nobody is authenticated
- * yet, so these are `sign-in-initiated`, not `sign-in`. Without the `sso`
- * branch that path fell through to the `/sign-in/` substring below and every
- * SSO redirect mint was recorded as a completed, successful `sign-in` with no
- * actor — in exactly the flow where the "who authenticated" trail matters
- * most.
- * - `/callback/:id` (social + generic-oauth), `/magic-link/verify`,
- * `@better-auth/sso`'s `/sso/saml2/sp/acs/:providerId`, and every
- * `/two-factor/verify-*` (`verify-totp` / `verify-otp` / `verify-backup-code`
- * — all three complete a challenged sign-in the same way) are where a
- * session actually gets issued, so they join credential sign-ins
- * (`/sign-in/email`, `/sign-in/username`, `/sign-in/phone-number`, …) as
- * plain `sign-in`. They were NOT recorded at all before this change.
+ * SAML sign-out needs its own branches: `/sso/saml2/logout/:providerId` (SP-initiated) and
+ * `/sso/saml2/sp/slo/:providerId` (the single-logout receiver) both delete the session without ending in
+ * `/sign-out`. The SAML ACS likewise has no `/callback/` segment.
  *
- * The SAML assertion consumer service needs its own branch because it is the
- * one completion that carries no `/callback/` segment: `processSAMLResponse`
- * validates the assertion, resolves the user and calls `setSessionCookie`, all
- * under `/sso/saml2/sp/acs/:providerId`. Matching neither that substring nor
- * any other branch, it classified as `undefined` — the endpoint that issues
- * every SAML session left no audit row at all.
- *
- * SAML sign-OUT has the mirror-image problem, and two endpoints rather than
- * one. Neither ends in `/sign-out`, and both terminate the local session before
- * redirecting, so both are `sign-out` rather than an initiated event:
- *
- * - `/sso/saml2/logout/:providerId` — SP-initiated. Deletes the SAML session
- * keys, calls `deleteSession` on the current session token and
- * `deleteSessionCookie`, then redirects to the IdP's logout URL.
- * - `/sso/saml2/sp/slo/:providerId` — the SP's single-logout receiver, for the
- * IdP-initiated direction and for the response leg of an SP-initiated one.
- * Both `handleLogoutRequest` and `handleLogoutResponse` call `deleteSession`
- * and `deleteSessionCookie` the same way.
- *
- * Recording the SAML sign-in while leaving these silent is worse than either
- * gap alone: the trail would show a session opening and never closing, so a
- * reader cannot tell "still signed in" from "we stopped watching".
- *
- * There is no dedicated `/oauth2/callback/*` branch because the generic
- * `/callback/` check above already covers it, and covering it is CORRECT: an
- * OAuth callback is a completed sign-in whatever path prefix it arrives on. The
- * same substring also catches `@better-auth/sso`'s `/sso/callback/:providerId`,
- * which is where an SSO sign-in actually completes — `sso` is re-exported from
- * `@lunora/auth/plugins/enterprise`, so that path is live, not hypothetical.
- *
- * Checked against the installed `better-auth` and `@better-auth/*` dist for
- * 1.7.3: generic-oauth registers NO endpoints of its own (there is no
- * `/sign-in/oauth2`) — it registers providers used through the core
- * `/sign-in/social` and `/callback/:id`, and the one dist hit for a literal
- * `/oauth2/callback/` is inside `better-auth/plugins/oauth-popup`, which
- * `plugins.ts` does not re-export — so today the branch fires for the core
- * callback, and stays correct if the other becomes reachable.
- *
- * The plugin endpoints in {@link SUFFIX_EVENTS} are pinned against the installed
- * better-auth by `__tests__/audit-endpoint-coverage.test.ts`, which fails on any
- * endpoint it does not classify, so an upgrade cannot add one silently.
- *
- * The method-keyed rows are checked first, then the exact suffix table {@link SUFFIX_EVENTS},
- * then the substring branches.
+ * The method-keyed rows are checked first, then the exact suffix table {@link SUFFIX_EVENTS}, then the
+ * substring branches. `__tests__/audit-endpoint-coverage.test.ts` fails on any installed better-auth endpoint
+ * that is not classified, so an upgrade cannot add one silently.
  *
  * `method` only matters for {@link METHOD_EVENTS}, the paths that serve a read and a
  * write under one template (SCIM users, OAuth resources). Pass it whenever the verb
@@ -1125,17 +1074,9 @@ const resolveEntryOutcome = (context: AuditHookContext, event: AuthAuditEvent, l
  * the path is not an audited security event. Exported for direct unit testing of
  * the classification/extraction without spinning up better-auth.
  *
- * Does NOT attempt to distinguish a 2FA-challenged credential sign-in from a
- * fully successful one (a `sign-in-challenged` event, as an earlier design for
- * this change proposed) — pinned in `__tests__/audit-hooks.behaviour.test.ts`
- * (plan 280 S0): better-auth runs the APP's own `hooks.after` BEFORE the
- * `twoFactor` plugin's own after-hook that rewrites the response to
- * `{ twoFactorRedirect: true }` and nulls `ctx.context.newSession`. By the time
- * THIS hook runs, `context.returned`/`context.newSession` still reflect the
- * pre-interception, fully-successful sign-in — there is nothing here to detect
- * the challenge from. Distinguishing it would need a different seam (e.g. a
- * plugin-ordered-after-`twoFactor` hook, or reading `twoFactor`'s own
- * database state) and is left to a follow-up.
+ * A 2FA-challenged credential sign-in is recorded as a successful `sign-in`: better-auth runs the app's
+ * `hooks.after` before the `twoFactor` plugin rewrites the response and nulls `newSession`, so this hook
+ * cannot see the challenge.
  */
 const buildAuditEntry = (
     context: AuditHookContext,
@@ -1183,36 +1124,6 @@ const buildAuditEntry = (
  *     hooks: { after: authAuditHook({ executor: d1Executor(env.DB), retention: 100_000 }) },
  * });
  * ```
- *
- * ## Behaviour change (plan 280) — `onRecord`/SIEM consumers keyed on `event` strings, read this
- *
- * | Endpoint                                          | Before              | After                 |
- * | -------------------------------------------------- | ------------------- | --------------------- |
- * | `/sign-in/email` (and other credential sign-ins)  | `sign-in`           | `sign-in` (unchanged) |
- * | `/sign-in/social`                                  | `sign-in`           | `sign-in-initiated`   |
- * | `/sign-in/magic-link`                              | `sign-in`           | `sign-in-initiated`   |
- * | `/callback/:id` (social + generic-oauth)          | _(not recorded)_    | `sign-in`             |
- * | `/magic-link/verify`                               | _(not recorded)_    | `sign-in`             |
- * | `/two-factor/verify-totp` / `-otp` / `-backup-code`| _(not recorded)_    | `sign-in`             |
- * | `/device/token`                                    | `token-refresh`     | `sign-in`             |
- * | `/request-password-reset`, `/forget-password`, `…/forget-password/email-otp`, `…/request-password-reset` | `password-reset` | `password-reset-request` |
- * | Any event in a session that is impersonating another user | actor is the impersonated user, with `actorEmail` | actor is the administrator (`impersonatedBy`), with no `actorEmail`; the impersonated user is `detail.targetUserId` |
- *
- * A caller matching on `event === "sign-in"` now sees FEWER events for
- * `/sign-in/social` and `/sign-in/magic-link` (they never actually authenticated
- * anyone) and MORE events for the four previously-unrecorded completion
- * endpoints — the net effect is a more truthful count, not a strictly larger or
- * smaller one. `sign-in-initiated` is a new event name (open `AuthAuditEvent`
- * union, so no wire/type break, but SIEM rules enumerating event names should
- * add it). A failed sign-in now also carries `targetEmail` (a keyed digest of the
- * attempted address/username) when the request body supplied one — see
- * {@link AppendAuthAuditEntry.targetEmail} — so credential-stuffing attempts can
- * be grouped by target even though they never produce an `actorEmail`.
- *
- * NOT changed: `/sign-in/email` under an active 2FA challenge still records
- * plain `sign-in` / `success` (not a distinct `sign-in-challenged` event) — see
- * {@link buildAuditEntry}'s docblock for why that distinction turned out not to
- * be buildable from this hook.
  */
 const authAuditHook = (config: AuthAuditHookConfig): ReturnType<typeof createAuthMiddleware> => {
     const hook = createAuthMiddleware(async (context) => {
@@ -1222,7 +1133,7 @@ const authAuditHook = (config: AuthAuditHookConfig): ReturnType<typeof createAut
             const instance: unknown = context.context.internalAdapter;
 
             if (typeof instance === "object" && instance !== null) {
-                registerAuditRunConfig(instance, config);
+                AUDIT_RUN_CONFIGS.set(instance, config);
             }
 
             const entry = buildAuditEntry(context, { oauthLink: await oauthLinkOf(context), trustProxyHeaders: config.trustProxyHeaders });
@@ -1244,21 +1155,11 @@ const authAuditHook = (config: AuthAuditHookConfig): ReturnType<typeof createAut
             console.error("@lunora/auth: audit hook failed to record event", error);
         }
 
-        // CRITICAL: return `undefined`, NEVER a bare object. better-auth's after-hook
-        // runner (`dispatch.mjs`'s `runAfterHooks`) treats ANY non-undefined value a
-        // hook resolves to as the endpoint's NEW response and overwrites
-        // `context.context.returned` with it — so a hook that ends `return {};` (this
-        // function's shape until this fix) silently REPLACES every hooked endpoint's
-        // real response body with `{}` on the wire: sign-up, sign-in, everything.
-        // `undefined` does not throw (the opposite of what the old comment here
-        // claimed) and is the true no-op — pinned empirically in
-        // `__tests__/audit-hooks.behaviour.test.ts`'s "hooks.after return value"
-        // suite (plan 280 S0), which reproduces the `{}` clobber and proves
-        // `undefined` leaves the response byte-for-byte equivalent to no hook at all.
+        // Return undefined: better-auth treats any other value from an after hook as the endpoint's new response.
         return undefined;
     });
 
-    registerAuditHookConfig(hook, config);
+    AUDIT_HOOK_CONFIGS.set(hook, config);
 
     return hook;
 };
@@ -1298,7 +1199,7 @@ const authAuditBeforeHook = (): ReturnType<typeof createAuthMiddleware> => {
         return undefined;
     });
 
-    registerAuditBeforeHook(hook);
+    AUDIT_BEFORE_HOOKS.add(hook);
 
     return hook;
 };
@@ -1337,8 +1238,8 @@ const withAuthAudit = <Options extends { hooks?: { after?: unknown; before?: unk
           }
         : audit;
 
-    registerAuditHookConfig(after, config);
-    registerAuditBeforeHook(before);
+    AUDIT_HOOK_CONFIGS.set(after, config);
+    AUDIT_BEFORE_HOOKS.add(before);
 
     return { ...options, hooks: { ...options.hooks, after, before } };
 };
@@ -1349,7 +1250,7 @@ const withAuthAudit = <Options extends { hooks?: { after?: unknown; before?: unk
  * settings up only after an auth request has run your wrapper in the isolate; {@link withAuthAudit} needs neither.
  */
 const registerAuthAuditHook = (hook: object, config: AuthAuditHookConfig): void => {
-    registerAuditHookConfig(hook, config);
+    AUDIT_HOOK_CONFIGS.set(hook, config);
 };
 
 export { authAuditBeforeHook, authAuditHook, buildAuditEntry, eventForPath, registerAuthAuditHook, withAuthAudit };

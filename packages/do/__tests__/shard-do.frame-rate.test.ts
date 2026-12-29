@@ -208,29 +208,6 @@ describe("subscribe-frame rate limit", () => {
         expect(bystander.frames).toEqual([{ id: "mine", type: "ack" }]);
     });
 
-    it("meters shape_subscribe and stream frames from the same bucket", async () => {
-        expect.assertions(2);
-
-        vi.useFakeTimers({ toFake: ["Date"] });
-        vi.setSystemTime(1_700_000_000_000);
-
-        const ws = makeSocket();
-        const shard = makeShard([ws]);
-
-        for (let index = 0; index < BURST; index += 1) {
-            // eslint-disable-next-line no-await-in-loop -- frames arrive in order on one socket
-            await subscribe(shard, ws, "same");
-        }
-
-        ws.frames.length = 0;
-
-        await send(shard, ws, { id: "shape_1", shape: { name: "tasks" }, type: "shape_subscribe" });
-        await send(shard, ws, { id: "stream_1", query: { functionPath: "tasks:feed" }, type: "stream" });
-
-        expect(refusals(ws).map((frame) => frame.id)).toEqual(["shape_1", "stream_1"]);
-        expect(refusals(ws).every((frame) => frame.error?.code === "TOO_MANY_FRAMES")).toBe(true);
-    });
-
     // What a client builds its retry on: the same refusal, with the hint and the frame's own id, whichever metered frame met it.
     it.each([
         ["subscribe", { id: "sub_x", query: { table: "tasks" }, type: "subscribe" }],

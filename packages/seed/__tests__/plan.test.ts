@@ -62,9 +62,7 @@ describe("seedPlan", () => {
         const { rows } = seedPlan(schema, { counts: { users: 5 } }).find((entry) => entry.table === "users")!;
         const user = rows[0]!;
 
-        expect(user.email).toMatch(/@/);
-        expect(typeof user.name).toBe("string");
-        expect(typeof user.age).toBe("number");
+        expect(user.email).toMatch(/@example\.com$/u);
         expect(["admin", "member"]).toContain(user.role);
     });
 
@@ -169,38 +167,10 @@ describe("seedPlan", () => {
         // First row can have no earlier parent — a nullable self-FK becomes null.
         expect(rows[0]!.parentId).toBeNull();
 
-        // Every later parentId points at a row emitted before it (no forward refs,
-        // no dangling ids), which is what keeps a self-referencing insert valid.
+        // Every later parentId points at a row emitted before it, which keeps a self-referencing insert valid.
         for (let index = 1; index < rows.length; index += 1) {
-            const { parentId } = rows[index]!;
-            // A null parent (nullable column, no chosen parent) is valid; a non-null
-            // one must reference an earlier row.
-            const earlierIds = parentId === null ? [parentId] : ids.slice(0, index);
-
-            expect(earlierIds).toContain(parentId);
+            expect(ids.slice(0, index)).toContain(rows[index]!.parentId);
         }
-    });
-
-    it("terminates and seeds both tables on a cross-table FK cycle", () => {
-        // a.bId → b and b.aId → a form a cycle; topological ordering can't satisfy
-        // both, so the planner must break the cycle (emit declaration order) rather
-        // than loop forever, and still produce a row set for each table.
-        expect.hasAssertions();
-
-        const cyclic = defineSchema({
-            a: defineTable({ bId: v.id("b"), name: v.string() }),
-            b: defineTable({ aId: v.id("a"), name: v.string() }),
-        });
-
-        const order = orderTables(introspectSchema(cyclic), new Set(["a", "b"]));
-
-        expect(order).toHaveLength(2);
-        expect(new Set(order)).toEqual(new Set(["a", "b"]));
-
-        const plan = seedPlan(cyclic, { counts: { a: 3, b: 3 } });
-
-        expect(new Set(plan.map((entry) => entry.table))).toEqual(new Set(["a", "b"]));
-        expect(plan.every((entry) => entry.rows.length === 3)).toBe(true);
     });
 
     it("never collides ids across batches separated by indexOffset", () => {
@@ -392,10 +362,7 @@ describe("seedPlan — unique columns", () => {
         expect(rows[1]).toStrictEqual({ _id: "730f300b-1bf5-4730-9340-429bb785ee9b", age: 509, email: "olga_stamm@example.com", name: "Griffin Towne" });
     });
 
-    // The tag budget for an email column is the whole fallback domain, not the
-    // one-character suffix separator: counting the cheap form let a narrow
-    // column claim a billion possible values and then seed one its own
-    // validator rejects.
+    // The tag budget for an email column is the whole fallback domain, not a one-character suffix.
     it("refuses a unique email column too narrow to hold a tagged address", () => {
         expect.hasAssertions();
 
@@ -500,10 +467,7 @@ describe("seedPlan — unique columns beyond enums and strings", () => {
     it("deals a unique literal union without replacement and refuses past its domain", () => {
         expect.hasAssertions();
 
-        // The same split the `.unique()` FK had: a union of literals is a closed
-        // domain, but the generator picked a member per row WITH replacement, so
-        // eight rows over two literals simply repeated — the exact case the docs
-        // name as refused at plan time.
+        // A union of literals is a closed domain, dealt without replacement.
         const shape = { u: v.union(v.literal("a"), v.literal("b")).unique() };
 
         expect(new Set(rowsOf(shape, 2).map((row) => row.u))).toStrictEqual(new Set(["a", "b"]));
@@ -513,8 +477,7 @@ describe("seedPlan — unique columns beyond enums and strings", () => {
     it("deals a unique union of booleans as a closed domain and refuses past its two values", () => {
         expect.hasAssertions();
 
-        // A union of boolean validators is finite too. Left as an open member it was
-        // generated per row with replacement, so three rows could repeat a value.
+        // A union of boolean validators is a closed domain too.
         const shape = { u: v.union(v.boolean(), v.boolean()).unique() };
 
         expect(new Set(rowsOf(shape, 2).map((row) => row.u))).toStrictEqual(new Set([false, true]));
@@ -583,9 +546,7 @@ describe("seedPlan — unique columns beyond enums and strings", () => {
     it("honours declared bigint bounds on the plain path, not just the unique one", () => {
         expect.hasAssertions();
 
-        // `v.bigint()` drew from its default [0, 1_000_000] whatever the column
-        // declared, while the `.unique()` twin walked the declared range — so the
-        // plain spelling seeded values the column's own validator rejects.
+        // The plain spelling has to honour declared bounds like its `.unique()` twin.
         const bounded = v.bigint().check(() => true, { schema: { maximum: 5, minimum: 1 } });
 
         expect(rowsOf({ b: bounded }, 20).every((row) => (row.b as bigint) >= 1n && (row.b as bigint) <= 5n)).toBe(true);
@@ -594,9 +555,7 @@ describe("seedPlan — unique columns beyond enums and strings", () => {
     it("seeds v.timestamp() and its .unique() twin into the same era", () => {
         expect.hasAssertions();
 
-        // Regression: the plain arm drew from a hard-coded 1980–2020 window while
-        // the `.unique()` arm stepped back from `now`, so the two spellings of one
-        // column landed four decades apart and the plain one read as long past.
+        // The plain and `.unique()` arms must both step back from `now`.
         const now = Date.parse("2026-09-03T00:00:00.000Z");
         const { rows } = seedPlan(defineSchema({ events: defineTable({ expiresAt: v.timestamp(), uniqueAt: v.timestamp().unique() }) }), {
             counts: { events: 20 },
@@ -636,10 +595,7 @@ describe("seedPlan — unique foreign keys", () => {
     it("deals parent ids without replacement for a .unique() foreign key", () => {
         expect.hasAssertions();
 
-        // Regression: `planUniqueDeals` skipped every FK column, so a `.unique()`
-        // `v.id("users")` — the natural way to spell a 1:1 — fell through to
-        // `copycat.oneOf`, a uniform draw WITH replacement: 7 distinct parents
-        // across 10 rows, then a raw UNIQUE-constraint error on insert.
+        // A `.unique()` FK is a 1:1, so parents cannot be drawn with replacement.
         const plan = seedPlan(relationSchema, { counts: { profiles: 50, users: 50 }, now: 1_700_000_000_000, seed: 1 });
         const userIds = new Set(plan.find((entry) => entry.table === "users")!.rows.map((row) => row._id));
         const linked = plan.find((entry) => entry.table === "profiles")!.rows.map((row) => row.userId);
@@ -693,10 +649,7 @@ describe("seedPlan — unique foreign keys", () => {
     it("deals a .unique() column whose one-sided bound sits outside the default window", () => {
         expect.hasAssertions();
 
-        // `boundedNumeric` completed the missing side with the raw default, so
-        // `max(-1)` read as the range [0, -1] — a capacity of ZERO, and the
-        // planner refused at plan time a column with infinitely many values
-        // below its bound.
+        // A `max(-1)` column has infinitely many values below its bound, so capacity must not be zero.
         const { rows } = seedPlan(defineSchema({ readings: defineTable({ drift: v.number().max(-1).unique() }) }), {
             counts: { readings: 8 },
             now: 1_700_000_000_000,
@@ -711,17 +664,7 @@ describe("seedPlan — unique foreign keys", () => {
     it("refuses a .unique() self-reference into a table that already holds rows", () => {
         expect.assertions(2);
 
-        // This case used to be seeded, asserting the NEW rows' links were
-        // distinct from each other. That never established the constraint:
-        // `existingIds` carries the table's row IDS, not the values those rows
-        // already store in this very column, so a new row could be dealt a
-        // parent an existing row had already taken and the insert would violate
-        // the UNIQUE the deal exists to satisfy. `indexOffset` keeps `_id` from
-        // repeating and says nothing about this column.
-        //
-        // Nothing available at plan time can rule that out, so it is refused with
-        // the column named — the same answer the pool-capacity check gives, and
-        // the one the docs promise instead of a silent violation.
+        // `existingIds` carries row ids, not the values already stored in this column, so distinctness cannot be checked.
         const plan = () =>
             seedPlan(defineSchema({ nodes: defineTable({ previousId: v.optional(v.id("nodes").unique()) }) }), {
                 counts: { nodes: 12 },

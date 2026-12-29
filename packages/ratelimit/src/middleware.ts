@@ -100,12 +100,7 @@ const resolveKey = <Context>(name: string, context: Context, key: RateLimitMiddl
  * **both** policies — a config bug is never masked as a 503 or silently admitted.
  */
 const rateLimit = <Context>(limiter: LimiterResolver<Context>, name: string, options: RateLimitMiddlewareOptions<Context> = {}): Middleware<Context, Context> =>
-    // Tagged PER-DISPATCH: consuming budget is an effect of the request, not of
-    // the response, so a memoized answer cannot stand in for it. The builder
-    // hoists the mark onto the registered function and the generated
-    // `isCacheableQuery` keeps such a query out of the reactive cache — without
-    // it a hit answers without running this chain at all, and one dispatch's
-    // charge covered every request the memo served.
+    // Per-dispatch: a reactive-cache hit must not skip the charge (see `tagPerDispatchMiddleware`).
     tagPerDispatchMiddleware(async ({ ctx, next }) => {
         let status;
 

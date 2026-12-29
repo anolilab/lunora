@@ -3,17 +3,8 @@ import { describe, expect, it } from "vitest";
 import { defineIdentity, v } from "../src/index";
 
 /**
- * A minimal but SPEC-COMPLETE Standard Schema shape — it declares
- * `~standard.types` (like a real Zod/valibot schema does) rather than the
- * untyped fixture shape from `packages/values/__tests__/v-from.test.ts`, so
- * `v.from()` recovers a concrete `string` output type instead of `unknown`
- * (see `packages/values/__tests__/from.types.test-d.ts` for why the untyped
- * shape would defeat this fixture's purpose: it would make
- * `userId: v.from(...)` fail the compile-time `{ userId: string }` guard for
- * an unrelated reason). Typed structurally rather than against the imported
- * `StandardSchemaV1` interface — `@standard-schema/spec` is a dependency of
- * `@lunora/values`, not of `@lunora/server`, so pnpm's strict `node_modules`
- * won't resolve it from this package's tests.
+ * A spec-complete fake: it declares `~standard.types`, so `v.from()` infers `string` rather than `unknown`. Typed
+ * structurally because `@standard-schema/spec` is not a dependency of this package.
  */
 type FakeStandardSchema<Output> = {
     readonly "~standard": {
@@ -76,11 +67,10 @@ describe("defineIdentity", () => {
     });
 
     it("rejects a claim set whose declared claim has the wrong type", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const result = contract.validate({ tenantId: 42, userId: "user_42" });
 
-        expect(result.ok).toBe(false);
         expect(result).toMatchObject({ ok: false });
     });
 
@@ -129,10 +119,7 @@ describe("defineIdentity", () => {
     it("accepts userId declared with v.from() wrapping a string-output Standard Schema", () => {
         expect.assertions(1);
 
-        // Regression guard for the mistake an earlier version of this plan made:
-        // `v.from` is generic over the wrapped schema, so a string-output schema is a
-        // legitimate `userId: string` and must NOT be rejected — "from" is deliberately
-        // absent from NON_STRING_USER_ID_KINDS (see identity.ts).
+        // A string-output `v.from` is a legitimate `userId`: "from" is absent from NON_STRING_USER_ID_KINDS (identity.ts).
         expect(defineIdentity({ userId: v.from(stringSchema) }).__lunoraIdentity).toBe(true);
     });
 });

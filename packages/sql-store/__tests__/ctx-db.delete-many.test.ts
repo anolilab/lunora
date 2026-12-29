@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { SqlCtxExec } from "../src/ctx-db";
 import { createSqlCtxDb } from "../src/ctx-db";
-import { createSqliteBatchHarness, makeSqliteDialect } from "./_helpers/sqlite";
+import { createSqliteBatchHarness, makeSqliteDialect, recording, rowsOf } from "./_helpers/sqlite";
 
 /**
  * `deleteMany` on a `.global()` table: an eligible table's rows go to D1 as `DELETE … IN` statements in one ordered,
@@ -30,60 +30,10 @@ const notes = (extra: Record<string, unknown> = {}, shape: Record<string, Valida
         },
     }) as never;
 
-/** Every exec call, by kind, and the SQL each statement sent. */
-const recording = (
-    exec: SqlCtxExec,
-    extra: Partial<SqlCtxExec> = {},
-): { calls: { all: number; batch: number; run: number }; exec: SqlCtxExec; reset: () => void; statements: string[] } => {
-    const calls = { all: 0, batch: 0, run: 0 };
-    const statements: string[] = [];
-
-    return {
-        calls,
-        exec: {
-            all: async (query, parameters) => {
-                calls.all += 1;
-                statements.push(query);
-
-                return exec.all(query, parameters);
-            },
-            batch: async (batch) => {
-                calls.batch += 1;
-                statements.push(...batch.map((statement) => statement.sql));
-
-                await (exec.batch as NonNullable<SqlCtxExec["batch"]>)(batch);
-            },
-            run: async (query, parameters) => {
-                calls.run += 1;
-                statements.push(query);
-
-                return exec.run(query, parameters);
-            },
-            ...extra,
-        },
-        reset: () => {
-            calls.all = 0;
-            calls.batch = 0;
-            calls.run = 0;
-            statements.length = 0;
-        },
-        statements,
-    };
-};
-
 const documents = (count: number): Record<string, unknown>[] =>
     Array.from({ length: count }, (_, index) => {
         return { body: `b${String(index)}`, n: index };
     });
-
-/** `node:sqlite` rows have a null prototype; spread them so they compare as plain objects. */
-const rowsOf = (database: ReturnType<typeof createSqliteBatchHarness>["database"], query: string): Record<string, unknown>[] =>
-    database
-        .prepare(query)
-        .all()
-        .map((row) => {
-            return { ...row };
-        });
 
 const isBatchedDelete = (statement: string): boolean => statement.startsWith(`DELETE FROM "notes" WHERE "id" IN`);
 
@@ -209,49 +159,13 @@ describe("createSqlCtxDb deleteMany", () => {
     const deleteTrigger = (timing: string): Record<string, unknown> => {
         return { triggerMap: { t: { handler: async () => undefined, op: "delete", timing } } };
     };
-    const ineligible: [string, SchemaLike, (base: SqlCtxExec) => Partial<SqlCtxExec>][] = [
-        [
-            "a before-delete trigger",
-            notes(deleteTrigger("before")),
-            () => {
-                return {};
-            },
-        ],
-        [
-            "an after-delete trigger",
-            notes(deleteTrigger("after")),
-            () => {
-                return {};
-            },
-        ],
-        [
-            "an aggregate index",
-            notes({ aggregateIndexes: [{ by: ["body"], name: "count_by_body", on: "notes", op: "count" }] }),
-            () => {
-                return {};
-            },
-        ],
-        [
-            "a rank index",
-            notes({ rankIndexes: [{ name: "byN", on: "notes", sortBy: [{ direction: "desc", field: "n" }] }] }),
-            () => {
-                return {};
-            },
-        ],
-        [
-            "a search index",
-            notes({ searchIndexes: [{ field: "body", name: "by_body" }] }),
-            () => {
-                return {};
-            },
-        ],
-        [
-            "soft delete",
-            notes({ softDeleteMode: { field: "deletedAt" } }, { deletedAt: optionalNumber }),
-            () => {
-                return {};
-            },
-        ],
+    const ineligible: [string, SchemaLike, ((base: SqlCtxExec) => Partial<SqlCtxExec>)?][] = [
+        ["a before-delete trigger", notes(deleteTrigger("before"))],
+        ["an after-delete trigger", notes(deleteTrigger("after"))],
+        ["an aggregate index", notes({ aggregateIndexes: [{ by: ["body"], name: "count_by_body", on: "notes", op: "count" }] })],
+        ["a rank index", notes({ rankIndexes: [{ name: "byN", on: "notes", sortBy: [{ direction: "desc", field: "n" }] }] })],
+        ["a search index", notes({ searchIndexes: [{ field: "body", name: "by_body" }] })],
+        ["soft delete", notes({ softDeleteMode: { field: "deletedAt" } }, { deletedAt: optionalNumber })],
         [
             "a relation with an onDelete action pointing at it",
             notes(
@@ -266,9 +180,6 @@ describe("createSqlCtxDb deleteMany", () => {
                     },
                 },
             ),
-            () => {
-                return {};
-            },
         ],
         [
             "an exec with a transaction",
@@ -311,7 +222,7 @@ describe("createSqlCtxDb deleteMany", () => {
                 rows: rowsOf(database, `SELECT * FROM "notes" ORDER BY "n"`),
             };
         };
-        const { exec, reset, statements } = recording(harness.exec, extra(harness.exec));
+        const { exec, reset, statements } = recording(harness.exec, extra?.(harness.exec));
         const writer = make(exec);
         const ids: string[] = [];
 
@@ -327,7 +238,7 @@ describe("createSqlCtxDb deleteMany", () => {
         const single = createSqliteBatchHarness();
 
         try {
-            const reference = make({ ...single.exec, ...extra(single.exec) });
+            const reference = make({ ...single.exec, ...extra?.(single.exec) });
 
             for (const document of documents(5)) {
                 // eslint-disable-next-line no-await-in-loop -- the per-row reference, in order

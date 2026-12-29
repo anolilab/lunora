@@ -317,15 +317,4 @@ describe("sqliteVectorStore", () => {
         expect(inB).toHaveLength(1);
         expect(inA[0]?.metadata).toStrictEqual({ orgId: "a" });
     });
-
-    it("accepts a wide embedding model Vectorize could not hold", async () => {
-        expect.assertions(1);
-
-        const shared = store();
-        const wide = { modelId: "bag-embed" } as unknown as EmbeddingModel;
-        const docs = defineRag({ allowSharedNamespace: true, embeddingModel: wide, index: "docs", store: () => shared });
-
-        // maxDimensions is false, so no ceiling check runs at all.
-        await expect(docs({}).index({ id: "a", text: "hello world" })).resolves.toMatchObject({ chunks: 1 });
-    });
 });

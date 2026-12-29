@@ -83,10 +83,6 @@ const eventDefinitionProblem = (value: unknown): string | undefined => {
  * ```
  */
 const defineWorkflowEvent = <Payload>(type: string, payload: Validator<Payload>): WorkflowEventDefinition<Payload> => {
-    if (typeof type !== "string" || type.length === 0) {
-        throw new TypeError("defineWorkflowEvent: `type` must be a non-empty string (the wire event type)");
-    }
-
     const problem = eventDefinitionProblem({ isLunoraWorkflowEvent: true, payload, type });
 
     if (problem !== undefined) {
@@ -96,11 +92,7 @@ const defineWorkflowEvent = <Payload>(type: string, payload: Validator<Payload>)
     return { isLunoraWorkflowEvent: true, payload, type };
 };
 
-/**
- * True when a value is usable as an event definition. The brand alone is not the
- * test: the predicate hands the caller a `type` and a `payload.parse`, so it checks
- * for both (and for the reserved namespace) rather than trusting a public boolean.
- */
+/** True when a value is usable as an event definition: the brand and both fields are checked. */
 const isWorkflowEventDefinition = (value: unknown): value is WorkflowEventDefinition => eventDefinitionProblem(value) === undefined;
 
 export { defineWorkflowEvent, eventDefinitionProblem, isWorkflowEventDefinition, RESERVED_EVENT_TYPE_PREFIX };

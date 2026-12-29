@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createFacilitatorClient } from "../src/facilitator";
+import { requestUrl } from "./workerd/_facilitator";
 
 /** CDP's hosted facilitator base, as documented; the client appends `/verify` and `/settle`. */
 const CDP_BASE = "https://api.cdp.coinbase.com/platform/v2/x402";
@@ -22,18 +23,10 @@ const payload = {
     x402Version: 2,
 } as const;
 
-const urlOf = (input: RequestInfo | URL): string => {
-    if (typeof input === "string") {
-        return input;
-    }
-
-    return input instanceof URL ? input.href : input.url;
-};
-
 /** Records each facilitator request and answers the hosted routes with a canned body. */
 const stubHostedFacilitator = (responses: Record<string, unknown>) => {
     const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>((input) => {
-        const url = urlOf(input);
+        const url = requestUrl(input);
         const route = url.slice(CDP_BASE.length + 1);
         const body = responses[route];
 

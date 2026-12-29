@@ -7,17 +7,16 @@ import { defineSchema, defineTable } from "@lunora/server";
 import { v } from "@lunora/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { convertAuthDatesOnce as exportedConvertAuthDatesOnce, prepareAuthData as exportedPrepareAuthData } from "../src";
 import { lunoraD1Adapter } from "../src/adapter";
 import { prepareAuthData } from "../src/auth-data";
 import type { LunoraAuth, LunoraAuthOptions } from "../src/create-auth";
 import { createAuth, resolveAuthOptions } from "../src/create-auth";
-import { convertAuthDatesOnce } from "../src/dates";
 import { inviteOnly } from "../src/invite-only";
 import { admin } from "../src/plugins";
 import authTables from "../src/schema";
 import type { SqlExecutor } from "../src/sql-store";
 import { d1Executor } from "../src/sql-store";
+import { fakeD1 } from "./helpers/sqlite-auth-db";
 
 vi.mock(import("@better-auth/core/db/internal"), async (importOriginal) => {
     const actual = await importOriginal();
@@ -49,42 +48,6 @@ const schema = defineSchema(
         ]),
     ),
 );
-
-/** A D1 binding over a real `node:sqlite` database: statements execute, so a missing table fails as it does on D1. */
-const fakeD1 = (database: DatabaseSync) => {
-    const statement = (query: string, values: unknown[] = []) => {
-        return {
-            all: async (): Promise<{ results: Record<string, unknown>[] }> => {
-                return { results: database.prepare(query).all(...(values as never[])) };
-            },
-            bind: (...bound: unknown[]) => statement(query, bound),
-            query,
-            run: async (): Promise<void> => {
-                database.prepare(query).run(...(values as never[]));
-            },
-            values,
-        };
-    };
-
-    return {
-        batch: async (statements: { query: string; values: unknown[] }[]): Promise<void> => {
-            database.exec("BEGIN");
-
-            try {
-                for (const { query, values } of statements) {
-                    database.prepare(query).run(...(values as never[]));
-                }
-
-                database.exec("COMMIT");
-            } catch (error) {
-                database.exec("ROLLBACK");
-
-                throw error;
-            }
-        },
-        prepare: (query: string) => statement(query),
-    };
-};
 
 const provisionSchema = async (executor: SqlExecutor): Promise<void> => runD1GlobalTableMigrations(executor, schema as never);
 
@@ -202,12 +165,6 @@ describe("prepareAuthData — the data steps without better-auth's migrator", ()
     afterEach(() => {
         vi.restoreAllMocks();
         database.close();
-    });
-
-    it("is exported with the marker-based date conversion from the package entry", () => {
-        expect.hasAssertions();
-        expect(exportedPrepareAuthData).toBe(prepareAuthData);
-        expect(exportedConvertAuthDatesOnce).toBe(convertAuthDatesOnce);
     });
 
     it("provisions, then converts ISO dates and fills the canonical email, once per isolate", async () => {

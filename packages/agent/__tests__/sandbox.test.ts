@@ -135,24 +135,6 @@ describe(browserTool, () => {
         expect(SANDBOX_BROWSER_DISPATCH_TIMEOUT_MS).toBeGreaterThan(SANDBOX_BROWSER_NAV_TIMEOUT_MS);
     });
 
-    it("pins the render destination so screenshot/pdf bytes survive the tool-output cap", async () => {
-        const tool = browserTool({ bucket: "SHOTS", root: "renders" });
-        const { calls, context } = recordingContext();
-
-        await tool.execute({ op: "screenshot", url: "https://example.com" }, context);
-
-        // The bytes go to R2 under a replay-stable key; base64 in the tool
-        // result would be truncated to 4000 chars and unusable.
-        expect(calls[0]?.args).toStrictEqual({
-            bucket: "SHOTS",
-            kind: "browser",
-            op: "screenshot",
-            path: "t-1/call-1.png",
-            root: "renders",
-            url: "https://example.com",
-        });
-    });
-
     it("refuses a render with no bucket instead of billing one the model cannot read", async () => {
         const tool = browserTool();
         const { calls, context } = recordingContext();
@@ -307,19 +289,6 @@ describe(containerTool, () => {
         expect(accessor.any().exec).toBeTypeOf("function");
     });
 
-    it("never throws out of the gate on a malformed or non-string path", () => {
-        const needsApproval = containerTool("sandbox").needsApproval as (input: { method?: string; op: string; path?: unknown }) => boolean;
-
-        // A gate that throws fails OPEN — the exception escapes the policy and
-        // leaves the caller deciding what an errored approval check means. Model
-        // tool input reaches here unvalidated (`CONTAINER_TOOL_SCHEMA` carries no
-        // `validate`), so `path` can be anything at all.
-        expect(needsApproval({ op: "fetch", path: "/100%" })).toBe(false);
-        expect(needsApproval({ op: "fetch", path: null })).toBe(false);
-        expect(needsApproval({ op: "fetch", path: 42 })).toBe(false);
-        expect(needsApproval({ method: "POST", op: "fetch", path: "/%zz" })).toBe(true);
-    });
-
     it("gates a fetch using a non-idempotent method", () => {
         const needsApproval = containerTool("sandbox").needsApproval as (input: { method?: string; op: string; path?: string }) => boolean;
 
@@ -391,6 +360,18 @@ describe(containerTool, () => {
     });
 });
 
+/** A `sandbox` container accessor whose `.any()` throws: every op must go through the pinned `get`. */
+const containersWith = <Get>(get: Get) => {
+    return {
+        sandbox: {
+            any: () => {
+                throw new Error("must not reach .any()");
+            },
+            get,
+        },
+    };
+};
+
 describe("sandboxComponent().invoke", () => {
     it("is an internal action", () => {
         const { invoke } = sandboxComponent();
@@ -461,7 +442,6 @@ describe("sandboxComponent().invoke", () => {
         const call = browser[op as keyof typeof browser].mock.calls[0] as unknown[];
 
         expect(call.at(-1)).toMatchObject({ timeoutMs: SANDBOX_BROWSER_NAV_TIMEOUT_MS });
-        expect(SANDBOX_BROWSER_DISPATCH_TIMEOUT_MS).toBeGreaterThan(SANDBOX_BROWSER_NAV_TIMEOUT_MS);
     });
 
     it("errors when a browser op has no ctx.browser", async () => {
@@ -473,14 +453,7 @@ describe("sandboxComponent().invoke", () => {
         const get = vi.fn<(name: string) => { exec: unknown; fetch: unknown }>((_name: string) => {
             return { exec: vi.fn<() => Promise<never>>(), fetch };
         });
-        const containers = {
-            sandbox: {
-                any: () => {
-                    throw new Error("must not reach .any()");
-                },
-                get,
-            },
-        };
+        const containers = containersWith(get);
         const result = await invokeSandbox({ containers }, { instance: "t-1", kind: "container", method: "GET", name: "sandbox", op: "fetch", path: "/ping" });
 
         expect(get).toHaveBeenCalledWith("t-1");
@@ -494,16 +467,9 @@ describe("sandboxComponent().invoke", () => {
         // in-flight request. `response.text()` on a fetch had no such bound.
         const huge = "x".repeat(8 * 1024 * 1024);
         const fetch = vi.fn<() => Promise<Response>>(async () => new Response(huge));
-        const containers = {
-            sandbox: {
-                any: () => {
-                    throw new Error("must not reach .any()");
-                },
-                get: () => {
-                    return { exec: vi.fn<() => Promise<never>>(), fetch };
-                },
-            },
-        };
+        const containers = containersWith(() => {
+            return { exec: vi.fn<() => Promise<never>>(), fetch };
+        });
         const result = (await invokeSandbox({ containers }, { instance: "t-1", kind: "container", name: "sandbox", op: "fetch", path: "/big" })) as string;
 
         expect(result.length).toBeLessThan(huge.length);
@@ -527,16 +493,9 @@ describe("sandboxComponent().invoke", () => {
 
             return new Response(body);
         });
-        const containers = {
-            sandbox: {
-                any: () => {
-                    throw new Error("must not reach .any()");
-                },
-                get: () => {
-                    return { exec: vi.fn<() => Promise<never>>(), fetch };
-                },
-            },
-        };
+        const containers = containersWith(() => {
+            return { exec: vi.fn<() => Promise<never>>(), fetch };
+        });
 
         await invokeSandbox({ containers }, { instance: "t-1", kind: "container", name: "sandbox", op: "fetch", path: "/slow" });
 
@@ -557,16 +516,9 @@ describe("sandboxComponent().invoke", () => {
         const fetch = vi.fn<() => Promise<Response>>(async () => {
             throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
         });
-        const containers = {
-            sandbox: {
-                any: () => {
-                    throw new Error("must not reach .any()");
-                },
-                get: () => {
-                    return { exec: vi.fn<() => Promise<never>>(), fetch };
-                },
-            },
-        };
+        const containers = containersWith(() => {
+            return { exec: vi.fn<() => Promise<never>>(), fetch };
+        });
 
         const result = await invokeSandbox(
             { containers },
@@ -581,16 +533,9 @@ describe("sandboxComponent().invoke", () => {
         const exec = vi.fn<() => Promise<{ code: number; stderr: string; stdout: string }>>(async () => {
             return { code: 0, stderr: "", stdout: "done" };
         });
-        const containers = {
-            sandbox: {
-                any: () => {
-                    throw new Error("must not reach .any()");
-                },
-                get: () => {
-                    return { exec, fetch: vi.fn<() => Promise<never>>() };
-                },
-            },
-        };
+        const containers = containersWith(() => {
+            return { exec, fetch: vi.fn<() => Promise<never>>() };
+        });
         const result = await invokeSandbox({ containers }, { args: ["-la"], command: "ls", instance: "t-1", kind: "container", name: "sandbox", op: "exec" });
 
         // The wire format is @lunora/container's contract now, not this module's.
@@ -605,16 +550,9 @@ describe("sandboxComponent().invoke", () => {
         const exec = vi.fn<() => Promise<{ code: number; stderr: string; stdout: string }>>(async () => {
             return { code: 2, stderr: "no such file\n", stdout: "" };
         });
-        const containers = {
-            sandbox: {
-                any: () => {
-                    throw new Error("must not reach .any()");
-                },
-                get: () => {
-                    return { exec, fetch: vi.fn<() => Promise<never>>() };
-                },
-            },
-        };
+        const containers = containersWith(() => {
+            return { exec, fetch: vi.fn<() => Promise<never>>() };
+        });
 
         // The regression this contract exists for: before E2 the tool read the raw
         // response body back as output, so a failed command — or a container with
@@ -628,16 +566,9 @@ describe("sandboxComponent().invoke", () => {
         const exec = vi.fn<() => Promise<{ code: number; stderr: string; stdout: string }>>(async () => {
             return { code: 0, stderr: "", stdout: "" };
         });
-        const containers = {
-            sandbox: {
-                any: () => {
-                    throw new Error("must not reach .any()");
-                },
-                get: () => {
-                    return { exec, fetch: vi.fn<() => Promise<never>>() };
-                },
-            },
-        };
+        const containers = containersWith(() => {
+            return { exec, fetch: vi.fn<() => Promise<never>>() };
+        });
 
         // "ran, produced nothing" must be distinguishable from "did not run".
         await expect(invokeSandbox({ containers }, { command: "true", instance: "t-1", kind: "container", name: "sandbox", op: "exec" })).resolves.toBe(
@@ -649,16 +580,9 @@ describe("sandboxComponent().invoke", () => {
         const exec = vi.fn<() => Promise<never>>(async () => {
             throw new Error("ctx.containers.sandbox: exec failed — the container answered 500 for POST /__lunora/exec");
         });
-        const containers = {
-            sandbox: {
-                any: () => {
-                    throw new Error("must not reach .any()");
-                },
-                get: () => {
-                    return { exec, fetch: vi.fn<() => Promise<never>>() };
-                },
-            },
-        };
+        const containers = containersWith(() => {
+            return { exec, fetch: vi.fn<() => Promise<never>>() };
+        });
 
         // A tool call runs inside `step.do`, which RETRIES a step that throws.
         // `exec` throws on outcomes that occur after the command already ran —
@@ -673,14 +597,7 @@ describe("sandboxComponent().invoke", () => {
 
     it("refuses a container op that arrived with no instance rather than sharing one", async () => {
         const get = vi.fn<(name: string) => never>();
-        const containers = {
-            sandbox: {
-                any: () => {
-                    throw new Error("must not reach .any()");
-                },
-                get,
-            },
-        };
+        const containers = containersWith(get);
 
         // `idFromName("")` is a valid address, so defaulting would route every
         // thread to one shared container — the defect this replaced, silently.

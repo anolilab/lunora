@@ -136,6 +136,14 @@ const drain = async (textStream: AsyncIterable<string>, onDelta?: (index: number
     return text;
 };
 
+/**
+ * The ai@7 `Telemetry` event shapes are broad and churn across patch releases;
+ * hand-invoked cases pass minimal fixtures to exercise the integrations'
+ * defensive partial-field reads. `evt` widens a fixture to the callback's event
+ * type without fabricating every unrelated field.
+ */
+const evt = (fixture: Record<string, unknown>): never => fixture as unknown as never;
+
 /** The error finish a provider reports for an attempt it billed and then failed. */
 const FAILED_FINISH = { raw: "length", unified: "error" } as const;
 
@@ -155,4 +163,4 @@ const failedStreamModel = (): MockLanguageModelV4 =>
     });
 
 export type { GenerateResult };
-export { drain, failedGenerateModel, failedStreamModel, generatingModel, reportedUsage, STOP, streamingModel, usageOf, withTelemetry };
+export { drain, evt, failedGenerateModel, failedStreamModel, generatingModel, reportedUsage, STOP, streamingModel, usageOf, withTelemetry };

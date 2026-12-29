@@ -34,11 +34,7 @@
  * insert.
  *
  * When either limit is breached we evict from the head of the map (oldest
- * `lastUsed`) until both limits hold again. A `subscribers.size > 0` entry
- * is NEVER evicted — pulling an actively-watched key would force a re-run
- * storm on the next mutation. If every remaining entry has subscribers we
- * stop evicting (the cache will run over its target until a subscriber
- * detaches; better than thrashing).
+ * `lastUsed`) until both limits hold again.
  *
  * The class is intentionally framework-agnostic — it does not know about
  * `SqlExec`, `ShardDO`, or the WS layer. Tests cover it standalone, and the
@@ -65,7 +61,7 @@ const getOrCreate = <K, V>(map: Map<K, V>, key: K, create: () => V): V => {
     return value;
 };
 
-/** A single memoized result, the deps it read, and any active subscribers. */
+/** A single memoized result and the deps it read. */
 interface CacheEntry {
     /** Approximate serialized size of `result`, charged against `maxBytes`. */
     bytes: number;
@@ -77,8 +73,6 @@ interface CacheEntry {
     ranges: ReadonlyArray<KeyRange>;
     /** Whatever the handler resolved to. */
     result: unknown;
-    /** Subscriber ids interested in re-runs when this entry invalidates. */
-    subscribers: Set<string>;
 }
 
 interface ReactiveCacheOptions {
@@ -252,7 +246,6 @@ class ReactiveCache {
             ranges: readRanges,
             lastUsed: this.now(),
             result,
-            subscribers: new Set<string>(),
         };
 
         // `run()` was awaited, so the cache is not the one this call saw on
@@ -260,17 +253,12 @@ class ReactiveCache {
         // (the documented in-flight race), and a write can have invalidated and
         // repopulated it. Overwriting that blind leaks its byte charge forever
         // — `totalBytes` only ever decreases through `dropEntry` — leaves the
-        // dep/range buckets pointing at a key whose entry no longer lists them,
-        // and silently discards its subscriber pins, un-pinning a watched query.
-        // Retire it properly and inherit its subscribers instead.
+        // dep/range buckets pointing at a key whose entry no longer lists them.
+        // Retire it properly instead.
         const superseded = this.entries.get(key);
 
         if (superseded) {
             this.dropEntry(key, superseded);
-
-            for (const subscriber of superseded.subscribers) {
-                entry.subscribers.add(subscriber);
-            }
         }
 
         this.entries.set(key, entry);
@@ -340,34 +328,6 @@ class ReactiveCache {
         return removed;
     }
 
-    /**
-     * Register `subscriberId` as interested in re-runs of `key`. Subscribers
-     * pin the entry against eviction — see {@link evict}. A subscriber on a
-     * key that isn't cached yet is a no-op (the first `run()` will land the
-     * entry, but the subscription registration is lost). Callers SHOULD
-     * subscribe AFTER the first `run()` returns to avoid that gap.
-     */
-    public subscribe(key: string, subscriberId: string): void {
-        const entry = this.entries.get(key);
-
-        if (!entry) {
-            return;
-        }
-
-        entry.subscribers.add(subscriberId);
-    }
-
-    /** Detach a subscriber from `key`. Idempotent on missing entries. */
-    public unsubscribe(key: string, subscriberId: string): void {
-        const entry = this.entries.get(key);
-
-        if (!entry) {
-            return;
-        }
-
-        entry.subscribers.delete(subscriberId);
-    }
-
     /** Read-only view of the cache's current resource usage. */
     public size(): { bytes: number; entries: number } {
         return { bytes: this.totalBytes, entries: this.entries.size };
@@ -380,21 +340,6 @@ class ReactiveCache {
         this.tableIndex.clear();
         this.rangeIndex.clear();
         this.totalBytes = 0;
-    }
-
-    /**
-     * Look up the entry's subscribers without exposing the internal map.
-     * Returned as a snapshot so the caller can iterate without worrying about
-     * concurrent unsubscribes mid-loop.
-     */
-    public subscribers(key: string): string[] {
-        const entry = this.entries.get(key);
-
-        if (!entry) {
-            return [];
-        }
-
-        return [...entry.subscribers];
     }
 
     /**
@@ -504,10 +449,7 @@ class ReactiveCache {
     }
 
     /**
-     * Run LRU eviction until both caps hold. Subscribed entries are pinned —
-     * if every survivor has subscribers we exit with the caps still breached
-     * (better than ejecting an actively-watched query and forcing a re-run
-     * storm on its next refresh).
+     * Run LRU eviction until both caps hold.
      */
     private evict(): void {
         if (this.entries.size <= this.maxEntries && this.totalBytes <= this.maxBytes) {
@@ -517,10 +459,6 @@ class ReactiveCache {
         for (const [key, entry] of this.entries) {
             if (this.entries.size <= this.maxEntries && this.totalBytes <= this.maxBytes) {
                 return;
-            }
-
-            if (entry.subscribers.size > 0) {
-                continue;
             }
 
             this.dropEntry(key, entry);
@@ -555,6 +493,3 @@ const reactiveCacheKey = (functionPath: string, args: Record<string, unknown>, i
 
 export { ReactiveCache, reactiveCacheKey };
 export type { CacheEntry, ReactiveCacheOptions };
-
-export { stableStringify } from "@lunora/wire";
-export { stableWireKey } from "@lunora/wire";

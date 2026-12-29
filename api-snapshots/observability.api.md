@@ -682,10 +682,24 @@ interface LogEntry {
 }
 ```
 
-### `LogEventInput` (type)
+### `LogEvent` (interface)
 
 ```ts
-type LogEventInput = LogEvent;
+interface LogEvent {
+    args: unknown[];
+    error?: ErrorDetail;
+    eventName?: string;
+    fields?: LogFields;
+    functionPath: string;
+    level: ContextLogLevel;
+    message: string;
+    rayId?: string;
+    shardKey?: string;
+    spanId?: string;
+    traceId?: string;
+    ts: number;
+    userId?: string;
+}
 ```
 
 ### `LogLevel` (type)
@@ -1379,7 +1393,7 @@ const dispatchRootSpan: (input: {
 ### `emitLogEvent` (const)
 
 ```ts
-const emitLogEvent: (input: LogEventInput, options?: RequestLogWriteOptions) => void;
+const emitLogEvent: (input: LogEvent, options?: RequestLogWriteOptions) => void;
 ```
 
 ### `emitRequestLogEvent` (const)
@@ -1740,26 +1754,6 @@ interface ExplainIssueSuccess extends ExplainIssueGrounding {
     degraded: false;
     explanation: string;
     model: string;
-}
-```
-
-### `LogEvent` (interface)
-
-```ts
-interface LogEvent {
-    args: unknown[];
-    error?: ErrorDetail;
-    eventName?: string;
-    fields?: LogFields;
-    functionPath: string;
-    level: ContextLogLevel;
-    message: string;
-    rayId?: string;
-    shardKey?: string;
-    spanId?: string;
-    traceId?: string;
-    ts: number;
-    userId?: string;
 }
 ```
 

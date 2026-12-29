@@ -24,31 +24,27 @@ const coverage = {
  */
 const runWorkerd = process.env.LUNORA_WORKERD_TESTS === "1";
 
+const mocks = {
+    extends: true as const,
+    test: { name: "mocks", environment: "node" as const, include: ["__tests__/*.test.ts"] },
+};
+
+const workerd = () => {
+    return {
+        extends: true as const,
+        plugins: [
+            cloudflareTest({
+                main: "__tests__/workerd/test-worker.ts",
+                wrangler: { configPath: "./__tests__/workerd/wrangler.jsonc" },
+            }),
+        ],
+        test: { name: "workerd", include: ["__tests__/workerd/**/*.test.ts"] },
+    };
+};
+
 export default defineConfig({
     test: {
         coverage,
-        projects: runWorkerd
-            ? [
-                  {
-                      extends: true,
-                      test: { name: "mocks", environment: "node", include: ["__tests__/*.test.ts"] },
-                  },
-                  {
-                      extends: true,
-                      plugins: [
-                          cloudflareTest({
-                              main: "__tests__/workerd/test-worker.ts",
-                              wrangler: { configPath: "./__tests__/workerd/wrangler.jsonc" },
-                          }),
-                      ],
-                      test: { name: "workerd", include: ["__tests__/workerd/**/*.test.ts"] },
-                  },
-              ]
-            : [
-                  {
-                      extends: true,
-                      test: { name: "mocks", environment: "node", include: ["__tests__/*.test.ts"] },
-                  },
-              ],
+        projects: [mocks, ...(runWorkerd ? [workerd()] : [])],
     },
 });

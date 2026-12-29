@@ -4,70 +4,15 @@ import { fnv1a64Hex } from "../../../shared/fnv1a";
 import type { TableDiff } from "./table-diff";
 
 /**
- * Derive a deterministic id for an id-less insert, from the row's CONTENT.
+ * Derive a deterministic id for an id-less insert, from the row's content, so that replaying a diff upserts the same key.
  *
- * A random `crypto.randomUUID()` here would make replay non-deterministic:
- * re-applying the exact same {@link TableDiff} twice (e.g. once live, once on
- * catch-up replay from the event log) would mint two DIFFERENT row keys for
- * the same logical row, leaving duplicate rows / divergent replicas
- * (REPLICA-05).
+ * Content is the identity, not the diff that carried it: `subscribeToMirror` re-emits un-keyed rows on every frame, each
+ * with a new timestamp. So identical `data` collapses onto one row, and changed content lands beside its predecessor.
  *
- * Content is the identity, not the diff that carried it. `subscribeToMirror`
- * re-emits an un-keyed row (an aggregate, or a projection that drops the pk) on
- * EVERY frame and stamps each frame with `Date.now()`; a digest over the diff's
- * `id`/`timestamp` and the change's position therefore minted a fresh key per
- * frame, so a shard writing once a second grew the mirror by ~86,400 rows a day
- * and every read returned the whole history. Over the row's own data instead,
- * a repeated frame upserts onto the key it already wrote.
+ * `table` is interpolated because it is declared `string` but arrives as untyped JSON over the poke protocol.
  *
- * Two consequences, both deliberate. Two id-less inserts carrying identical
- * `data` collapse onto one row, in one diff or across diffs — nothing downstream
- * can tell such rows apart, the next frame included, so one row is the only
- * answer that stays stable. And an un-keyed row whose content CHANGES lands
- * beside its predecessor rather than replacing it: it is a different key, and
- * `subscribeToMirror` never records un-keyed rows in `known`, so no delete is
- * ever derived for the old one. That leaves a residue bounded by the number of
- * distinct contents rather than by frames, which is the difference between a leak
- * and a table that grows without limit.
- *
- * `table` stays in the digest and is interpolated (not concatenated as parts)
- * because it is declared `string` but arrives as untyped JSON over the poke
- * protocol — a template literal coerces a stray number into the digest instead
- * of contributing nothing to it. Covered in `apply-diff-canonical.test.ts`.
- *
- * ## Why the content is encoded with `stableWireKey`
- *
- * The rows reaching here have already been through `decodeWire`, so a column can
- * hold a real `bigint`, `Date`, `URL`, `Map`, `Set`, `ArrayBuffer` or typed-array
- * view. A plain JSON encoding of that decoded tree is not an identity: every
- * value with no own enumerable key renders as `{}`, so a `Date`, a `URL`, a
- * `Map`, a `Set`, an `ArrayBuffer` and a literal `{}` all shared ONE digest and
- * therefore one mirror row — the upsert that this content-keying exists to make
- * possible was overwriting unrelated rows. `NaN`/`±Infinity` collapsed onto
- * `null` the same way, a typed array aliased the plain object with the same
- * indices, and a `bigint` did not hash at all: `JSON.stringify` threw, which in
- * `applyDiffToDb` happens inside `database.transaction` and discards every
- * well-keyed row in the batch.
- *
- * `stableWireKey` (`packages/wire/src/wire-key.ts`) is `encodeWire` composed with
- * `stableStringify`, which is exactly the fix: the wire form separates every
- * value the wire can carry, and the stable encoding sorts object keys by UTF-16
- * code unit — locale-independent, so two clients in different locales still
- * derive the SAME id for the same row (REPLICA-05; a `localeCompare` comparator
- * is the bug, not the fix). It is also already what `subscribeToMirror` keys its
- * `known` map with, so the keyed and un-keyed paths now agree on what "the same
- * row content" means instead of using two different encodings.
- *
- * `encodeWire` still refuses what the wire itself refuses — a `RegExp`, a class
- * instance, a cyclic graph — with a `TypeError`. Such a value cannot have
- * arrived over the poke protocol (it could not have been encoded to send), and
- * for a locally-built diff a loud throw beats the silent `{}` collision it used
- * to get.
- *
- * MIGRATION: derived ids change for any row holding one of the values above,
- * and are unchanged for pure-JSON rows (`encodeWire` is identity for those, and
- * `stableStringify` agrees byte for byte with a key-sorted `JSON.stringify`).
- * Nothing in this repo persists them and both exports are `@experimental`.
+ * `data` is encoded with `stableWireKey`: decoded rows can hold `bigint`, `Date`, `Map`, `ArrayBuffer` and other values
+ * that plain JSON collapses or rejects, and two clients must derive the same id whatever their locale.
  */
 const deriveInsertId = (diff: Pick<TableDiff, "table">, data: Record<string, unknown>): string => `row-${fnv1a64Hex(`${diff.table}::${stableWireKey(data)}`)}`;
 
@@ -86,15 +31,8 @@ const applyDiffInto = (target: Map<string, Record<string, unknown>>, diff: Table
                 break;
             }
             case "insert": {
-                // Insert uses the row data itself (id may or may not be inside
-                // data). `bigint` belongs with the other two: the wire decoder
-                // hands one back for an int64 column, and rejecting it derived a
-                // content hash for a row that HAS a key — the SQLite path in
-                // `diff-applier.ts` accepts it, so the two disagreed on where the
-                // same row lands. This map is keyed by `id` by contract, so it has
-                // no equivalent of that path's configurable `pkColumn`; a table
-                // with a differently-named primary key is mirrored through
-                // `applyDiffToDb`, not through here.
+                // `bigint` is a valid wire key: the decoder returns one for an int64 column. This map is keyed by `id` by
+                // contract; a table with another primary key is mirrored through `applyDiffToDb` and its `pkColumn`.
                 const rawId = (change.data as { id?: unknown }).id;
                 const id =
                     typeof rawId === "bigint" || typeof rawId === "number" || typeof rawId === "string" ? String(rawId) : deriveInsertId(diff, change.data);
@@ -192,20 +130,5 @@ const applyDiffToSnapshot = (
     return next;
 };
 
-export { applyDiff, applyDiffs, applyDiffToSnapshot };
-
-/*
- * Internals, exported for the bench and test suites ONLY — `src/index.ts` does
- * not re-export them, so they are not package API.
- *
- * They are exported rather than left module-private because the alternative is
- * worse: a bench that hand-copies the function it claims to measure silently
- * becomes a fossil the moment the real one is edited, and then reports "no
- * regression" forever. That is exactly the failure the `lintNamed` guard in
- * `@lunora/advisor`'s bench exists to prevent, so the same standard applies here.
- */
-export { deriveInsertId };
-// Re-exported (not redefined) so the bench and tests measure/pin the ONE
-// implementation in `shared/fnv1a.ts` that `@lunora/notify` and `@lunora/agent`
-// also call.
-export { fnv1a64Hex } from "../../../shared/fnv1a";
+// `deriveInsertId` is internal: `src/index.ts` does not re-export it.
+export { applyDiff, applyDiffs, applyDiffToSnapshot, deriveInsertId };

@@ -48,6 +48,7 @@
  * worker does not hold), so there is no way to read an index back out.
  */
 import { fromBase64, toBase64 } from "../../../shared/base64";
+import { toHex } from "../../../shared/hex";
 import type { StorageObject, WorkerOptions } from "./create-worker";
 import { LunoraError } from "./errors";
 import type { ExportRow } from "./export-stream";
@@ -69,7 +70,7 @@ import {
     sweepStaleStaging,
     uploadMultipart,
 } from "./section-chunks";
-import { STORAGE_UPLOAD_MAX_BODY_BYTES, toHex } from "./storage-admin-routes";
+import { STORAGE_UPLOAD_MAX_BODY_BYTES } from "./storage-admin-routes";
 
 /** The export stream's format version. 1 is a file with no header (schema tables only). */
 const EXPORT_FORMAT_VERSION = 2;
@@ -933,7 +934,6 @@ export {
     AUTH_TABLE,
     carriesAuthSection,
     DEFAULT_EXPORT_SECTIONS,
-    EXPORT_FORMAT_VERSION,
     EXPORT_SECTIONS,
     exportSectionRows,
     HEADER_TABLE,

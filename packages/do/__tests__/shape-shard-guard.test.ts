@@ -46,40 +46,24 @@ const schema = {
     },
 } as unknown as SchemaLike;
 
-/** Capture the error a call throws (or `undefined`), so assertions stay outside any catch. */
-const thrownBy = (run: () => void): unknown => {
-    try {
-        run();
-
-        return undefined;
-    } catch (error) {
-        return error;
-    }
-};
-
 describe("assertShapeShardable", () => {
     it("allows a flat, relation-free predicate", () => {
         expect.assertions(1);
 
-        expect(
-            thrownBy(() => {
-                assertShapeShardable({ roomId: "r1" }, schema, "messages");
-            }),
-        ).toBeUndefined();
+        expect(() => {
+            assertShapeShardable({ roomId: "r1" }, schema, "messages");
+        }).not.toThrow();
     });
 
     it.each([
         ["root (same-DO)", { flag: { is: { value: "on" } } }],
         [".global() (D1)", { country: { is: { name: "DE" } } }],
     ])("rejects a relation predicate to a %s table, which the shard-local shape cannot resolve", (_label, where) => {
-        expect.assertions(2);
+        expect.assertions(1);
 
-        const error = thrownBy(() => {
+        expect(() => {
             assertShapeShardable(where, schema, "messages");
-        });
-
-        expect((error as { code?: string }).code).toBe("SHAPE_RELATION_PREDICATE");
-        expect((error as Error).message).toContain(".global()");
+        }).toThrow(expect.objectContaining({ code: "SHAPE_RELATION_PREDICATE", message: expect.stringContaining(".global()") as string }));
     });
 
     it("allows a relation predicate on a .global() table's own shape", () => {
@@ -89,43 +73,36 @@ describe("assertShapeShardable", () => {
             tables: { ...schema.tables, messages: { ...schema.tables["messages"], shardMode: { kind: "global" } } },
         } as unknown as SchemaLike;
 
-        expect(
-            thrownBy(() => {
-                assertShapeShardable({ flag: { is: { value: "on" } } }, globalOwner, "messages");
-            }),
-        ).toBeUndefined();
+        expect(() => {
+            assertShapeShardable({ flag: { is: { value: "on" } } }, globalOwner, "messages");
+        }).not.toThrow();
     });
 
     it("rejects a join to another .shardBy() table with a SHAPE_CROSS_SHARD_JOIN error", () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
-        const error = thrownBy(() => {
+        const run = (): void => {
             assertShapeShardable({ author: { is: { tenantId: "t1" } } }, schema, "messages");
-        });
+        };
 
-        expect((error as { code?: string }).code).toBe("SHAPE_CROSS_SHARD_JOIN");
-        expect((error as Error).message).toContain('"members"');
+        expect(run).toThrow(expect.objectContaining({ code: "SHAPE_CROSS_SHARD_JOIN", message: expect.stringContaining('"members"') as string }));
         // The two documented remedies are surfaced to the developer.
-        expect((error as Error).message).toContain(".global()");
+        expect(run).toThrow(".global()");
     });
 
     it("rejects a sharded join nested under a boolean branch", () => {
         expect.assertions(1);
 
-        const error = thrownBy(() => {
+        expect(() => {
             assertShapeShardable({ AND: [{ roomId: "r1" }, { OR: [{ author: { some: { tenantId: "t2" } } }] }] }, schema, "messages");
-        });
-
-        expect((error as { code?: string }).code).toBe("SHAPE_CROSS_SHARD_JOIN");
+        }).toThrow(expect.objectContaining({ code: "SHAPE_CROSS_SHARD_JOIN" }));
     });
 
     it("is a no-op when there is no effectiveWhere", () => {
         expect.assertions(1);
 
-        expect(
-            thrownBy(() => {
-                assertShapeShardable(undefined, schema, "messages");
-            }),
-        ).toBeUndefined();
+        expect(() => {
+            assertShapeShardable(undefined, schema, "messages");
+        }).not.toThrow();
     });
 });

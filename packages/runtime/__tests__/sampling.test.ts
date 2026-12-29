@@ -100,12 +100,15 @@ describe("emitRpcEvent — trace sampling of the SERVER span", () => {
         return { onRpc: (event) => seen.push(event) };
     };
 
-    it("keeps every RPC span at headRate 1 (and when no sampling is configured)", () => {
+    // The dispatch settles its verdict once and hands it to the export gate.
+    const decide = (sampling: Parameters<typeof resolveTraceSampling>[0], traceId = LOW_TRACE_ID) => resolveTraceSampling(sampling, traceId);
+
+    it("keeps every RPC span at headRate 1 (and when no decision is settled)", () => {
         expect.assertions(2);
 
         const seen: ObservabilityEvent[] = [];
 
-        emitRpcEvent(sinkInto(seen), rpcEvent(), undefined, { headRate: 1 });
+        emitRpcEvent(sinkInto(seen), rpcEvent(), undefined, decide({ headRate: 1 }));
         emitRpcEvent(sinkInto(seen), rpcEvent());
 
         expect(seen).toHaveLength(2);
@@ -117,8 +120,8 @@ describe("emitRpcEvent — trace sampling of the SERVER span", () => {
 
         const seen: ObservabilityEvent[] = [];
 
-        emitRpcEvent(sinkInto(seen), rpcEvent({ ok: true }), undefined, { headRate: 0 });
-        emitRpcEvent(sinkInto(seen), rpcEvent({ error: { code: "BAD_REQUEST", message: "nope", status: 400 }, ok: false }), undefined, { headRate: 0 });
+        emitRpcEvent(sinkInto(seen), rpcEvent({ ok: true }), undefined, decide({ headRate: 0 }));
+        emitRpcEvent(sinkInto(seen), rpcEvent({ error: { code: "BAD_REQUEST", message: "nope", status: 400 }, ok: false }), undefined, decide({ headRate: 0 }));
 
         expect(seen).toHaveLength(1);
         expect(seen[0]?.ok).toBe(false);
@@ -129,17 +132,17 @@ describe("emitRpcEvent — trace sampling of the SERVER span", () => {
 
         const seen: ObservabilityEvent[] = [];
 
-        emitRpcEvent(sinkInto(seen), rpcEvent({ ok: false }), undefined, { alwaysSampleErrors: false, headRate: 0 });
+        emitRpcEvent(sinkInto(seen), rpcEvent({ ok: false }), undefined, decide({ alwaysSampleErrors: false, headRate: 0 }));
 
         expect(seen).toHaveLength(0);
     });
 
-    it("always keeps an event with no trace id (a fan-out aggregation)", () => {
+    it("always keeps an event emitted with no decision (a fan-out aggregation)", () => {
         expect.assertions(1);
 
         const seen: ObservabilityEvent[] = [];
 
-        emitRpcEvent(sinkInto(seen), rpcEvent({ ok: true, traceId: undefined }), undefined, { headRate: 0 });
+        emitRpcEvent(sinkInto(seen), rpcEvent({ ok: true, traceId: undefined }));
 
         expect(seen).toHaveLength(1);
     });
@@ -156,7 +159,7 @@ describe("sampling verdict coherence — the propagated bit and the export gate 
     const exportsServerSpan = (trace: { sampled: boolean; traceId: string }, decision: { keepErrors: boolean }, ok: boolean): boolean => {
         const seen: ObservabilityEvent[] = [];
 
-        emitRpcEvent(sinkInto(seen), { durationMs: 5, functionPath: "a:b", ok, traceId: trace.traceId }, undefined, undefined, {
+        emitRpcEvent(sinkInto(seen), { durationMs: 5, functionPath: "a:b", ok, traceId: trace.traceId }, undefined, {
             isTraced: trace.sampled,
             keepErrors: decision.keepErrors,
         });

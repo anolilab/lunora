@@ -193,6 +193,14 @@ const paths = (database: ReturnType<typeof createSqliteExec>): string[] =>
         .toSorted((a, b) => a.seq - b.seq)
         .map((row) => row.functionPath);
 
+/** Dispatch `q:0` to `q:<count - 1>`, one after the other. */
+const dispatchMany = async (shard: { fetch: (request: Request) => Promise<Response> }, count: number): Promise<void> => {
+    for (let index = 0; index < count; index += 1) {
+        // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
+        await shard.fetch(rpc(`q:${String(index)}`));
+    }
+};
+
 describe("shardDO request-log batching", () => {
     // Fake timers throughout, so the one-second flush timer never fires on its own mid-test.
     beforeEach(() => {
@@ -207,10 +215,7 @@ describe("shardDO request-log batching", () => {
         expect.assertions(2);
 
         await withShard({}, async (shard, database) => {
-            for (let index = 0; index < 7; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
-                await shard.fetch(rpc(`q:${String(index)}`));
-            }
+            await dispatchMany(shard, 7);
 
             expect(rowCount(database)).toBe(0);
 
@@ -224,10 +229,7 @@ describe("shardDO request-log batching", () => {
         expect.assertions(4);
 
         await withShard({}, async (shard, database) => {
-            for (let index = 0; index < 3; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
-                await shard.fetch(rpc(`q:${String(index)}`));
-            }
+            await dispatchMany(shard, 3);
 
             const metricRequests = (): number => {
                 try {
@@ -297,10 +299,7 @@ describe("shardDO request-log batching", () => {
         expect.assertions(1);
 
         await withShard({ LUNORA_REQUEST_LOG_SAMPLE: "0" }, async (shard, database) => {
-            for (let index = 0; index < 8; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
-                await shard.fetch(rpc(`q:${String(index)}`));
-            }
+            await dispatchMany(shard, 8);
 
             shard.flushRequestLog();
 
@@ -315,10 +314,7 @@ describe("shardDO request-log batching", () => {
             // eslint-disable-next-line no-param-reassign -- the fault switch is the harness's own handle, flipped by the test on purpose
             faults.sqlFails = true;
 
-            for (let index = 0; index < 7; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
-                await shard.fetch(rpc(`q:${String(index)}`));
-            }
+            await dispatchMany(shard, 7);
 
             const response = await shard.fetch(rpc("q:7"));
 
@@ -348,10 +344,7 @@ describe("shardDO request-log batching", () => {
         expect.assertions(4);
 
         await withShard({}, async (shard) => {
-            for (let index = 0; index < 8; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
-                await shard.fetch(rpc(`q:${String(index)}`));
-            }
+            await dispatchMany(shard, 8);
 
             expect(shard.marks).toStrictEqual([]);
             expect(shard.refreshPasses).toBe(0);
@@ -386,10 +379,7 @@ describe("shardDO request-log batching", () => {
         expect.assertions(3);
 
         await withShard({}, async (shard, database, probe) => {
-            for (let index = 0; index < 8; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
-                await shard.fetch(rpc(`q:${String(index)}`));
-            }
+            await dispatchMany(shard, 8);
 
             const writes = probe.reqlogWrites;
 
@@ -459,10 +449,7 @@ describe("shardDO request-log batching", () => {
         expect.assertions(2);
 
         await withShard({ LUNORA_METRICS_FLUSH_EVERY: "1000" }, async (shard, database) => {
-            for (let index = 0; index < 63; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
-                await shard.fetch(rpc(`q:${String(index)}`));
-            }
+            await dispatchMany(shard, 63);
 
             expect(rowCount(database)).toBe(0);
 
@@ -501,10 +488,7 @@ describe("shardDO request-log batching", () => {
             // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
             probe.refuseInsert = (attempt) => attempt === 1;
 
-            for (let index = 0; index < 8; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
-                await shard.fetch(rpc(`q:${String(index)}`));
-            }
+            await dispatchMany(shard, 8);
 
             expect(rowCount(database)).toBe(0);
             expect(probe.trims).toBe(0);
@@ -523,10 +507,7 @@ describe("shardDO request-log batching", () => {
             // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
             probe.refuseInsert = (attempt) => attempt === 3;
 
-            for (let index = 0; index < 8; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
-                await shard.fetch(rpc(`q:${String(index)}`));
-            }
+            await dispatchMany(shard, 8);
 
             expect(paths(database)).toStrictEqual(["q:0", "q:1"]);
 
@@ -546,10 +527,7 @@ describe("shardDO request-log batching", () => {
             // The error is the OLDEST row, so an oldest-first cap that ignored outcome would drop it.
             await shard.fetch(rpc("boom:kept"));
 
-            for (let index = 0; index < 70; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
-                await shard.fetch(rpc(`q:${String(index)}`));
-            }
+            await dispatchMany(shard, 70);
 
             // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
             probe.refuseInsert = undefined;
@@ -596,10 +574,7 @@ describe("shardDO request-log batching", () => {
             // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
             probe.refuseInsert = (attempt) => attempt === 1;
 
-            for (let index = 0; index < 8; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- dispatches must land in order; the order is what is asserted
-                await shard.fetch(rpc(`q:${String(index)}`));
-            }
+            await dispatchMany(shard, 8);
 
             vi.advanceTimersByTime(1000);
 

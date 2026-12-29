@@ -124,11 +124,7 @@ const explainError = (code: string | undefined, message: string | undefined): Re
  * these straight here (they need no deployment), so there is no shared try/catch
  * in front of every caller the way `callTool` has one.
  */
-const callErrorTool = (name: string, input: Record<string, unknown>): ToolResult => {
-    if (name !== "lunora_explain_error") {
-        return errorResult("NOT_FOUND", `unknown error tool: ${name}`);
-    }
-
+const callErrorTool = (input: Record<string, unknown>): ToolResult => {
     const code = readText(input.code);
     const message = readText(input.message);
 

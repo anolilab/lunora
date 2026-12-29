@@ -66,7 +66,7 @@ describe("createAuthAdmin removeUser and the user.delete.before hook", () => {
     });
 
     it("reports a refusal, and leaves every row as it was, when the hook returns false", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const { database, plane, user } = await createFixture(() => false);
         const before = snapshot(database);
@@ -75,7 +75,6 @@ describe("createAuthAdmin removeUser and the user.delete.before hook", () => {
             (error: unknown) => error as { code?: string },
         );
 
-        expect(result).toBeDefined();
         expect(result?.code).toBe("USER_DELETE_REFUSED");
         // The owner role the user held in the organization they own is back, as are their session and 2FA row.
         expect(database).toStrictEqual(before);

@@ -1,7 +1,8 @@
 import { LunoraError } from "@lunora/errors";
 
+import { concurrentMap } from "../../../../shared/concurrent";
 import { resolveDocumentPath } from "../../../../shared/document-path";
-import { concurrentMap, UPSERT_EMBED_CONCURRENCY } from "./concurrent";
+import UPSERT_EMBED_CONCURRENCY from "./concurrent";
 import { createStoredIds, requireStoredId, withStoredIds } from "./stored-ids";
 import type { LunoraVectors, VectorizeVector } from "./types";
 
@@ -409,7 +410,7 @@ const createContextVectors = (lunora: LunoraVectors, options?: CreateContextVect
             const records = await getMatchingRecords(indexName, ids, resolved);
 
             return records.map((record) => {
-                // `Array.from`: the binding's own `values` may be a typed array
+                // Spread: the binding's own `values` may be a typed array
                 // (`VectorValues`), and `VectorRecordLike` — the ctx-facing shape — is
                 // a plain number array.
                 return { id: record.id, metadata: record.metadata, namespace: record.namespace, values: [...record.values] };
@@ -599,13 +600,9 @@ const sharedNamespaceWarned = new Set<string>();
  * not only when metadata is present. Side-effect-only: never touches the upsert
  * payload. At most one warning per index name per process.
  *
- * Note (plan 255): for a `.shardBy()`'d vectorized table, codegen wires the
- * matching read-side default automatically — the `createContextVectors`
- * instance handed to `ctx.vectors` gets the same shard key as `namespace`,
- * so this warning firing (write side unscoped) implies the read side is
- * unscoped too. It only fires when the app itself constructs an unscoped
- * sync hook (no `.shardBy()`'d table, or a hand-rolled `createVectorSyncHook`
- * call outside codegen).
+ * Codegen scopes both sides of a `.shardBy()`'d table with the shard key, so
+ * this only fires where the read side is unscoped too: an unsharded table, or a
+ * hand-rolled `createVectorSyncHook`.
  */
 const warnSharedNamespace = (indexName: string): void => {
     if (sharedNamespaceWarned.has(indexName)) {

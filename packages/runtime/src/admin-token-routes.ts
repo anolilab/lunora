@@ -38,7 +38,6 @@ interface AdminTokenRouteDeps {
     /** Which admin credential an authorised request carries. */
     identify: (request: Request) => AdminTokenIdentity;
 
-    now?: () => number;
     readJsonBody: (request: Request) => Promise<Record<string, unknown>>;
 
     /**
@@ -146,15 +145,13 @@ const nameMoved = (name: string): LunoraError =>
     new LunoraError(`the admin token named "${name}" is not the one given by \`createdAt\`; nothing was changed`, { code: "CONFLICT", status: 409 });
 
 const buildAdminTokenRoutes = (deps: AdminTokenRouteDeps): Record<string, (request: Request) => Promise<Response>> => {
-    const now = deps.now ?? Date.now;
-
     const create = async (request: Request): Promise<Response> => {
         const body = await deps.readJsonBody(request);
         const name = requireName(body.name);
         const scopes = requireScopes(body.scopes);
         const { expiresAt } = body;
 
-        if (expiresAt !== undefined && (typeof expiresAt !== "number" || !Number.isFinite(expiresAt) || expiresAt <= now())) {
+        if (expiresAt !== undefined && (typeof expiresAt !== "number" || !Number.isFinite(expiresAt) || expiresAt <= Date.now())) {
             throw new LunoraError("admin token `expiresAt` must be a future epoch-ms number", { code: "BAD_REQUEST", status: 400 });
         }
 
@@ -170,7 +167,7 @@ const buildAdminTokenRoutes = (deps: AdminTokenRouteDeps): Record<string, (reque
         // The issuance's identity is its createdAt. It must sit past every one already revoked under this
         // name, or a token re-created in the revoked one's millisecond would inherit its revocation.
         const latestRevoked = await deps.revocations.latestRevoked(name);
-        const createdAt = latestRevoked === undefined ? now() : Math.max(now(), latestRevoked + 1);
+        const createdAt = latestRevoked === undefined ? Date.now() : Math.max(Date.now(), latestRevoked + 1);
 
         const stored = (await deps.callStore(CREATE_ADMIN_TOKEN_OP, {
             createdAt,
@@ -267,7 +264,7 @@ const buildAdminTokenRoutes = (deps: AdminTokenRouteDeps): Record<string, (reque
 
         if (graceMs > 0) {
             // Another isolate may have cached the token with its old expiry just before this, and honours that for one cache lifetime.
-            const expiresAtMost = now() + Math.max(graceMs, ADMIN_TOKEN_CACHE_TTL_MS);
+            const expiresAtMost = Date.now() + Math.max(graceMs, ADMIN_TOKEN_CACHE_TTL_MS);
 
             try {
                 // First, as for a revocation below: a restore brings the row's old expiry back, and only this record still ends the token.

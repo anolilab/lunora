@@ -8,6 +8,11 @@ import { compareById, fakeD1 } from "./helpers";
 
 const webPushSub = { endpoint: "https://push.example/abc", keys: { auth: "AUTHKEY", p256dh: "P256KEY" } };
 
+const stores: ReadonlyArray<readonly [string, () => ReturnType<typeof memorySubscriptionStore>]> = [
+    ["memory", () => memorySubscriptionStore()],
+    ["d1", () => d1SubscriptionStore(fakeD1())],
+];
+
 describe("normalizeRegisterInput", () => {
     it("normalizes a web-push subscription object", () => {
         expect.hasAssertions();
@@ -514,11 +519,6 @@ describe("d1SubscriptionStore", () => {
 });
 
 describe("legacy-id migration eviction (memory + D1)", () => {
-    const stores: ReadonlyArray<readonly [string, () => ReturnType<typeof memorySubscriptionStore>]> = [
-        ["memory", () => memorySubscriptionStore()],
-        ["d1", () => d1SubscriptionStore(fakeD1())],
-    ];
-
     it.each(stores)("a canonical web-push put removes the pre-existing legacy `wp_` row for the same identity (%s)", async (_name, makeStore) => {
         expect.hasAssertions();
 
@@ -581,11 +581,6 @@ describe("legacy-id migration eviction (memory + D1)", () => {
 });
 
 describe("keyset pagination via `after` (memory + D1 parity)", () => {
-    const stores: ReadonlyArray<readonly [string, () => ReturnType<typeof memorySubscriptionStore>]> = [
-        ["memory", () => memorySubscriptionStore()],
-        ["d1", () => d1SubscriptionStore(fakeD1())],
-    ];
-
     it.each(stores)("orders ascending by id and pages with an exclusive cursor (%s)", async (_name, makeStore) => {
         expect.hasAssertions();
 
@@ -712,11 +707,6 @@ describe("keyset pagination via `after` (memory + D1 parity)", () => {
 });
 
 describe("re-register status parity (memory + D1)", () => {
-    const stores: ReadonlyArray<readonly [string, () => ReturnType<typeof memorySubscriptionStore>]> = [
-        ["memory", () => memorySubscriptionStore()],
-        ["d1", () => d1SubscriptionStore(fakeD1())],
-    ];
-
     it.each(stores)("preserves lastStatus/lastError and the original createdAt on re-register (%s)", async (_name, makeStore) => {
         expect.hasAssertions();
 
@@ -736,11 +726,6 @@ describe("re-register status parity (memory + D1)", () => {
 });
 
 describe("registration revision parity (memory + D1)", () => {
-    const stores: ReadonlyArray<readonly [string, () => ReturnType<typeof memorySubscriptionStore>]> = [
-        ["memory", () => memorySubscriptionStore()],
-        ["d1", () => d1SubscriptionStore(fakeD1())],
-    ];
-
     it.each(stores)("advances the revision on a same-millisecond re-register and fences pruning (%s)", async (_name, makeStore) => {
         expect.hasAssertions();
 
@@ -757,11 +742,6 @@ describe("registration revision parity (memory + D1)", () => {
 });
 
 describe("put ownership parity (memory + D1)", () => {
-    const stores: ReadonlyArray<readonly [string, () => ReturnType<typeof memorySubscriptionStore>]> = [
-        ["memory", () => memorySubscriptionStore()],
-        ["d1", () => d1SubscriptionStore(fakeD1())],
-    ];
-
     it.each(stores)("refuses to move a row to a different owner (%s)", async (_name, makeStore) => {
         expect.hasAssertions();
 

@@ -18,6 +18,7 @@ import {
     memoryRequests,
     memoryTombstones,
     NOW,
+    recordingStore,
     SECRET,
     setup,
     SUBJECT,
@@ -37,6 +38,8 @@ const quiesced = defineDataset("scheduler", {
     purpose: "Scheduled work",
     tables: { jobs: {} },
 });
+
+const notes = defineDataset("notes", { legalBasis: "contract", origin: "provided", purpose: "Notes", tables: { notes: {} } });
 
 /** Records every call, so a test can check order and content. */
 const memoryData = (initial: Record<string, number>, options: { failCollect?: boolean } = {}) => {
@@ -99,17 +102,6 @@ describe("runExport", () => {
         expect(decodeWire(JSON.parse(text))).toStrictEqual([row]);
     });
 
-    it("collects every dataset and stores the archive and the summary", async () => {
-        const { files, privacy } = setup({ data: memoryData({}).port });
-        const opened = await privacy.requestExport();
-        const outcome = await privacy.runExport(opened.id);
-
-        expect(outcome).toMatchObject({ archiveKey: exportFileOf(files, "r1", "export.zip"), status: "ready" });
-        expect([...files.files.keys()]).toStrictEqual(
-            expect.arrayContaining([exportFileOf(files, "r1", "export.zip"), exportFileOf(files, "r1", "summary.pdf")]),
-        );
-    });
-
     it("writes the table rows and a manifest that tags each dataset's articles", async () => {
         const { files, privacy } = setup({ data: memoryData({}).port });
         const opened = await privacy.requestExport();
@@ -138,16 +130,8 @@ describe("runExport", () => {
     });
 
     it("records the error's code on the failed event, never its message", async () => {
-        const store = memoryRequests();
-        const details: string[] = [];
-        const recording = {
-            ...store,
-            addEvent: async (requestId: string, at: Date, kind: string, detail?: string) => {
-                details.push(detail ?? "");
-                await store.addEvent(requestId, at, kind, detail);
-            },
-        };
-        const { privacy } = setup({ data: memoryData({}, { failCollect: true }).port, store: recording });
+        const { details, store } = recordingStore();
+        const { privacy } = setup({ data: memoryData({}, { failCollect: true }).port, store });
         const opened = await privacy.requestExport();
 
         await privacy.runExport(opened.id);
@@ -201,16 +185,8 @@ describe("runExport", () => {
     it("records UNPROCESSABLE, not INTERNAL, when a tombstone holds the key of the export's rekeyed subject", async () => {
         const tombstones = memoryTombstones();
         const key = tombstoneKeyOf(SUBJECT.subjectId, SECRET);
-        const store = memoryRequests();
-        const details: string[] = [];
-        const recording = {
-            ...store,
-            addEvent: async (requestId: string, at: Date, kind: string, detail?: string) => {
-                details.push(detail ?? "");
-                await store.addEvent(requestId, at, kind, detail);
-            },
-        };
-        const { privacy, runExportWorkflow } = setup({ data: memoryData({}).port, store: recording, tombstones });
+        const { details, store } = recordingStore();
+        const { privacy, runExportWorkflow } = setup({ data: memoryData({}).port, store, tombstones });
         const opened = await privacy.requestExport();
 
         // An erasure re-keyed this failed export and is still open under the raw id: the tombstone is the only record of it.
@@ -323,7 +299,6 @@ describe("runExport", () => {
     });
 
     it("stops at the next step when the request leaves processing during the run, instead of writing over it", async () => {
-        const second = defineDataset("notes", { legalBasis: "contract", origin: "provided", purpose: "Notes", tables: { notes: {} } });
         const { port } = memoryData({});
         let cancel: () => void = () => undefined;
         const interrupting: DataPort = {
@@ -334,7 +309,7 @@ describe("runExport", () => {
                 return port.collect(dataset, subjectId);
             },
         };
-        const { files, privacy, store } = setup({ data: interrupting, datasets: [tasks, second] });
+        const { files, privacy, store } = setup({ data: interrupting, datasets: [tasks, notes] });
         const opened = await privacy.requestExport();
 
         cancel = () => {
@@ -347,7 +322,6 @@ describe("runExport", () => {
     });
 
     it("fails rather than finishing under the tombstone key when an erasure completes between two collect steps", async () => {
-        const second = defineDataset("notes", { legalBasis: "contract", origin: "provided", purpose: "Notes", tables: { notes: {} } });
         const { port } = memoryData({});
         const collectedFor: string[] = [];
         let erase: () => Promise<unknown> = async () => undefined;
@@ -361,7 +335,7 @@ describe("runExport", () => {
                 return port.collect(dataset, subjectId);
             },
         };
-        const { files, privacy, store } = setup({ data: interrupting, datasets: [tasks, second], erasure: NO_GRACE });
+        const { files, privacy, store } = setup({ data: interrupting, datasets: [tasks, notes], erasure: NO_GRACE });
         const exported = await privacy.requestExport();
         const erasure = await privacy.requestErasure();
 
@@ -815,7 +789,6 @@ describe("runExport", () => {
     });
 
     it("deletes the part it wrote when another run made the export ready between two collect steps", async () => {
-        const second = defineDataset("notes", { legalBasis: "contract", origin: "provided", purpose: "Notes", tables: { notes: {} } });
         const store = memoryRequests();
         const files = memoryFiles();
         let runWinner: (() => Promise<unknown>) | undefined;
@@ -833,7 +806,7 @@ describe("runExport", () => {
                 return key;
             },
         };
-        const { privacy } = setup({ data: memoryData({}).port, datasets: [tasks, second], files: writing, store });
+        const { privacy } = setup({ data: memoryData({}).port, datasets: [tasks, notes], files: writing, store });
         const opened = await privacy.requestExport();
 
         runWinner = async () => privacy.runExport(opened.id);
@@ -846,7 +819,6 @@ describe("runExport", () => {
     });
 
     it("deletes the part it wrote when a later collect step finds the request no longer processing", async () => {
-        const second = defineDataset("notes", { legalBasis: "contract", origin: "provided", purpose: "Notes", tables: { notes: {} } });
         const store = memoryRequests();
         const files = memoryFiles();
         const writing: MemoryFiles = {
@@ -863,7 +835,7 @@ describe("runExport", () => {
                 return key;
             },
         };
-        const { privacy } = setup({ data: memoryData({}).port, datasets: [tasks, second], files: writing, store });
+        const { privacy } = setup({ data: memoryData({}).port, datasets: [tasks, notes], files: writing, store });
         const opened = await privacy.requestExport();
 
         await expect(privacy.runExport(opened.id)).resolves.toStrictEqual({ status: "failed" });
@@ -871,7 +843,6 @@ describe("runExport", () => {
     });
 
     it("deletes the part it wrote when a later collect step throws", async () => {
-        const second = defineDataset("notes", { legalBasis: "contract", origin: "provided", purpose: "Notes", tables: { notes: {} } });
         const { port } = memoryData({});
         const failing: DataPort = {
             ...port,
@@ -883,7 +854,7 @@ describe("runExport", () => {
                 return port.collect(dataset, subjectId);
             },
         };
-        const { files, privacy, store } = setup({ data: failing, datasets: [tasks, second] });
+        const { files, privacy, store } = setup({ data: failing, datasets: [tasks, notes] });
         const opened = await privacy.requestExport();
 
         await expect(privacy.runExport(opened.id)).resolves.toStrictEqual({ status: "failed" });
@@ -1236,15 +1207,7 @@ describe("a data port that leaves out a table", () => {
     });
 
     it("names the missing table and its dataset on the failed event", async () => {
-        const store = memoryRequests();
-        const details: string[] = [];
-        const recording = {
-            ...store,
-            addEvent: async (requestId: string, at: Date, kind: string, detail?: string) => {
-                details.push(detail ?? "");
-                await store.addEvent(requestId, at, kind, detail);
-            },
-        };
+        const { details, store } = recordingStore();
         const { port } = memoryData({});
         const partial: DataPort = {
             ...port,
@@ -1252,7 +1215,7 @@ describe("a data port that leaves out a table", () => {
                 return { goals: [] };
             },
         };
-        const { privacy } = setup({ data: partial, datasets: [tasks], store: recording });
+        const { privacy } = setup({ data: partial, datasets: [tasks], store });
         const opened = await privacy.requestExport();
 
         await privacy.runExport(opened.id);

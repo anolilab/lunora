@@ -1,13 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { CronJobInfo, ExecutionContextLike } from "../src/create-worker";
-import { createWorker } from "../src/create-worker";
+import type { CronJobInfo } from "../src/create-worker";
+import { createWorker, NOOP_EXECUTION_CONTEXT as fakeContext } from "../src/create-worker";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
-
-const fakeContext: ExecutionContextLike = {
-    passThroughOnException: () => undefined,
-    waitUntil: () => undefined,
-};
 
 const noopNamespace: ShardNamespaceLike = {
     get: () => {

@@ -112,11 +112,7 @@ const tableHolds = async (exec: D1Exec, table: string, id: string): Promise<bool
  * Overwrite the stored row or insert a new one, turning a throw into a row error. Routed through `toErrorBody`: a
  * recognized `LunoraError` keeps its code and message, an unrecognized throw is redacted rather than leaked.
  */
-const writeStagedRow = async (
-    writer: DatabaseWriterLike,
-    exec: D1Exec,
-    row: { decoded: Record<string, unknown>; id: string; line: number; table: string },
-): Promise<ImportError | undefined> => {
+const writeStagedRow = async (writer: DatabaseWriterLike, exec: D1Exec, row: ReplaceRow): Promise<ImportError | undefined> => {
     try {
         if (await tableHolds(exec, row.table, row.id)) {
             const fields = { ...row.decoded };

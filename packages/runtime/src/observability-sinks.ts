@@ -161,10 +161,8 @@ const applyTailSampler = (
  * Run one event through its post-processor hook, dropping the event if the hook
  * throws.
  *
- * Fails **closed**, deliberately. An earlier version returned the event
- * unmodified on a throw, reasoning that visible un-redacted data beats silent
- * absence — which is right for observability in general and wrong for this hook
- * in particular. `postProcessor` exists to strip PII before telemetry leaves for
+ * Fails **closed**, deliberately: visible data beats silent absence for observability
+ * in general, but not for this hook. `postProcessor` exists to strip PII before telemetry leaves for
  * a third-party collector, and `error.message` routinely carries user input. A
  * dropped span is a monitoring gap you notice; a leaked payload is an incident
  * you cannot retract. So a broken redaction rule loses telemetry rather than
@@ -181,11 +179,6 @@ const postProcess = <T, R = T>(event: T, hook: ((event: T) => null | R | undefin
 
     return result ?? undefined;
 };
-
-/**
- * Post-process and encode one buffered signal, tagged with the OTLP endpoint
- * bucket it belongs to. `undefined` when the post-processor dropped it.
- */
 
 /**
  * Redact a logged error's `message`, and the stack's header with it: V8's stack
@@ -240,6 +233,10 @@ const redactLogEvent = (event: LogEvent): LogEvent => {
     };
 };
 
+/**
+ * Post-process and encode one buffered signal, tagged with the OTLP endpoint
+ * bucket it belongs to. `undefined` when the post-processor dropped it.
+ */
 const encodeSignal = (
     signal: BufferedSignal,
     postProcessor: OtlpPostProcessor | undefined,
@@ -522,7 +519,7 @@ export interface PipelineLogSinkOptions {
 
     /**
      * When true, `fields` is written as a **JSON string** (`JSON.stringify`)
-     * rather than a nested object. Defaults to `false` for back-compatibility.
+     * rather than a nested object. Defaults to `false`.
      *
      * Turn it on when the destination Iceberg table types `fields` as a `string`
      * column so the archive stays queryable (R2 SQL can `LIKE`/compare a string
@@ -965,12 +962,8 @@ export const otlpSink = (options: OtlpSinkOptions): ObservabilitySink => {
      */
     const exportBatch = async (signals: BufferedSignal[]): Promise<void> => {
         const kept = applyTailSampler(signals, tailSampler, reportTailSamplerFailure);
-        // Key on a STABLE serialization of the resource bag, not object identity.
-        // `resourceAttributesFor` memoizes per request, so two requests in one
-        // flush window with byte-identical resource bags previously produced two
-        // distinct map keys → two envelopes → two `fetch` calls, the exact
-        // subrequest multiplication the batcher exists to prevent. The map value
-        // keeps one representative resource object for the envelope wrapper.
+        // Key on a stable serialization, not object identity, so identical resource bags share
+        // one envelope (and one subrequest).
         const groups = new Map<string, { logs: unknown[]; metrics: unknown[]; resource: OtlpResourceAttributes; spans: unknown[] }>();
 
         for (const signal of kept) {
@@ -993,7 +986,7 @@ export const otlpSink = (options: OtlpSinkOptions): ObservabilitySink => {
 
         const sends: Promise<void>[] = [];
 
-        for (const [, group] of groups) {
+        for (const group of groups.values()) {
             // Spans → logs → metrics: the send order is part of the wire contract tests pin.
             for (const bucket of ["spans", "logs", "metrics"] as const) {
                 if (group[bucket].length > 0) {
@@ -1088,15 +1081,9 @@ export const otlpSink = (options: OtlpSinkOptions): ObservabilitySink => {
  * Each child sink is invoked in order; a throw from one does not prevent the
  * others from running (each call is individually guarded).
  *
- * A sink is not only its five callbacks: `fuseCloudflareTraces`,
- * `instrumentDatabase`, `metricHistory` and `traceFetch` are configuration the
- * shard DO reads directly off this object. They are carried through here,
- * FIRST-WINS across the children in argument order — returning only the
- * callbacks meant that
- * `combineSinks({ ...otlpSink(…), traceFetch: { propagate } }, consoleSink())`
- * produced a sink with no `traceFetch`, silently reverting to the `true` default
- * and injecting `traceparent` into every outbound `ctx.fetch` — including the
- * third-party hosts the predicate existed to exclude.
+ * `fuseCloudflareTraces`, `instrumentDatabase`, `metricHistory` and `traceFetch` are
+ * configuration the shard DO reads directly off the sink, so they are carried through,
+ * first-wins across the children in argument order.
  * @param sinks The sinks to fan out to.
  */
 export const combineSinks = (...sinks: ObservabilitySink[]): ObservabilitySink => {

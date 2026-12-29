@@ -1,18 +1,17 @@
-import type { DatabaseWriterLike, SchemaLike, SocketAttachment } from "@lunora/shard-engine";
+import type { DatabaseWriterLike, SocketAttachment } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase } from "@lunora/shard-engine";
 import { describe, test } from "vitest";
 
 import { batchedAsync } from "../../../tools/bench-batch";
 import { ShardDO } from "../src/shard-do";
-import { FLUSH_CYCLE, freezeDate, makeCdcShardFixture } from "./shared";
+import { FLUSH_CYCLE, freezeDate, makeCdcShardFixture, messagesBenchSchema } from "./shared";
 
 /**
  * One write's shape-poke fan-out across N subscribed sockets.
  *
  * The membership probe behind each poke is keyed by `(table, predicate, ids)`
- * and names no socket, so subscribers of the same shape were issuing byte-
- * identical queries within one flush — a hundred sockets, a hundred copies of
- * one answer. The per-flush cache collapses them.
+ * and names no socket, so subscribers of the same shape ask byte-identical
+ * queries within one flush. The per-flush cache collapses them.
  *
  * The two suites below measure DIFFERENT things and their totals are not
  * comparable, which is the whole reason they are labelled the way they are:
@@ -25,11 +24,9 @@ import { FLUSH_CYCLE, freezeDate, makeCdcShardFixture } from "./shared";
  * poke. That isolates the per-socket probe: the cache's miss path with the
  * send cost removed.
  *
- * An earlier revision presented the second as "the floor to compare the shared
- * case against", which it is not: subtracting a delivery-free number from a
- * delivery-inclusive one attributes the sends to the probe. If you want the
- * marginal cost of sharing, read the shared suite's own slope across 10 → 500
- * sockets; if you want the probe, read the second suite directly.
+ * Do not subtract the second suite from the first: the sends would be billed to
+ * the probe. For the marginal cost of sharing, read the shared suite's slope
+ * across 10 → 500 sockets.
  *
  * Each sample is one shard flush cycle ({@link FLUSH_CYCLE} dispatches) with `Date`
  * frozen; `shared.ts` says why.
@@ -57,15 +54,6 @@ const createFakeWebSocket = (connectionId: string, channelId: string): FakeWebSo
         },
     };
 };
-
-const benchSchema = {
-    tables: {
-        messages: {
-            indexes: [{ fields: ["channelId"], name: "by_channel" }],
-            shape: { authorId: { kind: "string" }, channelId: { kind: "string" }, text: { kind: "string" } },
-        },
-    },
-} as unknown as SchemaLike;
 
 /** A shard whose only shape is `messagesByChannel(channelId)`, driven one write at a time. */
 class FanoutBenchShard extends ShardDO {
@@ -97,7 +85,7 @@ class FanoutBenchShard extends ShardDO {
             broadcast: () => undefined,
             cdc: true,
             clock: () => 1_700_000_000_000,
-            schema: benchSchema,
+            schema: messagesBenchSchema,
             sql: this.sql as Parameters<typeof createShardContextDatabase>[0]["sql"],
         });
 
@@ -116,7 +104,7 @@ class FanoutBenchShard extends ShardDO {
  */
 const buildShard = (sockets: number, sharedChannel: boolean): { next: () => Request; shard: FanoutBenchShard } => {
     const list: FakeWebSocket[] = [];
-    const { state } = makeCdcShardFixture(benchSchema, list);
+    const { state } = makeCdcShardFixture(messagesBenchSchema, list);
 
     for (let index = 0; index < sockets; index += 1) {
         list.push(createFakeWebSocket(`conn-${String(index)}`, sharedChannel ? "watched" : `channel-${String(index)}`));

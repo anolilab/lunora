@@ -10,6 +10,7 @@
  */
 
 import type { SQL } from "drizzle-orm";
+import { sql as dsql } from "drizzle-orm";
 
 import type { SqlCursor, SqlExec } from "./ctx-db";
 import { renderSql } from "./drizzle";
@@ -26,6 +27,25 @@ export const runDrizzle = <Row = Record<string, unknown>>(exec: SqlExec, query: 
 export const runAll = (exec: SqlExec, queries: ReadonlyArray<SQL>): void => {
     for (const query of queries) {
         runDrizzle(exec, query);
+    }
+};
+
+/**
+ * Add each column an existing table lacks, `definition` being its raw DDL after the name: `CREATE TABLE IF NOT
+ * EXISTS` never reshapes a table. Pragma-checked rather than blindly ALTERed, because migrators run on every cold
+ * start and an ALTER raising "duplicate column" is a failed statement per wake.
+ */
+export const addMissingColumns = (exec: SqlExec, table: string, columns: Readonly<Record<string, string>>): void => {
+    const existing = new Set(
+        runDrizzle<{ name: string }>(exec, dsql`PRAGMA table_info(${dsql.identifier(table)})`)
+            .toArray()
+            .map((column) => column.name),
+    );
+
+    for (const [name, definition] of Object.entries(columns)) {
+        if (!existing.has(name)) {
+            runDrizzle(exec, dsql`ALTER TABLE ${dsql.identifier(table)} ADD COLUMN ${dsql.identifier(name)} ${dsql.raw(definition)}`);
+        }
     }
 };
 

@@ -208,9 +208,7 @@ const resolveCors = (input: CorsOptions | false | undefined): ResolvedCors => {
             `@lunora/runtime: security.cors uses a custom \`allowedOrigins\` predicate. It is trusted by the CSRF and WebSocket origin checks${credentialsNote} — ensure it matches ONLY trusted origins by exact equality; an over-broad predicate (e.g. \`() => true\`, or \`endsWith\`/\`includes\` checks) defeats the allowlist.`,
         );
     } else {
-        const originsList = origins;
-
-        if (originsList.includes("*") && allowCredentials) {
+        if (origins.includes("*") && allowCredentials) {
             throw new LunoraError(
                 '@lunora/runtime: security.cors cannot combine a wildcard origin ("*") with allowCredentials: true — browsers reject it and it defeats the allowlist.',
             );
@@ -218,8 +216,8 @@ const resolveCors = (input: CorsOptions | false | undefined): ResolvedCors => {
 
         // A list-based allowlist counts ONLY for the non-wildcard entries it names
         // (a `*` entry never confers CSRF trust for state-changing requests).
-        isAllowed = (origin: string): boolean => originsList.includes("*") || originsList.includes(origin);
-        isExplicitlyAllowed = (origin: string): boolean => originsList.includes(origin);
+        isAllowed = (origin: string): boolean => origins.includes("*") || origins.includes(origin);
+        isExplicitlyAllowed = (origin: string): boolean => origins.includes(origin);
     }
 
     return {
@@ -325,7 +323,7 @@ const resolveSecurity = (security: SecurityOptions | undefined, env?: Record<str
 };
 
 /** Hostnames that can only ever be the local machine. */
-const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
+const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
 /**
  * Whether `origin` addresses the local machine. Matches `localhost`, IPv4
@@ -345,7 +343,6 @@ const isLoopbackOrigin = (origin: string): boolean => {
 
 /**
  * Origin component of a URL string (e.g. a `Referer`), or `undefined` if unparseable.
- * @returns the origin string, or `undefined` when `value` is null/empty/unparseable.
  */
 const originOf = (value: string | null): string | undefined => {
     if (!value) {
@@ -391,11 +388,7 @@ const isTrustedOrigin = (origin: string, selfOrigin: string, resolved: ResolvedS
 /**
  * The 403 body for a rejected origin.
  *
- * Names the origin received, the origin expected, and the knob that fixes it. The
- * old body said only "cross-origin state-changing request rejected", which behind a
- * dev proxy is actively misleading: the request wasn't cross-*site*, the ports
- * simply differed, and there was nothing in the response pointing at
- * `security.csrf.trustedOrigins`.
+ * Names the origin received, the origin expected, and the knob that fixes it.
  */
 const forbiddenOriginResponse = (what: string, received: string | undefined, selfOrigin: string): Response =>
     Response.json(
@@ -410,7 +403,7 @@ const forbiddenOriginResponse = (what: string, received: string | undefined, sel
                 receivedOrigin: received,
             },
         },
-        { headers: { "content-type": "application/json" }, status: 403 },
+        { status: 403 },
     );
 
 /**
@@ -422,7 +415,6 @@ const forbiddenOriginResponse = (what: string, received: string | undefined, sel
  * bearer token or custom header. Bearer/server-to-server traffic (no `Cookie`)
  * is exempt, as are safe methods. Returns a `403` `Response` to short-circuit,
  * or `undefined` when the request may proceed.
- * @returns a `403` Response when the origin is untrusted, or `undefined` when the request is allowed.
  */
 const enforceOrigin = (request: Request, resolved: ResolvedSecurity): Response | undefined => {
     if (!resolved.csrf.enabled || SAFE_METHODS.has(request.method) || !request.headers.get("cookie")) {
@@ -517,7 +509,6 @@ const corsResponseHeaders = (origin: string, cors: ResolvedCors): Headers => {
  * for an allowlisted origin with a `204`. Returns `undefined` for non-preflight
  * requests, a disabled CORS layer, or a disallowed origin — letting the request
  * fall through to normal routing.
- * @returns a `204` Response for valid preflights, or `undefined` to fall through.
  */
 const handleCorsPreflight = (request: Request, resolved: ResolvedSecurity): Response | undefined => {
     if (!resolved.cors.enabled || request.method !== "OPTIONS") {

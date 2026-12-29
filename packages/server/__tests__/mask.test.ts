@@ -512,11 +512,7 @@ describe("mask — read path", () => {
         expect(row?.["name"]).toBe("Ann");
     });
 
-    // Plan 270: the mask wrapper's reader object literal omitted
-    // `[Symbol.asyncIterator]`, so `for await` threw `TypeError: … is not async
-    // iterable` on any masked table's `query()` reader — even though the raw
-    // and RLS-wrapped readers both keep it. The public `TableReader` type
-    // (`types.ts`) promises the iterator unconditionally.
+    // The masked `query()` reader must keep `[Symbol.asyncIterator]`: `TableReader` (`types.ts`) promises it.
     it("yields masked rows through `for await` over query() (plan 270)", async () => {
         expect.assertions(3);
 
@@ -757,12 +753,9 @@ describe("mask — read path", () => {
         expect(a).not.toBe("same@x.com");
     });
 
-    // `JSON.stringify` throws on a bigint, so without an explicit case
-    // `applyStrategy`'s fail-closed catch turned every `v.bigint()` cell into
-    // `null` — silently losing the stable token `"hash"` exists for. The studio's
-    // preview always hashed the decimal form; this is the server agreeing.
+    // A bigint has no JSON form, so `hash` digests its decimal string (as the studio preview does), not fails closed to null.
     it("hashes a bigint column over its decimal form instead of failing closed", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const database = createFakeDatabase([
             { _id: "u1", balance: 9_007_199_254_740_993n, table: "users" },
@@ -777,8 +770,6 @@ describe("mask — read path", () => {
 
         // The same digest as hashing the decimal string — what the studio shows.
         expect(result.page[0]?.["balance"]).toBe(fnv1aHex("9007199254740993"));
-        // Not the redaction sentinel the throwing `JSON.stringify` used to produce.
-        expect(result.page[0]?.["balance"]).not.toBeNull();
         // Still deterministic: equal bigints hash equal, so the column stays groupable.
         expect(result.page[1]?.["balance"]).toBe(result.page[0]?.["balance"]);
     });
@@ -1440,19 +1431,6 @@ describe("mask — value oracle via filter/sort fails closed (regression)", () =
         expect(database.calls.some((call) => call.method === "findMany")).toBe(true);
     });
 
-    it("count with a where on a masked column throws MASK_UNSUPPORTED", async () => {
-        expect.assertions(2);
-
-        const database = createFakeDatabase([{ _id: "u1", ssn: "123-45-6789", table: "users" }]);
-
-        const handler = lunora.query
-            .use(maskForTest({ users: { ssn: "redact" } }))
-            .query(async ({ ctx }) => (ctx as unknown as TestContext).db.count("users", { where: { ssn: { eq: "123-45-6789" } } }));
-
-        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED", name: "LunoraError" });
-        expect(database.calls.some((call) => call.method === "count")).toBe(false);
-    });
-
     it("a where on a NON-masked column of a masked table passes through", async () => {
         expect.assertions(1);
 
@@ -1759,25 +1737,6 @@ describe("mask — value oracle via index readers fails closed (regression)", ()
 });
 
 describe("mask — value oracle via rank reads fails closed (plan 209)", () => {
-    it("rank() with a where on a masked column throws MASK_UNSUPPORTED", async () => {
-        expect.assertions(2);
-
-        const database = createFakeDatabase([{ _id: "u1", ssn: "123-45-6789", table: "users" }]);
-
-        const handler = lunora.query.use(maskForTest({ users: { ssn: "redact" } })).query(async ({ ctx }) =>
-            (ctx as unknown as TestContext).db.rank("users", "by_ssn", {
-                row: "u1",
-                where: { ssn: { eq: "123-45-6789" } },
-            }),
-        );
-
-        // rank() returns no column value, but a masked-column `where` is a
-        // presence oracle the same way it is on findMany/count — combined with
-        // the returned ordinal it lets a caller binary-search the hidden value.
-        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED", name: "LunoraError" });
-        expect(database.calls.some((call) => call.method === "rank")).toBe(false);
-    });
-
     it("rank() with a baseWhere on a masked column throws MASK_UNSUPPORTED", async () => {
         expect.assertions(1);
 
@@ -1811,19 +1770,6 @@ describe("mask — value oracle via rank reads fails closed (plan 209)", () => {
         expect(database.calls.some((call) => call.method === "rank")).toBe(true);
     });
 
-    it("rankPage() with a where on a masked column throws MASK_UNSUPPORTED", async () => {
-        expect.assertions(2);
-
-        const database = createFakeDatabase([{ _id: "u1", ssn: "123-45-6789", table: "users" }]);
-
-        const handler = lunora.query
-            .use(maskForTest({ users: { ssn: "redact" } }))
-            .query(async ({ ctx }) => (ctx as unknown as TestContext).db.rankPage("users", "by_ssn", { where: { ssn: { eq: "123-45-6789" } } }));
-
-        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED", name: "LunoraError" });
-        expect(database.calls.some((call) => call.method === "rankPage")).toBe(false);
-    });
-
     it("rankPage() with a baseWhere on a masked column throws MASK_UNSUPPORTED", async () => {
         expect.assertions(1);
 
@@ -1850,31 +1796,6 @@ describe("mask — value oracle via rank reads fails closed (plan 209)", () => {
         expect(database.calls.some((call) => call.method === "rankPage")).toBe(true);
         expect(result.page[0]?.["ssn"]).toBeNull();
         expect(result.page[0]?.["status"]).toBe("active");
-    });
-
-    it("rankBefore() with a where on a masked column throws MASK_UNSUPPORTED", async () => {
-        expect.assertions(2);
-
-        const rows = [{ _id: "u1", ssn: "123-45-6789", table: "users" }];
-        const database = createFakeDatabase(rows);
-
-        enableRankBefore(database, rows);
-
-        // `@lunora/do`'s real `RankBeforeOptions` carries no `where`/`baseWhere`
-        // (a rankBefore call is keyed by `rowId`/`sortValues`/`partitionKey`, not
-        // a filter) — this guard is defense-in-depth against a caller/future
-        // shape that adds one, exercised here via the loosely-typed `options:
-        // unknown` seam. The real rankBefore oracle is `sortValues` naming a
-        // masked-sorted index, which needs schema access this middleware does
-        // not have (see the module docblock).
-        const handler = lunora.query
-            .use(maskForTest({ users: { ssn: "redact" } }))
-            .query(async ({ ctx }) =>
-                (ctx as unknown as TestContext).db.rankBefore?.("users", "by_ssn", { rowId: "u1", where: { ssn: { eq: "123-45-6789" } } }),
-            );
-
-        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED", name: "LunoraError" });
-        expect(database.calls.some((call) => call.method === "rankBefore")).toBe(false);
     });
 
     it("rankBefore() with a where on a NON-masked column of a masked table passes through", async () => {
@@ -1908,22 +1829,6 @@ describe("mask — value oracle via rank reads fails closed (plan 209)", () => {
         // so the wrapper — mirroring `../rls/middleware`'s own optional-method
         // handling — must not synthesize one either.
         await expect(handler.handler(makeContext(database, "u1"), {})).resolves.toBe("undefined");
-    });
-
-    it("rankPageRows() with a where on a masked column throws MASK_UNSUPPORTED (plan 254)", async () => {
-        expect.assertions(2);
-
-        const rows = [{ _id: "u1", ssn: "123-45-6789", table: "users" }];
-        const database = createFakeDatabase(rows);
-
-        enableRankPageRows(database, rows);
-
-        const handler = lunora.query
-            .use(maskForTest({ users: { ssn: "redact" } }))
-            .query(async ({ ctx }) => (ctx as unknown as TestContext).db.rankPageRows?.("users", "by_ssn", { where: { ssn: { eq: "123-45-6789" } } }));
-
-        await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED", name: "LunoraError" });
-        expect(database.calls.some((call) => call.method === "rankPageRows")).toBe(false);
     });
 
     it("rankPageRows() with a baseWhere on a masked column throws MASK_UNSUPPORTED (plan 254)", async () => {
@@ -2288,13 +2193,7 @@ describe("mask — index name reused across kinds is looked up in its own namesp
 
         const handler = lunora.query
             .use(maskForTest({ places: { homeAddress: "redact" } }, { indexFields: indexFieldsFromSchema(placesSchema) }))
-            // Pre-fix (flat map): the geo entry `["coords"]` was written to the
-            // map AFTER the regular entry and overwrote it, so the guard checked
-            // `["coords"]` against the masked `homeAddress` column, found no
-            // intersection, and let the bare scan through — reopening the
-            // ordinal oracle plans 247/250 closed. Post-fix: the guard looks up
-            // `places.index.byLoc` (not `places.geo.byLoc`) and correctly finds
-            // `homeAddress` masked.
+            // A geo and a regular index share the name: the guard must check the regular index's fields, not the geo entry's.
             .query(async ({ ctx }) => (ctx as unknown as TestContext).db.query("places").withIndex("byLoc").collect());
 
         await expect(handler.handler(makeContext(database, "p1"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED", name: "LunoraError" });
@@ -2305,11 +2204,7 @@ describe("mask — index name reused across kinds is looked up in its own namesp
 
         const seed = [{ _id: "p1", coords: { lat: 1, lng: 2 }, homeAddress: "1 Main St", table: "places" }];
 
-        // `withIndex` succeeds: `homeAddress` (the regular index's declared
-        // field) is not masked. Pre-fix (flat map), this used to THROW instead —
-        // the false-denial mirror bug — because the colliding geo entry's
-        // masked `coords` field shadowed the regular index's own (unmasked)
-        // declared fields.
+        // `homeAddress`, the regular index's field, is unmasked: the colliding geo entry's masked `coords` must not deny it.
         const indexDatabase = createFakeDatabase(seed);
 
         enableQueryReader(indexDatabase, seed);
@@ -2547,15 +2442,8 @@ describe("mask — per-table facade (no mask bypass)", () => {
     });
 
     /**
-     * This test used to pin the opposite — "leaves a non-masked table's facade
-     * entry on its original binding" — on the reasoning that an unmasked table
-     * needs no masking. That was wrong: a read of an UNMASKED table reaches a
-     * masked column through a relation (`events.findMany({ with: { user: … } })`
-     * hydrates a masked `users` row, and a per-hop `where` on it is the value
-     * oracle `assertWithAllowed` closes). Both the `relationMask` that redacts
-     * the child and the hop guard live on the wrapped writer, so an unmasked
-     * table left on its raw binding was a mask BYPASS via the idiomatic facade
-     * form — see the two facade tests in the relation-depth describe above.
+     * An unmasked table is re-bound too: a relation from it (`events` to `users`) reaches masked columns, and the
+     * child redaction and per-hop guard live on the wrapped writer.
      */
     it("re-binds EVERY facade entry through the mask, masked table or not", async () => {
         expect.assertions(3);
@@ -2596,12 +2484,7 @@ describe("mask — guarded-read coverage (every MaskDatabase read method)", () =
      * verifies one method at a time. `MaskDatabase` is a structural interface
      * with no runtime manifest to enumerate automatically, so this list is
      * hand-maintained: ADD NEW READ METHODS HERE when `middleware.ts` grows
-     * one. A method added to the writer surface without wiring it through
-     * `assertWhereAllowed`/`assertReductionAllowed`/`assertRankWhereAllowed`
-     * passes through unmasked-column values would still turn this suite red,
-     * because the entry below drives the same masked "ssn" column through it
-     * and asserts the rejection — omitting a method here is the only way to
-     * silently reintroduce the gap this file exists to prevent.
+     * one, or nothing checks that it is wired through the mask's where guard.
      *
      * `get`/`lookupById`/`query` are deliberately excluded — none of the three
      * takes a `where`/`baseWhere` filter (they resolve by id or return a
@@ -2619,6 +2502,9 @@ describe("mask — guarded-read coverage (every MaskDatabase read method)", () =
         { invoke: (db) => db.groupBy("users", { by: ["status"], where: maskedWhere }), name: "groupBy" },
         { invoke: (db) => db.rank("users", "by_ssn", { row: "u1", where: maskedWhere }), name: "rank" },
         { invoke: (db) => db.rankPage("users", "by_ssn", { where: maskedWhere }), name: "rankPage" },
+        // `@lunora/do`'s real `RankBeforeOptions` carries no `where`, so this guards a future shape through the
+        // loosely-typed options. The real `rankBefore` oracle is `sortValues` naming a masked-sorted index, which
+        // needs schema access the middleware does not have.
         // `rankBefore` is optional on `MaskDatabase` (the D1 twin omits it) — wrap
         // in `Promise.resolve` so a fake writer missing the seam unifies with the
         // other entries' `Promise<unknown>` instead of `Promise<unknown> | undefined`.
@@ -2628,8 +2514,9 @@ describe("mask — guarded-read coverage (every MaskDatabase read method)", () =
         { invoke: (db) => Promise.resolve(db.rankPageRows?.("users", "by_ssn", { where: maskedWhere })), name: "rankPageRows" },
     ];
 
-    it.each(READ_METHODS_WITH_WHERE)("$name(...) with a where on a masked column throws MASK_UNSUPPORTED", async ({ invoke }) => {
-        expect.assertions(1);
+    // A masked-column `where` is a presence oracle even on reads that return no column value (`count`, `rank`).
+    it.each(READ_METHODS_WITH_WHERE)("$name(...) with a where on a masked column throws MASK_UNSUPPORTED", async ({ invoke, name }) => {
+        expect.assertions(2);
 
         const rows = [{ _id: "u1", ssn: "123-45-6789", status: "active", table: "users" }];
         const database = createFakeDatabase(rows);
@@ -2640,22 +2527,7 @@ describe("mask — guarded-read coverage (every MaskDatabase read method)", () =
         const handler = lunora.query.use(maskForTest({ users: { ssn: "redact" } })).query(async ({ ctx }) => invoke((ctx as unknown as TestContext).db));
 
         await expect(handler.handler(makeContext(database, "u1"), {})).rejects.toMatchObject({ code: "MASK_UNSUPPORTED", name: "LunoraError" });
-    });
-
-    it("the coverage table lists every MaskDatabase read method that declares a where/baseWhere-shaped filter", () => {
-        expect.assertions(1);
-
-        // Guards the guard: if `middleware.ts`'s `MaskDatabase` interface grows a
-        // new filterable read method, this name list must grow with it — this
-        // assertion is the tripwire a reviewer (or this test file's own drift)
-        // would otherwise miss silently.
-        const coveredNames = READ_METHODS_WITH_WHERE.map((entry) => entry.name).toSorted((a, b) => a.localeCompare(b));
-
-        expect(coveredNames).toStrictEqual(
-            ["aggregate", "count", "findFirst", "findFirstOrThrow", "findMany", "groupBy", "rank", "rankBefore", "rankPage", "rankPageRows"].toSorted((a, b) =>
-                a.localeCompare(b),
-            ),
-        );
+        expect(database.calls.some((call) => call.method === name)).toBe(false);
     });
 });
 

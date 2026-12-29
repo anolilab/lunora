@@ -11,18 +11,10 @@
  * covered by an index's `by` set, or when the index's own static `where` is not
  * implied by the request (see `staticWhereIsImplied`).
  *
- * Coupling seam (load-bearing — read this before changing):
- *
- * The §3.2 RLS agent will introduce an "RLS-aware ctx" that exposes a
- * `baseWhere` for the table being queried plus a `restrictsCounts`
- * predicate. To compose cleanly without a dep cycle the aggregate readers
- * (and the typed facade emitted by codegen) accept a `RestrictableQueryOptions`
- * arg whose `baseWhere` is AND-merged into the predicate before the
- * indexed/scan decision, and whose `restrictsCounts: true` flag flips
- * `count()` into a thrown `COUNT_RLS_UNSUPPORTED` `LunoraError`.
- *
- * This is a seam, not an implementation. The aggregates module owns the
- * types and the merge/throw; the RLS module owns the policy logic.
+ * Coupling seam with RLS (load-bearing): the aggregate readers and the codegen facade take
+ * `RestrictableQueryOptions`. They AND-merge its `baseWhere` into the predicate before the indexed/scan
+ * decision, and throw `COUNT_RLS_UNSUPPORTED` from `count()` when `restrictsCounts` is set. This module
+ * owns the types and the merge/throw; the policy logic lives in the RLS module.
  *
  * Backfill: the DO store rebuilds a counter table from one scan of the source
  * table on the first touch (read or write) whose durable marker does not match
@@ -126,15 +118,9 @@ const parseRequestedEqKeys = (requested: Record<string, unknown>, accept: (key: 
  * Whether an index's static `where` is IMPLIED by the request — every static key
  * pinned by the request to the same literal.
  *
- * Implication, not reconciliation. A filtered counter tallies only the rows its
- * static `where` admits, so routing a request that does NOT carry that filter
- * answers a strictly narrower question than the one asked. Carrying the static
- * key forward into the lookup key (which is what this used to do) makes the
- * lookup "exact" against the counter and wrong against the caller:
- * `count({ status: "open" })` against an `aggregateIndex({ by: ["status"],
- * where: { deletedAt: null } })` returned the LIVE open count for a request that
- * never asked to exclude deleted rows. `{ status: "open" }` does not imply
- * `deletedAt IS NULL`.
+ * Implication, not reconciliation: a filtered counter tallies only the rows its static `where` admits, so
+ * a request that does not carry that filter must scan. Folding the static key into the lookup key instead
+ * would answer `count({ status: "open" })` with the live-only count of a `where: { deletedAt: null }` index.
  *
  * Absent-vs-null follows `matchesStaticWhere`: a request pinning a key to
  * `null` implies a static `null`, because that is the value the counter was
@@ -209,13 +195,8 @@ const planAggregateLookup = (index: AggregateIndexDefinitionLike, requestedWhere
  * is an empty partial that the caller turns into a "walk the whole companion"
  * scan.
  *
- * Only `by`-fields land in the returned partial. The caller counts its keys
- * against the index's `by` arity to choose between the single-row lookup and the
- * whole-companion walk, and it hands the partial back as the answer's group key
- * — folding a static-`where` key in inflated that count and put a non-grouped
- * field in the caller's key tuple. An unfiltered `groupBy` over a filtered index
- * then took the single-row branch with a `by`-tuple of nulls and returned no
- * groups at all.
+ * Only `by`-fields land in the returned partial: the caller counts its keys against the index's `by` arity
+ * to choose between the single-row lookup and the whole-companion walk, and returns it as the group key.
  * @returns the constrained by-key fragment for the groupBy indexed path, or `undefined` when the request is non-routable
  */
 const collectPartialKey = (
@@ -346,4 +327,13 @@ const selectIndexForGroupBy = (
     return undefined;
 };
 
-export { CountRlsUnsupportedError, mergeWhere, planAggregateLookup, selectIndexForAggregate, selectIndexForCount, selectIndexForGroupBy };
+export {
+    CountRlsUnsupportedError,
+    mergeWhere,
+    NOT_EQ,
+    planAggregateLookup,
+    resolveEqValue,
+    selectIndexForAggregate,
+    selectIndexForCount,
+    selectIndexForGroupBy,
+};

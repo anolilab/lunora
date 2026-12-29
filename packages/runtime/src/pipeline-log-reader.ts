@@ -27,8 +27,7 @@
  * only if resume is *inclusive*: the cursor `ts` is the last returned row's `ts`,
  * the next page fetches every row at-or-older-than it, and the
  * {@link PipelineLogCursor} `seen` hashes drop exactly the boundary rows already
- * emitted — no row on a tied millisecond is skipped (the old exclusive
- * strictly-older cursor silently dropped them) or duplicated. We still over-fetch
+ * emitted — no row on a tied millisecond is skipped or duplicated. We still over-fetch
  * by one to detect a next page; a page dominated by a single `ts` grows that
  * window (bounded) so pagination still advances.
  */
@@ -167,8 +166,7 @@ const applyLogFilters = (
         // Expand the floor to the explicit set at/above it in the severity ramp; an
         // `IN (...)` over a small closed set is clearer to the engine (and reader)
         // than a comparison over a non-numeric column.
-        const floorIndex = LOG_LEVEL_ORDER.indexOf(query.minLevel);
-        const allowed = floorIndex === -1 ? [...LOG_LEVEL_ORDER] : LOG_LEVEL_ORDER.slice(floorIndex);
+        const allowed = LOG_LEVEL_ORDER.slice(LOG_LEVEL_ORDER.indexOf(query.minLevel));
 
         builder.where(sql`${raw(columns.level)} IN ${allowed}`);
     }
@@ -483,7 +481,7 @@ export const createPipelineLogReader = (client: R2SqlClient, options: PipelineLo
 
             // Emit a next cursor when either a real overflow row proved more remains,
             // or we bailed out of the grow loop still `truncated` on a non-empty page
-            // (the deferred-fix degenerate case: more than one page of a single
+            // (the degenerate case: more than one page of a single
             // identical `ts`). The non-empty guard keeps that fallback from looping
             // on a page that de-duplicated down to nothing.
             const lastRow = pageRows.at(-1);

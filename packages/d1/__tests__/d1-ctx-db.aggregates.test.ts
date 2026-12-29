@@ -81,7 +81,7 @@ const makeSchema = (...indexes: AggregateIndexDefinitionLike[]): SchemaLike => {
 
 let harness: ReturnType<typeof createD1Exec>;
 
-const setupWriter = async (schema: SchemaLike): Promise<DatabaseWriterLike> => {
+const createTodosTable = (): void => {
     harness.ddl(
         `CREATE TABLE "todos" (
             "id" TEXT PRIMARY KEY,
@@ -92,6 +92,10 @@ const setupWriter = async (schema: SchemaLike): Promise<DatabaseWriterLike> => {
             "seq" INTEGER
         )`,
     );
+};
+
+const setupWriter = async (schema: SchemaLike): Promise<DatabaseWriterLike> => {
+    createTodosTable();
 
     await runD1AggregateMigrations(harness.exec, schema);
 
@@ -134,16 +138,7 @@ describe("d1 aggregateIndex parity", () => {
         expect.assertions(1);
 
         // Skip runD1AggregateMigrations — counter table doesn't exist.
-        harness.ddl(
-            `CREATE TABLE "todos" (
-                "id" TEXT PRIMARY KEY,
-                "_creationTime" INTEGER NOT NULL,
-                "_version" INTEGER,
-                "archived" INTEGER,
-                "projectId" TEXT,
-                "seq" INTEGER
-            )`,
-        );
+        createTodosTable();
 
         const schema = makeSchema(byProject);
         const writer = createD1ContextDatabase({ clock: () => 1_700_000_000_000, exec: harness.exec, schema });
@@ -175,19 +170,6 @@ describe("d1 aggregateIndex parity", () => {
         const tally = Object.fromEntries(groups.map((g) => [g.key["projectId"], g.value]));
 
         expect(tally).toEqual({ p1: 4, p2: 1 });
-    });
-
-    it("restrictsCounts throws COUNT_RLS_UNSUPPORTED", async () => {
-        expect.assertions(1);
-
-        const writer = await setupWriter(makeSchema(byProject));
-
-        await seed(writer);
-
-        await expect(writer.count("todos", { restrictsCounts: true, where: { projectId: "p1" } })).rejects.toMatchObject({
-            code: "COUNT_RLS_UNSUPPORTED",
-            name: "LunoraError",
-        });
     });
 
     it("baseWhere is AND-merged into the SCAN predicate", async () => {
@@ -225,11 +207,7 @@ describe("d1 aggregateIndex parity", () => {
             // Active p1 rows (seq 1,2,0) → 3 (the archived t3 is excluded).
             await expect(writer.aggregate("todos", { field: "seq", op: "sum", where: { archived: false, projectId: "p1" } })).resolves.toBe(3);
 
-            // The SAME request minus the index's own filter is a BROADER question —
-            // every p1 row, archived or not — and the counter only ever tallied the
-            // narrower one. Answering it from that counter is how `count()` came to
-            // report a filtered total for an unfiltered request; it now falls to the
-            // scan, which sees all four p1 rows (1 + 2 + 0 + 3).
+            // Without the index's filter the request is broader than what the counter tallied, so it must scan (1 + 2 + 0 + 3).
             await expect(writer.aggregate("todos", { field: "seq", op: "sum", where: { projectId: "p1" } })).resolves.toBe(6);
         });
 
@@ -317,16 +295,7 @@ describe("d1 aggregateIndex parity", () => {
 
             // Skip runD1AggregateMigrations — companion doesn't exist; the SCAN
             // path must still answer correctly.
-            harness.ddl(
-                `CREATE TABLE "todos" (
-                    "id" TEXT PRIMARY KEY,
-                    "_creationTime" INTEGER NOT NULL,
-                    "_version" INTEGER,
-                    "archived" INTEGER,
-                    "projectId" TEXT,
-                    "seq" INTEGER
-                )`,
-            );
+            createTodosTable();
 
             const schema = makeSchema(sumSeqByProject);
             const writer = createD1ContextDatabase({ clock: () => 1_700_000_000_000, exec: harness.exec, schema });

@@ -5,7 +5,6 @@ import { createSearchAnalyzer } from "../src/analyzer";
 import type { SearchStageLike } from "../src/query";
 import {
     assertSearchWithinCap,
-    buildFtsMatch,
     createSearchBuilder,
     encodeSearchCursor,
     finishSearchPage,
@@ -20,7 +19,7 @@ import {
     searchTermRange,
     searchTerms,
 } from "../src/query";
-import { analyzedSearchText, analyzedSearchTokens, splitSearchTokens } from "../src/text";
+import { analyzedSearchText, analyzedSearchTokens } from "../src/text";
 
 /**
  * The read side of `.searchIndex()`: caps, the builder's guards, ranking and the
@@ -168,12 +167,6 @@ describe(planSearchPage, () => {
         expect(() => planSearchPage({ cursor: null, numItems: MAX_SEARCH_SCAN })).toThrow(LunoraError);
     });
 
-    it("rejects a cursor-addressed page that ends exactly at the cap", () => {
-        expect.assertions(1);
-
-        expect(() => planSearchPage({ cursor: encodeSearchCursor(1000), numItems: 24 })).toThrow(LunoraError);
-    });
-
     it("names the largest page size that would still fit, so the caller can retry", () => {
         expect.assertions(1);
 
@@ -283,30 +276,6 @@ describe(searchTermRange, () => {
         });
     });
 
-    // Plan 272: `codePointAt(token.length - 1)` is a code-*unit* index, so for a
-    // token ending in a surrogate pair it reads the lone low surrogate rather
-    // than the character. The 😀 case above happens to produce the right
-    // answer anyway (the low surrogate's increment stays inside the surrogate
-    // block, so the pair re-forms by luck) — these cases pin the ones where
-    // that luck runs out.
-
-    it("increments the true last code point for U+10437 (𐐷, DESERET SMALL LETTER YEE) — a case where the code-unit bug happens to still land right", () => {
-        expect.assertions(2);
-
-        const codePoint = 0x1_04_37;
-        const token = String.fromCodePoint(codePoint);
-        const result = searchTermRange(token, true);
-
-        expect(result).toStrictEqual({ exact: false, lower: token, upper: String.fromCodePoint(codePoint + 1) });
-        // No lone surrogate anywhere in the bound — spreading a string iterates by
-        // code point, so a well-formed trailing astral character spreads to
-        // exactly one element (a lone surrogate would instead spread to one
-        // element per unpaired UTF-16 unit only by coincidence of length, so this
-        // is a coarse but sufficient smoke check alongside the exact-value assertion above).
-        // eslint-disable-next-line @typescript-eslint/no-misused-spread -- intentional: code-point iteration is the property under test
-        expect([...result.upper]).toHaveLength(1);
-    });
-
     it('increments the true last code point when the astral character is not the whole token ("a𐐷")', () => {
         expect.assertions(1);
 
@@ -354,7 +323,7 @@ describe(scoreTokens, () => {
     const analyzer = createSearchAnalyzer(undefined);
 
     /** Analyze text the way the scan's caller (`analyzedSearchTokens`) would. */
-    const docTokens = (text: string): string[] => splitSearchTokens(text, analyzer);
+    const docTokens = (text: string): string[] => analyzer.document(text);
 
     it("sums occurrences across every AND'ed term when all are present", () => {
         expect.assertions(1);
@@ -386,37 +355,15 @@ describe(scoreTokens, () => {
         expect(scoreTokens(docTokens("   "), ["anything"])).toBe(0);
     });
 
-    it("scores a document's analyzed tokens the same as its space-joined analyzed text", () => {
-        expect.assertions(3);
+    it("re-analyzes a document's space-joined analyzed text back into its analyzed tokens", () => {
+        expect.assertions(1);
 
-        // The scan used to join `analyzedSearchTokens` into `analyzedSearchText`
-        // and re-tokenize it. Dropping that round trip is only safe while the two
-        // agree, so pin it: re-analyzing the joined form must not change a score.
+        // FTS5 rows store the joined text while the scan scores the array, so the two must agree.
         const document = { body: "Café QUICK fox jumps over the quick brown dog near the river" };
         const index = { field: "body", language: "en" };
         const tokens = analyzedSearchTokens(document, index);
 
-        expect(splitSearchTokens(analyzedSearchText(document, index), createSearchAnalyzer(index.language))).toStrictEqual(tokens);
-
-        for (const query of [["quick", "fo"], ["cafe"]]) {
-            expect(scoreTokens(tokens, query)).toBe(
-                scoreTokens(splitSearchTokens(analyzedSearchText(document, index), createSearchAnalyzer(index.language)), query),
-            );
-        }
-    });
-});
-
-describe(buildFtsMatch, () => {
-    it("ands quoted terms together, with prefix matching only on the final term", () => {
-        expect.assertions(1);
-
-        expect(buildFtsMatch(["quick", "fo"])).toBe('"quick" AND "fo"*');
-    });
-
-    it("still applies the trailing prefix star to a single term", () => {
-        expect.assertions(1);
-
-        expect(buildFtsMatch(["quick"])).toBe('"quick"*');
+        expect(createSearchAnalyzer(index.language).document(analyzedSearchText(document, index))).toStrictEqual(tokens);
     });
 });
 

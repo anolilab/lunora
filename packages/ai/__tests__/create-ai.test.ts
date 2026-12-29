@@ -259,14 +259,6 @@ describe("createAi", () => {
             expect(() => ai.embeddingModel()).toThrow(/no embedding model supplied and no default configured/);
             expect(provider.embedCalls).toStrictEqual([]);
         });
-
-        it("throws when no embedding model and no defaultEmbeddingModel are available", () => {
-            expect.assertions(1);
-
-            const ai = createAi({ provider: fakeProvider() });
-
-            expect(() => ai.embeddingModel()).toThrow(/no embedding model supplied and no default configured/);
-        });
     });
 
     describe("run (raw binding passthrough)", () => {

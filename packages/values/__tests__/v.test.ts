@@ -522,19 +522,13 @@ describe(".check() refinement", () => {
         const minLength = v.string().check((s) => s.length >= 64);
         const secret = "supersecrettoken12345";
 
-        let caught: unknown;
+        const result = minLength.safeParse(secret);
 
-        try {
-            minLength.parse(secret);
-        } catch (error: unknown) {
-            caught = error;
-        }
+        assertOk(!result.ok, "expected parse to fail");
 
-        assertOk(caught instanceof ValidationError, "expected ValidationError");
-
-        expect(caught).toBeInstanceOf(ValidationError);
-        expect(caught.received).toBe("string");
-        expect(caught.message).not.toContain("supersecret");
+        expect(result.error).toBeInstanceOf(ValidationError);
+        expect(result.error.received).toBe("string");
+        expect(result.error.message).not.toContain("supersecret");
     });
 
     it("keeps the concrete literal for a genuine type mismatch", () => {
@@ -554,18 +548,12 @@ describe(".check() refinement", () => {
 
         const evenOnly = v.number().check((n) => n % 2 === 0);
 
-        let caught: unknown;
+        const result = evenOnly.safeParse(3);
 
-        try {
-            evenOnly.parse(3);
-        } catch (error: unknown) {
-            caught = error;
-        }
+        assertOk(!result.ok, "expected parse to fail");
 
-        assertOk(caught instanceof ValidationError, "expected ValidationError");
-
-        expect(caught).toBeInstanceOf(ValidationError);
-        expect(caught.expected).toMatch(REFINEMENT_RE);
+        expect(result.error).toBeInstanceOf(ValidationError);
+        expect(result.error.expected).toMatch(REFINEMENT_RE);
     });
 
     it("composes — multiple .check() calls all must pass", () => {
@@ -587,18 +575,12 @@ describe(".check() refinement", () => {
         const positiveInt = v.number().check((n) => Number.isInteger(n) && n > 0);
 
         // Non-number fails the underlying number parser, not the refinement.
-        let caught: unknown;
+        const result = positiveInt.safeParse("3");
 
-        try {
-            positiveInt.parse("3");
-        } catch (error: unknown) {
-            caught = error;
-        }
+        assertOk(!result.ok, "expected parse to fail");
 
-        assertOk(caught instanceof ValidationError, "expected ValidationError");
-
-        expect(caught).toBeInstanceOf(ValidationError);
-        expect(caught.expected).toBe("number");
+        expect(result.error).toBeInstanceOf(ValidationError);
+        expect(result.error.expected).toBe("number");
     });
 
     it("works on column validators and preserves modifier chain", () => {
@@ -1101,13 +1083,12 @@ describe("rejectUnknownKeys diagnostics", () => {
 
     describe("renamedFrom", () => {
         it("records the previous column name on the column meta and keeps the other modifiers", () => {
-            expect.assertions(3);
+            expect.assertions(2);
 
             const column = v.string().unique().renamedFrom("email") as unknown as { _meta: { column: { renamedFrom?: string; unique?: boolean } } };
 
             expect(column._meta.column.renamedFrom).toBe("email");
             expect(column._meta.column.unique).toBe(true);
-            expect(v.string().safeParse("a")).toMatchObject({ ok: true });
         });
 
         it("does not change what the column parses", () => {

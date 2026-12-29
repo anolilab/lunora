@@ -39,8 +39,6 @@ import type { SnapshotStore } from "./snapshot-store";
  */
 const MAX_CATCHUP_PAGES = 1000;
 
-// ── Types ────────────────────────────────────────────────────────────────
-
 /**
  * A function that reduces an event entry into a state mutation.
  *
@@ -49,10 +47,8 @@ const MAX_CATCHUP_PAGES = 1000;
  *
  * Return {@link UNHANDLED} for an event `type` the reducer does not recognise —
  * that, and only that, is what {@link MaterializerRuntimeOptions.unknownEventHandling}
- * reacts to. Returning the current `state` is a legitimate, idempotent no-op for
- * a type the reducer DOES handle; reference equality cannot tell the two apart
- * (REPLICA-07), and reading it as "unhandled" warned about — or, under `"fail"`,
- * threw on — an event type the reducer explicitly recognised.
+ * reacts to. Returning the current `state` is a handled no-op; reference equality
+ * cannot tell that apart from "unhandled".
  * @experimental
  */
 type MaterializerReducer<S> = (state: S, entry: EventLogEntry) => S | typeof UNHANDLED;
@@ -97,8 +93,6 @@ interface Materializer<S> {
     /** Current (runtime) derived state. */
     readonly state: Readonly<S>;
 }
-
-// ─── Implementation ──────────────────────────────────────────────────────
 
 /**
  * Declare a materializer — a named reducer that derives state from events.
@@ -146,8 +140,6 @@ const defineMaterializer = <S>(definition: MaterializerDef<S>): Materializer<S> 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- intentional type erasure for a heterogeneous store; see above.
 type AnyMaterializer = Materializer<any>;
 
-// ── Runtime ──────────────────────────────────────────────────────────────
-
 /**
  * Options for constructing a {@link MaterializerRuntime}.
  * @experimental
@@ -176,10 +168,8 @@ interface MaterializerRuntimeOptions {
      * unknown types.
      *
      * A materializer whose own watermark is already past the entry does not run
-     * for it, and does not count as declining it: an entry that was already
-     * applied has already been classified, so a catch-up replaying it for a
-     * LAGGING materializer alone never re-reports it. Without that, `"fail"`
-     * aborted a catch-up on events a snapshot-recovered sibling had processed.
+     * for it and does not count as declining it: a catch-up replaying an entry for a
+     * lagging materializer alone never re-reports it.
      * @default "warn"
      */
     unknownEventHandling?: UnknownEventHandling;
@@ -218,8 +208,6 @@ class MaterializerRuntime {
         this.#unknownEventHandling = options.unknownEventHandling ?? "warn";
     }
 
-    // ── Public API ──────────────────────────────────────────────────────
-
     /**
      * The lowest per-materializer watermark — the seq of the next event that
      * at least one materializer has not yet applied. `0` when there are no
@@ -247,18 +235,9 @@ class MaterializerRuntime {
                 continue;
             }
 
-            // An entry only SOME materializers ran for was already processed by
-            // the rest on an earlier pass — and classified there. This pass
-            // cannot see whether they handled or declined it, so calling it
-            // unknown from what is left is a false positive: it is exactly the
-            // shape of a catch-up over events a snapshot-recovered sibling has
-            // applied (REPLICA-04), where `"fail"` would abort on an entry that
-            // WAS processed. Unknown means NO materializer handled the entry,
-            // not that the subset still behind it declined.
-            //
-            // May throw under the `"fail"` strategy — deliberately BEFORE the
-            // watermark commit below, so a throw leaves the watermark
-            // re-surfaceable.
+            // Unknown means NO materializer handled the entry. When only some ran, the
+            // others handled or declined it on an earlier pass, so it is not reported.
+            // May throw under `"fail"`, deliberately BEFORE the watermark commit below.
             if (!anyHandled && advancedIndices.length === this.#materializers.length) {
                 this.#handleUnknownEvent(entry);
             }
@@ -347,20 +326,12 @@ class MaterializerRuntime {
      * watermark are restored from that snapshot. A materializer with no
      * snapshot keeps its current watermark (`0` for a fresh runtime) — it
      * does NOT inherit another materializer's watermark, so it still catches
-     * up from the very beginning (REPLICA-04: previously a shared watermark
-     * was bumped to the MAX across snapshots, permanently skipping events 0..N
-     * for any un-snapshotted or lagging materializer).
-     * @returns The highest snapshot `appliedSeq` across all materializers, or
-     * `0` — kept for backward compatibility; callers that need the fetch
-     * watermark for catch-up should use the per-materializer minimum instead
-     * (see `initialize`).
+     * up from the very beginning.
      */
-    public async recoverFromSnapshots(): Promise<number> {
+    public async recoverFromSnapshots(): Promise<void> {
         if (!this.#snapshotStore) {
-            return 0;
+            return;
         }
-
-        let maxSeq = 0;
 
         for (const [i, materializer] of this.#materializers.entries()) {
             // eslint-disable-next-line no-await-in-loop -- sequential snapshot loads are intentional
@@ -386,15 +357,9 @@ class MaterializerRuntime {
                     materializer.setState(snapshot.state);
 
                     this.#watermarks[i] = appliedSeq;
-
-                    if (appliedSeq > maxSeq) {
-                        maxSeq = appliedSeq;
-                    }
                 }
             }
         }
-
-        return maxSeq;
     }
 
     /**
@@ -414,8 +379,6 @@ class MaterializerRuntime {
             });
         }
     }
-
-    // ── DO-backed lifecycle (when a doClient is provided) ──────────────
 
     /**
      * Bootstrap the runtime from the EventLogDO.
@@ -514,29 +477,15 @@ class MaterializerRuntime {
             throw new Error("MaterializerRuntime.appendEvent: DO returned empty result");
         }
 
-        // Close any gap between the runtime and this entry BEFORE applying it.
-        // `applyEntries` advances every behind materializer's watermark to
-        // `entry.seq + 1`, so applying an appended entry over an unfinished
-        // catch-up — `initialize()` stopping at MAX_CATCHUP_PAGES, or a runtime
-        // that never initialized at all — steps the watermark past the backlog
-        // and skips it permanently: the next `initialize()` starts after the
-        // gap and nothing ever reads those entries. The walk re-fetches this
-        // entry too; `applyEntries` skips it as already applied, so the call
-        // below stays correct either way.
+        // Catch up BEFORE applying: `applyEntries` moves every lagging watermark to
+        // `entry.seq + 1`, which would permanently skip an unread backlog. The walk
+        // re-fetches this entry; the apply below then skips it.
         if (this.#materializers.length > 0 && this.appliedSeq < entry.seq) {
             await this.#catchUp();
 
-            // `#catchUp` is bounded by MAX_CATCHUP_PAGES, so a backlog deeper
-            // than the bound leaves the gap OPEN. Applying the entry now would
-            // do exactly what the walk above exists to prevent — step every
-            // lagging watermark to `entry.seq + 1` over events nothing has read
-            // — and the resulting state is not "slightly behind" but
-            // permanently derived from a subset of the log, with no record that
-            // anything is missing. Leave the entry unapplied instead: it is
-            // durably persisted, the watermarks still point INTO the backlog,
-            // and the next catch-up (this method's own, or `initialize()`)
-            // applies the backlog and this entry in seq order. State converges
-            // late rather than settling wrong.
+            // The walk is bounded, so the gap can stay open. Leave the persisted entry
+            // unapplied then: the watermarks still point into the backlog, and a later
+            // catch-up applies it all in seq order.
             if (this.appliedSeq < entry.seq) {
                 return entry;
             }

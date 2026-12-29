@@ -1195,7 +1195,7 @@ describe("dev payment provider", () => {
             const h = harness({ basePath: "/payment/dev tools" });
             const checkout = await h.payment.createCheckout({ mode: "subscription", priceId: "price_pro", referenceId: "user_1", successUrl: SUCCESS });
             const served = await h.provider.handle(new Request(checkout.url), h.deliver);
-            const html = await textOf(Promise.resolve(served ?? new Response("")));
+            const html = (await served?.text()) ?? "";
 
             expect(checkout.url).toBe(`${BASE}/payment/dev%20tools/checkout/${checkout.id}`);
             expect(served?.status).toBe(200);

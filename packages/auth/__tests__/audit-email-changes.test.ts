@@ -38,18 +38,6 @@ describe("an email change is recorded as completed only when the address changed
 
         expect(entry?.event).toBe("email-change-request");
     });
-
-    it("keeps a taken address as a request, even though the response reads as a change", () => {
-        expect.assertions(1);
-
-        const entry = buildAuditEntry({
-            body: { newEmail: "taken@example.com" },
-            context: { returned: { status: true }, session },
-            path: CHANGE_EMAIL,
-        });
-
-        expect(entry?.event).toBe("email-change-request");
-    });
 });
 
 describe("a send-verification-otp call is a password reset only for the forget-password type", () => {

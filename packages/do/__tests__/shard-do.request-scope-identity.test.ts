@@ -1,13 +1,12 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-
 import { readRequestLog } from "@lunora/observability";
 import { runShardMigrations } from "@lunora/shard-engine";
 import { describe, expect, it } from "vitest";
 
-import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import messagesSchema from "./_helpers/messages-schema";
 import createSqliteExec from "./_helpers/node-sqlite";
+import makeSerializedState from "./_helpers/serialized-gate";
+import makeState from "./_helpers/shard-state";
 
 /**
  * The caller-CLAIMS half of the per-request scope, over the real dispatch path.
@@ -101,53 +100,6 @@ class ScopeObservingShard extends ShardDO {
     }
 }
 
-const makeState = (database: ReturnType<typeof createSqliteExec>): ShardDOState => {
-    return {
-        acceptWebSocket() {},
-        getWebSockets() {
-            return [];
-        },
-        storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
-    };
-};
-
-/**
- * A `blockConcurrencyWhile` double that actually serializes, so the second
- * mutation really queues instead of interleaving. `AsyncLocalStorage` marks the
- * callback's own await chain so a NESTED `runSerialized` (what
- * `runInTransaction` does) runs in place rather than deadlocking on the gate its
- * own caller holds — workerd's behaviour. Mirrors the double in
- * `shard-do.idempotency.test.ts`.
- */
-const makeSerializedState = (database: ReturnType<typeof createSqliteExec>): ShardDOState => {
-    let queue: Promise<void> = Promise.resolve();
-    const insideGate = new AsyncLocalStorage<true>();
-
-    return {
-        ...makeState(database),
-        blockConcurrencyWhile: async <T>(callback: () => Promise<T>): Promise<T> => {
-            if (insideGate.getStore() === true) {
-                return callback();
-            }
-
-            const previous = queue;
-            let release: () => void = () => {};
-
-            queue = new Promise<void>((resolve) => {
-                release = resolve;
-            });
-
-            await previous;
-
-            try {
-                return await insideGate.run(true, callback);
-            } finally {
-                release();
-            }
-        },
-    };
-};
-
 const rpcRequest = (functionPath: string, mutationId: string, caller: Caller): Request =>
     new Request("https://shard.internal/rpc", {
         body: JSON.stringify({ args: {}, functionPath }),
@@ -208,8 +160,7 @@ describe("shardDO per-request scope (caller claims)", () => {
             const member = shard.observed.find((entry) => entry.functionPath === "messages:update");
 
             expect(member?.userId).toBe(MEMBER.userId);
-            // Before the fix: the viewer's claims carried under the member's
-            // userId — so RLS grants the member whatever role the viewer holds.
+            // A viewer's claims under the member's userId would grant the member the viewer's RLS role.
             expect(member?.identity).toStrictEqual(MEMBER.claims);
         } finally {
             database.close();
@@ -254,7 +205,6 @@ describe("shardDO per-request scope (caller claims)", () => {
             const traceOf = (functionPath: string): string | undefined => shard.observed.find((entry) => entry.functionPath === functionPath)?.traceparent;
 
             expect(traceOf("messages:update")).toMatch(/^00-[\da-f]{32}-[\da-f]{16}-01$/u);
-            // Before the fix: the member's container spans joined the viewer's trace.
             expect(traceOf("messages:update")).not.toBe(traceOf("messages:poll"));
             expect(new Set(shard.observed.map((entry) => entry.traceparent)).size).toBe(3);
         } finally {
@@ -298,8 +248,7 @@ describe("shardDO per-request scope (caller claims)", () => {
             const row = readRequestLog(database.sql).find((entry) => entry.functionPath === "messages:boom");
 
             expect(row?.outcome).toBe("error");
-            // Before the fix: the viewer — a principal that never made this call,
-            // in a durable row that also ships to Logpush/SIEM.
+            // A wrong principal here lands in a durable row that also ships to Logpush/SIEM.
             expect(row?.userId).toBe(ADMIN.userId);
         } finally {
             database.close();

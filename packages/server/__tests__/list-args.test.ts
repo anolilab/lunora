@@ -1,8 +1,7 @@
 import { LunoraError } from "@lunora/errors";
-import { v, ValidationError } from "@lunora/values";
+import { parseValidatorMap, v, ValidationError } from "@lunora/values";
 import { describe, expect, it } from "vitest";
 
-import { parseValidatorMap } from "../src/functions";
 import { clampLimit, defineListArgs } from "../src/list-args";
 
 /** Stand-in for a generated `Doc<"messages">`; binding it is what makes typos compile errors. */
@@ -95,14 +94,6 @@ describe("defineListArgs — argument shape", () => {
 
         expect(() => parse({ orderBy: [{ field: "score" }] })).not.toThrow();
         expect(() => parse({ orderBy: [{ field: "passwordHash" }] })).toThrow(ValidationError);
-    });
-
-    it("has no offset-paging arguments — paging is keyset only", () => {
-        expect.assertions(3);
-
-        expect(Object.keys(spec.args).toSorted((a, b) => a.localeCompare(b))).toEqual(["cursor", "limit", "orderBy", "where"]);
-        expect(spec.args).not.toHaveProperty("page");
-        expect(spec.args).not.toHaveProperty("offset");
     });
 });
 
@@ -287,14 +278,6 @@ describe("defineListArgs — contains is string-only", () => {
 
         expect(args.where).toEqual({ status: { contains: "ope" } });
         expect(args.where).not.toHaveProperty("score");
-    });
-
-    it("keeps the remaining operators when toQueryArgs drops contains on a non-string column", () => {
-        expect.assertions(1);
-
-        const args = spec.toQueryArgs({ where: { score: { contains: "4", gte: 10 } } });
-
-        expect(args.where).toEqual({ score: { gte: 10 } });
     });
 });
 

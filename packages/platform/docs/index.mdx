@@ -151,8 +151,8 @@ is only honest if it is updated by the person who knows the answer.
 A rating alone gates nothing. `@lunora/codegen` only acts on a feature it can
 detect usage of — a row in `CAPABILITY_ROWS` mapped to the feature key in
 `CAPABILITY_TO_FEATURE` — and only for the `unsupported` and undeclared states
-(`native` and `emulated` emit identically). The full gate-bearing list, and the
-keys that are parity reporting only, are in `capabilities/types.ts`'s module header.
+(`native` and `emulated` emit identically). A key in neither of codegen's gating
+tables (`CAPABILITY_TO_FEATURE`, `PlatformSignals`) is parity reporting only.
 
 ## API
 

@@ -53,6 +53,7 @@
  * @see https://www.better-auth.com/docs/guides/1-7-upgrade-guide
  */
 import { quoteIdentifier } from "../../../shared/quote-identifier";
+import { matchingParenSpan } from "./d1-index-introspection";
 
 /**
  * The physical column name. Not resolved through better-auth's field map: 1.7.3 deleted
@@ -72,31 +73,7 @@ const ISSUER_WORD = new RegExp(String.raw`\b${ISSUER_COLUMN}\b`, "iu");
  * expression index on `lower(issuer)` is still an index on the column, and must be found.
  * Returns `""` when the statement has no balanced list, which reads as "no reference".
  */
-const indexedExpressions = (createIndexSql: string): string => {
-    const open = createIndexSql.indexOf("(");
-
-    if (open === -1) {
-        return "";
-    }
-
-    let depth = 0;
-
-    for (let index = open; index < createIndexSql.length; index += 1) {
-        const character = createIndexSql[index];
-
-        if (character === "(") {
-            depth += 1;
-        } else if (character === ")") {
-            depth -= 1;
-
-            if (depth === 0) {
-                return createIndexSql.slice(open + 1, index);
-            }
-        }
-    }
-
-    return "";
-};
+const indexedExpressions = (createIndexSql: string): string => matchingParenSpan(createIndexSql)?.inner ?? "";
 
 /**
  * Whether better-auth's **current** resolved schema declares an `issuer` column — in which

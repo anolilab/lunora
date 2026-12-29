@@ -1580,13 +1580,7 @@ const defineSchema = <T extends Record<string, TableDefinition>>(
     return withExtend({ tables, vectorIndexes });
 };
 
-// `validateIndexFields` (and `validateTableModes`, for the same reason) is
-// exported package-internally (not re-exported from
-// `./index`, so it stays outside the public API surface) so `./plugin`'s
-// `mergeSchemaExtension` can re-run it against the merged table set — the
-// seam that closes the "extension-contributed bad index never validated" gap
-// (plan 258 §1). Both `mergeSchemaExtension` callers (`withExtend.extend()`
-// here and `installPlugins` in `./plugin`) get the re-validation for free.
+// The two validators are exported package-internally (not from `./index`) so `./plugin` can re-run them on merged tables.
 export {
     defineAggregateIndex,
     defineRankIndex,

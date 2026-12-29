@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { PrivacyConfig } from "../src/define";
 import { definePrivacy } from "../src/define";
 import { eu } from "../src/eu";
+import type { PrivacyPorts } from "../src/ports";
 import { tombstoneKeyOf } from "../src/tombstones";
 import { dispatchPort, remotePorts } from "../src/workflow";
 import { codeOf, durableStep, exportFileOf, memoryData, memoryFiles, memoryRequests, memoryTombstones, NOW, SECRET, SUBJECT, tasksDataset } from "./harness";
@@ -27,6 +28,28 @@ const allPorts = () => {
         store: memoryRequests(),
         tombstones: memoryTombstones(),
     };
+};
+
+/** A `definePrivacy` app whose remote side reaches `local` over the port wire. `onCall` sees each call's dedup id. */
+const wired = (local: PrivacyPorts, onCall?: (dedupId: string) => void) => {
+    const config: PrivacyConfig<"local" | "remote"> = {
+        datasets: [tasksDataset],
+        ports: (side) => {
+            if (side === "local") {
+                return local;
+            }
+
+            return remotePorts(async ({ method, payload }, { dedupId }) => {
+                onCall?.(dedupId);
+
+                return dispatchPort(config, local, method, payload);
+            });
+        },
+        presets: [eu()],
+        tombstoneSecret: SECRET,
+    };
+
+    return definePrivacy(config);
 };
 
 describe("the port wire", () => {
@@ -149,13 +172,7 @@ describe("the port codec table", () => {
 describe("a workflow over the wire", () => {
     it("runs an erasure end to end with the disposition rebuilt on the dispatcher side", async () => {
         const local = allPorts();
-        const config: PrivacyConfig<"local" | "remote"> = {
-            datasets: [tasksDataset],
-            ports: (side) => (side === "local" ? local : remotePorts(async ({ method, payload }) => dispatchPort(config, local, method, payload))),
-            presets: [eu()],
-            tombstoneSecret: SECRET,
-        };
-        const privacyFor = definePrivacy(config);
+        const privacyFor = wired(local);
         const opened = await privacyFor("local", SUBJECT).requestErasure();
 
         await privacyFor("remote").workflows.erasureHandler({
@@ -171,23 +188,7 @@ describe("a workflow over the wire", () => {
     it("gives every port call its own dedup id, and a retried step runs its erase again", async () => {
         const local = allPorts();
         const dedupIds: string[] = [];
-        const config: PrivacyConfig<"local" | "remote"> = {
-            datasets: [tasksDataset],
-            ports: (side) => {
-                if (side === "local") {
-                    return local;
-                }
-
-                return remotePorts(async ({ method, payload }, { dedupId }) => {
-                    dedupIds.push(dedupId);
-
-                    return dispatchPort(config, local, method, payload);
-                });
-            },
-            presets: [eu()],
-            tombstoneSecret: SECRET,
-        };
-        const privacyFor = definePrivacy(config);
+        const privacyFor = wired(local, (dedupId) => dedupIds.push(dedupId));
         const opened = await privacyFor("local", SUBJECT).requestErasure();
         const { step } = durableStep({ failOnce: "erase:tasks" });
 
@@ -202,13 +203,7 @@ describe("a workflow over the wire", () => {
     it("erases nothing when the dispatcher side has no tombstone store bound", async () => {
         const { data, files, newId, now, store } = allPorts();
         const local = { data, files, newId, now, store };
-        const config: PrivacyConfig<"local" | "remote"> = {
-            datasets: [tasksDataset],
-            ports: (side) => (side === "local" ? local : remotePorts(async ({ method, payload }) => dispatchPort(config, local, method, payload))),
-            presets: [eu()],
-            tombstoneSecret: SECRET,
-        };
-        const privacyFor = definePrivacy(config);
+        const privacyFor = wired(local);
         const opened = await privacyFor("local", SUBJECT).requestErasure();
 
         await privacyFor("remote").workflows.erasureHandler({
@@ -234,13 +229,7 @@ describe("an export over the wire", () => {
                 },
             },
         };
-        const config: PrivacyConfig<"local" | "remote"> = {
-            datasets: [tasksDataset],
-            ports: (side) => (side === "local" ? local : remotePorts(async ({ method, payload }) => dispatchPort(config, local, method, payload))),
-            presets: [eu()],
-            tombstoneSecret: SECRET,
-        };
-        const privacyFor = definePrivacy(config);
+        const privacyFor = wired(local);
         const opened = await privacyFor("local", SUBJECT).requestExport();
 
         await privacyFor("remote").workflows.exportHandler({ params: { requestId: opened.id }, step: durableStep().step });

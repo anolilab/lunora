@@ -3,10 +3,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DatabaseWriterLike, SchemaLike } from "../../src/ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../../src/ctx-db";
 import { clearCompanionSignatures } from "../../src/ctx-db-companion-state";
+import { spySql } from "../_helpers/ctx-db-migration-spy";
 import type { SqlHarness } from "../_helpers/sql-harness";
-
-/** The harness factory of the project running this scenario — see {@link runGeoScenarios}. */
-let createHarness: () => SqlHarness;
 
 /**
  * Behavioral coverage of `.withGeoIndex().near()/.within()` against a real SQLite
@@ -81,16 +79,23 @@ const softGeoSchema: SchemaLike = {
  * from `../workerd/ctx-db.geo.workerd.test.ts`.
  */
 const runGeoScenarios = (factory: () => SqlHarness): void => {
-    createHarness = factory;
-
     describe("ctx-db geo", () => {
         beforeEach(() => {
-            harness = createHarness();
+            harness = factory();
         });
 
         afterEach(() => {
             harness.close();
         });
+
+        const namesNear = async (writer: DatabaseWriterLike, table: string, point: { lat: number; lng: number }, radiusMeters = 1000): Promise<unknown[]> => {
+            const rows = await writer
+                .query(table)
+                .withGeoIndex("by_location", (q) => q.near(point, radiusMeters))
+                .collect();
+
+            return rows.map((row) => row["name"]);
+        };
 
         it("returns points within a radius ordered nearest-first", async () => {
             expect.assertions(1);
@@ -157,22 +162,12 @@ const runGeoScenarios = (factory: () => SqlHarness): void => {
             const id = await writer.insert("places", { location: LOS_ANGELES, name: "mover" });
 
             // Not near Times Square yet.
-            const before = await writer
-                .query("places")
-                .withGeoIndex("by_location", (q) => q.near(TIMES_SQUARE, 5000))
-                .collect();
-
-            expect(before).toStrictEqual([]);
+            await expect(namesNear(writer, "places", TIMES_SQUARE, 5000)).resolves.toStrictEqual([]);
 
             // Move it into range; the geohash companion must update.
             await writer.patch("places", id, { location: TIMES_SQUARE });
 
-            const after = await writer
-                .query("places")
-                .withGeoIndex("by_location", (q) => q.near(TIMES_SQUARE, 5000))
-                .collect();
-
-            expect(after.map((document) => document["name"])).toStrictEqual(["mover"]);
+            await expect(namesNear(writer, "places", TIMES_SQUARE, 5000)).resolves.toStrictEqual(["mover"]);
         });
 
         it("caps results with .take(n) in nearest-first order", async () => {
@@ -200,22 +195,12 @@ const runGeoScenarios = (factory: () => SqlHarness): void => {
             const id = await writer.insert("places", { location: TIMES_SQUARE, name: "times-square" });
             await writer.insert("places", { location: BROOKLYN, name: "brooklyn" });
 
-            const before = await writer
-                .query("places")
-                .withGeoIndex("by_location", (q) => q.near(TIMES_SQUARE, 20_000))
-                .collect();
-
-            expect(before.map((document) => document["name"])).toStrictEqual(["times-square", "brooklyn"]);
+            await expect(namesNear(writer, "places", TIMES_SQUARE, 20_000)).resolves.toStrictEqual(["times-square", "brooklyn"]);
 
             // Deleting removes the geohash companion row (syncGeo(..., undefined)).
             await writer.delete("places", id);
 
-            const after = await writer
-                .query("places")
-                .withGeoIndex("by_location", (q) => q.near(TIMES_SQUARE, 20_000))
-                .collect();
-
-            expect(after.map((document) => document["name"])).toStrictEqual(["brooklyn"]);
+            await expect(namesNear(writer, "places", TIMES_SQUARE, 20_000)).resolves.toStrictEqual(["brooklyn"]);
         });
 
         it("re-syncs the companion when a point is replaced", async () => {
@@ -225,22 +210,12 @@ const runGeoScenarios = (factory: () => SqlHarness): void => {
 
             const id = await writer.insert("places", { location: LOS_ANGELES, name: "mover" });
 
-            const before = await writer
-                .query("places")
-                .withGeoIndex("by_location", (q) => q.near(TIMES_SQUARE, 5000))
-                .collect();
-
-            expect(before).toStrictEqual([]);
+            await expect(namesNear(writer, "places", TIMES_SQUARE, 5000)).resolves.toStrictEqual([]);
 
             // A full replace (not a patch) must also re-sync the companion.
             await writer.replace("places", id, { location: TIMES_SQUARE, name: "mover" });
 
-            const after = await writer
-                .query("places")
-                .withGeoIndex("by_location", (q) => q.near(TIMES_SQUARE, 5000))
-                .collect();
-
-            expect(after.map((document) => document["name"])).toStrictEqual(["mover"]);
+            await expect(namesNear(writer, "places", TIMES_SQUARE, 5000)).resolves.toStrictEqual(["mover"]);
         });
 
         it("hides a soft-deleted point and re-adds it on restore", async () => {
@@ -250,32 +225,17 @@ const runGeoScenarios = (factory: () => SqlHarness): void => {
 
             const id = await writer.insert("spots", { location: TIMES_SQUARE, name: "cafe" });
 
-            const initial = await writer
-                .query("spots")
-                .withGeoIndex("by_location", (q) => q.near(TIMES_SQUARE, 5000))
-                .collect();
-
-            expect(initial.map((document) => document["name"])).toStrictEqual(["cafe"]);
+            await expect(namesNear(writer, "spots", TIMES_SQUARE, 5000)).resolves.toStrictEqual(["cafe"]);
 
             // Soft delete removes the companion row so the point drops out of geo reads.
             await writer.delete("spots", id);
 
-            const deleted = await writer
-                .query("spots")
-                .withGeoIndex("by_location", (q) => q.near(TIMES_SQUARE, 5000))
-                .collect();
-
-            expect(deleted).toStrictEqual([]);
+            await expect(namesNear(writer, "spots", TIMES_SQUARE, 5000)).resolves.toStrictEqual([]);
 
             // Restore clears the marker via patch, which re-adds the companion row.
             await writer.restore?.("spots", id);
 
-            const restored = await writer
-                .query("spots")
-                .withGeoIndex("by_location", (q) => q.near(TIMES_SQUARE, 5000))
-                .collect();
-
-            expect(restored.map((document) => document["name"])).toStrictEqual(["cafe"]);
+            await expect(namesNear(writer, "spots", TIMES_SQUARE, 5000)).resolves.toStrictEqual(["cafe"]);
         });
 
         describe("building the companion from existing rows", () => {
@@ -289,15 +249,6 @@ const runGeoScenarios = (factory: () => SqlHarness): void => {
                         },
                     },
                 };
-            };
-
-            const namesNear = async (writer: DatabaseWriterLike, table: string, point: { lat: number; lng: number }): Promise<unknown[]> => {
-                const rows = await writer
-                    .query(table)
-                    .withGeoIndex("by_location", (q) => q.near(point, 1000))
-                    .collect();
-
-                return rows.map((row) => row["name"]);
             };
 
             const companionRows = (table: string): Record<string, unknown>[] =>
@@ -407,15 +358,7 @@ const runGeoScenarios = (factory: () => SqlHarness): void => {
 
                 /** Rebuilds (whole-companion wipes) one fresh ctx-db runs for a read and a write. */
                 const rebuildsOnOpen = async (): Promise<number> => {
-                    const statements: string[] = [];
-                    const spied: SqlHarness["sql"] = {
-                        ...harness.sql,
-                        exec: (query: string, ...bindings: unknown[]) => {
-                            statements.push(query);
-
-                            return harness.sql.exec(query, ...bindings);
-                        },
-                    };
+                    const { sql: spied, stats } = spySql(harness.sql);
 
                     runShardMigrations(harness.sql, schema);
 
@@ -424,7 +367,7 @@ const runGeoScenarios = (factory: () => SqlHarness): void => {
                     await namesNear(writer, "places", TIMES_SQUARE);
                     await writer.insert("places", { location: BROOKLYN, name: "later" });
 
-                    return statements.filter((query) => query.includes(`DELETE FROM "places__geo_by_location"`) && !query.includes("WHERE")).length;
+                    return stats.statements.filter((query) => query.includes(`DELETE FROM "places__geo_by_location"`) && !query.includes("WHERE")).length;
                 };
 
                 await expect(rebuildsOnOpen()).resolves.toBe(1);

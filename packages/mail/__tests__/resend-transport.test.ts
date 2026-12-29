@@ -117,49 +117,19 @@ describe("resend transport error mapping", () => {
         expect(isRetryableMailError(error)).toBe(false);
     });
 
-    it("logs a string reason", async () => {
+    it.each<[string, unknown, string]>([
+        ["logs a string reason", "boom", "boom"],
+        ["logs a numeric reason", 503, "503"],
+        ["falls back to `send failed` for a null reason", null, "send failed"],
+        ["stringifies an object reason", { code: "E", detail: "nope" }, "nope"],
+        ["uses the `send failed` fallback when JSON.stringify yields undefined (symbol)", Symbol("x"), "send failed"],
+    ])("%s", async (_title, reason, expected) => {
         expect.assertions(2);
 
-        sendEmail.mockResolvedValue({ error: "boom", success: false });
+        sendEmail.mockResolvedValue({ error: reason, success: false });
 
         await expect(mailer().send({ subject: "Hi", text: "Hi", to: "a@x.test" })).rejects.toThrow("@lunora/mail: send failed");
-        expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("boom"));
-    });
-
-    it("logs a numeric reason", async () => {
-        expect.assertions(2);
-
-        sendEmail.mockResolvedValue({ error: 503, success: false });
-
-        await expect(mailer().send({ subject: "Hi", text: "Hi", to: "a@x.test" })).rejects.toThrow("@lunora/mail: send failed");
-        expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("503"));
-    });
-
-    it("falls back to `send failed` for a null reason", async () => {
-        expect.assertions(2);
-
-        sendEmail.mockResolvedValue({ error: null, success: false });
-
-        await expect(mailer().send({ subject: "Hi", text: "Hi", to: "a@x.test" })).rejects.toThrow("@lunora/mail: send failed");
-        expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("send failed"));
-    });
-
-    it("stringifies an object reason", async () => {
-        expect.assertions(2);
-
-        sendEmail.mockResolvedValue({ error: { code: "E", detail: "nope" }, success: false });
-
-        await expect(mailer().send({ subject: "Hi", text: "Hi", to: "a@x.test" })).rejects.toThrow("@lunora/mail: send failed");
-        expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("nope"));
-    });
-
-    it("uses the `send failed` fallback when JSON.stringify yields undefined (symbol)", async () => {
-        expect.assertions(2);
-
-        sendEmail.mockResolvedValue({ error: Symbol("x"), success: false });
-
-        await expect(mailer().send({ subject: "Hi", text: "Hi", to: "a@x.test" })).rejects.toThrow("@lunora/mail: send failed");
-        expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("send failed"));
+        expect(consoleError).toHaveBeenCalledWith(expect.stringContaining(expected));
     });
 
     it("requires at least one recipient", async () => {

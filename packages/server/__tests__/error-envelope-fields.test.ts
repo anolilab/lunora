@@ -1,7 +1,6 @@
 import { LunoraError } from "@lunora/errors";
 import { describe, expect, it } from "vitest";
 
-import type { OptionalKey } from "../../errors/__tests__/helpers/error-envelope";
 import { failureOf, FIELDS, KEYS } from "../../errors/__tests__/helpers/error-envelope";
 import type { HttpActionCtx as HttpActionContext } from "../src/index";
 import { httpAction, httpRoute, httpRouter } from "../src/index";
@@ -53,28 +52,19 @@ const streamErrorFrame = async (): Promise<Record<string, unknown>> => {
     return JSON.parse(line?.slice("data: ".length) ?? "{}") as Record<string, unknown>;
 };
 
-/**
- * Keys a transport does not carry, each with the reason. Everything else in `FIELDS` has to arrive.
- */
-const NOT_CARRIED: Readonly<Record<string, Partial<Record<OptionalKey, string>>>> = {
-    "http action": {},
-    "stream error frame": {},
-};
-
 const TRANSPORTS: ReadonlyArray<{ body: () => Promise<Record<string, unknown>>; name: string }> = [
     { body: httpActionBody, name: "http action" },
     { body: streamErrorFrame, name: "stream error frame" },
 ];
 
 describe("every ErrorBody field reaches the client on every server transport", () => {
-    describe.each(TRANSPORTS)("$name", ({ body, name }) => {
+    describe.each(TRANSPORTS)("$name", ({ body }) => {
         it.each(KEYS)("carries %s", async (key) => {
             expect.assertions(1);
 
-            const carried = NOT_CARRIED[name]?.[key] === undefined;
             const sent = await body();
 
-            expect(sent[key]).toStrictEqual(carried ? FIELDS[key] : undefined);
+            expect(sent[key]).toStrictEqual(FIELDS[key]);
         });
     });
 });

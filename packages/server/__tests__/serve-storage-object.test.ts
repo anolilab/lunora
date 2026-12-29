@@ -150,11 +150,9 @@ describe("serveStorageObject — authorization", () => {
     // that still compiles, which is what keeps a mounted route from being an
     // open object store.
     it("requires the authorizer at the type level", () => {
-        expect.assertions(1);
+        expect.assertions(0);
 
         expectTypeOf<Parameters<typeof serveStorageObject>[3]>().toEqualTypeOf<StorageServeAuthorizer>();
-
-        expect(true).toBe(true);
     });
 });
 

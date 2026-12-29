@@ -132,6 +132,7 @@ import { assertNoForgedRelationMarker, compileWhereSql, rankPivotConditionSql, r
 import { decodeWire, encodeWire, needsWireEncoding, parseWire } from "@lunora/wire";
 import { SQL, sql } from "drizzle-orm";
 
+import { toBase64 } from "../../../shared/base64";
 import { assertWithinBatchCap, resolveBatchCap } from "../../../shared/batch-cap";
 import { isFieldPath, readFieldPath, rootOfFieldPath } from "../../../shared/json-field-path";
 import { memoizePromise } from "../../../shared/promise-memo";
@@ -251,11 +252,8 @@ const orderTermsFor = (dialect: SqlDialect, key: OrderTermKey): SQL[] => {
  * deterministic).
  *
  * The tiebreak follows the last key's direction, via the shared
- * `tiebreakDirectionFor`. Declared indexes here now carry the same
- * `(<fields>, _creationTime, id)` sort keys the DO builds (see
- * `indexSortKeys` below), and `normalizeOrderKeys` splices `_creationTime` in
- * ahead of the tiebreak, so an ordered read is an index walk on this backend
- * too — a single direction throughout is what keeps it one.
+ * `tiebreakDirectionFor`: a single direction throughout keeps an ordered read an
+ * index walk.
  *
  * NULL placement is the other half of that agreement — see {@link orderTermsFor}.
  */
@@ -263,8 +261,6 @@ const compileOrderBySql = (keys: ReadonlyArray<OrderTermKey>, dialect: SqlDialec
     const parts = keys.flatMap((key) => orderTermsFor(dialect, key));
 
     if (!keys.some((key) => ID_ORDER_FIELDS.has(key.field))) {
-        // No adaptation: the helper reads `direction` off the last key and
-        // nothing else, so the keys go in as they are.
         const tiebreak = tiebreakDirectionFor(keys);
 
         parts.push(sql`${columnRefSql("id")} ${sql.raw(tiebreak === "desc" ? "DESC" : "ASC")}`);
@@ -809,8 +805,7 @@ const hydrateRankRows = async (
  * tuple) as JSON, behind the shared cursor marker.
  *
  * The marker is not decoration: `decodeCursor` refuses anything without it, so
- * a mint site that forgets it produces cursors its own reader rejects. This one
- * did, and only the rank pagination test caught it.
+ * a mint site that forgets it produces cursors its own reader rejects.
  */
 const encodeRankCursor = (cursorValues: ReadonlyArray<unknown>): string => {
     // A `v.bytes()` sort key is a BLOB, which reaches here in whatever shape the
@@ -820,14 +815,7 @@ const encodeRankCursor = (cursorValues: ReadonlyArray<unknown>): string => {
     // to an `ArrayBuffer` and wire-tagged, `decodeCursor` restores it.
     const values = cursorValues.map((value) => sqliteDecode(value, "bytes"));
     const json = JSON.stringify(needsWireEncoding(values) ? encodeWire(values) : values);
-    const bytes = new TextEncoder().encode(json);
-    let binary = "";
-
-    for (const byte of bytes) {
-        binary += String.fromCodePoint(byte);
-    }
-
-    return CURSOR_PREFIX + btoa(binary);
+    return CURSOR_PREFIX + toBase64(new TextEncoder().encode(json));
 };
 
 /**
@@ -938,15 +926,6 @@ const assertGroupByReducibleBySql = (
         assertReducibleBySql(definition, agg.field, `groupBy(${tableName}, { agg: { op: "${agg.op}", field: "${agg.field}" } })`);
     }
 };
-
-/**
- * The two changelog identifiers, imported from `@lunora/shard-engine` rather than
- * re-declared. The `.global()` log and the DO log are the same table under two
- * dialects, and a name that differed between them would break every consumer
- * that reads both — so the shared thing is shared, and only the DIALECT
- * differences (the MySQL key prefix below, the `SELECT` forms) live here.
- */
-/* The changelog identifiers come from `@lunora/shard-engine` — see the import. */
 
 /** Single-row table holding the `.global()` sweep lease — the fleet's only retention coordination. */
 const CDC_SWEEP_TABLE = "__cdc_sweep";
@@ -1782,10 +1761,6 @@ const packInsertBatches = (units: ReadonlyArray<InsertUnit>): { ids: string[]; s
  * the engine's ceiling is {@link throwIfRowTooBig}'s `PAYLOAD_TOO_LARGE`.
  * Anything else is rethrown untouched — guessing at an unrecognised engine error
  * is how a redacted 500 becomes a wrong 409.
- *
- * Takes `dialect` rather than a pre-destructured `isUniqueViolation`, matching
- * `throwIfRowTooBig`: the two used to disagree, which is why the identical catch
- * body could not simply be lifted out.
  */
 const mapWriteError = (dialect: SqlDialect, error: unknown, table: string): never => {
     if (dialect.isUniqueViolation(error)) {
@@ -2001,10 +1976,6 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             ? exec
             : withQueryTimeout(options.exec.primary, options.queryTimeoutMs ?? DEFAULT_QUERY_TIMEOUT_MS, options.queryTimer);
 
-    // The engine dialect for this ctx-db. Destructured into the names the body
-    // already uses so the (large) closure body is unchanged — these block-scoped
-    // locals shadow the module-level SQLite helpers/imports. `@lunora/hyperdrive/global`
-    // injects a Postgres/MySQL dialect; absent one, this is the SQLite default.
     const { dialect } = options;
     // MySQL columns created before the dialect pinned `utf8mb4_0900_bin`, by table. Set by `ensureMigrated`, which every
     // read and write awaits before it compiles a `where`; empty on every other engine and on a fully pinned database.
@@ -2025,7 +1996,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         // byte-exact. MySQL's `LOCATE` follows the column collation and
         // `@lunora/hyperdrive`'s dialect pins every character column to
         // `utf8mb4_0900_bin` — a column's collation beats a bound literal's — so it
-        // is case-SENSITIVE there, not case-insensitive as this comment used to say.
+        // is case-SENSITIVE there.
         // Left as-is deliberately: there is no majority to fold toward, and making
         // MySQL insensitive would silently widen every shipped `contains` filter.
         ...(dialect.name === "mysql"
@@ -2218,26 +2189,10 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
     const { backfillOwner, triggerLevel } = writerLineages.get(options) ?? { backfillOwner: {}, triggerLevel: 0 };
 
-    // Memoized companion-DDL guard. In production NOTHING outside this ctx-db
-    // calls the `runD1*Migrations` helpers (they're exported for tests/dev
-    // hosts), so without this every search write would hit a non-existent fts5
-    // shadow table ("no such table") and every aggregate/rank read would fall
-    // back to a scan. We run all three CREATE-IF-NOT-EXISTS migrations exactly
-    // once per ctx-db, lazily, before any path that can touch a companion. The
-    // cached value is the resolving `Promise` so concurrent first-callers share
-    // the single round-trip rather than racing duplicate DDL (mirrors the
-    // dialect's fts5 flag).
-    //
-    // "Once per ctx-db" is only cheap when the ctx-db outlives the request — and
-    // it does not: hosts build one per request so the writer can carry the
-    // caller's identity and bookmark. `provisionScope` lifts the memo onto the
-    // database it provisions ({@link SqlCtxDbOptions.provisionScope}), which is
-    // what makes the sweep once-per-isolate rather than once-per-request.
-    //
-    // A caller that passes no scope gets a private one. That is not a special
-    // case in disguise: the entry then lives exactly as long as this closure
-    // holds the key, which IS a per-ctx-db memo — same lifetime as the `let` it
-    // replaces, one mechanism instead of two.
+    // Memoized companion-DDL guard: nothing outside this ctx-db runs the `runD1*Migrations` helpers
+    // in production. The cached value is a promise, so concurrent first callers share one round-trip.
+    // It is keyed by `provisionScope` (see the option docs); a caller that passes none gets a
+    // private scope, which makes it a per-ctx-db memo.
     const provisionScope = options.provisionScope ?? {};
 
     const provisionOnce = async (): Promise<void> => {
@@ -3537,13 +3492,9 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
      * intervening `await` and changed the row — surfaced as a
      * {@link ConflictError}.
      *
-     * The guard binds TWO parameters at any table width. Comparing every
-     * physical column instead — which is what this did — cost `2N+2` parameters
-     * on an `UPDATE` and blew D1's 100-per-statement ceiling from 50 declared
-     * fields up, so a table that provisioned and inserted fine lost every update
-     * to a redacted "Internal error". The version bump rides in the `SET` list
-     * as `COALESCE("_version", 0) + 1`, an expression rather than a bound value,
-     * so it costs nothing against that budget either.
+     * The guard binds TWO parameters at any table width, so a wide table stays under D1's
+     * 100-per-statement cap. The version bump is an expression in the `SET` list
+     * (`COALESCE("_version", 0) + 1`), not a bound value.
      *
      * Bumping on every guarded write also gives MySQL a real affected-rows
      * signal: a `patch` that writes back identical field values would otherwise
@@ -3777,12 +3728,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             const typed = row as { count: number; key: string; value: null | number };
 
             return {
-                // `encodeAggregateKey` writes `JSON.stringify(encodeWire(ordered))`,
-                // so a bare `JSON.parse` hands back the wire-tagged ARRAY rather
-                // than the value — a `v.bigint()` group key came out as
-                // `["$lunora.wire$","bigint","42"]`. The shard twin decodes it;
-                // this side did not, so one query returned different key shapes
-                // depending on backend and index materialisation.
+                // The key is stored as JSON of `encodeWire(ordered)`, so a bare parse would return the tagged
+                // array rather than the value (a `v.bigint()`, say).
                 key: decodeWire(JSON.parse(typed.key)) as Record<string, unknown>,
                 value: readAggregateValue(agg.op, { count: typed.count, value: aggregateScalar(typed.value) }),
             };
@@ -4750,13 +4697,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
                 // The marker is this write's explicit field; every other `$onUpdateFn` column restamps like any other update.
                 applyOnUpdate(definition, marker, merged, auth);
-                const assignments = sql.join(
-                    Object.keys(definition.shape).map(
-                        // eslint-disable-next-line unicorn/no-null -- SQL bind value: an absent column binds `null`, matching the patch path.
-                        (field) => sql`${sql.identifier(field)} = ${serializeDocumentColumn(definition, field, merged[field] ?? null)}`,
-                    ),
-                    sql`, `,
-                );
+                const assignments = patchAssignments(definition, merged);
 
                 // The rank companion has no marker column to filter on, so a soft
                 // delete REMOVES the rank entry (like a physical delete); search +
@@ -4957,9 +4898,6 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                 }
 
                 // Build WHERE: whereField IN (values) [AND policyWhere] [AND softDeleteScope].
-                // Then resolve any relation predicates before SQL compilation — without
-                // this, a relation predicate in policyWhere is compiled as scalar equality
-                // and silently returns 0 for every group (fail-closed but wrong).
                 const softScope = softDeleteScope(childDefinition.softDeleteMode, undefined);
                 const inFilter: WhereInput = { [whereField]: { in: values } };
                 const combined = mergeWhere(mergeWhere(inFilter, policyWhere), softScope);
@@ -5227,13 +5165,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         },
 
         async patch(table, id, patch, patchOptions, markerWrite?: typeof OWN_MARKER_WRITE) {
-            // A key present with value `undefined` is a silent-data-loss footgun:
-            // `runRowValidators` skips it (`v.optional(x).parse(undefined)` is
-            // fine) and `serializeColumnValue(merged[field] ?? null)` then wrote
-            // SQL NULL, so `patch(id, { bio: undefined })` cleared the column with
-            // no error. The shard twin has refused this since it was found there;
-            // sharing its guard rather than restating it is what keeps the two
-            // from drifting again.
+            // An explicit-`undefined` key would skip the validators and bind SQL NULL, silently clearing the
+            // column. The guard is shared with the shard twin so the two cannot drift.
             assertNoExplicitUndefined("patch", patch);
             const tableName = await resolveGlobalTable(table);
 
@@ -5481,40 +5414,16 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
             const buildReader = (stage: SearchStage | undefined): TableReaderLike => {
                 const reader: TableReaderLike = {
-                    /**
-                     * Lazy row iteration, paging through `paginate` exactly as the
-                     * shard reader does — so `for await` behaves the same on a
-                     * `.global()` table as on a sharded one, and hits the same
-                     * directed `LEGACY_READER_ERROR` when the chain is not a
-                     * search stage (via `paginate` below). Without this the
-                     * public `TableReader` type promised an iterator that only
-                     * one backend had.
-                     */
+                    /** Iterates like the shard reader, with the same `LEGACY_READER_ERROR` for non-search chains. */
                     // eslint-disable-next-line generator-star-spacing -- prettier owns this spacing and formats it as `async *[…]`; the rule wants `async* […]`, and prettier runs last
                     async *[Symbol.asyncIterator]() {
                         if (!stage) {
                             throw new LunoraError("INTERNAL", LEGACY_READER_ERROR);
                         }
 
-                        // Runs the same unbounded read `.collect()` runs, rather
-                        // than paging.
-                        //
-                        // Paging here could not terminate honestly. A page is
-                        // capped at `MAX_SEARCH_SCAN`, and a page sized to the
-                        // cap cannot fetch the probe row that tells "exactly
-                        // that many matches" from "ten times as many" — so
-                        // `planSearchPage` refuses it rather than reporting a
-                        // false `isDone`. A `for await` built on paging would
-                        // therefore die at the cap with a `BAD_REQUEST` it
-                        // cannot act on, while `.collect()` on the same query
-                        // raises the cap error. The unbounded read gives one
-                        // answer for both.
-                        //
-                        // Nothing is given up: the page size was the cap, so
-                        // the old loop already read the whole window in one
-                        // query and a `break` saved nothing. Relevance order is
-                        // why — a scored search has to rank its whole window
-                        // before it knows which row is first.
+                        // The same unbounded read as `.collect()`: a page sized to `MAX_SEARCH_SCAN` cannot fetch the probe
+                        // row that tells exactly-cap matches from more, so `planSearchPage` refuses it. A scored search
+                        // ranks its whole window anyway.
                         yield* await runSearch(stage, undefined);
                     },
                     async collect() {
@@ -5526,20 +5435,8 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
                     },
                     // eslint-disable-next-line @typescript-eslint/require-await -- declared `() => Promise<...>` so every caller can uniformly `await`/`.rejects` it; `async` here (rather than a bare throw) is what turns this into a rejected promise instead of a synchronous throw
                     async collectWithScores() {
-                        // The three search layouts (`search-layout.ts`) compute and
-                        // order by `__score__` in SQL exactly like the sharded FTS5
-                        // path does, but none of them selects it back out of the
-                        // final row set — the same discard `.global()`'s `collect()`
-                        // has always done. Surfacing it needs plumbing through all
-                        // three layouts, not just this reader, so — like
-                        // `withGeoIndex()` below — this fails closed with a clear
-                        // error instead of a confusing "not a function" for now.
+                        // Fails closed: no search layout (`search-layout.ts`) selects `__score__` back out.
                         throw new LunoraError(
-                            // A backend limitation the caller can act on, not a
-                            // fault in Lunora. `INTERNAL` made it a 500 that read
-                            // as a bug and could not be branched on; the
-                            // `*_UNSUPPORTED` codes are how every other
-                            // topology limit in the catalogue is expressed.
                             "GLOBAL_SEARCH_SCORES_UNSUPPORTED",
                             `collectWithScores() is not supported on \`.global()\` tables (table "${tableName}") — relevance scores are not yet surfaced on this backend; use .collect() instead`,
                         );
@@ -5798,22 +5695,14 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
             const whereClauses: SQL[] = [];
 
-            // A pre-encoded `partitionKey` from the cross-shard coordinator pins
-            // the partition directly; shard-local callers omit it and the
-            // partition resolves from `where`. This side read only the `where`
-            // form, so a coordinator-issued page silently scanned every partition.
+            // A pre-encoded `partitionKey` from the cross-shard coordinator pins the partition; otherwise it comes from `where`.
             if (typeof rankPageOptions.partitionKey === "string") {
                 whereClauses.push(sql`${sql.identifier("__partition__")} = ${rankPageOptions.partitionKey}`);
             } else if (partitionFromWhere) {
                 whereClauses.push(sql`${sql.identifier("__partition__")} = ${encodePartitionKey(index.partitionBy ?? [], partitionFromWhere)}`);
             }
 
-            // `after` wins over `cursor`, sharing the shard twin's resolver: the
-            // cross-shard coordinator forwards a structured `{ partitionKey,
-            // sortValues, rowId }` key, and this side read only `cursor`. A caller
-            // paging with `after` got page one every time — an `after` loop never
-            // terminated — with no error, because both fields sit on the SHARED
-            // `RankPageOptions` and the facade forwards the object verbatim.
+            // `after` wins over `cursor`, via the resolver the shard twin uses; both sit on the shared `RankPageOptions`.
             const seekTuple = resolveRankSeekTuple(rankPageOptions);
 
             if (seekTuple !== undefined) {
@@ -5888,11 +5777,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             const needsPrevious =
                 hasTrigger(schema, tableName, "update") || (definition.aggregateIndexes ?? []).length > 0 || (definition.rankIndexes ?? []).length > 0;
             const previous = needsPrevious ? (decodeRow(definition, snapshot) ?? undefined) : undefined;
-            // `_creationTime` is when the row was INSERTED, so a rewrite carries
-            // the stored one forward — the same thing `patch` does. Minting a
-            // fresh `clock()` here moved every replaced row to the end of every
-            // `_creationTime`-ordered index and past every live keyset cursor, so
-            // a paginating client saw it twice or never.
+            // The stored `_creationTime` is carried forward, as `patch` does.
             //
             // A client-supplied `_creationTime` is honored only under the
             // trusted-replay `allowExplicitId` opt-in (CDC replay, data-migration

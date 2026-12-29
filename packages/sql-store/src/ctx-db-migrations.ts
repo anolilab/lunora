@@ -7,10 +7,7 @@
  * rewrites for `v.bigint()` and untyped columns — the cluster `ensureMigrated`
  * runs once per ctx-db, and nothing on a read or write path calls.
  *
- * Split out of `ctx-db.ts` along the same seam as `ctx-db-search.ts` and for the
- * same reason: everything here reaches the engine through `sql-exec`, never
- * through the store core, so there is no cycle back. Mirrors the DO plane, whose
- * `ctx-db-migrations.ts` holds the identical cluster.
+ * Reaches the engine only through `sql-exec`, never the store core, so there is no import cycle.
  */
 
 import { LunoraError } from "@lunora/errors";
@@ -39,12 +36,8 @@ import {
  * Fields whose values a UNIQUE index must cover in FULL, so the column is
  * declared as a bounded type and its index takes no key prefix.
  *
- * Two producers, one contract: a `.unique()` column, and a single-column entry
- * in `definition.indexes` with `unique: true`. The second was missed when
- * `.unique()` was bounded — `indexRef` read only the validator's own flag, so a
- * declared unique index on a plain text field still took `(191)` and enforced
- * uniqueness of the PREFIX, which is the same false ER_DUP_ENTRY the column
- * flag was fixed for.
+ * That covers a `.unique()` column and a single-column `unique: true` entry in `definition.indexes`:
+ * a key prefix there enforces uniqueness of the PREFIX and raises a false ER_DUP_ENTRY.
  *
  * A COMPOSITE unique index cannot be handled the same way: InnoDB caps a key at
  * 3072 bytes total, so bounding every column to 768 characters (3072 bytes under
@@ -160,20 +153,13 @@ const globalTableColumnsDdl = (tableName: string, definition: SchemaLike["tables
 };
 
 /**
- * The default total order every read here ends with, appended to a declared
- * index so the index can answer the sort instead of the engine sorting every
- * match into a temp B-tree.
+ * The default total order every read here ends with, appended to a declared index so the index
+ * answers the sort instead of the engine building a temp B-tree. Measured on `node:sqlite`, 50k
+ * rows, `WHERE status = ? ORDER BY _creationTime, id LIMIT 21`: 134.0us against a fields-only
+ * index, 11.3us with the sort keys on it.
  *
- * Same defect, same fix, as `INDEX_SORT_KEYS` in `@lunora/shard-engine`'s
- * `ctx-db-migrations.ts` — this backend simply never got it. `compileOrderBySql`
- * below used to say so in its own doc. Measured on `node:sqlite`, 50k rows,
- * `WHERE status = ? ORDER BY _creationTime, id LIMIT 21`: 134.0us against a
- * fields-only index, 11.3us with the sort keys on it, and the `USE TEMP B-TREE
- * FOR ORDER BY` step disappears from the plan.
- *
- * NOT appended to a UNIQUE index: `(email, _creationTime, id)` is unique for
- * every row, so the constraint would silently stop rejecting duplicates — data
- * corruption rather than a slow query. Same split as the DO twin.
+ * NOT appended to a UNIQUE index: `(email, _creationTime, id)` is unique for every row, so the
+ * constraint would silently stop rejecting duplicates (data corruption).
  */
 const indexSortKeys = (dialect: SqlDialect): SQL | undefined => {
     // Not on an engine that needs a key prefix to index text. MySQL declares
@@ -246,39 +232,16 @@ const assertNoDuplicatesUnder = async (
 };
 
 /**
- * Create one index, turning the engine's bare duplicate-key error into a
- * diagnostic that names the table and the remedy.
+ * Create one index, turning the engine's bare duplicate-key error into a diagnostic that names
+ * the table and the remedy. Unexplained, that error escapes `ensureMigrated`, which every
+ * `.global()` read and write awaits, so one unmigratable index takes down the whole global plane.
+ * Both producers of a unique index (declared `unique: true` and `.unique()`) go through here.
  *
- * A `CREATE UNIQUE INDEX` over rows that already violate it raises
- * `UNIQUE constraint failed: <table>.<column>` — a bare engine `Error` with no
- * indication of which of the schema's indexes produced it or what to do about
- * it. It raises it from inside `ensureMigrated`, which every read and write on
- * the `.global()` store awaits first, and the table loop that calls this bails
- * at the first throw: so one unmigratable index takes down the whole global
- * plane, and every table declared after the offending one is never provisioned
- * at all. The provisioning promise is not cached on rejection, so each request
- * retries cleanly — and re-fails identically, because nothing about the rows
- * changed.
- *
- * Both producers of a unique index — a declared `unique: true` index and a
- * `.unique()` column — go through here, so neither reaches `CREATE UNIQUE INDEX`
- * unexplained.
- *
- * The probe runs only AFTER the create has actually failed, and only when the
- * dialect recognises the failure as a unique violation — unlike the DO twin's
- * `createIndexGuarded`, which asks the catalog whether the index is already held
- * and probes before creating. Both work; this way round costs nothing on the
- * path that succeeds, which matters more here than there: `ensureMigrated` runs
- * once per ctx-db and a host builds one of those per request, where a shard runs
- * its migration pass once per wake. It also needs no per-engine "does this index
- * exist" query, so the guard covers Postgres and MySQL rather than only the
- * SQLite `dropIndexIfShapeChanged` is limited to.
- *
- * The original error is always what propagates. A DDL failure the dialect does
- * not call a unique violation (a name colliding with an existing table, say) is
- * therefore never relabelled — not even on a table that does hold duplicates,
- * where a probe run unconditionally would have found them and blamed the wrong
- * thing.
+ * The duplicate probe runs only AFTER the create has failed with a failure the dialect recognises
+ * as a unique violation; do not probe first, as the DO twin does. That costs nothing on the
+ * success path (which runs once per ctx-db, so per request) and needs no per-engine catalog query.
+ * The original error is always what propagates, so other DDL failures are never relabelled, not
+ * even on a table that does hold duplicates.
  */
 const createIndexGuarded = async (
     exec: SqlCtxExec,
@@ -828,38 +791,19 @@ const legacyRowPredicate = (rewrite: LegacyColumnRewrite): SQL =>
     );
 
 /**
- * Walk one table and rewrite every column still holding a superseded storage
- * form into the one this build writes.
+ * Walk one table and rewrite every column still holding a superseded storage form into the one
+ * this build writes. Not optional: the superseded forms sort wrongly, and a table holding both
+ * forms makes `eq` miss rows.
  *
- * **A storage-format change is not optional, and this is why.** Both rewrites
- * below replace a form that is exact for `=` but sorts wrongly, so every range
- * filter, `ORDER BY`, page cursor and `MIN`/`MAX` over such a column returned
- * the wrong rows. Fixing the writer alone leaves a table holding BOTH forms,
- * which is worse than where it started: the new binding does not match a row
- * still in the old form, so `eq` starts missing rows it used to find. Converting
- * the stragglers is what keeps that from being a silent read break, so it runs
- * from the same provisioning pass that creates the table.
+ * Completion is recorded per table in {@link MIGRATION_STATE_TABLE} and read back first, so a
+ * converted table costs one primary-key lookup; no probe here can use an index, and unconvertible
+ * rows would otherwise be re-scanned on every start. That is sound because nothing writes the
+ * legacy form any more (the compare-and-swap in {@link legacyRewriteStatements} keeps a racing
+ * user write from being reverted). The exception is an isolate of a PRE-change build still writing
+ * while a new one finishes the walk: delete that table's row from `__lunora_migration_state` to
+ * run the pass again.
  *
- * **A converted table costs one primary-key lookup, and that is the point.**
- * `ensureMigrated` runs per ctx-db — per request on a Hyperdrive binding — and
- * no probe here can use an index (`LENGTH(col)`, `col LIKE`), so it is a full
- * table scan on every cold start, forever, on a table where it will never match
- * again. Worse, the rows it CANNOT convert keep matching, so each start pages
- * through them from the top. Completion is therefore recorded per table in
- * {@link MIGRATION_STATE_TABLE} and read back before any of that: the walk runs
- * once, and a table it has finished is a single keyed lookup from then on.
- *
- * Recording completion is sound because nothing writes the legacy form any more:
- * a row this pass could not convert is unconvertible for the same reason next
- * time (it is reported once rather than re-scanned every start), and a user
- * write that races the pass writes the NEW encoding — the compare-and-swap in
- * {@link legacyRewriteStatements} is what stops this pass reverting it. The one
- * case that assumption does not cover is an isolate of a PRE-change build still
- * writing while a new one finishes the walk; delete that table's row from
- * `__lunora_migration_state` to make the pass run again.
- *
- * It pages on a keyset cursor over `id`, so a value it cannot convert is stepped
- * over rather than retried forever within a run.
+ * It pages on a keyset cursor over `id`, so an unconvertible value is stepped over, not retried.
  */
 const runLegacyColumnRewrite = async (exec: SqlCtxExec, tableName: string, dialect: SqlDialect, rewrite: LegacyColumnRewrite): Promise<void> => {
     if (rewrite.fields.length === 0) {
@@ -979,31 +923,14 @@ const rewriteLegacyBigintColumns = async (exec: SqlCtxExec, tableName: string, d
     runLegacyColumnRewrite(exec, tableName, dialect, bigintRewrite(tableName, definition));
 
 /**
- * Rewrite any untyped column still holding a number as the marked JSON an
- * earlier build wrote (`$lunora.wire$42`) into the order-preserving key form
- * (`$lunora.wire$#3ff8…`).
+ * Rewrite any untyped column still holding a number as marked JSON (`$lunora.wire$42`) into the
+ * order-preserving key form (`$lunora.wire$#3ff8…`).
  *
- * Same defect as the bigint rewrite above, in the last column kind that had been
- * left on the lossy form: JSON text sorts `"10"` before `"2"`, so `orderBy`,
- * ranges, cursors and `MIN`/`MAX` over a `.global()` `v.union()` column ran on
- * text order — `where: { un: { gt: 5 } }` matched 1 of the 3 rows above it,
- * while the identical read against the DO row store matched all 3.
+ * The probe over-matches on purpose (marked booleans and wire-encoded composites too):
+ * `value-codec.ts`, the one place that knows both forms, decides per row. Those rows are left
+ * byte-identical and no unconvertible count is reported, since they are correct as stored.
  *
- * The probe over-matches on purpose: it selects every row whose column carries
- * the wire marker without the number tag, which is also every marked BOOLEAN and
- * every wire-encoded COMPOSITE. Narrowing it further would mean encoding the
- * form rules into SQL, and the rewrite helper in `value-codec.ts` — the one
- * place that knows both forms — decides per row anyway. Those rows convert to `undefined`
- * and are left byte-identical, and this pass reports NO unconvertible count: a
- * marked boolean and a wire-encoded composite are correct exactly as stored, so
- * warning about them would fire on most tables and mean nothing.
- *
- * The two patterns are rendered into the statement rather than bound, for the
- * reason the `LIMIT` above is: it keeps the probe's bound-parameter count at
- * ZERO per column. Bound, a table near D1's 100-column ceiling would need 2
- * placeholders per untyped column and blow the 100-parameter budget outright —
- * a hard provisioning failure, not a wrong answer. See {@link likePrefixLiteral}
- * for why rendering these two is safe.
+ * The patterns are rendered inline, not bound, to stay inside D1's parameter budget; see {@link likePrefixLiteral}.
  */
 const untypedRewrite = (tableName: string, definition: SchemaLike["tables"][string]): LegacyColumnRewrite => {
     return {
@@ -1122,10 +1049,7 @@ const runSqlAggregateMigrations = async (
         for (const index of indexes) {
             const aggTable = aggregateTableName(tableName, index.name);
 
-            // `__value__` is op-aware now (count / running sum / extreme — NULL
-            // for an empty min/max group) and `__count__` tracks the row count
-            // (avg divisor + empty-group detection). It is nullable; the pre-
-            // reducer-aware shape declared it `NOT NULL`.
+            // `__value__` is NULL for an empty min/max group.
             // eslint-disable-next-line no-await-in-loop -- DDL statements run sequentially on the single shared connection.
             await queryRun(
                 exec,
@@ -1289,17 +1213,14 @@ const runSqlRankMigrations = async (exec: SqlCtxExec, schema: SchemaLike, dialec
 
 export type { GlobalIndexSpec, LegacyColumnRewrite };
 export {
-    declaredIndexColumnList,
     globalTableColumnsDdl,
     globalTableIndexSpecs,
     INDEX_LEDGER_TABLE,
-    indexColumnList,
     indexLedgerDdl,
     indexShapeChanged,
     legacyRewrites,
     legacyRowPredicate,
     MIGRATION_STATE_TABLE,
-    provisionGlobalTable,
     provisionGlobalTablesSequentially,
     recordIndexStatement,
     runSqlAggregateMigrations,

@@ -1,72 +1,18 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-
 import Database from "better-sqlite3";
-import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createBetterSqlite3Engine } from "../src/adapters/better-sqlite3";
-import { indexedDbByteStore, memoryByteStore, opfsByteStore } from "../src/storage/byte-stores";
-import { fileByteStore } from "../src/storage/node";
+import { memoryByteStore } from "../src/storage/byte-stores";
 import { createSnapshotStorage } from "../src/storage/snapshot-storage";
 import type { ByteStore } from "../src/storage/types";
-import { createTableDiff } from "../src/table-diff";
-import { fakeLocks, fakeOpfsDirectory } from "./_helpers/fake-opfs";
+import { contains, gate, removeTemporaryDirectories, stores, todos } from "./_helpers/storage-fixtures";
 
 const PARTITION = "lunora-replica-u-subj%3Aa.sqlite";
 
-const temporaryDirectories: string[] = [];
-
 // eslint-disable-next-line vitest/require-top-level-describe -- the temporary directories are shared by every block, so the cleanup is file-scoped
-afterEach(async () => {
-    await Promise.all(temporaryDirectories.splice(0).map(async (directory) => rm(directory, { force: true, recursive: true })));
-});
-
-const stores: [name: string, make: () => Promise<ByteStore>][] = [
-    ["memory", async () => memoryByteStore()],
-    [
-        "file",
-        async () => {
-            const directory = await mkdtemp(join(tmpdir(), "lunora-replica-"));
-
-            temporaryDirectories.push(directory);
-
-            return fileByteStore(directory);
-        },
-    ],
-    ["indexedDB", async () => indexedDbByteStore({ factory: new IDBFactory() })],
-    [
-        "opfs",
-        async () => {
-            const directory = fakeOpfsDirectory();
-
-            return opfsByteStore({ directory: async () => directory, locks: fakeLocks() });
-        },
-    ],
-];
-
-const todos = (...ids: string[]) =>
-    createTableDiff(
-        "todos",
-        ids.map((id) => ({ data: { id, title: `todo ${id}` }, type: "insert" as const })),
-    );
+afterEach(removeTemporaryDirectories);
 
 const storageOver = (store: ByteStore) => createSnapshotStorage({ engine: createBetterSqlite3Engine(Database), store });
-
-const gate = () => {
-    let open!: () => void;
-    const closed = new Promise<void>((resolve) => {
-        open = resolve;
-    });
-
-    return { closed, open };
-};
-
-const contains = (stored: Uint8Array | undefined, text: string): boolean =>
-    Buffer.from(stored ?? [])
-        .toString("latin1")
-        .includes(text);
 
 /**
  * A previous leader whose export is parked before it reaches the store, so the test decides when it lands: the shape of an

@@ -87,9 +87,6 @@ export type PolicyMiddleware<Required = unknown> = <Context extends Required & {
  */
 export type MiddlewareContext<Context, Args extends ArgsValidator> = Context & { readonly args: Readonly<InferArgs<Args>> };
 
-/** Options accepted by `initLunora.dataModel<DM>().create(...)`. Reserved for transformer/error-formatter wiring. */
-export type CreateOptions = Record<never, never>;
-
 /**
  * `Output` carries the type declared by `.output(validator)`. It defaults to
  * the `undefined` sentinel meaning "not declared": in that state the terminal
@@ -137,12 +134,9 @@ export interface QueryBuilder<Context, Args extends ArgsValidator, Output = unde
      * tripped when the client cancels — break out of the loop or check
      * `signal.aborted` between yields.
      *
-     * **Unavailable after `.output()`, deliberately.** Chunks are yielded as-is —
-     * there is no per-chunk validation — so `.output(...).stream(...)` used to
-     * compile and quietly enforce nothing, which is worse than not offering the
-     * combination: the author asked for validation and was told yes. Declaring an
-     * output on a stream is now a type error rather than a false promise. Validate
-     * inside the handler, or return the whole payload from `.query()` instead.
+     * **Unavailable after `.output()`, deliberately.** Chunks are yielded as-is, with no per-chunk
+     * validation, so declaring an output on a stream is a type error. Validate inside the handler, or
+     * return the whole payload from `.query()` instead.
      *
      * Pass `{ durable: true }` to make the run outlive the socket that opened
      * it: chunks are persisted as they are produced, so a reload resumes the
@@ -179,19 +173,7 @@ export interface MutationBuilder<Context, Args extends ArgsValidator, Output = u
     expose: (config: ExposeConfig) => MutationBuilder<Context, Args, Output>;
     input: <A extends ArgsValidator>(validators: A) => MutationBuilder<Context, A & Args, Output>;
 
-    /**
-     * Attach static, per-procedure metadata. Merges across calls and is readable
-     * from middleware as `ctx.meta`.
-     *
-     * The point is policy that is DATA rather than a call: `.meta({ rateLimit:
-     * "pins/create" })` lets ONE generic middleware read the policy it is meant
-     * to enforce off `ctx.meta`, where the same policy expressed only as
-     * `.use(rateLimit("pins/create"))` has to be re-parameterised at every
-     * `.use()` site. Mirrors tRPC's `.meta()`. The value is structured-cloned
-     * and deep-frozen: the same copy reaches every request, so it must not be
-     * mutable, and the object you passed stays yours (unfrozen). It must be
-     * structured-cloneable data — a function or class instance is rejected.
-     */
+    /** See {@link QueryBuilder.meta}. */
     meta: (value: Record<string, unknown>) => MutationBuilder<Context, Args, Output>;
     mutation: [Output] extends [undefined]
         ? <R>(handler: (options: { args: InferArgs<Args>; ctx: Context }) => Promise<R> | R) => RegisteredMutation<Args, Awaited<R>>
@@ -223,19 +205,7 @@ export interface ActionBuilder<Context, Args extends ArgsValidator, Output = und
     expose: (config: ExposeConfig) => ActionBuilder<Context, Args, Output>;
     input: <A extends ArgsValidator>(validators: A) => ActionBuilder<Context, A & Args, Output>;
 
-    /**
-     * Attach static, per-procedure metadata. Merges across calls and is readable
-     * from middleware as `ctx.meta`.
-     *
-     * The point is policy that is DATA rather than a call: `.meta({ rateLimit:
-     * "pins/create" })` lets ONE generic middleware read the policy it is meant
-     * to enforce off `ctx.meta`, where the same policy expressed only as
-     * `.use(rateLimit("pins/create"))` has to be re-parameterised at every
-     * `.use()` site. Mirrors tRPC's `.meta()`. The value is structured-cloned
-     * and deep-frozen: the same copy reaches every request, so it must not be
-     * mutable, and the object you passed stays yours (unfrozen). It must be
-     * structured-cloneable data — a function or class instance is rejected.
-     */
+    /** See {@link QueryBuilder.meta}. */
     meta: (value: Record<string, unknown>) => ActionBuilder<Context, Args, Output>;
     output: <V extends Validator>(validator: V) => ActionBuilder<Context, Args, Infer<V>>;
     use: <ContextOut>(middleware: Middleware<MiddlewareContext<Context, Args>, ContextOut>) => ActionBuilder<ContextOut, Args, Output>;
@@ -260,19 +230,7 @@ export interface InternalQueryBuilder<Context, Args extends ArgsValidator, Outpu
     readonly __lunoraVisibility: "internal";
     input: <A extends ArgsValidator>(validators: A) => InternalQueryBuilder<Context, A & Args, Output>;
 
-    /**
-     * Attach static, per-procedure metadata. Merges across calls and is readable
-     * from middleware as `ctx.meta`.
-     *
-     * The point is policy that is DATA rather than a call: `.meta({ rateLimit:
-     * "pins/create" })` lets ONE generic middleware read the policy it is meant
-     * to enforce off `ctx.meta`, where the same policy expressed only as
-     * `.use(rateLimit("pins/create"))` has to be re-parameterised at every
-     * `.use()` site. Mirrors tRPC's `.meta()`. The value is structured-cloned
-     * and deep-frozen: the same copy reaches every request, so it must not be
-     * mutable, and the object you passed stays yours (unfrozen). It must be
-     * structured-cloneable data — a function or class instance is rejected.
-     */
+    /** See {@link QueryBuilder.meta}. */
     meta: (value: Record<string, unknown>) => InternalQueryBuilder<Context, Args, Output>;
     output: <V extends Validator>(validator: V) => InternalQueryBuilder<Context, Args, Infer<V>>;
     query: [Output] extends [undefined]
@@ -291,19 +249,7 @@ export interface InternalMutationBuilder<Context, Args extends ArgsValidator, Ou
     readonly __lunoraVisibility: "internal";
     input: <A extends ArgsValidator>(validators: A) => InternalMutationBuilder<Context, A & Args, Output>;
 
-    /**
-     * Attach static, per-procedure metadata. Merges across calls and is readable
-     * from middleware as `ctx.meta`.
-     *
-     * The point is policy that is DATA rather than a call: `.meta({ rateLimit:
-     * "pins/create" })` lets ONE generic middleware read the policy it is meant
-     * to enforce off `ctx.meta`, where the same policy expressed only as
-     * `.use(rateLimit("pins/create"))` has to be re-parameterised at every
-     * `.use()` site. Mirrors tRPC's `.meta()`. The value is structured-cloned
-     * and deep-frozen: the same copy reaches every request, so it must not be
-     * mutable, and the object you passed stays yours (unfrozen). It must be
-     * structured-cloneable data — a function or class instance is rejected.
-     */
+    /** See {@link QueryBuilder.meta}. */
     meta: (value: Record<string, unknown>) => InternalMutationBuilder<Context, Args, Output>;
     mutation: [Output] extends [undefined]
         ? <R>(handler: (options: { args: InferArgs<Args>; ctx: Context }) => Promise<R> | R) => RegisteredInternalMutation<Args, Awaited<R>>
@@ -320,19 +266,7 @@ export interface InternalActionBuilder<Context, Args extends ArgsValidator, Outp
         : (handler: (options: { args: InferArgs<Args>; ctx: Context }) => Output | Promise<Output>) => RegisteredInternalAction<Args, Output>;
     input: <A extends ArgsValidator>(validators: A) => InternalActionBuilder<Context, A & Args, Output>;
 
-    /**
-     * Attach static, per-procedure metadata. Merges across calls and is readable
-     * from middleware as `ctx.meta`.
-     *
-     * The point is policy that is DATA rather than a call: `.meta({ rateLimit:
-     * "pins/create" })` lets ONE generic middleware read the policy it is meant
-     * to enforce off `ctx.meta`, where the same policy expressed only as
-     * `.use(rateLimit("pins/create"))` has to be re-parameterised at every
-     * `.use()` site. Mirrors tRPC's `.meta()`. The value is structured-cloned
-     * and deep-frozen: the same copy reaches every request, so it must not be
-     * mutable, and the object you passed stays yours (unfrozen). It must be
-     * structured-cloneable data — a function or class instance is rejected.
-     */
+    /** See {@link QueryBuilder.meta}. */
     meta: (value: Record<string, unknown>) => InternalActionBuilder<Context, Args, Output>;
     output: <V extends Validator>(validator: V) => InternalActionBuilder<Context, Args, Infer<V>>;
     use: <ContextOut>(middleware: Middleware<MiddlewareContext<Context, Args>, ContextOut>) => InternalActionBuilder<ContextOut, Args, Output>;
@@ -351,5 +285,5 @@ export interface LunoraBuilders {
 export interface DataModelInit<DataModel> {
     /** Phantom carrier for the generated `DataModel`; reserved for typed `ctx.db` (Plan2 1.2.7). */
     readonly __dataModel?: DataModel;
-    create: (options?: CreateOptions) => LunoraBuilders;
+    create: () => LunoraBuilders;
 }

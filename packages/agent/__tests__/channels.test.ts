@@ -202,20 +202,25 @@ const discordRequest = async (privateKey: CryptoKey, body: string, timestamp = S
 
 const RESOLVE_SHARD_PATTERN = /resolveShard/u;
 
+/** An agent claiming `channel` events signed with the env secret `secret`, mapping each to `run`. */
+const inboundAgent = (channel: "discord" | "github" | "slack", secret: string, run: { input: string; owner?: string; threadKey: string }) => {
+    return {
+        onInbound: {
+            channel,
+            map: () => {
+                return { ...run };
+            },
+            secret,
+        },
+    };
+};
+
 describe(dispatchAgentChannel, () => {
     const secret = "app-slack-secret";
 
     it("verifies a Slack request then starts a run for the claiming agent", async () => {
         const { binding, created } = fakeBinding();
-        const agent = {
-            onInbound: {
-                channel: "slack" as const,
-                map: () => {
-                    return { input: "hi from slack", owner: "team-42", threadKey: "t-1" };
-                },
-                secret: "SLACK_SECRET",
-            },
-        };
+        const agent = inboundAgent("slack", "SLACK_SECRET", { input: "hi from slack", owner: "team-42", threadKey: "t-1" });
         const handler = dispatchAgentChannel([{ agent, className: "SupportAgentWorkflow" }]);
 
         const response = await handler(await slackRequest(secret, '{"event":{}}'), { SupportAgentWorkflow: binding, SLACK_SECRET: secret }, NO_CONTEXT);
@@ -226,15 +231,7 @@ describe(dispatchAgentChannel, () => {
 
     it("refuses a chunked body over the size cap with 413 before reading the rest of it", async () => {
         const { binding, created } = fakeBinding();
-        const agent = {
-            onInbound: {
-                channel: "slack" as const,
-                map: () => {
-                    return { input: "x", threadKey: "t" };
-                },
-                secret: "SLACK_SECRET",
-            },
-        };
+        const agent = inboundAgent("slack", "SLACK_SECRET", { input: "x", threadKey: "t" });
         const handler = dispatchAgentChannel([{ agent, className: "SupportAgentWorkflow" }]);
         const chunk = new Uint8Array(64 * 1024);
         let pulled = 0;
@@ -311,15 +308,7 @@ describe(dispatchAgentChannel, () => {
                 secret: "SECRET_ONE",
             },
         };
-        const agentTwo = {
-            onInbound: {
-                channel: "slack" as const,
-                map: () => {
-                    return { input: "two", threadKey: "t2" };
-                },
-                secret: "SECRET_TWO",
-            },
-        };
+        const agentTwo = inboundAgent("slack", "SECRET_TWO", { input: "two", threadKey: "t2" });
         const handler = dispatchAgentChannel([
             { agent: agentOne, className: "AGENT_ONE" },
             { agent: agentTwo, className: "AGENT_TWO" },
@@ -345,15 +334,7 @@ describe(dispatchAgentChannel, () => {
 
     it("verifies and dispatches a GitHub webhook", async () => {
         const { binding, created } = fakeBinding();
-        const agent = {
-            onInbound: {
-                channel: "github" as const,
-                map: () => {
-                    return { input: "gh", threadKey: "pr-1" };
-                },
-                secret: "GH_SECRET",
-            },
-        };
+        const agent = inboundAgent("github", "GH_SECRET", { input: "gh", threadKey: "pr-1" });
         const handler = dispatchAgentChannel([{ agent, className: "AGENT_GH" }]);
 
         const response = await handler(await githubRequest("gh-secret", '{"action":"opened"}'), { AGENT_GH: binding, GH_SECRET: "gh-secret" }, NO_CONTEXT);
@@ -366,15 +347,7 @@ describe(dispatchAgentChannel, () => {
         const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
         const publicKey = bytesToHex(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)));
         const { binding, created } = fakeBinding();
-        const agent = {
-            onInbound: {
-                channel: "discord" as const,
-                map: () => {
-                    return { input: "x", threadKey: "t" };
-                },
-                secret: "DISCORD_KEY",
-            },
-        };
+        const agent = inboundAgent("discord", "DISCORD_KEY", { input: "x", threadKey: "t" });
         const handler = dispatchAgentChannel([{ agent, className: "AGENT_D" }]);
 
         const response = await handler(await discordRequest(pair.privateKey, '{"type":1}'), { AGENT_D: binding, DISCORD_KEY: publicKey }, NO_CONTEXT);
@@ -392,15 +365,7 @@ describe(dispatchAgentChannel, () => {
         const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
         const publicKey = bytesToHex(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)));
         const { binding, created } = fakeBinding();
-        const agent = {
-            onInbound: {
-                channel: "discord" as const,
-                map: () => {
-                    return { input: "x", threadKey: "t" };
-                },
-                secret: "DISCORD_KEY",
-            },
-        };
+        const agent = inboundAgent("discord", "DISCORD_KEY", { input: "x", threadKey: "t" });
         const handler = dispatchAgentChannel([{ agent, className: "AGENT_D" }]);
         const timestamp = String(Math.floor(Date.now() / 1000) + skewSeconds);
 
@@ -416,15 +381,7 @@ describe(dispatchAgentChannel, () => {
 
     it("dedupes a redelivered webhook (same delivery id) to a single run", async () => {
         const { binding, created } = fakeBinding();
-        const agent = {
-            onInbound: {
-                channel: "slack" as const,
-                map: () => {
-                    return { input: "hi", threadKey: "t" };
-                },
-                secret: "SLACK_SECRET",
-            },
-        };
+        const agent = inboundAgent("slack", "SLACK_SECRET", { input: "hi", threadKey: "t" });
         const handler = dispatchAgentChannel([{ agent, className: "SupportAgentWorkflow" }]);
         const env = { SupportAgentWorkflow: binding, SLACK_SECRET: secret };
         const body = JSON.stringify({ event: {}, event_id: "Ev123" });
@@ -450,15 +407,7 @@ describe(dispatchAgentChannel, () => {
                 throw new Error("unused");
             },
         };
-        const agent = {
-            onInbound: {
-                channel: "slack" as const,
-                map: () => {
-                    return { input: "hi", threadKey: "t" };
-                },
-                secret: "SLACK_SECRET",
-            },
-        };
+        const agent = inboundAgent("slack", "SLACK_SECRET", { input: "hi", threadKey: "t" });
         const handler = dispatchAgentChannel([{ agent, className: "SupportAgentWorkflow" }]);
         const env = { SupportAgentWorkflow: binding, SLACK_SECRET: secret };
         // 70-char ids sharing their first 60 chars — the old sanitize-then-truncate
@@ -491,15 +440,7 @@ describe(dispatchAgentChannel, () => {
                 throw new Error("unused");
             },
         };
-        const agent = {
-            onInbound: {
-                channel: "slack" as const,
-                map: () => {
-                    return { input: "hi", threadKey: "t" };
-                },
-                secret: "SLACK_SECRET",
-            },
-        };
+        const agent = inboundAgent("slack", "SLACK_SECRET", { input: "hi", threadKey: "t" });
         const handler = dispatchAgentChannel([{ agent, className: "SupportAgentWorkflow" }]);
         const env = { SupportAgentWorkflow: binding, SLACK_SECRET: secret };
         const body = JSON.stringify({ event: {}, event_id: "Ev-transient" });
@@ -509,15 +450,7 @@ describe(dispatchAgentChannel, () => {
 
     it("keys an empty event id on the body: distinct events both run, a replay does not", async () => {
         const { binding, created } = fakeBinding();
-        const agent = {
-            onInbound: {
-                channel: "slack" as const,
-                map: () => {
-                    return { input: "hi", threadKey: "t" };
-                },
-                secret: "SLACK_SECRET",
-            },
-        };
+        const agent = inboundAgent("slack", "SLACK_SECRET", { input: "hi", threadKey: "t" });
         const handler = dispatchAgentChannel([{ agent, className: "SupportAgentWorkflow" }]);
         const env = { SupportAgentWorkflow: binding, SLACK_SECRET: secret };
         // An empty (but present) event_id must not collapse every such event to
@@ -537,15 +470,7 @@ describe(dispatchAgentChannel, () => {
 
     it("keys a GitHub run on the signed body, so a replay under a new or missing delivery header starts no run", async () => {
         const { binding, created } = fakeBinding();
-        const agent = {
-            onInbound: {
-                channel: "github" as const,
-                map: () => {
-                    return { input: "gh", threadKey: "pr-1" };
-                },
-                secret: "GH_SECRET",
-            },
-        };
+        const agent = inboundAgent("github", "GH_SECRET", { input: "gh", threadKey: "pr-1" });
         const handler = dispatchAgentChannel([{ agent, className: "AGENT_GH" }]);
         const env = { AGENT_GH: binding, GH_SECRET: "gh-secret" };
         const body = '{"action":"opened","number":1}';
@@ -572,15 +497,7 @@ describe(dispatchAgentChannel, () => {
 
     it("starts one run per distinct GitHub event", async () => {
         const { binding, created } = fakeBinding();
-        const agent = {
-            onInbound: {
-                channel: "github" as const,
-                map: () => {
-                    return { input: "gh", threadKey: "pr-1" };
-                },
-                secret: "GH_SECRET",
-            },
-        };
+        const agent = inboundAgent("github", "GH_SECRET", { input: "gh", threadKey: "pr-1" });
         const handler = dispatchAgentChannel([{ agent, className: "AGENT_GH" }]);
         const env = { AGENT_GH: binding, GH_SECRET: "gh-secret" };
 
@@ -592,15 +509,7 @@ describe(dispatchAgentChannel, () => {
 
     it("dedupes a replayed Slack payload that carries no event_id", async () => {
         const { binding, created } = fakeBinding();
-        const agent = {
-            onInbound: {
-                channel: "slack" as const,
-                map: () => {
-                    return { input: "hi", threadKey: "t" };
-                },
-                secret: "SLACK_SECRET",
-            },
-        };
+        const agent = inboundAgent("slack", "SLACK_SECRET", { input: "hi", threadKey: "t" });
         const handler = dispatchAgentChannel([{ agent, className: "SupportAgentWorkflow" }]);
         const env = { SupportAgentWorkflow: binding, SLACK_SECRET: secret };
         // Interactive payloads and slash commands carry no event_id.
@@ -615,15 +524,7 @@ describe(dispatchAgentChannel, () => {
 
     it("returns 400 for a request with no recognized signature headers", async () => {
         const { binding } = fakeBinding();
-        const agent = {
-            onInbound: {
-                channel: "slack" as const,
-                map: () => {
-                    return { input: "x", threadKey: "t" };
-                },
-                secret: "SLACK_SECRET",
-            },
-        };
+        const agent = inboundAgent("slack", "SLACK_SECRET", { input: "x", threadKey: "t" });
         const handler = dispatchAgentChannel([{ agent, className: "SupportAgentWorkflow" }]);
 
         const response = await handler(
@@ -639,15 +540,7 @@ describe(dispatchAgentChannel, () => {
     });
 
     it("throws when a claimed event has no agent on ctx.exports or env", async () => {
-        const agent = {
-            onInbound: {
-                channel: "slack" as const,
-                map: () => {
-                    return { input: "x", threadKey: "t" };
-                },
-                secret: "SLACK_SECRET",
-            },
-        };
+        const agent = inboundAgent("slack", "SLACK_SECRET", { input: "x", threadKey: "t" });
         const handler = dispatchAgentChannel([{ agent, className: "AGENT_MISSING" }]);
 
         // Verified + claimed, but AGENT_MISSING is absent from env.

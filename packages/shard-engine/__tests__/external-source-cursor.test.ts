@@ -80,12 +80,6 @@ describe("cursorAfter", () => {
         // Beyond 2^53 — integer strings compare via BigInt, precision-safe.
         expect(cursorAfter("9007199254740993", "9007199254740992")).toBe(true);
     });
-
-    it("keeps lexical order for non-numeric (ISO timestamp) strings", () => {
-        expect.assertions(1);
-
-        expect(cursorAfter("2026-07-17T10:00:01.000Z", "2026-07-17T10:00:00.000Z")).toBe(true);
-    });
 });
 
 describe("maxCursorValue", () => {

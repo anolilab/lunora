@@ -746,22 +746,38 @@ describe("requestSecretTool — the loop pauses and resumes", () => {
     });
 });
 
+/** An open request on `toolCallId`, supplied with `secret`, as the loop and the owner would leave it. */
+const suppliedRequest = async (host: SecretHost, toolCallId: string, secret: string): Promise<string> => {
+    await host.handlers["agents:agentOpenSecretRequest"]?.({
+        consumerTool: "charge",
+        expiresAt: Date.now() + DEADLINE_MS,
+        instanceId: INSTANCE,
+        threadKey: THREAD,
+        toolCallId,
+        toolName: "requestKey",
+    });
+    await host.supply(toolCallId, secret);
+
+    return toolCallId;
+};
+
+/** A durable step that records every output it would persist. */
+const journallingStep = (): { journalled: unknown[]; step: AgentStepLike } => {
+    const journalled: unknown[] = [];
+    const step = {
+        do: async (_name: string, callback: () => Promise<unknown>) => {
+            const output = await callback();
+
+            journalled.push(output);
+
+            return output;
+        },
+    } as unknown as AgentStepLike;
+
+    return { journalled, step };
+};
+
 describe("withSecret — the consuming step", () => {
-    /** An open request on `toolCallId`, supplied with `secret`, as the loop and the owner would leave it. */
-    const suppliedRequest = async (host: SecretHost, toolCallId: string, secret: string): Promise<string> => {
-        await host.handlers["agents:agentOpenSecretRequest"]?.({
-            consumerTool: "charge",
-            expiresAt: Date.now() + DEADLINE_MS,
-            instanceId: INSTANCE,
-            threadKey: THREAD,
-            toolCallId,
-            toolName: "requestKey",
-        });
-        await host.supply(toolCallId, secret);
-
-        return toolCallId;
-    };
-
     /** A consuming tool's context whose dispatches reach the real component. */
     const consumerContext = (
         host: SecretHost,
@@ -882,16 +898,7 @@ describe("withSecret — the consuming step", () => {
 
         const host = await secretHost(new WaitJournal());
         const ref = await suppliedRequest(host, "0:call_1", SECRET);
-        const journalled: unknown[] = [];
-        const step = {
-            do: async (_name: string, callback: () => Promise<unknown>) => {
-                const output = await callback();
-
-                journalled.push(output);
-
-                return output;
-            },
-        } as unknown as AgentStepLike;
+        const { journalled, step } = journallingStep();
         const context = consumerContext(host, step, [], "tool:charge:call_2", "call_2");
 
         await expect(
@@ -907,16 +914,7 @@ describe("withSecret — the consuming step", () => {
 
         const host = await secretHost(new WaitJournal());
         const ref = await suppliedRequest(host, "0:call_1", SECRET);
-        const journalled: unknown[] = [];
-        const step = {
-            do: async (_name: string, callback: () => Promise<unknown>) => {
-                const output = await callback();
-
-                journalled.push(output);
-
-                return output;
-            },
-        } as unknown as AgentStepLike;
+        const { journalled, step } = journallingStep();
         const context = consumerContext(host, step, [], "tool:charge:call_2", "call_2");
 
         await expect(
@@ -939,24 +937,8 @@ describe("withSecret — two secrets in one call", () => {
 
         const host = await secretHost(new WaitJournal());
 
-        await host.handlers["agents:agentOpenSecretRequest"]?.({
-            consumerTool: "charge",
-            expiresAt: Date.now() + DEADLINE_MS,
-            instanceId: INSTANCE,
-            threadKey: THREAD,
-            toolCallId: "call_a",
-            toolName: "requestKey",
-        });
-        await host.handlers["agents:agentOpenSecretRequest"]?.({
-            consumerTool: "charge",
-            expiresAt: Date.now() + DEADLINE_MS,
-            instanceId: INSTANCE,
-            threadKey: THREAD,
-            toolCallId: "call_b",
-            toolName: "requestKey",
-        });
-        await host.supply("call_a", "alpha-key-123");
-        await host.supply("call_b", "beta-signing-secret-xyz");
+        await suppliedRequest(host, "call_a", "alpha-key-123");
+        await suppliedRequest(host, "call_b", "beta-signing-secret-xyz");
 
         const journal = new WaitJournal();
         const context = {
@@ -990,6 +972,32 @@ const consumerAgent = (use: (secret: string) => string, telemetry?: AgentDefinit
             requestKey: requestSecretTool({ consumer: "charge", description: "Ask the user for their payment API key." }),
         },
     });
+
+/** Supply the secret to a `charge` whose callback is `use`, and return the tool failure telemetry saw. */
+const telemetryErrorOf = async (use: (secret: string) => string): Promise<Error | undefined> => {
+    const ended: unknown[] = [];
+    const agent = consumerAgent(use, {
+        integrations: {
+            onToolExecutionEnd: (event) => {
+                ended.push(event);
+            },
+        },
+    });
+    const { host, journal, runtime } = await setup();
+    const generate = scriptedGenerate([
+        toolTurn("call_1", "requestKey", { label: "API key" }),
+        toolTurn("call_2", "charge", { secretRef: "0:call_1" }),
+        finalTurn("done"),
+    ]);
+
+    await pauseAt(agent, journal, runtime, generate);
+    await host.supply("call_1", SECRET);
+    await runAgentLoop(loopDefaults(agent, { generate, run: runtime.run, step: journal })).catch(() => undefined);
+
+    const [event] = ended as { toolOutput: { error: Error } }[];
+
+    return event?.toolOutput.error;
+};
 
 describe("withSecret — a callback that throws never exposes the value", () => {
     it("hands telemetry and the caller a failure with the value redacted", async () => {
@@ -1041,36 +1049,14 @@ describe("withSecret — a callback that throws never exposes the value", () => 
         // An inherited accessor, so the error has no own `name` for an own-property walk to find.
         const namedPrototype = Object.create(Error.prototype, { name: { get: () => `Rejected:${leaked}` } }) as object;
 
-        const ended: unknown[] = [];
-        const agent = consumerAgent(
-            (secret) => {
-                leaked = secret;
+        const error = await telemetryErrorOf((secret) => {
+            leaked = secret;
 
-                throw Object.setPrototypeOf(new Error("the gateway rejected the key"), namedPrototype);
-            },
-            {
-                integrations: {
-                    onToolExecutionEnd: (event) => {
-                        ended.push(event);
-                    },
-                },
-            },
-        );
-        const { host, journal, runtime } = await setup();
-        const generate = scriptedGenerate([
-            toolTurn("call_1", "requestKey", { label: "API key" }),
-            toolTurn("call_2", "charge", { secretRef: "0:call_1" }),
-            finalTurn("done"),
-        ]);
+            throw Object.setPrototypeOf(new Error("the gateway rejected the key"), namedPrototype);
+        });
 
-        await pauseAt(agent, journal, runtime, generate);
-        await host.supply("call_1", SECRET);
-        await runAgentLoop(loopDefaults(agent, { generate, run: runtime.run, step: journal })).catch(() => undefined);
-
-        const [event] = ended as { toolOutput: { error: Error } }[];
-
-        expect(event?.toolOutput.error.name).not.toContain(SECRET);
-        expect(event?.toolOutput.error.name).toContain("[redacted]");
+        expect(error?.name).not.toContain(SECRET);
+        expect(error?.name).toContain("[redacted]");
     });
 
     it("pins an inherited error name on first read, so a later read of a changing getter cannot expose the value", async () => {
@@ -1090,36 +1076,14 @@ describe("withSecret — a callback that throws never exposes the value", () => 
             },
         }) as object;
 
-        const ended: unknown[] = [];
-        const agent = consumerAgent(
-            (secret) => {
-                leaked = secret;
+        const error = await telemetryErrorOf((secret) => {
+            leaked = secret;
 
-                throw Object.setPrototypeOf(new Error("the gateway rejected the key"), namedPrototype);
-            },
-            {
-                integrations: {
-                    onToolExecutionEnd: (event) => {
-                        ended.push(event);
-                    },
-                },
-            },
-        );
-        const { host, journal, runtime } = await setup();
-        const generate = scriptedGenerate([
-            toolTurn("call_1", "requestKey", { label: "API key" }),
-            toolTurn("call_2", "charge", { secretRef: "0:call_1" }),
-            finalTurn("done"),
-        ]);
+            throw Object.setPrototypeOf(new Error("the gateway rejected the key"), namedPrototype);
+        });
 
-        await pauseAt(agent, journal, runtime, generate);
-        await host.supply("call_1", SECRET);
-        await runAgentLoop(loopDefaults(agent, { generate, run: runtime.run, step: journal })).catch(() => undefined);
-
-        const [event] = ended as { toolOutput: { error: Error } }[];
-
-        expect(event?.toolOutput.error.name).not.toContain(SECRET);
-        expect(event?.toolOutput.error.name).toBe("Rejected");
+        expect(error?.name).not.toContain(SECRET);
+        expect(error?.name).toBe("Rejected");
     });
 
     it("withholds an error whose field getter throws the value", async () => {

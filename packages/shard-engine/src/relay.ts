@@ -18,9 +18,9 @@
 
 import type { ErrorBody } from "@lunora/errors";
 import { LunoraError } from "@lunora/errors";
+import { stableWireKey } from "@lunora/wire";
 
 import type { ResolvedLiveRetention } from "../../../shared/live-stream";
-import { stableWireKey } from "./reactive-cache";
 import type { IndexKeyEntry, KeyRange } from "./read-write-set";
 import type { ShapeRowOp } from "./shape-global-diff";
 import type { SocketAttachment } from "./types";
@@ -126,25 +126,6 @@ const clampPromotionThresholds = (tUp: number, tDownRaw: number): PromotionThres
     }
 
     return { tDown: Math.min(Math.max(1, Math.floor(tUp / 2)), tUp - 1), tUp };
-};
-
-/**
- * How many relays a promoted key needs to serve `subscribers` connections, given
- * each relay's capacity, capped at `maxRelays` (the cost ceiling — a viral key can
- * never silently spawn unbounded DOs; the runtime surfaces the cap in Studio when
- * approached). The owner keeps serving its own share, so this sizes the _relay_
- * set for the overflow above one DO's capacity.
- * @returns the relay count in `[0, maxRelays]`
- */
-const relayCountFor = (subscribers: number, perRelayCapacity: number, maxRelays: number): number => {
-    if (subscribers <= perRelayCapacity || perRelayCapacity <= 0) {
-        return 0;
-    }
-
-    const overflow = subscribers - perRelayCapacity;
-    const needed = Math.ceil(overflow / perRelayCapacity);
-
-    return Math.min(needed, Math.max(0, maxRelays));
 };
 
 /**
@@ -501,7 +482,7 @@ type OwnerRelayFrame =
     | RelayTablesChanged
     | RelayWhisperAuthorize;
 
-export { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, relayCountFor, relayProxyKey, shapeRoutingKey };
+export { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, relayProxyKey, shapeRoutingKey };
 export type {
     LiveRevokeCall,
     LiveSocketControlCall,

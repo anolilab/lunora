@@ -286,11 +286,7 @@ describe("exportShardRows / importShardRows roundtrip", () => {
     });
 });
 
-// Plan 118: `importOneRow`'s insert-failure catch now routes through
-// `toErrorBody` instead of embedding a caught error's raw `.code`/`.message`
-// directly. These pin both halves of the invariant: a recognized, non-internal
-// `LunoraError` (e.g. `ConflictError`, thrown on a real UNIQUE-index breach)
-// still reports its own code/message, while an unrecognized throw is redacted.
+// A typed non-internal `LunoraError` keeps its code and message; any other throw is redacted.
 describe("importOneRow insert-failure envelope (toErrorBody migration)", () => {
     it("a genuine unique-index conflict still reports its real code + message", async () => {
         expect.assertions(2);
@@ -353,17 +349,15 @@ class ExportShardImpl extends ShardDO {
         throw new Error("handleRpc must not run for admin RPCs");
     }
 
-    protected override runShardExport(args: RunShardExportArgs): Promise<ExportRow[]> {
+    protected override async runShardExport(args: RunShardExportArgs): Promise<ExportRow[]> {
         const writer = createShardContextDatabase({ schema: usersSchema, sql: this.sql as never });
         const rows: ExportRow[] = [];
 
-        return (async () => {
-            for await (const row of exportShardRows(writer, usersSchema, args)) {
-                rows.push(row);
-            }
+        for await (const row of exportShardRows(writer, usersSchema, args)) {
+            rows.push(row);
+        }
 
-            return rows;
-        })();
+        return rows;
     }
 
     protected override async runShardImport(args: RunShardImportArgs) {
@@ -460,11 +454,22 @@ describe("shardDO admin export/import dispatch", () => {
         return body.result.entries.find((candidate) => candidate.op === op)?.detail;
     };
 
+    const stageU3 = async (shard: ExportShardImpl): Promise<void> => {
+        await shard.fetch(
+            adminRequest(ADMIN_FUNCTIONS.importStage, {
+                generation: "g1",
+                rows: [{ doc: { _id: "u3", email: "c@c.com", name: "Cy" }, line: 1, table: "users" }],
+                session: "s1",
+                tables: ["users"],
+            }),
+        );
+    };
+
     it("only ever appends through importShard, and audits it as an append", async () => {
         expect.assertions(2);
 
         const shard = new ExportShardImpl(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
-        // A stale caller's `replaceTables` is not a replace any more: a replace is staged.
+        // `importShard` ignores `replaceTables`: a replace is staged.
         const response = await shard.fetch(
             adminRequest(ADMIN_FUNCTIONS.importShard, {
                 replaceTables: ["users"],
@@ -481,14 +486,7 @@ describe("shardDO admin export/import dispatch", () => {
 
         const shard = new ExportShardImpl(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
-        await shard.fetch(
-            adminRequest(ADMIN_FUNCTIONS.importStage, {
-                generation: "g1",
-                rows: [{ doc: { _id: "u3", email: "c@c.com", name: "Cy" }, line: 1, table: "users" }],
-                session: "s1",
-                tables: ["users"],
-            }),
-        );
+        await stageU3(shard);
 
         const committed = await shard.fetch(
             adminRequest(ADMIN_FUNCTIONS.importCommit, { dryRun: false, generation: "g1", session: "s1", staged: true, tables: ["users"] }),
@@ -531,14 +529,7 @@ describe("shardDO admin export/import dispatch", () => {
             { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN },
         );
 
-        await shard.fetch(
-            adminRequest(ADMIN_FUNCTIONS.importStage, {
-                generation: "g1",
-                rows: [{ doc: { _id: "u3", email: "c@c.com", name: "Cy" }, line: 1, table: "users" }],
-                session: "s1",
-                tables: ["users"],
-            }),
-        );
+        await stageU3(shard);
 
         const committed = await runBehindOpenTransaction(shard, async () =>
             shard.fetch(adminRequest(ADMIN_FUNCTIONS.importCommit, { generation: "g1", session: "s1", staged: true, tables: ["users"] })),
@@ -561,14 +552,7 @@ describe("shardDO admin export/import dispatch", () => {
 
         const shard = new ExportShardImpl(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
-        await shard.fetch(
-            adminRequest(ADMIN_FUNCTIONS.importStage, {
-                generation: "g1",
-                rows: [{ doc: { _id: "u3", email: "c@c.com", name: "Cy" }, line: 1, table: "users" }],
-                session: "s1",
-                tables: ["users"],
-            }),
-        );
+        await stageU3(shard);
 
         const stale = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.importCommit, { generation: "g2", session: "s1", staged: false, tables: ["users"] }));
         const bare = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.importCommit, { session: "s1", staged: true, tables: ["users"] }));

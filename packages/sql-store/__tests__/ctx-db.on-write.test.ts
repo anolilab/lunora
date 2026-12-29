@@ -117,19 +117,13 @@ describe("createSqlCtxDb onWrite for a statement abandoned at its deadline", () 
         expect.assertions(2);
 
         const { deadlines, timer } = recordingTimer();
-        let release: () => void = () => undefined;
-        const held = new Promise<void>((resolve) => {
-            release = resolve;
-        });
-        let reachedHang: () => void = () => undefined;
-        const hung = new Promise<void>((resolve) => {
-            reachedHang = resolve;
-        });
+        const held = Promise.withResolvers<undefined>();
+        const hung = Promise.withResolvers<undefined>();
         // The row insert hangs until released: the deadline abandons it first, and it commits after.
         const answer = async <R>(query: string, run: () => Promise<R>): Promise<R> => {
             if (query.startsWith('INSERT INTO "posts"')) {
-                reachedHang();
-                await held;
+                hung.resolve(undefined);
+                await held.promise;
             }
 
             return run();
@@ -139,17 +133,14 @@ describe("createSqlCtxDb onWrite for a statement abandoned at its deadline", () 
             run: async (query, parameters) => answer(query, async () => stored.exec.run(query, parameters)),
             ...(withTransaction ? { transaction: async <R>(closure: (on: SqlCtxExec) => Promise<R>): Promise<R> => closure(exec) } : {}),
         };
-        let announce: ((table: string) => void) | undefined;
-        const announcedLate = new Promise<string>((resolve) => {
-            announce = resolve;
-        });
+        const announcedLate = Promise.withResolvers<string>();
         const writer = createSqlCtxDb({
             clock: () => 1_700_000_000_000,
             dialect: makeSqliteDialect(),
             exec,
             onWrite: (table, settledLate) => {
                 if (settledLate === true) {
-                    announce?.(table);
+                    announcedLate.resolve(table);
                 }
             },
             queryTimeoutMs: 5000,
@@ -158,7 +149,7 @@ describe("createSqlCtxDb onWrite for a statement abandoned at its deadline", () 
         });
         const insert = writer.insert("posts", { title: "late" });
 
-        await hung;
+        await hung.promise;
 
         for (const fire of deadlines) {
             fire();
@@ -166,9 +157,9 @@ describe("createSqlCtxDb onWrite for a statement abandoned at its deadline", () 
 
         await expect(insert).rejects.toBeInstanceOf(SqlQueryTimeoutError);
 
-        release();
+        held.resolve(undefined);
 
-        await expect(announcedLate).resolves.toBe("posts");
+        await expect(announcedLate.promise).resolves.toBe("posts");
     });
 });
 
@@ -219,14 +210,8 @@ describe("createSqlCtxDb onWrite inside a transaction", () => {
         expect.assertions(2);
 
         const { deadlines, timer } = recordingTimer();
-        let release: () => void = () => undefined;
-        const commitHeld = new Promise<void>((resolve) => {
-            release = resolve;
-        });
-        let reachedCommit: () => void = () => undefined;
-        const committing = new Promise<void>((resolve) => {
-            reachedCommit = resolve;
-        });
+        const commitHeld = Promise.withResolvers<undefined>();
+        const committing = Promise.withResolvers<undefined>();
         const exec: SqlCtxExec = {
             all: async (query, parameters) => stored.exec.all(query, parameters),
             run: async (query, parameters) => stored.exec.run(query, parameters),
@@ -234,16 +219,13 @@ describe("createSqlCtxDb onWrite inside a transaction", () => {
             transaction: async <R>(closure: (on: SqlCtxExec) => Promise<R>): Promise<R> => {
                 const result = await closure(exec);
 
-                reachedCommit();
-                await commitHeld;
+                committing.resolve(undefined);
+                await commitHeld.promise;
 
                 return result;
             },
         };
-        let announce: ((table: string) => void) | undefined;
-        const announcedLate = new Promise<string>((resolve) => {
-            announce = resolve;
-        });
+        const announcedLate = Promise.withResolvers<string>();
         const writer = createSqlCtxDb({
             cdc: true,
             clock: () => 1_700_000_000_000,
@@ -251,7 +233,7 @@ describe("createSqlCtxDb onWrite inside a transaction", () => {
             exec,
             onWrite: (table, settledLate) => {
                 if (settledLate === true) {
-                    announce?.(table);
+                    announcedLate.resolve(table);
                 }
             },
             queryTimeoutMs: 5000,
@@ -260,7 +242,7 @@ describe("createSqlCtxDb onWrite inside a transaction", () => {
         });
         const insert = writer.insert("audit", { postId: "p1" });
 
-        await committing;
+        await committing.promise;
 
         for (const fire of deadlines) {
             fire();
@@ -268,8 +250,8 @@ describe("createSqlCtxDb onWrite inside a transaction", () => {
 
         await expect(insert).rejects.toBeInstanceOf(SqlQueryTimeoutError);
 
-        release();
+        commitHeld.resolve(undefined);
 
-        await expect(announcedLate).resolves.toBe("audit");
+        await expect(announcedLate.promise).resolves.toBe("audit");
     });
 });

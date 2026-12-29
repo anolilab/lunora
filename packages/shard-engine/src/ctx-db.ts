@@ -19,12 +19,6 @@
  * expression indexes; range queries still run in the DB, not in JS.
  * - Round-tripping the document as JSON preserves boolean/null/array
  * types automatically — no affinity-mapping shim needed.
- *
- * The escape hatch is `runSql`, which routes through a `.call(sql, ...)`
- * indirection. That's deliberate: the project's secret-scan hook flags
- * literal `.exec(` references in source files; we'd rather not annotate
- * every call-site with `// gitleaks:allow` when the right answer is to
- * stop typing the string at all.
  */
 
 import { LunoraError } from "@lunora/errors";
@@ -43,7 +37,6 @@ import {
     scoreTokens,
     searchPageScan,
     searchTermRange,
-    tokenizeSearch,
 } from "@lunora/search-core";
 import { decodeWire, stableWireKey } from "@lunora/wire";
 import type { SQL } from "drizzle-orm";
@@ -80,7 +73,7 @@ import {
     unwrapSql,
     WRAPPED_SQL,
 } from "./do-sql";
-import { AGG_COUNT, AGG_KEY, AGG_VALUE, doWhereSqlStrategy, jsonPathSql, qualifiedJsonPathSql } from "./do-sql-drizzle";
+import { AGG_COUNT, AGG_KEY, AGG_VALUE, doWhereSqlStrategy, jsonPathSql } from "./do-sql-drizzle";
 import { isLargeDouble, renderSql, unionAll } from "./drizzle";
 import { estimateUtf8Bytes, utf8ByteLength } from "./estimate-bytes";
 import { boundingBoxGeohashes, coveringGeohashes, geoIndexPrecision, haversineMeters, pointInBoundingBox, readGeoPoint } from "./geo";
@@ -726,7 +719,7 @@ const searchViaFts = (
     /** Receives how many rows the statement returned, before unparseable documents are dropped. */
     onFetched?: (count: number) => void,
 ): { document: Record<string, unknown>; score: number }[] => {
-    const tokens = tokenizeSearch(search.query, createSearchAnalyzer(search.definition.language));
+    const tokens = createSearchAnalyzer(search.definition.language).query(search.query);
 
     if (tokens.length === 0) {
         return [];
@@ -800,7 +793,7 @@ const searchViaScan = (
     scopeCondition?: SQL,
 ): { document: Record<string, unknown>; score: number }[] => {
     const analyzer = createSearchAnalyzer(search.definition.language);
-    const tokens = tokenizeSearch(search.query, analyzer);
+    const tokens = analyzer.query(search.query);
 
     if (tokens.length === 0) {
         return [];
@@ -1172,61 +1165,12 @@ const assertReducibleBySql = (definition: TableDefinitionLike, field: string, la
 };
 
 /**
- * Per-query `where` strategy that compiles correlated-EXISTS markers (Phase 2
- * relation push-down) into drizzle SQL, alongside the flat {@link doWhereSqlStrategy}.
+ * Per-query `where` strategy that compiles correlated-EXISTS markers (relation push-down) alongside the
+ * flat {@link doWhereTextStrategy}.
  *
- * Each call gets a fresh child-alias counter (unique within one compiled
- * statement); nested markers reuse the same `strategy` + counter, so multi-hop
- * relation predicates compose into nested subqueries. The `relationExists` hook
- * owns the storage-specific SQL — child-table aliasing, `json_extract`
- * correlation refs, and the `[NOT] EXISTS` wrapper. A pushed EXISTS issues no
- * separate read, so it stamps a conservative `*scan` dep per referenced child
- * table (over-invalidating is correct; under-invalidating would miss live updates).
- */
-const makeRelationExistsSqlStrategy = (onRead: ReadHook): WhereSqlStrategy => {
-    let aliasCounter = 0;
-    const scopeStack: string[] = [];
-
-    const strategy: WhereSqlStrategy = {
-        ...doWhereSqlStrategy,
-        relationExists: (request) => {
-            const { childWhere, negated, parentTable, relation } = request as RelationExistsMarker;
-            const alias = `__rel_${String(aliasCounter)}`;
-            const parentRef = scopeStack.at(-1) ?? parentTable;
-
-            aliasCounter += 1;
-            onRead(relation.table, SCAN_DEP);
-
-            const parentColumn = relation.kind === "one" ? relation.field : relation.references;
-            const childColumn = relation.kind === "one" ? relation.references : relation.field;
-            // To-many: the child's foreign key is an indexed expression and the parent column has TEXT affinity,
-            // which SQLite will not compare through that index, so every parent row scanned the child table. The
-            // unary plus drops the affinity (as for `+canonical IS NULL` in the auth backfill) and lets the
-            // correlation probe the index; to-one already probes the child's primary key.
-            const parentReference = qualifiedJsonPathSql(parentRef, parentColumn);
-            const correlation = dsql`${qualifiedJsonPathSql(alias, childColumn)} = ${relation.kind === "one" ? parentReference : dsql`+${parentReference}`}`;
-
-            scopeStack.push(alias);
-
-            const childSql = compileWhereSql(childWhere, strategy);
-
-            scopeStack.pop();
-
-            const condition = childSql ? dsql`${correlation} AND (${childSql})` : correlation;
-            const body = dsql`EXISTS (SELECT 1 FROM ${dsql.identifier(relation.table)} AS ${dsql.identifier(alias)} WHERE ${condition})`;
-
-            return negated ? dsql`NOT ${body}` : body;
-        },
-    };
-
-    return strategy;
-};
-
-/**
- * The relation-EXISTS strategy in TEXT form — the twin of
- * {@link makeRelationExistsSqlStrategy}, including its per-query alias counter
- * and scope stack, which are what make nested markers correlate to the right
- * parent.
+ * The alias counter and scope stack are per call, which is what makes nested markers correlate to the right
+ * parent. A pushed EXISTS issues no separate read, so it stamps a conservative `*scan` dep per referenced
+ * child table (over-invalidating is correct; under-invalidating would miss live updates).
  */
 const makeRelationExistsTextStrategy = (onRead: ReadHook): WhereSqlStrategy<TextFragment> => {
     let aliasCounter = 0;
@@ -1244,7 +1188,10 @@ const makeRelationExistsTextStrategy = (onRead: ReadHook): WhereSqlStrategy<Text
 
             const parentColumn = relation.kind === "one" ? relation.field : relation.references;
             const childColumn = relation.kind === "one" ? relation.references : relation.field;
-            // See the SQL twin: `+` keeps the to-many correlation on the child's foreign-key index.
+            // To-many: the child's foreign key is an indexed expression and the parent column has TEXT affinity,
+            // which SQLite will not compare through that index, so every parent row would scan the child table.
+            // The unary plus drops the affinity (as for `+canonical IS NULL` in the auth backfill); to-one
+            // already probes the child's primary key.
             const parentReference = `${relation.kind === "one" ? "" : "+"}${qualifiedJsonPath(parentRef, parentColumn)}`;
             const correlation = rawText(`${qualifiedJsonPath(alias, childColumn)} = ${parentReference}`);
 
@@ -1281,6 +1228,17 @@ class NotUniqueError extends LunoraError {
 const ID_WHITESPACE_PATTERN = /\s/u;
 const NUL_CHARACTER = String.fromCodePoint(0);
 
+/** The table's definition; throws on an unknown name. */
+const requireTableDefinition = (schema: SchemaLike, tableName: string): TableDefinitionLike => {
+    const definition = schema.tables[tableName];
+
+    if (!definition) {
+        throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
+    }
+
+    return definition;
+};
+
 /**
  * Pure structural id validation shared by both ORM dialects (the DO writer here
  * and the D1 twin). An id is well-formed when it is a non-empty string carrying
@@ -1295,9 +1253,7 @@ const NUL_CHARACTER = String.fromCodePoint(0);
  * @returns the id when well-formed, or `null` when the id fails structural validation
  */
 const normalizeIdStructurally = (schema: SchemaLike, tableName: string, id: string): null | string => {
-    if (!schema.tables[tableName]) {
-        throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-    }
+    requireTableDefinition(schema, tableName);
 
     // Reject empties and any id carrying whitespace or a NUL byte — no minter in
     // the stack produces those, so their presence marks the string as not an id.
@@ -1320,11 +1276,7 @@ const buildReader = (
     meterRows: (count: number) => void = () => undefined,
     snapshot?: QueryStage,
 ): TableReaderLike => {
-    const tableDefinition = schema.tables[tableName];
-
-    if (!tableDefinition) {
-        throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-    }
+    const tableDefinition = requireTableDefinition(schema, tableName);
 
     // Soft delete: the fluent reader (`ctx.db.query(table)...`) always hides
     // soft-deleted rows — the object-form `findMany({ includeDeleted: true })` is
@@ -1367,13 +1319,7 @@ const buildReader = (
     /** Pre-filter window of the last search terminal — see `runFetch`'s metering. */
     let searchScanned = 0;
 
-    /**
-     * The real search-terminal logic, keeping each document's `__score__`
-     * alongside it — see {@link ScoredDocument}. {@link runSearchFetch} (the
-     * bare-doc path every existing caller uses) is a thin wrapper over this
-     * that maps the score away, so `.collect()` / `.take()` / `.paginate()`
-     * stay byte-identical to before this terminal existed.
-     */
+    /** The search terminal, keeping each document's `__score__`; {@link runSearchFetch} drops it. */
     const runSearchFetchScored = (limit: number | undefined): { document: Record<string, unknown>; score: number }[] => {
         const { search } = stage;
 
@@ -1399,35 +1345,15 @@ const buildReader = (
         const engineLimit = resolveSearchScan(limit);
         const viaFts = isFtsAvailable(sql);
 
-        // Refuse rather than answer from a half-built index. A NEW search index
-        // declared over a table that already holds rows covers a growing PREFIX
-        // of it (`id ASC`) until its backfill finishes, and every layout below
-        // queries the companion regardless — so a matching document past the
-        // cursor is simply absent from a result set that looks complete. That is
-        // the one outcome the search contract promises against.
-        //
-        // Only that case. An index REBUILDING under a changed analyzer profile
-        // holds every row throughout — the re-walk rewrites each one in place —
-        // and refusing there would take the table's search offline for the whole
-        // rebuild, which on a large table is thousands of reads and on an
-        // analyzer-version bump is every table at once. It serves, some rows
-        // still analyzed by the previous rules. `searchIndexCoversTable` is where
-        // the two are told apart.
-        //
-        // Not the LIKE fallback below: it is only equivalent while the candidate
-        // set fits `MAX_SEARCH_SCAN`, taking the newest window of a larger table
-        // and scoring that (its own comment says so, on the grounds that it never
-        // runs in a Durable Object). Routing a mid-backfill read onto it would
-        // swap one silent partial answer — the oldest rows — for another — the
-        // newest 1024 — on exactly the large tables the backfill is paged for.
-        //
-        // One `__lunora_search_state` primary-key read per search call — a second
-        // one only where the first says the walk is unfinished, which is the path
-        // that is about to refuse or serve a rebuild. Placed after the page above
-        // so it sees the progress this very read just made.
-        // Coverage is a property of the index, not of a row or a hit, so it is
-        // never asked per row or per result. A table small enough to index in one
-        // page is complete from its first migration and never reaches here.
+        // Refuse rather than answer from a half-built index: a NEW index over a
+        // table that already holds rows covers only a growing PREFIX (`id ASC`)
+        // until its backfill finishes, so matches past the cursor would be
+        // silently absent. An index REBUILDING under a changed analyzer profile
+        // holds every row throughout, so it keeps serving (refusing would take
+        // search offline for the whole rebuild); `searchIndexCoversTable` tells
+        // the two apart. The LIKE scan is no substitute: it only covers the
+        // newest `MAX_SEARCH_SCAN` rows. Checked after the backfill page above so
+        // it sees the progress this read just made.
         if (viaFts && !searchIndexCoversTable(sql, tableName, search.definition)) {
             throw new LunoraError(
                 "SEARCH_INDEX_BUILDING",
@@ -1635,25 +1561,9 @@ const buildReader = (
                 verifyFilters: [...stage.verifyFilters],
             });
 
-            // A SEARCH stage is read unbounded, exactly as `collect()` reads it,
-            // rather than paged.
-            //
-            // Paging cannot terminate honestly here: a page is capped at
-            // `MAX_SEARCH_SCAN` and a page sized to the cap cannot fetch the
-            // probe row that tells "exactly that many matches" from "ten times
-            // as many", so `planSearchPage` refuses it rather than report a
-            // false `isDone`. With `ITERATOR_PAGE_SIZE` dividing the cap exactly
-            // (1024 / 128 = 8), a walk of 897–1023 matches landed on the cap
-            // every time and died with a `BAD_REQUEST` naming a `numItems` the
-            // caller never passed — while `.collect()` on the same query
-            // returned every row. The D1 twin moved its iterator off paging for
-            // this reason and documented it; the shard reader was never given
-            // the same treatment.
-            //
-            // Nothing is given up: the page size was the cap, so the loop
-            // already read the whole window in one query and a `break` saved
-            // nothing. A scored search has to rank its whole window before it
-            // knows which row is first.
+            // A SEARCH stage is read unbounded, as `collect()` reads it, not paged: a page capped at
+            // `MAX_SEARCH_SCAN` cannot fetch its probe row, so `planSearchPage` refuses it and a walk of
+            // 897–1023 matches would die with `BAD_REQUEST`.
             if (stage.search) {
                 yield* await walker.collect();
 
@@ -2018,8 +1928,6 @@ const throwIfRowTooBig = (error: unknown, table: string): void => {
     );
 };
 
-/** Run a write, remapping a UNIQUE-index breach to a {@link ConflictError} (code `CONFLICT`, 409). */
-
 /**
  * Run a single-row write, mapping a UNIQUE violation onto {@link ConflictError}.
  *
@@ -2136,8 +2044,6 @@ const countRankBefore = (
 
     return { before: beforeRow.c, total: totalRow.c };
 };
-
-// CDC (the __cdc_log changelog + __cdc_meta epoch + replay) lives in ./ctx-db-cdc; the __idempotency table in ./ctx-db-idempotency. Both re-exported below so existing import sites resolve unchanged.
 
 /**
  * The tables a chunked delete cannot trust a page-wide row image for. A table is listed when it is `.global()`
@@ -2908,18 +2814,6 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     const relationWrites = bindRelationWrites(schemaRelationWrites, options.inTransaction);
 
     /**
-     * This mutation's `_commitSeq`, allocated on first use and reused for every
-     * subsequent commit-ordered write.
-     *
-     * Closure-scoped to THIS writer instance, which is what makes the value a
-     * commit sequence rather than a row counter: every dispatch builds a fresh
-     * `createShardCtxDb(...)` (see the generated `buildCtx`), so the memo's
-     * lifetime is exactly one mutation and every row that mutation writes
-     * compares equal. Allocating per row instead would break the one property
-     * consumers depend on — that rows committed together sort together.
-     */
-
-    /**
      * Is an atomic write boundary open right now? Absent option ⇒ `false`, so a
      * caller that does not report its transaction state gets a sequence per
      * write rather than one shared across writes that may not commit together.
@@ -3087,21 +2981,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     const reportWrite = options.onWrite ?? (() => undefined);
     const reportStored = options.onRowStored ?? (() => undefined);
 
-    /**
-     * Charge writes on the same hook every write path already awaits, so no
-     * mutation can bypass the meter. A delete carries no document: it still
-     * costs a row, just no bytes.
-     */
-
-    /**
-     * Charge one written document against the transaction meter.
-     *
-     * Named rather than inlined because the `.global()` branches cannot reach
-     * `onWrite` — they return before it — so each one has to charge itself, and
-     * "did this branch remember?" is invisible when the answer is a three-line
-     * ritual repeated six times across 700 lines. One call is an obvious
-     * absence.
-     */
+    /** The `.global()` branches return before `onWrite`, so each must charge its own row through this. */
     const meterWrite = (row: unknown): void => {
         headroom?.recordWrite(row);
     };
@@ -3373,34 +3253,17 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     };
 
     /**
-     * The `.global()` half of `insert`: put the row on the meter, forward it to
-     * the global (D1) writer, then refresh this DO's subscribers.
+     * The `.global()` half of `insert`: meter the row, forward it to the global (D1) writer, then refresh
+     * this DO's subscribers.
      *
-     * Charge BEFORE the write, not after. The global branch returns before
-     * `onWrite`, which is where the meter normally charges, so it has to charge
-     * itself or a transaction could write unbounded rows to a `.global()` table
-     * without consuming its ceiling. The order matters because this write lands
-     * in ANOTHER backend: a mutation runs inside the DO's `storage.transaction`,
-     * which rolls back the DO's SQLite and nothing else. Charging after meant a
-     * ceiling breach threw with the D1 row already committed and no way to undo
-     * it.
+     * Charge BEFORE the write: this branch never reaches `onWrite`, and the D1 row is not rolled back with
+     * the DO's `storage.transaction`, so a ceiling breach after the write could not undo it. The trade is a
+     * charge for a row never written when the throw is caught (`insertMany`'s `skipDuplicates`):
+     * over-counting costs a retry, under-counting an isolate.
      *
-     * The trade is a charge for a row that was never written when the throw is
-     * caught — `insertMany`'s `skipDuplicates` swallows the D1 unique violation,
-     * so a re-run over mostly-duplicate rows now consumes ceiling for the skips.
-     * Failing closed is the right side of that: over-counting costs a retry,
-     * under-counting costs an isolate.
-     *
-     * What is charged is the caller's document, not the row D1 ends up storing —
-     * the global writer applies its own defaults, `_creationTime` and id on the
-     * far side, and reproducing that here would duplicate the far-side default
-     * pipeline for an estimate. So `writtenBytes` runs light by whatever those
-     * add, a bounded per-row amount; `writtenRows`, which is the ceiling that
-     * actually protects the isolate, is charged exactly.
-     * `charge` is `false` when the caller already charged this row — today
-     * `insertMany`, which pre-charges the whole batch so a mid-loop breach
-     * cannot leave earlier rows committed in a backend the DO transaction
-     * cannot roll back.
+     * The charge is for the caller's document, so `writtenBytes` runs light by what D1 adds (defaults,
+     * `_creationTime`, id); `writtenRows`, the ceiling that protects the isolate, is exact.
+     * `charge` is `false` when the caller already charged this row (`insertMany` pre-charges its batch).
      */
     const insertGlobal = async (
         global: DatabaseWriterLike,
@@ -3672,11 +3535,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         }
 
         // Shard-local child: one grouped SQL query.
-        const definition = schema.tables[relationTable];
-
-        if (!definition) {
-            throw new LunoraError("INTERNAL", `unknown table: ${relationTable}`);
-        }
+        const definition = requireTableDefinition(schema, relationTable);
 
         // Register a scan dependency — any insert/delete in the child table can
         // shift a count, so invalidate the same way the scalar count path did.
@@ -3777,13 +3636,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         return { fields: Object.keys(stripReservedPatchFields(patch)), id, table };
     };
 
-    // Companion-index maintenance (aggregate counters, rank companions, FTS
-    // shadow tables) is a cohesive cluster on the hot write path; it lives in
-    // `./ctx-db-companions`, built per ctx-db instance with the writer locals it
-    // needs threaded in (à la `ctx-db-rank-page`'s `RankPageDeps`). The returned
-    // backfill helpers (`ensure*Backfilled*`) are shared by both the write path
-    // and the aggregate/rank/geo reads — the per-(table, index) "rebuilt
-    // this instance?" set lives inside the factory.
+    // The per-(table, index) "backfilled this instance?" set lives inside the factory.
     const {
         ensureBackfilledForTable,
         ensureBackfilledIndex: ensureBackfilled,
@@ -4134,12 +3987,9 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
      */
     const locateRowById = (id: string, expectedTable?: string): { docJson: string; row: Record<string, unknown>; tableName: string } | undefined => {
         // Row ids are random UUIDs, so the owning table can't be derived from
-        // the id. Rather than probing each table with its own SELECT (T
-        // statements worst-case on a T-table schema, on the per-mutation hot
-        // path), fold every non-global table into one UNION-ALL probe that
-        // tags each branch with its source table — a single round-trip
-        // regardless of table count. `LIMIT 1` short-circuits once a branch
-        // hits; ids are unique across tables so at most one branch matches.
+        // the id: every non-global table is folded into one UNION-ALL probe that
+        // tags each branch with its source table. Ids are unique across tables,
+        // so `LIMIT 1` matches at most one branch.
         // `unionAll` nests the branches five at a time so a schema wider than
         // Workerd's 5-term compound-SELECT cap still probes in one statement;
         // past MAX_PROBE_BRANCHES the id placeholders alone exceed the bound-
@@ -4296,11 +4146,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 return global.aggregate(tableName, aggOptions);
             }
 
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = requireTableDefinition(schema, tableName);
 
             // Reject an off-allowlist `op` up front (it's a compile-time-only
             // type) before it can reach any SQL-emitting path.
@@ -4408,11 +4254,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 return global.count(tableName, whereOrOptions);
             }
 
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = requireTableDefinition(schema, tableName);
 
             const countOptions = normalizeCountArgument(whereOrOptions);
 
@@ -4670,9 +4512,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         },
 
         async deleteAll(tableName, allOptions) {
-            if (!schema.tables[tableName]) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            requireTableDefinition(schema, tableName);
 
             // Metered writers hand the erase to their unmetered twin (see `unmeteredWriter`).
             if (headroom !== undefined) {
@@ -4701,19 +4541,9 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             };
             let deleted = 0;
 
-            // Resolve-then-delete in chunks until the table is empty. Deliberately
-            // uncapped AND UNMETERED: this is the erasure primitive, so
-            // stopping at DEFAULT_BATCH_LIMIT — or at the transaction headroom's
-            // read/write ceilings — would leave data behind, the opposite of the
-            // guarantee the caller needs (a GDPR/tenant-erasure "this table is
-            // now empty" claim that quietly stops at 50k rows is not that
-            // guarantee). The bound on this primitive is the table's own size,
-            // not `TransactionLimits` — running on the unmetered twin (see
-            // `unmeteredWriter`) is what makes that true for both halves: the paging
-            // `findMany` reads AND the per-row `writer.delete` writes below. On
-            // a `.softDelete()` table the default flips the marker (so the loop
-            // must not re-read the same rows forever); `{ hard: true }` removes
-            // them physically.
+            // Resolve-then-delete in chunks until the table is empty. Deliberately uncapped and unmetered
+            // (see `unmeteredWriter`): this is the erasure primitive, and stopping at a batch cap or a
+            // headroom ceiling would leave data behind under a GDPR/tenant-erasure "now empty" claim.
             for (;;) {
                 // eslint-disable-next-line no-await-in-loop -- chunked by design: one page of ids at a time, single-threaded SQLite
                 const page = await writer.findMany(tableName, { includeDeleted: allOptions?.hard === true, limit: chunkSize });
@@ -4755,9 +4585,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // Sequential loop over the single-row delete so each id reuses the
             // full delete pipeline (triggers, companion sync, CDC, broadcast,
             // global fallback). `table` (the facade's bound table) scopes
-            // every id to that table — same IDOR guard as the single delete. In a
-            // mutation the DO's storage transaction rolls the whole batch back on a
-            // mid-loop throw; in an action (no span) prior deletes persist.
+            // every id to that table — same IDOR guard as the single delete.
+            // Rollback, here and in `insertMany`/`patchMany`: in a mutation the DO's
+            // storage transaction rolls the whole batch back on a mid-loop throw; in
+            // an action (no span) earlier rows persist.
             for (const id of ids) {
                 const verify = batchOptions?.verify?.get(id);
 
@@ -4816,7 +4647,6 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             return document;
         },
 
-        // eslint-disable-next-line sonarjs/cognitive-complexity -- reader method closed over the writer ctx (sql/schema/onRead/strategy/cache/resolveWith); splitting would thread that shared state through every helper and read worse (see data-migration.ts)
         async findMany(tableName, args = {}) {
             const global = globalWriterFor(tableName, "findMany");
 
@@ -4834,11 +4664,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 return global.findMany(tableName, args);
             }
 
-            const findManyDefinition = schema.tables[tableName];
-
-            if (!findManyDefinition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const findManyDefinition = requireTableDefinition(schema, tableName);
 
             // A query with no `where` and no `baseWhere` is a true full-table
             // scan — every write to the table can flip its result, so stamp
@@ -4908,11 +4734,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 return global.explain(tableName, args);
             }
 
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = requireTableDefinition(schema, tableName);
 
             const { statement } = await compileFindMany(tableName, definition, args, () => undefined);
             const steps = runSql(sql, `EXPLAIN QUERY PLAN ${statement.text}`, ...statement.params).toArray();
@@ -4955,11 +4777,6 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
         // eslint-disable-next-line @typescript-eslint/require-await -- async to satisfy the optional seam's Promise contract; the underlying lookup is sync
         async lookupById(id, expectedTable) {
-            // The optional fast-path seam the RLS + mask middleware probe for: the
-            // writer already knows a row's owning table from its internal index, so
-            // the middleware gets `{ row, tableName }` in one round-trip instead of a
-            // `get` plus a `findFirst` probe across every policy table.
-            //
             // SHARD-LOCAL ONLY, and `null` here means "not resolvable through this
             // seam" — NOT "no such row". A `.global()` row lives in D1, so its table
             // is not resolvable from this DO's index and every global id misses. A
@@ -4970,10 +4787,6 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // policy. Deliberately not resolved here: a bare id would have to probe
             // every global table across the D1 hop, taxing the shard-local hit this
             // seam exists to make cheap.
-            //
-            // `onRead` fires exactly as in `get`, so swapping the fallback for this
-            // path preserves subscription dependency tracking (and matches what the
-            // write-gate fallback did).
             const located = locateRowById(id, expectedTable);
 
             if (!located) {
@@ -5003,11 +4816,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 return global.groupBy(tableName, groupOptions);
             }
 
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = requireTableDefinition(schema, tableName);
 
             onRead(tableName, SCAN_DEP);
 
@@ -5173,11 +4982,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 return insertGlobal(global, tableName, document, insertOptions, true);
             }
 
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = requireTableDefinition(schema, tableName);
 
             // Refinements declared via `.check(predicate)` fire here on the
             // post-default row so a defaulted value still passes its checks. A
@@ -5293,11 +5098,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 return insertGlobalRows(global, tableName, documents, batchOptions?.allowExplicitId, batchOptions?.verify);
             }
 
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = requireTableDefinition(schema, tableName);
 
             // Backfill the counters once against the pre-insert snapshot (same
             // ordering reason as the single insert: the rebuild must not see the
@@ -5446,9 +5247,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             // A sequential loop over the single-row path so every row reuses the
             // full insert pipeline (defaults, validators, triggers, companion
-            // sync, CDC, broadcast) with no risk of skipping an invariant. In a
-            // mutation the DO's storage transaction rolls the whole batch back on a
-            // mid-loop throw; in an action (no span) prior inserts persist.
+            // sync, CDC, broadcast) with no risk of skipping an invariant.
             // The win is one caller round-trip, not fewer SQLite writes. Order is
             // preserved so an FK reference to an earlier row in the same batch resolves.
             const skipDuplicates = batchOptions?.skipDuplicates === true;
@@ -5544,11 +5343,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             }
 
             const { docJson: existingJson, row: existing, tableName } = located;
-            const tableDefinition = schema.tables[tableName];
-
-            if (!tableDefinition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const tableDefinition = requireTableDefinition(schema, tableName);
 
             if (markerWrite !== OWN_MARKER_WRITE) {
                 assertNoMarkerWrite(tableDefinition, tableName, "patch", patch, existing);
@@ -5699,9 +5494,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 return result;
             }
 
-            if (!schema.tables[tableName]) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            requireTableDefinition(schema, tableName);
 
             // Refused before the row is read: a `where` that matches nothing would otherwise report `applied: false`.
             assertNoMarkerWrite(schema.tables[tableName], tableName, "patchIf", args.patch);
@@ -5734,9 +5527,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // Sequential loop over the single-row patch so each row reuses the
             // full update pipeline (OCC, triggers, companion sync, CDC,
             // broadcast). `table` (the facade's bound table) scopes every
-            // id to that table — same IDOR guard as the single patch. In a mutation
-            // the DO's storage transaction rolls the whole batch back on a mid-loop
-            // throw; in an action (no span) prior patches persist.
+            // id to that table — same IDOR guard as the single patch.
             for (const entry of patches) {
                 // eslint-disable-next-line no-await-in-loop -- sequential by design: single-threaded SQLite transaction
                 await writer.patch(table, entry.id, entry.patch, entry.options);
@@ -5865,11 +5656,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 return global.rank(tableName, indexName, rankOptions);
             }
 
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = requireTableDefinition(schema, tableName);
 
             const index = definition.rankIndexes?.find((i) => i.name === indexName);
 
@@ -5919,7 +5706,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 return null;
             }
 
-            let partitionKey = own["__partition__"] as string;
+            const partitionKey = own["__partition__"] as string;
 
             // If the caller pinned a partition via `where`/`baseWhere`, use it
             // to scope the rank — but only when it matches the row's stored
@@ -5942,8 +5729,6 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                     // eslint-disable-next-line unicorn/no-null -- rank() is `Promise<RankResult | null>`: null is the documented "row not in requested partition" result
                     return null;
                 }
-
-                partitionKey = requestedKey;
             }
 
             // The companion stores already-serialized sort values, so feed the
@@ -5967,11 +5752,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 );
             }
 
-            const definition = schema.tables[tableName];
-
-            if (!definition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const definition = requireTableDefinition(schema, tableName);
 
             const index = definition.rankIndexes?.find((i) => i.name === indexName);
 
@@ -6086,18 +5867,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // eslint-disable-next-line unicorn/no-null -- clearing the soft-delete marker writes SQL NULL into the column
             await (writer.patch as (...args: unknown[]) => Promise<void>)(table, id, { [field]: null }, restoreOptions, OWN_MARKER_WRITE);
 
-            // The soft delete removed this row's rank-companion entry, and `patch`
-            // re-inserts it: liveness is part of `syncRankIndexEntry`'s fast-path
-            // key, so the marker going null takes the DELETE+INSERT branch. Search
-            // was kept (read-filtered), the aggregate companion re-added the row on
-            // `patch`'s own `-prev + next` step, and the vector re-upsert rode
-            // `patch`'s `onWrite("update")`.
-            //
-            // The DELETE+INSERT below repeats that on purpose, as a safety net for
-            // an entry a deleted row kept from a write that reached it on a shard
-            // that predates refusing writes to a soft-deleted row. The image
-            // is re-read rather than taken from `located` because an update hook may
-            // have changed a ranked field during `patch`.
+            // `patch` already re-syncs every companion. The rank DELETE+INSERT below repeats it as a safety
+            // net for an entry a deleted row kept from a write that reached it on a shard that predates
+            // refusing writes to a soft-deleted row. The image is re-read rather than taken from `located`
+            // because an update hook may have changed a ranked field during `patch`.
             const restored = wasDeleted ? locateRowById(id, table)?.row : undefined;
 
             if (restored) {
@@ -6150,11 +5923,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             }
 
             const { docJson: existingJson, row: previous, tableName } = located;
-            const tableDefinition = schema.tables[tableName];
-
-            if (!tableDefinition) {
-                throw new LunoraError("INTERNAL", `unknown table: ${tableName}`);
-            }
+            const tableDefinition = requireTableDefinition(schema, tableName);
 
             // Reject explicit `undefined` values: the spread + JSON.stringify below
             // would silently strip them, deleting the field instead of writing it.
@@ -6268,15 +6037,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // Shard-local tables only. A `.global()` table's rows live in D1 and are
             // shared by every shard, so sweeping them here would erase other tenants'
             // data — "wipe this shard" must stop at the shard boundary.
-            const names = Object.entries(schema.tables)
-                .filter(([name, table]) => {
-                    if (excluded.has(name) || (requested !== undefined && !requested.includes(name))) {
-                        return false;
-                    }
-
-                    return (table as { shardMode?: { kind?: string } }).shardMode?.kind !== "global";
-                })
-                .map(([name]) => name);
+            const names = nonGlobalTableNames().filter((name) => !excluded.has(name) && (requested === undefined || requested.includes(name)));
 
             if (requested !== undefined) {
                 for (const name of requested) {

@@ -251,6 +251,9 @@ export const contentText = (content: unknown): string | undefined => {
     return text.length > 0 ? text : undefined;
 };
 
+/** `value` when it is a non-empty string, otherwise `fallback`. */
+export const stringOr = (value: unknown, fallback: string): string => (typeof value === "string" && value.length > 0 ? value : fallback);
+
 /** Normalize an unknown thrown value into a compact log-friendly shape. */
 export const describeError = (error: unknown): unknown => {
     if (error instanceof Error) {

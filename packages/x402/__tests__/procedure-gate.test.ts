@@ -2,43 +2,13 @@ import { x402HTTPResourceServer as X402HTTPResourceServer } from "@x402/core/htt
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createProcedureChargeGate } from "../src/charge/procedure";
+import { stubFacilitator } from "./workerd/_facilitator";
 
 const gateConfig = {
     facilitator: { url: "https://facilitator.example/x402" },
     network: "base",
     recipient: { evm: "0x1111111111111111111111111111111111111111" },
 } as const;
-
-const requestUrl = (input: RequestInfo | URL): string => {
-    if (typeof input === "string") {
-        return input;
-    }
-
-    return input instanceof URL ? input.href : input.url;
-};
-
-/**
- * A facilitator double: answers `/supported` with a single `exact` kind on Base
- * (all `initialize()` needs) and rejects `/verify` + `/settle` — the unpaid
- * paths under test never settle, so any settle call is a bug we want to surface.
- */
-const stubFacilitator = (): ReturnType<typeof vi.fn> => {
-    const supported = { kinds: [{ network: "eip155:8453", scheme: "exact", x402Version: 2 }] };
-
-    const fetchMock = vi.fn<(input: RequestInfo | URL) => Promise<Response>>((input) => {
-        const url = requestUrl(input);
-
-        if (url.endsWith("/supported")) {
-            return Promise.resolve(Response.json(supported, { status: 200 }));
-        }
-
-        return Promise.reject(new Error(`unexpected facilitator call: ${url}`));
-    });
-
-    vi.stubGlobal("fetch", fetchMock);
-
-    return fetchMock;
-};
 
 /** The RPC endpoint every paid procedure POSTs to — the URL alone can't tell two paid functions apart. */
 const rpcRequest = (): Request => new Request("https://api.example/_lunora/rpc", { method: "POST" });
@@ -49,7 +19,7 @@ describe("createProcedureChargeGate", () => {
     });
 
     it("challenges an unpaid paid procedure with 402 and never dispatches", async () => {
-        const fetchMock = stubFacilitator();
+        const facilitator = stubFacilitator();
         const gate = createProcedureChargeGate(gateConfig);
 
         const dispatch = vi.fn<() => Promise<Response>>(() => Promise.resolve(new Response("shard-result")));
@@ -58,7 +28,7 @@ describe("createProcedureChargeGate", () => {
         expect(response.status).toBe(402);
         expect(dispatch).not.toHaveBeenCalled();
         // Only /supported was hit — no verify/settle for an unpaid request.
-        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(facilitator.calls).toHaveLength(1);
     });
 
     it("names the functionPath as the x402 challenge `resource`", async () => {
@@ -79,19 +49,19 @@ describe("createProcedureChargeGate", () => {
     });
 
     it("memoises one initialised middleware per functionPath", async () => {
-        const fetchMock = stubFacilitator();
+        const facilitator = stubFacilitator();
         const gate = createProcedureChargeGate(gateConfig);
 
         // Same function twice → facilitator support fetched exactly once.
         await gate(rpcRequest(), { functionPath: "reports:latest", price: "$0.05" }, () => Promise.resolve(new Response("x")));
         await gate(rpcRequest(), { functionPath: "reports:latest", price: "$0.05" }, () => Promise.resolve(new Response("x")));
 
-        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(facilitator.calls).toHaveLength(1);
 
         // A different function initialises its own middleware (its own price + resource).
         await gate(rpcRequest(), { functionPath: "reports:export", price: "$0.10" }, () => Promise.resolve(new Response("x")));
 
-        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(facilitator.calls).toHaveLength(2);
     });
 
     it("does not cache a failed initialisation", async () => {
@@ -105,11 +75,11 @@ describe("createProcedureChargeGate", () => {
         await expect(gate(rpcRequest(), spec, () => Promise.resolve(new Response("x")))).rejects.toThrow(/Failed to initialize|facilitator down/u);
 
         // Recover: the next request re-initialises against a healthy facilitator.
-        const fetchMock = stubFacilitator();
+        const facilitator = stubFacilitator();
         const response = await gate(rpcRequest(), spec, () => Promise.resolve(new Response("x")));
 
         expect(response.status).toBe(402);
-        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(facilitator.calls).toHaveLength(1);
     });
 
     it("settles before dispatch (settle-first): a settlement failure never dispatches the paid mutation", async () => {

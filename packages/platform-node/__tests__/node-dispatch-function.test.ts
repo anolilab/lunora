@@ -37,6 +37,24 @@ class NotesShardDO extends ShardDO {
     }
 }
 
+/** An `onFetch` that serves each shard from one `NotesShardDO`, recording the shards it saw in `shards`. */
+const notesOnFetch = (shards: Map<string, NodeShard>) => {
+    const shardDos = new Map<string, NotesShardDO>();
+
+    return async (request: Request, shard: NodeShard): Promise<Response> => {
+        shards.set(shard.shardKey, shard);
+
+        let shardDo = shardDos.get(shard.shardKey);
+
+        if (shardDo === undefined) {
+            shardDo = new NotesShardDO(createNodeShardState(shard) as never, {}, shard);
+            shardDos.set(shard.shardKey, shardDo);
+        }
+
+        return shardDo.fetch(request);
+    };
+};
+
 const message = <Body>(body: Body): MessageLike<Body> & { acked: boolean } => {
     const m = {
         ack: vi.fn<() => void>(() => {
@@ -67,22 +85,10 @@ describe("queue handler to dispatch route to shard, in process", () => {
         expect.assertions(3);
 
         const shards = new Map<string, NodeShard>();
-        const shardDos = new Map<string, NotesShardDO>();
 
         const platform = createNodePlatform({
             dispatch: { adminToken: TOKEN },
-            onFetch: async (request, shard) => {
-                shards.set(shard.shardKey, shard);
-
-                let shardDo = shardDos.get(shard.shardKey);
-
-                if (shardDo === undefined) {
-                    shardDo = new NotesShardDO(createNodeShardState(shard) as never, {}, shard);
-                    shardDos.set(shard.shardKey, shardDo);
-                }
-
-                return shardDo.fetch(request);
-            },
+            onFetch: notesOnFetch(shards),
         });
 
         try {
@@ -124,7 +130,6 @@ describe("queue delivery through the platform's own queue host", () => {
         expect.assertions(2);
 
         const shards = new Map<string, NodeShard>();
-        const shardDos = new Map<string, NotesShardDO>();
         const emails = defineQueue<{ value: number }>({
             handler: async (context, b) => {
                 await Promise.all(
@@ -139,18 +144,7 @@ describe("queue delivery through the platform's own queue host", () => {
 
         const platform: NodePlatform<{ emails: typeof emails }> = createNodePlatform({
             dispatch: { adminToken: TOKEN },
-            onFetch: async (request, shard) => {
-                shards.set(shard.shardKey, shard);
-
-                let shardDo = shardDos.get(shard.shardKey);
-
-                if (shardDo === undefined) {
-                    shardDo = new NotesShardDO(createNodeShardState(shard) as never, {}, shard);
-                    shardDos.set(shard.shardKey, shardDo);
-                }
-
-                return shardDo.fetch(request);
-            },
+            onFetch: notesOnFetch(shards),
             // The host hands `onBatch` the batch alone, so the caller supplies the env.
             onQueueBatch: (queueBatch) =>
                 dispatchQueueBatch(

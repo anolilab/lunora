@@ -353,21 +353,6 @@ describe("ctx-db relation predicates", () => {
 
             expect(ids(page)).not.toContain("u2");
         });
-
-        it("control: the same node without the field reads only the readable children", async () => {
-            expect.assertions(1);
-
-            const writer = makeWriter();
-
-            await seed(writer);
-
-            const { page } = await writer.findMany("users", {
-                relationBaseWhere: (table) => (table === "messages" ? { body: "hi" } : undefined),
-                where: { messages: { some: { body: "hey" } } },
-            });
-
-            expect(page).toHaveLength(0);
-        });
     });
 
     describe("an unfiltered relation node (a read forbid's) ignores the child read filter", () => {

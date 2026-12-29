@@ -142,7 +142,7 @@ describe(createNodeMailHost, () => {
         await mail.poll();
 
         expect(warn).toHaveBeenCalledTimes(1);
-        expect(JSON.parse(String(warn.mock.calls[0]?.[0]).replace("[@lunora/platform-node] ", ""))).toMatchObject({
+        expect(logged(warn.mock.calls[0]?.[0])).toMatchObject({
             attempts: 1,
             event: "lunora.mail.send_retry",
             queue: "lunora-mail",

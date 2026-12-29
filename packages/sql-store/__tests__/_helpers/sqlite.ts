@@ -16,9 +16,6 @@ const UNIQUE_VIOLATION_RE = /unique constraint failed/iu;
 
 const sqlAffinityForKind = (kind: string | undefined): string => {
     switch (kind) {
-        case "bigint": {
-            return "TEXT";
-        }
         case "boolean": {
             return "INTEGER";
         }
@@ -30,8 +27,6 @@ const sqlAffinityForKind = (kind: string | undefined): string => {
         }
     }
 };
-
-/** A minimal reference SQLite dialect, mirroring `@lunora/d1`'s sqliteDialect (kept local so sql-store has no dependency on a downstream package). */
 
 /**
  * Does this runtime's `node:sqlite` have the FTS5 module compiled in?
@@ -60,6 +55,7 @@ const RUNTIME_HAS_FTS5 = ((): boolean => {
     }
 })();
 
+/** A minimal reference SQLite dialect, mirroring `@lunora/d1`'s sqliteDialect (kept local so sql-store has no dependency on a downstream package). */
 export const makeSqliteDialect = (name: SqlDialect["name"] = "sqlite"): SqlDialect => {
     return {
         columnType: (kind) => sqlAffinityForKind(kind),
@@ -154,3 +150,64 @@ export const createSqliteBatchHarness = (): { close: () => void; database: Datab
         trips: () => trips,
     };
 };
+
+export interface Harness {
+    close: () => void;
+    exec: SqlCtxExec;
+}
+
+/** Both provisioning routes: statement by statement (no `batch`) and batched. */
+export const routes: [string, () => Harness][] = [
+    ["statement by statement", createSqliteHarness],
+    ["batched", createSqliteBatchHarness],
+];
+
+/** Every exec call, by kind, and the SQL each statement sent. */
+export const recording = (
+    exec: SqlCtxExec,
+    extra: Partial<SqlCtxExec> = {},
+): { calls: { all: number; batch: number; run: number }; exec: SqlCtxExec; reset: () => void; statements: string[] } => {
+    const calls = { all: 0, batch: 0, run: 0 };
+    const statements: string[] = [];
+
+    return {
+        calls,
+        exec: {
+            all: async (query, parameters) => {
+                calls.all += 1;
+                statements.push(query);
+
+                return exec.all(query, parameters);
+            },
+            batch: async (batch) => {
+                calls.batch += 1;
+                statements.push(...batch.map((statement) => statement.sql));
+
+                await (exec.batch as NonNullable<SqlCtxExec["batch"]>)(batch);
+            },
+            run: async (query, parameters) => {
+                calls.run += 1;
+                statements.push(query);
+
+                return exec.run(query, parameters);
+            },
+            ...extra,
+        },
+        reset: () => {
+            calls.all = 0;
+            calls.batch = 0;
+            calls.run = 0;
+            statements.length = 0;
+        },
+        statements,
+    };
+};
+
+/** `node:sqlite` rows have a null prototype; spread them so they compare as plain objects. */
+export const rowsOf = (database: ReturnType<typeof createSqliteBatchHarness>["database"], query: string): Record<string, unknown>[] =>
+    database
+        .prepare(query)
+        .all()
+        .map((row) => {
+            return { ...row };
+        });

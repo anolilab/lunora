@@ -243,7 +243,6 @@ type ReferenceSocket = {
     attachment: unknown;
     /** Bytes "queued" — the reference host flushes instantly, so always 0. */
     bufferedAmount: number;
-    closed: boolean;
     handle: SocketHandle;
     id: string;
     /** The raw socket object handed to `accept`, for `handleFor` lookups. */
@@ -440,29 +439,14 @@ const createReferenceHost = (): ReferenceHost => {
 
     const runSerialized: ShardHost["runSerialized"] = (function_) =>
         new Promise((resolve, reject) => {
-            shardState.pending.push({
-                function_,
-                reject: (reason: unknown) => {
-                    reject(reason);
-                },
-                resolve: (value: unknown) => {
-                    resolve(value as never);
-                },
-            });
+            shardState.pending.push({ function_, reject, resolve: resolve as (value: unknown) => void });
             drainQueue();
         });
 
-    // A second, private tail chain of the same shape as `runSerialized`'s
-    // `shardState.pending`/`drainQueue`, used ONLY by `transaction`. Raw
-    // BEGIN/COMMIT/ROLLBACK on a shared connection is not safe under overlap:
-    // a second `transaction()` call that starts before the first commits
-    // either throws on the second BEGIN, or its COMMIT commits the first's
-    // uncommitted writes and the first's ROLLBACK then discards work that
-    // already reported success. Routing `transaction` through the same
-    // `runSerialized` queue would deadlock (the engine composes
-    // `runSerialized(() => transaction(work))`), so this is a dedicated lane
-    // — see `@lunora/platform-node`'s `node-shard-host.ts`, which has the
-    // identical shape and the identical reasoning (plan 267).
+    // `transaction` has its own lane: overlapping raw BEGIN/COMMIT on one
+    // connection either throws or commits/discards the other call's writes, and
+    // queueing on `runSerialized` would deadlock, because the engine composes
+    // `runSerialized(() => transaction(work))`.
     let transactionTail: Promise<unknown> = Promise.resolve();
 
     const runTransaction = async <T>(function_: () => Promise<T>): Promise<T> => {
@@ -482,11 +466,8 @@ const createReferenceHost = (): ReferenceHost => {
             try {
                 database.exec("ROLLBACK");
             } catch {
-                // A failed rollback (a handle closed mid-transaction by a teardown
-                // racing an in-flight mutation, or inner work that already ended
-                // the transaction) must not mask the original throw — the caller
-                // needs the real failure, not the cleanup's. `@lunora/testing`'s
-                // harness copy of this guards it; the two host copies did not.
+                // A failed rollback (handle closed mid-transaction, or transaction
+                // already ended) must not mask the original throw.
             }
 
             throw error;
@@ -558,14 +539,11 @@ const createReferenceHost = (): ReferenceHost => {
         const handle: SocketHandle = {
             bufferedAmount: socket.bufferedAmount,
             close: (_code, _reason) => {
-                socket.closed = true;
+                // No transport to close.
             },
             deserializeAttachment: () => socket.attachment,
             send: (data) => {
-                // Keep text as text. `received` has always been typed
-                // `(string | ArrayBuffer)[]`, but encoding unconditionally made
-                // the string arm unreachable — which went unnoticed for as long
-                // as nothing read the buffer back. `readFrames` reads it now.
+                // Keep text as text: `readFrames` returns only string frames.
                 socket.received.push(typeof data === "string" ? data : extractArrayBuffer(data));
             },
             serializeAttachment: (value) => {
@@ -601,7 +579,6 @@ const createReferenceHost = (): ReferenceHost => {
             const socketState: ReferenceSocket = {
                 attachment,
                 bufferedAmount: 0,
-                closed: false,
                 raw: rawSocket,
                 handle: null as unknown as SocketHandle,
                 id,
@@ -812,7 +789,6 @@ const createReferenceHost = (): ReferenceHost => {
     };
 
     type ReferenceJob = {
-        args: Record<string, unknown>;
         attempts: number;
         /** When the job was parked in the dead-letter set. */
         completedAt?: number;
@@ -833,11 +809,9 @@ const createReferenceHost = (): ReferenceHost => {
     const deadJobs = new Map<string, ReferenceJob>();
 
     /**
-     * Ids the scheduler timer has actually fired for — the difference between
-     * "expired" and "dispatched" that `awaitJobDispatched` exists to make
-     * checkable. This host declares `scheduler.deadLetter` (the at-least-once
-     * claim), so it must hold this half of the claim rather than merely
-     * clearing bookkeeping like the pre-267 Node host did.
+     * Ids the scheduler timer has actually fired for. `awaitJobDispatched` needs
+     * it: this host claims at-least-once (`scheduler.deadLetter`), so "expired"
+     * must not pass for "dispatched".
      */
     const dispatchedJobs = new Set<string>();
 
@@ -854,11 +828,8 @@ const createReferenceHost = (): ReferenceHost => {
     };
 
     // No `cron`: this host runs no cron timers, and `SchedulerHost.cron`'s
-    // contract is that such a host OMITS the method rather than supplying one
-    // that throws or silently no-ops — presence is the declaration that dynamic
-    // cron works. The inert `async () => {}` that used to sit here was the one
-    // shape the contract forbids, and the suite's cron leg skipped past it
-    // because it also keyed on `cronTicks`, which this host does not expose.
+    // contract is that such a host OMITS the method: presence is the
+    // declaration that dynamic cron works.
     const scheduler: SchedulerHost = {
         cancel: async (id) => {
             const job = scheduledJobs.get(id);
@@ -907,7 +878,7 @@ const createReferenceHost = (): ReferenceHost => {
             return finishedJobs.get(id) ?? null;
         },
         list: async () => [...scheduledJobs].map(([id, job]) => toStatus(id, job)),
-        schedule: async (functionPath, args, options) => {
+        schedule: async (functionPath, _args, options) => {
             assertOpen("schedule a job");
 
             // Coded by hand like the SHARD_UNAVAILABLE refusal above: a shard outbox
@@ -945,7 +916,7 @@ const createReferenceHost = (): ReferenceHost => {
                 scheduledJobs.delete(id);
             }, delay);
 
-            scheduledJobs.set(id, { args, attempts: 0, functionPath, options: options ?? {}, scheduledFor, timer });
+            scheduledJobs.set(id, { attempts: 0, functionPath, options: options ?? {}, scheduledFor, timer });
 
             return { id, scheduledFor };
         },
@@ -1016,7 +987,6 @@ const createReferenceHost = (): ReferenceHost => {
                 // The argument only covers an id that was never durably tracked.
                 attachment: durableAttachments.has(id) ? durableAttachments.get(id) : attachment,
                 bufferedAmount: 0,
-                closed: false,
                 handle: null as unknown as SocketHandle,
                 id,
                 raw: undefined,

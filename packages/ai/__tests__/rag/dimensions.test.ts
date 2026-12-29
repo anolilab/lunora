@@ -137,23 +137,6 @@ describe("embedding dimension ceiling", () => {
         await expect(docs(contextFor(vectors)).index({ id: "a", text: "hi" })).rejects.toThrow(/over the 768-dimension ceiling/u);
     });
 
-    it("checks once per bound context, not once per chunk", async () => {
-        expect.hasAssertions();
-
-        const { vectors } = stubVectors();
-        const docs = defineRag({
-            allowSharedNamespace: true,
-            chunkOverlap: 0,
-            chunkSize: 10,
-            embeddingModel: modelOfWidth(1536),
-            index: "docs",
-        });
-
-        // Many chunks, all fine — the point is that a passing check does not
-        // re-run and cannot start failing partway through a document.
-        await expect(docs(contextFor(vectors)).index({ id: "a", text: "a".repeat(200) })).resolves.toMatchObject({ chunks: 20 });
-    });
-
     it("rejects a non-positive ceiling at define time", () => {
         expect.hasAssertions();
 

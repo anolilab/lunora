@@ -268,16 +268,10 @@ interface AggregateTally {
 }
 ```
 
-### `AppendAuditEntry` (interface)
+### `AppendAuditEntry` (type)
 
 ```ts
-interface AppendAuditEntry {
-    detail?: Record<string, unknown>;
-    id?: string;
-    op: string;
-    table?: string;
-    ts: number;
-}
+type AppendAuditEntry = Omit<AuditEntry, "seq">;
 ```
 
 ### `ApplyOnDeleteOptions` (interface)
@@ -384,7 +378,6 @@ interface CacheEntry {
     lastUsed: number;
     ranges: ReadonlyArray<KeyRange>;
     result: unknown;
-    subscribers: Set<string>;
 }
 ```
 
@@ -941,7 +934,6 @@ class DurableStreamRunner {
     });
     attach(request: DurableStreamAttach): Promise<void>;
     detach(runKey: string, sink: DurableStreamSink): void;
-    isLive(runKey: string): boolean;
 }
 ```
 
@@ -970,15 +962,6 @@ interface DurableStreamSink {
 interface ExportRow {
     doc: Record<string, unknown>;
     table: string;
-}
-```
-
-### `ExportShardAdminArgs` (interface)
-
-```ts
-interface ExportShardAdminArgs {
-    batchSize?: number;
-    tables?: ReadonlyArray<string>;
 }
 ```
 
@@ -2319,14 +2302,11 @@ class ReactiveCache {
     run<R>(key: string, deps: Set<string>, run: () => Promise<R>, ranges?: () => ReadonlyArray<KeyRange>): Promise<R>;
     invalidate(table: string, id: string, indexKeys?: ReadonlyArray<IndexKeyEntry>): string[];
     invalidateTable(table: string): string[];
-    subscribe(key: string, subscriberId: string): void;
-    unsubscribe(key: string, subscriberId: string): void;
     size(): {
         bytes: number;
         entries: number;
     };
     clear(): void;
-    subscribers(key: string): string[];
     stats(): {
         bytes: number;
         entries: number;
@@ -5057,7 +5037,7 @@ const describeIndexFields: (schema: IndexDeclaringSchema) => IndexFieldsByTable;
 ### `describeRelationWrites` (const)
 
 ```ts
-const describeRelationWrites: (schema: SchemaLike, inTransaction?: () => boolean) => RelationWriteMap;
+const describeRelationWrites: (schema: SchemaLike) => RelationWriteMap;
 ```
 
 ### `describeSchemaColumns` (const)
@@ -5364,7 +5344,7 @@ const indexKeysForRow: (indexes: ReadonlyArray<{
 ### `isDevEnvironment` (const)
 
 ```ts
-const isDevEnvironment: (rawEnv: unknown) => boolean;
+const isDevelopmentEnvironment: (env: unknown) => boolean;
 ```
 
 ### `isFtsAvailable` (const)
@@ -5709,7 +5689,13 @@ const parkScheduleOutbox: (sql: SqlExec, id: string, attempts: number, now: numb
 ### `parseExportShardArgs` (const)
 
 ```ts
-const parseExportShardArgs: (args: Record<string, unknown>) => ExportShardAdminArgs;
+const parseExportShardArgs: (args: Record<string, unknown>) => ExportShardArgs;
+```
+
+### `parseFindRelatedOptions` (const)
+
+```ts
+const parseFindRelatedOptions: (input: Record<string, unknown>) => FindRelatedPayloadOptions;
 ```
 
 ### `parseImportShardArgs` (const)
@@ -6168,12 +6154,6 @@ const refuseRemoteWrites: <T extends object>(database: T, refuse: (reason: strin
 const relationHooks: (args: Pick<QueryArgs, "relationBaseWhere" | "relationMask">) => Pick<QueryArgs, "relationBaseWhere" | "relationMask"> & Pick<ResolveWithOptions, "fanOutBudget">;
 ```
 
-### `relayCountFor` (const)
-
-```ts
-const relayCountFor: (subscribers: number, perRelayCapacity: number, maxRelays: number) => number;
-```
-
 ### `remoteDataPollIntervalMs` (const)
 
 ```ts
@@ -6220,12 +6200,6 @@ const remoteWriteRefusals: (ctx: object) => Record<string, RefusedCalls>;
 
 ```ts
 const remoteWriteRefusedError: (environment: string, what: string) => LunoraError;
-```
-
-### `remoteWriteRetries` (const)
-
-```ts
-const remoteWriteRetries: (env: unknown) => number;
 ```
 
 ### `removeUnsetColumns` (const)
@@ -6526,14 +6500,6 @@ const softDeleteScope: (softDeleteMode: {
 const sortColumnName: (i: number) => string;
 ```
 
-### `stableStringify` (const)
-
-Re-exported from `@lunora/wire` — signature tracked at its source.
-
-### `stableWireKey` (const)
-
-Re-exported from `@lunora/wire` — signature tracked at its source.
-
 ### `stageImportRows` (const)
 
 ```ts
@@ -6737,6 +6703,12 @@ const uniqueIndexFields: (indexes: ReadonlyArray<{
 
 ```ts
 const unsetOnNullColumns: (definition: TableDefinitionLike) => ReadonlySet<string>;
+```
+
+### `validateAgainstShape` (const)
+
+```ts
+const validateAgainstShape: (definition: SchemaLike["tables"][string], payload: Record<string, unknown>) => string | undefined;
 ```
 
 ### `validateImportRow` (const)
@@ -7141,6 +7113,18 @@ interface FanoutAttachmentLike {
 
 ```ts
 type FieldRefSql<T> = (field: string) => T;
+```
+
+### `FindRelatedPayloadOptions` (interface)
+
+```ts
+interface FindRelatedPayloadOptions {
+    cursor: string | undefined;
+    depth: number | undefined;
+    direction: "both" | "in" | "out" | undefined;
+    edges: string[] | undefined;
+    limit: number | undefined;
+}
 ```
 
 ### `FrameSink` (interface)

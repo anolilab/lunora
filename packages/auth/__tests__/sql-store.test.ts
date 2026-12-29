@@ -269,33 +269,8 @@ describe("memory and SQL stores agree on the clause matrix", () => {
         { expected: [], name: "eq sensitive (case mismatch)", where: [clause("email", "ada@example.com")] },
         { expected: ["u2"], name: "AND group", where: [clause("role", "user"), clause("age", 20)] },
 
-        /*
-         * How a `connector: "OR"` clause combines with the rest of the list.
-         *
-         * better-auth hands an adapter a FLAT clause list in which each clause
-         * carries its own connector, and every persistent adapter it ships
-         * resolves that the same way: partition into an AND group and an OR
-         * group, then require both — the OR clauses are an alternative among
-         * THEMSELVES, not an escape hatch from the AND clauses.
-         * `@better-auth/kysely-adapter@1.7.1` pushes each group into its own
-         * `.where()` (two `.where()` calls are ANDed), `@better-auth/drizzle-adapter`
-         * ends in `and(andClause, orClause)`, and `@better-auth/prisma-adapter`
-         * emits `{ AND: […], OR: […] }` — Prisma ANDs those too.
-         *
-         * Both Lunora stores used to fold the list left-associatively instead, so
-         * `[A, B(OR), C(OR)]` became `A OR B OR C`: strictly BROADER than every
-         * adapter above. On a credential lookup that is an authentication bypass
-         * in shape — a row failing the primary condition can still be returned
-         * because a secondary one matched. (`@better-auth/memory-adapter` folds
-         * left too, but it is the only one, and it re-evaluates `where[0]` in the
-         * same loop; it is not the contract to mirror.)
-         *
-         * Nothing in better-auth 1.7.1 or in this repo emits `connector: "OR"`
-         * today — every occurrence is `"AND"` — so these pin the semantics before
-         * a plugin that does arrives, not a live break. They belong in this table
-         * rather than a suite of their own because the defect was the two stores
-         * disagreeing, which is exactly what the table exists to catch.
-         */
+        // `connector: "OR"` clauses are an alternative group ANDed with the AND clauses, as better-auth's persistent
+        // adapters resolve them. Nothing emits `"OR"` today.
         { expected: [], name: "OR group under a failing AND clause", where: [clause("id", "u1"), clause("age", 20, "eq", "OR")] },
         {
             expected: ["u2"],
