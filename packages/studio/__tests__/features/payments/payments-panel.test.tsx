@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { describe, expect, it } from "vitest";
 
-import { PaymentsPanel } from "../../../src/features/payments/payments-panel";
+import PaymentsPanel from "../../../src/features/payments/payments-panel";
 import { ADMIN_FUNCTIONS } from "../../../src/lib/admin";
 import type { MockClientHooks } from "../../mock-client";
 import { createMockClient } from "../../mock-client";
@@ -21,14 +21,14 @@ const EVENTS: Row[] = [
 ];
 
 // Table names the `listTables` presence probe reports — the panel gates its reads
-// on `payment_subscriptions` showing up here. `undefined` means "deployment declares no
+// on `payment_subscriptions` showing up here. An empty list means "deployment declares no
 // payment tables" (the unconfigured case).
 const PAYMENT_TABLES = [
     { name: "payment_subscriptions", rowCount: 0 },
     { name: "payment_events", rowCount: 0 },
 ];
 
-const createClient = (subscriptions: Row[] = SUBSCRIPTIONS, events: Row[] = EVENTS, tables: Row[] | undefined = PAYMENT_TABLES): MockClientHooks =>
+const createClient = (subscriptions: Row[] = SUBSCRIPTIONS, events: Row[] = EVENTS, tables: Row[] = PAYMENT_TABLES): MockClientHooks =>
     createMockClient({
         query: (reference, args): unknown => {
             if (reference === ADMIN_FUNCTIONS.listTables) {
@@ -102,15 +102,8 @@ describe("paymentsPanel", () => {
         expect(unconfigured.dataset["testid"]).toBe("payments-unconfigured");
     });
 
-    // `readField` falls back to parsing the shard row's `__doc__` blob, and that
-    // parse now routes through the wire codec so this reader cannot disagree
-    // with the writer that stores the blob. Two properties, in this order: an
-    // ordinary (untagged) doc renders exactly as before, and a tagged leaf in a
-    // rendered position decodes instead of vanishing.
-    //
-    // `referenceId` carries the tagged value only because it is one of the few
-    // fields this panel actually renders — the point under test is the codec
-    // agreement, not that a reference id would really be a bigint.
+    // `readField` parses the `__doc__` blob through the wire codec, matching the writer of that blob.
+    // `referenceId` holds the tagged value only because the panel renders that field.
     it("reads fields out of an unexpanded __doc__ blob, decoding tagged leaves", async () => {
         expect.assertions(3);
 

@@ -2,14 +2,7 @@ import { encodeWire } from "@lunora/wire";
 import { describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
-import type { FunctionReference } from "../src/types";
-
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
-
-const jsonResponse = (body: unknown, init: ResponseInit = {}): Response =>
-    Response.json(body, { headers: { "content-type": "application/json" }, status: 200, ...init });
+import { fnRef, jsonResponse } from "./lib/harness";
 
 class NoopSocket {
     public readonly readyState = 0;

@@ -22,6 +22,9 @@ const NUM_ITEMS = 5;
 const firstPageItems = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }, { id: "e" }];
 const secondPageItems = [{ id: "f" }, { id: "g" }, { id: "h" }, { id: "i" }, { id: "j" }];
 
+const findSub = (fake: ReturnType<typeof createFakeClient>, paginationOpts: Record<string, unknown>) =>
+    fake.subscriptions.find((sub) => JSON.stringify(sub.args) === JSON.stringify({ paginationOpts }));
+
 describe("createPaginatedQuery (Solid)", () => {
     it("first page loads and results flatten", async () => {
         const fake = createFakeClient();
@@ -42,9 +45,7 @@ describe("createPaginatedQuery (Solid)", () => {
         expect(capturedStatus!()).toBe("LoadingFirstPage");
         expect(capturedResults!()).toStrictEqual([]);
 
-        const firstPageSub = fake.subscriptions.find(
-            (sub) => JSON.stringify(sub.args) === JSON.stringify({ paginationOpts: { cursor: null, endCursor: null, numItems: NUM_ITEMS } }),
-        );
+        const firstPageSub = findSub(fake, { cursor: null, endCursor: null, numItems: NUM_ITEMS });
 
         firstPageSub?.push({ continueCursor: "cur-1", isDone: false, page: firstPageItems });
         await flushAsync();
@@ -72,9 +73,7 @@ describe("createPaginatedQuery (Solid)", () => {
         );
 
         // Deliver first page.
-        const firstPageSub = fake.subscriptions.find(
-            (sub) => JSON.stringify(sub.args) === JSON.stringify({ paginationOpts: { cursor: null, endCursor: null, numItems: NUM_ITEMS } }),
-        );
+        const firstPageSub = findSub(fake, { cursor: null, endCursor: null, numItems: NUM_ITEMS });
 
         firstPageSub?.push({ continueCursor: "cur-1", isDone: false, page: firstPageItems });
         await flushAsync();
@@ -86,9 +85,7 @@ describe("createPaginatedQuery (Solid)", () => {
         await flushAsync();
 
         // Second page subscription should have opened.
-        const secondPageSub = fake.subscriptions.find(
-            (sub) => JSON.stringify(sub.args) === JSON.stringify({ paginationOpts: { cursor: "cur-1", endCursor: null, numItems: NUM_ITEMS } }),
-        );
+        const secondPageSub = findSub(fake, { cursor: "cur-1", endCursor: null, numItems: NUM_ITEMS });
 
         secondPageSub?.push({ continueCursor: null, isDone: true, page: secondPageItems });
         await flushAsync();
@@ -136,9 +133,7 @@ describe("createPaginatedQuery (Solid)", () => {
             { wrapper: (props) => <LunoraProvider client={fake.asClient}>{props.children}</LunoraProvider> },
         );
 
-        const sub = fake.subscriptions.find(
-            (s) => JSON.stringify(s.args) === JSON.stringify({ paginationOpts: { cursor: null, endCursor: null, numItems: NUM_ITEMS } }),
-        );
+        const sub = findSub(fake, { cursor: null, endCursor: null, numItems: NUM_ITEMS });
 
         sub?.push({ continueCursor: null, isDone: true, page: firstPageItems });
         await flushAsync();
@@ -162,9 +157,7 @@ describe("createPaginatedQuery page errors", () => {
             { wrapper: (props) => <LunoraProvider client={fake.asClient}>{props.children}</LunoraProvider> },
         );
 
-        const find = (opts: Record<string, unknown>) => fake.subscriptions.find((s) => JSON.stringify(s.args) === JSON.stringify({ paginationOpts: opts }));
-
-        find({ cursor: null, endCursor: null, numItems: NUM_ITEMS })?.push({ continueCursor: "cur-1", isDone: false, page: firstPageItems });
+        findSub(fake, { cursor: null, endCursor: null, numItems: NUM_ITEMS })?.push({ continueCursor: "cur-1", isDone: false, page: firstPageItems });
         await flushAsync();
 
         api!.loadMore(NUM_ITEMS);
@@ -176,7 +169,7 @@ describe("createPaginatedQuery page errors", () => {
         // in `LoadingMore` forever with `isLoading` true and nothing surfaced.
         const tailArgs = { cursor: "cur-1", endCursor: null, numItems: NUM_ITEMS };
 
-        find(tailArgs)?.error({ code: "FORBIDDEN", message: "denied" });
+        findSub(fake, tailArgs)?.error({ code: "FORBIDDEN", message: "denied" });
         await flushAsync();
 
         expect(errors).toStrictEqual([{ code: "FORBIDDEN", message: "denied" }]);
@@ -211,13 +204,11 @@ describe("createPaginatedQuery page errors", () => {
         );
 
         const head = { cursor: null, endCursor: null, numItems: NUM_ITEMS };
-        const find = (opts: Record<string, unknown>) => fake.subscriptions.find((s) => JSON.stringify(s.args) === JSON.stringify({ paginationOpts: opts }));
-
-        find(head)?.push({ continueCursor: "cur-1", isDone: false, page: firstPageItems });
+        findSub(fake, head)?.push({ continueCursor: "cur-1", isDone: false, page: firstPageItems });
         await flushAsync();
         api!.loadMore(NUM_ITEMS);
         await flushAsync();
-        find({ cursor: "cur-1", endCursor: null, numItems: NUM_ITEMS })?.push({ continueCursor: "cur-2", isDone: false, page: secondPageItems });
+        findSub(fake, { cursor: "cur-1", endCursor: null, numItems: NUM_ITEMS })?.push({ continueCursor: "cur-2", isDone: false, page: secondPageItems });
         await flushAsync();
 
         expect(api!.results()).toStrictEqual([...firstPageItems, ...secondPageItems]);
@@ -225,7 +216,7 @@ describe("createPaginatedQuery page errors", () => {
         // A deploy changed the cursor format: the re-read of the bounded first page is refused.
         const before = fake.subscriptions.length;
 
-        find({ cursor: null, endCursor: "cur-1", numItems: NUM_ITEMS })?.error({ code: "INVALID_CURSOR", message: "invalid cursor" });
+        findSub(fake, { cursor: null, endCursor: "cur-1", numItems: NUM_ITEMS })?.error({ code: "INVALID_CURSOR", message: "invalid cursor" });
         await flushAsync();
 
         expect(errors).toStrictEqual([]);
@@ -236,7 +227,7 @@ describe("createPaginatedQuery page errors", () => {
         expect(fake.subscriptions.slice(before).map((s) => s.args["paginationOpts"])).toStrictEqual([head]);
 
         // The dropped tail reporting the same refusal late changes nothing.
-        find({ cursor: "cur-1", endCursor: null, numItems: NUM_ITEMS })?.error({ code: "INVALID_CURSOR", message: "invalid cursor" });
+        findSub(fake, { cursor: "cur-1", endCursor: null, numItems: NUM_ITEMS })?.error({ code: "INVALID_CURSOR", message: "invalid cursor" });
         await flushAsync();
 
         expect(errors).toStrictEqual([]);
@@ -308,9 +299,7 @@ describe("createPaginatedQuery pending-page rebalance guard (BUG 2 regression)",
         );
 
         // Deliver a full first page.
-        const firstSub = fake.subscriptions.find(
-            (s) => JSON.stringify(s.args) === JSON.stringify({ paginationOpts: { cursor: null, endCursor: null, numItems: NUM_ITEMS } }),
-        );
+        const firstSub = findSub(fake, { cursor: null, endCursor: null, numItems: NUM_ITEMS });
 
         firstSub?.push({ continueCursor: "cur-1", isDone: false, page: firstPageItems });
         await flushAsync();
@@ -325,9 +314,7 @@ describe("createPaginatedQuery pending-page rebalance guard (BUG 2 regression)",
         // Push a shrinking update on the pinned page-1 (1 item < JOIN_FACTOR × 5 = 2.5).
         // With the original bug, this triggered JOIN which merged away the not-yet-resolved
         // page-2, silently undoing loadMore.
-        const pinnedFirstSub = fake.subscriptions.find(
-            (s) => JSON.stringify(s.args) === JSON.stringify({ paginationOpts: { cursor: null, endCursor: "cur-1", numItems: NUM_ITEMS } }),
-        );
+        const pinnedFirstSub = findSub(fake, { cursor: null, endCursor: "cur-1", numItems: NUM_ITEMS });
 
         pinnedFirstSub?.push({ continueCursor: "cur-1", isDone: false, page: [{ id: "a" }] });
         await flushAsync();
@@ -361,9 +348,7 @@ describe("createPaginatedQuery rebalance migration (FINDING 1 regression)", () =
         );
 
         // First (open-ended) page resolves with a cursor → CanLoadMore.
-        const firstSub = fake.subscriptions.find(
-            (s) => JSON.stringify(s.args) === JSON.stringify({ paginationOpts: { cursor: null, endCursor: null, numItems: NUM_ITEMS } }),
-        );
+        const firstSub = findSub(fake, { cursor: null, endCursor: null, numItems: NUM_ITEMS });
 
         firstSub?.push({ continueCursor: "cur-1", isDone: false, page: firstPageItems });
         await flushAsync();
@@ -375,9 +360,7 @@ describe("createPaginatedQuery rebalance migration (FINDING 1 regression)", () =
         await flushAsync();
 
         // Resolve the tail so `pendingPageKeys` empties (rebalance is then allowed).
-        const tailSub = fake.subscriptions.find(
-            (s) => JSON.stringify(s.args) === JSON.stringify({ paginationOpts: { cursor: "cur-1", endCursor: null, numItems: NUM_ITEMS } }),
-        );
+        const tailSub = findSub(fake, { cursor: "cur-1", endCursor: null, numItems: NUM_ITEMS });
 
         tailSub?.push({ continueCursor: null, isDone: true, page: secondPageItems });
         await flushAsync();
@@ -391,9 +374,7 @@ describe("createPaginatedQuery rebalance migration (FINDING 1 regression)", () =
             return { id: `g${String(index)}` };
         });
 
-        const boundedFirstSub = fake.subscriptions.find(
-            (s) => JSON.stringify(s.args) === JSON.stringify({ paginationOpts: { cursor: null, endCursor: "cur-1", numItems: NUM_ITEMS } }),
-        );
+        const boundedFirstSub = findSub(fake, { cursor: null, endCursor: "cur-1", numItems: NUM_ITEMS });
 
         boundedFirstSub?.push({ continueCursor: "cur-1", isDone: false, page: grownFirstPage, splitCursor: "mid" });
         await flushAsync();
@@ -427,9 +408,7 @@ describe("createInfiniteQuery (Solid)", () => {
 
         expect(capturedIsLoading!()).toBe(true);
 
-        const sub = fake.subscriptions.find(
-            (s) => JSON.stringify(s.args) === JSON.stringify({ paginationOpts: { cursor: null, endCursor: null, numItems: NUM_ITEMS } }),
-        );
+        const sub = findSub(fake, { cursor: null, endCursor: null, numItems: NUM_ITEMS });
 
         sub?.push({ continueCursor: "cur-1", isDone: false, page: firstPageItems });
         await flushAsync();
@@ -455,9 +434,7 @@ describe("createInfiniteQuery (Solid)", () => {
         );
 
         // First page.
-        const firstSub = fake.subscriptions.find(
-            (s) => JSON.stringify(s.args) === JSON.stringify({ paginationOpts: { cursor: null, endCursor: null, numItems: NUM_ITEMS } }),
-        );
+        const firstSub = findSub(fake, { cursor: null, endCursor: null, numItems: NUM_ITEMS });
 
         firstSub?.push({ continueCursor: "cur-1", isDone: false, page: firstPageItems });
         await flushAsync();
@@ -465,9 +442,7 @@ describe("createInfiniteQuery (Solid)", () => {
         capturedFetchNext!();
         await flushAsync();
 
-        const secondSub = fake.subscriptions.find(
-            (s) => JSON.stringify(s.args) === JSON.stringify({ paginationOpts: { cursor: "cur-1", endCursor: null, numItems: NUM_ITEMS } }),
-        );
+        const secondSub = findSub(fake, { cursor: "cur-1", endCursor: null, numItems: NUM_ITEMS });
 
         secondSub?.push({ continueCursor: null, isDone: true, page: secondPageItems });
         await flushAsync();

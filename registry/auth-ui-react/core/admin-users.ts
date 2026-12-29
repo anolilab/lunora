@@ -139,10 +139,6 @@ const createAdminUsersController = (context: ControllerContext, options: AdminUs
                 resource.patch({ search: value });
                 clearSearchTimer();
 
-                if (typeof setTimeout !== "function") {
-                    return resource.refetch();
-                }
-
                 return new Promise<void>((resolve) => {
                     searchResolve = resolve;
                     searchTimer = setTimeout(() => {

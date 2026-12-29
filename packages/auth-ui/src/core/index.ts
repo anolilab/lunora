@@ -134,7 +134,6 @@ export type {
     AuthAccount,
     AuthAdminUser,
     AuthClient,
-    AuthDeviceRequest,
     AuthDeviceSession,
     AuthFetchError,
     AuthFullOrganization,
@@ -167,6 +166,6 @@ export type {
     UsernameAvailabilityState,
 } from "./username-availability";
 export { createUsernameAvailabilityController } from "./username-availability";
-export { email, MIN_PASSWORD_LENGTH, password, required } from "./validators";
+export { email, password, required } from "./validators";
 export type { ResendVerificationField, VerifyEmailActions, VerifyEmailController, VerifyEmailOptions, VerifyEmailState } from "./verify-email";
 export { createResendVerificationController, createVerifyEmailController } from "./verify-email";

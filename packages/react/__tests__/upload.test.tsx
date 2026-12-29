@@ -13,27 +13,11 @@
 import { renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { RestrictionError, UploadControl, UploadError, useChunkedRestUpload, useMultipartUpload, useTusUpload, useUpload } from "../src/upload";
+import { useChunkedRestUpload, useMultipartUpload, useTusUpload, useUpload } from "../src/upload";
 
 const ENDPOINT = "https://test.local/upload";
 
 describe("@lunora/react/upload", () => {
-    it("re-exports the control handle and typed errors", () => {
-        expect.hasAssertions();
-
-        expect(typeof UploadControl).toBe("function");
-        expect(UploadError.prototype).toBeInstanceOf(Error);
-        expect(RestrictionError.prototype).toBeInstanceOf(Error);
-
-        // The control handle exposes the pause/resume/abort surface the upload
-        // hooks steer.
-        const control = new UploadControl();
-
-        expect(typeof control.pause).toBe("function");
-        expect(typeof control.resume).toBe("function");
-        expect(typeof control.abort).toBe("function");
-    });
-
     it("mounts useUpload with the auto-selecting upload API", () => {
         expect.hasAssertions();
 

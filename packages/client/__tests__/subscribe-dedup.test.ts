@@ -1,75 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
-import type { FunctionReference } from "../src/types";
+import type { HarnessSocket } from "./lib/harness";
+import { createSocketHarness, fnRef } from "./lib/harness";
 
 /** A direct `client.subscribe` caller joining a still-un-acked subscription must not re-send its frame. */
 
-interface MockSocket {
-    failSends: boolean;
-    open: () => void;
-    receive: (payload: unknown) => void;
-    sent: string[];
-    triggerClose: () => void;
-}
+const { sockets, WebSocket } = createSocketHarness({ emitCloseOnClose: true });
 
-const sockets: MockSocket[] = [];
-
-const createMockWebSocket = (): typeof WebSocket => {
-    class WS {
-        public failSends = false;
-
-        public readyState = 0;
-
-        public sent: string[] = [];
-
-        private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-        public constructor(public readonly url: string) {
-            sockets.push(this);
-        }
-
-        public addEventListener(type: string, listener: (event?: unknown) => void): void {
-            this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
-        }
-
-        public open(): void {
-            this.readyState = 1;
-            this.dispatch("open");
-        }
-
-        public receive(payload: unknown): void {
-            this.dispatch("message", { data: JSON.stringify(payload) });
-        }
-
-        public triggerClose(): void {
-            this.readyState = 3;
-            this.dispatch("close");
-        }
-
-        public send(data: string): void {
-            if (this.failSends) {
-                throw new Error("send failed");
-            }
-
-            this.sent.push(data);
-        }
-
-        public close(): void {
-            this.triggerClose();
-        }
-
-        private dispatch(type: string, event?: unknown): void {
-            for (const listener of this.listeners.get(type) ?? []) {
-                listener(event);
-            }
-        }
-    }
-
-    return WS as unknown as typeof WebSocket;
-};
-
-const latestSocket = (): MockSocket => {
+const latestSocket = (): HarnessSocket => {
     const last = sockets.at(-1);
 
     if (!last) {
@@ -79,15 +18,7 @@ const latestSocket = (): MockSocket => {
     return last;
 };
 
-const subscribeFrames = (socket: MockSocket): { id: string }[] =>
-    socket.sent
-        .filter((raw) => raw !== "lunora-ping")
-        .map((raw) => JSON.parse(raw) as { id: string; type: string })
-        .filter((frame) => frame.type === "subscribe");
-
-const fnRef = (reference: string): FunctionReference => {
-    return { __lunoraRef: reference };
-};
+const subscribeFrames = (socket: HarnessSocket): { id?: string; type: string }[] => socket.frames().filter((frame) => frame.type === "subscribe");
 
 describe("subscribe frame dedup", () => {
     beforeEach(() => {
@@ -102,7 +33,7 @@ describe("subscribe frame dedup", () => {
     it("sends one subscribe frame when two subscribers join before the ack", () => {
         expect.assertions(1);
 
-        const client = new LunoraClient({ url: "https://app.example", WebSocket: createMockWebSocket() });
+        const client = new LunoraClient({ url: "https://app.example", WebSocket });
 
         client.subscribe(fnRef("todos.list"), {}, () => undefined);
 
@@ -117,7 +48,7 @@ describe("subscribe frame dedup", () => {
     it("re-sends the frame once after the socket closes and reopens", () => {
         expect.assertions(2);
 
-        const client = new LunoraClient({ url: "https://app.example", WebSocket: createMockWebSocket() });
+        const client = new LunoraClient({ url: "https://app.example", WebSocket });
 
         client.subscribe(fnRef("todos.list"), {}, () => undefined);
 
@@ -140,7 +71,7 @@ describe("subscribe frame dedup", () => {
     it("re-sends the frame once on a new leader socket after a demotion before the ack", async () => {
         expect.assertions(2);
 
-        const client = new LunoraClient({ crossTabSync: true, url: "https://app.example", WebSocket: createMockWebSocket() });
+        const client = new LunoraClient({ crossTabSync: true, url: "https://app.example", WebSocket });
         const rogue = new BroadcastChannel(`lunora-bridge::https://app.example::${client.currentIdentity() ?? "anon"}`);
 
         try {
@@ -174,7 +105,7 @@ describe("subscribe frame dedup", () => {
     it("lets a later subscribe re-send a frame whose ack was lost once the pacing slot times out", () => {
         expect.assertions(2);
 
-        const client = new LunoraClient({ url: "https://app.example", WebSocket: createMockWebSocket() });
+        const client = new LunoraClient({ url: "https://app.example", WebSocket });
 
         client.subscribe(fnRef("todos.list"), {}, () => undefined);
 
@@ -194,7 +125,7 @@ describe("subscribe frame dedup", () => {
     it("lets a later subscribe re-send once the watchdog's retry was lost too", () => {
         expect.assertions(3);
 
-        const client = new LunoraClient({ url: "https://app.example", WebSocket: createMockWebSocket() });
+        const client = new LunoraClient({ url: "https://app.example", WebSocket });
 
         client.subscribe(fnRef("todos.list"), {}, () => undefined);
 
@@ -221,7 +152,7 @@ describe("subscribe frame dedup", () => {
     it("lets a later subscribe send when the watchdog's retry could not go out", () => {
         expect.assertions(2);
 
-        const client = new LunoraClient({ url: "https://app.example", WebSocket: createMockWebSocket() });
+        const client = new LunoraClient({ url: "https://app.example", WebSocket });
 
         client.subscribe(fnRef("todos.list"), {}, () => undefined);
 
@@ -230,9 +161,12 @@ describe("subscribe frame dedup", () => {
         socket.open();
 
         // The retry's `send` throws while the socket still reads open, and no close follows.
-        socket.failSends = true;
+        const send = vi.spyOn(socket, "send").mockImplementation(() => {
+            throw new Error("send failed");
+        });
+
         vi.advanceTimersByTime(10_000);
-        socket.failSends = false;
+        send.mockRestore();
 
         expect(subscribeFrames(socket)).toHaveLength(1);
 

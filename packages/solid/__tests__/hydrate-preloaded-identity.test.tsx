@@ -3,10 +3,10 @@ import { LunoraClient } from "@lunora/client";
 import { render } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
 
+import type { MockSocket } from "../../react/__tests__/mock-socket";
+import { createMockWebSocket } from "../../react/__tests__/mock-socket";
 import hydratePreloaded from "../src/hydrate-preloaded";
 import { LunoraProvider } from "../src/lunora-provider";
-import type { MockSocket } from "./mock-socket";
-import { createMockWebSocket } from "./mock-socket";
 
 /**
  * A preloaded value was read for whoever was signed in when the page loaded.

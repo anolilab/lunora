@@ -94,6 +94,7 @@ import type {
 import { createAdminToken, getAdminTokenIdentity, listAdminTokens, revokeAdminToken } from "./admin-tokens";
 import { fetchArchitecture, fetchOpenApi, fetchOpenRpc, getCronJobs, listFunctions, runCronJob } from "./functions";
 import { facetGlobalColumn, listGlobalTables, readGlobalTablePage } from "./global-tables";
+import type { AdminHost } from "./host";
 import { deleteKvKey, getKvValue, listKvKeys, listKvNamespaces, putKvValue } from "./kv";
 import { queryLogArchive, shardTraffic } from "./observability";
 import {
@@ -119,6 +120,16 @@ import { deleteStorageObject, listStorageBuckets, listStorageObjects, signedStor
 import { listVectorIndexes, queryVectorIndex } from "./vector-indexes";
 
 /**
+ * One better-auth admin call. `assertOpen` comes first, so a closed client never sends; a `path` built from the
+ * caller's input is a thunk, so a closed client says so before the input is read.
+ */
+const authCall = async <T>(host: AdminHost, path: string | (() => string), method: "GET" | "POST", payload?: Record<string, unknown>): Promise<T> => {
+    host.assertOpen();
+
+    return (await host.adminFetch(typeof path === "string" ? path : path(), method, payload)) as T;
+};
+
+/**
  * A {@link LunoraClient} with the deployment-admin surface: the Studio's
  * functions, scheduler, workflow, storage, KV, vector, global-table and log
  * readers, and the better-auth admin (users, sessions, organizations, teams,
@@ -130,8 +141,6 @@ import { listVectorIndexes, queryVectorIndex } from "./vector-indexes";
  * an admin tool constructs this instead.
  */
 class LunoraAdminClient extends LunoraClient {
-    // --- Advisor admin ------------------------------------------------------
-
     /**
      * Read the cross-shard request distribution for a `.shardBy(...)` table —
      * the feed the studio's `hot_shard` advisor lint consumes. Hits the
@@ -145,8 +154,6 @@ class LunoraAdminClient extends LunoraClient {
     public async shardTraffic(table: string): Promise<ShardTrafficResult> {
         return shardTraffic(this.adminHost, table);
     }
-
-    // --- Deployment pause ---------------------------------------------------
 
     /**
      * Whether the deployment is paused — function calls refused with
@@ -166,8 +173,6 @@ class LunoraAdminClient extends LunoraClient {
     public async setDeploymentPause(paused: boolean, reason?: string): Promise<DeploymentPauseStatus> {
         return setDeploymentPause(this.adminHost, paused, reason);
     }
-
-    // --- Scheduler admin ----------------------------------------------------
 
     /**
      * The names of the scheduler instances this app uses, the primary first. An app that sets
@@ -315,8 +320,6 @@ class LunoraAdminClient extends LunoraClient {
         return setWorkflowInstanceStatus(this.adminHost, options);
     }
 
-    // --- Functions admin ----------------------------------------------------
-
     /**
      * List the registered public functions (queries / mutations / actions) with
      * their kinds. Hits the admin-gated `GET /_lunora/admin/functions` endpoint —
@@ -391,8 +394,6 @@ class LunoraAdminClient extends LunoraClient {
         return fetchOpenRpc(this.adminHost);
     }
 
-    // --- Storage admin ------------------------------------------------------
-
     /**
      * List objects in the storage bucket, optionally under a `prefix` and from a
      * pagination `cursor`. Hits the admin-gated `GET /_lunora/admin/storage`
@@ -460,8 +461,6 @@ class LunoraAdminClient extends LunoraClient {
         return signedStorageUrl(this.adminHost, key, options);
     }
 
-    // --- Global (D1) tables admin -------------------------------------------
-
     /**
      * List the `.global()` (D1-backed) tables with their row counts. Hits the
      * admin-gated `GET /_lunora/admin/global/tables` endpoint — the worker must
@@ -506,8 +505,6 @@ class LunoraAdminClient extends LunoraClient {
         return facetGlobalColumn(this.adminHost, options);
     }
 
-    // --- Vector indexes admin -----------------------------------------------
-
     /**
      * List the schema's Vectorize indexes with their declared shape (table,
      * field, dimensions, metric, metadata) and live stats (vector count,
@@ -546,8 +543,6 @@ class LunoraAdminClient extends LunoraClient {
         return queryLogArchive(this.adminHost, query);
     }
 
-    // --- Named admin tokens -------------------------------------------------
-
     /**
      * List the deployment's named admin tokens (name, created, last used,
      * expiry — never the secret). Hits the root-only `GET /_lunora/admin/tokens`.
@@ -576,8 +571,6 @@ class LunoraAdminClient extends LunoraClient {
     public async revokeAdminToken(name: string): Promise<void> {
         return revokeAdminToken(this.adminHost, name);
     }
-
-    // --- KV namespace admin -------------------------------------------------
 
     /**
      * List the worker's registered Workers KV namespaces (binding names). Hits
@@ -632,8 +625,6 @@ class LunoraAdminClient extends LunoraClient {
         return deleteKvKey(this.adminHost, options);
     }
 
-    // --- Auth admin ---------------------------------------------------------
-
     /**
      * List authenticated users, paged and optionally searched / filtered / sorted.
      * Hits the admin-gated `GET /_lunora/admin/auth/users` endpoint — the worker
@@ -652,8 +643,6 @@ class LunoraAdminClient extends LunoraClient {
             sortDirection?: "asc" | "desc";
         } = {},
     ): Promise<AuthPage<AuthUser>> {
-        this.adminHost.assertOpen();
-
         const path = withQuery(AUTH_USERS_PATH, {
             filterField: options.filterField,
             filterValue: options.filterValue,
@@ -665,7 +654,7 @@ class LunoraAdminClient extends LunoraClient {
             sortDirection: options.sortDirection,
         });
 
-        return (await this.adminHost.adminFetch(path, "GET")) as AuthPage<AuthUser>;
+        return authCall<AuthPage<AuthUser>>(this.adminHost, path, "GET");
     }
 
     /**
@@ -680,8 +669,7 @@ class LunoraAdminClient extends LunoraClient {
         password?: string;
         role?: string | string[];
     }): Promise<AuthUser> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_CREATE_USER_PATH, "POST", input)) as AuthUser;
+        return authCall<AuthUser>(this.adminHost, AUTH_CREATE_USER_PATH, "POST", input);
     }
 
     /**
@@ -697,38 +685,32 @@ class LunoraAdminClient extends LunoraClient {
         password?: string;
         role?: string | string[];
     }): Promise<{ created: boolean; user: AuthUser }> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_ENSURE_USER_PATH, "POST", input)) as { created: boolean; user: AuthUser };
+        return authCall<{ created: boolean; user: AuthUser }>(this.adminHost, AUTH_ENSURE_USER_PATH, "POST", input);
     }
 
     /** Set a user's role (string, or array joined comma-wise server-side). */
     public async setAuthUserRole(input: { role: string | string[]; userId: string }): Promise<AuthUser> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_SET_ROLE_PATH, "POST", input)) as AuthUser;
+        return authCall<AuthUser>(this.adminHost, AUTH_SET_ROLE_PATH, "POST", input);
     }
 
     /** Ban a user. `expiresInSeconds` sets a temporary ban; omit it for a permanent one. Revokes the user's live sessions. */
     public async banAuthUser(input: { expiresInSeconds?: number; reason?: string; userId: string }): Promise<AuthUser> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_BAN_PATH, "POST", input)) as AuthUser;
+        return authCall<AuthUser>(this.adminHost, AUTH_BAN_PATH, "POST", input);
     }
 
     /** Lift a user's ban. */
     public async unbanAuthUser(input: { userId: string }): Promise<AuthUser> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_UNBAN_PATH, "POST", input)) as AuthUser;
+        return authCall<AuthUser>(this.adminHost, AUTH_UNBAN_PATH, "POST", input);
     }
 
     /** Set a user's password (admin override — no current-password challenge). */
     public async setAuthUserPassword(input: { newPassword: string; userId: string }): Promise<void> {
-        this.adminHost.assertOpen();
-        await this.adminHost.adminFetch(AUTH_SET_PASSWORD_PATH, "POST", input);
+        await authCall(this.adminHost, AUTH_SET_PASSWORD_PATH, "POST", input);
     }
 
     /** Permanently delete a user and revoke their sessions. */
     public async removeAuthUser(input: { userId: string }): Promise<void> {
-        this.adminHost.assertOpen();
-        await this.adminHost.adminFetch(AUTH_REMOVE_USER_PATH, "POST", input);
+        await authCall(this.adminHost, AUTH_REMOVE_USER_PATH, "POST", input);
     }
 
     /**
@@ -737,20 +719,17 @@ class LunoraAdminClient extends LunoraClient {
      * cookie); the server performs no cookie round-trip.
      */
     public async impersonateAuthUser(input: { userId: string }): Promise<AuthImpersonation> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_IMPERSONATE_PATH, "POST", input)) as AuthImpersonation;
+        return authCall<AuthImpersonation>(this.adminHost, AUTH_IMPERSONATE_PATH, "POST", input);
     }
 
     /** Revoke a single session by its id (force sign-out of one device). */
     public async revokeAuthSession(input: { sessionId: string }): Promise<void> {
-        this.adminHost.assertOpen();
-        await this.adminHost.adminFetch(AUTH_REVOKE_SESSION_PATH, "POST", input);
+        await authCall(this.adminHost, AUTH_REVOKE_SESSION_PATH, "POST", input);
     }
 
     /** Revoke every session for a user (force sign-out everywhere). */
     public async revokeAuthUserSessions(input: { userId: string }): Promise<void> {
-        this.adminHost.assertOpen();
-        await this.adminHost.adminFetch(AUTH_REVOKE_SESSIONS_PATH, "POST", input);
+        await authCall(this.adminHost, AUTH_REVOKE_SESSIONS_PATH, "POST", input);
     }
 
     /**
@@ -759,94 +738,82 @@ class LunoraAdminClient extends LunoraClient {
      * whose capability is `true`.
      */
     public async getAuthCapabilities(): Promise<AuthCapabilities> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_CAPABILITIES_PATH, "GET")) as AuthCapabilities;
+        return authCall<AuthCapabilities>(this.adminHost, AUTH_CAPABILITIES_PATH, "GET");
     }
 
     /** Update a user's fields (name/email/app-defined `additionalFields`). */
     public async updateAuthUser(input: { data: Record<string, unknown>; userId: string }): Promise<AuthUser> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_UPDATE_USER_PATH, "POST", input)) as AuthUser;
+        return authCall<AuthUser>(this.adminHost, AUTH_UPDATE_USER_PATH, "POST", input);
     }
 
     /** List a user's linked accounts (credential / OAuth providers). Token material is stripped server-side. */
     public async listAuthAccounts(input: { userId: string }): Promise<Record<string, unknown>[]> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(withQuery(AUTH_ACCOUNTS_PATH, { userId: input.userId }), "GET")) as Record<string, unknown>[];
+        return authCall<Record<string, unknown>[]>(this.adminHost, () => withQuery(AUTH_ACCOUNTS_PATH, { userId: input.userId }), "GET");
     }
 
     /** Unlink a linked account from a user. */
     public async unlinkAuthAccount(input: { accountId: string; userId: string }): Promise<void> {
-        this.adminHost.assertOpen();
-        await this.adminHost.adminFetch(AUTH_UNLINK_ACCOUNT_PATH, "POST", input);
+        await authCall(this.adminHost, AUTH_UNLINK_ACCOUNT_PATH, "POST", input);
     }
 
     /** List a user's API keys (requires the `apiKey` plugin). The hash is never returned. */
     public async listAuthApiKeys(input: { userId: string }): Promise<Record<string, unknown>[]> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(withQuery(AUTH_API_KEYS_PATH, { userId: input.userId }), "GET")) as Record<string, unknown>[];
+        return authCall<Record<string, unknown>[]>(this.adminHost, () => withQuery(AUTH_API_KEYS_PATH, { userId: input.userId }), "GET");
     }
 
     /** Revoke (delete) an API key by id (requires the `apiKey` plugin). */
     public async deleteAuthApiKey(input: { apiKeyId: string }): Promise<void> {
-        this.adminHost.assertOpen();
-        await this.adminHost.adminFetch(AUTH_DELETE_API_KEY_PATH, "POST", input);
+        await authCall(this.adminHost, AUTH_DELETE_API_KEY_PATH, "POST", input);
     }
 
     /** List the apps people have connected, newest consent first (requires an OAuth provider plugin). No token or secret is returned. */
     public async listAuthOAuthConsents(options: { limit?: number; offset?: number } = {}): Promise<AuthPage<Record<string, unknown>>> {
-        this.adminHost.assertOpen();
         const path = withQuery(AUTH_OAUTH_CONSENTS_PATH, { limit: options.limit, offset: options.offset });
 
-        return (await this.adminHost.adminFetch(path, "GET")) as AuthPage<Record<string, unknown>>;
+        return authCall<AuthPage<Record<string, unknown>>>(this.adminHost, path, "GET");
     }
 
     /** Disconnect an app: delete the consent and the tokens stored under it (requires an OAuth provider plugin). */
     public async revokeAuthOAuthConsent(input: { consentId: string }): Promise<void> {
-        this.adminHost.assertOpen();
-        await this.adminHost.adminFetch(AUTH_REVOKE_OAUTH_CONSENT_PATH, "POST", input);
+        await authCall(this.adminHost, AUTH_REVOKE_OAUTH_CONSENT_PATH, "POST", input);
     }
 
     /** List a user's registered passkeys (requires the passkey plugin). */
     public async listAuthPasskeys(input: { userId: string }): Promise<Record<string, unknown>[]> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(withQuery(AUTH_PASSKEYS_PATH, { userId: input.userId }), "GET")) as Record<string, unknown>[];
+        return authCall<Record<string, unknown>[]>(this.adminHost, () => withQuery(AUTH_PASSKEYS_PATH, { userId: input.userId }), "GET");
     }
 
     /** Delete a passkey by id (requires the passkey plugin). */
     public async deleteAuthPasskey(input: { passkeyId: string }): Promise<void> {
-        this.adminHost.assertOpen();
-        await this.adminHost.adminFetch(AUTH_DELETE_PASSKEY_PATH, "POST", input);
+        await authCall(this.adminHost, AUTH_DELETE_PASSKEY_PATH, "POST", input);
     }
 
     /** Disable two-factor auth for a user (requires the two-factor plugin). */
     public async disableAuthTwoFactor(input: { userId: string }): Promise<void> {
-        this.adminHost.assertOpen();
-        await this.adminHost.adminFetch(AUTH_DISABLE_2FA_PATH, "POST", input);
+        await authCall(this.adminHost, AUTH_DISABLE_2FA_PATH, "POST", input);
     }
 
     /** List organizations, paged (requires the organization plugin). */
     public async listAuthOrganizations(options: { limit?: number; offset?: number } = {}): Promise<AuthPage<Record<string, unknown>>> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(withQuery(AUTH_ORGS_PATH, { limit: options.limit, offset: options.offset }), "GET")) as AuthPage<
-            Record<string, unknown>
-        >;
+        return authCall<AuthPage<Record<string, unknown>>>(this.adminHost, withQuery(AUTH_ORGS_PATH, { limit: options.limit, offset: options.offset }), "GET");
     }
 
     /** List the members of an organization (requires the organization plugin). */
     public async listAuthOrgMembers(input: { limit?: number; offset?: number; organizationId: string }): Promise<AuthPage<Record<string, unknown>>> {
-        this.adminHost.assertOpen();
-        const path = withQuery(AUTH_ORG_MEMBERS_PATH, { limit: input.limit, offset: input.offset, organizationId: input.organizationId });
-
-        return (await this.adminHost.adminFetch(path, "GET")) as AuthPage<Record<string, unknown>>;
+        return authCall<AuthPage<Record<string, unknown>>>(
+            this.adminHost,
+            () => withQuery(AUTH_ORG_MEMBERS_PATH, { limit: input.limit, offset: input.offset, organizationId: input.organizationId }),
+            "GET",
+        );
     }
 
     /** List an organization's pending invitations (requires the organization plugin). */
     public async listAuthOrgInvitations(input: { limit?: number; offset?: number; organizationId: string }): Promise<AuthPage<Record<string, unknown>>> {
-        this.adminHost.assertOpen();
-        const path = withQuery(AUTH_ORG_INVITATIONS_PATH, { limit: input.limit, offset: input.offset, organizationId: input.organizationId });
-
-        return (await this.adminHost.adminFetch(path, "GET")) as AuthPage<Record<string, unknown>>;
+        return authCall<AuthPage<Record<string, unknown>>>(
+            this.adminHost,
+            () => withQuery(AUTH_ORG_INVITATIONS_PATH, { limit: input.limit, offset: input.offset, organizationId: input.organizationId }),
+            "GET",
+        );
     }
 
     /**
@@ -856,32 +823,27 @@ class LunoraAdminClient extends LunoraClient {
      * would let page 1 come back empty while pending rows sat on page 2.
      */
     public async listAuthSignUpInvitations(options: { limit?: number; offset?: number } = {}): Promise<AuthPage<Record<string, unknown>>> {
-        this.adminHost.assertOpen();
         const path = withQuery(AUTH_SIGN_UP_INVITATIONS_PATH, { limit: options.limit, offset: options.offset });
 
-        return (await this.adminHost.adminFetch(path, "GET")) as AuthPage<Record<string, unknown>>;
+        return authCall<AuthPage<Record<string, unknown>>>(this.adminHost, path, "GET");
     }
 
     /** Invite an address to sign up, or refresh an existing invitation for it. */
     public async createAuthSignUpInvitation(input: { email: string; expiresInSeconds?: number; invitedBy?: string }): Promise<Record<string, unknown>> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_CREATE_SIGN_UP_INVITATION_PATH, "POST", input)) as Record<string, unknown>;
+        return authCall<Record<string, unknown>>(this.adminHost, AUTH_CREATE_SIGN_UP_INVITATION_PATH, "POST", input);
     }
 
     /** Withdraw a sign-up invitation. Not retroactive — an account already created keeps existing. */
     public async revokeAuthSignUpInvitation(input: { email: string }): Promise<void> {
-        this.adminHost.assertOpen();
-        await this.adminHost.adminFetch(AUTH_REVOKE_SIGN_UP_INVITATION_PATH, "POST", input);
+        await authCall(this.adminHost, AUTH_REVOKE_SIGN_UP_INVITATION_PATH, "POST", input);
     }
 
     public async removeAuthOrgMember(input: { memberId: string }): Promise<void> {
-        this.adminHost.assertOpen();
-        await this.adminHost.adminFetch(AUTH_REMOVE_MEMBER_PATH, "POST", input);
+        await authCall(this.adminHost, AUTH_REMOVE_MEMBER_PATH, "POST", input);
     }
 
     public async cancelAuthOrgInvitation(input: { invitationId: string }): Promise<void> {
-        this.adminHost.assertOpen();
-        await this.adminHost.adminFetch(AUTH_CANCEL_INVITATION_PATH, "POST", input);
+        await authCall(this.adminHost, AUTH_CANCEL_INVITATION_PATH, "POST", input);
     }
 
     /**
@@ -891,8 +853,7 @@ class LunoraAdminClient extends LunoraClient {
      * and the dynamic create-user form. Never carries a secret.
      */
     public async getAuthConfig(): Promise<AuthConfigInfo> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_CONFIG_PATH, "GET")) as AuthConfigInfo;
+        return authCall<AuthConfigInfo>(this.adminHost, AUTH_CONFIG_PATH, "GET");
     }
 
     /** Create an organization; optionally seed an `owner` member for `ownerId`. */
@@ -903,8 +864,7 @@ class LunoraAdminClient extends LunoraClient {
         ownerId?: string;
         slug?: string;
     }): Promise<Record<string, unknown>> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_CREATE_ORG_PATH, "POST", input)) as Record<string, unknown>;
+        return authCall<Record<string, unknown>>(this.adminHost, AUTH_CREATE_ORG_PATH, "POST", input);
     }
 
     /** Update an organization's name/slug/logo/metadata. */
@@ -915,107 +875,95 @@ class LunoraAdminClient extends LunoraClient {
         organizationId: string;
         slug?: string;
     }): Promise<Record<string, unknown>> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_UPDATE_ORG_PATH, "POST", input)) as Record<string, unknown>;
+        return authCall<Record<string, unknown>>(this.adminHost, AUTH_UPDATE_ORG_PATH, "POST", input);
     }
 
     /** Delete an organization and cascade its members, invitations, teams, and custom roles. */
     public async deleteAuthOrganization(input: { organizationId: string }): Promise<void> {
-        this.adminHost.assertOpen();
-        await this.adminHost.adminFetch(AUTH_REMOVE_ORG_PATH, "POST", input);
+        await authCall(this.adminHost, AUTH_REMOVE_ORG_PATH, "POST", input);
     }
 
     /** Directly add an existing user to an organization (no invitation/acceptance). */
     public async addAuthOrgMember(input: { organizationId: string; role?: string; userId: string }): Promise<Record<string, unknown>> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_ADD_MEMBER_PATH, "POST", input)) as Record<string, unknown>;
+        return authCall<Record<string, unknown>>(this.adminHost, AUTH_ADD_MEMBER_PATH, "POST", input);
     }
 
     /** Create a pending email invitation to an organization. */
     public async inviteAuthOrgMember(input: { email: string; inviterId?: string; organizationId: string; role?: string }): Promise<Record<string, unknown>> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_INVITE_MEMBER_PATH, "POST", input)) as Record<string, unknown>;
+        return authCall<Record<string, unknown>>(this.adminHost, AUTH_INVITE_MEMBER_PATH, "POST", input);
     }
 
     public async setAuthOrgMemberRole(input: { memberId: string; role: string | string[] }): Promise<Record<string, unknown>> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_MEMBER_ROLE_PATH, "POST", input)) as Record<string, unknown>;
+        return authCall<Record<string, unknown>>(this.adminHost, AUTH_MEMBER_ROLE_PATH, "POST", input);
     }
 
     /** List an organization's teams (requires the organization plugin with teams enabled). */
     public async listAuthOrgTeams(input: { limit?: number; offset?: number; organizationId: string }): Promise<AuthPage<Record<string, unknown>>> {
-        this.adminHost.assertOpen();
-        const path = withQuery(AUTH_ORG_TEAMS_PATH, { limit: input.limit, offset: input.offset, organizationId: input.organizationId });
-
-        return (await this.adminHost.adminFetch(path, "GET")) as AuthPage<Record<string, unknown>>;
+        return authCall<AuthPage<Record<string, unknown>>>(
+            this.adminHost,
+            () => withQuery(AUTH_ORG_TEAMS_PATH, { limit: input.limit, offset: input.offset, organizationId: input.organizationId }),
+            "GET",
+        );
     }
 
     /** Create a team under an organization. */
     public async createAuthOrgTeam(input: { name: string; organizationId: string }): Promise<Record<string, unknown>> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_CREATE_TEAM_PATH, "POST", input)) as Record<string, unknown>;
+        return authCall<Record<string, unknown>>(this.adminHost, AUTH_CREATE_TEAM_PATH, "POST", input);
     }
 
     public async updateAuthOrgTeam(input: { name: string; teamId: string }): Promise<Record<string, unknown>> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_UPDATE_TEAM_PATH, "POST", input)) as Record<string, unknown>;
+        return authCall<Record<string, unknown>>(this.adminHost, AUTH_UPDATE_TEAM_PATH, "POST", input);
     }
 
     /** Delete a team and its memberships. */
     public async removeAuthOrgTeam(input: { teamId: string }): Promise<void> {
-        this.adminHost.assertOpen();
-        await this.adminHost.adminFetch(AUTH_REMOVE_TEAM_PATH, "POST", input);
+        await authCall(this.adminHost, AUTH_REMOVE_TEAM_PATH, "POST", input);
     }
 
     public async listAuthOrgTeamMembers(input: { limit?: number; offset?: number; teamId: string }): Promise<AuthPage<Record<string, unknown>>> {
-        this.adminHost.assertOpen();
-        const path = withQuery(AUTH_ORG_TEAM_MEMBERS_PATH, { limit: input.limit, offset: input.offset, teamId: input.teamId });
-
-        return (await this.adminHost.adminFetch(path, "GET")) as AuthPage<Record<string, unknown>>;
+        return authCall<AuthPage<Record<string, unknown>>>(
+            this.adminHost,
+            () => withQuery(AUTH_ORG_TEAM_MEMBERS_PATH, { limit: input.limit, offset: input.offset, teamId: input.teamId }),
+            "GET",
+        );
     }
 
     public async addAuthOrgTeamMember(input: { teamId: string; userId: string }): Promise<Record<string, unknown>> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_ADD_TEAM_MEMBER_PATH, "POST", input)) as Record<string, unknown>;
+        return authCall<Record<string, unknown>>(this.adminHost, AUTH_ADD_TEAM_MEMBER_PATH, "POST", input);
     }
 
     public async removeAuthOrgTeamMember(input: { teamMemberId: string }): Promise<void> {
-        this.adminHost.assertOpen();
-        await this.adminHost.adminFetch(AUTH_REMOVE_TEAM_MEMBER_PATH, "POST", input);
+        await authCall(this.adminHost, AUTH_REMOVE_TEAM_MEMBER_PATH, "POST", input);
     }
 
     /** List an organization's custom roles (requires the organization plugin with dynamic access control). */
     public async listAuthOrgRoles(input: { limit?: number; offset?: number; organizationId: string }): Promise<AuthPage<Record<string, unknown>>> {
-        this.adminHost.assertOpen();
-        const path = withQuery(AUTH_ORG_ROLES_PATH, { limit: input.limit, offset: input.offset, organizationId: input.organizationId });
-
-        return (await this.adminHost.adminFetch(path, "GET")) as AuthPage<Record<string, unknown>>;
+        return authCall<AuthPage<Record<string, unknown>>>(
+            this.adminHost,
+            () => withQuery(AUTH_ORG_ROLES_PATH, { limit: input.limit, offset: input.offset, organizationId: input.organizationId }),
+            "GET",
+        );
     }
 
     /** Create a custom org role with a permission grant (a `resource -> actions[]` map). */
     public async createAuthOrgRole(input: { organizationId: string; permission: Record<string, string[]>; role: string }): Promise<Record<string, unknown>> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_CREATE_ROLE_PATH, "POST", input)) as Record<string, unknown>;
+        return authCall<Record<string, unknown>>(this.adminHost, AUTH_CREATE_ROLE_PATH, "POST", input);
     }
 
     /** Replace a custom org role's permission grant. */
     public async updateAuthOrgRole(input: { permission: Record<string, string[]>; roleId: string }): Promise<Record<string, unknown>> {
-        this.adminHost.assertOpen();
-        return (await this.adminHost.adminFetch(AUTH_UPDATE_ROLE_PATH, "POST", input)) as Record<string, unknown>;
+        return authCall<Record<string, unknown>>(this.adminHost, AUTH_UPDATE_ROLE_PATH, "POST", input);
     }
 
     public async deleteAuthOrgRole(input: { roleId: string }): Promise<void> {
-        this.adminHost.assertOpen();
-        await this.adminHost.adminFetch(AUTH_REMOVE_ROLE_PATH, "POST", input);
+        await authCall(this.adminHost, AUTH_REMOVE_ROLE_PATH, "POST", input);
     }
 
     /** List auth sessions, paged and optionally filtered to one user. */
     public async listAuthSessions(options: { limit?: number; offset?: number; userId?: string } = {}): Promise<AuthPage<AuthSession>> {
-        this.adminHost.assertOpen();
-
         const path = withQuery(AUTH_SESSIONS_PATH, { limit: options.limit, offset: options.offset, userId: options.userId });
 
-        return (await this.adminHost.adminFetch(path, "GET")) as AuthPage<AuthSession>;
+        return authCall<AuthPage<AuthSession>>(this.adminHost, path, "GET");
     }
 }
 

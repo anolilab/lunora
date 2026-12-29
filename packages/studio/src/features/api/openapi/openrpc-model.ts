@@ -55,7 +55,6 @@ const toOperation = (method: OpenRpcMethod): ApiOperation => {
         parameters: [],
         requestSchema: argsSchema,
         responses: [{ description: method.result?.name, schema: method.result?.schema, status: "200" }],
-        summary: method.summary ?? method.name,
         tags: [namespaceOf(method)],
         title: method.summary ?? method.name,
     };

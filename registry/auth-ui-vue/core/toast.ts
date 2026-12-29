@@ -70,16 +70,12 @@ const pushToast = (message: string): number => {
 
     store.update({ toasts: [...current, toast] });
 
-    // `setTimeout` is guarded rather than assumed: this module is imported by
-    // SSR bundles, where nothing will ever render the toast anyway.
-    if (typeof setTimeout === "function") {
-        timers.set(
-            toast.id,
-            setTimeout(() => {
-                dismissToast(toast.id);
-            }, TOAST_DURATION_MS),
-        );
-    }
+    timers.set(
+        toast.id,
+        setTimeout(() => {
+            dismissToast(toast.id);
+        }, TOAST_DURATION_MS),
+    );
 
     return toast.id;
 };

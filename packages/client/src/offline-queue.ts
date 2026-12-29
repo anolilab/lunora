@@ -125,23 +125,6 @@ interface OfflineQueueDeps {
 }
 
 /**
- * A process-unique id, used both per-mutation and as the fallback `clientId`. It
- * MUST be globally unique: the server scopes a custom mutator's replay watermark
- * by `(verifiedIdentity, clientId)`, and an anonymous push has no verified
- * identity — so two anonymous clients that collide on `clientId` would share one
- * watermark namespace, letting one stall/suppress the other's ordered mutations.
- *
- * The generator lives in `shared/uuid.ts` (a bundler-inlined, zero-dep helper)
- * so this file and `@lunora/replica`'s diff-id minting share ONE guarded
- * implementation instead of drifting copies. `randomId` prefers
- * `crypto.randomUUID`; its fallback mixes crypto-quality (or `Math.random`)
- * entropy with a timestamp + counter so it can't collide across two clients
- * started in the same millisecond. Re-exported under the historical `nextId`
- * name for existing importers.
- */
-const nextId: () => string = randomId;
-
-/**
  * Report a swallowed persistence rejection: hand it to the caller's handler if
  * one is configured, else `console.warn` so it is never fully silent.
  *
@@ -297,7 +280,7 @@ class OfflineQueue {
     public enqueue<T>(entry: QueuedMutation<T>): void {
         const item = entry as QueuedMutation;
 
-        item.id ??= nextId();
+        item.id ??= randomId();
 
         this.items.splice(this.slotOf(item), 0, item);
         this.unsettled.set(item.id, item);
@@ -546,14 +529,8 @@ class OfflineQueue {
 
             // A retry of an append that fails later derives its record from `item`, so it carries this stamp too.
             this.rewriteStamp(id, this.recordOf(item, id)).catch((error: unknown) => {
-                // `rewriteStamp` reports and contains every failure of the durable
-                // write itself; what reaches here is a failure of the REPORTING (an
-                // `onPersistenceError` handler that throws and a `console.warn` that
-                // throws after it), plus whatever future edit adds a throw outside
-                // that try. Either way it keeps the fire-and-forget call from
-                // floating — and the operation named is still `replace`, the one
-                // this method performs: an app that routes on `context.operation`
-                // must not be told a write it never issued has failed.
+                // Only a failing reporter reaches here (`rewriteStamp` contains the write's own failures). The operation
+                // stays `replace`, so an app routing on it is not misled.
                 reportPersistenceError(this.onPersistenceError, "replace", error, id);
             });
         }
@@ -830,21 +807,10 @@ class OfflineQueue {
      * The durable half of {@link OfflineQueue.restampIdentity}: rewrite the
      * persisted record under the new identity stamp.
      *
-     * This used to be `remove` then `append` (because `append` is an insert, not
-     * an upsert) with a compensating re-append on failure, and no arrangement of
-     * those two calls is safe. A process stop between a committed `remove` and
-     * the `append` leaves the mutation in NO durable store while the in-memory
-     * entry has already advanced, so a reload loses the write outright — and
-     * compensation cannot cover a crash, only a rejection. The re-append also
-     * moved the record to the tail, replaying it out of issue order.
-     *
-     * `PersistenceAdapter.replace` is the single atomic operation that removes
-     * both: the swap lands whole or not at all, and the record keeps its place
-     * in FIFO order. A rejection means nothing changed durably — the record
-     * stands under its OLD stamp, which is the documented outcome (a replay
-     * under a stale stamp is refused with `OFFLINE_IDENTITY_CHANGED`, visible
-     * and recoverable, unlike a silent loss) — so there is nothing to
-     * compensate, only to report.
+     * Must stay one atomic `PersistenceAdapter.replace`, never `remove` then
+     * `append`: a process stop between the two loses the write, and the re-append
+     * would move it out of FIFO order. A rejection leaves the record under its old
+     * stamp, so there is nothing to compensate, only to report.
      */
     private async rewriteStamp(id: string, record: PersistedMutation): Promise<void> {
         const store = this.persistence;
@@ -938,5 +904,5 @@ class OfflineQueue {
     }
 }
 
-export { nextId, OfflineQueue, reportPersistenceError };
+export { OfflineQueue, reportPersistenceError };
 export type { QueuedMutation };

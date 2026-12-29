@@ -4,6 +4,7 @@ import type { ReactElement } from "react";
 import { ShardInput } from "../../components/shard-input";
 import { Card, CardContent } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
+import { Icon } from "../../components/ui/icon";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { useAdminQuery, useClientQuery } from "../../hooks/use-admin-query";
 import { useAutoRefresh } from "../../hooks/use-auto-refresh";
@@ -108,19 +109,7 @@ export const SchedulerPoolsPanel = ({ initialShardKey, instance, loadStatus }: S
             {status?.pools.length === 0 && (
                 <EmptyState
                     description={t("Pools created with createWorkpool appear here once they have activity.")}
-                    icon={
-                        <svg
-                            aria-hidden="true"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={1.6}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="M4 7h16M4 12h16M4 17h16" />
-                        </svg>
-                    }
+                    icon={<Icon d="M4 7h16M4 12h16M4 17h16" />}
                     testId="pools-empty"
                     title={t("No workpools.")}
                 />

@@ -6,23 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LunoraProvider } from "../src/lunora-provider";
 import { usePaginatedQuery } from "../src/use-paginated-query";
-import { createMockClient } from "./mock-client";
+import { createMockClient, createPaginator } from "./mock-client";
 
 const makeRef = (reference: string): FunctionReference => {
     return { __lunoraRef: reference };
 };
-
-/** Keyset-style backend over a fixed list, cursor = next offset as a string. */
-const makePaginator =
-    (items: string[]) =>
-    (_reference: string, args: unknown): { continueCursor: null | string; isDone: boolean; page: string[] } => {
-        const { paginationOpts } = args as { paginationOpts: { cursor: null | string; numItems: number } };
-        const offset = paginationOpts.cursor ? Number(paginationOpts.cursor) : 0;
-        const end = offset + paginationOpts.numItems;
-        const page = items.slice(offset, end);
-
-        return { continueCursor: end >= items.length ? null : String(end), isDone: end >= items.length, page };
-    };
 
 const Harness = (): ReactElement => {
     const { results, status } = usePaginatedQuery(makeRef("items:list"), {}, { initialNumItems: 2 });
@@ -49,20 +37,10 @@ const advance = async (ms: number): Promise<void> => {
 };
 
 /**
- * `usePaginatedQuery` / `useInfiniteQuery` are the only hooks that write and
- * read the TanStack cache with **no observer** (`fetchQuery` + `getQueryData`,
- * never `useQuery`). query-core collects a query when
- * `!observers.length && fetchStatus === "idle"` — `addObserver -> clearGcTimeout()`
- * is exactly why `useQuery` is immune and these are not. A page that saw no
- * server row change past `gcTime` was therefore evicted while still mounted,
- * blanking the feed back to `LoadingFirstPage` with `loadMore` a permanent
- * no-op, and the hook could not even notice: its cache subscriber filters
- * `event.type !== "updated"`, and eviction emits `"removed"`.
- *
- * `gcTime` here is 30ms rather than the provider's 5 minutes so the eviction
- * window is reachable in a test; nothing else about the path differs. The gc
- * timer is a real `setTimeout` in query-core, so the clock is faked and moved
- * past it rather than waited out.
+ * `usePaginatedQuery` / `useInfiniteQuery` write and read the TanStack cache with **no observer**
+ * (`fetchQuery` + `getQueryData`), so query-core would gc a mounted page after `gcTime`. `gcTime` is
+ * 30ms (not the provider's 5 minutes) to reach that window; the gc timer is a real `setTimeout`, so
+ * the clock is faked and moved past it.
  */
 describe("usePaginatedQuery — cache gc", () => {
     beforeEach(() => {
@@ -76,7 +54,7 @@ describe("usePaginatedQuery — cache gc", () => {
     it("keeps a mounted page's rows past gcTime", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient(makePaginator(["a", "b", "c", "d"]));
+        const mock = createMockClient(createPaginator(["a", "b", "c", "d"]));
         const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: GC_TIME_MS, retry: 0 } } });
         const tree = (
             <LunoraProvider client={mock.asClient} queryClient={queryClient}>
@@ -110,7 +88,7 @@ describe("usePaginatedQuery — cache gc", () => {
     it("releases the page from the cache once the hook unmounts", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient(makePaginator(["a", "b", "c", "d"]));
+        const mock = createMockClient(createPaginator(["a", "b", "c", "d"]));
         const queryClient = new QueryClient({ defaultOptions: { queries: { gcTime: GC_TIME_MS, retry: 0 } } });
 
         const view = render(
@@ -124,9 +102,7 @@ describe("usePaginatedQuery — cache gc", () => {
         expect(screen.getByTestId("results").textContent).toBe("a,b");
         expect(queryClient.getQueryCache().getAll().length).toBeGreaterThan(0);
 
-        // Pinning a page against gc must not turn into a permanent leak: the
-        // hook owns the entry's whole lifecycle, so detach releases it.
-        // The release is the detach itself, not a gc that runs later.
+        // Releasing is the detach itself, not a later gc.
         view.unmount();
 
         expect(queryClient.getQueryCache().getAll()).toHaveLength(0);

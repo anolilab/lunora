@@ -184,14 +184,6 @@ const WITH_LUNORA_CALL_PATTERN = /\b(?:withLunora|withFrameworkWorker|buildFrame
  */
 const DEFAULT_SERVER_ENTRY = "src/server.ts";
 
-/**
- * The default this integration used to carry. Probed only to tell a project that
- * predates the rename WHY its entry is suddenly "not found" — never silently
- * accepted as the entry, because composing at that path is the deploy bug
- * {@link DEFAULT_SERVER_ENTRY} exists to avoid.
- */
-const PREVIOUS_SERVER_ENTRY = "src/worker.ts";
-
 /** Options for the `lunora` integration. */
 interface LunoraIntegrationOptions {
     /**
@@ -282,17 +274,8 @@ const lunora = (options: LunoraIntegrationOptions = {}): AstroIntegrationLike =>
                 const entryPath = fileURLToPath(new URL(serverEntry, root));
 
                 if (!existsSync(entryPath)) {
-                    // The default moved off `src/worker.ts`, so a project that
-                    // predates the move and never set `serverEntry` reaches here
-                    // on EVERY build. "Not found" would be both wrong about the
-                    // cause and unactionable, and the rename is not cosmetic —
-                    // see {@link PREVIOUS_SERVER_ENTRY}.
-                    const renamed = options.serverEntry === undefined && existsSync(fileURLToPath(new URL(PREVIOUS_SERVER_ENTRY, root)));
-
                     warn(
-                        renamed
-                            ? `@lunora/astro: the default server entry is now "${DEFAULT_SERVER_ENTRY}", and this project still composes in "${PREVIOUS_SERVER_ENTRY}". Rename it — \`lunora deploy\` passes a file at that exact path to wrangler positionally, and @astrojs/cloudflare's \`no_bundle\` redirect then uploads it untranspiled — or keep the old name with \`lunora({ serverEntry: "${PREVIOUS_SERVER_ENTRY}" })\`.`
-                            : `@lunora/astro: server entry "${serverEntry}" not found — add it (or point \`lunora({ serverEntry })\` at the right path) and wrap the Astro worker with \`withLunora\`, or \`/_lunora/*\` (Lunora realtime) will be unrouted:\n\n${WITH_LUNORA_SNIPPET}`,
+                        `@lunora/astro: server entry "${serverEntry}" not found — add it (or point \`lunora({ serverEntry })\` at the right path) and wrap the Astro worker with \`withLunora\`, or \`/_lunora/*\` (Lunora realtime) will be unrouted:\n\n${WITH_LUNORA_SNIPPET}`,
                     );
 
                     return;

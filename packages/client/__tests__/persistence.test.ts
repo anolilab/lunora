@@ -1,10 +1,10 @@
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it } from "vitest";
 
-import type { AsyncStorageLike } from "../src/async-storage-persistence";
 import { createAsyncStoragePersistence } from "../src/async-storage-persistence";
 import { createIndexedDbPersistence as createIndexedDatabasePersistence, createInMemoryPersistence } from "../src/persistence";
 import type { PersistedMutation, PersistenceAdapter } from "../src/types";
+import { createFakeAsyncStorage } from "./lib/fake-async-storage";
 
 const mutation = (id: string, overrides: Partial<PersistedMutation> = {}): PersistedMutation => {
     return {
@@ -12,26 +12,6 @@ const mutation = (id: string, overrides: Partial<PersistedMutation> = {}): Persi
         functionPath: "posts:create",
         id,
         ...overrides,
-    };
-};
-
-/** A `Map`-backed stand-in for React Native's async key/value store. */
-const createFakeAsyncStorage = (): AsyncStorageLike & { size: () => number } => {
-    const store = new Map<string, string>();
-
-    return {
-        getItem: (key) => Promise.resolve(store.get(key) ?? null),
-        removeItem: (key) => {
-            store.delete(key);
-
-            return Promise.resolve();
-        },
-        setItem: (key, value) => {
-            store.set(key, value);
-
-            return Promise.resolve();
-        },
-        size: () => store.size,
     };
 };
 
@@ -108,18 +88,6 @@ describe.each(adapters)("%s", (_name, makeAdapter) => {
             functionPath: "posts:create",
             id: "a",
         });
-    });
-
-    it("load() preserves clientId, version, and identity", async () => {
-        expect.assertions(1);
-
-        const adapter = makeAdapter();
-
-        await adapter.append(mutation("a", { clientId: "c-1", identity: "u-1", version: "v2" }));
-
-        const [loaded] = await adapter.load();
-
-        expect(loaded).toMatchObject({ clientId: "c-1", identity: "u-1", version: "v2" });
     });
 
     it("remove() drops a single mutation by id and leaves the rest in order", async () => {

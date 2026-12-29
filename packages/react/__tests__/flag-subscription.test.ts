@@ -18,14 +18,7 @@ const layoutSchema = schemaOf((value) => {
     return typeof columns === "number" ? { value: { columns, wide: columns > 2 } } : { issues: [{ message: "columns must be a number" }] };
 });
 
-const deferred = (): { promise: Promise<SchemaResult>; resolve: (result: SchemaResult) => void } => {
-    let resolve!: (result: SchemaResult) => void;
-    const promise = new Promise<SchemaResult>((_resolve) => {
-        resolve = _resolve;
-    });
-
-    return { promise, resolve };
-};
+const deferred = () => Promise.withResolvers<SchemaResult>();
 
 type FlagClient = Parameters<typeof subscribeFlag>[0];
 type FlagValue = Parameters<Parameters<FlagClient["subscribe"]>[2]>[0];

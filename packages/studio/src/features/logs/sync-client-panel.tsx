@@ -13,9 +13,6 @@ import { useT } from "../../i18n/i18n-context";
 /** How often the snapshot is re-read. `client.debug()` is pull-only and allocation-cheap. */
 const POLL_INTERVAL_MS = 2000;
 
-/** Socket states that should read as healthy. */
-const HEALTHY_WS_STATES = new Set(["open"]);
-
 interface SyncClientPanelProps {
     /**
      * Injectable snapshot reader, used by tests to feed a canned
@@ -48,16 +45,8 @@ const SyncClientPanel = ({ read }: SyncClientPanelProps): ReactElement => {
     const t = useT();
     const client = useStudioClient();
 
-    // `client.debug()` is a synchronous read of in-memory state, but it rides the
-    // studio's one data primitive anyway so the panel gets the same polling, suspense
-    // and error behaviour as every other panel. Passed as a plain reference (not an
-    // inline literal) so it stays opaque to the query-key exhaustive-deps lint — the
-    // key encodes the real input, which is just "which reader".
-    // `useClientQuery` wants a promise-returning fetcher; the read itself is
-    // synchronous, so resolve it rather than marking the arrow `async` for nothing.
-    // Kept as a plain reference (not an inline literal) so it stays opaque to the
-    // query-key exhaustive-deps lint — the key already encodes the real input. No
-    // `useCallback`: React Compiler memoizes it.
+    // The synchronous `client.debug()` read is wrapped in a promise to share `useClientQuery`'s polling and
+    // error handling. A plain reference (not an inline literal) keeps it out of the query-key deps lint.
     const sample = (): Promise<ClientDebugSnapshot> => Promise.resolve(read ? read() : client.debug());
 
     const { data: snapshot, poll } = useClientQuery<ClientDebugSnapshot>(["lunora-studio", "sync-client-debug", read ? "injected" : "live"], sample);
@@ -109,7 +98,7 @@ const SyncClientPanel = ({ read }: SyncClientPanelProps): ReactElement => {
                                 <TableRow key={shard.shardKey ?? "__default__"}>
                                     <TableCell>{shard.shardKey ?? t("(default)")}</TableCell>
                                     <TableCell>
-                                        <Badge variant={HEALTHY_WS_STATES.has(shard.wsState) ? "default" : "secondary"}>{shard.wsState}</Badge>
+                                        <Badge variant={shard.wsState === "open" ? "default" : "secondary"}>{shard.wsState}</Badge>
                                     </TableCell>
                                     {/* The number to check first when an optimistic overlay won't clear. */}
                                     <TableCell>{shard.confirmedMutationWatermark}</TableCell>

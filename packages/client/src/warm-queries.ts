@@ -1,14 +1,11 @@
 import { MAX_SUBSCRIPTIONS_PER_SOCKET } from "@lunora/wire";
 
-import { DEFAULT_MAX_WARM_QUERIES } from "./client-tuning";
+import { DEFAULT_MAX_WARM_QUERIES, MAX_TIMER_DELAY_MS } from "./client-tuning";
 import { connectionKey } from "./connection-state";
 import type { SubscriptionState } from "./subscription";
 
-/** The longest delay `setTimeout` honours; a longer one fires at once, which would retain nothing. */
-const MAX_TIMER_MS = 2_147_483_647;
-
 /** A usable retention window: a finite, positive number of milliseconds, capped at what a timer can hold, else `0` (no retention). */
-const warmWindow = (ms: number | undefined): number => (ms !== undefined && Number.isFinite(ms) && ms > 0 ? Math.min(ms, MAX_TIMER_MS) : 0);
+const warmWindow = (ms: number | undefined): number => (ms !== undefined && Number.isFinite(ms) && ms > 0 ? Math.min(ms, MAX_TIMER_DELAY_MS) : 0);
 
 /** How many queries may stay warm at once: a finite option rounded down to at least 1, else the default. */
 const warmQueryCap = (max: number | undefined): number => (Number.isFinite(max) ? Math.max(1, Math.floor(max as number)) : DEFAULT_MAX_WARM_QUERIES);

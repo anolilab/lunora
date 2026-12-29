@@ -1,6 +1,5 @@
 /**
- * Tiny client for the studio's local policy-scaffold endpoint (plan 025
- * Item 3) — the RLS sibling of {@link ./schema-edit}. Like the schema editor it
+ * Tiny client for the studio's local policy-scaffold endpoint — the RLS sibling of {@link ./schema-edit}. Like the schema editor it
  * is NOT a worker admin RPC: it talks to the dev host (the `@lunora/vite`
  * middleware or the `lunora dev` studio server) over a same-origin `fetch`, and
  * the host writes a new policy stub (or appends `.use(rls(...))` to a procedure)

@@ -3,14 +3,32 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
     CAPTCHA_HEADER,
     captchaHeaders,
+    createAnonymousController,
+    createConsentController,
+    createEmailOtpController,
+    createForgotPasswordController,
+    createFormController,
+    createMagicLinkController,
+    createPhoneVerifyController,
+    createThemeModeController,
+    DEFAULT_LOCALIZATION,
     dismissToast,
     getToasts,
+    isSafeRedirect,
     LAST_LOGIN_METHOD_COOKIE,
+    passwordRequirements,
+    passwordScore,
+    promptOneTap,
     pushToast,
+    readFieldPrefill,
     readLastLoginMethod,
     resetToasts,
+    resolveContext,
+    scopeLabels,
     setCaptchaToken,
+    signInWithSocial,
     subscribeToasts,
+    validatePassword,
 } from "../../src/core";
 
 // One cross-suite teardown hook, deliberately at the top level.
@@ -118,8 +136,6 @@ describe("prefill vs the user", () => {
     it("does not let a late prefill overwrite what the user typed", async () => {
         expect.assertions(2);
 
-        const { createFormController, resolveContext } = await import("../../src/core");
-
         let release: (value: { name: string }) => void = () => {};
         const prefilled = new Promise<{ name: string }>((resolve) => {
             release = resolve;
@@ -160,19 +176,15 @@ describe("prefill vs the user", () => {
 });
 
 describe("redirectTo", () => {
-    it("accepts a same-origin path", async () => {
+    it("accepts a same-origin path", () => {
         expect.assertions(2);
-
-        const { isSafeRedirect } = await import("../../src/core");
 
         expect(isSafeRedirect("/accept-invitation?invitationId=1")).toBe(true);
         expect(isSafeRedirect("/settings")).toBe(true);
     });
 
-    it("rejects anything that could leave the origin", async () => {
+    it("rejects anything that could leave the origin", () => {
         expect.assertions(6);
-
-        const { isSafeRedirect } = await import("../../src/core");
 
         // An unvalidated `redirectTo` is an open redirect: a phishing link sends
         // the victim through the real sign-in and hands them to the attacker.
@@ -186,10 +198,8 @@ describe("redirectTo", () => {
         expect(isSafeRedirect("")).toBe(false);
     });
 
-    it("rejects a path carrying a control character", async () => {
+    it("rejects a path carrying a control character", () => {
         expect.assertions(1);
-
-        const { isSafeRedirect } = await import("../../src/core");
 
         expect(isSafeRedirect("/ok\nSet-Cookie: x=1")).toBe(false);
     });
@@ -203,8 +213,6 @@ describe("redirectTo reaches every sign-in transport", () => {
 
     it("passes an on-origin redirectTo as the social callbackURL", async () => {
         expect.assertions(1);
-
-        const { resolveContext, signInWithSocial } = await import("../../src/core");
 
         globalThis.history.pushState({}, "", "/sign-in?redirectTo=%2Finvite%2Fxyz");
 
@@ -221,8 +229,6 @@ describe("redirectTo reaches every sign-in transport", () => {
 
     it("falls back to the configured default when redirectTo would leave the origin", async () => {
         expect.assertions(1);
-
-        const { resolveContext, signInWithSocial } = await import("../../src/core");
 
         // Built rather than a literal query string: an off-origin `redirectTo` is
         // exactly what `resolveAfterSignIn` must refuse to honour.
@@ -245,8 +251,6 @@ describe("redirectTo reaches every sign-in transport", () => {
     it("passes an on-origin redirectTo as the magic-link callbackURL", async () => {
         expect.assertions(1);
 
-        const { createMagicLinkController, resolveContext } = await import("../../src/core");
-
         globalThis.history.pushState({}, "", "/sign-in?redirectTo=%2Finvite%2Fxyz");
 
         const magicLink = vi.fn(() => Promise.resolve({ data: {}, error: null }));
@@ -265,8 +269,6 @@ describe("redirectTo reaches every sign-in transport", () => {
 
     it("passes an on-origin redirectTo as the One Tap callbackURL", async () => {
         expect.assertions(1);
-
-        const { promptOneTap, resolveContext } = await import("../../src/core");
 
         globalThis.history.pushState({}, "", "/sign-in?redirectTo=%2Finvite%2Fxyz");
 
@@ -289,8 +291,6 @@ describe("redirectTo reaches every sign-in transport", () => {
      */
     it("navigates email-OTP sign-in to the on-origin redirectTo", async () => {
         expect.assertions(1);
-
-        const { createEmailOtpController, resolveContext } = await import("../../src/core");
 
         globalThis.history.pushState({}, "", `/auth/email-otp?${new URLSearchParams({ redirectTo: "/invite/xyz" }).toString()}`);
 
@@ -318,8 +318,6 @@ describe("redirectTo reaches every sign-in transport", () => {
     it("navigates anonymous sign-in to the on-origin redirectTo", async () => {
         expect.assertions(1);
 
-        const { createAnonymousController, resolveContext } = await import("../../src/core");
-
         globalThis.history.pushState({}, "", "/sign-in?redirectTo=%2Finvite%2Fxyz");
 
         const replace = vi.fn();
@@ -336,8 +334,6 @@ describe("redirectTo reaches every sign-in transport", () => {
 
     it("navigates phone-OTP sign-in to the on-origin redirectTo", async () => {
         expect.assertions(1);
-
-        const { createPhoneVerifyController, resolveContext } = await import("../../src/core");
 
         globalThis.history.pushState({}, "", `/auth/phone?${new URLSearchParams({ redirectTo: "/invite/xyz" }).toString()}`);
 
@@ -365,8 +361,6 @@ describe("redirectTo reaches every sign-in transport", () => {
     it("sends a phone code to a corrected number inside the cooldown, but not a repeat of the same one", async () => {
         expect.assertions(3);
 
-        const { createPhoneVerifyController, resolveContext } = await import("../../src/core");
-
         const sendOtp = vi.fn(() => Promise.resolve({ data: {}, error: null }));
         const context = resolveContext({
             authClient: { getSession: vi.fn(), phoneNumber: { sendOtp, verify: vi.fn() } } as never,
@@ -390,8 +384,6 @@ describe("redirectTo reaches every sign-in transport", () => {
 
     it("keeps an in-flight phone send's status when a refused repeat arrives", async () => {
         expect.assertions(1);
-
-        const { createPhoneVerifyController, resolveContext } = await import("../../src/core");
 
         const completions: (() => void)[] = [];
         const sendOtp = vi.fn(
@@ -428,8 +420,6 @@ describe("redirectTo reaches every sign-in transport", () => {
     it("falls back to the configured default on a client-side door when redirectTo would leave the origin", async () => {
         expect.assertions(1);
 
-        const { createAnonymousController, resolveContext } = await import("../../src/core");
-
         const offOrigin = new URLSearchParams({ redirectTo: "https://evil.example" });
 
         globalThis.history.pushState({}, "", `/sign-in?${offOrigin.toString()}`);
@@ -465,10 +455,8 @@ const stubLocationAssign = (): ReturnType<typeof vi.fn> => {
 };
 
 describe("oauth-provider consent", () => {
-    it("labels known scopes and shows unknown ones verbatim", async () => {
+    it("labels known scopes and shows unknown ones verbatim", () => {
         expect.assertions(2);
-
-        const { scopeLabels } = await import("../../src/core");
 
         expect(scopeLabels("openid profile email")).toStrictEqual(["Your identity", "Your name and picture", "Your email address"]);
         // Hiding a scope it can't describe would mean consenting to something
@@ -476,10 +464,8 @@ describe("oauth-provider consent", () => {
         expect(scopeLabels("openid billing:write")).toStrictEqual(["Your identity", "billing:write"]);
     });
 
-    it("treats an absent scope string as no scopes", async () => {
+    it("treats an absent scope string as no scopes", () => {
         expect.assertions(2);
-
-        const { scopeLabels } = await import("../../src/core");
 
         expect(scopeLabels()).toStrictEqual([]);
         expect(scopeLabels("   ")).toStrictEqual([]);
@@ -487,8 +473,6 @@ describe("oauth-provider consent", () => {
 
     it("never auto-accepts, and refuses to redirect without a destination", async () => {
         expect.assertions(3);
-
-        const { createConsentController, resolveContext } = await import("../../src/core");
 
         const consent = vi.fn(() => Promise.resolve({ data: {}, error: null }));
         const replace = vi.fn();
@@ -527,8 +511,6 @@ describe("oauth-provider consent", () => {
     it("hands the absolute consent redirectURI to the browser, not the framework router", async () => {
         expect.assertions(2);
 
-        const { createConsentController, resolveContext } = await import("../../src/core");
-
         const assign = stubLocationAssign();
         const replace = vi.fn();
         const context = resolveContext({
@@ -561,8 +543,6 @@ describe("oauth-provider consent", () => {
 
     it("routes an in-app consent redirect path through the framework router", async () => {
         expect.assertions(2);
-
-        const { createConsentController, resolveContext } = await import("../../src/core");
 
         const assign = stubLocationAssign();
         const replace = vi.fn();
@@ -602,8 +582,6 @@ describe("oauth-provider consent", () => {
     ])("refuses to hand %j to the browser", async (redirectURI: string) => {
         expect.assertions(3);
 
-        const { createConsentController, resolveContext } = await import("../../src/core");
-
         const assign = stubLocationAssign();
         const replace = vi.fn();
         const context = resolveContext({
@@ -639,10 +617,8 @@ describe("oauth-provider consent", () => {
 });
 
 describe("password policy", () => {
-    it("reports only the rules the policy asks for", async () => {
+    it("reports only the rules the policy asks for", () => {
         expect.assertions(2);
-
-        const { DEFAULT_LOCALIZATION, passwordRequirements } = await import("../../src/core");
 
         // A checklist should describe what is required here, not everything a
         // password could theoretically be.
@@ -650,20 +626,17 @@ describe("password policy", () => {
         expect(passwordRequirements("abc", DEFAULT_LOCALIZATION, { requireDigit: true, requireUppercase: true })).toHaveLength(3);
     });
 
-    it("keeps the score in step with the checklist", async () => {
+    it("keeps the score in step with the checklist", () => {
         expect.assertions(2);
 
-        const { DEFAULT_LOCALIZATION, passwordRequirements, passwordScore } = await import("../../src/core");
         const policy = { requireDigit: true, requireUppercase: true };
 
         expect(passwordScore(passwordRequirements("abcdefgh", DEFAULT_LOCALIZATION, policy))).toBeCloseTo(1 / 3);
         expect(passwordScore(passwordRequirements("Abcdefg1", DEFAULT_LOCALIZATION, policy))).toBe(1);
     });
 
-    it("honours a server-matched minimum instead of a hard-coded one", async () => {
+    it("honours a server-matched minimum instead of a hard-coded one", () => {
         expect.assertions(2);
-
-        const { DEFAULT_LOCALIZATION, validatePassword } = await import("../../src/core");
 
         // A UI minimum that disagrees with the server's either rejects passwords
         // the server would take, or defers the rejection to a round-trip.
@@ -671,18 +644,15 @@ describe("password policy", () => {
         expect(validatePassword("abcdef", DEFAULT_LOCALIZATION, { minLength: 12 })).toContain("12");
     });
 
-    it("rejects an over-long password before the server has to", async () => {
+    it("rejects an over-long password before the server has to", () => {
         expect.assertions(1);
-
-        const { DEFAULT_LOCALIZATION, validatePassword } = await import("../../src/core");
 
         expect(validatePassword("a".repeat(200), DEFAULT_LOCALIZATION, {})).toContain("128");
     });
 });
 
 describe("forgot-password transport", () => {
-    const build = async (method?: "link" | "otp") => {
-        const { createForgotPasswordController, resolveContext } = await import("../../src/core");
+    const build = (method?: "link" | "otp") => {
         const requestPasswordReset = vi.fn(() => Promise.resolve({ data: {}, error: null }));
         const sendVerificationOtp = vi.fn(() => Promise.resolve({ data: {}, error: null }));
         const context = resolveContext({
@@ -697,7 +667,7 @@ describe("forgot-password transport", () => {
     it("mails a link by default", async () => {
         expect.assertions(2);
 
-        const { controller, requestPasswordReset, sendVerificationOtp } = await build();
+        const { controller, requestPasswordReset, sendVerificationOtp } = build();
 
         controller.actions.setField("email", "ada@example.com");
         await controller.actions.submit();
@@ -711,7 +681,7 @@ describe("forgot-password transport", () => {
 
         // Calling /request-password-reset in an OTP-configured app answers
         // "Reset password isn't enabled", which names neither cause nor fix.
-        const { controller, requestPasswordReset, sendVerificationOtp } = await build("otp");
+        const { controller, requestPasswordReset, sendVerificationOtp } = build("otp");
 
         controller.actions.setField("email", "ada@example.com");
         await controller.actions.submit();
@@ -722,10 +692,8 @@ describe("forgot-password transport", () => {
 });
 
 describe("url prefill", () => {
-    it("never prefills a password, whatever the URL says", async () => {
+    it("never prefills a password, whatever the URL says", () => {
         expect.assertions(2);
-
-        const { readFieldPrefill } = await import("../../src/core");
 
         // A password in a query string lands in history, in the referrer of
         // every outbound link, and in any log that records URLs.
@@ -787,10 +755,9 @@ describe("captcha endpoint filter", () => {
 });
 
 describe("theme mode", () => {
-    it("applies a remembered preference, so the page matches the control", async () => {
+    it("applies a remembered preference, so the page matches the control", () => {
         expect.assertions(1);
 
-        const { createThemeModeController } = await import("../../src/core");
         const applied: string[] = [];
 
         vi.stubGlobal("localStorage", { getItem: () => "dark", setItem: vi.fn() });
@@ -807,10 +774,9 @@ describe("theme mode", () => {
         expect(applied).toStrictEqual(["dark"]);
     });
 
-    it("does not write a theme it merely defaulted to", async () => {
+    it("does not write a theme it merely defaulted to", () => {
         expect.assertions(1);
 
-        const { createThemeModeController } = await import("../../src/core");
         const applied: string[] = [];
 
         vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });

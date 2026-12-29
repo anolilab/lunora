@@ -10,6 +10,7 @@ import { formatLogFields } from "../../../../../shared/log-fields";
 import ErrorAlert from "../../components/error-alert";
 import { Badge } from "../../components/ui/badge";
 import { EmptyState } from "../../components/ui/empty-state";
+import { Icon } from "../../components/ui/icon";
 import { useAdminQuery } from "../../hooks/use-admin-query";
 import useOpenTrace from "../../hooks/use-open-trace";
 import { useShardKey } from "../../hooks/use-shard-key";
@@ -17,6 +18,7 @@ import { useT } from "../../i18n/i18n-context";
 import type { LogEntry, LogLevel, RequestLogEntry, RequestLogQuery, RequestOutcome } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { recordShard, useShardScope } from "../../lib/shard-history";
+import { toggleInSet } from "../../lib/utils";
 import flooredRectObserver from "../../lib/virtual-rect";
 import { ArchiveFeed } from "./archive-feed";
 import type { BadgeVariant } from "./log-level-variant";
@@ -98,12 +100,7 @@ interface LogRowProps {
     readonly start: number;
 }
 
-/**
- * One absolutely-positioned virtualized log row. Extracted into its own
- * component so its per-row `style` (which carries the dynamic `translateY`
- * offset) is a `useMemo`-stable reference — keeping the hot map body free of
- * fresh inline objects.
- */
+/** One absolutely-positioned virtualized log row. */
 const LogRow = ({ entry, index, measureRef, onOpenTrace, start }: LogRowProps): ReactElement => {
     const style = { ...ROW_BASE_STYLE, transform: `translateY(${String(start)}px)` };
 
@@ -207,8 +204,6 @@ const entriesOf = <T,>(result: unknown): T[] => {
 
     return Array.isArray(entries) ? (entries as T[]) : [];
 };
-
-/** Which feed the panel shows: the durable per-request log, or the in-memory error buffer. */
 
 /**
  * Build the server-side `getRequestLog` filter args, dropping empty fields so an
@@ -485,17 +480,7 @@ export const LogsPanel = ({ initialShardKey }: LogsPanelProps): ReactElement => 
 
     // Toggle one level in/out of the allow-set without mutating the prior set.
     const toggleLevel = (level: LogLevel): void => {
-        setLevelFilter((previous) => {
-            const next = new Set(previous);
-
-            if (next.has(level)) {
-                next.delete(level);
-            } else {
-                next.add(level);
-            }
-
-            return next;
-        });
+        setLevelFilter((previous) => toggleInSet(previous, level));
     };
 
     const onLogPathChange = (event: ChangeEvent<HTMLInputElement>): void => {
@@ -595,19 +580,7 @@ export const LogsPanel = ({ initialShardKey }: LogsPanelProps): ReactElement => 
                     {readout === "empty" && (
                         <EmptyState
                             description={t("Function and request logs for this shard show up here as your app handles traffic.")}
-                            icon={
-                                <svg
-                                    aria-hidden="true"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth={1.6}
-                                    viewBox="0 0 24 24"
-                                >
-                                    <path d="M4 5h16M4 12h16M4 19h10" />
-                                </svg>
-                            }
+                            icon={<Icon d="M4 5h16M4 12h16M4 19h10" />}
                             testId="lg-empty"
                             title={t("No logs.")}
                         />

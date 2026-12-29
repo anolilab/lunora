@@ -89,7 +89,7 @@ formatted, so `--check` and `prettier --check` agree).
 
 ```bash
 pnpm --filter "@lunora/auth-ui" run sync:registry         # write the payloads
-pnpm --filter "@lunora/auth-ui" run sync:registry:check   # fail on drift (CI)
+pnpm run lint:registry:sync                               # fail on drift (CI)
 ```
 
 **Edit `src/`, never `registry/auth-ui-*/`.** The drift check runs in the Lint

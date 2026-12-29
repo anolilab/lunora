@@ -1,39 +1,13 @@
 import { Injector, provideZonelessChangeDetection, signal } from "@angular/core";
 import { TestBed } from "@angular/core/testing";
-import type { FunctionReference, LunoraClient, SubscriptionError } from "@lunora/client";
+import type { FunctionReference, SubscriptionError } from "@lunora/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { subscription } from "../src/subscription";
-import { createFakeClient, createFakeDestroyRef } from "./fake-client";
+import { createFakeClient, createFakeDestroyRef, trackSubscribeOrder } from "./fake-client";
 
 const streamRef = { __lunoraRef: "events:stream" } as FunctionReference;
 const NEEDS_INJECTOR_RE = /pass `injector` alongside `destroyRef`/u;
-
-/**
- * Wraps `client.subscribe` with an order log of `subscribe:<args>` /
- * `unsubscribe:<args>` entries, in call order — the direct way to prove
- * teardown-before-reopen (not just "eventually true after the fact"), without
- * touching the shared `fake-client.ts` helper.
- */
-const trackSubscribeOrder = (client: LunoraClient): string[] => {
-    const events: string[] = [];
-    const original = client.subscribe.bind(client);
-
-    vi.spyOn(client, "subscribe").mockImplementation((...callArgs: Parameters<typeof original>) => {
-        const argsKey = JSON.stringify(callArgs[1]);
-
-        events.push(`subscribe:${argsKey}`);
-
-        const unsubscribe = original(...callArgs);
-
-        return () => {
-            events.push(`unsubscribe:${argsKey}`);
-            unsubscribe();
-        };
-    });
-
-    return events;
-};
 
 describe(subscription, () => {
     it("data is undefined before any push, then updates on every push", () => {
@@ -126,7 +100,7 @@ describe(subscription, () => {
     });
 });
 
-describe("subscription — reactive args (plan 340)", () => {
+describe("subscription — reactive args", () => {
     beforeEach(() => {
         TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection()] });
     });

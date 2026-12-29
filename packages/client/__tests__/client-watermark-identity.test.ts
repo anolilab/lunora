@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
+import { jsonResponse } from "./lib/harness";
 
 // --- Test doubles -------------------------------------------------------------
 // Minimal WebSocket stub: these tests only exercise `callMutator` (plain fetch)
@@ -33,12 +34,6 @@ class NoopWebSocket {
     // eslint-disable-next-line class-methods-use-this -- test double: the real WebSocket instance API, unused here
     public close(): void {}
 }
-
-const jsonResponse = (body: unknown): Response =>
-    Response.json(body, {
-        headers: { "content-type": "application/json" },
-        status: 200,
-    });
 
 describe("lunoraClient — mutation watermark scoped by identity (plan 316)", () => {
     it("acks under identity A, drops under identity B, and recovers on switching back to A", async () => {

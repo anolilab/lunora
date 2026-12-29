@@ -67,15 +67,10 @@ const MAGIC_SIGNATURES: ReadonlyArray<ReadonlyArray<MagicRun>> = [
 ];
 
 /**
- * Sniffs the first bytes of a file for a known image format's magic number,
- * for the case `file.type` is empty — a drag-and-drop from some file managers,
- * a camera-roll export, anything the OS's extension-to-MIME table has no entry
- * for. An empty `type` used to bypass the check entirely, letting arbitrary
- * bytes through under any file name.
+ * Sniffs a file's magic number for when `file.type` is empty (some drag-and-drop
+ * and camera-roll files), so an empty type never lets arbitrary bytes through.
  *
- * This is still only a client-side courtesy, exactly like the `ACCEPTED_TYPES`
- * check it extends: the server must re-validate every upload regardless of
- * what either check reports.
+ * Only a client-side courtesy: the server must re-validate every upload.
  */
 const sniffImageType = async (file: File): Promise<boolean> => {
     const header = new Uint8Array(await file.slice(0, 16).arrayBuffer());
@@ -85,13 +80,33 @@ const sniffImageType = async (file: File): Promise<boolean> => {
 };
 
 /**
- * Whether a picked file passes the client-side image check: accept-list when
- * the browser reports a type, magic-byte sniff when it doesn't. Shared by the
- * avatar and organization-logo controllers so the empty-`type` handling can't
- * drift between the two copies again — see {@link sniffImageType}'s docblock
- * for why an empty `type` isn't a green light.
+ * Whether a picked file passes the client-side image check: accept-list when the
+ * browser reports a type, magic-byte sniff when it doesn't.
  */
 const isAcceptedImage = async (file: File): Promise<boolean> => (file.type === "" ? sniffImageType(file) : ACCEPTED_TYPES.has(file.type));
+
+/** An error to show for the picked file, or the app's uploader when the file can be sent to it. */
+const checkImageUpload = async (context: ControllerContext, file: File): Promise<{ error: string } | { upload: (file: File) => Promise<string> }> => {
+    const { upload } = context.avatar;
+
+    if (upload === undefined) {
+        return { error: context.localization.avatarNoUploader };
+    }
+
+    const maxSize = context.avatar.maxSize ?? Number.POSITIVE_INFINITY;
+
+    // Check before uploading, not after: the point of a client-side cap is to not
+    // spend the user's bandwidth discovering it.
+    if (file.size > maxSize) {
+        return { error: `${context.localization.avatarTooLarge} (${megabytes(maxSize)})` };
+    }
+
+    if (!(await isAcceptedImage(file))) {
+        return { error: context.localization.avatarWrongType };
+    }
+
+    return { upload };
+};
 
 const createAvatarUploadController = (context: ControllerContext, options: { initialImage?: string } = {}): AvatarUploadController => {
     const store = createStore<AvatarUploadState>({ imageUrl: options.initialImage, status: "idle" });
@@ -119,30 +134,10 @@ const createAvatarUploadController = (context: ControllerContext, options: { ini
                 }
             },
             upload: async (file: File) => {
-                const { upload } = context.avatar;
+                const checked = await checkImageUpload(context, file);
 
-                if (upload === undefined) {
-                    store.update({ error: context.localization.avatarNoUploader, status: "error" });
-
-                    return;
-                }
-
-                const maxSize = context.avatar.maxSize ?? Number.POSITIVE_INFINITY;
-
-                // Check before uploading, not after: the point of a client-side cap
-                // is to not spend the user's bandwidth discovering it.
-                if (file.size > maxSize) {
-                    store.update({ error: `${context.localization.avatarTooLarge} (${megabytes(maxSize)})`, status: "error" });
-
-                    return;
-                }
-
-                // An empty `type` isn't a green light — it's the browser saying it
-                // doesn't know, which happens for real image files often enough
-                // (some file managers' drag-and-drop, camera-roll exports) that
-                // sniffing the bytes beats either trusting or rejecting blindly.
-                if (!(await isAcceptedImage(file))) {
-                    store.update({ error: context.localization.avatarWrongType, status: "error" });
+                if ("error" in checked) {
+                    store.update({ error: checked.error, status: "error" });
 
                     return;
                 }
@@ -154,7 +149,7 @@ const createAvatarUploadController = (context: ControllerContext, options: { ini
                 store.update({ error: undefined, status: "submitting" });
 
                 try {
-                    await save(await upload(file), "success");
+                    await save(await checked.upload(file), "success");
                 } catch (error) {
                     context.onError?.(error);
                     store.update({ error: mapAuthError(error, context.localization, context.localization.avatarUploadFailed), status: "error" });
@@ -168,4 +163,4 @@ const createAvatarUploadController = (context: ControllerContext, options: { ini
 };
 
 export type { AvatarUploadActions, AvatarUploadController, AvatarUploadState };
-export { ACCEPT_ATTRIBUTE, ACCEPTED_TYPES, createAvatarUploadController, isAcceptedImage };
+export { ACCEPT_ATTRIBUTE, ACCEPTED_TYPES, checkImageUpload, createAvatarUploadController };

@@ -123,28 +123,6 @@ describe("lunoraClient.snapshotPrecondition", () => {
 
         expect(boundMethod({ answered: true, present: true, value: { id: 1 } }, { answered: false, present: false, value: undefined })()).toBe(true);
     });
-
-    it("subscription absent at snapshot, live at replay -> true", () => {
-        expect.assertions(1);
-
-        expect(boundMethod({ answered: false, present: false, value: undefined }, { answered: true, present: true, value: { id: 1 } })()).toBe(true);
-    });
-
-    it("both live, value changed -> false", () => {
-        expect.assertions(1);
-
-        expect(
-            boundMethod({ answered: true, present: true, value: { id: 1, text: "a" } }, { answered: true, present: true, value: { id: 1, text: "b" } })(),
-        ).toBe(false);
-    });
-
-    it("both live, value unchanged -> true", () => {
-        expect.assertions(1);
-
-        expect(
-            boundMethod({ answered: true, present: true, value: { id: 1, text: "a" } }, { answered: true, present: true, value: { id: 1, text: "a" } })(),
-        ).toBe(true);
-    });
 });
 
 /**

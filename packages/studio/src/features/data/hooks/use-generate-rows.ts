@@ -29,16 +29,6 @@ const extractId = (row: Record<string, unknown>): string => {
 };
 
 /**
- * Everything the "Generate rows" dialog and its trigger need.
- *
- * The hook fetches column metadata from `describeTable` and FK pools from
- * `readTablePage` lazily (when the dialog opens), then routes generated rows
- * through the bulk `importShard` admin RPC — the same batch path the
- * Export/Import panel uses. All state is local to this hook; the data browser
- * refresh is the caller's responsibility after a successful insert.
- */
-
-/**
  * Outcome of one `insertBatch` call. A bare `string | undefined` (the original
  * `writeRow`-loop contract) can't distinguish "every row inserted" from "every
  * row skipped as an id conflict" — both have no `error` — so the caller needs
@@ -219,11 +209,9 @@ const useGenerateRows = (onRefresh: () => void): UseGenerateRowsModel => {
 
             const outcome = composeInsertOutcome(result);
 
-            if (outcome.error !== undefined) {
-                return outcome;
+            if (outcome.error === undefined) {
+                onRefresh();
             }
-
-            onRefresh();
 
             return outcome;
         } catch (error_) {

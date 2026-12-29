@@ -59,20 +59,22 @@ const coverage = {
  */
 const runWorkerd = process.env.LUNORA_WORKERD_TESTS === "1";
 
+const mocksProject = {
+    extends: true as const,
+    test: {
+        environment: "node",
+        exclude: ["__tests__/workerd/**"],
+        include: ["__tests__/**/*.test.ts"],
+        name: "mocks",
+    },
+};
+
 export default defineConfig({
     test: {
         coverage,
         projects: runWorkerd
             ? [
-                  {
-                      extends: true,
-                      test: {
-                          environment: "node",
-                          exclude: ["__tests__/workerd/**"],
-                          include: ["__tests__/**/*.test.ts"],
-                          name: "mocks",
-                      },
-                  },
+                  mocksProject,
                   {
                       extends: true,
                       plugins: [
@@ -89,16 +91,6 @@ export default defineConfig({
                       },
                   },
               ]
-            : [
-                  {
-                      extends: true,
-                      test: {
-                          environment: "node",
-                          exclude: ["__tests__/workerd/**"],
-                          include: ["__tests__/**/*.test.ts"],
-                          name: "mocks",
-                      },
-                  },
-              ],
+            : [mocksProject],
     },
 });

@@ -1,58 +1,29 @@
 import type { DestroyRef, Signal } from "@angular/core";
 import { computed, signal } from "@angular/core";
-import type { FunctionReference, LunoraClient, OptimisticMessage, SubscriptionError, SubscriptionErrorCallback } from "@lunora/client";
-import { maxSeq, reconcileOptimistic } from "@lunora/client";
+import type {
+    AgentApprovalGrant,
+    AgentApprovalGrantsReference,
+    AgentApprovalReference,
+    AgentApprovalTarget,
+    AgentDeclineSecretReference,
+    AgentMessagesReference,
+    AgentRevokeApprovalGrantReference,
+    AgentSupplySecretReference,
+    AgentThreadReference,
+    AgentTokenStreamReference,
+    FunctionReference,
+    LunoraClient,
+    OptimisticMessage,
+    SubscriptionError,
+    SubscriptionErrorCallback,
+} from "@lunora/client";
+import { maxSeq, mergeOptimistic, reconcileOptimistic } from "@lunora/client";
 
 import { createStreamingText } from "../../../shared/streaming-text";
-import type { AgentChatMessage, AgentLiveEvent, AgentThreadRecord, AgentThreadStatus } from "./agent";
+import type { AgentChatMessage, AgentThreadRecord, AgentThreadStatus } from "./agent";
 import { resolveLunoraClient } from "./client";
 import { stream } from "./stream";
 import { subscription } from "./subscription";
-
-/** The `agents:agentMessages` reference — live durable thread history. */
-type AgentMessagesReference = FunctionReference<"query", { key: string; limit?: number }, ReadonlyArray<Record<string, unknown>>>;
-
-/** The `agents:agentResolveApproval` reference — resolves a human-in-the-loop tool approval. */
-type AgentApprovalReference = FunctionReference<
-    "mutation",
-    { approvalSlot: string; decision: "approve" | "approve_for_thread" | "reject"; instanceId: string; note?: string; threadKey: string; toolCallId: string },
-    { resolved: boolean }
->;
-
-/**
- * The pending approval a decision answers: its `awaiting_approval` message, its `awaiting-approval` tool event or its
- * inbox item. A provider can reuse a tool-call id in a later turn, so a decision names the approval's slot as well.
- */
-type AgentApprovalTarget = Pick<AgentChatMessage, "approvalSlot" | "toolCallId">;
-
-/** The `agents:agentSupplySecret` reference — stores a person's value for a paused `requestSecretTool` call. */
-type AgentSupplySecretReference = FunctionReference<"mutation", { secret: string; threadKey: string; toolCallId: string }, { resolved: boolean }>;
-
-/** The `agents:agentDeclineSecret` reference — refuses a paused `requestSecretTool` call. */
-type AgentDeclineSecretReference = FunctionReference<"mutation", { threadKey: string; toolCallId: string }, { resolved: boolean }>;
-
-/** The `agents:agentThread` reference — live thread status + in-flight `instanceId`. */
-type AgentThreadReference = FunctionReference<"query", { key: string }, Record<string, unknown> | undefined>;
-
-/** A tool approved for the rest of a thread, as `agents:agentApprovalGrants` lists it. */
-interface AgentApprovalGrant {
-    createdAt: number;
-    toolName: string;
-}
-
-/** The `agents:agentApprovalGrants` reference — live thread-scoped approval grants. */
-type AgentApprovalGrantsReference = FunctionReference<"query", { key: string }, ReadonlyArray<AgentApprovalGrant>>;
-
-/** The `agents:agentRevokeApprovalGrant` reference — removes a thread-scoped approval grant. */
-type AgentRevokeApprovalGrantReference = FunctionReference<"mutation", { threadKey: string; toolName: string }, { revoked: boolean }>;
-
-/**
- * An app stream reference that tees the agent's in-flight live events, keyed by
- * thread. Carries token deltas and — since `ctx.reportProgress` rides the same
- * sink — tool progress events; this primitive consumes only the token arm.
- * @experimental
- */
-type AgentTokenStreamReference = FunctionReference<"stream", { key: string }, AgentLiveEvent>;
 
 /**
  * The `agents.*` reference surface the chat primitive reads. A structural subset
@@ -212,11 +183,7 @@ const agentChat = (options: AgentChatOptions): AgentChatResult => {
     const { api, cancel: cancelReference, limit, onError, send: sendReference, sendArgs, stream: streamReference, threadKey } = options;
 
     const client = resolveLunoraClient(options.client);
-    // Forward the caller's `destroyRef` verbatim (`undefined` when they are in an
-    // injection context) rather than a resolved one: each child primitive then
-    // injects its own and keeps its SSR platform gate, because an explicitly
-    // passed `destroyRef` marks a manual-lifetime caller that drives the socket
-    // itself and bypasses that gate (see `shouldOpenSubscription`).
+    // Forwarded verbatim, not resolved: see `agent` in ./agent.
     const { destroyRef } = options;
 
     const messagesArguments = limit === undefined ? { key: threadKey } : { key: threadKey, limit };
@@ -244,31 +211,7 @@ const agentChat = (options: AgentChatOptions): AgentChatResult => {
 
     // Merge durable history with the optimistic user turns the server hasn't
     // acknowledged yet (reconciled purely in the computed — no effect churn).
-    const messages = computed<ReadonlyArray<AgentChatMessage>>(() => {
-        const rows = durable();
-        const visible = reconcileOptimistic(optimistic(), rows);
-
-        if (visible.length === 0) {
-            return rows;
-        }
-
-        // Base synthetic seqs above the highest real durable seq (not just
-        // `rows.length`, which can under-count when durable rows have gaps) so an
-        // optimistic row's placeholder seq never collides with a real one.
-        const maxDurableSeq = maxSeq(rows);
-
-        return [
-            ...rows,
-            ...visible.map<AgentChatMessage>((pending, index) => {
-                return {
-                    content: pending.content,
-                    optimistic: true,
-                    role: "user",
-                    seq: maxDurableSeq + 1 + index,
-                };
-            }),
-        ];
-    });
+    const messages = computed<ReadonlyArray<AgentChatMessage>>(() => mergeOptimistic(durable(), optimistic()));
 
     // The in-flight turn is the one whose assistant message hasn't persisted yet:
     // each completed turn persists exactly one assistant row, so `turn >= <count of
@@ -381,5 +324,7 @@ const agentChat = (options: AgentChatOptions): AgentChatResult => {
     };
 };
 
-export type { AgentApprovalGrant, AgentApprovalTarget, AgentChatApi, AgentChatOptions, AgentChatResult, AgentTokenStreamReference };
-export { agentChat };
+export type { AgentChatApi, AgentChatOptions, AgentChatResult };
+export { agentChat, NO_STREAM_REF };
+
+export { type AgentApprovalGrant, type AgentApprovalTarget, type AgentTokenStreamReference } from "@lunora/client";

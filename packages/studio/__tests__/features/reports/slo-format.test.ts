@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { LEVEL_VARIANT, rateLevel, ratePercent, REQUEST_ERROR_CRIT, REQUEST_ERROR_WARN } from "../../../src/features/reports/slo-format";
+import { rateLevel, ratePercent, REQUEST_ERROR_CRIT, REQUEST_ERROR_WARN } from "../../../src/features/reports/slo-format";
 
 describe("ratePercent", () => {
     it("renders a 0..1 rate to one decimal place", () => {
@@ -53,16 +53,5 @@ describe("rateLevel", () => {
 
         expect(rateLevel(Number.POSITIVE_INFINITY, REQUEST_ERROR_WARN, REQUEST_ERROR_CRIT)).toBe("crit");
         expect(rateLevel(failing.errors / failing.calls, REQUEST_ERROR_WARN, REQUEST_ERROR_CRIT)).toBe("crit");
-    });
-});
-
-describe("levelVariant", () => {
-    it("maps a breach to the destructive tone", () => {
-        expect.assertions(3);
-
-        // The tones carry the meaning at a glance, so they are worth pinning.
-        expect(LEVEL_VARIANT.crit).toBe("destructive");
-        expect(LEVEL_VARIANT.warn).toBe("default");
-        expect(LEVEL_VARIANT.ok).toBe("secondary");
     });
 });

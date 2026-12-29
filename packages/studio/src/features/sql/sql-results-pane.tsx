@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import SqlResultChart from "../../components/result-chart";
 import { ShardInput } from "../../components/shard-input";
 import { Alert } from "../../components/ui/alert";
+import { Icon } from "../../components/ui/icon";
 import type { AssistantRpc } from "../../hooks/use-assistant-rpc";
 import { useT } from "../../i18n/i18n-context";
 import type { AssistantChartConfig, SqlConsoleResult } from "../../lib/admin";
@@ -29,18 +30,7 @@ const ChatToggle = ({ chatOpen, onToggle }: { readonly chatOpen: boolean; readon
             title={t("Ask about your data")}
             type="button"
         >
-            <svg
-                aria-hidden="true"
-                className="size-4"
-                fill="none"
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={1.6}
-                viewBox="0 0 24 24"
-            >
-                <path d="M21 12a8 8 0 0 1-8 8H7l-4 3 1.2-4.2A8 8 0 1 1 21 12Z" />
-            </svg>
+            <Icon className="size-4" d="M21 12a8 8 0 0 1-8 8H7l-4 3 1.2-4.2A8 8 0 1 1 21 12Z" />
             <span className="text-xs">{t("Assistant")}</span>
         </button>
     );
@@ -236,18 +226,7 @@ const ErrorView = ({ error, onDebugError, rpc }: { readonly error: string; reado
                     onClick={onDebugError}
                     type="button"
                 >
-                    <svg
-                        aria-hidden="true"
-                        className="size-3.5"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={1.6}
-                        viewBox="0 0 24 24"
-                    >
-                        <path d="M21 12a8 8 0 0 1-8 8H7l-4 3 1.2-4.2A8 8 0 1 1 21 12Z" />
-                    </svg>
+                    <Icon className="size-3.5" d="M21 12a8 8 0 0 1-8 8H7l-4 3 1.2-4.2A8 8 0 1 1 21 12Z" />
                     {rpc.pending("chat") ? t("Thinking…") : t("Debug with AI")}
                 </button>
             )}

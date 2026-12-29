@@ -4,6 +4,7 @@ import SqlResultChart from "../../components/result-chart";
 import { Alert } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
+import { Icon } from "../../components/ui/icon";
 import { useT } from "../../i18n/i18n-context";
 import type { AssistantChartConfig, SqlConsoleResult } from "../../lib/admin";
 import { formatCell } from "../../lib/internal";
@@ -50,7 +51,7 @@ interface Widget {
     readonly title: string;
 }
 
-/** Accepting a drop requires cancelling the default. Module scope: it closes over nothing. */
+/** Accepting a drop requires cancelling the default. */
 const allowDrop = (event: React.DragEvent<HTMLDivElement>): void => {
     event.preventDefault();
 };
@@ -81,10 +82,6 @@ interface FrameProps {
  * The chrome every tile shares: the title, the edit/remove controls, and the
  * drag handling that reorders the dashboard. Kind-specific rendering is the
  * `children`.
- *
- * Reordering writes straight through to the persisted list rather than keeping a
- * separate order array — there is one list, and a second one would be a second
- * thing to keep in step for no benefit at this size.
  */
 const WidgetFrame = ({ actions, children, draggedRef, first, last, onEdit, onMove, onRemove, onReorder, widget }: FrameProps): ReactElement => {
     const t = useT();
@@ -146,17 +143,7 @@ const WidgetFrame = ({ actions, children, draggedRef, first, last, onEdit, onMov
                         type="button"
                         variant="ghost"
                     >
-                        <svg
-                            aria-hidden="true"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={1.6}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="m6 15 6-6 6 6" />
-                        </svg>
+                        <Icon d="m6 15 6-6 6 6" />
                     </Button>
                     <Button
                         aria-label={t("Move widget down")}
@@ -168,17 +155,7 @@ const WidgetFrame = ({ actions, children, draggedRef, first, last, onEdit, onMov
                         type="button"
                         variant="ghost"
                     >
-                        <svg
-                            aria-hidden="true"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={1.6}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="m6 9 6 6 6-6" />
-                        </svg>
+                        <Icon d="m6 9 6 6 6-6" />
                     </Button>
                     <Button
                         aria-label={t("Edit widget")}
@@ -189,17 +166,7 @@ const WidgetFrame = ({ actions, children, draggedRef, first, last, onEdit, onMov
                         type="button"
                         variant="ghost"
                     >
-                        <svg
-                            aria-hidden="true"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={1.6}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="M4 20h4L18 10l-4-4L4 16v4ZM14 6l4 4" />
-                        </svg>
+                        <Icon d="M4 20h4L18 10l-4-4L4 16v4ZM14 6l4 4" />
                     </Button>
                     <Button
                         aria-label={t("Remove widget")}
@@ -210,17 +177,7 @@ const WidgetFrame = ({ actions, children, draggedRef, first, last, onEdit, onMov
                         type="button"
                         variant="ghost"
                     >
-                        <svg
-                            aria-hidden="true"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={1.6}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="M5 7h14M9 7V5h6v2m-1 0v12H10V7M7 7v13h10V7" />
-                        </svg>
+                        <Icon d="M5 7h14M9 7V5h6v2m-1 0v12H10V7M7 7v13h10V7" />
                     </Button>
                 </div>
             </CardHeader>
@@ -319,9 +276,7 @@ const QueryWidgetCard = ({ draggedRef, first, inferring, last, onEdit, onMove, o
                 type="button"
                 variant="ghost"
             >
-                <svg aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.6} viewBox="0 0 24 24">
-                    <path d="m12 3 1.9 4.6L18.5 9.5 13.9 11.4 12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3ZM18 15l.9 2.1 2.1.9-2.1.9L18 21l-.9-2.1-2.1-.9 2.1-.9L18 15Z" />
-                </svg>
+                <Icon d="m12 3 1.9 4.6L18.5 9.5 13.9 11.4 12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3ZM18 15l.9 2.1 2.1.9-2.1.9L18 21l-.9-2.1-2.1-.9 2.1-.9L18 15Z" />
             </Button>
         ) : undefined;
 

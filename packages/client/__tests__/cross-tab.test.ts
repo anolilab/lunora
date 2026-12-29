@@ -38,12 +38,8 @@ const fnRef = (ref: string): FunctionReference => {
 
 const jsonResponse = (body: unknown): Response => Response.json(body, { headers: { "content-type": "application/json" }, status: 200 });
 
-// --- Minimal mock WebSocket (for tests needing a leader that actually opens
-// a connection — e.g. proving deployment isolation by counting how many
-// sockets got constructed, not just a status string 266's follower-mirror
-// fix already keeps off `"idle"`). Records each constructed instance's url
-// into the shared `constructed` array passed in, so a caller can tell
-// "exactly one leader opened a socket" from "every tab opened its own". ---
+// Minimal mock WebSocket for leaders that open a connection. Each instance's url is pushed into
+// `constructed`, so a test can tell "one leader opened a socket" from "every tab opened its own".
 
 const createMockWebSocket = (constructed: string[]): typeof WebSocket => {
     class WS {
@@ -79,21 +75,16 @@ const createMockWebSocket = (constructed: string[]): typeof WebSocket => {
     return WS as unknown as typeof WebSocket;
 };
 
-// Every `crossTabSync` client below in the CLIENT-01/plan-266 tests is
-// constructed with this SAME url — the channel is now scoped to
-// `deployment + identity` (plan 263 S1), so a raw same-origin
-// `BroadcastChannel` probe must derive the exact channel the client itself
-// is listening on instead of the old bare `"lunora-bridge"` name.
+// The channel is scoped to `deployment + identity`, so a raw same-origin `BroadcastChannel`
+// probe must derive the exact name from this url.
 const TEST_URL = "https://app.example";
 
 /** The identity-scoped channel a `crossTabSync` client (constructed with `url: TEST_URL`) is actually listening on — see `LunoraClient.createTabCoordinator`. */
 const clientChannel = (client: LunoraClient): string => `lunora-bridge::${TEST_URL}::${client.currentIdentity() ?? "anon"}`;
 
 // Real `TabCoordinator` ids always start with `"tab_"` (see `cross-tab.ts`). These
-// fabricated ids are chosen to sort deterministically on either side of that
-// prefix regardless of the module-level `nextTabId` counter's current value or
-// digit width ("a" < "t" < "z" ASCII-wise), so tests never depend on two real
-// coordinators' randomly-generated ids happening to land in a given order.
+// fabricated ids sort deterministically on either side of that prefix ("a" < "t" < "z"),
+// so tests never depend on the order of two randomly generated ids.
 const SMALLER_ID = "aaa-earlier-tab";
 const LARGER_ID = "zzz-later-tab";
 
@@ -191,7 +182,28 @@ const createFrameWebSocket = (sent: string[]): typeof WebSocket => {
     return WS as unknown as typeof WebSocket;
 };
 
-describe("tabCoordinator — leader demotion / health (CLIENT-02)", () => {
+const isRpc = ([input]: Parameters<typeof fetch>): boolean => !String(input instanceof Request ? input.url : input).includes("get-session");
+
+/** `settled` is read synchronously, so a write that never settles fails an assertion instead of timing the test out. */
+const track = (write: Promise<unknown>): { settled: string | undefined } => {
+    const outcome: { settled: string | undefined } = { settled: "pending" };
+
+    write
+        .then(
+            () => "sent",
+            (error: unknown) => (error as { code?: string }).code,
+        )
+        .then((settled) => {
+            outcome.settled = settled;
+
+            return settled;
+        })
+        .catch(() => undefined);
+
+    return outcome;
+};
+
+describe("tabCoordinator — leader demotion / health", () => {
     beforeEach(() => {
         freezeElectionClock();
     });
@@ -225,13 +237,9 @@ describe("tabCoordinator — leader demotion / health (CLIENT-02)", () => {
 
             expect(coordinator.isLeader()).toBe(true);
 
-            // Simulate a second tab that (incorrectly) also believes itself leader
-            // — e.g. a foreground follower whose `checkLeaderHealth` timed out this
-            // (merely backgrounded, still-alive) leader because Chrome throttled
-            // its heartbeat timer to ~1 min while backgrounded — and broadcasts its
-            // own heartbeat. Before the fix an already-leading tab never
-            // re-evaluated on a competing heartbeat, causing a permanent
-            // two-leader split-brain.
+            // A second tab that also believes itself leader (a follower can time out a merely
+            // backgrounded leader whose heartbeat Chrome throttles) broadcasts its own heartbeat.
+            // An already-leading tab must re-evaluate, or the split-brain is permanent.
             const handled = heard(channelOf(coordinator), ofType("heartbeat"));
 
             rogue.postMessage({ tabId: SMALLER_ID, ts: Date.now(), type: "heartbeat" } satisfies RawMessage);
@@ -313,16 +321,9 @@ describe("tabCoordinator — leader demotion / health (CLIENT-02)", () => {
 
             expect(coordinator.isLeader()).toBe(false);
 
-            // White-box check on the private `lastHeartbeat` field (TS `private`
-            // isn't runtime-enforced): the fix's entire point is that
-            // claim-adoption stamps this field from the claim's own timestamp
-            // instead of leaving it at its 0/never-set default. Left unstamped,
-            // the very next `checkLeaderHealth` tick (`leaderTimeout` ms later)
-            // computes `elapsed = Date.now() - 0`  — the full Unix epoch, always
-            // far exceeding `leaderTimeout` — and immediately un-adopts +
-            // re-claims, so a settled deference to the smaller id would instead
-            // become permanent un-adopt/re-claim churn every `leaderTimeout`
-            // window.
+            // White-box check on the private `lastHeartbeat`: claim adoption must stamp it from the
+            // claim's timestamp. Left at 0, the next `checkLeaderHealth` tick sees the whole Unix
+            // epoch as elapsed and re-claims, churning every `leaderTimeout`.
             const { lastHeartbeat } = coordinator as unknown as { lastHeartbeat: number };
 
             expect(lastHeartbeat).toBeGreaterThanOrEqual(claimTs);
@@ -333,7 +334,7 @@ describe("tabCoordinator — leader demotion / health (CLIENT-02)", () => {
     });
 });
 
-describe("tabCoordinator — promotion after yield-leadership (plan 266 S1)", () => {
+describe("tabCoordinator — promotion after yield-leadership", () => {
     beforeEach(() => {
         freezeElectionClock();
     });
@@ -379,10 +380,8 @@ describe("tabCoordinator — promotion after yield-leadership (plan 266 S1)", ()
             const follower = aIsLeader ? coordinatorB : coordinatorA;
             const followerEvents = aIsLeader ? eventsB : eventsA;
 
-            // The leader tab closes (sign-out, SPA teardown, HMR dispose) —
-            // `stop()` broadcasts `yield-leadership`. Before the fix nothing
-            // ever promoted a new leader after this, so every remaining tab's
-            // live queries would freeze forever.
+            // The leader tab closes (sign-out, SPA teardown, HMR dispose): `stop()` broadcasts
+            // `yield-leadership`, and a follower must promote or live queries freeze.
             const yielded = heard(channelOf(follower), ofType("yield-leadership"));
 
             leader.stop();
@@ -412,7 +411,7 @@ describe("tabCoordinator — promotion after yield-leadership (plan 266 S1)", ()
             }
 
             // Three-tab election converges via the same claim tie-break +
-            // heartbeat-override mechanism CLIENT-02 already covers for two
+            // heartbeat-override mechanism covered for two
             // tabs (see `resolveLeaderVsLeaderTieBreak`'s doc comment).
             await vi.advanceTimersByTimeAsync(LEADER_TIMEOUT_MS + HEARTBEAT_INTERVAL_MS);
 
@@ -487,7 +486,7 @@ describe("tabCoordinator — promotion after yield-leadership (plan 266 S1)", ()
     });
 });
 
-describe("tabCoordinator — subscription-data/subscription-settled wire frames (CLIENT-01)", () => {
+describe("tabCoordinator — subscription-data/subscription-settled wire frames", () => {
     beforeEach(() => {
         freezeElectionClock();
     });
@@ -537,10 +536,8 @@ describe("tabCoordinator — subscription-data/subscription-settled wire frames 
     it("delivers a leader-broadcast subscription error to a follower's onSubscriptionError", async () => {
         expect.hasAssertions();
 
-        // `broadcastSubscriptionError` shipped with no caller, so this handler
-        // was unreachable: a `subscribe(..., { onError })` on a follower tab
-        // never fired for a server-side rejection (an RLS denial, a failed admin
-        // gate) and the query sat empty with nothing reported.
+        // A server-side rejection (an RLS denial, a failed admin gate) must reach a follower's
+        // `onError`, or its query sits empty with nothing reported.
         const channelName = `test-cross-tab-${crypto.randomUUID()}`;
         const received: { error: SubscriptionError; key: string }[] = [];
         const follower = new TabCoordinator({
@@ -575,11 +572,12 @@ describe("tabCoordinator — subscription-data/subscription-settled wire frames 
         // frame is theirs, so tabs on the new identity would accept a rejection
         // belonging to the old session.
         const stamped: (string | null | undefined)[] = [];
-        const spy = vi
-            .spyOn(TabCoordinator.prototype, "broadcastSubscriptionError")
-            .mockImplementation((_key: string, _error: SubscriptionError, identity?: string | null) => {
+
+        vi.spyOn(TabCoordinator.prototype, "broadcastSubscriptionError").mockImplementation(
+            (_key: string, _error: SubscriptionError, identity?: string | null) => {
                 stamped.push(identity);
-            });
+            },
+        );
 
         vi.spyOn(TabCoordinator.prototype, "isLeader").mockReturnValue(true);
 
@@ -598,7 +596,7 @@ describe("tabCoordinator — subscription-data/subscription-settled wire frames 
 
             client.subscribe(fnRef("q:list"), {}, () => undefined, {
                 onError: () => {
-                    // The switch that used to win the race.
+                    // An identity switch from inside `onError`.
                     client.setAuthToken("token-2", "user-2");
                 },
             });
@@ -614,7 +612,6 @@ describe("tabCoordinator — subscription-data/subscription-settled wire frames 
             expect(client.currentIdentity()).not.toBe(before);
             expect(stamped).toStrictEqual([before]);
         } finally {
-            spy.mockRestore();
             vi.restoreAllMocks();
             client.close();
         }
@@ -742,7 +739,7 @@ describe("lunoraClient — a follower's online-only write that fails on the netw
     });
 });
 
-describe("lunoraClient — cross-tab follower drops confirmed optimistic layers (CLIENT-01)", () => {
+describe("lunoraClient — cross-tab follower drops confirmed optimistic layers", () => {
     it("a follower drops a per-call optimistic layer once a leader-broadcast cursor reaches its commit cursor", async () => {
         expect.hasAssertions();
 
@@ -835,15 +832,13 @@ describe("lunoraClient — cross-tab follower drops confirmed optimistic layers 
 
             expect(received.at(-1)).toBe(1);
 
-            // A mixed-version leader (no CLIENT-01 cursor on the wire) — the layer
-            // stays folded on top instead of being dropped.
+            // A mixed-version leader sends no cursor: the layer stays folded on top.
             const key = SubscriptionRegistry.key("counter:get", {});
 
             rogue.postMessage({ data: 5, key, tabId: "leader-tab", type: "subscription-data" } satisfies RawLeaderMessage);
 
-            // 5 (new base) folded through the still-active +1 layer = 6, not the
-            // raw leader value — the historical no-cursor behavior, preserved for
-            // backward compat with a mixed-version deploy.
+            // 5 (new base) folded through the still-active +1 layer = 6, not the raw leader
+            // value: the no-cursor behaviour a mixed-version deploy relies on.
             await heard(clientBus(client), ofType("subscription-data"));
 
             expect(received.at(-1)).toBe(6);
@@ -854,12 +849,8 @@ describe("lunoraClient — cross-tab follower drops confirmed optimistic layers 
     });
 
     it("a follower's onCheckpoint fires with the leader-broadcast lastMutationId on a subscription-settled frame FROM ITS OWN clientId", async () => {
-        // Changed by plan 266 S3: the settled frame's `lastMutationId` is the
-        // leader's own per-client watermark, so it only applies when the
-        // frame's `clientId` matches this follower's — this test now stamps
-        // a matching `clientId` (`client.clientIdentifier()`) to keep
-        // exercising the "confirmed write reaches a follower" path; the
-        // mismatched/absent-clientId cases are covered separately below.
+        // `lastMutationId` is the leader's per-client watermark, so it applies only when the
+        // frame's `clientId` matches this follower's.
         expect.assertions(1);
 
         const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ commitCursor: 10, result: { ok: true } }));
@@ -897,13 +888,12 @@ describe("lunoraClient — cross-tab follower drops confirmed optimistic layers 
     });
 });
 
-describe("lunoraClient — follower connection-status mirror + offline-queue gate (plan 266 S2)", () => {
+describe("lunoraClient — follower connection-status mirror + offline-queue gate", () => {
     it("a follower queues an offline mutation instead of rejecting it, gated by the mirrored leader status", async () => {
         expect.assertions(3);
 
-        // A rejecting fetch stands in for "the network is actually down" — the
-        // fix's whole point is that the follower queues BEFORE ever reaching
-        // this call, not that the call itself somehow succeeds.
+        // The rejecting fetch stands in for "the network is down": the follower must queue
+        // before ever reaching it.
         const fetchMock = vi.fn<typeof fetch>(async () => {
             throw new TypeError("Failed to fetch");
         });
@@ -926,10 +916,7 @@ describe("lunoraClient — follower connection-status mirror + offline-queue gat
                 rejected = true;
             });
 
-            // Queued, not sent — `fetchMock` (which would reject) is never
-            // called. (Fails pre-fix: a follower's `conn` is always
-            // `undefined`, so `wasEverConnected` is always `false` and the
-            // write falls through to the rejecting `fetchMock`.)
+            // Queued, not sent: `fetchMock` (which would reject) is never called.
             expect(client.pendingCount()).toBe(1);
 
             // One I/O turn: a write sent instead of queued has hit the rejecting fetch and settled by now.
@@ -963,8 +950,7 @@ describe("lunoraClient — follower connection-status mirror + offline-queue gat
             rogue.postMessage({ status: "connected", tabId: "leader-tab", type: "connection-status" } satisfies RawLeaderMessage);
             await heard(clientBus(client), ofType("connection-status"));
 
-            // Fails pre-fix: `computeStatus()` reads the follower's own (always
-            // empty) `connections` map and reports `"idle"` forever.
+            // A follower's own `connections` map is always empty, so the status must be mirrored.
             expect(client.connectionStatus()).toBe("connected");
 
             rogue.postMessage({ status: "offline", tabId: "leader-tab", type: "connection-status" } satisfies RawLeaderMessage);
@@ -1138,16 +1124,14 @@ describe("lunoraClient — follower connection-status mirror + offline-queue gat
             expect(conn?.heartbeatTimer).toBeDefined();
 
             // A smaller-tabId heartbeat forces this client's coordinator to
-            // step down — the same demotion CLIENT-02 covers for a bare
+            // step down — the same demotion covered for a bare
             // `TabCoordinator`, now exercised through the full `LunoraClient`.
             rogue.postMessage({ tabId: SMALLER_ID, ts: Date.now(), type: "heartbeat" });
 
             await vi.advanceTimersByTimeAsync(20);
 
-            // Before the fix, `onStopBeingLeader` only called
-            // `conn.socket?.close()` — the connect timer and heartbeat
-            // interval survived the map deletion (a leak). `teardownConnection`
-            // clears both, and still closes the socket.
+            // Closing the socket alone would leak the connect timer and heartbeat interval.
+            // `teardownConnection` clears both, and still closes the socket.
             expect(conn?.heartbeatTimer).toBeUndefined();
             expect(conn?.connectTimer).toBeUndefined();
             expect(socketClose).toHaveBeenCalledTimes(1);
@@ -1159,7 +1143,7 @@ describe("lunoraClient — follower connection-status mirror + offline-queue gat
     });
 });
 
-describe("lunoraClient — cross-tab settled watermark scoped to the owning clientId (plan 266 S3)", () => {
+describe("lunoraClient — cross-tab settled watermark scoped to the owning clientId", () => {
     it("a mismatched clientId skips the mutationId half — only the checkpoint half fires", async () => {
         expect.assertions(1);
 
@@ -1257,7 +1241,7 @@ describe("lunoraClient — cross-tab settled watermark scoped to the owning clie
 
             const key = SubscriptionRegistry.key("q:list", {});
 
-            // No `clientId` field at all — an old (pre-S3) leader.
+            // No `clientId` field at all: a mixed-version leader.
             rogue.postMessage({ cursor: 10, key, lastMutationId: 6, tabId: "leader-tab", type: "subscription-settled" } satisfies RawLeaderMessage);
             await heard(clientBus(client), ofType("subscription-settled"));
 
@@ -1269,7 +1253,7 @@ describe("lunoraClient — cross-tab settled watermark scoped to the owning clie
     });
 });
 
-describe("lunoraClient — cross-tab channel scoped to deployment + identity (plan 263 S1)", () => {
+describe("lunoraClient — cross-tab channel scoped to deployment + identity", () => {
     it("two same-origin clients with different identities land on different channels — no cross-identity leak", async () => {
         expect.hasAssertions();
 
@@ -1351,13 +1335,9 @@ describe("lunoraClient — cross-tab channel scoped to deployment + identity (pl
             // channel — no cross-app leader adoption/election fight.
             await vi.advanceTimersByTimeAsync(3100);
 
-            // BOTH became leader independently and each opened its own
-            // socket — not just one of them winning a shared election (a
-            // shared "lunora-bridge" channel would elect exactly one leader,
-            // and only a leader ever calls `ensureSocket`, so only one socket
-            // would ever be constructed regardless of plan 266's follower
-            // status-mirror, which alone would keep the loser's
-            // `connectionStatus()` off `"idle"` and mask this exact bug).
+            // Both became leader and opened their own socket. A shared channel would elect one
+            // leader and construct one socket, while the status mirror would keep the loser's
+            // `connectionStatus()` off `"idle"` and hide that.
             expect(constructed).toHaveLength(2);
         } finally {
             clientA.close();
@@ -1433,7 +1413,7 @@ describe("lunoraClient — cross-tab channel scoped to deployment + identity (pl
     });
 });
 
-describe("lunoraClient — identity stamp on data-bearing frames (plan 263 S2)", () => {
+describe("lunoraClient — identity stamp on data-bearing frames", () => {
     it("drops a data frame whose identity stamp mismatches this follower's own fingerprint, even on its own channel", async () => {
         expect.hasAssertions();
 
@@ -1532,7 +1512,7 @@ describe("lunoraClient — identity stamp on data-bearing frames (plan 263 S2)",
     });
 });
 
-describe("lunoraClient — identity-change coordinator restart promotes immediately (thermos H3)", () => {
+describe("lunoraClient — identity-change coordinator restart promotes immediately", () => {
     it("a tab that was leader before an identity change reconnects immediately, not after the full leaderTimeout", async () => {
         expect.assertions(2);
 
@@ -1595,10 +1575,8 @@ describe("lunoraClient — a follower throws only on the surfaces an app calls d
             leader.postMessage({ tabId: SMALLER_ID, ts: Date.now(), type: "heartbeat" } satisfies RawMessage);
             await heard(clientBus(client), ofType("heartbeat"));
 
-            // Now another tab demonstrably owns the sockets. The cross-tab channel
-            // is leader→follower only (see `WsFollowerMessage`), so none of these
-            // could ever reach the server; each used to return a handle that looked
-            // live, fired nothing, and raised nothing.
+            // Now another tab owns the sockets. The cross-tab channel is leader→follower only
+            // (see `WsFollowerMessage`), so none of these could reach the server.
             // Only the surfaces an APP calls directly throw. `subscribe`,
             // `subscribeShape` and `acquireConnectionContext` are all reached from
             // framework code the app cannot opt out of — a `useQuery`, every
@@ -1826,7 +1804,6 @@ describe("lunoraClient — a snapshot-guarded write held across a leader handove
     };
 
     const subscribeId = (socket: Frames | undefined): unknown => socket?.sent.find((message) => message.type === "subscribe")?.id;
-    const isRpc = ([input]: Parameters<typeof fetch>): boolean => !String(input instanceof Request ? input.url : input).includes("get-session");
 
     /** Lead, answer `todos.list`, snapshot it, then queue a write it guards across a reconnect and demote before that socket answers. */
     const demotedWithHeldWrite = async () => {
@@ -1860,21 +1837,7 @@ describe("lunoraClient — a snapshot-guarded write held across a leader handove
 
         first?.close();
 
-        // Read synchronously, so a write that never settles fails an assertion instead of timing the test out.
-        const outcome: { settled: string | undefined } = { settled: "pending" };
-
-        client
-            .mutation(fnRef("todos.set"), { text: "a" }, { precondition })
-            .then(
-                () => "sent",
-                (error: unknown) => (error as { code?: string }).code,
-            )
-            .then((settled) => {
-                outcome.settled = settled;
-
-                return settled;
-            })
-            .catch(() => undefined);
+        const outcome = track(client.mutation(fnRef("todos.set"), { text: "a" }, { precondition }));
 
         await vi.advanceTimersByTimeAsync(10);
         // The open flushes the queue and holds the write until this socket answers `todos.list`, which it never does.
@@ -2008,7 +1971,6 @@ describe("lunoraClient — a snapshot-guarded write held across a leader handove
  */
 describe("lunoraClient — a follower's snapshot-guarded write across a leader reconnect", () => {
     const key = SubscriptionRegistry.key("todos.list", {});
-    const isRpc = ([input]: Parameters<typeof fetch>): boolean => !String(input instanceof Request ? input.url : input).includes("get-session");
 
     /** Follow a leader that relays `todos.list`, snapshot it, queue a write it guards while the leader is offline, then bring the leader back. */
     const followerWithQueuedWrite = async () => {
@@ -2031,21 +1993,7 @@ describe("lunoraClient — a follower's snapshot-guarded write across a leader r
 
         await send({ status: "offline", tabId: SMALLER_ID, type: "connection-status" });
 
-        // Read synchronously, so a write that never settles fails an assertion instead of timing the test out.
-        const outcome: { settled: string | undefined } = { settled: "pending" };
-
-        client
-            .mutation(fnRef("todos.set"), { text: "a" }, { precondition })
-            .then(
-                () => "sent",
-                (error: unknown) => (error as { code?: string }).code,
-            )
-            .then((settled) => {
-                outcome.settled = settled;
-
-                return settled;
-            })
-            .catch(() => undefined);
+        const outcome = track(client.mutation(fnRef("todos.set"), { text: "a" }, { precondition }));
 
         // The leader's socket is back, and has answered nothing on it yet.
         await send({ status: "connected", tabId: SMALLER_ID, type: "connection-status" });
@@ -2154,20 +2102,6 @@ describe("lunoraClient — a follower's snapshot-guarded write behind a query op
             rogue.postMessage(message);
             await vi.advanceTimersByTimeAsync(20);
         };
-        const settled = new Map<string, string | undefined>();
-        const track = (name: string, promise: Promise<unknown>): void => {
-            promise
-                .then(
-                    () => "sent",
-                    (error: unknown) => (error as { code?: string }).code,
-                )
-                .then((result) => {
-                    settled.set(name, result);
-
-                    return result;
-                })
-                .catch(() => undefined);
-        };
         /** The text of every write that went out, in order. */
         const sentWrites = (): unknown[] =>
             fetchMock.mock.calls.flatMap(([, init]) => {
@@ -2185,7 +2119,7 @@ describe("lunoraClient — a follower's snapshot-guarded write behind a query op
             const listPrecondition = client.snapshotPrecondition(fnRef("todos.list"), {});
 
             await send({ status: "offline", tabId: SMALLER_ID, type: "connection-status" });
-            track("list", client.mutation(fnRef("todos.set"), { text: "a" }, { precondition: listPrecondition }));
+            track(client.mutation(fnRef("todos.set"), { text: "a" }, { precondition: listPrecondition }));
 
             // The leader's socket is back and has answered nothing on it yet: the list write is held for its relay.
             await send({ status: "connected", tabId: SMALLER_ID, type: "connection-status" });
@@ -2195,7 +2129,7 @@ describe("lunoraClient — a follower's snapshot-guarded write behind a query op
 
             const otherPrecondition = client.snapshotPrecondition(fnRef("todos.other"), {});
 
-            track("other", client.mutation(fnRef("todos.set"), { text: "b" }, { precondition: otherPrecondition }));
+            const other = track(client.mutation(fnRef("todos.set"), { text: "b" }, { precondition: otherPrecondition }));
 
             // The list relays unchanged: its write replays, but the other write must still wait for its own relay.
             await send({ cursor: 2, data: [{ _id: "t1" }], key: listKey, tabId: SMALLER_ID, type: "subscription-data" });
@@ -2204,7 +2138,7 @@ describe("lunoraClient — a follower's snapshot-guarded write behind a query op
 
             await send({ cursor: 2, data: [{ _id: "fresh" }], key: otherKey, tabId: SMALLER_ID, type: "subscription-data" });
 
-            expect(settled.get("other")).toBe("OFFLINE_PRECONDITION_FAILED");
+            expect(other.settled).toBe("OFFLINE_PRECONDITION_FAILED");
             expect(sentWrites()).toStrictEqual(["a"]);
         } finally {
             rogue.close();

@@ -6,8 +6,7 @@ import { createInMemoryPersistence } from "../src/persistence";
 import type { SubscriptionState } from "../src/subscription";
 import type { TabLeadershipHost } from "../src/tab-leadership";
 import { onFollowerSubscriptionData, onFollowerSubscriptionError } from "../src/tab-leadership";
-import type { HarnessSocket } from "./lib/harness";
-import { createSocketHarness, fnRef, jsonResponse, settle } from "./lib/harness";
+import { createSocketHarness, fnRef, jsonResponse, poke, settle, shapeIdOf } from "./lib/harness";
 
 const createClient = (options: { offline?: boolean } = {}) => {
     const { sockets, WebSocket } = createSocketHarness();
@@ -80,32 +79,6 @@ describe("sync status", () => {
         client.close();
     });
 
-    it("notifies listeners as acknowledgements and the queue move", async () => {
-        expect.assertions(2);
-
-        vi.useFakeTimers();
-
-        const { client, sockets } = createClient();
-        const seen: SyncStatus[] = [];
-
-        client.onSyncStatus((status) => {
-            seen.push(status);
-        });
-        client.subscribe(fnRef("todos.list"), {}, () => undefined);
-        await settle();
-        sockets[0]?.open();
-        await settle();
-
-        const [frame] = sockets[0]?.frames() ?? [];
-
-        sockets[0]?.receive({ id: frame?.id, type: "ack" });
-
-        expect(seen.at(-1)?.synced).toBe(true);
-        expect(seen.some((status) => !status.synced && status.connection === "connected")).toBe(true);
-
-        client.close();
-    });
-
     it("tells a follower tab's listeners when its first value arrives, since it sees no acknowledgement", () => {
         expect.assertions(1);
 
@@ -165,17 +138,6 @@ describe("sync status", () => {
         client.close();
     });
 });
-
-/** Deliver one poke carrying no rows to `shapeId`, committed at `checkpoint` on top of `baseCheckpoint`. */
-const poke = (socket: HarnessSocket | undefined, shapeId: string | undefined, checkpoint: number, baseCheckpoint?: number): void => {
-    const pokeId = `poke-${checkpoint.toString()}`;
-
-    socket?.receive({ ...(baseCheckpoint === undefined ? {} : { baseCheckpoint }), epoch: "e1", pokeId, type: "pokeStart" });
-    socket?.receive({ pokeId, rowsPatch: [], shapeId, type: "pokePart" });
-    socket?.receive({ checkpoint, epoch: "e1", pokeId, type: "pokeEnd" });
-};
-
-const shapeIdOf = (socket: HarnessSocket | undefined): string | undefined => socket?.frames().find((frame) => frame.type === "shape_subscribe")?.id;
 
 describe("sync status listeners", () => {
     afterEach(() => {

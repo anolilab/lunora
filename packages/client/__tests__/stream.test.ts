@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
-import { createStream, DEFAULT_MAX_BUFFER } from "../src/stream";
+import { createStream } from "../src/stream";
 import type { FunctionReference } from "../src/types";
 
 // --- Mock WebSocket ---------------------------------------------------------
@@ -189,12 +189,6 @@ describe("stream", () => {
             await expect(iter.next()).rejects.toMatchObject({ code: "STREAM_BACKPRESSURE" });
         });
 
-        it("default buffer is at least 64 chunks", () => {
-            expect.assertions(1);
-
-            expect(DEFAULT_MAX_BUFFER).toBeGreaterThanOrEqual(64);
-        });
-
         it("delivers `undefined` chunks without dropping them", async () => {
             expect.assertions(4);
 
@@ -233,15 +227,8 @@ describe("stream", () => {
         it("fails fast on a tab that holds no socket instead of hanging forever", async () => {
             expect.assertions(1);
 
-            // `ensureSocket` returns before creating a connection whenever this
-            // tab is not the cross-tab leader — which includes the window every
-            // `crossTabSync` client spends as a follower before it self-promotes.
-            // Both send branches were guarded on a connection existing, so this
-            // case fell off the end: the stream was recorded and its iterable
-            // returned having sent nothing and queued nothing, and the consumer
-            // never yielded, never errored and never completed. Cross-tab relays
-            // only subscription frames, so a follower genuinely has no stream
-            // path — the honest answer is a named failure, not a hang.
+            // `ensureSocket` creates no socket on a non-leader tab and cross-tab relays only subscription
+            // frames, so a follower has no stream path and must fail with STREAM_DISCONNECTED.
             const client = new LunoraClient({ crossTabSync: true, url: "https://app.example", WebSocket: createMockWebSocket() });
 
             const iterable = client.stream(fnRef<number>("metrics:tick"), {});
@@ -252,13 +239,15 @@ describe("stream", () => {
         });
 
         it("opens a WS, sends a stream frame, and yields chunks until complete", async () => {
-            expect.assertions(3);
+            expect.assertions(4);
 
             const client = new LunoraClient({ url: "https://app.example", WebSocket: createMockWebSocket() });
 
             const iterable = client.stream(fnRef<{ tick: number }>("metrics:tick"), {});
 
-            // Drive the socket to "open" so the stream frame flushes.
+            // Nothing goes over the wire before "open", which flushes the stream frame.
+            expect(latestSocket().sent).toHaveLength(0);
+
             latestSocket().open();
 
             const sent = latestSocket().sent.map((raw) => JSON.parse(raw) as Record<string, unknown>);
@@ -317,8 +306,7 @@ describe("stream", () => {
                 collected.push(chunk);
             }
 
-            // Either we read the buffered chunk before cancel cleared it, or we saw nothing — both are valid termination states.
-            expect(collected.length).toBeLessThanOrEqual(1);
+            expect(collected).toStrictEqual([]);
 
             client.close();
         });
@@ -383,7 +371,7 @@ describe("stream", () => {
             client.close();
         });
 
-        it("keeps the server's why explanation on a stream rejection", async () => {
+        it("keeps the server's why and docsUrl on a stream rejection", async () => {
             expect.assertions(1);
 
             const client = new LunoraClient({ url: "https://app.example", WebSocket: createMockWebSocket() });
@@ -395,28 +383,17 @@ describe("stream", () => {
                 .sent.map((raw) => JSON.parse(raw) as Record<string, unknown>)
                 .find((f) => f.type === "stream")?.id as string;
 
-            latestSocket().receive({ error: { code: "CONFLICT", message: "stale", why: "row moved" }, id, type: "error" });
+            latestSocket().receive({
+                error: { code: "CONFLICT", docsUrl: "https://lunora.sh/docs/errors#conflict", message: "stale", why: "row moved" },
+                id,
+                type: "error",
+            });
 
-            await expect(iterable[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: "CONFLICT", why: "row moved" });
-
-            client.close();
-        });
-
-        it("keeps the server's docsUrl on a stream rejection", async () => {
-            expect.assertions(1);
-
-            const client = new LunoraClient({ url: "https://app.example", WebSocket: createMockWebSocket() });
-
-            const iterable = client.stream(fnRef<number>("metrics:conflict"), {});
-
-            latestSocket().open();
-            const id = latestSocket()
-                .sent.map((raw) => JSON.parse(raw) as Record<string, unknown>)
-                .find((f) => f.type === "stream")?.id as string;
-
-            latestSocket().receive({ error: { code: "CONFLICT", docsUrl: "https://lunora.sh/docs/errors#conflict", message: "stale" }, id, type: "error" });
-
-            await expect(iterable[Symbol.asyncIterator]().next()).rejects.toMatchObject({ docsUrl: "https://lunora.sh/docs/errors#conflict" });
+            await expect(iterable[Symbol.asyncIterator]().next()).rejects.toMatchObject({
+                code: "CONFLICT",
+                docsUrl: "https://lunora.sh/docs/errors#conflict",
+                why: "row moved",
+            });
 
             client.close();
         });
@@ -560,26 +537,6 @@ describe("stream", () => {
             // And no resume may be sent for a run we just cancelled.
             expect(frames.some((f) => f.type === "stream" && f.id === id)).toBe(false);
 
-            client.close();
-        });
-
-        it("buffers the start frame while the socket is connecting and flushes it on open", async () => {
-            expect.assertions(2);
-
-            const client = new LunoraClient({ url: "https://app.example", WebSocket: createMockWebSocket() });
-            const iterable = client.stream(fnRef<number>("metrics:tick"), {});
-
-            // Before open: nothing has gone over the wire yet.
-            expect(latestSocket().sent).toHaveLength(0);
-
-            latestSocket().open();
-
-            const flushed = latestSocket().sent.map((raw) => JSON.parse(raw) as Record<string, unknown>);
-
-            expect(flushed.some((f) => f.type === "stream")).toBe(true);
-
-            // Cleanly tear down so the iterator doesn't hang the test process.
-            iterable.cancel();
             client.close();
         });
     });

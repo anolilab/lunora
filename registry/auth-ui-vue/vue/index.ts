@@ -26,21 +26,14 @@ export * from "../core";
  * ```
  */
 
-// Verification + invitation cards.
 export { default as AcceptInvitationCard } from "./AcceptInvitationCard.vue";
-// Plugin cards.
 export { default as AdminUsersCard } from "./AdminUsersCard.vue";
-// Auth cards.
 export { default as AnonymousButton } from "./AnonymousButton.vue";
-// Settings + security cards.
 export { default as AppearanceCard } from "./AppearanceCard.vue";
-
-// Primitives.
 export { default as AuthCard } from "./AuthCard.vue";
 export { default as AuthDivider } from "./AuthDivider.vue";
 export { default as AuthLink } from "./AuthLink.vue";
 export { default as AuthorizedAppsCard } from "./AuthorizedAppsCard.vue";
-// Provider + composables.
 export { default as AuthUIProvider } from "./AuthUIProvider.vue";
 export { default as AuthView } from "./AuthView.vue";
 export { default as AvatarCard } from "./AvatarCard.vue";
@@ -59,7 +52,6 @@ export { default as FormBanner } from "./FormBanner.vue";
 export { default as ImpersonationBanner } from "./ImpersonationBanner.vue";
 export { default as LinkedAccountsCard } from "./LinkedAccountsCard.vue";
 export { default as MagicLinkCard } from "./MagicLinkCard.vue";
-// Organization cards.
 export { default as MembersCard } from "./MembersCard.vue";
 export { default as MultiSessionCard } from "./MultiSessionCard.vue";
 export { default as OneTap } from "./OneTap.vue";
@@ -87,7 +79,6 @@ export { default as TeamsCard } from "./TeamsCard.vue";
 export { default as TwoFactorCard } from "./TwoFactorCard.vue";
 export { default as TwoFactorSetupCard } from "./TwoFactorSetupCard.vue";
 export { useController } from "./use-controller";
-// Session chrome.
 export { default as UserAvatar } from "./UserAvatar.vue";
 export { default as UserButton } from "./UserButton.vue";
 export { default as UserInvitationsCard } from "./UserInvitationsCard.vue";

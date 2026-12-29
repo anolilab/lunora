@@ -2,87 +2,17 @@ import { decodeWire, encodeWire } from "@lunora/wire";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
-import type { FunctionReference } from "../src/types";
+import type { HarnessSocket } from "./lib/harness";
+import { createSocketHarness, fnRef } from "./lib/harness";
 
 /**
- * Resilience of the socket-driven subscription paths: a single bad
- * subscription, a frame the wire codec refuses, and two consumers that happen
- * to share one callback reference. Each of these used to take out something
- * much larger than itself — the whole reconnect, the whole message listener, or
- * the other consumer's registration.
+ * Resilience of the socket-driven subscription paths: a single bad subscription, a frame the wire codec
+ * refuses, and two consumers that happen to share one callback reference.
  */
 
-interface MockSocket {
-    addEventListener: (type: string, listener: (event?: unknown) => void) => void;
-    close: () => void;
-    open: () => void;
-    readyState: number;
-    receive: (payload: unknown) => void;
-    send: (data: string) => void;
-    sent: string[];
-    triggerClose: () => void;
-    url: string;
-}
+const { sockets, WebSocket } = createSocketHarness({ emitCloseOnClose: true });
 
-const sockets: MockSocket[] = [];
-
-const createMockWebSocket = (): typeof WebSocket => {
-    class WS {
-        public readonly url: string;
-
-        public readyState = 0;
-
-        public sent: string[] = [];
-
-        private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-        public constructor(url: string) {
-            this.url = url;
-            sockets.push(this);
-        }
-
-        public addEventListener(type: string, listener: (event?: unknown) => void): void {
-            const existing = this.listeners.get(type) ?? [];
-
-            existing.push(listener);
-            this.listeners.set(type, existing);
-        }
-
-        public open(): void {
-            this.readyState = 1;
-            this.dispatch("open");
-        }
-
-        public receive(payload: unknown): void {
-            const data = typeof payload === "string" ? payload : JSON.stringify(payload);
-
-            this.dispatch("message", { data });
-        }
-
-        public triggerClose(): void {
-            this.readyState = 3;
-            this.dispatch("close");
-        }
-
-        public send(data: string): void {
-            this.sent.push(data);
-        }
-
-        public close(): void {
-            this.triggerClose();
-        }
-
-        private dispatch(type: string, event?: unknown): void {
-            for (const listener of this.listeners.get(type) ?? []) {
-                listener(event);
-            }
-        }
-    }
-
-    return WS as unknown as typeof WebSocket;
-};
-
-const latestSocket = (): MockSocket => {
+const latestSocket = (): HarnessSocket => {
     const last = sockets.at(-1);
 
     if (!last) {
@@ -92,21 +22,10 @@ const latestSocket = (): MockSocket => {
     return last;
 };
 
-/** Parsed control frames a socket sent, excluding the `connect` envelope + keepalive pings. */
-const frames = (socket: MockSocket): { [key: string]: unknown; type: string }[] =>
-    socket.sent
-        .filter((raw) => raw !== "lunora-ping")
-        .map((raw) => JSON.parse(raw) as { type: string })
-        .filter((frame) => frame.type !== "connect");
-
-const fnRef = (reference: string): FunctionReference => {
-    return { __lunoraRef: reference };
-};
-
 const makeClient = (): LunoraClient =>
     new LunoraClient({
         url: "https://app.example",
-        WebSocket: createMockWebSocket(),
+        WebSocket,
     });
 
 /** A `bigint` token `encodeWire` will happily produce but `decodeWire` refuses (digit cap). */
@@ -152,7 +71,7 @@ describe("subscription resilience", () => {
             second.open();
         }).not.toThrow();
 
-        const resent = frames(second).filter((frame) => frame.type === "subscribe");
+        const resent = second.frames().filter((frame) => frame.type === "subscribe");
 
         // Both legs of the resubscribe loop ran, and the poisoned one went out
         // with the args as they were at subscribe time.
@@ -175,7 +94,7 @@ describe("subscription resilience", () => {
 
         socket.open();
 
-        const id = frames(socket).find((frame) => frame.type === "subscribe")?.id as string;
+        const id = socket.frames().find((frame) => frame.type === "subscribe")?.id as string;
 
         socket.receive({ cursor: 1, data: [{ _id: "a", n: 1 }], id, type: "data" });
 
@@ -205,7 +124,7 @@ describe("subscription resilience", () => {
 
         socket.open();
 
-        const id = frames(socket).find((frame) => frame.type === "subscribe")?.id as string;
+        const id = socket.frames().find((frame) => frame.type === "subscribe")?.id as string;
         let deep: unknown = 1;
 
         for (let level = 0; level < 80; level += 1) {
@@ -232,7 +151,7 @@ describe("subscription resilience", () => {
 
         socket.open();
 
-        const id = frames(socket).find((frame) => frame.type === "stream")?.id as string;
+        const id = socket.frames().find((frame) => frame.type === "stream")?.id as string;
 
         socket.receive({ data: "before", id, seq: 1, type: "chunk" });
 
@@ -243,7 +162,7 @@ describe("subscription resilience", () => {
         socket.receive({ id, type: "complete" });
 
         await expect(iterator.next()).rejects.toMatchObject({ code: "WIRE_DECODE_FAILED" });
-        expect(frames(socket).filter((frame) => frame.type === "unsubscribe")).toStrictEqual([{ id, type: "unsubscribe" }]);
+        expect(socket.frames().filter((frame) => frame.type === "unsubscribe")).toStrictEqual([{ id, type: "unsubscribe" }]);
 
         client.close();
     });
@@ -284,7 +203,7 @@ describe("subscription resilience", () => {
 
         socket.open();
 
-        const id = frames(socket).find((frame) => frame.type === "subscribe")?.id as string;
+        const id = socket.frames().find((frame) => frame.type === "subscribe")?.id as string;
 
         socket.receive({ cursor: 1, data: [{ _id: "a" }], id, type: "data" });
 
@@ -293,7 +212,7 @@ describe("subscription resilience", () => {
 
         unsubscribeOne();
 
-        expect(frames(socket).some((frame) => frame.type === "unsubscribe")).toBe(false);
+        expect(socket.frames().some((frame) => frame.type === "unsubscribe")).toBe(false);
 
         socket.receive({ cursor: 2, data: [{ _id: "b" }], id, type: "data" });
 
@@ -301,7 +220,7 @@ describe("subscription resilience", () => {
 
         unsubscribeTwo();
 
-        expect(frames(socket).some((frame) => frame.type === "unsubscribe")).toBe(true);
+        expect(socket.frames().some((frame) => frame.type === "unsubscribe")).toBe(true);
 
         client.close();
     });

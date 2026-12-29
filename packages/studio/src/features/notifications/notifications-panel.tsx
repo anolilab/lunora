@@ -6,6 +6,7 @@ import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
+import { Icon } from "../../components/ui/icon";
 import { Input } from "../../components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { useAdminQuery } from "../../hooks/use-admin-query";
@@ -15,8 +16,6 @@ import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { formatTimestamp } from "../../lib/internal";
 import type { KindFilter } from "./notifications-filter";
 import { deviceTarget, partitionDevices } from "./notifications-filter";
-
-/** The three kind filters the toolbar toggles between (`"all"` clears the filter). */
 
 /** Map a device's last-send status to a semantic badge variant. */
 const statusVariant = (status: string | undefined): "destructive" | "secondary" | "success" | "warning" => {
@@ -34,13 +33,6 @@ const statusVariant = (status: string | undefined): "destructive" | "secondary" 
 
     return "secondary";
 };
-
-/**
- * A device's human-readable target: the Web Push service endpoint (web-push) or,
- * lacking one (FCM), the stable id. The delivery secrets (Web Push `keys`, FCM
- * `token`) are stripped server-side, so a device is only ever identified by its
- * endpoint / id here — never by a credential.
- */
 
 /**
  * The Notifications inspector — the app's registered `@lunora/notify` push
@@ -158,17 +150,7 @@ const NotificationsPanel = (): ReactElement => {
                               )
                     }
                     icon={
-                        <svg
-                            aria-hidden="true"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={1.6}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 0 0-4-5.7V5a2 2 0 1 0-4 0v.3A6 6 0 0 0 6 11v3.2a2 2 0 0 1-.6 1.4L4 17h5m6 0v1a3 3 0 1 1-6 0v-1m6 0H9" />
-                        </svg>
+                        <Icon d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 0 0-4-5.7V5a2 2 0 1 0-4 0v.3A6 6 0 0 0 6 11v3.2a2 2 0 0 1-.6 1.4L4 17h5m6 0v1a3 3 0 1 1-6 0v-1m6 0H9" />
                     }
                     testId="nt-empty"
                     title={devices.length > 0 ? t("No matching devices.") : t("No registered devices.")}

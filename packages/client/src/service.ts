@@ -2,23 +2,13 @@
  * Call a Lunora Worker from another Worker over a Cloudflare **service binding**,
  * with the types the generated `api` already carries.
  *
- * # Why this exists
+ * # Trust model
  *
- * `ctx.run*` covers calls WITHIN one Lunora app. A sibling Worker in the same
- * account had nothing: the only documented path was the public HTTPS route, so
- * teams reached for a plain `fetch` at the callee's public URL and hand-rolled an HMAC
- * to authenticate it — paying per-request fees, a public-internet round trip, and
- * the upkeep of a shared secret, for a call between two Workers on one account.
- * And because the call went out untyped, a renamed function or a changed argument
- * surfaced as a runtime 404 rather than a compile error.
- *
- * A service binding is free and never leaves the edge, and it settles who may
- * REACH the callee — the binding IS the capability, so the callee needs no public
- * route at all. It does not say who is CALLING: the callee sees an anonymous
- * request, and the user in the example below is an argument the callee must
- * decide whether to trust. What was missing was the typed call; a call that must
- * name the calling app goes through `ctx.services` with `identity` instead (a
- * signed, 30 second token the callee verifies), see the services guide.
+ * The binding is the capability to REACH the callee, which needs no public
+ * route. It does not say who is CALLING: the callee sees an anonymous request
+ * and must decide whether to trust arguments such as `userId` below. A call that
+ * must name the calling app goes through `ctx.services` with `identity` (a
+ * signed 30 second token the callee verifies); see the services guide.
  *
  * ```ts
  * import { createServiceClient } from "@lunora/client/service";
@@ -44,14 +34,9 @@
 import { LunoraError } from "@lunora/errors";
 import { decodeWire, encodeArgsOrThrow } from "@lunora/wire";
 
+import { RPC_PATH } from "./client-paths";
 import type { ArgsOf, FunctionReference, ReturnOf } from "./types";
 import { errorEnvelopeOf, reconstructError } from "./wire-errors";
-
-/**
- * The wire endpoint every Lunora Worker serves. Matches `createWorker`'s RPC
- * route; the envelope shape below is that route's documented contract.
- */
-const RPC_PATH = "/_lunora/rpc";
 
 /**
  * Ignored by the service-binding dispatcher — see the module docblock. Present
@@ -192,5 +177,6 @@ const createServiceClient = (binding: ServiceBindingLike): LunoraServiceClient =
     };
 };
 
-export { createServiceClient, RPC_PATH };
+export { createServiceClient };
+export { RPC_PATH } from "./client-paths";
 export type { LunoraServiceClient, ServiceBindingLike, ServiceCallOptions };

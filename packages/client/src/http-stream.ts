@@ -31,7 +31,9 @@
 import { getCatalogEntry, HTTP_STREAM_NO_BODY_HINT, LunoraError } from "@lunora/errors";
 import { decodeWire } from "@lunora/wire";
 
+import { abortableSleep } from "../../../shared/abortable-sleep";
 import { SSE_IDLE_TIMEOUT_MS } from "../../../shared/sse";
+import { MAX_TIMER_DELAY_MS } from "./client-tuning";
 import frameDocumentationUrlOption from "./frame-documentation-url";
 import frameHintOption from "./frame-hint";
 import { createReconnect } from "./reconnect";
@@ -45,12 +47,6 @@ const SSE_FIELD_SPACE_RE = /^ /u;
 
 /** A `retry:` value is a plain non-negative integer count of milliseconds, per the SSE spec. */
 const SSE_RETRY_RE = /^\d+$/u;
-
-/**
- * Longest delay `setTimeout` honours (2^31 - 1 ms). A larger one fires after about
- * 1 ms, so an oversized `retry:` is capped here rather than reconnecting at once.
- */
-const MAX_RETRY_MS = 2_147_483_647;
 
 /**
  * Consecutive transport interruptions a `reconnect: true` stream tolerates
@@ -184,7 +180,7 @@ const parseSseFrame = (raw: string): SseFrame => {
             const value = line.slice("retry:".length).replace(SSE_FIELD_SPACE_RE, "");
 
             if (SSE_RETRY_RE.test(value) && Number.isSafeInteger(Number(value))) {
-                retry = Math.min(Number(value), MAX_RETRY_MS);
+                retry = Math.min(Number(value), MAX_TIMER_DELAY_MS);
             }
         }
         // Comment lines (":…") and any other field are ignored.
@@ -457,12 +453,9 @@ const pumpSseBody = async (
                 break;
             }
 
-            // The server writes `\n`-only frames; normalise `\r\n` defensively so a
-            // proxy that rewrites line endings doesn't break frame detection.
             frames.append(decoder.decode(value, { stream: true }));
 
             if (frames.drain()) {
-                // Terminal frame seen — release the connection and stop reading.
                 // eslint-disable-next-line no-await-in-loop -- runs at most once: the terminal frame exits the loop via the return below.
                 await releaseReader();
 
@@ -487,33 +480,6 @@ const pumpSseBody = async (
 
         throw error;
     }
-};
-
-/**
- * Resolve after `ms`, or immediately when `signal` aborts first. The abort
- * listener is removed on either path so a long-lived signal does not accumulate
- * one closure per reconnect delay.
- */
-const sleep = async (ms: number, signal: AbortSignal): Promise<void> => {
-    if (signal.aborted) {
-        return;
-    }
-
-    await new Promise<void>((resolve) => {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-
-        const onAbort = (): void => {
-            clearTimeout(timer);
-            resolve();
-        };
-
-        timer = setTimeout(() => {
-            signal.removeEventListener("abort", onAbort);
-            resolve();
-        }, ms);
-
-        signal.addEventListener("abort", onAbort, { once: true });
-    });
 };
 
 /**
@@ -579,7 +545,7 @@ const pumpBufferedSseBody = async (
         // One frame per task: the awaiting consumer runs between pushes, so
         // the bounded queue sees hand-to-hand delivery, not a burst.
         // eslint-disable-next-line no-await-in-loop -- the dispatch loop is deliberately sequential: one frame, one scheduling window for the consumer.
-        await sleep(0, attemptAbort.signal);
+        await abortableSleep(0, attemptAbort.signal);
     }
 };
 
@@ -789,7 +755,6 @@ const httpStream = <Ref extends HttpStreamRef>(
         // replaces this with the coded/transport error it carried.
         const interrupted = new LunoraError("HTTP_STREAM_INTERRUPTED", "httpStream: stream ended without a complete frame");
 
-        // Aborting only this attempt lets the pump drop a dead connection without reading as a consumer cancel.
         // Both pumps return a bare EOF when the caller ends the stream mid-read or
         // mid-dispatch (an external abort or a consumer cancel). That is the caller
         // ending the stream, not a transport drop to fail with HTTP_STREAM_INTERRUPTED.
@@ -803,6 +768,7 @@ const httpStream = <Ref extends HttpStreamRef>(
             return { completed, error: interrupted };
         };
 
+        // Aborting only this attempt lets the pump drop a dead connection without reading as a consumer cancel.
         const attemptAbort = new AbortController();
         const forwardAbort = (): void => {
             attemptAbort.abort();
@@ -829,11 +795,7 @@ const httpStream = <Ref extends HttpStreamRef>(
             }
 
             if (!response.body) {
-                // React Native's `fetch` (the `whatwg-fetch` polyfill
-                // `react-native` loads) resolves with a `Response` that defines
-                // no `body`, so the payload is read whole via `text()` instead
-                // of the reader loop. A response exposing neither read is a
-                // broken `fetch` implementation, which keeps the explicit
+                // A response with neither a body nor `text()` is a broken `fetch`, which keeps the explicit
                 // `HTTP_STREAM_NO_BODY` failure.
                 if (typeof response.text !== "function") {
                     handle.fail(
@@ -907,14 +869,12 @@ const httpStream = <Ref extends HttpStreamRef>(
 
                 // An abort during the delay is caught by the aborted check at the loop top.
                 // eslint-disable-next-line no-await-in-loop -- the delay itself is what spaces consecutive reconnect attempts.
-                await sleep(serverRetryMs ?? reconnectCalculator.next(), ac.signal);
+                await abortableSleep(serverRetryMs ?? reconnectCalculator.next(), ac.signal);
             }
         } finally {
             detachExternalAbort();
         }
     })().catch((error: unknown) => {
-        // A consumer cancel (or external abort) rejects the in-flight read
-        // with an AbortError — the iterator is already closing, stay silent.
         if (ac.signal.aborted) {
             handle.complete();
 
@@ -927,5 +887,5 @@ const httpStream = <Ref extends HttpStreamRef>(
     return iterable;
 };
 
-export type { HttpStreamOptions, UntypedHandle };
+export type { HttpStreamOptions };
 export { httpStream, pumpSseBody };

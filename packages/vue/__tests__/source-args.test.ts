@@ -1,5 +1,6 @@
 import type { LunoraClient } from "@lunora/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { EffectScope } from "vue";
 import { createApp, effectScope, nextTick, ref } from "vue";
 
 import { LUNORA_INJECTION_KEY } from "../src/lunora-provider";
@@ -36,6 +37,19 @@ const recordingClient = (): { calls: Call[]; client: LunoraClient } => {
     return { calls, client };
 };
 
+/** Run `bind` as a component's setup would: with `client` injected, inside an effect scope. */
+const mountBound = (client: LunoraClient, bind: () => void): EffectScope => {
+    const app = createApp({});
+
+    app.provide(LUNORA_INJECTION_KEY, client);
+
+    const scope = effectScope();
+
+    app.runWithContext(() => scope.run(bind));
+
+    return scope;
+};
+
 describe("@lunora/vue source option with an args getter that is not a pure function of its sources", () => {
     // The composables gate their live subscription on a browser `window` (SSR guard); the env is `node`.
     beforeAll(() => {
@@ -53,22 +67,15 @@ describe("@lunora/vue source option with an args getter that is not a pure funct
         expect.assertions(2);
 
         const { calls, client } = recordingClient();
-        const app = createApp({});
         let revision = 0;
 
-        app.provide(LUNORA_INJECTION_KEY, client);
+        const scope = mountBound(client, () => {
+            bind(() => {
+                revision += 1;
 
-        const scope = effectScope();
-
-        app.runWithContext(() =>
-            scope.run(() => {
-                bind(() => {
-                    revision += 1;
-
-                    return { revision };
-                });
-            }),
-        );
+                return { revision };
+            });
+        });
 
         expect(calls.map((call) => call.mirror)).toStrictEqual([false, true]);
         expect(calls[1]?.args).toStrictEqual(calls[0]?.args);
@@ -83,19 +90,11 @@ describe("@lunora/vue source option with an args getter that is not a pure funct
         expect.assertions(2);
 
         const { calls, client } = recordingClient();
-        const app = createApp({});
-
-        app.provide(LUNORA_INJECTION_KEY, client);
-
-        const scope = effectScope();
-
-        app.runWithContext(() =>
-            scope.run(() => {
-                bind(() => {
-                    return {};
-                });
-            }),
-        );
+        const scope = mountBound(client, () => {
+            bind(() => {
+                return {};
+            });
+        });
 
         // The mirror is the reader's own attachment: a reader that asked for none must not be given the client's by it.
         expect(calls.map((call) => call.mirror)).toStrictEqual([false, true]);
@@ -124,20 +123,13 @@ describe("@lunora/vue source option with an args getter that is not a pure funct
             },
             subscribeLocal: () => () => undefined,
         } as unknown as LunoraClient;
-        const app = createApp({});
         const id = ref(1);
 
-        app.provide(LUNORA_INJECTION_KEY, client);
-
-        const scope = effectScope();
-
-        app.runWithContext(() =>
-            scope.run(() => {
-                bind(() => {
-                    return { id: id.value };
-                });
-            }),
-        );
+        const scope = mountBound(client, () => {
+            bind(() => {
+                return { id: id.value };
+            });
+        });
 
         id.value = 2;
         await nextTick();
@@ -167,22 +159,15 @@ describe("@lunora/vue source option with an args getter that is not a pure funct
         expect.assertions(1);
 
         const { calls, client } = recordingClient();
-        const app = createApp({});
         const id = ref(1);
         // The caller keeps this object and changes it: the next attachment, network and mirror alike, is made with the new values.
         const options = { keepWarmMs: 5000, shardKey: "a", source: "local" };
 
-        app.provide(LUNORA_INJECTION_KEY, client);
-
-        const scope = effectScope();
-
-        app.runWithContext(() =>
-            scope.run(() => {
-                bind(() => {
-                    return { id: id.value };
-                }, options);
-            }),
-        );
+        const scope = mountBound(client, () => {
+            bind(() => {
+                return { id: id.value };
+            }, options);
+        });
 
         options.keepWarmMs = 0;
         options.shardKey = "b";

@@ -1,17 +1,13 @@
 import type { ReactElement, ReactNode } from "react";
 
 import ThemeToggle from "../components/theme-toggle";
+import { ChevronRight } from "../components/ui/icon";
 import { SidebarTrigger } from "../components/ui/sidebar";
 import { useT } from "../i18n/i18n-context";
 
 /**
  * The studio's top bar: sidebar toggle + breadcrumb on the left, the ⌘K search
- * affordance centred, and the theme cluster on the right. Mirrors the reference
- * dashboard header.
- *
- * A component of its own so `StudioLayoutShell` reads as the layout it is —
- * sidebar, panel, docked console — rather than fifty lines of chrome markup
- * wrapped around three of them.
+ * affordance centred, and the theme cluster on the right.
  */
 const StudioHeader = ({
     connection,
@@ -34,16 +30,7 @@ const StudioHeader = ({
             <SidebarTrigger className="-ms-1" />
             <nav aria-label={t("Breadcrumb")} className="flex min-w-0 items-center gap-1.5 text-[13px]">
                 <span className="hidden truncate text-muted-foreground sm:inline">{domain}</span>
-                <svg
-                    aria-hidden="true"
-                    className="hidden size-3.5 shrink-0 sm:block text-muted-foreground/60"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={1.7}
-                    viewBox="0 0 24 24"
-                >
-                    <path d="m9 6 6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
+                <ChevronRight className="hidden size-3.5 shrink-0 sm:block text-muted-foreground/60" strokeWidth={1.7} />
                 <span className="truncate font-medium text-foreground">{page}</span>
             </nav>
 

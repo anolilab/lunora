@@ -26,10 +26,8 @@ const context = useAuthUIContextRef();
 const t = context.value.localization;
 const { actions, state } = useController(createSignUpController);
 
-// The server can close self-serve sign-up (`emailAndPassword.disableSignUp`).
-// Computed, not read at setup: `setup()` never re-runs, so a gate resolved
-// here would stay frozen on the pre-discovery answer.
-const signUp = computed(() => context.value.signUp);
+// The template gates on `context.signUp` because the server can close self-serve
+// sign-up (`emailAndPassword.disableSignUp`).
 const signInLink = computed(() => props.signInHref ?? viewHref(context.value, "signIn"));
 
 const onSocial = (provider: string): void => {
@@ -38,13 +36,8 @@ const onSocial = (provider: string): void => {
 </script>
 
 <template>
-    <AuthCard v-if="signUp" :title="t.signUp">
-        <!--
-            Social buttons belong on sign-up too — OAuth is a sign-up path, not
-            just a sign-in one, and omitting them here sends new users through a
-            password form they never needed. This was the gap against
-            better-auth-ui's <AuthView>.
-        -->
+    <AuthCard v-if="context.signUp" :title="t.signUp">
+        <!-- OAuth is a sign-up path too. -->
         <SocialButtons :providers="context.social" @select="onSocial" />
         <AuthDivider v-if="context.social.length > 0" />
         <form class="lunora-auth-form" novalidate @submit.prevent="actions.submit">

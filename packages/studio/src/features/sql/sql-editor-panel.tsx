@@ -13,7 +13,7 @@ import { usePersistedValue } from "../../lib/browser-storage";
 import { adminRef, callOptions, errorMessage, fireAndForget, formatCell } from "../../lib/internal";
 import { recordShard, useShardScope } from "../../lib/shard-history";
 import formatSql from "./format-sql";
-import { useSqlDiagnostics } from "./hooks/use-sql-diagnostics";
+import useSqlDiagnostics from "./hooks/use-sql-diagnostics";
 import { useSqlEditorSurface } from "./hooks/use-sql-editor-surface";
 import type { ScriptRun } from "./hooks/use-sql-editor-tabs";
 import { useSqlEditorTabs } from "./hooks/use-sql-editor-tabs";
@@ -141,15 +141,9 @@ export const SqlEditorPanel = ({ initialShardKey, now = defaultNow }: SqlEditorP
     // Editor↔results layout: stacked (default) or side-by-side, persisted across reloads.
     const [splitView, setSplitView] = usePersistedValue<boolean>(SPLIT_VIEW_KEY, false);
     /*
-     * The assistant is the SHELL's, not this panel's.
-     *
-     * It used to be a column inside this component with its own transcript, which
-     * meant navigating away threw the conversation out and no other page could
-     * reach it. Now the console opens the shared one and hands it the grounding it
-     * has; the panel renders in the layout beside whatever page is open.
-     *
-     * `undefined` when no provider is mounted (a bare-composed Studio panel), in
-     * which case every affordance below is simply not offered.
+     * The assistant is the SHELL's, not this panel's: the console opens the shared
+     * one and hands it its grounding. `undefined` when no provider is mounted (a
+     * bare-composed Studio panel), and then no assistant affordance is offered.
      */
     const t = useT();
     const assistantShell = useAssistant();
@@ -159,19 +153,9 @@ export const SqlEditorPanel = ({ initialShardKey, now = defaultNow }: SqlEditorP
     /*
      * Set the active tab's draft and keep the linked saved query in sync (auto-save).
      *
-     * The `useCallback` is INERT, and kept anyway. React Compiler does run over
-     * this file — `packem.config.ts` wires `babel-plugin-react-compiler` through
-     * `createReactPreset` with no `sources` filter, and the standalone app's
-     * `vite.config.ts` mirrors it over the same source — and it erases this
-     * wrapper, emitting its own cache keyed on exactly `[activeId,
-     * patchActiveTab, updateQuerySql]`. Deleting it produces byte-identical
-     * compiled output (verified), and uncompiled it never memoized anything
-     * either: both deps are plain closures their hooks re-create every render.
-     *
-     * What keeps it here is `react-hooks/exhaustive-deps`, which has no
-     * compiler-aware mode for this hint and fails `lint:eslint --max-warnings=0`
-     * the moment the wrapper goes. Removing it needs that gate taught about the
-     * compiler, not a suppression here.
+     * The `useCallback` is inert (React Compiler erases it, and both deps are
+     * re-created every render). It stays only because `react-hooks/exhaustive-deps`
+     * has no compiler-aware mode and fails lint without it.
      */
     const setDraft = useCallback(
         (value: string): void => {
@@ -207,12 +191,10 @@ export const SqlEditorPanel = ({ initialShardKey, now = defaultNow }: SqlEditorP
     /*
      * Collect a statement the assistant offered.
      *
-     * An effect because the trigger is outside this component — the operator
-     * pressed Insert in the shell-wide panel — and this runs with the CURRENT
-     * render's `setDraft`, so it always writes to the tab that is actually open.
-     * That is what the mirrored ref used to buy, and it is free once what crosses
-     * the boundary is a value rather than a closure. `takeInsert` clears it by id,
-     * so a re-render never re-inserts and the same statement can be inserted twice.
+     * An effect because the trigger is outside this component (Insert in the
+     * shell-wide panel), and it runs with the current render's `setDraft`, so it
+     * writes to the tab that is open. `takeInsert` clears it by id, so a re-render
+     * never re-inserts and the same statement can be inserted twice.
      */
     const insertRequest = assistantShell?.insertRequest;
     const takeInsert = assistantShell?.takeInsert;
@@ -554,8 +536,8 @@ export const SqlEditorPanel = ({ initialShardKey, now = defaultNow }: SqlEditorP
                 listRef={library.listRef}
                 onClearHistory={library.clearHistory}
                 onDelete={library.deleteQuery}
-                onLoadHistory={library.loadFromHistory}
-                onLoadTemplate={library.loadTemplate}
+                onLoadHistory={library.loadFromDataset}
+                onLoadTemplate={library.loadFromDataset}
                 onNew={library.newQuery}
                 onRename={library.renameQuery}
                 onSearchChange={library.onSearchChange}
@@ -592,12 +574,6 @@ export const SqlEditorPanel = ({ initialShardKey, now = defaultNow }: SqlEditorP
                         rpc={rpc}
                     />
 
-                    {/*
-                     * Below the editor, above the results: a reply that suggests a
-                     * statement is one Insert away from the editor it sits under.
-                     * Renders nothing without an `AI` binding, on the same latch as
-                     * the prompt bar.
-                     */}
                     <SqlResultsPane
                         chart={inferredChart}
                         chatOpen={assistantShell?.open === true}
@@ -627,14 +603,6 @@ export const SqlEditorPanel = ({ initialShardKey, now = defaultNow }: SqlEditorP
                     />
                 </div>
             </div>
-
-            {/*
-             * The assistant panel itself is rendered by the shell, beside this
-             * page — see `StudioLayoutShell`. What the console registers here is
-             * the one thing only it can do: put a suggested statement in the
-             * editor. The shell hands `onInsert` to the panel, so the Insert
-             * button appears on this page and nowhere it could not work.
-             */}
         </div>
     );
 };

@@ -17,15 +17,17 @@ const renderPanel = (mock: MockClientHooks): ReactElement => (
     </LunoraProvider>
 );
 
-/** A deployment whose assistant can run, and which drafts one fixed name. */
-const namingMock = (available: boolean): MockClientHooks =>
+/** A deployment whose assistant can run, and which drafts one fixed name once `gate` settles. */
+const namingMock = (available: boolean, gate?: Promise<void>): MockClientHooks =>
     createMockClient({
-        query: (reference): unknown => {
+        query: async (reference): Promise<unknown> => {
             if (reference === ADMIN_FUNCTIONS.aiAvailable) {
                 return { available, level: available ? "schema" : "disabled" };
             }
 
             if (reference === ADMIN_FUNCTIONS.aiNameQuery) {
+                await gate;
+
                 return { degraded: false, description: "The 50 newest rows in messages.", title: "Recent messages" };
             }
 
@@ -44,27 +46,7 @@ const gatedNamingMock = (): { mock: MockClientHooks; release: () => void } => {
         release = resolve;
     });
 
-    const mock = createMockClient({
-        query: async (reference): Promise<unknown> => {
-            if (reference === ADMIN_FUNCTIONS.aiAvailable) {
-                return { available: true, level: "schema" };
-            }
-
-            if (reference === ADMIN_FUNCTIONS.aiNameQuery) {
-                await gate;
-
-                return { degraded: false, description: "The 50 newest rows in messages.", title: "Recent messages" };
-            }
-
-            if (reference === ADMIN_FUNCTIONS.listTables) {
-                return [{ name: "messages", rowCount: 0 }];
-            }
-
-            return { columns: [], rowCount: 0, rows: [], truncated: false };
-        },
-    });
-
-    return { mock, release };
+    return { mock: namingMock(true, gate), release };
 };
 
 describe("saved-query naming", () => {

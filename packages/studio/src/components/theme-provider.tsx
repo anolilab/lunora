@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { createContext, use, useEffect, useState } from "react";
 
 import type { ResolvedTheme, ThemePreference } from "../lib/theme";
-import { getSystemTheme, loadThemePreference, resolveTheme, saveThemePreference, subscribeSystemTheme, THEME_ORDER } from "../lib/theme";
+import { getSystemTheme, loadThemePreference, resolveTheme, saveThemePreference, subscribeSystemTheme } from "../lib/theme";
 
 /**
  * A dependency-free theme provider in the shape of the shadcn Vite dark-mode
@@ -15,8 +15,6 @@ import { getSystemTheme, loadThemePreference, resolveTheme, saveThemePreference,
  * host app without recoloring the host. Default is `system`.
  */
 interface ThemeContextValue {
-    /** Advance the preference one step: system → light → dark → system. */
-    readonly cycleTheme: () => void;
     /** The concrete `light`/`dark` to apply, after resolving `system`. */
     readonly resolvedTheme: ResolvedTheme;
     /** Set (and persist) the preference. */
@@ -54,19 +52,7 @@ const ThemeProvider = ({ children, defaultTheme = "system" }: ThemeProviderProps
         setThemeState(next);
     };
 
-    const cycleTheme = (): void => {
-        setThemeState((current) => {
-            // The modulo keeps the index in range, but `noUncheckedIndexedAccess`
-            // still types the access as `… | undefined`; fall back to `current`.
-            const next = THEME_ORDER[(THEME_ORDER.indexOf(current) + 1) % THEME_ORDER.length] ?? current;
-
-            saveThemePreference(next);
-
-            return next;
-        });
-    };
-
-    const value = { cycleTheme, resolvedTheme: resolveTheme(theme, systemTheme), setTheme, systemTheme, theme };
+    const value = { resolvedTheme: resolveTheme(theme, systemTheme), setTheme, systemTheme, theme };
 
     return <ThemeContext value={value}>{children}</ThemeContext>;
 };

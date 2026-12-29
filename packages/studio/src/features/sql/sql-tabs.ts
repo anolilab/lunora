@@ -34,9 +34,6 @@ const makeTab = (sql = "", name = ""): SqlTab => {
     return { activeId: null, id: newId("tab"), name, sql };
 };
 
-/** A single persisted string (the active tab id) on top of the array storage helper. */
-const usePersistedActive = (): [string, Dispatch<SetStateAction<string>>] => usePersistedValue<string>(ACTIVE_KEY, "");
-
 /**
  * Persisted open-tab list + the active tab id, restored from `localStorage` on
  * mount. Guarantees at least one tab always exists (so the single-query UX is
@@ -54,7 +51,7 @@ const usePersistedTabs = (
     tabs: SqlTab[];
 } => {
     const [stored, setTabs] = usePersistedList<SqlTab>(TABS_KEY);
-    const [activeRaw, setActiveId] = usePersistedActive();
+    const [activeRaw, setActiveId] = usePersistedValue<string>(ACTIVE_KEY, "");
 
     // Seed exactly one tab the first time storage is empty, and persist it so the
     // panel's edits (which write through `setTabs`) land on a tab that's actually
@@ -91,6 +88,13 @@ const isDirty = (tab: SqlTab): boolean => tab.activeId === null && tab.sql.trim(
 /** Append `tab` to `tabs`, capped at {@link MAX_TABS} (drops the oldest when full). */
 const addTab = (tabs: ReadonlyArray<SqlTab>, tab: SqlTab): SqlTab[] => [...tabs, tab].slice(-MAX_TABS);
 
+/** Close every tab, leaving one fresh empty draft (like closing the last remaining tab). */
+const closeAllTabs = (makeEmpty: () => SqlTab): { activeId: string; tabs: SqlTab[] } => {
+    const fresh = makeEmpty();
+
+    return { activeId: fresh.id, tabs: [fresh] };
+};
+
 /**
  * Remove the tab `id` from `tabs`. Always leaves at least one tab: closing the
  * last remaining tab replaces it with a fresh empty draft, so the editor never
@@ -108,9 +112,7 @@ const closeTab = (tabs: ReadonlyArray<SqlTab>, id: string, activeId: string, mak
     const remaining = tabs.filter((tab) => tab.id !== id);
 
     if (remaining.length === 0) {
-        const fresh = makeEmpty();
-
-        return { activeId: fresh.id, tabs: [fresh] };
+        return closeAllTabs(makeEmpty);
     }
 
     if (id !== activeId) {
@@ -141,13 +143,6 @@ const closeTabsToRight = (tabs: ReadonlyArray<SqlTab>, id: string, activeId: str
     const kept = tabs.slice(0, index + 1);
 
     return { activeId: kept.some((tab) => tab.id === activeId) ? activeId : id, tabs: kept };
-};
-
-/** Close every tab, leaving one fresh empty draft (like closing the last remaining tab). */
-const closeAllTabs = (makeEmpty: () => SqlTab): { activeId: string; tabs: SqlTab[] } => {
-    const fresh = makeEmpty();
-
-    return { activeId: fresh.id, tabs: [fresh] };
 };
 
 /** The tabs a bulk close would remove: every other tab, the tabs to the right of `id`, or all of them. */

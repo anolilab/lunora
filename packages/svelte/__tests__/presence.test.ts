@@ -26,7 +26,6 @@ const createPresenceFakeClient = () => {
         onError?: (error: { code?: string; message: string }) => void;
         unsubscribed: boolean;
     }[] = [];
-    const setConnectionContextCalls: unknown[] = [];
 
     // Refcounted connection-context model mirroring the real client: holders keyed
     // by shard, most-recent live holder wins, cleared only when the last releases.
@@ -81,9 +80,6 @@ const createPresenceFakeClient = () => {
 
             return Promise.resolve(undefined);
         },
-        setConnectionContext: (context: Record<string, unknown> | undefined) => {
-            setConnectionContextCalls.push(context);
-        },
         onShardConnectionStatus: () => () => undefined,
         subscribe: (
             function_: FunctionReference,
@@ -115,7 +111,7 @@ const createPresenceFakeClient = () => {
         }
     };
 
-    return { client, currentConnectionContext, mutationCalls, push, setConnectionContextCalls, subscribeCalls };
+    return { client, currentConnectionContext, mutationCalls, push, subscribeCalls };
 };
 
 const flushAsync = async (): Promise<void> => {
@@ -239,9 +235,6 @@ describe("presence (Svelte)", () => {
         Object.defineProperty(globalThis, "crypto", { configurable: true, value: undefined });
 
         try {
-            // `randomSessionId` used to fall back to `Date.now().toString(36)` here.
-            // That is not an id: two sessions opened in the same millisecond collide
-            // onto one presence row, and the value is guessable. Throwing is correct.
             expect(() =>
                 presence(fake.client, "room-1", {
                     heartbeat: HEARTBEAT,
@@ -380,9 +373,6 @@ describe("presence (Svelte)", () => {
         }).not.toThrow();
     });
 
-    // An RLS denial or a session expiry on the `listPresent` subscription used to be
-    // dropped on the floor: `present` simply froze at its last value with nothing to
-    // read and no handler to call. Matches React's `usePresence` error channel.
     it("setData during SSR (no window) sends no heartbeat", () => {
         const fake = createPresenceFakeClient();
 

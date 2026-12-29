@@ -493,11 +493,7 @@ export const HealthPanel = ({ initialShardKey }: HealthPanelProps): ReactElement
 
         // Within the cooldown: coalesce the rest of the burst into one trailing run
         // at the interval edge (only if one isn't already scheduled).
-        // An explicit `if`, not `??=`: React Compiler cannot lower `??=`, and one
-        // unsupported operator bails the WHOLE component out of auto-memoization.
-        // The ref is `null | Timeout`, so the two forms are equivalent, and the
-        // compiler bail-out costs more than the extra line reads.
-        // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- `??=` is unsupported by React Compiler's HIR lowering; see above
+        // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- the `if` is intentional: React Compiler cannot lower `??=` and would bail the whole component out of auto-memoization
         if (trailingTimerRef.current === null) {
             trailingTimerRef.current = setTimeout(() => {
                 trailingTimerRef.current = null;
@@ -548,7 +544,6 @@ export const HealthPanel = ({ initialShardKey }: HealthPanelProps): ReactElement
 
     return (
         <div className="flex flex-col gap-6" data-testid="lunora-health">
-            {/* Overall status banner — the at-a-glance verdict plus headline throughput. */}
             <HealthStatusBanner
                 errorLevel={levels.errorRate}
                 liveError={liveError}
@@ -558,7 +553,6 @@ export const HealthPanel = ({ initialShardKey }: HealthPanelProps): ReactElement
                 totals={totals}
             />
 
-            {/* Service-level KPIs — status-coloured, with trend sparklines. */}
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="hl-slo">
                 <SloCard
                     chart={
@@ -601,7 +595,6 @@ export const HealthPanel = ({ initialShardKey }: HealthPanelProps): ReactElement
                 />
             </div>
 
-            {/* Functions by error rate + recent errors, side by side. */}
             <HealthDigest errorCount={recentErrors.length} logsError={data?.logsError ?? null} topErrors={topErrors} worstFunctions={worstFunctions} />
 
             <ShardsSeenCard shards={recentShards} />

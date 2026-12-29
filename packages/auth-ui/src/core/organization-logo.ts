@@ -1,17 +1,12 @@
 /**
- * Organization logo upload — the org-side counterpart to `avatar.ts`.
+ * Organization logo upload, the org-side counterpart to `avatar.ts`. The app's
+ * `avatar.upload` stores the bytes; without it the URL field in
+ * `<OrganizationSettingsCard>` is the fallback and this card doesn't render.
  *
- * Same shape and the same reasoning: better-auth stores `organization.logo` as a
- * string, so where the bytes live is the app's decision and comes in through
- * `avatar.upload`. Without an upload handler the URL field in
- * `<OrganizationSettingsCard>` is still the fallback, and this card doesn't render.
- *
- * It is a separate controller rather than a parameter on the avatar one because
- * the save call differs — `organization.update` against a specific org, not
- * `updateUser` — and folding both into one would mean a controller that takes a
- * discriminator and branches on it in three places.
+ * A separate controller because the save call differs: `organization.update`
+ * against a specific org, not `updateUser`.
  */
-import { isAcceptedImage } from "./avatar";
+import { checkImageUpload } from "./avatar";
 import type { ControllerContext } from "./config";
 import { assertOk, mapAuthError } from "./map-error";
 import { createStore } from "./store";
@@ -36,8 +31,6 @@ interface LogoUploadOptions {
     /** Defaults to the active organization. */
     organizationId?: string;
 }
-
-const megabytes = (bytes: number): string => `${String(Math.round((bytes / (1024 * 1024)) * 10) / 10)} MB`;
 
 const createOrganizationLogoController = (context: ControllerContext, options: LogoUploadOptions = {}): LogoUploadController => {
     const store = createStore<LogoUploadState>({ logoUrl: options.initialLogo, status: "idle" });
@@ -66,36 +59,15 @@ const createOrganizationLogoController = (context: ControllerContext, options: L
         actions: {
             remove: () => guard(async () => save(undefined), context.localization.genericError),
             upload: async (file: File) => {
-                const { upload } = context.avatar;
+                const checked = await checkImageUpload(context, file);
 
-                if (upload === undefined) {
-                    store.update({ error: context.localization.avatarNoUploader, status: "error" });
-
-                    return;
-                }
-
-                const maxSize = context.avatar.maxSize ?? Number.POSITIVE_INFINITY;
-
-                // Checked before uploading, for the same reason as the avatar: a
-                // client-side cap exists so the user doesn't spend the bandwidth
-                // discovering it.
-                if (file.size > maxSize) {
-                    store.update({ error: `${context.localization.avatarTooLarge} (${megabytes(maxSize)})`, status: "error" });
+                if ("error" in checked) {
+                    store.update({ error: checked.error, status: "error" });
 
                     return;
                 }
 
-                // An empty `type` isn't a green light — it's the browser saying it
-                // doesn't know, which happens for real image files often enough
-                // (some file managers' drag-and-drop, camera-roll exports) that
-                // sniffing the bytes beats either trusting or rejecting blindly.
-                if (!(await isAcceptedImage(file))) {
-                    store.update({ error: context.localization.avatarWrongType, status: "error" });
-
-                    return;
-                }
-
-                await guard(async () => save(await upload(file)), context.localization.avatarUploadFailed);
+                await guard(async () => save(await checked.upload(file)), context.localization.avatarUploadFailed);
             },
         },
         destroy: store.clear,

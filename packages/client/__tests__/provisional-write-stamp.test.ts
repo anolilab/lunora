@@ -3,21 +3,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { encodeExpectedSubjectHeader, EXPECT_SUBJECT_HEADER } from "../../../shared/identity-header";
 import { declareSessionSource, notifySessionChanged } from "../../../shared/session-change";
 import { LunoraClient } from "../src/lunora-client";
-import type { FunctionReference, User } from "../src/types";
+import type { User } from "../src/types";
+import { createSocketHarness, fnRef, jsonResponse } from "./lib/harness";
 
 /**
- * A write composed on page load, before the first `/get-session` answer, used to
- * be stamped with the provisional `null` the fingerprint holds in that window.
- * Once the user's own session answered, the replay gate judged `null` against
- * `subj:<id>` as a different user and dropped the write — a click that landed a
- * few milliseconds too early was lost. The stamp now stands for whichever
- * identity this client settles on first, and nothing else: a reload, or a user
- * switch after the first answer, is judged exactly as a `null` stamp was.
+ * A write stamped before the first `/get-session` answer binds to the first identity this client
+ * settles on; a reload or a later user switch is judged exactly as a `null` stamp.
  */
-
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
 
 const settle = async (): Promise<void> => {
     for (let index = 0; index < 10; index += 1) {
@@ -28,51 +20,7 @@ const settle = async (): Promise<void> => {
     }
 };
 
-const sockets: { open: () => void; receive: (payload: unknown) => void }[] = [];
-
-const createMockWebSocket = (): typeof WebSocket => {
-    class WS {
-        public readyState = 0;
-
-        private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-        public constructor() {
-            sockets.push({
-                open: () => {
-                    this.readyState = 1;
-
-                    for (const listener of this.listeners.get("open") ?? []) {
-                        listener();
-                    }
-                },
-                receive: (payload: unknown) => {
-                    for (const listener of this.listeners.get("message") ?? []) {
-                        listener({ data: JSON.stringify(payload) });
-                    }
-                },
-            });
-        }
-
-        public addEventListener(type: string, listener: (event?: unknown) => void): void {
-            this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
-        }
-
-        public close(): void {
-            this.readyState = 3;
-        }
-
-        public removeEventListener(type: string): void {
-            this.listeners.delete(type);
-        }
-
-        // eslint-disable-next-line class-methods-use-this -- replays under test ride HTTP, not the socket
-        public send(): void {}
-    }
-
-    return WS as unknown as typeof WebSocket;
-};
-
-const json = (body: unknown): Response => Response.json(body, { headers: { "content-type": "application/json" } });
+const { sockets, WebSocket } = createSocketHarness();
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -100,14 +48,14 @@ const cookieClient = (options: { declared?: boolean } = {}) => {
                 return new Response("", { status: answer });
             }
 
-            return json(answer === null ? null : { session: {}, user: answer });
+            return jsonResponse(answer === null ? null : { session: {}, user: answer });
         }
 
         const { calls } = JSON.parse(init.body as string) as { calls?: { id: number }[] };
 
         return calls === undefined
-            ? json({ result: { ok: true } })
-            : json({
+            ? jsonResponse({ result: { ok: true } })
+            : jsonResponse({
                   results: calls.map((call) => {
                       return { body: { result: { ok: true } }, id: call.id };
                   }),
@@ -118,7 +66,7 @@ const cookieClient = (options: { declared?: boolean } = {}) => {
         heartbeatIntervalMs: 0,
         offlineQueue: { queueBeforeFirstConnect: true },
         url: "http://app.test",
-        WebSocket: createMockWebSocket(),
+        WebSocket,
     });
 
     if (options.declared !== true) {
@@ -157,7 +105,6 @@ describe("a write stamped before the first session answer", () => {
         const { client, resolveSession } = cookieClient();
         const stamp = client.writeIdentityStamp();
 
-        // The `null` it used to be is exactly what the first answer would refuse.
         expect(stamp).not.toBeNull();
         expect(client.replayIdentityVerdict(stamp).verdict).toBe("unknown");
 
@@ -319,7 +266,7 @@ describe("a write stamped before the first session answer", () => {
 
         expect(client.writeIdentityStamp()).toBe("subj:user-a");
 
-        const noAuth = new LunoraClient({ fetch: vi.fn<Fetch>() as unknown as typeof fetch, url: "http://app.test", WebSocket: createMockWebSocket() });
+        const noAuth = new LunoraClient({ fetch: vi.fn<Fetch>() as unknown as typeof fetch, url: "http://app.test", WebSocket });
 
         expect(noAuth.writeIdentityStamp()).toBeNull();
     });

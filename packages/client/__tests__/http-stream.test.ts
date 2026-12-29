@@ -3,8 +3,6 @@ import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { httpStream } from "../src/http-stream";
 import type { HttpStreamRef } from "../src/types";
 
-// --- SSE response fakes ------------------------------------------------------
-
 /** Build a `text/event-stream` Response whose body enqueues `parts` as separate reads, then closes. */
 const sseResponse = (parts: string[], init: { status?: number } = {}): Response => {
     const encoder = new TextEncoder();
@@ -45,45 +43,6 @@ const requestUrl = (input: RequestInfo | URL): string => {
     return input instanceof URL ? input.href : input.url;
 };
 
-/** A `fetch` double resolving to one SSE response, recording the request it saw. */
-const fetchReturning = (
-    parts: string[],
-    init: { status?: number } = {},
-): { calls: { init: RequestInit | undefined; url: string }[]; fetchImpl: typeof fetch } => {
-    const calls: { init: RequestInit | undefined; url: string }[] = [];
-
-    const fetchImpl = vi.fn<(input: RequestInfo | URL, requestInit?: RequestInit) => Promise<Response>>(
-        async (input: RequestInfo | URL, requestInit?: RequestInit): Promise<Response> => {
-            calls.push({ init: requestInit, url: requestUrl(input) });
-
-            return sseResponse(parts, init);
-        },
-    ) as unknown as typeof fetch;
-
-    return { calls, fetchImpl };
-};
-
-/**
- * A `fetch` double resolving one body-less (React Native-shaped) SSE response,
- * recording the request it saw.
- */
-const fetchReturningBodyless = (
-    parts: string[],
-    init: { status?: number } = {},
-): { calls: { init: RequestInit | undefined; url: string }[]; fetchImpl: typeof fetch } => {
-    const calls: { init: RequestInit | undefined; url: string }[] = [];
-
-    const fetchImpl = vi.fn<(input: RequestInfo | URL, requestInit?: RequestInit) => Promise<Response>>(
-        async (input: RequestInfo | URL, requestInit?: RequestInit): Promise<Response> => {
-            calls.push({ init: requestInit, url: requestUrl(input) });
-
-            return bodylessResponse(parts, init);
-        },
-    ) as unknown as typeof fetch;
-
-    return { calls, fetchImpl };
-};
-
 /**
  * A `fetch` double resolving one response PER call (the last is reused once
  * exhausted), recording every request — for reconnect tests that need the first
@@ -112,6 +71,14 @@ const fetchReturningSequence = (responses: (() => Response)[]): { calls: { init:
     return { calls, fetchImpl };
 };
 
+/** A `fetch` double resolving to one SSE response, recording the request it saw. */
+const fetchReturning = (parts: string[], init: { status?: number } = {}): ReturnType<typeof fetchReturningSequence> =>
+    fetchReturningSequence([() => sseResponse(parts, init)]);
+
+/** The same, shaped as React Native resolves it (no `body`). */
+const fetchReturningBodyless = (parts: string[], init: { status?: number } = {}): ReturnType<typeof fetchReturningSequence> =>
+    fetchReturningSequence([() => bodylessResponse(parts, init)]);
+
 /** Read one request header out of a recorded `RequestInit`. */
 const headerOf = (init: RequestInit | undefined, name: string): string | undefined => (init?.headers as Record<string, string> | undefined)?.[name];
 
@@ -126,8 +93,6 @@ const collect = async <T>(iterable: AsyncIterable<T>): Promise<T[]> => {
 
     return out;
 };
-
-// --- Tests --------------------------------------------------------------------
 
 describe("httpStream", () => {
     it("yields one typed chunk per `data:` frame and terminates on `event: complete`", async () => {
@@ -829,6 +794,32 @@ describe("httpStream", () => {
             await vi.advanceTimersByTimeAsync(1000);
 
             expect((error as { code?: string }).code).toBe("STREAM_BACKPRESSURE");
+            expect(calls).toHaveLength(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("ends the stream without reopening the request when the external signal aborts during the reconnect delay", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+        try {
+            // The server asks for a minute before the retry; only the abort can end the wait.
+            const { calls, fetchImpl } = fetchReturning(['retry: 60000\ndata: {"text":"a"}\n\n']);
+            const external = new AbortController();
+            const outcome = collect(httpStream(tokensRef, {}, { fetch: fetchImpl, reconnect: true, signal: external.signal }));
+
+            // Well inside the delay: the first attempt has ended on its EOF and the loop is asleep.
+            await vi.advanceTimersByTimeAsync(1000);
+            external.abort();
+
+            await expect(outcome).resolves.toStrictEqual([{ text: "a" }]);
+
+            // Past the delay the abort cut short: a loop that did not stop would have reopened the request.
+            await vi.advanceTimersByTimeAsync(60_000);
+
             expect(calls).toHaveLength(1);
         } finally {
             vi.useRealTimers();

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Input } from "../../components/ui/input";
 import type { AssistantRpc } from "../../hooks/use-assistant-rpc";
 import { useT } from "../../i18n/i18n-context";
+import assistantReasonMessage from "../../lib/assistant-reason";
 import { fireAndForget } from "../../lib/internal";
 import type { SavedQuery } from "./sql-query-sidebar";
 
@@ -26,22 +27,18 @@ const SqlQueryRename = ({
     readonly onCancel: () => void;
     readonly onSave: (name: string, description: string) => void;
     readonly query: SavedQuery;
-    /** The shared assistant RPCs, or `undefined` when the sidebar is composed without them. */
-    readonly rpc?: AssistantRpc;
+    /** The shared assistant RPCs. */
+    readonly rpc: AssistantRpc;
 }): ReactElement => {
     const t = useT();
     const [name, setName] = useState(query.name);
     const [description, setDescription] = useState(query.description ?? "");
 
-    const canSuggest = rpc !== undefined && !rpc.unavailable && query.sql.trim() !== "";
-    const pending = rpc?.pending("name") === true;
-    const reason = rpc?.reason("name");
+    const canSuggest = !rpc.unavailable && query.sql.trim() !== "";
+    const pending = rpc.pending("name");
+    const reason = rpc.reason("name");
 
     const suggest = (): void => {
-        if (rpc === undefined) {
-            return;
-        }
-
         const startedName = name;
         const startedDescription = description;
 
@@ -73,11 +70,7 @@ const SqlQueryRename = ({
         onSave(trimmed, description.trim());
     };
 
-    let reasonMessage: string | undefined;
-
-    if (reason !== undefined) {
-        reasonMessage = reason === "ai-error" ? t("The model could not be reached.") : t("The model returned nothing usable.");
-    }
+    const reasonMessage = reason === undefined ? undefined : assistantReasonMessage(reason, t);
 
     return (
         <form className="flex flex-col gap-1 rounded-md bg-sidebar-accent p-1.5" data-testid={`sql-query-rename-${query.id}`} onSubmit={submit}>

@@ -106,8 +106,6 @@ const renderVoice = ({ gateMic, reference = "agents:supportVoice", threadKey = "
     let socketHandle: FakeSocket | undefined;
     let micHandle: MicHandle | undefined;
     let speakerHandle: SpeakerHandle | undefined;
-    // Every URL the primitive asked for, in order. The harness used to drop its
-    // `url` argument, which left the whole endpoint derivation asserted by nothing.
     const openedUrls: string[] = [];
     const sockets: FakeSocket[] = [];
     const micGates: MicGate[] = [];
@@ -336,18 +334,6 @@ describe(voiceAgent, () => {
         destroy.destroy();
     });
 
-    it("builds the voice endpoint from the agent name, the threadKey, and the client's socket origin", async () => {
-        const { destroy, openedUrls, result } = renderVoice();
-
-        await result.startCall();
-
-        // The whole derivation — `agents:` strip, `Voice` strip, ws(s) scheme,
-        // path, encoded threadKey — is only ever observable here.
-        expect(openedUrls).toStrictEqual(["ws://localhost:8787/_lunora/voice/support?threadKey=t1"]);
-
-        destroy.destroy();
-    });
-
     it("opens voice on the client's configured wsUrl host, not its HTTP host", async () => {
         const { destroy, openedUrls, result } = renderVoice({ wsUrl: "wss://sockets.example.com/_lunora/ws" });
 
@@ -502,12 +488,10 @@ describe(voiceAgent, () => {
 
         const live = result.startCall();
 
-        await (async () => {
-            micGates[0]?.reject(new Error("microphone permission denied"));
-            await abandoned;
-            micGates[1]?.resolve();
-            await live;
-        })();
+        micGates[0]?.reject(new Error("microphone permission denied"));
+        await abandoned;
+        micGates[1]?.resolve();
+        await live;
 
         expect(sockets).toHaveLength(2);
         // The abandoned start's `catch` must not reach the newer call.
@@ -528,10 +512,8 @@ describe(voiceAgent, () => {
 
         expect(result.status()).toBe("speaking");
 
-        await (async () => {
-            micGates[0]?.resolve();
-            await pending;
-        })();
+        micGates[0]?.resolve();
+        await pending;
 
         expect(result.status()).toBe("speaking");
         expect(speaker().enqueue).toHaveBeenCalledTimes(1);

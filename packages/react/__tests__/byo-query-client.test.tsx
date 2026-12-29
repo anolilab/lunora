@@ -97,9 +97,7 @@ describe("lunoraProvider — bring-your-own QueryClient", () => {
         const defaults = JSON.parse(screen.getByTestId("display").dataset.qcDefaults ?? "{}");
 
         // Default settings from createDefaultQueryClient.
-        expect(defaults.retry).toBe(0);
-        // staleTime: Infinity does not survive JSON.stringify (Infinity → null);
-        // but the absence of `cacheTime` being 0 demonstrates a real client was created.
+        // staleTime: Infinity does not survive JSON.stringify (Infinity → null), so it is not asserted.
         expect(defaults).toMatchObject({ gcTime: 5 * 60_000, retry: 0 });
     });
 });

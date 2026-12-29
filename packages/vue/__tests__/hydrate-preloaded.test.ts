@@ -18,20 +18,20 @@ const makePreloaded = <T>(value: T, overrides: Partial<Preloaded<T>> = {}): Prel
     };
 };
 
+// The composables gate their live subscription on a browser `window` (SSR guard) and the
+// vitest env is `node`, so define one; the SSR tests below delete it to exercise the guard.
+/* eslint-disable vitest/require-top-level-describe -- the `window` stub is shared by every describe in this file, so it belongs at file scope */
+beforeEach(() => {
+    Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
+});
+
+afterEach(() => {
+    Reflect.deleteProperty(globalThis, "window");
+    vi.restoreAllMocks();
+});
+/* eslint-enable vitest/require-top-level-describe */
+
 describe(hydratePreloaded, () => {
-    // `hydratePreloaded` is built on `subscribeToQuery`, which gates its live
-    // subscription on a browser `window` (SSR guard); the vitest env is
-    // `node` (no `window`), so define one for these client-path tests. The
-    // dedicated SSR test in the `subscribeToQuery` describe below removes it
-    // to exercise the guard, mirroring `@lunora/vue`'s `use-presence.test.ts`.
-    beforeEach(() => {
-        Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
-    });
-
-    afterEach(() => {
-        Reflect.deleteProperty(globalThis, "window");
-    });
-
     it("seeds the ref synchronously from preloaded.value on first read — no loading flash", () => {
         const fake = createFakeClient();
         const preloaded = makePreloaded(["hello", "world"]);
@@ -96,22 +96,30 @@ describe(hydratePreloaded, () => {
 
         scope.stop();
     });
+
+    it("forwards onError so a server-pushed subscription error reaches the caller", () => {
+        // Regression: the live subscription behind the SSR seed had no error
+        // channel, so a session expiry after hydration was fanned to nobody and
+        // the snapshot kept rendering as if it were live.
+        const fake = createFakeClient();
+        const errors: SubscriptionError[] = [];
+        const scope = effectScope();
+
+        scope.run(() => {
+            fake.provide(() => {
+                hydratePreloaded(makePreloaded(["seed"]), { onError: (error) => errors.push(error) });
+            });
+        });
+
+        fake.subscribeCalls[0]?.options.onError?.({ code: "UNAUTHORIZED", message: "session expired" });
+
+        expect(errors).toStrictEqual([{ code: "UNAUTHORIZED", message: "session expired" }]);
+
+        scope.stop();
+    });
 });
 
 describe(subscribeToQuery, () => {
-    // `subscribeToQuery` gates its live subscription on a browser `window`
-    // (SSR guard); the vitest env is `node` (no `window`), so define one for
-    // these client-path tests. The dedicated SSR test below removes it to
-    // exercise the guard, mirroring `@lunora/vue`'s `use-presence.test.ts`.
-    beforeEach(() => {
-        Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
-    });
-
-    afterEach(() => {
-        Reflect.deleteProperty(globalThis, "window");
-        vi.restoreAllMocks();
-    });
-
     it("warns when called with no active effect scope", () => {
         const fake = createFakeClient();
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -159,69 +167,7 @@ describe(subscribeToQuery, () => {
     });
 });
 
-describe("hydratePreloaded return type", () => {
-    beforeEach(() => {
-        Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
-    });
-
-    afterEach(() => {
-        Reflect.deleteProperty(globalThis, "window");
-    });
-
-    it("forwards onError so a server-pushed subscription error reaches the caller", () => {
-        // Regression: the live subscription behind the SSR seed had no error
-        // channel, so a session expiry after hydration was fanned to nobody and
-        // the snapshot kept rendering as if it were live.
-        const fake = createFakeClient();
-        const errors: SubscriptionError[] = [];
-        const scope = effectScope();
-
-        scope.run(() => {
-            fake.provide(() => {
-                hydratePreloaded(makePreloaded(["seed"]), { onError: (error) => errors.push(error) });
-            });
-        });
-
-        fake.subscribeCalls[0]?.options.onError?.({ code: "UNAUTHORIZED", message: "session expired" });
-
-        expect(errors).toStrictEqual([{ code: "UNAUTHORIZED", message: "session expired" }]);
-
-        scope.stop();
-    });
-
-    it("holds the seed on first read, typed Ref<T | undefined> for the identity-switch window", () => {
-        const fake = createFakeClient();
-        const scope = effectScope();
-
-        scope.run(() => {
-            fake.provide(() => {
-                const data = hydratePreloaded(makePreloaded(["hello"]));
-
-                // An identity switch blanks the ref, so the type carries `undefined`
-                // even though the seed is always present on the first read.
-                const rows: string[] | undefined = data.value;
-
-                expect(rows).toStrictEqual(["hello"]);
-            });
-        });
-
-        scope.stop();
-    });
-});
-
 describe(useQuery, () => {
-    // `useQuery` gates its subscription on a browser `window` (SSR guard);
-    // the vitest env is `node` (no `window`), so define one for these
-    // client-path tests. The dedicated SSR test below removes it to exercise
-    // the guard, mirroring `@lunora/vue`'s `use-presence.test.ts`.
-    beforeEach(() => {
-        Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
-    });
-
-    afterEach(() => {
-        Reflect.deleteProperty(globalThis, "window");
-    });
-
     it("opens a subscription that is undefined until the first push, then updates", () => {
         const fake = createFakeClient();
         const scope = effectScope();

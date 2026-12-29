@@ -58,8 +58,7 @@
     {/if}
     <!--
         An OAuth-only deployment has no password form to show. Discovery reports
-        that as `emailAndPassword: false`; without discovery it defaults to true,
-        which is the pre-existing behaviour.
+        that as `emailAndPassword: false`; without discovery it defaults to true.
     -->
     {#if context.credentials}
         <form

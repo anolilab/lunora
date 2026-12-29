@@ -2,6 +2,7 @@ import type { Signal } from "@angular/core";
 import { DestroyRef, inject, signal } from "@angular/core";
 import type { ArgsOf, FunctionReference, LunoraClient, ReturnOf } from "@lunora/client";
 
+import { consumeStream } from "../../../shared/consume-stream";
 import { resolveLunoraClient } from "./client";
 import { shouldOpenSubscription } from "./platform";
 
@@ -88,14 +89,10 @@ export const stream = <F extends FunctionReference<"stream">>(
     const error = signal<Error | undefined>(undefined);
     const status = signal<StreamStatus>("idle");
 
-    // Flipped to `false` by `cancel` (manual or on destroy) so the background
-    // consumer stops appending once the primitive is torn down.
-    let active = true;
-    let cancelIterable: (() => void) | undefined;
+    let stopConsuming: (() => void) | undefined;
 
     const cancel = (): void => {
-        active = false;
-        cancelIterable?.();
+        stopConsuming?.();
     };
 
     // The `shouldOpenSubscription()` guard skips the stream on the Angular server
@@ -107,45 +104,20 @@ export const stream = <F extends FunctionReference<"stream">>(
     if (args !== "skip" && shouldOpenSubscription(fromInjectionContext)) {
         status.set("streaming");
 
-        const iterable = client.stream(reference, args, { durable: options.durable, maxBuffer: options.maxBuffer, shardKey: options.shardKey });
-
-        cancelIterable = (): void => {
-            iterable.cancel();
-        };
-
-        // Consume in a background async IIFE so the primitive body stays
-        // synchronous; the IIFE owns its own try/catch so any error already lands in
-        // the signals, and the trailing `.catch` is a belt-and-braces guard that can
-        // never fire.
-        (async () => {
-            try {
-                for await (const chunk of iterable) {
-                    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `active` is flipped to `false` by `cancel` between awaits; TS's static flow analysis can't see the async mutation, so this guard is real, not dead.
-                    if (!active) {
-                        return;
-                    }
-
-                    // Append immutably so consumers comparing by identity see a change.
-                    chunks.update((current) => [...current, chunk]);
-                }
-
-                // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `active` may have been flipped to `false` by `cancel` while the iterator was awaiting; the guard is real, not dead.
-                if (active) {
-                    status.set("complete");
-                }
-            } catch (streamError: unknown) {
-                // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `active` may have been flipped to `false` by `cancel` while the iterator was awaiting; the guard is real, not dead.
-                if (!active) {
-                    return;
-                }
-
-                error.set(streamError instanceof Error ? streamError : new Error(String(streamError)));
+        // `cleanup` (not `cancel`) so a manual cancel or a destroy stops the signal updates too.
+        stopConsuming = consumeStream(client.stream(reference, args, { durable: options.durable, maxBuffer: options.maxBuffer, shardKey: options.shardKey }), {
+            // Append immutably so consumers comparing by identity see a change.
+            onChunk: (chunk) => {
+                chunks.update((current) => [...current, chunk]);
+            },
+            onComplete: () => {
+                status.set("complete");
+            },
+            onError: (streamError) => {
+                error.set(streamError);
                 status.set("error");
-            }
-        })().catch(() => {
-            // Unreachable: the IIFE's own try/catch already routes errors into the
-            // signals. This satisfies no-floating-promises.
-        });
+            },
+        }).cleanup;
     }
 
     destroyRef.onDestroy(cancel);

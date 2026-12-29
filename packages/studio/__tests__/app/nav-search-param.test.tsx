@@ -37,60 +37,28 @@ describe("nav with a search param in the URL", () => {
         globalThis.history.pushState({}, "", "/");
     });
 
-    it("baseline: switches tabs with no search param", async () => {
-        expect.hasAssertions();
-
-        globalThis.history.pushState({}, "", "/data");
-        renderStudio();
-        await waitFor(() => {
-            expect(globalThis.location.pathname).toBe("/data");
-        });
-        fireEvent.click(await screen.findByTestId("dash-tab-schema"));
-        await waitFor(() => {
-            expect(globalThis.location.pathname).toBe("/schema");
-        });
-    });
-
-    it("switches to a sibling tab when ?table= is set", async () => {
-        expect.hasAssertions();
-
-        globalThis.history.pushState({}, "", "/data?table=verification");
-        renderStudio();
-        await waitFor(() => {
-            expect(globalThis.location.pathname).toBe("/data");
-        });
-        fireEvent.click(await screen.findByTestId("dash-tab-schema"));
-        await waitFor(() => {
-            expect(globalThis.location.pathname).toBe("/schema");
-        });
-    });
-
-    it("jumps to another domain's page when ?table= is set", async () => {
-        expect.hasAssertions();
-
-        globalThis.history.pushState({}, "", "/data?table=verification");
-        renderStudio();
-        await waitFor(() => {
-            expect(globalThis.location.pathname).toBe("/data");
-        });
+    it.each([
+        { from: "/data", tab: "dash-tab-schema", title: "baseline: switches tabs with no search param", to: "/schema" },
+        { from: "/data?table=verification", tab: "dash-tab-schema", title: "switches to a sibling tab when ?table= is set", to: "/schema" },
         // Every page is directly reachable from the grouped sidebar.
-        fireEvent.click(await screen.findByTestId("dash-tab-logs"));
-        await waitFor(() => {
-            expect(globalThis.location.pathname).toBe("/logs");
-        });
-    });
-
-    it("switches tabs when ?filters= is set", async () => {
+        { from: "/data?table=verification", tab: "dash-tab-logs", title: "jumps to another domain's page when ?table= is set", to: "/logs" },
+        {
+            from: `/data?table=verification&filters=${encodeURIComponent('[{"column":"id","operator":"eq","value":"1"}]')}`,
+            tab: "dash-tab-sql",
+            title: "switches tabs when ?filters= is set",
+            to: "/sql",
+        },
+    ])("$title", async ({ from, tab, to }) => {
         expect.hasAssertions();
 
-        globalThis.history.pushState({}, "", `/data?table=verification&filters=${encodeURIComponent('[{"column":"id","operator":"eq","value":"1"}]')}`);
+        globalThis.history.pushState({}, "", from);
         renderStudio();
         await waitFor(() => {
             expect(globalThis.location.pathname).toBe("/data");
         });
-        fireEvent.click(await screen.findByTestId("dash-tab-sql"));
+        fireEvent.click(await screen.findByTestId(tab));
         await waitFor(() => {
-            expect(globalThis.location.pathname).toBe("/sql");
+            expect(globalThis.location.pathname).toBe(to);
         });
     });
 });

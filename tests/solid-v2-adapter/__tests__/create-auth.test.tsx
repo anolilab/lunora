@@ -75,26 +75,11 @@ const settle = async (): Promise<void> => {
 };
 
 describe("createAuth on Solid 2", () => {
-    it("token reflects the current client token", () => {
-        const fake = createAuthFakeClient();
-
-        const { container } = render(
-            () => {
-                const { token } = createAuth();
-
-                return <pre>{token() ?? "null"}</pre>;
-            },
-            { wrapper: (props) => <LunoraProvider client={fake.client}>{props.children}</LunoraProvider> },
-        );
-
-        expect(container.textContent).toBe("null");
-    });
-
-    it("setToken forwards to the client", () => {
+    it("setToken forwards to the client and token() follows", () => {
         const fake = createAuthFakeClient();
         let capturedSetToken: ((next: string | null, subject: string | null) => void) | undefined;
 
-        render(
+        const { container } = render(
             () => {
                 const { setToken, token } = createAuth();
 
@@ -105,9 +90,13 @@ describe("createAuth on Solid 2", () => {
             { wrapper: (props) => <LunoraProvider client={fake.client}>{props.children}</LunoraProvider> },
         );
 
+        expect(container.textContent).toBe("null");
+
         capturedSetToken?.("jwt-abc", "jwt-abc");
+        flush();
 
         expect(fake.setAuthToken).toHaveBeenCalledWith("jwt-abc", "jwt-abc");
+        expect(container.textContent).toBe("jwt-abc");
     });
 
     it("user resolves after the token is set", async () => {

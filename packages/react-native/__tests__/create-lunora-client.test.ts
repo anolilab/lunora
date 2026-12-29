@@ -8,8 +8,7 @@ const makeFetchSpy = () =>
     vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>((_input, _init) => Promise.resolve(new Response(null, { status: 204 })));
 
 // React Native's `fetch` is backed by the platform HTTP stack, which owns a
-// shared persistent cookie jar — the package used to document the opposite. A
-// better-auth sign-in leaves `better-auth.session_token` in that jar, the jar
+// shared persistent cookie jar. A better-auth sign-in leaves `better-auth.session_token` in that jar, the jar
 // re-attaches it to later requests, and the runtime's CSRF guard then 403s every
 // state-changing RPC because a native request carries no `Origin`.
 describe("withoutAmbientCookies", () => {
@@ -261,25 +260,6 @@ describe("createLunoraClient", () => {
         expect(client.url).toBe("https://api.example.com");
     });
 
-    it("derives an AsyncStorage persistence adapter from `storage`", () => {
-        expect.assertions(1);
-
-        const store = new Map<string, string>();
-        const storage = {
-            getItem: async (key: string) => store.get(key) ?? null,
-            removeItem: async (key: string) => {
-                store.delete(key);
-            },
-            setItem: async (key: string, value: string) => {
-                store.set(key, value);
-            },
-        };
-
-        // A smoke assertion: constructing with `storage` wires persistence without
-        // throwing. The adapter itself is covered by @lunora/client's own suite.
-        expect(() => createLunoraClient({ storage, url: "https://api.example.com" })).not.toThrow();
-    });
-
     it("honours an explicit `persistence: false` over `storage`, and still wires the query cache", async () => {
         expect.assertions(1);
 
@@ -296,8 +276,7 @@ describe("createLunoraClient", () => {
 
         // `storage` backs two independent caches and each has its own opt-out, so
         // turning off the mutation queue leaves query results still written to
-        // AsyncStorage. Asserted rather than smoke-tested because the option's
-        // docs used to read as though `persistence: false` disabled both.
+        // AsyncStorage.
         const client = createLunoraClient({ persistence: false, storage, url: "https://api.example.com" });
 
         await new Promise((resolve) => {

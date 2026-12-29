@@ -4,6 +4,12 @@ const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
 /** Default WS connect timeout (ms) — see `LunoraClientOptions.connectTimeoutMs`. */
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 
+/** Longest a live-grant control POST may take, headers and body. Past it the POST is aborted so the chain behind it moves on. */
+const LIVE_CONTROL_TIMEOUT_MS = 10_000;
+
+/** The longest delay `setTimeout` holds (2^31 - 1 ms). A larger one overflows and fires at once. */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
 /**
  * Default deadline (ms) for one HTTP RPC round trip — see
  * `LunoraClientOptions.rpcTimeoutMs`. Generous for a mutation (which commits in
@@ -122,9 +128,11 @@ export {
     DEFAULT_PRELOAD_KEEP_WARM_MS,
     DEFAULT_RPC_TIMEOUT_MS,
     IDLE_SHARD_CLOSE_MS,
+    LIVE_CONTROL_TIMEOUT_MS,
     MAX_AMBIGUOUS_SEND_ATTEMPTS,
     MAX_PENDING_STREAMS,
     MAX_RATE_LIMIT_RETRIES,
+    MAX_TIMER_DELAY_MS,
     MAX_WATERMARK_IDENTITIES,
     QUERY_CACHE_DEBOUNCE_MS,
     RESUBSCRIBE_ACK_TIMEOUT_MS,

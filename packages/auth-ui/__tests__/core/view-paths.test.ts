@@ -1,13 +1,6 @@
 /**
- * `<AuthView>` documents mounting at `/auth/:view`, and every route between the
- * screens used to be spelled independently of that: the cards linked to
- * `/sign-up` and `/forgot-password`, `redirects.twoFactor` defaulted to
- * `/two-factor`, and `ForgotPasswordCard` mailed a link to `/reset-password`.
- * On the documented mount none of those exist — a correct password with 2FA on
- * landed on a 404.
- *
- * `viewPaths.base` is now the one place that answers "where do the auth screens
- * live", and everything else derives from it.
+ * `viewPaths.base` is the single source for screen routes, with `<AuthView>`
+ * mounted at `/auth/:view`; every link and redirect derives from it.
  */
 import { describe, expect, it, vi } from "vitest";
 

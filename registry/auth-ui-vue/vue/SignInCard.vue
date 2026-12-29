@@ -55,7 +55,7 @@ const onSocial = (provider: string): void => {
         <!--
             An OAuth-only deployment has no password form to show. Discovery
             reports that as `emailAndPassword: false`; without discovery it
-            defaults to true, which is the pre-existing behaviour.
+            defaults to true.
         -->
         <form v-if="context.credentials" class="lunora-auth-form" novalidate @submit.prevent="actions.submit">
             <FormBanner :error="state.formError" />

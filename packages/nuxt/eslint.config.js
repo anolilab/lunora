@@ -37,23 +37,6 @@ export default createConfig(
             "**/eslint.config.js",
         ],
     },
-    // Scoped framework / Web-platform allowances (NOT blanket rule-off):
-    {
-        rules: {
-            // Web platform globals present in the workerd + browser deploy runtimes (and
-            // modern Node); eslint-plugin-n's Node-version data flags them conservatively.
-            "n/no-unsupported-features/node-builtins": ["error", { ignores: ["crypto", "CryptoKey", "SubtleCrypto"] }],
-            // Leading-underscore identifiers that are framework API by design: __lunora*
-            // are internal markers; _id / _creationTime are the public document fields.
-            // Accidental dangles (and the trailing-underscore variety) are still flagged.
-            "no-underscore-dangle": [
-                "error",
-                {
-                    allow: ["_id", "_creationTime", "__lunoraRef", "__lunoraPreloaded"],
-                },
-            ],
-        },
-    },
     // Formatting rules that conflict with Prettier (which owns formatting).
     {
         rules: {

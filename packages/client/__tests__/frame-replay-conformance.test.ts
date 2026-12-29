@@ -13,6 +13,8 @@ import { encodeWire } from "@lunora/wire";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
+import type { HarnessSocket } from "./lib/harness";
+import { createSocketHarness } from "./lib/harness";
 
 type Frame = Record<string, unknown>;
 
@@ -57,58 +59,6 @@ interface ReplayFixture {
 
 const fixture = JSON.parse(readFileSync(fileURLToPath(new URL("../../../protocol/fixtures/frame-replay.json", import.meta.url)), "utf8")) as ReplayFixture;
 
-interface MockSocket {
-    close: () => void;
-    open: () => void;
-    readyState: number;
-    receive: (payload: unknown) => void;
-    sent: string[];
-}
-
-const createMockWebSocket = (sockets: MockSocket[]): typeof WebSocket => {
-    class WS {
-        public readyState = 0;
-
-        public sent: string[] = [];
-
-        private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-        public constructor() {
-            sockets.push(this);
-        }
-
-        public addEventListener(type: string, listener: (event?: unknown) => void): void {
-            this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
-        }
-
-        public open(): void {
-            this.readyState = 1;
-            this.dispatch("open");
-        }
-
-        public receive(payload: unknown): void {
-            this.dispatch("message", { data: JSON.stringify(payload) });
-        }
-
-        public send(data: string): void {
-            this.sent.push(data);
-        }
-
-        public close(): void {
-            this.readyState = 3;
-            this.dispatch("close");
-        }
-
-        private dispatch(type: string, event?: unknown): void {
-            for (const listener of this.listeners.get(type) ?? []) {
-                listener(event);
-            }
-        }
-    }
-
-    return WS as unknown as typeof WebSocket;
-};
-
 /** The three frames a `generatedPoke` step stands for; every port expands it the same way. */
 const expandGeneratedPoke = (poke: GeneratedPoke): Frame[] => {
     const rowsPatch: Frame[] = [];
@@ -138,17 +88,17 @@ const expandGeneratedPoke = (poke: GeneratedPoke): Frame[] => {
 };
 
 const replay = (testCase: ReplayCase): { events: unknown[]; sent: Frame[] } => {
-    const sockets: MockSocket[] = [];
+    const { sockets, WebSocket } = createSocketHarness({ emitCloseOnClose: true });
     const client = new LunoraClient({
         clientId: "client-test",
         fetch: vi.fn<typeof fetch>(async () => Response.json({ result: null })),
         url: "https://app.example",
-        WebSocket: createMockWebSocket(sockets),
+        WebSocket,
     });
     const events: unknown[] = [];
     const handles = new Map<string, () => void>();
 
-    const socket = (): MockSocket => {
+    const socket = (): HarnessSocket => {
         const last = sockets.at(-1);
 
         if (last === undefined) {

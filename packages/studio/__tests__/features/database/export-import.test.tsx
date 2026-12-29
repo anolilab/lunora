@@ -320,7 +320,7 @@ describe("exportImportPanel", () => {
         const error = await screen.findByTestId("ei-error");
 
         expect(error.textContent).toMatch(/end marker/u);
-        expect(importCalls(mock).filter((call) => call.dryRun !== true)).toHaveLength(0);
+        expect(importCalls(mock)).toHaveLength(0);
     });
 
     it("replace mode writes the file, then deletes the stored rows it lacks, checking the deletes first and asking for them explicitly", async () => {

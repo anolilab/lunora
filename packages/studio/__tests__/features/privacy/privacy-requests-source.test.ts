@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { isOverdue } from "../../../../../shared/privacy-deadlines";
-import { REQUEST_STATUSES } from "../../../../../shared/privacy-request-status";
 import type { PrivacyRequestRow } from "../../../src/features/privacy/privacy-requests-source";
 import { isPrivacyRequestOverdue } from "../../../src/features/privacy/privacy-requests-source";
 
@@ -48,14 +46,6 @@ describe("isPrivacyRequestOverdue", () => {
 
         for (const status of ["ready", "completed", "cancelled", "expired"] as const) {
             expect(isPrivacyRequestOverdue(row({ dueAt: NOW - DAY, status }), NOW)).toBe(false);
-        }
-    });
-
-    it("agrees with the shared rule the privacy package's sweep uses, for every status", () => {
-        expect.assertions(9);
-
-        for (const status of REQUEST_STATUSES) {
-            expect(isPrivacyRequestOverdue(row({ dueAt: NOW - DAY, status }), NOW)).toBe(isOverdue({ dueAt: new Date(NOW - DAY), status }, new Date(NOW)));
         }
     });
 });

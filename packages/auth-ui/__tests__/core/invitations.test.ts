@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { AuthClient, AuthResponse, ControllerContext } from "../../src/core";
+import type { AuthClient, ControllerContext } from "../../src/core";
 import { createAcceptInvitationController, resolveContext } from "../../src/core";
-
-const ok = <T>(data: T): Promise<AuthResponse<T>> => Promise.resolve({ data, error: null });
+import { ok } from "../fake-client";
 
 /**
  * A signed-out session with a loaded invitation, ready to accept — the state
@@ -26,12 +25,6 @@ const makeContext = (
     return { context, nav };
 };
 
-/**
- * The invitation sign-in bounce used to append `?redirectTo=…` blindly, which
- * mangles a `redirects.signIn` that already carries a query (`/auth?tab=sign-in`
- * → `/auth?tab=sign-in?redirectTo=…`) — the invitee signs in and the invitation
- * is lost (plan 278).
- */
 describe("createAcceptInvitationController — sign-in bounce", () => {
     afterEach(() => {
         globalThis.history.pushState({}, "", "/");
@@ -69,7 +62,7 @@ describe("createAcceptInvitationController — sign-in bounce", () => {
         });
     });
 
-    it("still produces the pre-existing URL shape when redirects.signIn carries no query", async () => {
+    it("appends redirectTo and email as the query of a signIn path that has none", async () => {
         expect.assertions(2);
 
         const { context, nav } = makeContext("/sign-in");

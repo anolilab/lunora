@@ -33,9 +33,6 @@ const createResetPasswordController = (context: ControllerContext, options: Rese
                 }),
             );
 
-            // No `successMessage`: `createFormController` navigates as soon as
-            // `redirectTo` is set, so a banner on this card would never paint.
-            // The sign-in screen the user lands on is the confirmation.
             return { redirectTo: context_.redirects.signIn };
         },
     });

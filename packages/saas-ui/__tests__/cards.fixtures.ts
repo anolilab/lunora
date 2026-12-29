@@ -60,7 +60,7 @@ const adminUser = (id: string, overrides: Partial<AdminUserRow> = {}): AdminUser
 type AdminClientMock = { [K in keyof AdminUsersClient]: Mock<AdminUsersClient[K]> };
 
 /** A stand-in for better-auth's `authClient.admin` that answers every call with success. */
-const adminClient = (users: ReadonlyArray<AdminUserRow>): AdminClientMock => {
+const adminClient = (users: ReadonlyArray<AdminUserRow> = []): AdminClientMock => {
     return {
         banUser: vi.fn<AdminUsersClient["banUser"]>(async () => {
             return { data: {} };

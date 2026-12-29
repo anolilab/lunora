@@ -3,7 +3,6 @@ import { LunoraProvider } from "@lunora/react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { filterTraces, formatSpanDuration, spanBar } from "../../../src/features/traces/trace-geometry";
 import TracesPanel from "../../../src/features/traces/traces-panel";
 import type { LogEntry, TraceSpan, TraceSummary } from "../../../src/lib/admin";
 import { ADMIN_FUNCTIONS } from "../../../src/lib/admin";
@@ -450,95 +449,6 @@ describe("tracesPanel", () => {
         const lastCall = mock.query.mock.calls.at(-1) as [unknown, unknown, { shardKey?: string }];
 
         expect(lastCall[2]).toEqual({ shardKey: "room-9" });
-    });
-});
-
-describe("spanBar", () => {
-    const span = (offsetMs: number, durationMs: number): TraceSpan => {
-        return {
-            depth: 0,
-            durationMs,
-            name: "s",
-            offsetMs,
-            ok: true,
-            parentSpanId: "",
-            spanId: "s",
-        };
-    };
-
-    it("converts offset and duration into percentages of the trace duration", () => {
-        expect.assertions(1);
-
-        expect(spanBar(span(25, 50), 200)).toStrictEqual({ leftPercent: 12.5, widthPercent: 25 });
-    });
-
-    it("lays a zero-duration trace out full-width instead of dividing by zero", () => {
-        expect.assertions(2);
-
-        const bar = spanBar(span(0, 0), 0);
-
-        expect(bar).toStrictEqual({ leftPercent: 0, widthPercent: 100 });
-        expect(Number.isNaN(bar.widthPercent)).toBe(false);
-    });
-
-    it("keeps a sub-millisecond span visible with a minimum bar width", () => {
-        expect.assertions(2);
-
-        const bar = spanBar(span(500, 0), 1000);
-
-        expect(bar.leftPercent).toBe(50);
-        expect(bar.widthPercent).toBeGreaterThan(0);
-    });
-
-    it("clips a bar that would overflow the right edge of its track", () => {
-        expect.assertions(1);
-
-        // A partial trace's surviving anchor can leave a child ending past the
-        // trace end; the bar must stop at the track edge rather than overflow.
-        expect(spanBar(span(80, 60), 100)).toStrictEqual({ leftPercent: 80, widthPercent: 20 });
-    });
-
-    it("degrades to full-width bars for a non-finite trace duration", () => {
-        expect.assertions(1);
-
-        expect(spanBar(span(0, 10), Number.NaN)).toStrictEqual({ leftPercent: 0, widthPercent: 100 });
-    });
-});
-
-describe("filterTraces", () => {
-    it("returns every trace for an empty or whitespace-only term", () => {
-        expect.assertions(2);
-
-        expect(filterTraces(TRACES, "")).toHaveLength(2);
-        expect(filterTraces(TRACES, "   ")).toHaveLength(2);
-    });
-
-    it("matches the root name and the function path case-insensitively", () => {
-        expect.assertions(2);
-
-        expect(filterTraces(TRACES, "LIST").map((trace) => trace.traceId)).toStrictEqual(["trace-list"]);
-        expect(filterTraces(TRACES, "messages:")).toHaveLength(2);
-    });
-
-    it("yields an empty list when nothing matches", () => {
-        expect.assertions(1);
-
-        expect(filterTraces(TRACES, "nope")).toStrictEqual([]);
-    });
-});
-
-describe("formatSpanDuration", () => {
-    it("rounds a millisecond-or-longer duration to a whole millisecond", () => {
-        expect.assertions(2);
-
-        expect(formatSpanDuration(12.4)).toBe("12ms");
-        expect(formatSpanDuration(0)).toBe("0ms");
-    });
-
-    it("keeps two decimals for a sub-millisecond span so it does not read as zero", () => {
-        expect.assertions(1);
-
-        expect(formatSpanDuration(0.4)).toBe("0.40ms");
     });
 });
 

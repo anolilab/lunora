@@ -2,8 +2,7 @@ import { LunoraProvider } from "@lunora/react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { formatMetricValue, metricHeadline } from "../../../src/features/reports/instrument-format";
-import { InstrumentsTable } from "../../../src/features/reports/instruments-table";
+import InstrumentsTable from "../../../src/features/reports/instruments-table";
 import type { MetricHistoryResult, MetricSeries } from "../../../src/lib/admin";
 import { ADMIN_FUNCTIONS } from "../../../src/lib/admin";
 import type { MockClientHooks } from "../../mock-client";
@@ -87,34 +86,6 @@ const renderTable = (mock: MockClientHooks, onOpenTrace?: (traceId: string) => v
         <InstrumentsTable onOpenTrace={onOpenTrace} shardKey="" />
     </LunoraProvider>
 );
-
-describe("metricHeadline", () => {
-    it("projects the value each kind headlines with", () => {
-        expect.assertions(3);
-
-        // counter → running total, gauge → current reading, histogram → mean.
-        expect(metricHeadline(SERIES[0] as MetricSeries)).toBe(12);
-        expect(metricHeadline(SERIES[1] as MetricSeries)).toBe(7);
-        expect(metricHeadline(SERIES[2] as MetricSeries)).toBe(50);
-    });
-
-    it("floors a histogram's sample count so an empty series never divides by zero", () => {
-        expect.assertions(1);
-
-        const empty: MetricSeries = { ...(SERIES[2] as MetricSeries), count: 0, sum: 0 };
-
-        expect(metricHeadline(empty)).toBe(0);
-    });
-});
-
-describe("formatMetricValue", () => {
-    it("groups integers and caps fractional values at two decimals", () => {
-        expect.assertions(2);
-
-        expect(formatMetricValue(12_345)).toBe((12_345).toLocaleString());
-        expect(formatMetricValue(50.126)).toBe((50.13).toLocaleString());
-    });
-});
 
 describe("instrumentsTable", () => {
     it("renders one row per series with its kind, headline value, and count", async () => {

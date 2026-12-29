@@ -3,83 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getRetryAfterMs, isRateLimitedError } from "../src/errors";
 import { LunoraClient } from "../src/lunora-client";
 import type { FunctionReference } from "../src/types";
+import type { HarnessSocket } from "./lib/harness";
+import { createSocketHarness, fnRef } from "./lib/harness";
 
 /**
  * The server meters `connect`, `subscribe`, `shape_subscribe` and `stream` frames per socket. A refused one is answered
  * with `TOO_MANY_FRAMES` and a `retryAfterMs`, carries no ack, identity or state, and is not processed.
  */
 
-interface MockSocket {
-    open: () => void;
-    readyState: number;
-    receive: (payload: unknown) => void;
-    sent: string[];
-}
+const { sockets, WebSocket } = createSocketHarness();
 
-const sockets: MockSocket[] = [];
-
-const createMockWebSocket = (): typeof WebSocket => {
-    class WS {
-        public readonly url: string;
-
-        public readyState = 0;
-
-        public sent: string[] = [];
-
-        public onopen: ((event?: unknown) => void) | null = null;
-
-        public onmessage: ((event: { data: unknown }) => void) | null = null;
-
-        public onclose: ((event?: unknown) => void) | null = null;
-
-        public onerror: ((event?: unknown) => void) | null = null;
-
-        private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-        public constructor(url: string) {
-            this.url = url;
-            sockets.push(this);
-        }
-
-        public addEventListener(type: string, listener: (event?: unknown) => void): void {
-            const existing = this.listeners.get(type) ?? [];
-
-            existing.push(listener);
-            this.listeners.set(type, existing);
-        }
-
-        public open(): void {
-            this.readyState = 1;
-            this.onopen?.();
-            this.dispatch("open");
-        }
-
-        public receive(payload: unknown): void {
-            const data = typeof payload === "string" ? payload : JSON.stringify(payload);
-
-            this.onmessage?.({ data });
-            this.dispatch("message", { data });
-        }
-
-        public send(data: string): void {
-            this.sent.push(data);
-        }
-
-        public close(): void {
-            this.readyState = 3;
-        }
-
-        private dispatch(type: string, event?: unknown): void {
-            for (const listener of this.listeners.get(type) ?? []) {
-                listener(event);
-            }
-        }
-    }
-
-    return WS as unknown as typeof WebSocket;
-};
-
-const latestSocket = (): MockSocket => {
+const latestSocket = (): HarnessSocket => {
     const last = sockets.at(-1);
 
     if (!last) {
@@ -89,15 +23,11 @@ const latestSocket = (): MockSocket => {
     return last;
 };
 
-const framesOf = (socket: MockSocket, type: string, id?: string): { id?: string; type: string }[] =>
+const framesOf = (socket: HarnessSocket, type: string, id?: string): { id?: string; type: string }[] =>
     socket.sent
         .filter((frame) => frame !== "lunora-ping")
         .map((frame) => JSON.parse(frame) as { id?: string; type: string })
         .filter((frame) => frame.type === type && (id === undefined || frame.id === id));
-
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
 
 const newClient = (): LunoraClient =>
     new LunoraClient({
@@ -105,7 +35,7 @@ const newClient = (): LunoraClient =>
         // Reconnects are pushed past every test's horizon: the only re-send a test can see is a retry's.
         reconnect: { initialDelayMs: 600_000, jitter: false, maxDelayMs: 600_000 },
         url: "https://app.example",
-        WebSocket: createMockWebSocket(),
+        WebSocket,
     });
 
 /** What the server sends for a frame its per-socket budget refused. */
@@ -119,7 +49,7 @@ const refusal = (id: string | undefined, retryAfterMs = 1000): unknown => {
 };
 
 /** One refusal per retry window, as many as `count`: the budget never refills in this socket. */
-const refuseRepeatedly = (socket: MockSocket, id: string | undefined, count: number): void => {
+const refuseRepeatedly = (socket: HarnessSocket, id: string | undefined, count: number): void => {
     for (let round = 0; round < count; round += 1) {
         socket.receive(refusal(id));
         vi.advanceTimersByTime(1000);
@@ -533,7 +463,7 @@ describe("an app-level TOO_MANY_REQUESTS", () => {
     });
 
     it("is reported once and never re-sent when it carries no hint, as a refused seed does", () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         const onError = vi.fn<(error: { code?: string }) => void>();
         const client = newClient();
@@ -552,7 +482,6 @@ describe("an app-level TOO_MANY_REQUESTS", () => {
         expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "TOO_MANY_REQUESTS" }));
         expect(framesOf(socket, "subscribe", id)).toHaveLength(1);
         expect(client.syncStatus().pendingSubscriptions).toBe(0);
-        expect(onError).toHaveBeenCalledTimes(1);
     });
 
     it("is reported at once for a shape_subscribe", () => {

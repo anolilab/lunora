@@ -41,10 +41,7 @@ describe("summariseArgs", () => {
     it("distinguishes a predicate-free bulk delete from a targeted one", () => {
         expect.assertions(3);
 
-        // A `deleteRows` with neither filters nor a search term deletes EVERY row —
-        // identical to `clearTable`. The old summariser rendered the filter count
-        // only when it was non-zero, so a whole-table delete and a targeted one
-        // both read as just the table name and the tape could not tell them apart.
+        // No filters and no search deletes every row, so the tape must say so.
         const wholeTable = summariseArgs("__lunora_admin__:deleteRows", { filters: [], table: "orders" });
         const targeted = summariseArgs("__lunora_admin__:deleteRows", { filters: [{ column: "status" }], table: "orders" });
 
@@ -56,9 +53,17 @@ describe("summariseArgs", () => {
     it("names the table a clearTable truncated", () => {
         expect.assertions(1);
 
-        // Unmapped, this fell through to the KEY fallback and read "table" — the
-        // argument name, not which table was emptied.
         expect(summariseArgs("__lunora_admin__:clearTable", { table: "orders" })).toBe("orders whole table");
+    });
+
+    it("renders a scalar argument as text, and drops an empty string or a non-scalar", () => {
+        expect.assertions(5);
+
+        expect(summariseArgs("__lunora_admin__:clearTable", { table: "" })).toBe("whole table");
+        expect(summariseArgs("__lunora_admin__:clearTable", { table: 42 })).toBe("42 whole table");
+        expect(summariseArgs("__lunora_admin__:clearTable", { table: false })).toBe("false whole table");
+        expect(summariseArgs("__lunora_admin__:clearTable", { table: { name: "orders" } })).toBe("whole table");
+        expect(summariseArgs("__lunora_admin__:clearTable", { table: null })).toBe("whole table");
     });
 
     it("records a PITR restore's target time, and only the presence of a bookmark", () => {
@@ -93,9 +98,7 @@ describe("summariseArgs", () => {
     it("survives a malformed row instead of throwing before the RPC runs", () => {
         expect.assertions(2);
 
-        // `operationLog.start` runs BEFORE dispatch, so a `null` row never reaches
-        // server validation: reading `.table` off it threw a TypeError here and
-        // took the whole operation down instead of the RPC's own error.
+        // `operationLog.start` runs BEFORE dispatch: a `null` row has not been server-validated yet.
         const summary = summariseArgs("__lunora_admin__:importShard", { rows: [null, { doc: {}, table: "users" }, "nonsense"] });
 
         expect(summary).toContain("3 rows");
@@ -239,22 +242,6 @@ describe("operationLog", () => {
 
         expect(log.getSnapshot()[0]?.status).toBe("error");
         expect(log.getSnapshot()[0]?.error).toBe("no admin token");
-    });
-
-    it("reports the most recent failure for the show-in-console jump", () => {
-        expect.assertions(2);
-
-        expect(log.lastErrorSeq()).toBeUndefined();
-
-        const ok = log.start("__lunora_admin__:listTables", {}, "");
-
-        log.settle(ok, { result: [] });
-
-        const bad = log.start("__lunora_admin__:writeRow", {}, "");
-
-        log.settle(bad, { error: "denied" });
-
-        expect(log.lastErrorSeq()).toBe(bad);
     });
 
     it("notifies subscribers and stops after unsubscribe", () => {

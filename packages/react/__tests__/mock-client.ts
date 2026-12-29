@@ -2,12 +2,8 @@ import type { ConnectionStatus, FunctionReference, LunoraClient, SubscriptionErr
 import { vi } from "vitest";
 
 interface MockClientHooks {
-    acquireConnectionContext: ReturnType<typeof vi.fn>;
     action: ReturnType<typeof vi.fn>;
     asClient: LunoraClient;
-    close: ReturnType<typeof vi.fn>;
-    connectionStatus: ReturnType<typeof vi.fn>;
-    currentIdentity: ReturnType<typeof vi.fn>;
 
     /**
      * Manually push a value to active subscribers for `ref`. When `predicate` is
@@ -26,13 +22,11 @@ interface MockClientHooks {
     getAuthToken: ReturnType<typeof vi.fn>;
     getCurrentUser: ReturnType<typeof vi.fn>;
     mutation: ReturnType<typeof vi.fn>;
-    onAuthTokenChange: ReturnType<typeof vi.fn>;
     onConnectionStatus: ReturnType<typeof vi.fn>;
     query: ReturnType<typeof vi.fn>;
     /** Records `resnapshot` calls; the mock has no server, so a test delivers the fresh value with `emit`. */
     resnapshot: ReturnType<typeof vi.fn>;
     setAuthToken: ReturnType<typeof vi.fn>;
-    setConnectionContext: ReturnType<typeof vi.fn>;
     /** Transition the aggregate connection status and notify every `onConnectionStatus` listener. */
     setConnectionStatus: (status: ConnectionStatus) => void;
     /** Move a cookie-session identity as a `/get-session` answer does: no token change, only `onIdentityChange`. */
@@ -233,23 +227,17 @@ const createMockClient = (
     } as unknown as LunoraClient;
 
     return {
-        acquireConnectionContext: acquireConnectionContextFunction,
         action: actionFunction,
         asClient,
-        close: closeFunction,
-        connectionStatus: connectionStatusFunction,
-        currentIdentity: currentIdentityFunction,
         emit,
         emitError,
         getAuthToken: getAuthTokenFunction,
         getCurrentUser: getCurrentUserFunction,
         mutation: mutationFunction,
-        onAuthTokenChange: onAuthTokenChangeFunction,
         onConnectionStatus: onConnectionStatusFunction,
         query: queryFunction,
         resnapshot: resnapshotFunction,
         setAuthToken: setAuthTokenFunction,
-        setConnectionContext: setConnectionContextFunction,
         setConnectionStatus,
         setCookieIdentity,
         setCurrentUser,
@@ -257,5 +245,18 @@ const createMockClient = (
     };
 };
 
-export { createMockClient };
+/** Keyset-style backend over a fixed list, cursor = next offset as a string. */
+const createPaginator =
+    (items: string[]) =>
+    (_ref: string, args: unknown): { continueCursor: null | string; isDone: boolean; page: string[] } => {
+        const { paginationOpts } = args as { paginationOpts: { cursor: null | string; numItems: number } };
+        const offset = paginationOpts.cursor ? Number(paginationOpts.cursor) : 0;
+        const end = offset + paginationOpts.numItems;
+        const page = items.slice(offset, end);
+        const isDone = end >= items.length;
+
+        return { continueCursor: isDone ? null : String(end), isDone, page };
+    };
+
+export { createMockClient, createPaginator };
 export type { MockClientHooks };

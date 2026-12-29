@@ -1,23 +1,11 @@
-/**
- * The durable-write replay policy, and the two error contracts it reads.
- *
- * Both used to be private conventions of `lunora-client.ts`: a `Symbol` stamped
- * onto a thrown error to smuggle "the server reached no verdict" past `code`,
- * and a second top-level `error.retryAfterMs` that existed only because the
- * runtime's REST limiter sends its hint as a header. Nothing outside the one
- * classifier could see either. These assertions pin the replacements — an error
- * KIND, and one retry-hint channel.
- */
+/** The durable-write replay policy and its two error contracts: the `TransportError` kind and `data.retryAfterMs`. */
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { getRetryAfterMs, TransportError } from "../src/errors";
 import { LunoraClient } from "../src/lunora-client";
-import { isTransientReplayFailure, MAX_BATCH_BODY_BYTES, replayRetryDelayMs, retryAfterHeaderMs, utf8ByteLength } from "../src/replay";
-import type { FunctionReference } from "../src/types";
-
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
+import { isTransientReplayFailure, replayRetryDelayMs, utf8ByteLength } from "../src/replay";
+import { retryAfterHeaderMs } from "../src/wire-errors";
+import { fnRef } from "./lib/harness";
 
 class NoopSocket {
     public readonly readyState = 0;
@@ -157,9 +145,8 @@ describe("hintless backoff", () => {
 
 describe("batch body budget", () => {
     it("measures UTF-8 bytes, not code units", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         expect(utf8ByteLength("é")).toBe(2);
-        expect(MAX_BATCH_BODY_BYTES).toBe(1_048_576 - 65_536);
     });
 });

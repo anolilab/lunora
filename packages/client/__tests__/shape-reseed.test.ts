@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
+import type { HarnessSocket } from "./lib/harness";
+import { createSocketHarness } from "./lib/harness";
 
 /**
  * Characterization tests for the shape re-seed safety-net in LunoraClient.
@@ -17,81 +19,9 @@ import { LunoraClient } from "../src/lunora-client";
  * drift silently after a shard reset or PITR.
  */
 
-// ---------------------------------------------------------------------------
-// Minimal mock WebSocket harness (mirrors shape-subscription.test.ts)
-// ---------------------------------------------------------------------------
+const { sockets, WebSocket } = createSocketHarness({ emitCloseOnClose: true });
 
-interface MockSocket {
-    addEventListener: (type: string, listener: (event?: unknown) => void) => void;
-    close: () => void;
-    open: () => void;
-    readyState: number;
-    receive: (payload: unknown) => void;
-    send: (data: string) => void;
-    sent: string[];
-    triggerClose: () => void;
-    url: string;
-}
-
-const sockets: MockSocket[] = [];
-
-const createMockWebSocket = (): typeof WebSocket => {
-    class WS {
-        public readonly url: string;
-
-        public readyState = 0;
-
-        public sent: string[] = [];
-
-        private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-        public constructor(url: string) {
-            this.url = url;
-            sockets.push(this);
-        }
-
-        public addEventListener(type: string, listener: (event?: unknown) => void): void {
-            const existing = this.listeners.get(type) ?? [];
-
-            existing.push(listener);
-            this.listeners.set(type, existing);
-        }
-
-        public open(): void {
-            this.readyState = 1;
-            this.dispatch("open");
-        }
-
-        public receive(payload: unknown): void {
-            const data = typeof payload === "string" ? payload : JSON.stringify(payload);
-
-            this.dispatch("message", { data });
-        }
-
-        public triggerClose(): void {
-            this.readyState = 3;
-            this.dispatch("close");
-        }
-
-        public send(data: string): void {
-            this.sent.push(data);
-        }
-
-        public close(): void {
-            this.triggerClose();
-        }
-
-        private dispatch(type: string, event?: unknown): void {
-            for (const listener of this.listeners.get(type) ?? []) {
-                listener(event);
-            }
-        }
-    }
-
-    return WS as unknown as typeof WebSocket;
-};
-
-const latestSocket = (): MockSocket => {
+const latestSocket = (): HarnessSocket => {
     const last = sockets.at(-1);
 
     if (!last) {
@@ -102,23 +32,20 @@ const latestSocket = (): MockSocket => {
 };
 
 /** All `shape_subscribe` frames the socket sent (connect envelope excluded). */
-const shapeSubscribeFrames = (socket: MockSocket): { [key: string]: unknown; type: string }[] =>
-    socket.sent
-        .filter((raw) => raw !== "lunora-ping")
-        .map((raw) => JSON.parse(raw) as { type: string })
-        .filter((frame) => frame.type === "shape_subscribe");
+const shapeSubscribeFrames = (socket: HarnessSocket): { [key: string]: unknown; type: string }[] =>
+    socket.frames().filter((frame) => frame.type === "shape_subscribe");
 
 const makeClient = (): LunoraClient =>
     new LunoraClient({
         url: "https://app.example",
-        WebSocket: createMockWebSocket(),
+        WebSocket,
     });
 
 // ---------------------------------------------------------------------------
 // Helpers: deliver a seed poke (checkpoint 5 / epoch "e1" / row m1)
 // ---------------------------------------------------------------------------
 
-const deliverSeedPoke = (socket: MockSocket, shapeId: string): void => {
+const deliverSeedPoke = (socket: HarnessSocket, shapeId: string): void => {
     socket.receive({ epoch: "e1", pokeId: "p1", type: "pokeStart" });
     socket.receive({
         pokeId: "p1",
@@ -433,8 +360,8 @@ describe("lunoraClient poke buffers are scoped per shard connection", () => {
         client.subscribeShape({ name: "all" }, (rows) => seenA.push(rows), { shardKey: "shard-a" });
         client.subscribeShape({ name: "all" }, (rows) => seenB.push(rows), { shardKey: "shard-b" });
 
-        const socketA = sockets[0] as MockSocket;
-        const socketB = sockets[1] as MockSocket;
+        const socketA = sockets[0] as HarnessSocket;
+        const socketB = sockets[1] as HarnessSocket;
 
         socketA.open();
         socketB.open();

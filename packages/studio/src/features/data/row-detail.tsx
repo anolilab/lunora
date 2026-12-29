@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 
 import { ModalShell } from "../../components/ui/modal-shell";
-import { formatCell, formatTimestamp, jsonRowReplacer } from "../../lib/internal";
+import { formatCell, formatTimestamp, jsonRowReplacer, TIMESTAMP_RE } from "../../lib/internal";
 import type { MaskView } from "../../lib/mask-preview";
 
 interface RowDetailDrawerProps {
@@ -24,8 +24,6 @@ interface RowDetailDrawerProps {
     /** The full document for the inspected row. */
     readonly row: Record<string, unknown>;
 }
-
-const TIMESTAMP_RE = /(?:_creationtime|(?:^|[a-z])(?:time|at))$/iu;
 
 /** True when a numeric field reads as an epoch-millis timestamp by its name. */
 const looksLikeTimestamp = (column: string, value: unknown): value is number => typeof value === "number" && TIMESTAMP_RE.test(column);

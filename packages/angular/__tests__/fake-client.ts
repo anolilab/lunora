@@ -317,6 +317,31 @@ export const createFakeClient = (initialStatus: ConnectionStatus = "idle"): Fake
     };
 };
 
+/**
+ * Wraps `client.subscribe` with an order log of `subscribe:<args>` /
+ * `unsubscribe:<args>` entries, in call order — the direct way to prove
+ * teardown-before-reopen (not just "eventually true after the fact").
+ */
+export const trackSubscribeOrder = (client: LunoraClient): string[] => {
+    const events: string[] = [];
+    const original = client.subscribe.bind(client);
+
+    vi.spyOn(client, "subscribe").mockImplementation((...callArgs: Parameters<typeof original>) => {
+        const argsKey = JSON.stringify(callArgs[1]);
+
+        events.push(`subscribe:${argsKey}`);
+
+        const unsubscribe = original(...callArgs);
+
+        return () => {
+            events.push(`unsubscribe:${argsKey}`);
+            unsubscribe();
+        };
+    });
+
+    return events;
+};
+
 /** Records `onDestroy` callbacks and lets a test fire them to simulate teardown. */
 export interface FakeDestroyRef {
     asDestroyRef: DestroyRef;

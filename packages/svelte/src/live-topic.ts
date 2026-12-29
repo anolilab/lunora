@@ -1,5 +1,5 @@
-import type { LiveStreamSubscribeError, LiveTopicOptions, LiveTopicRef, SubscribeLiveTopicOptions } from "@lunora/client";
-import { liveTopicSubscription, subscribeLiveTopic } from "@lunora/client";
+import type { LiveStreamSubscribeError, LiveTopicConnection, LiveTopicOptions, LiveTopicRef } from "@lunora/client";
+import { connectionOf, liveTopicSubscription, subscribeLiveTopic } from "@lunora/client";
 import type { Readable, Unsubscriber } from "svelte/store";
 import { derived, readable } from "svelte/store";
 
@@ -27,25 +27,6 @@ interface LiveTopicState<Payload = unknown> {
     /** The last payload delivered on the topic, or `undefined` until the first event. */
     lastEvent: Payload | undefined;
 }
-
-/** The fields that decide which connection and subscription a topic needs. Callbacks are excluded. */
-type LiveTopicConnection = Pick<
-    SubscribeLiveTopicOptions,
-    "headers" | "idleTimeoutMs" | "maxDelayMs" | "retryDelay" | "sessionKey" | "topic" | "url" | "withCredentials"
->;
-
-const connectionOf = (options: SubscribeLiveTopicOptions): LiveTopicConnection => {
-    return {
-        headers: options.headers,
-        idleTimeoutMs: options.idleTimeoutMs,
-        maxDelayMs: options.maxDelayMs,
-        retryDelay: options.retryDelay,
-        sessionKey: options.sessionKey,
-        topic: options.topic,
-        url: options.url,
-        withCredentials: options.withCredentials,
-    };
-};
 
 /**
  * Follow the topic `topic` names on the shared live connection for its stream's route. Pass the

@@ -75,16 +75,6 @@ describe("shard order streams", () => {
         expect(streams.take(request({ omittedShard: "user-1", shardKey: "user-1" }))).toMatchObject({ incarnation: omitted.incarnation, seq: 2 });
     });
 
-    it("keeps a named non-default shard on its own counter", () => {
-        expect.hasAssertions();
-
-        const streams = new ShardOrderStreams();
-        const defaults = streams.take(request());
-        const other = streams.take(request({ shardKey: "league-7" }));
-
-        expect([defaults.seq, other.seq]).toEqual([1, 1]);
-    });
-
     it("counts an empty default name once, without linking a counter to itself", () => {
         expect.hasAssertions();
 

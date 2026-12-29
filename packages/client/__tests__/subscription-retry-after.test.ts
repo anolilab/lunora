@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
-import type { FunctionReference } from "../src/types";
+import { fnRef, jsonResponse } from "./lib/harness";
 
 // --- Test doubles -----------------------------------------------------------
 
@@ -116,17 +116,6 @@ const firstSub = (socket: MockSocket) => wireFrames(socket)[0];
 /** Subscribe frames a socket sent for one subscription id. */
 const subscribeFramesFor = (socket: MockSocket, id: string) =>
     wireFrames(socket).filter((frame: { id?: string; type: string }) => frame.type === "subscribe" && frame.id === id);
-
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
-
-const jsonResponse = (body: unknown, init: ResponseInit = {}): Response =>
-    Response.json(body, {
-        headers: { "content-type": "application/json" },
-        status: 200,
-        ...init,
-    });
 
 // --- Tests ------------------------------------------------------------------
 

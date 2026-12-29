@@ -1,5 +1,7 @@
 import { useState } from "react";
 
+import { toggleInSet } from "../../../lib/utils";
+
 /** The selection state + actions returned by {@link useKeySelection}. */
 interface KeySelection {
     /** True when every current item is selected (and there is at least one). */
@@ -29,17 +31,7 @@ const useKeySelection = function <T>(items: ReadonlyArray<T>, keyOf: (item: T) =
     const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 
     const toggle = (key: string): void => {
-        setSelected((current) => {
-            const next = new Set(current);
-
-            if (next.has(key)) {
-                next.delete(key);
-            } else {
-                next.add(key);
-            }
-
-            return next;
-        });
+        setSelected((current) => toggleInSet(current, key));
     };
 
     const clear = (): void => {

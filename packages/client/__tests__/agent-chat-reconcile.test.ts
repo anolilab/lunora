@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { OptimisticMessage, ReconcileDurableMessage } from "../src/agent-chat-reconcile";
-import { maxSeq, reconcileOptimistic, RETIRE_AFTER_DURABLE_SEQ_ADVANCE } from "../src/agent-chat-reconcile";
+import { maxSeq, mergeOptimistic, reconcileOptimistic } from "../src/agent-chat-reconcile";
 
 /** A durable user row. */
 const user = (content: string, seq: number): ReconcileDurableMessage => {
@@ -146,10 +146,33 @@ describe("maxSeq", () => {
     });
 });
 
-describe("the RETIRE_AFTER_DURABLE_SEQ_ADVANCE threshold", () => {
-    it("is the documented full-turn fallback threshold", () => {
+describe("mergeOptimistic", () => {
+    it("returns the durable array itself when nothing is pending", () => {
         expect.assertions(1);
 
-        expect(RETIRE_AFTER_DURABLE_SEQ_ADVANCE).toBe(2);
+        const durable = [user("hi", 0)];
+
+        expect(mergeOptimistic(durable, [])).toBe(durable);
+    });
+
+    it("appends each pending row as an optimistic user message above the highest durable seq", () => {
+        expect.assertions(1);
+
+        // A gap in durable seqs: seq 7 is the highest, so placeholders start at 8, not at `length`.
+        const durable = [user("a", 2), assistant("b", 7)];
+
+        expect(mergeOptimistic(durable, [pending(0, "x", 7), pending(1, "y", 7)])).toStrictEqual([
+            ...durable,
+            { content: "x", optimistic: true, role: "user", seq: 8 },
+            { content: "y", optimistic: true, role: "user", seq: 9 },
+        ]);
+    });
+
+    it("drops a pending row the durable history has acknowledged", () => {
+        expect.assertions(1);
+
+        const durable = [user("hi", 5)];
+
+        expect(mergeOptimistic(durable, [pending(0, "hi", 4)])).toBe(durable);
     });
 });

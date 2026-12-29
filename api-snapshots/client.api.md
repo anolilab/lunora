@@ -26,6 +26,207 @@ Re-exported from `@lunora/runtime` — signature tracked at its source.
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 
+### `AgentApprovalGrant` (interface)
+
+```ts
+interface AgentApprovalGrant {
+    createdAt: number;
+    toolName: string;
+}
+```
+
+### `AgentApprovalGrantsReference` (type)
+
+```ts
+type AgentApprovalGrantsReference = FunctionReference<"query", {
+    key: string;
+}, ReadonlyArray<AgentApprovalGrant>>;
+```
+
+### `AgentApprovalReference` (type)
+
+```ts
+type AgentApprovalReference = FunctionReference<"mutation", {
+    approvalSlot: string;
+    decision: "approve" | "approve_for_thread" | "reject";
+    instanceId: string;
+    note?: string;
+    threadKey: string;
+    toolCallId: string;
+}, {
+    resolved: boolean;
+}>;
+```
+
+### `AgentApprovalTarget` (type)
+
+```ts
+type AgentApprovalTarget = Pick<AgentChatMessage, "approvalSlot" | "toolCallId">;
+```
+
+### `AgentChatMessage` (interface)
+
+```ts
+interface AgentChatMessage {
+    approvalSlot?: string;
+    content: string;
+    createdAt?: number;
+    optimistic?: boolean;
+    role: "assistant" | "system" | "tool" | "user";
+    seq: number;
+    status?: "approved" | "awaiting_approval" | "awaiting_secret" | "rejected";
+    toolCallId?: string;
+    toolCalls?: ReadonlyArray<{
+        id: string;
+        input: unknown;
+        name: string;
+    }>;
+    toolName?: string;
+}
+```
+
+### `AgentDeclineSecretReference` (type)
+
+```ts
+type AgentDeclineSecretReference = FunctionReference<"mutation", {
+    threadKey: string;
+    toolCallId: string;
+}, {
+    resolved: boolean;
+}>;
+```
+
+### `AgentLiveEvent` (type)
+
+```ts
+type AgentLiveEvent = AgentProgressEvent | AgentTokenDelta;
+```
+
+### `AgentMessagesReference` (type)
+
+```ts
+type AgentMessagesReference = FunctionReference<"query", {
+    key: string;
+    limit?: number;
+}, ReadonlyArray<Record<string, unknown>>>;
+```
+
+### `AgentProgressEvent` (interface)
+
+```ts
+interface AgentProgressEvent {
+    data: unknown;
+    kind: "progress";
+    threadKey: string;
+    toolCallId: string;
+}
+```
+
+### `AgentRevokeApprovalGrantReference` (type)
+
+```ts
+type AgentRevokeApprovalGrantReference = FunctionReference<"mutation", {
+    threadKey: string;
+    toolName: string;
+}, {
+    revoked: boolean;
+}>;
+```
+
+### `AgentSupplySecretReference` (type)
+
+```ts
+type AgentSupplySecretReference = FunctionReference<"mutation", {
+    secret: string;
+    threadKey: string;
+    toolCallId: string;
+}, {
+    resolved: boolean;
+}>;
+```
+
+### `AgentThreadRecord` (interface)
+
+```ts
+interface AgentThreadRecord {
+    createdAt?: number;
+    error?: null | string;
+    instanceId?: string;
+    messageCount?: number;
+    owner?: string;
+    status: AgentThreadStatus;
+    title?: string;
+    updatedAt?: number;
+}
+```
+
+### `AgentThreadReference` (type)
+
+```ts
+type AgentThreadReference = FunctionReference<"query", {
+    key: string;
+}, Record<string, unknown> | undefined>;
+```
+
+### `AgentThreadStatus` (type)
+
+```ts
+type AgentThreadStatus = "awaiting_input" | "cancelled" | "error" | "idle" | "running";
+```
+
+### `AgentTokenDelta` (interface)
+
+```ts
+interface AgentTokenDelta {
+    kind?: "token";
+    text: string;
+    threadKey: string;
+    turn: number;
+}
+```
+
+### `AgentTokenStreamReference` (type)
+
+```ts
+type AgentTokenStreamReference = FunctionReference<"stream", {
+    key: string;
+}, AgentLiveEvent>;
+```
+
+### `AgentToolEvent` (type)
+
+```ts
+type AgentToolEvent = {
+    data: unknown;
+    toolCallId: string;
+    type: "progress";
+} | {
+    input: unknown;
+    seq: number;
+    toolCallId: string;
+    toolName: string;
+    type: "call";
+} | {
+    output: string;
+    seq: number;
+    status?: "approved" | "rejected";
+    toolCallId?: string;
+    toolName?: string;
+    type: "result";
+} | {
+    approvalSlot?: string;
+    seq: number;
+    toolCallId?: string;
+    toolName?: string;
+    type: "awaiting-approval";
+} | {
+    seq: number;
+    toolCallId?: string;
+    toolName?: string;
+    type: "awaiting-secret";
+};
+```
+
 ### `ArgsOf` (type)
 
 ```ts
@@ -554,6 +755,12 @@ interface LiveStreamSubscribeOptions {
     onGap?: (gap: LiveStreamGap) => void;
     topic: string;
 }
+```
+
+### `LiveTopicConnection` (type)
+
+```ts
+type LiveTopicConnection = Pick<SubscribeLiveTopicOptions, "headers" | "idleTimeoutMs" | "maxDelayMs" | "retryDelay" | "sessionKey" | "topic" | "url" | "withCredentials">;
 ```
 
 ### `LiveTopicOptions` (interface)
@@ -1762,6 +1969,12 @@ const applyDelta: (current: unknown, delta: MutationDelta) => Record<string, unk
 const connectLiveStream: (url: string, options?: ConnectLiveStreamOptions) => LiveStream;
 ```
 
+### `connectionOf` (const)
+
+```ts
+const connectionOf: (options: SubscribeLiveTopicOptions) => LiveTopicConnection;
+```
+
 ### `createAsyncStoragePersistence` (const)
 
 ```ts
@@ -1862,6 +2075,12 @@ const createStream: <T>(options: {
 };
 ```
 
+### `deriveToolEvents` (const)
+
+```ts
+const deriveToolEvents: (history: ReadonlyArray<Record<string, unknown>> | undefined, chunks: ReadonlyArray<AgentLiveEvent>, threadKey: string) => AgentToolEvent[];
+```
+
 ### `getErrorCode` (const)
 
 ```ts
@@ -1939,6 +2158,12 @@ const liveTopicSubscription: <Payload>(client: {
 const maxSeq: (messages: ReadonlyArray<{
     seq: number;
 }>) => number;
+```
+
+### `mergeOptimistic` (const)
+
+```ts
+const mergeOptimistic: (durable: ReadonlyArray<AgentChatMessage>, optimistic: ReadonlyArray<OptimisticMessage>) => ReadonlyArray<AgentChatMessage>;
 ```
 
 ### `preloadQuery` (const)
@@ -2593,6 +2818,18 @@ const SPLIT_FACTOR = 2;
 
 ```ts
 const applyLoadMore: (pages: Page[], cursor: null | string | undefined, numberItems: number) => Page[] | undefined;
+```
+
+### `buildPageArgs` (const)
+
+```ts
+const buildPageArgs: (page: Page, baseArgs: Record<string, unknown>) => Record<string, unknown>;
+```
+
+### `buildPageKey` (const)
+
+```ts
+const buildPageKey: (functionPath: string, pageArgs: Record<string, unknown>) => string;
 ```
 
 ### `classifyPageFailure` (const)

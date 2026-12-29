@@ -41,10 +41,6 @@ import {
     useSidebar,
 } from "../components/ui/sidebar";
 import { Skeleton } from "../components/ui/skeleton";
-// Home stays a static (eager) import so the landing route paints synchronously;
-// every other feature panel is a route-level `React.lazy` boundary defined below
-// so it — and its heavy deps (`@xyflow/react`, `recharts`, the SQL editor, the
-// data grid) — loads in its own on-demand `chunk-*.js`, not in Home's first load.
 import type { AnalyticsPanelProps } from "../features/analytics/analytics-panel";
 import { HomePanel } from "../features/home/home-panel";
 import OperationConsole from "../features/logs/operation-console";
@@ -67,20 +63,10 @@ import { gateTab, resolveNav, UnsupportedPanel } from "./tab-gates";
 import type { ConnectionControls } from "./use-connections";
 import useConsoleShortcut from "./use-console-shortcut";
 
-// Route-level lazy panels. Each becomes its own on-demand `chunk-*.js` under
-// `dist/standalone/` (esbuild `splitting` in `scripts/build-standalone.mjs`),
-// so a user landing on Home never downloads the SQL editor, the data grid, the
-// schema diagram (`@xyflow/react`), the reports charts (`recharts`), or the
-// other ~30 panels — they load only when their tab is visited. The `React.lazy`
-// identities live at module scope so they stay stable across router rebuilds;
-// the routed `<Outlet>` is wrapped in `<Suspense>` (see {@link StudioLayout}).
-//
-// `React.lazy` wants a `{ default }` module; {@link lazyNamed} unwraps a named
-// export to that shape (preserving the component's props), so the many
-// named-export panels stay one-liners. Default-exporting panels pass straight to
-// `lazy`. The literal `import("…")` specifier MUST stay inline in the loader —
-// esbuild's code-splitting keys off the static string, so never hoist it to a
-// variable.
+// Route-level lazy panels: Home is eager, every other panel is its own on-demand
+// chunk (`splitting` in `scripts/build-standalone.mjs`). The literal `import("…")`
+// specifier MUST stay inline, since splitting keys off the static string.
+// `lazyNamed` adapts a named export to the `{ default }` shape `React.lazy` wants.
 const lazyNamed = <P, K extends string>(load: () => Promise<Record<K, ComponentType<P>>>, key: K) =>
     lazy(() =>
         load().then((loaded) => {
@@ -144,9 +130,9 @@ const MailPanel = lazyNamed(() => import("../features/logs/mail-panel"), "MailPa
 const SchedulePanel = lazyNamed(() => import("../features/logs/schedule-panel"), "SchedulePanel");
 const SubscriptionsPanel = lazy(() => import("../features/logs/subscriptions-panel"));
 const SyncClientPanel = lazy(() => import("../features/logs/sync-client-panel"));
-const KvBrowser = lazyNamed(() => import("../features/kv/kv-browser"), "KvBrowser");
+const KvBrowser = lazy(() => import("../features/kv/kv-browser"));
 const NotificationsPanel = lazy(() => import("../features/notifications/notifications-panel"));
-const PaymentsPanel = lazyNamed(() => import("../features/payments/payments-panel"), "PaymentsPanel");
+const PaymentsPanel = lazy(() => import("../features/payments/payments-panel"));
 const PermissionsPanel = lazyNamed(() => import("../features/permissions/permissions-panel"), "PermissionsPanel");
 const QueuesPanel = lazy(() => import("../features/queues/queues-panel"));
 const DashboardsPanel = lazy(() => import("../features/reports/dashboards-panel"));
@@ -431,7 +417,7 @@ const TAB_ICONS: Record<StudioTab, ReactNode> = {
 
 /**
  * Icon-rail domains, top to bottom, each owning the sub-pages its secondary nav
- * lists — the two-level Supabase model (`STUDIO-REDESIGN-PLAN.md` §2). `settings`
+ * lists — the two-level Supabase model. `settings`
  * pins to the bottom of the rail (see {@link StudioLayout}). Typed as a non-empty
  * tuple so the first domain is a guaranteed fallback for the active-domain lookup.
  */
@@ -793,20 +779,11 @@ const StudioLayoutShell = (): ReactElement => {
     const current = tabFromPathname(pathname);
     const fullHeight = FULL_HEIGHT_TABS.has(current);
 
-    // The operation console (plan 204): a dockable tape of every admin RPC this
-    // studio issued. Toggled with ⌘/Ctrl+` — recording is always on regardless,
-    // because a tape you have to arm before the bug is a tape that misses it.
-    // The open/focus state lives in a provider above this layout so an
-    // `ErrorAlert` rendered deep inside a panel can open it on a specific entry.
-    // `StudioLayout` always mounts the provider above this component, so the
-    // context is present; the optional read is for the type, not a real branch.
+    // ⌘/Ctrl+` toggles the operation console; recording is always on, drawer open or not.
     const operationConsole = useOperationConsole();
     const toggleConsole = operationConsole?.toggle;
 
-    // The shell-wide assistant. Its transcript lives above the router, so opening
-    // it from an advisor lint and following up after navigating to the SQL console
-    // is one conversation rather than two. `StudioLayout` always mounts the
-    // provider above this component; the optional read is for the type.
+    // The assistant transcript lives above the router, so it survives navigation.
     const assistant = useAssistant();
 
     useConsoleShortcut(toggleConsole);
@@ -842,9 +819,7 @@ const StudioLayoutShell = (): ReactElement => {
     // Reflect the active section in the tab title — this is a hostable, routed
     // studio, so each deep-linked panel gets its own document title.
     useEffect(() => {
-        if (typeof document !== "undefined") {
-            document.title = `${tabLabel[current]} · lunora`;
-        }
+        document.title = `${tabLabel[current]} · lunora`;
     }, [current, tabLabel]);
 
     // The domain owning the current tab, used for the header breadcrumb. `current`
@@ -902,8 +877,6 @@ const StudioLayoutShell = (): ReactElement => {
 
             <SidebarInset className="flex flex-row overflow-hidden md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm">
                 <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-                    {/* Top bar — sidebar toggle + breadcrumb, centred ⌘K search, and the
-                    connection / theme cluster. Mirrors the reference dashboard header. */}
                     <StudioHeader
                         connection={
                             connections !== undefined && connectionName !== undefined ? (
@@ -926,13 +899,7 @@ const StudioLayoutShell = (): ReactElement => {
                         id="dash-panel"
                         role="tabpanel"
                     >
-                        {/* No per-section title bar — the breadcrumb already names the page and
-                        each nav item carries its one-line description as a tooltip, so the
-                        panel gets the full content area. Key the boundary by tab so one
-                        panel throwing doesn't blank the shell, and switching tabs clears a
-                        prior panel's error. Full-height tabs (Table/SQL editor) own the
-                        height and scroll internally and fill edge-to-edge; the rest get the
-                        default padded, page-scrolled content area. */}
+                        {/* Keyed by tab: one panel throwing doesn't blank the shell, and switching tabs clears its error. */}
                         <div className={fullHeight ? "flex min-w-0 flex-1 flex-col overflow-hidden" : "min-w-0 flex-1 overflow-auto p-6"}>
                             <ErrorBoundary
                                 fallbackTitle={t("{title} failed", { title: tabLabel[current] })}
@@ -940,16 +907,11 @@ const StudioLayoutShell = (): ReactElement => {
                                 label={tabLabel[current]}
                                 retryLabel={t("Try again")}
                             >
-                                {/* Every routed panel except Home is a `React.lazy` boundary, so its
-                                chunk streams in behind this Suspense fallback; Home (the index
-                                route) is eager and paints without suspending. */}
                                 <Suspense fallback={<RoutePending />}>
                                     <GatedOutlet title={tabLabel[current]} verdict={verdict} />
                                 </Suspense>
                             </ErrorBoundary>
                         </div>
-                        {/* The operation console docks under whatever panel is open — it is a
-                        companion to the current page, not a destination of its own. */}
                         {operationConsole?.open === true && (
                             <OperationConsole
                                 focusSeq={operationConsole.focusSeq}
@@ -960,20 +922,9 @@ const StudioLayoutShell = (): ReactElement => {
                         )}
                     </div>
                 </div>
-                {/* Beside the routed panel, outside its error boundary: an assistant
-                    that disappears when the page it is discussing throws is an
-                    assistant you cannot ask about the error. Suspense-wrapped like
-                    every other lazy panel.
-                    
-                    Mounted only when OPEN and the deployment can run it (an
-                    unavailable one would download the chunk to render nothing), and
-                    this is the single owner of that
-                    condition — the panel no longer re-checks it. Mounting it always
-                    put a second lazy boundary in the shell on every render, which is
-                    a chunk nobody asked for and which pushed the already
-                    timing-marginal schedule-panel test over its window. The reason it
-                    was ever unconditional (keeping the availability latch alive
-                    across a close) is gone: the PROVIDER owns availability now. */}
+                {/* Outside the panel's error boundary, so it survives a panel throwing.
+                    Mounted only when open and available (an unavailable one would download
+                    the chunk to render nothing); the panel does not re-check this. */}
                 {assistant !== undefined && assistant.open && !assistant.unavailable && (
                     <Suspense fallback={null}>
                         <AssistantPanel assistant={assistant} />
@@ -1192,9 +1143,6 @@ const StudioShell = ({
     scheduledCron,
     scheduledLoad,
 }: StudioShellProps): ReactElement => {
-    // Rebuild the router only when a panel-affecting prop changes (keyed on the
-    // individual props, not the unstable `props` identity), so navigation state
-    // survives unrelated re-renders.
     const router = buildRouter({
         advisorProcedures,
         analyticsSqlQuery,

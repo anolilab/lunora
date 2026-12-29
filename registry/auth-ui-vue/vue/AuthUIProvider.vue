@@ -15,19 +15,8 @@ const props = withDefaults(defineProps<AuthUIProviderProps>(), {
     discover: undefined,
 });
 
-/*
- * Nothing here but the provide. The subtree used to be keyed on the context
- * identity and re-created when server discovery answered, because a card's
- * `isFlowEnabled(...)` gate and a controller's `autoLoad` were resolved in a
- * `setup()` Vue never re-runs — a remount was the only way to re-decide them.
- *
- * Both now read *through* the context ref instead (a `computed` gate, and a
- * factory that re-reads it when `useController` rebuilds), so the remount had
- * nothing left to do but throw away every card's DOM and half-typed form on the
- * one tick discovery lands. Two mechanisms for one job, so this is the one that
- * went. It also makes this component and `createAuthUI` exactly equivalent —
- * which is the point, and what the caveat in `provider.ts` used to admit.
- */
+// Only the provide: discovery reaches cards and controllers through the context ref (see
+// `provider.ts`), so nothing is remounted when it lands.
 provideAuthUI(props);
 </script>
 

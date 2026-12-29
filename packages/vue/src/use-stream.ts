@@ -3,6 +3,7 @@ import { stableWireKey } from "@lunora/wire";
 import type { MaybeRefOrGetter, Ref } from "vue";
 import { onScopeDispose, ref, shallowRef, toValue, watch } from "vue";
 
+import { consumeStream } from "../../../shared/consume-stream";
 import { isBrowser } from "../../../shared/is-browser";
 import { useLunora } from "./lunora-provider";
 
@@ -94,51 +95,27 @@ const useStream = <F extends FunctionReference<"stream">>(
 
             status.value = "streaming";
 
-            let active = true;
-            const iterable = client.stream(function_, currentArgs, { durable: options.durable, maxBuffer: options.maxBuffer, shardKey: options.shardKey });
-            const cancelIterable = (): void => {
-                iterable.cancel();
-            };
+            const { cancel: cancelIterable, cleanup } = consumeStream(
+                client.stream(function_, currentArgs, { durable: options.durable, maxBuffer: options.maxBuffer, shardKey: options.shardKey }),
+                {
+                    // Append immutably so consumers comparing by identity see a change.
+                    onChunk: (chunk) => {
+                        chunks.value = [...chunks.value, chunk];
+                    },
+                    onComplete: () => {
+                        status.value = "complete";
+                    },
+                    onError: (streamError) => {
+                        error.value = streamError;
+                        status.value = "error";
+                    },
+                },
+            );
 
             cancelCurrent = cancelIterable;
 
-            // Consume in a background async IIFE so the watcher body stays
-            // synchronous; the cancel handle is what the cleanup uses. The IIFE
-            // owns its own try/catch so any error already lands in the refs; the
-            // trailing `.catch` is a belt-and-braces guard that can never fire.
-            (async () => {
-                try {
-                    for await (const chunk of iterable) {
-                        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `active` is flipped to `false` by the cleanup closure between awaits; TS's static flow analysis can't see the async mutation, so this guard is real, not dead.
-                        if (!active) {
-                            return;
-                        }
-
-                        // Append immutably so consumers comparing by identity see a change.
-                        chunks.value = [...chunks.value, chunk];
-                    }
-
-                    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `active` may have been flipped to `false` by the cleanup closure while the iterator was awaiting; the guard is real, not dead.
-                    if (active) {
-                        status.value = "complete";
-                    }
-                } catch (streamError: unknown) {
-                    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `active` may have been flipped to `false` by the cleanup closure while the iterator was awaiting; the guard is real, not dead.
-                    if (!active) {
-                        return;
-                    }
-
-                    error.value = streamError instanceof Error ? streamError : new Error(String(streamError));
-                    status.value = "error";
-                }
-            })().catch(() => {
-                // Unreachable: the IIFE's own try/catch already routes errors into
-                // the refs. This satisfies no-floating-promises.
-            });
-
             onCleanup(() => {
-                active = false;
-                cancelIterable();
+                cleanup();
 
                 if (cancelCurrent === cancelIterable) {
                     cancelCurrent = undefined;

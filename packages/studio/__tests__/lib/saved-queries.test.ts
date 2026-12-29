@@ -28,14 +28,6 @@ describe("savedQueries", () => {
         expect(saved[1]?.view).toEqual(VIEW);
     });
 
-    it("round-trips the full view through storage", () => {
-        expect.assertions(1);
-
-        saveQuery("errors", VIEW);
-
-        expect(loadSavedQueries()[0]?.view).toEqual(VIEW);
-    });
-
     it("overwrites and moves a re-saved name to the front", () => {
         expect.assertions(2);
 

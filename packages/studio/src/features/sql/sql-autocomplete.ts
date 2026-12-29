@@ -206,14 +206,12 @@ const takeColumnMatches = (schema: SqlSchema, needle: string, max: number): Sugg
 
     for (const [table, columns] of Object.entries(schema.columns)) {
         for (const column of columns) {
+            if (seen.size >= max) {
+                break;
+            }
+
             if (matches(column, needle) && !seen.has(column)) {
                 seen.set(column, table);
-
-                if (seen.size >= max) {
-                    return [...seen].map(([column_, table_]) => {
-                        return { detail: table_, kind: "column" as const, label: column_ };
-                    });
-                }
             }
         }
     }
@@ -258,8 +256,6 @@ const suggestionsFor = (value: string, caret: number, schema: SqlSchema): Sugges
     });
     const columnHits = takeColumnMatches(schema, span.text, MAX_SUGGESTIONS);
 
-    // One pass over the keyword table, not `.filter().map()`: this runs on every
-    // keystroke against ~100 keywords, so the second walk is pure overhead.
     const keywordHits: Suggestion[] = KEYWORDS.flatMap((keyword) =>
         span.text !== "" && matches(keyword, span.text) && keyword.toLowerCase() !== span.text.toLowerCase()
             ? [{ kind: "keyword" as const, label: keyword }]
@@ -283,5 +279,5 @@ const acceptSuggestion = (value: string, caret: number, suggestion: Suggestion):
     return { caret: span.start + suggestion.label.length, value: next };
 };
 
-export { acceptSuggestion, MAX_SUGGESTIONS, suggestionsFor, tokenAt };
-export type { SqlSchema, Suggestion, SuggestionKind, TokenSpan };
+export { acceptSuggestion, suggestionsFor, tokenAt };
+export type { SqlSchema, Suggestion };

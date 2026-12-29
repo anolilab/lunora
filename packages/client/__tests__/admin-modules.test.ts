@@ -73,14 +73,13 @@ const recordingHost = (response: unknown = {}, closed = false) => {
 
 describe("admin modules: request shape", () => {
     it("shardTraffic posts the table and maps a missing body to zeroed totals", async () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         const { assertOpen, calls, host } = recordingHost();
 
         await expect(shardTraffic(host, "todos")).resolves.toStrictEqual({ failed: 0, ok: 0, shards: [] });
         expect(calls).toStrictEqual([{ contentType: undefined, method: "POST", path: SHARD_TRAFFIC_PATH, payload: { table: "todos" } }]);
         expect(assertOpen).toHaveBeenCalledTimes(1);
-        expect(calls).toHaveLength(1);
     });
 
     it("addresses the scheduler instance a call names", async () => {

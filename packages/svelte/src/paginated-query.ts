@@ -1,7 +1,16 @@
 import type { ArgsOf, FunctionReference, LunoraClient, ReturnOf, SubscriptionError, SubscriptionErrorCallback, Unsubscribe } from "@lunora/client";
 import type { Page, PaginationResult, PaginationStatus } from "@lunora/client/pagination";
-import { applyLoadMore, classifyPageFailure, derivePaginationStatus, headPage, initialPages, isHeadPage, rebalance } from "@lunora/client/pagination";
-import { stableWireKey } from "@lunora/wire";
+import {
+    applyLoadMore,
+    buildPageArgs,
+    buildPageKey,
+    classifyPageFailure,
+    derivePaginationStatus,
+    headPage,
+    initialPages,
+    isHeadPage,
+    rebalance,
+} from "@lunora/client/pagination";
 import type { Readable } from "svelte/store";
 import { derived, get, readable, writable } from "svelte/store";
 
@@ -21,7 +30,7 @@ type ReactivePaginatedArgs<F extends FunctionReference> = "skip" | PaginatedArgs
 type PageItemOf<F extends FunctionReference> = ReturnOf<F> extends { page: (infer T)[] } ? T : unknown;
 
 interface PaginatedQueryOptions {
-    /** Page size for the first page (and the default for `loadMore`). */
+    /** Page size for the first page (and the default for `loadMore` / `fetchNextPage`). */
     initialNumItems: number;
     /** Called when a page subscription reports an error (also surfaced on the `error` store). */
     onError?: SubscriptionErrorCallback;
@@ -45,13 +54,7 @@ interface PaginatedQueryHandle<T> {
     status: Readable<PaginationStatus>;
 }
 
-interface InfiniteQueryOptions {
-    /** Page size for the first page (and the default for `fetchNextPage`). */
-    initialNumItems: number;
-    /** Called when a page subscription reports an error (also surfaced on the `error` store). */
-    onError?: SubscriptionErrorCallback;
-    shardKey?: string;
-}
+type InfiniteQueryOptions = PaginatedQueryOptions;
 
 interface InfiniteQueryHandle<T> {
     /** The last page subscription error, or `undefined` — see `PaginatedQueryHandle.error`. */
@@ -68,20 +71,6 @@ interface InfiniteQueryHandle<T> {
     pages: Readable<T[][]>;
     status: Readable<PaginationStatus>;
 }
-
-const buildPageArgs = (page: Page, baseArgs: Record<string, unknown>): Record<string, unknown> => {
-    return {
-        ...baseArgs,
-        paginationOpts: { cursor: page.lower, endCursor: page.upper, numItems: page.numItems },
-    };
-};
-
-// Key pages with the repo's canonical `stableWireKey` (keys sorted at every
-// depth, wire-typed args tokenized) rather than raw `JSON.stringify`, so two
-// structurally-equal arg records built with a different key order collapse to
-// one key instead of opening a duplicate subscription — matching the client's
-// own `SubscriptionRegistry.key`.
-const buildPageKey = (functionPath: string, pageArgs: Record<string, unknown>): string => `${functionPath}::${stableWireKey(pageArgs)}`;
 
 /**
  * Internal pagination engine. Manages page boundaries, subscriptions, results,
@@ -114,8 +103,6 @@ const createPaginatedEngine = <T>(
 
     /** Set by a silent `INVALID_CURSOR` restart, cleared by the next frame for a page past the head. */
     let restartedSinceLoad = false;
-    // pageResultsStore is a writable used as the source; pageResults is the
-    // public Readable that the lazy start/stop callback wires up.
     const pageResultsInternal = writable<(PaginationResult<T> | undefined)[]>([]);
 
     const resultsByKey = new Map<string, PaginationResult<T>>();
