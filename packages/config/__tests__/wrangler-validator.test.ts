@@ -3214,13 +3214,14 @@ export const schema = defineSchema({
         });
 
         it("rejects default-policy fields and ambiguous named images on a durable_object entry", () => {
-            expect.assertions(3);
+            expect.assertions(4);
 
             const errors = validateWranglerConfig(
                 baseConfig({
                     containers: [
                         {
                             class_name: "TranscoderContainer",
+                            constraints: { jurisdiction: "eu" },
                             image: "./Dockerfile",
                             images: { both: { dockerfile: "./Dockerfile", image: "registry.cloudflare.com/a/r@sha256:x" } },
                             max_instances: 2,
@@ -3232,6 +3233,7 @@ export const schema = defineSchema({
 
             expect(errors).toContain('sets "image", which the durable_object scheduling policy does not take');
             expect(errors).toContain('sets "max_instances"');
+            expect(errors).toContain('sets "constraints", which the durable_object scheduling policy does not take');
             expect(errors).toContain('images["both"] must set exactly one of "dockerfile" or "image"');
         });
 

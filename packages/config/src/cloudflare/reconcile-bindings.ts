@@ -21,6 +21,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { DefaultScheduledContainerIR, DurableObjectScheduledContainerIR } from "@lunora/codegen";
 import { containerBuildTag } from "@lunora/container";
 import { readJsonSync } from "@visulima/fs";
+import { findNodeAtLocation, parseTree } from "jsonc-parser";
 
 import celldBindingId from "../celld/celld-binding-id";
 import type { ExportedClasses, InferredAgent, InferredBindings, InferredContainer, InferredWorkflow } from "../infer-bindings";
@@ -625,6 +626,13 @@ const CONTAINER_SETTING_KEYS = [
     "rollout_active_grace_period",
 ] as const;
 
+/** Whether the JSONC `text` has a property at `path`. Pure. */
+const hasProperty = (text: string, path: (number | string)[]): boolean => {
+    const tree = parseTree(text);
+
+    return tree !== undefined && findNodeAtLocation(tree, path) !== undefined;
+};
+
 /**
  * Bring the EXISTING `containers[index]` entry in line with the
  * `defineContainer` export that generates its class. As for workflow exports
@@ -647,6 +655,20 @@ const retuneContainer = (
     const updated: string[] = [];
     const warnings: string[] = [];
     let nextText = text;
+
+    // Application-level constraints are a default-policy field; a durable_object
+    // entry takes its placement from the Durable Object namespace. Remove a
+    // hand-written one rather than leaving wrangler to reject the deploy. One
+    // edit removes only the first of a duplicated key, hence the loop.
+    if (container.schedulingPolicy === "durable_object" && entry.constraints !== undefined) {
+        const path = ["containers", index, "constraints"];
+
+        while (hasProperty(nextText, path)) {
+            nextText = applyModify(nextText, path, undefined);
+        }
+
+        updated.push(`containers/${container.className}.constraints`);
+    }
 
     for (const key of CONTAINER_SETTING_KEYS) {
         const value = declared[key];

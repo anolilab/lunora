@@ -25,6 +25,7 @@ interface MigrationEntry {
 
 interface ContainerEntry {
     class_name?: string;
+    constraints?: unknown;
     images?: Record<string, unknown>;
     scheduling_policy?: string;
 }
