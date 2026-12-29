@@ -179,7 +179,8 @@ describe("createNodeHttpServer drain", () => {
 
             const drained = server.drain();
 
-            await expect(fetch(`${server.origin}/late`)).rejects.toThrow("fetch failed");
+            // Node's fetch says "fetch failed" and keeps the refusal in its cause; Bun's puts it in the message.
+            await expect(fetch(`${server.origin}/late`)).rejects.toThrow(/fetch failed|ECONNREFUSED/u);
 
             held.release();
             await inFlight;

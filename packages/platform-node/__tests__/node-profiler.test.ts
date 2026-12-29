@@ -128,23 +128,40 @@ describe("createNodeProfiler", () => {
         }
     }, 20_000);
 
-    it("captures a heap profile that includes the allocating function from the real inspector", async () => {
-        expect.assertions(2);
+    it.runIf(process.versions["bun"] === undefined)(
+        "captures a heap profile that includes the allocating function from the real inspector",
+        async () => {
+            expect.assertions(2);
 
-        const capture = createNodeProfiler().capture({ durationMs: 1000, profileType: "heap" });
+            const capture = createNodeProfiler().capture({ durationMs: 1000, profileType: "heap" });
 
-        // Capped, so a fast loop cannot grow the heap by hundreds of megabytes.
-        await runUntilSettled(capture, () => {
-            if (retained.length < 5000) {
-                allocateForProfiler(50);
-            }
-        });
+            // Capped, so a fast loop cannot grow the heap by hundreds of megabytes.
+            await runUntilSettled(capture, () => {
+                if (retained.length < 5000) {
+                    allocateForProfiler(50);
+                }
+            });
 
-        const profile = decodeGzip(await capture);
+            const profile = decodeGzip(await capture);
 
-        retained.length = 0;
+            retained.length = 0;
 
-        expect(profile.sample.length).toBeGreaterThan(0);
-        expect(functionNames(profile)).toContain("allocateForProfiler");
-    }, 20_000);
+            expect(profile.sample.length).toBeGreaterThan(0);
+            expect(functionNames(profile)).toContain("allocateForProfiler");
+        },
+        20_000,
+    );
+
+    it.runIf(process.versions["bun"] !== undefined)(
+        "refuses a heap profile on Bun, whose inspector has none, and frees the lock",
+        async () => {
+            expect.assertions(2);
+
+            const profiler = createNodeProfiler();
+
+            await expect(profiler.capture({ durationMs: 1000, profileType: "heap" })).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
+            await expect(profiler.capture({ durationMs: 1000, profileType: "cpu" })).resolves.toBeInstanceOf(Uint8Array);
+        },
+        20_000,
+    );
 });

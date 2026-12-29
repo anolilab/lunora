@@ -1,5 +1,6 @@
 /// <reference types="vitest" />
 import { availableParallelism } from "node:os";
+import { fileURLToPath } from "node:url";
 
 import type { ViteUserConfig } from "vitest/config";
 import { configDefaults, coverageConfigDefaults, defineConfig } from "vitest/config";
@@ -130,6 +131,10 @@ export const getVitestConfig = (options: ViteUserConfig = {}, coverageThresholds
             },
             ...options.test,
             exclude: [...configDefaults.exclude, "__fixtures__/**", ...(options.test?.exclude ?? [])],
+            setupFiles: [
+                ...(process.env.LUNORA_TEST_RUNTIME === undefined ? [] : [fileURLToPath(new URL("assert-test-runtime.mjs", import.meta.url))]),
+                ...[options.test?.setupFiles ?? []].flat(),
+            ],
         },
     });
 };

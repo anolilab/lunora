@@ -50,6 +50,9 @@ const HEAP_SAMPLING_INTERVAL_BYTES = 32_768;
 /** Module-scoped: see the file comment. */
 let captureInProgress = false;
 
+/** The inspector's JSON-RPC answer for a method this runtime does not have. */
+const METHOD_NOT_FOUND = "-32601";
+
 const sleep = (ms: number): Promise<void> =>
     new Promise((resolve) => {
         setTimeout(resolve, ms);
@@ -110,7 +113,21 @@ const runCapture = async (request: NodeProfileRequest): Promise<Uint8Array> => {
             return encodePprofGzip(cpuProfileToPprof(profile, { intervalMicros: CPU_SAMPLING_INTERVAL_MICROS, startedAtMs }));
         }
 
-        await post(session, "HeapProfiler.startSampling", { samplingInterval: HEAP_SAMPLING_INTERVAL_BYTES });
+        try {
+            await post(session, "HeapProfiler.startSampling", { samplingInterval: HEAP_SAMPLING_INTERVAL_BYTES });
+        } catch (error) {
+            // Bun's inspector has the CPU profiler and no sampling heap profiler. Asked of the inspector, not of the runtime's
+            // name, so a release that adds the method works without a change here.
+            if (error instanceof Error && error.message.includes(METHOD_NOT_FOUND)) {
+                throw new LunoraError("NOT_IMPLEMENTED", "this runtime's inspector has no sampling heap profiler, so only a cpu profile can be captured here", {
+                    cause: error,
+                    hint: "Bun has no heap sampling. Capture a `cpu` profile, or run the server on Node for a heap profile.",
+                });
+            }
+
+            throw error;
+        }
+
         running = "heap";
 
         await sleep(request.durationMs);

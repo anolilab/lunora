@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { OutgoingMessage } from "node:http";
+import { ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { connect } from "node:net";
 
@@ -54,7 +54,8 @@ describe("createNodeHttpServer", () => {
         expect.hasAssertions();
 
         let cancelled = false;
-        const write = vi.spyOn(OutgoingMessage.prototype, "write");
+        // On ServerResponse, not OutgoingMessage where Node defines it: Bun's ServerResponse has a `write` of its own.
+        const write = vi.spyOn(ServerResponse.prototype, "write");
 
         const server = await listen(
             () =>
@@ -79,7 +80,7 @@ describe("createNodeHttpServer", () => {
         });
 
         // `mock.contexts` holds the `this` of each call: the ServerResponse the first chunk was written to.
-        const outgoing = write.mock.contexts[0] as OutgoingMessage;
+        const outgoing = write.mock.contexts[0] as ServerResponse;
 
         // With no 'error' listener on the response this emit throws, which is the process crash.
         outgoing.emit("error", new Error("EPIPE"));
