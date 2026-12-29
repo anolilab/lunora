@@ -1278,32 +1278,38 @@ describe("lunora deploy --target node", () => {
             expect(existsSync(join(workdir, NODE_DEPLOY_DIRECTORY, "server.mjs"))).toBe(false);
         });
 
-        it("refuses an app that imports an optional ws add-on for Bun, installed or not, and lets ws's own guarded one through", async () => {
-            expect.assertions(4);
+        it("refuses an app that needs an optional ws add-on on Bun, installed or not, and allows one it can do without", async () => {
+            expect.assertions(6);
 
             const addon = mkdtempSync(join(tmpdir(), "lunora-bufferutil-"));
-            const refusal = expect.stringContaining("bufferutil is a native add-on, which the image for --runtime bun does not install") as string;
+            const refused = { code: 1, error: expect.stringContaining("it imports bufferutil, a native add-on the Bun image does not install") as string };
 
             try {
                 writeFileSync(join(addon, "package.json"), JSON.stringify({ main: "index.js", name: "bufferutil", version: "4.0.9" }), "utf8");
                 writeFileSync(join(addon, "index.js"), "module.exports = {};", "utf8");
                 writeFixture(workdir, { extraModules: { bufferutil: addon, ws: WS_PACKAGE } });
 
-                const worker = readFileSync(join(workdir, "src", "worker.ts"), "utf8");
+                const file = join(workdir, "src", "worker.ts");
+                const worker = readFileSync(file, "utf8");
+                const deployWith = async (source: string) => {
+                    writeFileSync(file, `${source}\n${worker}`, "utf8");
 
-                writeFileSync(join(workdir, "src", "worker.ts"), `import "ws";\n${worker}`, "utf8");
+                    return deploy(workdir, { runtime: "bun" });
+                };
 
-                await expect(deploy(workdir, { runtime: "bun" })).resolves.toMatchObject({ code: 0 });
+                for (const source of ['import "bufferutil";', 'await import("bufferutil");', 'require("bufferutil");']) {
+                    // eslint-disable-next-line no-await-in-loop -- each deploy writes the same directory
+                    await expect(deployWith(source)).resolves.toMatchObject(refused);
+                }
 
-                rmSync(join(workdir, NODE_DEPLOY_DIRECTORY), { recursive: true });
-                writeFileSync(join(workdir, "src", "worker.ts"), `import "bufferutil";\n${worker}`, "utf8");
-
-                await expect(deploy(workdir, { runtime: "bun" })).resolves.toMatchObject({ code: 1, error: refusal });
                 expect(existsSync(join(workdir, NODE_DEPLOY_DIRECTORY, "server.mjs"))).toBe(false);
+
+                // `ws` catches the failure of its own.
+                await expect(deployWith('import "ws";')).resolves.toMatchObject({ code: 0 });
 
                 rmSync(join(workdir, "node_modules", "bufferutil"));
 
-                await expect(deploy(workdir, { runtime: "bun" })).resolves.toMatchObject({ code: 1, error: refusal });
+                await expect(deployWith('import "bufferutil";')).resolves.toMatchObject(refused);
             } finally {
                 rmSync(addon, { force: true, recursive: true });
             }
