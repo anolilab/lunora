@@ -16,6 +16,7 @@ import { createShardDO } from "./fixtures/delta-sync/lunora/_generated/shard";
 
 interface TestCtx {
     origin?: string;
+    runAction: (reference: { __lunoraRef: string }, args: Record<string, unknown>) => Promise<unknown>;
     runMutation: (reference: { __lunoraRef: string }, args: Record<string, unknown>) => Promise<unknown>;
     runQuery: (reference: { __lunoraRef: string }, args: Record<string, unknown>, options?: { untracked?: boolean }) => Promise<unknown>;
     storage: { getUrl: (key: string) => string };
@@ -83,7 +84,17 @@ const collect = async (path: string): Promise<unknown[]> => {
     return chunks;
 };
 
+/** More parallel calls than `ctx.run*` may nest, summed over their results. */
+const fanOut = async (ctx: TestCtx, path: string): Promise<number> => {
+    const results = await Promise.all(Array.from({ length: 40 }, async () => ctx.runQuery({ __lunoraRef: path }, {})));
+
+    return (results as number[]).reduce((sum, value) => sum + value, 0);
+};
+
 describe("emitted shard — composed ctx.runQuery", () => {
+    /** One entry per call the counting functions below entered. */
+    const entered: string[] = [];
+
     beforeAll(() => {
         register("composed:sign", "query", (ctx) => {
             return { origin: ctx.origin ?? null, url: ctx.storage.getUrl("a.png") };
@@ -110,6 +121,43 @@ describe("emitted shard — composed ctx.runQuery", () => {
         register("composed:feedWrites", "stream", async function* feedWrites(ctx) {
             yield await ctx.runMutation({ __lunoraRef: "composed:noop" }, {});
         });
+
+        register("composed:slow", "query", async () => {
+            await Promise.resolve();
+
+            return 1;
+        });
+
+        // Two levels, each wider than the depth limit.
+        register("composed:fanOutInner", "query", async (ctx) => fanOut(ctx, "composed:slow"));
+        register("composed:fanOut", "query", async (ctx) => fanOut(ctx, "composed:fanOutInner"));
+        register("composed:fanOutMutation", "mutation", async (ctx) => fanOut(ctx, "composed:slow"));
+
+        // Twenty actions deep, then queries until something refuses.
+        register("composed:actionsThenQueries", "action", async (ctx) => {
+            entered.push("action");
+
+            return entered.length < 20
+                ? ctx.runAction({ __lunoraRef: "composed:actionsThenQueries" }, {})
+                : ctx.runQuery({ __lunoraRef: "composed:countedCycle" }, {});
+        });
+        register("composed:countedCycle", "query", async (ctx) => {
+            entered.push("query");
+
+            return ctx.runQuery({ __lunoraRef: "composed:countedCycle" }, {});
+        });
+
+        // The inner action returns without awaiting the mutation it started.
+        register("composed:never", "mutation", async () => new Promise(() => {}));
+        register("composed:leavesWork", "action", (ctx) => {
+            // eslint-disable-next-line no-void -- the call is left running on purpose
+            void ctx.runMutation({ __lunoraRef: "composed:never" }, {});
+        });
+        register("composed:awaitsLeaver", "action", async (ctx) => ctx.runAction({ __lunoraRef: "composed:leavesWork" }, {}));
+
+        register("composed:cycle", "query", async (ctx) => ctx.runQuery({ __lunoraRef: "composed:cycle" }, {}));
+        register("composed:cycleUntracked", "query", async (ctx) => ctx.runQuery({ __lunoraRef: "composed:cycleUntracked" }, {}, { untracked: true }));
+        register("composed:cycleMutation", "mutation", async (ctx) => ctx.runMutation({ __lunoraRef: "composed:cycleMutation" }, {}));
     });
 
     it("gives a query no request origin however it is reached, while the mutation keeps its own", async () => {
@@ -151,5 +199,54 @@ describe("emitted shard — composed ctx.runQuery", () => {
         expect.assertions(1);
 
         await expect(collect("composed:feed")).resolves.toStrictEqual(["chunk"]);
+    });
+
+    it.each([
+        ["composed:fanOut", 1600],
+        ["composed:fanOutMutation", 40],
+    ])("does not count parallel calls as nesting in %s", async (path, expected) => {
+        expect.assertions(1);
+
+        await expect(createShard().handleRpc(path, {})).resolves.toBe(expected);
+    });
+
+    it("does not add up the depth of concurrent requests", async () => {
+        expect.assertions(1);
+
+        const shard = createShard();
+        const results = await Promise.all(Array.from({ length: 40 }, async () => shard.handleRpc("composed:fanOutInner", {})));
+
+        expect(new Set(results)).toStrictEqual(new Set([40]));
+    });
+
+    it.each(["composed:cycle", "composed:cycleUntracked", "composed:cycleMutation"])("refuses the cycle in %s", async (path) => {
+        expect.assertions(1);
+
+        await expect(createShard().handleRpc(path, {})).rejects.toMatchObject({ code: "RUN_DEPTH_EXCEEDED" });
+    });
+
+    it("keeps counting when actions hand over to queries", async () => {
+        expect.assertions(2);
+
+        await expect(createShard().handleRpc("composed:actionsThenQueries", {})).rejects.toMatchObject({ code: "RUN_DEPTH_EXCEEDED" });
+        // The outermost call and 32 nested ones, whatever their kind.
+        expect(entered).toHaveLength(33);
+    });
+
+    it("warns about work a nested action left running", async () => {
+        expect.assertions(1);
+
+        const shard = createShard();
+        const warnings: unknown[] = [];
+
+        Object.defineProperty(shard, "recordUserLog", {
+            value: (path: string, level: string, _args: unknown, message: string) => {
+                warnings.push([path, level, message.includes("ctx.runMutation was still running")]);
+            },
+        });
+
+        await shard.handleRpc("composed:awaitsLeaver", {});
+
+        expect(warnings).toStrictEqual([["composed:awaitsLeaver", "warn", true]]);
     });
 });

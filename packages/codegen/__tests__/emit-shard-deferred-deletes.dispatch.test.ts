@@ -138,6 +138,15 @@ describe("emitted shard — deferred deletes across a rolled-back composition", 
             return "ok";
         });
 
+        // Three mutations deep, and only the outermost fails: every level rides its span.
+        register("deferred:middle", "mutation", async (ctx) => ctx.runMutation({ __lunoraRef: "deferred:commit" }, {}));
+
+        register("deferred:outerFailsLate", "mutation", async (ctx) => {
+            await ctx.runMutation({ __lunoraRef: "deferred:middle" }, {});
+
+            throw new Error("boom after nested mutations");
+        });
+
         // `ctx.runMutation` from INSIDE a mutation: no savepoints, so the inner
         // dispatch rides the enclosing span.
         register("deferred:outerOverInnerRollback", "mutation", async (ctx) => {
@@ -199,5 +208,14 @@ describe("emitted shard — deferred deletes across a rolled-back composition", 
         // leaked object is the only safe direction: a delete cannot be undone, and
         // the outer handler swallowed the error, so nothing knows what landed.
         expect(deleted).toStrictEqual(["avatars/outer.png"]);
+    });
+
+    it("drops what a mutation nested two levels down queued when the outermost one rolls back", async () => {
+        expect.assertions(2);
+
+        const { deleted, shard } = createShard();
+
+        await expect(shard.handleRpc("deferred:outerFailsLate", {})).rejects.toThrow("boom after nested mutations");
+        expect(deleted).toStrictEqual([]);
     });
 });

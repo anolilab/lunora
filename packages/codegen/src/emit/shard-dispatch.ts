@@ -7,16 +7,18 @@
 
 const DISPATCH_RUN_SOURCE = `// Bound in-process \`ctx.run*\` composition depth so a self- or cyclically-
 // referencing call fails loudly with a clear error instead of overflowing the
-// stack. Tracked across the awaited handler chain (one DO invocation is
-// single-threaded), so the counter reflects true nesting depth.
+// stack. The depth belongs to the calling \`ctx\` (see \`installRun\`), not to the
+// module: a count of running calls would refuse a wide \`Promise.all\` of
+// \`ctx.run*\` and add up the calls of every concurrent request.
 const MAX_RUN_DEPTH = 32;
-let runDepth = 0;
 
 const dispatchRun = async (
     expected: FunctionKind,
     functionPath: string,
     args: Record<string, unknown>,
     ctx: unknown,
+    // How many \`ctx.run*\` calls deep the calling ctx already is.
+    depth: number,
     // The kind of the context making the call, and — for a mutation target — the
     // transaction wrapper to run it under. Both are supplied by \`buildCtx\`, which
     // is the only place that knows which dispatch this \`ctx\` belongs to. Widened
@@ -48,29 +50,23 @@ const dispatchRun = async (
         throw new Error(\`ctx.run\${expected[0]!.toUpperCase()}\${expected.slice(1)}: "\${functionPath}" is registered as a \${registered.kind}, not a \${expected}\`);
     }
 
-    if (runDepth >= MAX_RUN_DEPTH) {
+    if (depth >= MAX_RUN_DEPTH) {
         throw new LunoraError("RUN_DEPTH_EXCEEDED", \`ctx.run*: composition depth limit (\${MAX_RUN_DEPTH}) exceeded — likely a cyclic runQuery/runMutation\`);
     }
 
-    runDepth += 1;
-
-    try {
-        // A mutation composed from an action (or an http action) is the shape the
-        // docs prescribe for atomicity — "do the transactional reads and writes in
-        // a mutation and call it from the action". It only holds if the composed
-        // dispatch gets the same BEGIN/COMMIT span and single-writer gate the
-        // top-level mutation path gets; without it every write autocommits and a
-        // mid-handler throw leaves the earlier ones durable. A \`runMutation\` from
-        // inside a mutation rides the enclosing span instead of opening a second
-        // one (see \`runMutationTransaction\`).
-        if (runTransactional) {
-            return await runTransactional(async () => registered.handler(ctx, args));
-        }
-
-        return await registered.handler(ctx, args);
-    } finally {
-        runDepth -= 1;
+    // A mutation composed from an action (or an http action) is the shape the
+    // docs prescribe for atomicity — "do the transactional reads and writes in
+    // a mutation and call it from the action". It only holds if the composed
+    // dispatch gets the same BEGIN/COMMIT span and single-writer gate the
+    // top-level mutation path gets; without it every write autocommits and a
+    // mid-handler throw leaves the earlier ones durable. A \`runMutation\` from
+    // inside a mutation rides the enclosing span instead of opening a second
+    // one (see \`runMutationTransaction\`).
+    if (runTransactional) {
+        return runTransactional(async () => registered.handler(ctx, args));
     }
+
+    return registered.handler(ctx, args);
 };`;
 
 const dispatchRunSource = (lazyFunctions: boolean): string => {
@@ -84,27 +80,26 @@ const dispatchRunSource = (lazyFunctions: boolean): string => {
         "    runTransactional?: (work: () => Promise<unknown>) => Promise<unknown>,\n    captureScope?: () => () => void,",
     )
         .replace(
-            "    try {\n        // A mutation composed from an action",
-            `    try {
-        let loaded = getLoadedFunction(functionPath);
+            "    // A mutation composed from an action",
+            `    let loaded = getLoadedFunction(functionPath);
 
-        if (loaded === undefined) {
-            const restoreScope = captureScope?.();
+    if (loaded === undefined) {
+        const restoreScope = captureScope?.();
 
-            try {
-                loaded = await loadFunction(functionPath);
-            } finally {
-                restoreScope?.();
-            }
+        try {
+            loaded = await loadFunction(functionPath);
+        } finally {
+            restoreScope?.();
         }
+    }
 
-        if (!loaded) {
-            throw new Error(\`unknown function: \${functionPath}\`);
-        }
+    if (!loaded) {
+        throw new Error(\`unknown function: \${functionPath}\`);
+    }
 
-        const loadedFunction = loaded;
+    const loadedFunction = loaded;
 
-        // A mutation composed from an action`,
+    // A mutation composed from an action`,
         )
         .replaceAll("registered.handler", "loadedFunction.handler");
 };
