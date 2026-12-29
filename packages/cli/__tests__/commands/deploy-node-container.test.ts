@@ -12,8 +12,9 @@ import { fileURLToPath } from "node:url";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { BUN_IMAGE, NODE_IMAGE } from "../../src/commands/deploy/container-runtimes";
 import { runDeployCommand } from "../../src/commands/deploy/handler";
-import { BUN_IMAGE, NODE_DEPLOY_DIRECTORY, NODE_IMAGE } from "../../src/commands/deploy/node-container";
+import { NODE_DEPLOY_DIRECTORY } from "../../src/commands/deploy/node-container";
 import type { DeployCommandOptions } from "../../src/commands/deploy/types";
 import type { Logger } from "../../src/util/logger";
 import type { SpawnDescriptor, Spawner } from "../../src/util/spawn";
@@ -602,7 +603,7 @@ describe("lunora deploy --target node", () => {
                 .split("\n")
                 .filter((line) => line !== "" && !line.startsWith("#"));
 
-            expect(rules).toStrictEqual(["*", "!package.json", ...(RUNTIME === "node" ? ["!package-lock.json"] : []), "!server.mjs"]);
+            expect(rules).toStrictEqual(["*", ...(RUNTIME === "node" ? ["!package-lock.json"] : []), "!package.json", "!server.mjs"]);
         });
 
         it("names the secrets in the README but bakes no secret value into any generated file", () => {
@@ -1140,10 +1141,11 @@ describe("lunora deploy --target node", () => {
                 `FROM ${BUN_IMAGE}`,
                 "USER bun",
                 'VOLUME ["/data"]',
-                'CMD ["bun", "server.mjs"]',
+                // Without node_modules, Bun would fetch what the app only tries to load from the registry.
+                'CMD ["bun", "--no-install", "server.mjs"]',
             ]);
             expect(BUN_IMAGE).toMatch(/^oven\/bun:\d+\.\d+\.\d+-slim@sha256:[\da-f]{64}$/u);
-            expect(readFileSync(join(artifact, "README.md"), "utf8")).toContain("Without Docker: `bun server.mjs` here.");
+            expect(readFileSync(join(artifact, "README.md"), "utf8")).toContain("Without Docker: `bun --no-install server.mjs` here.");
         });
 
         it("refuses a --runtime it does not know, and one for a target that does not deploy as a container", async () => {
@@ -1313,6 +1315,18 @@ describe("lunora deploy --target node", () => {
             } finally {
                 rmSync(addon, { force: true, recursive: true });
             }
+        });
+
+        it("refuses an app that opens better-sqlite3 itself on Bun, whose image has no native module", async () => {
+            expect.assertions(1);
+
+            writeFixture(workdir, { extraModules: { "better-sqlite3": BETTER_SQLITE3 } });
+            writeFileSync(join(workdir, "src", "worker.ts"), `import "better-sqlite3";\n${readFileSync(join(workdir, "src", "worker.ts"), "utf8")}`, "utf8");
+
+            await expect(deploy(workdir, { runtime: "bun" })).resolves.toMatchObject({
+                code: 1,
+                error: expect.stringContaining("it imports better-sqlite3, a native add-on the Bun image does not install"),
+            });
         });
 
         it("bundles an app for Bun whose wrangler alias puts a shim in place of a ws add-on", async () => {

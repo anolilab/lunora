@@ -78,12 +78,12 @@ import {
     runPreDeployChecks,
     validateMigrateDeployPreflight,
 } from "./checks";
+import { CONTAINER_RUNTIMES, NODE_TARGET_RUNTIMES, parseNodeTargetRuntime } from "./container-runtimes";
 import applySuppliedD1Ids from "./d1-ids";
 import { healthCheckTimeoutError } from "./health-check";
 import { generatedConfigPath, hasHyperdrivePlaceholder, provisionDeployHyperdrive } from "./hyperdrive";
 import type { DeployOptions } from "./index";
-import type { NodeTargetRuntime } from "./node-container";
-import { buildNodeContainer, isNodeTargetRuntime, NODE_TARGET_RUNTIME_LABEL, NODE_TARGET_RUNTIMES, readNodeDeployProject } from "./node-container";
+import { buildNodeContainer, readNodeDeployProject } from "./node-container";
 import completeDeploy from "./post-deploy";
 import { offerMissingSecrets, warnDevVariablesNotPushed } from "./secrets";
 import type { DeployCommandData, DeployCommandOptions, DeployCommandResult } from "./types";
@@ -1847,10 +1847,6 @@ const containerDeployRefusal = (options: DeployCommandOptions, cwd: string, targ
         return `${refused.join(", ")} ${refused.length === 1 ? "does" : "do"} not apply to --target ${target}, which writes a container build context instead of a hosted deployment`;
     }
 
-    if (options.runtime !== undefined && !isNodeTargetRuntime(options.runtime)) {
-        return `--runtime takes ${NODE_TARGET_RUNTIMES.join(" or ")}, not ${JSON.stringify(options.runtime)}`;
-    }
-
     try {
         readNodeDeployProject(cwd);
 
@@ -1860,9 +1856,6 @@ const containerDeployRefusal = (options: DeployCommandOptions, cwd: string, targ
     }
 };
 
-/** The runtime the container's server is built for; {@link containerDeployRefusal} has refused any value that names none. */
-const containerRuntime = (options: DeployCommandOptions): NodeTargetRuntime => (options.runtime === "bun" ? "bun" : "node");
-
 /**
  * `lunora deploy --target node`: codegen for the target, then the container build context `buildNodeContainer` writes, then
  * `docker build` when `--image` names a tag and an engine answers. `--dry-run` writes the context and builds no image.
@@ -1870,12 +1863,21 @@ const containerRuntime = (options: DeployCommandOptions): NodeTargetRuntime => (
 const runNodeContainerDeploy = async (options: DeployCommandOptions, target: string): Promise<DeployCommandResult> => {
     const { logger } = options;
     const cwd = options.cwd ?? process.cwd();
+    const refuse = (error: string): DeployCommandResult => {
+        logger.error(error);
+
+        return { code: EXIT_CODE.USAGE, descriptor: undefined, error, validation: NO_VALIDATION };
+    };
+    const runtime = parseNodeTargetRuntime(options.runtime);
+
+    if (runtime === undefined) {
+        return refuse(`--runtime takes ${NODE_TARGET_RUNTIMES.join(" or ")}, not ${JSON.stringify(options.runtime)}`);
+    }
+
     const refusal = containerDeployRefusal(options, cwd, target);
 
     if (refusal !== undefined) {
-        logger.error(refusal);
-
-        return { code: EXIT_CODE.USAGE, descriptor: undefined, error: refusal, validation: NO_VALIDATION };
+        return refuse(refusal);
     }
 
     const gateError = runOpenShardGate(cwd, options, "deploy", []);
@@ -1903,7 +1905,6 @@ const runNodeContainerDeploy = async (options: DeployCommandOptions, target: str
         return { code: 1, descriptor: undefined, error: codegen.error, validation: NO_VALIDATION };
     }
 
-    const runtime = containerRuntime(options);
     let artifact: Awaited<ReturnType<typeof buildNodeContainer>>;
 
     try {
@@ -1916,11 +1917,12 @@ const runNodeContainerDeploy = async (options: DeployCommandOptions, target: str
         return { code: 1, descriptor: undefined, error: message, validation: NO_VALIDATION };
     }
 
+    const { label } = CONTAINER_RUNTIMES[runtime];
     const context = relative(cwd, artifact.directory);
     const buildCommand = `docker build -t ${options.image ?? "<image>"} ${context}`;
     const required = artifact.env.filter((variable) => variable.required).map((variable) => variable.name);
 
-    logger.success(`wrote the ${NODE_TARGET_RUNTIME_LABEL[runtime]} container build context to ${context} (${artifact.files.join(", ")})`);
+    logger.success(`wrote the ${label} container build context to ${context} (${artifact.files.join(", ")})`);
 
     // Two kinds of schedule reach only the worker's scheduled() handler, which nothing calls in the container: createWorker's
     // own (backupCron, crons keys), named with their handler whether or not a declared cron shares the expression, since sharing
@@ -1933,12 +1935,12 @@ const runNodeContainerDeploy = async (options: DeployCommandOptions, target: str
     const neverRun = [...entrySchedules.map((entry) => `${entry.handler} "${entry.cron}"`), ...undeliveredTriggers.map((cron) => `triggers.crons "${cron}"`)];
 
     if (neverRun.length > 0) {
-        logger.warn(`the Node server never calls the worker's scheduled() handler, so these schedules never run: ${neverRun.join(", ")}`);
+        logger.warn(`the ${label} server never calls the worker's scheduled() handler, so these schedules never run: ${neverRun.join(", ")}`);
     }
 
     if (artifact.unbound.length > 0) {
         logger.warn(
-            `the Node server binds its own Durable Objects, crons, secrets, Hyperdrive and vars; these wrangler bindings are not bound, so reading one fails: ${artifact.unbound.join(", ")}`,
+            `the ${label} server binds its own Durable Objects, crons, secrets, Hyperdrive and vars; these wrangler bindings are not bound, so reading one fails: ${artifact.unbound.join(", ")}`,
         );
     }
 
