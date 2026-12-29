@@ -479,6 +479,23 @@ describe("createNodeHttpServer", () => {
             expect(received()).toContain("413");
         });
 
+        it("answers a refused upload with a status that has no body", async () => {
+            expect.hasAssertions();
+
+            const server = await listen(async (request) => {
+                await request.body?.cancel();
+
+                return new Response(null, { status: 204 });
+            });
+            const { received, socket } = await openUpload(server);
+
+            await vi.waitFor(() => {
+                expect(received()).toContain("204");
+            });
+
+            socket.destroy();
+        });
+
         it("stops reading a refused upload past the byte ceiling while the handler has not answered", async () => {
             expect.hasAssertions();
 

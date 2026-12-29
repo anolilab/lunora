@@ -13,16 +13,20 @@ import { WebSocketServer } from "ws";
 
 import type { DrainOptions, DrainResult } from "../drain-deadline";
 import { settlesBefore, startDrainDeadline } from "../drain-deadline";
-import { describeRequest, drainTimedOut, isEventStream, logHandlerFailure, MAX_INBOUND_FRAME_BYTES, readChunks, requestUrl, urlHost } from "./http-shared";
+import {
+    describeRequest,
+    drainTimedOut,
+    isEventStream,
+    logHandlerFailure,
+    MAX_INBOUND_FRAME_BYTES,
+    readChunks,
+    REFUSED_BODY_DRAIN_BYTES,
+    REFUSED_BODY_DRAIN_MS,
+    requestUrl,
+    urlHost,
+} from "./http-shared";
 import type { StartHttpListener } from "./http-types";
 import IncomingRequest from "./incoming-request";
-
-// ponytail: how much of a refused body is read past the cancel before its socket is destroyed. A ceiling, not a guess at a client's size:
-// raise it if a legitimate client needs more of its body read to receive the 413.
-const REFUSED_BODY_DRAIN_BYTES = 1_048_576;
-
-// ponytail: how long a refused body may keep streaming after the cancel. Same trade-off as REFUSED_BODY_DRAIN_BYTES.
-const REFUSED_BODY_DRAIN_MS = 5000;
 
 /**
  * The request body as a web stream, pulled chunk by chunk. Not `Readable.toWeb`, which the supported Node range does not yet ship.

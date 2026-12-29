@@ -13,7 +13,18 @@ import { serve } from "bun";
 import type { DrainOptions, DrainResult } from "../drain-deadline";
 import { settlesBefore, startDrainDeadline } from "../drain-deadline";
 import type { NodeClientEnd, NodeSocketTransport, OutboundFrame } from "../node-socket-pair";
-import { describeRequest, drainTimedOut, isEventStream, logHandlerFailure, MAX_INBOUND_FRAME_BYTES, readChunks, requestUrl, urlHost } from "./http-shared";
+import {
+    describeRequest,
+    drainTimedOut,
+    isEventStream,
+    logHandlerFailure,
+    MAX_INBOUND_FRAME_BYTES,
+    readChunks,
+    REFUSED_BODY_DRAIN_BYTES,
+    REFUSED_BODY_DRAIN_MS,
+    requestUrl,
+    urlHost,
+} from "./http-shared";
 import type { StartHttpListener } from "./http-types";
 
 /**
@@ -28,19 +39,51 @@ const FLUSH_POLL_MS = 5;
 /** The largest value Bun takes. The ceiling on what a slow client may have waiting is the socket pair's, which closes with a reason. */
 const NO_BACKPRESSURE_LIMIT = 2_147_483_647;
 
+/** The statuses a response has no body for. */
+const NULL_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
+
 /** Splits a URL Bun built (`http://<Host header><target>`) after its authority. */
 const targetOf = (url: string): string => url.slice(url.indexOf("/", url.indexOf("://") + 3));
 
 /**
- * The body of `incoming` for a handler that may refuse it. Cancelling the native stream makes Bun read and drop the rest of the
- * upload. Cancelling this one leaves the rest unread, so the transport holds the client back until the answer ends the connection.
+ * Read and drop what still arrives on a refused upload, up to a byte and a time ceiling. Settles at the first of those, at the end
+ * of the body, or when the client goes. Nothing more is read then, so the transport holds the client back.
  */
-const guardUpload = (body: ReadableStream<Uint8Array>, onRefused: () => void): ReadableStream<Uint8Array> => {
+const drainRefused = async (reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<undefined>((resolve) => {
+        timer = setTimeout(resolve, REFUSED_BODY_DRAIN_MS, undefined);
+    });
+    let drained = 0;
+
+    try {
+        while (drained <= REFUSED_BODY_DRAIN_BYTES) {
+            // eslint-disable-next-line no-await-in-loop -- one read at a time, so the ceiling is checked between them
+            const next = await Promise.race([reader.read(), expired]);
+
+            if (next === undefined || next.done) {
+                return;
+            }
+
+            drained += next.value.byteLength;
+        }
+    } catch {
+        // The client went away mid-upload: nothing is left to drain.
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
+/**
+ * The body of `incoming` for a handler that may refuse it. Cancelling the native stream makes Bun read and drop the rest of the
+ * upload, however long that is. Cancelling this one drains a bounded part of it, and `onRefused` gets the end of that.
+ */
+const guardUpload = (body: ReadableStream<Uint8Array>, onRefused: (drained: Promise<void>) => void): ReadableStream<Uint8Array> => {
     const reader = body.getReader();
 
     return new ReadableStream<Uint8Array>({
         cancel() {
-            onRefused();
+            onRefused(drainRefused(reader));
         },
         async pull(controller) {
             const next = await reader.read();
@@ -55,13 +98,45 @@ const guardUpload = (body: ReadableStream<Uint8Array>, onRefused: () => void): R
 };
 
 /** `response` with `connection: close`, so its connection ends once it is written. */
-const lastOnConnection = (response: Response): Response => {
+const lastOnConnection = (response: Response, body: ReadableStream<Uint8Array> | null = response.body): Response => {
     // A copy, because a response a `fetch` returned has immutable headers.
-    const last = new Response(response.body, response);
+    const last = new Response(body, response);
 
     last.headers.set("connection", "close");
 
     return last;
+};
+
+/**
+ * The answer to a refused upload: written at once, and ended with its connection only when `drained` settles. A connection closed
+ * over unread data is reset, and a reset can reach a client that is still sending before it has read the answer.
+ */
+const afterRefusal = (response: Response, drained: Promise<void>): Response => {
+    // Nothing can be held open for these, and `Response` refuses a body for them.
+    if (NULL_BODY_STATUSES.has(response.status)) {
+        return lastOnConnection(response);
+    }
+
+    const reader = response.body?.getReader();
+
+    return lastOnConnection(
+        response,
+        new ReadableStream<Uint8Array>({
+            async cancel(reason) {
+                await reader?.cancel(reason);
+            },
+            async pull(controller) {
+                const next = await reader?.read();
+
+                if (next?.value === undefined) {
+                    await drained;
+                    controller.close();
+                } else {
+                    controller.enqueue(next.value);
+                }
+            },
+        }),
+    );
 };
 
 /** `response`, an event stream, with `onEnd` called once it ends from either side. */
@@ -180,7 +255,7 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
     let origin = configured ?? "";
 
     /** `incoming` on the server's own origin, whatever `Host` or absolute target the client sent. Throws on a target no URL can hold. */
-    const onOrigin = (incoming: Request, onRefused: () => void): Request => {
+    const onOrigin = (incoming: Request, onRefused: (drained: Promise<void>) => void): Request => {
         const { url } = incoming;
         const guarded = hasOpenEndedBody(incoming);
         // A target of `//host/path` is protocol-relative, so it takes the slow path, which drops the authority.
@@ -224,8 +299,12 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
      * The response as it goes out. It ends its connection when the upload on it was refused, so the rest is never read, and when
      * the server is draining, since Bun serves nothing more on the connection and a client that kept it would find that out late.
      */
-    const answer = (response: Response, refusedUpload: boolean): Response => {
-        const final = refusedUpload || draining ? lastOnConnection(response) : response;
+    const answer = (response: Response, refused: Promise<void> | undefined): Response => {
+        if (refused !== undefined) {
+            return afterRefusal(response, refused);
+        }
+
+        const final = draining ? lastOnConnection(response) : response;
 
         if (!isEventStream(final)) {
             return final;
@@ -258,12 +337,12 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
             running.add(entry);
 
             try {
-                let refusedUpload = false;
+                let refused: Promise<void> | undefined;
                 let request: Request;
 
                 try {
-                    request = onOrigin(incoming, () => {
-                        refusedUpload = true;
+                    request = onOrigin(incoming, (drained) => {
+                        refused = drained;
                     });
                 } catch {
                     return new Response("Bad Request", { headers: { "content-type": "text/plain; charset=utf-8" }, status: 400 });
@@ -276,14 +355,11 @@ const startHttpListener: StartHttpListener = async ({ fetch, host, origin: confi
                 } catch (error) {
                     logHandlerFailure(entry.label(), error);
 
-                    return answer(
-                        new Response("Internal Server Error", { headers: { "content-type": "text/plain; charset=utf-8" }, status: 500 }),
-                        refusedUpload,
-                    );
+                    return answer(new Response("Internal Server Error", { headers: { "content-type": "text/plain; charset=utf-8" }, status: 500 }), refused);
                 }
 
                 if (incoming.headers.get("upgrade")?.toLowerCase() !== "websocket") {
-                    return answer(response, refusedUpload);
+                    return answer(response, refused);
                 }
 
                 const client = takeUpgradeClient(response);
