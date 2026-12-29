@@ -249,7 +249,7 @@ describe("live topic streams on the node host", () => {
     });
 
     it("serves a retained publish and subscribe that arrive while another request's transaction is open, once it commits", async () => {
-        expect.assertions(5);
+        expect.assertions(3);
 
         app = await startApp();
 
@@ -287,10 +287,9 @@ describe("live topic streams on the node host", () => {
             method: "POST",
         });
 
-        // Both are at the shard, which has either refused them or parked them behind the transaction.
-        await vi.waitFor(() => {
-            expect(arrivals.slice(reached)).toHaveLength(2);
-        });
+        // Both are at the shard, which has either refused them or parked them behind the transaction. Not an `expect`: each
+        // retry would count towards the test's assertions, so a slow machine would fail it.
+        await vi.waitUntil(() => arrivals.length - reached === 2);
 
         commit();
         await mutation;
