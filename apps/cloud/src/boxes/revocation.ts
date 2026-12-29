@@ -1,5 +1,5 @@
 /** The `boxes` columns that say whether a box is revoked. `.global()` rows answer SQL NULL for an unset column. */
-export interface RevocableBox {
+interface RevocableBox {
     revokedAt?: null | number;
     status: string;
 }

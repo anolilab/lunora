@@ -350,11 +350,10 @@ describe(runTenantBackupSweep, () => {
     });
 
     it("keeps a row that could not be written from aborting the rest of the tick, retention included", async () => {
-        const expired = { alias: "alias-p_a", createdAt: NOW - 400 * DAY_MS, organizationId: "org_1", projectId: "p_a", status: "failed" };
         const { database, deleted, inserted, patched } = recordingDb({
             deployments: [deployment("dep_a", "p_a"), deployment("dep_b", "p_b")],
             projects: [{ _id: "p_a" }, { _id: "p_b" }],
-            tenantBackups: [{ _id: "old", ...expired }],
+            tenantBackups: [{ _id: "old", alias: "alias-p_a", createdAt: NOW - 400 * DAY_MS, organizationId: "org_1", projectId: "p_a", status: "failed" }],
         });
         const { insert } = database;
         const send: TenantSend = () => Promise.resolve(new Response(SECRET_SNAPSHOT));
