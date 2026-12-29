@@ -581,14 +581,8 @@ const readSocketId = (state: DurableObjectState, ws: WebSocket): string => {
         return existing;
     }
 
-    // A socket with no id tag and no fallback-id entry: either a test double
-    // with no `getTags` and no accept-time record, or a socket this host never
-    // accepted at all. `idFor` still has to answer, and it has to answer the
-    // SAME string every time for the SAME socket object — a fresh mint per call
-    // was the bug (PLATCF-01): three different callers holding the same
-    // unowned socket would get three different "ids" for what the engine has
-    // to treat as one identity. Cache into `readOnlyIds` — NOT `fallbackIds`,
-    // see that map's docstring for why the two must stay separate.
+    // An unowned socket must get the same id on every call. Cache it in `readOnlyIds`, never `fallbackIds`
+    // (see that map's docstring).
     const cached = readOnlyIds.get(ws);
 
     if (cached !== undefined) {
@@ -643,15 +637,9 @@ const createSocketHost = (state: DurableObjectState): SocketHost => {
     const notOurs = new WeakSet<WebSocket>();
 
     /**
-     * Membership set for the last-resort ownership test.
-     *
-     * The test itself is unavoidable — a test double can seed `getWebSockets()`
-     * without ever calling `accept`, so such a socket is genuinely live yet
-     * carries neither a tag nor a fallback id. What IS avoidable is re-deriving
-     * it: `includes` walked the whole array on every inbound frame, turning a
-     * question about one socket into O(live sockets) per message. Invalidated by
-     * `accept` (the only way in, which bumps `generation`) or by a length change
-     * (the only way out, closing).
+     * Memoized membership set for the last-resort ownership test: a socket seeded into `getWebSockets()` without
+     * `accept` is live yet has no tag or fallback id. Invalidated by `accept` (bumps `generation`) or by a length
+     * change (a close).
      */
     let generation = 0;
     let membership: undefined | { generation: number; length: number; set: WeakSet<WebSocket> };
@@ -712,28 +700,14 @@ const createSocketHost = (state: DurableObjectState): SocketHost => {
         // memo to keep: `state.getWebSockets(tag)` filters natively and exactly,
         // which is the contract's requirement — a superset would fan updates out
         // across subscriptions that never asked for them.
-        //
-        // This used to map the array to wrapper handles and memoize the result on
-        // a (generation, length) pair to avoid re-mapping per fan-out. Both the
-        // mapping and the memo guarding it are gone with the wrapper.
         getSockets: (tag) => state.getWebSockets(tag) as SocketHandle[],
 
         handleFor: (socket) => {
             const ws = socket as WebSocket;
 
-            // An ownership test, not a translation — the socket the runtime hands
-            // to `webSocketMessage`/`webSocketClose` is already the handle. All
-            // this decides is whether it is one of ours, so a socket we never
-            // accepted is not handed back as if it were.
-            //
-            // Asked in O(1) for the common cases. An accepted socket carries the
-            // durable id tag, which survives hibernation; doubles that never
-            // implement `getTags` still went through `accept`, which records a
-            // fallback id.
-            // `fallbackIds` first: it is an O(1) WeakMap hit for every socket this
-            // wake accepted, whereas `idTagOf` is a `getTags` host call that
-            // allocates an array on every inbound frame. Both are ownership
-            // evidence, so the union is unchanged — only the cost order is.
+            // An ownership test, not a translation: a socket we never accepted must not be handed back as ours.
+            // `fallbackIds` goes first as the cheap O(1) hit; `idTagOf` (the durable tag, surviving hibernation)
+            // is a `getTags` host call that allocates per frame.
             if (fallbackIds.has(ws) || idTagOf(state, ws) !== undefined) {
                 return ws as SocketHandle;
             }
@@ -810,4 +784,3 @@ const createShardDirectory = (namespace: DurableObjectNamespace, env?: unknown):
 };
 
 export { createSecretValueHost, createSecretValueStore, createShardAlarms, createShardDirectory, createShardHost, createShardKvStore, createSocketHost };
-export type { SqlStorageCursor };

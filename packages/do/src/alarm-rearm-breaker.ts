@@ -130,10 +130,6 @@ const admitRearm = (window: RearmWindow | undefined, now: number, limit: number)
     return { admitted: true, window: { ...rolled, currentCount: rolled.currentCount + 1 } };
 };
 
-/**
- * The configured limit: a positive integer, `undefined` when the breaker is
- * disabled (`0`), and the default when the variable is unset or malformed.
- */
 const WHOLE_NUMBER_PATTERN = /^\d+$/u;
 
 /**
@@ -157,6 +153,7 @@ const breakerLimitFrom = (env: unknown, key: string, fallback: number): number |
     return value === 0 ? undefined : value;
 };
 
+/** The alarm re-arm limit: `undefined` when disabled (`0`), the default when unset or malformed. */
 const alarmRearmLimitFrom = (env: unknown): number | undefined => breakerLimitFrom(env, ALARM_REARM_LIMIT_KEY, DEFAULT_ALARM_REARM_LIMIT);
 
 /** Create the window table if it is missing. Idempotent, so it runs on every tick that consults the breaker. */
@@ -204,9 +201,7 @@ const writeRearmWindow = (sql: ShardSqlExec, window: RearmWindow): number | unde
 export type { RearmAdmission, RearmWindow };
 export {
     admitRearm,
-    ALARM_REARM_LIMIT_KEY,
     ALARM_REARM_WINDOW_MS,
-    ALARM_REARM_WINDOW_TABLE,
     alarmRearmLimitFrom,
     breakerLimitFrom,
     DEFAULT_ALARM_REARM_LIMIT,

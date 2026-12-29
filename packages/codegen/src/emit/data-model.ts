@@ -53,48 +53,25 @@ const emitDataModel = (schema: SchemaIR): string => {
 
     const documentMap = schema.tables.map((table) => `    ${table.name}: Doc_${table.name};`).join("\n");
 
-    // Per-table index name union — surfaced as `IndexName<"messages">` so
-    // `TableReader.withIndex(name)` can be typed without a hand-rolled
-    // overload per table.
-    const indexNamesByTable = schema.tables
-        .map((table) => {
-            const names = table.indexes
-                // Index names are emitted as string-literal members of a union
-                // type, so they may legitimately be non-identifiers (e.g.
-                // "by-author"). JSON.stringify quotes + escapes them safely,
-                // which closes the injection vector without rejecting hyphens.
-                .map((index) => JSON.stringify(index.name))
-                .join(" | ");
+    // Index names are string-literal union members and may be non-identifiers ("by-author"):
+    // JSON.stringify quotes and escapes them, which closes the injection vector without rejecting hyphens.
+    const namesByTable = (pick: (table: SchemaIR["tables"][number]) => ReadonlyArray<{ name: string }>): string =>
+        schema.tables
+            .map((table) => {
+                const names = pick(table)
+                    .map((index) => JSON.stringify(index.name))
+                    .join(" | ");
 
-            return `    ${table.name}: ${names || "never"};`;
-        })
-        .join("\n");
+                return `    ${table.name}: ${names || "never"};`;
+            })
+            .join("\n");
 
-    const searchIndexNamesByTable = schema.tables
-        .map((table) => {
-            const names = table.searchIndexes.map((index) => JSON.stringify(index.name)).join(" | ");
-
-            return `    ${table.name}: ${names || "never"};`;
-        })
-        .join("\n");
-
-    const rankIndexNamesByTable = schema.tables
-        .map((table) => {
-            const names = table.rankIndexes.map((index) => JSON.stringify(index.name)).join(" | ");
-
-            return `    ${table.name}: ${names || "never"};`;
-        })
-        .join("\n");
-
-    const geoIndexNamesByTable = schema.tables
-        .map((table) => {
-            // Like search, geo queries route through the local DO reader; a
-            // `.global()` (D1) table has no geohash companion, so emit `never`.
-            const names = table.shardMode === "global" ? "" : (table.geoIndexes ?? []).map((index) => JSON.stringify(index.name)).join(" | ");
-
-            return `    ${table.name}: ${names || "never"};`;
-        })
-        .join("\n");
+    // Surfaced as `IndexName<"messages">`, which types `TableReader.withIndex(name)` per table.
+    const indexNamesByTable = namesByTable((table) => table.indexes);
+    const searchIndexNamesByTable = namesByTable((table) => table.searchIndexes);
+    const rankIndexNamesByTable = namesByTable((table) => table.rankIndexes);
+    // Geo queries read the local DO's geohash companion, which a `.global()` (D1) table has none of.
+    const geoIndexNamesByTable = namesByTable((table) => (table.shardMode === "global" ? [] : (table.geoIndexes ?? [])));
 
     const vectorIndexNames = schema.vectorIndexes.map((index) => JSON.stringify(index.name)).join(" | ") || "never";
 
@@ -128,23 +105,9 @@ const emitDataModel = (schema: SchemaIR): string => {
         })
         .join("\n");
 
-    // DEPENDENCY-FREE BY CONSTRUCTION. This file carries only the shapes derived
-    // from the user's schema — `Doc_*`, `Insert_*`, `Id`, the table unions and
-    // index maps — and imports nothing. The query-DSL bindings that parameterize
-    // `@lunora/server/data-model` over those maps live in `server.ts`, which is
-    // the server-only file already.
-    //
-    // That split is the point: a sibling package (a web app, another Worker)
-    // consuming `api.ts` pulls in `dataModel.ts` for `Doc`/`Id`, and used to have
-    // to compile `@lunora/server`'s types to do it — dragging a server package
-    // into every consumer for a branded string and a few interfaces.
-    //
-    // Rebased against `schema.ts` on the way out: a `v.from(externalSchema)`
-    // column whose recovered type names something from the schema module's own
-    // `./lib/…` renders as `import("./lib/x")`, which means
-    // `lunora/_generated/lib/x` once inlined here. Applied to the whole rendered
-    // file rather than per-column so a future column-rendering path cannot miss
-    // it; absolute specifiers are left alone.
+    // This file imports nothing, so a consumer of `api.ts` gets `Doc`/`Id` without compiling `@lunora/server`;
+    // the server bindings live in `server.ts`. The whole rendered file is rebased against `schema.ts`, so no
+    // column-rendering path can leave a `import("./lib/…")` qualifier resolving under `_generated/`.
 
     return rebaseRelativeQualifiers(
         `${GENERATED_HEADER}export type TableName = ${tableNames};

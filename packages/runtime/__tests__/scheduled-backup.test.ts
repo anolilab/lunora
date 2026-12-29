@@ -18,17 +18,20 @@ const noopNamespace: ShardNamespaceLike = {
 
 type ExportRows = ReadonlyArray<{ doc: Record<string, unknown>; table: string }>;
 
-/** A coordinator stub whose `orchestrateExport` returns the supplied shard rows; the rest throw. */
-const coordinatorWithExport = (rows: ExportRows): QueryCoordinator => {
-    const orchestrateExport = vi.fn<() => Promise<{ failed: number; ok: number; shards: { rows: ExportRows; shardKey: string }[] }>>(async () => {
-        return { failed: 0, ok: 1, shards: [{ rows, shardKey: "__root__" }] };
-    });
+/** A coordinator stub whose `orchestrateExport` returns the supplied shard rows, or runs `exportImplementation`; the rest throw. */
+const coordinatorWithExport = (rows: ExportRows, exportImplementation?: () => Promise<unknown>): QueryCoordinator => {
+    const orchestrateExport = vi.fn<() => Promise<unknown>>(
+        exportImplementation ??
+            (async () => {
+                return { failed: 0, ok: 1, shards: [{ rows, shardKey: "__root__" }] };
+            }),
+    );
 
     return {
         fanOut: vi.fn<() => never>(),
         orchestrateApplyCdc: vi.fn<() => never>(),
         orchestrateCdcSync: vi.fn<() => never>(),
-        orchestrateExport,
+        orchestrateExport: orchestrateExport as unknown as QueryCoordinator["orchestrateExport"],
         orchestrateImport: vi.fn<() => never>(),
         orchestrateImportSession: vi.fn<() => never>(),
         orchestrateMigration: vi.fn<() => never>(),
@@ -128,8 +131,18 @@ const sha256Hex = async (text: string): Promise<string> =>
 /** The execution context `fetch` needs; nothing under test uses either hook. */
 const fakeContext = { passThroughOnException: () => undefined, waitUntil: () => undefined };
 
+const retentionRequest = (): Request =>
+    new Request("https://app.example/_lunora/admin/backup/retention", { headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, method: "GET" });
+
+const pruneRequest = (confirm: ReadonlyArray<string>): Request =>
+    new Request("https://app.example/_lunora/admin/backup/prune", {
+        body: JSON.stringify({ confirm }),
+        headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
+        method: "POST",
+    });
+
 const fire = async (worker: ReturnType<typeof createWorker>, controller: ScheduledControllerLike): Promise<void> => {
-    await worker.scheduled(controller, {}, { passThroughOnException: () => undefined, waitUntil: () => undefined });
+    await worker.scheduled(controller, {}, fakeContext);
 };
 
 // 2026-06-03T12:00:00.000Z
@@ -265,29 +278,16 @@ describe("createWorker — scheduled backup", () => {
         expect.assertions(3);
 
         const store = memoryBackupStore();
-        const coordinator = {
-            fanOut: vi.fn<() => never>(),
-            orchestrateApplyCdc: vi.fn<() => never>(),
-            orchestrateCdcSync: vi.fn<() => never>(),
-            orchestrateExport: vi.fn<() => Promise<unknown>>(async () => {
-                return {
-                    failed: 1,
-                    ok: 1,
-                    shards: [
-                        { rows: [{ doc: { _id: "u1" }, table: "users" }], shardKey: "c1" },
-                        { error: { message: 'shard "c2" failed: boom', timedOut: false }, shardKey: "c2" },
-                    ],
-                };
-            }),
-            orchestrateImport: vi.fn<() => never>(),
-            orchestrateImportSession: vi.fn<() => never>(),
-            orchestrateMigration: vi.fn<() => never>(),
-            orchestrateRank: vi.fn<() => never>(),
-            orchestrateRankPage: vi.fn<() => never>(),
-            orchestrateShardTraffic: vi.fn<() => never>(),
-            registry: {} as never,
-            shardKeysForTables: vi.fn<() => never>(),
-        } as unknown as QueryCoordinator;
+        const coordinator = coordinatorWithExport([], async () => {
+            return {
+                failed: 1,
+                ok: 1,
+                shards: [
+                    { rows: [{ doc: { _id: "u1" }, table: "users" }], shardKey: "c1" },
+                    { error: { message: 'shard "c2" failed: boom', timedOut: false }, shardKey: "c2" },
+                ],
+            };
+        });
 
         const worker = createWorker({
             adminToken: ADMIN_TOKEN,
@@ -311,15 +311,7 @@ describe("createWorker — scheduled backup", () => {
         worker: ReturnType<typeof createWorker>,
         confirm: ReadonlyArray<string>,
     ): Promise<{ deleted: string[]; failed: string[]; ignored: number; remaining: number }> => {
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/backup/prune", {
-                body: JSON.stringify({ confirm }),
-                headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
-                method: "POST",
-            }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(pruneRequest(confirm), {}, fakeContext);
 
         expect(response.status).toBe(200);
 
@@ -336,11 +328,7 @@ describe("createWorker — scheduled backup", () => {
             shardDO: noopNamespace,
         });
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/backup/retention", { headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, method: "GET" }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(retentionRequest(), {}, fakeContext);
 
         expect(response.status).toBe(200);
 
@@ -575,11 +563,7 @@ describe("createWorker — scheduled backup", () => {
             shardDO: noopNamespace,
         });
 
-        await worker.scheduled(
-            { cron: BACKUP_CRON, scheduledTime: SCHEDULED_TIME },
-            { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN },
-            { passThroughOnException: () => undefined, waitUntil: () => undefined },
-        );
+        await worker.scheduled({ cron: BACKUP_CRON, scheduledTime: SCHEDULED_TIME }, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN }, fakeContext);
 
         expect(store.objects.has("backups/lunora-backup-2026-06-03T12-00-00-000Z.ndjson")).toBe(true);
         expect(store.objects.has("backups/lunora-backup-2026-06-03T12-00-00-000Z.ndjson.manifest.json")).toBe(true);
@@ -699,7 +683,6 @@ describe("createWorker — scheduled backup", () => {
         expect(deleted.toSorted((a, b) => a.localeCompare(b))).toStrictEqual(preview.wouldDelete.toSorted((a, b) => a.localeCompare(b)));
         // And the worker reports back exactly what it removed.
         expect(reported.toSorted((a, b) => a.localeCompare(b))).toStrictEqual(preview.wouldDelete.toSorted((a, b) => a.localeCompare(b)));
-        // The legacy sidecar, the other deployment's, and the operator's stay.
         expect(pruneStore.objects.has("backups/lunora-backup-2026-05-01T03-00-00-000Z.ndjson")).toBe(true);
 
         // And the answer is the interesting one: our two older snapshots go, the
@@ -767,11 +750,7 @@ describe("createWorker — scheduled backup", () => {
             shardDO: noopNamespace,
         });
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/backup/retention", { headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, method: "GET" }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(retentionRequest(), {}, fakeContext);
 
         const preview: { keep: number; wouldDelete: string[] } = await response.json();
 
@@ -907,26 +886,14 @@ describe("createWorker — scheduled backup", () => {
             shardDO: noopNamespace,
         });
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/backup/prune", {
-                body: JSON.stringify({ confirm: ["backups/lunora-backup-2026-06-01T03-00-00-000Z.ndjson.manifest.json"] }),
-                headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
-                method: "POST",
-            }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(pruneRequest(["backups/lunora-backup-2026-06-01T03-00-00-000Z.ndjson.manifest.json"]), {}, fakeContext);
 
         expect(response.status).toBe(400);
         expect(vi.mocked(store.delete)).not.toHaveBeenCalled();
 
         // The preview has to agree — asked of THIS worker, not a fresh one, so
         // it is the NaN window being reported on.
-        const previewResponse = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/backup/retention", { headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, method: "GET" }),
-            {},
-            fakeContext,
-        );
+        const previewResponse = await worker.fetch(retentionRequest(), {}, fakeContext);
         const preview: { wouldDelete: string[] } = await previewResponse.json();
 
         expect(preview.wouldDelete).toStrictEqual([]);
@@ -1027,15 +994,7 @@ describe("createWorker — scheduled backup", () => {
             shardDO: noopNamespace,
         });
 
-        const response = await worker.fetch(
-            new Request("https://app.example/_lunora/admin/backup/prune", {
-                body: JSON.stringify({ confirm: ["backups/lunora-backup-2026-06-01T03-00-00-000Z.ndjson.manifest.json"] }),
-                headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
-                method: "POST",
-            }),
-            {},
-            fakeContext,
-        );
+        const response = await worker.fetch(pruneRequest(["backups/lunora-backup-2026-06-01T03-00-00-000Z.ndjson.manifest.json"]), {}, fakeContext);
 
         expect(response.status).toBe(400);
 

@@ -25,16 +25,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 
+import { fail, kib } from "./size-gate.js";
+
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const fixturePath = join(rootDir, "client-size.json");
 const update = process.argv.includes("--update");
-
-const fail = (message) => {
-    process.stderr.write(`${message}\n`);
-    process.exit(1);
-};
-
-const kib = (bytes) => `${(bytes / 1024).toFixed(1)} KiB`;
 
 /**
  * One reference app per adapter. Each uses only what a first app uses: create a

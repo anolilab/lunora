@@ -99,7 +99,7 @@
 import { LunoraError } from "@lunora/errors";
 import { scopeVectors, topLevelConjuncts, whereOfFilter, wherePrefilter } from "@lunora/shard-engine";
 
-import { fnv1aHex } from "../../../../shared/fnv1a";
+import { hashMaskedValue } from "../../../../shared/fnv1a";
 import { rootOfFieldPath } from "../../../../shared/json-field-path";
 import { isRelationPredicate } from "../../../../shared/relation-operators";
 import type { PolicyMiddleware } from "../builder/types";
@@ -297,15 +297,7 @@ const applyStrategy = <Context>(strategy: MaskColumns<Context>[string], value: u
         }
 
         if (strategy === "hash") {
-            if (value === null || value === undefined) {
-                return value;
-            }
-
-            if (typeof value === "bigint") {
-                return fnv1aHex(value.toString());
-            }
-
-            return fnv1aHex(typeof value === "string" ? value : JSON.stringify(value));
+            return hashMaskedValue(value);
         }
 
         return strategy(value, context);
@@ -639,35 +631,14 @@ const wrapDatabase = <Context>(
     };
 
     /**
-     * SECURITY (position oracle on the index DECLARATION path): `assertIndexFieldsAllowed`
-     * (below) closes a range/search CALLBACK that references a masked field, but a
-     * BARE `withIndex(name)` (no callback) gives its recorder nothing to observe —
-     * it still returns every row ordered by the index's declared sort key. If that
-     * key is a masked column, the ordinal position of every returned row leaks the
-     * hidden value (one known plaintext neighbour bounds the rest). The same
-     * oracle applies directly to `rank`/`rankPage`/`rankBefore`, which return the
-     * row's ordinal, and to `withGeoIndex`, which returns rows sorted by distance
-     * from the caller's own query point — an attacker sweeping that point/radius
-     * trilaterates a masked `v.geoPoint()` column to geohash precision.
+     * SECURITY: refuses a read through an index whose DECLARED fields include a masked column. A bare
+     * `withIndex`, rank or geo read has no callback to inspect, yet its row order or ordinal leaks the
+     * sort key (see the module docblock).
      *
-     * Unlike `assertIndexFieldsAllowed`, this guards the index's DECLARED fields —
-     * it needs `indexFields`, the per-table, per-KIND index→fields map: the one the
-     * engine's writer derives from its schema, or the app's
-     * {@link MaskOptions.indexFields} override. The caller passes its own `kind` — one of
-     * `"index" | "geo" | "rank"`, the same vocabulary `@lunora/shard-engine`'s
-     * `IndexUseHook` already uses — because the engine resolves `withIndex` /
-     * `withGeoIndex` / rank reads in THREE SEPARATE namespaces
-     * (`tableDefinition.indexes` / `.geoIndexes` / `.rankIndexes`), so the same
-     * index NAME can legally denote a different index per kind. Looking up only
-     * `[tableName][indexName]` on a flat map would let one kind's fields shadow
-     * another's for a colliding name — checking the wrong index's fields instead
-     * of refusing the read — which is exactly the bug this kind parameter
-     * closes. Fails CLOSED whenever the map has no entry for the
-     * table/kind/index being read — no map on the writer, or a partial override —
-     * because an index it cannot see the fields of is one it cannot
-     * clear (a name the schema does not declare cannot be read anyway, so refusing
-     * it here costs nothing). A KNOWN index (of the CALLER'S kind) whose declared
-     * fields intersect the masked column set throws.
+     * `kind` is required because the engine resolves index, geo and rank names in THREE SEPARATE
+     * namespaces: a flat name lookup would let one kind's fields shadow another's. Fails CLOSED when
+     * the map (from the writer's schema, or the {@link MaskOptions.indexFields} override) has no entry
+     * for that table, kind and index.
      */
     const assertIndexDeclarationAllowed = (tableName: string, indexName: string, method: string, kind: "geo" | "index" | "rank"): void => {
         const columns = perTable.get(tableName);
@@ -713,11 +684,7 @@ const wrapDatabase = <Context>(
      */
     const wrapReader = (reader: TableReaderLike, columns: MaskColumns<Context>, tableName: string): TableReaderLike => {
         return {
-            // The spread-free literal must re-declare EVERY reader member; the
-            // public `TableReader` type promises lazy iteration (`types.ts`) and
-            // the raw + RLS readers deliver it — omitting it here made
-            // `for await` throw only on masked tables. Rows are masked exactly
-            // like every other terminal.
+            // The spread-free literal must re-declare EVERY reader member, `asyncIterator` included.
             // eslint-disable-next-line generator-star-spacing -- prettier owns this spacing and formats it as `async *[…]`; the rule wants `async* […]`, and prettier runs last
             async *[Symbol.asyncIterator]() {
                 for await (const row of { [Symbol.asyncIterator]: () => reader[Symbol.asyncIterator]() }) {
@@ -729,35 +696,11 @@ const wrapDatabase = <Context>(
 
                 return rows.map((row) => maskRow(row, columns, context));
             },
-            // SECURITY (geo-distance oracle): `score` carries no column value — the
-            // FTS half of this pair is already closed off upstream, because
-            // `.search(field, …)` NAMES its column and `assertIndexFieldsAllowed`
-            // (below, via `withSearchIndex`) throws `MASK_UNSUPPORTED` before a
-            // search over a masked field ever runs, so a returned `score` can only
-            // ever reflect a non-masked field. `score` therefore passes through in
-            // the clear, same reasoning that lets `count`/`rank` pass through the
-            // mask wrapper below.
-            //
-            // `distanceMeters`, in contrast, IS a value oracle: `withGeoIndex`'s
-            // `.near(point, radius)` builder names no column (there is nothing for
-            // `assertIndexFieldsAllowed` to guard), so a caller can run a geo query
-            // against a table with a masked `v.geoPoint()` column, see the
-            // `document`'s location masked to `null`, and still receive the EXACT
-            // haversine distance from their probe point to the hidden coordinate.
-            // Three such probes trilaterate the masked point exactly. This module
-            // cannot tell from a geo read's callback whether the queried index is
-            // built over a masked column, so — like a throwing `MaskFn` — it fails
-            // closed: `distanceMeters` is withheld on every row returned by a
-            // masked table's `collectWithScores()`, regardless of which column is
-            // masked. The `withGeoIndex` declaration guard refuses the read when
-            // the index map proves the geo field itself is masked; this
-            // null-out is the always-on floor for the reads that guard lets through.
-            // We don't throw here outright: this wrapper can't tell whether the geo
-            // field specifically is masked vs. some unrelated masked column on the
-            // same table, and throwing would break geo scoring for every masked
-            // table rather than just the vulnerable ones. Nulling `distanceMeters`
-            // degrades gracefully instead — the geo query still runs and returns
-            // rows, only the distance is withheld.
+            // SECURITY (geo-distance oracle): `score` passes through because `.search(field, …)` names its
+            // column and `assertIndexFieldsAllowed` already refuses a masked one. A geo read names no
+            // column, so `distanceMeters` (exact distance to a hidden point; three probes trilaterate it)
+            // is nulled on every masked table, whichever column is masked. Nulled, not thrown, so geo
+            // queries over tables with unrelated masked columns still work.
             collectWithScores: async () => {
                 const rows = await reader.collectWithScores();
 
@@ -1259,26 +1202,11 @@ const wrapDatabase = <Context>(
         }),
     } as MaskDatabase;
 
-    // SECURITY: the generated runtime glues a per-table facade
-    // (`ctx.db.users.findMany(...)`) onto `ctx.db`, bound to the UNWRAPPED
-    // writer. Copied as they stand, those raw-bound accessors would let a table's
-    // facade read around the mask, so `copyDatabaseEntries` re-binds them through
-    // the wrapped writer using the SAME `bindTableFacade` codegen emits, so the
-    // two can't drift.
-    //
-    // EVERY facade entry is re-bound, not just the masked tables'. A read of an
-    // UNMASKED root reaches a masked column two ways — a `with` hop or a
-    // relation predicate hydrates the masked child (`relationMask` is what
-    // redacts it), and a per-hop `where`/`orderBy` on that child is the value
-    // oracle `assertWithAllowed` closes. Both live on the wrapper, so
-    // `ctx.db.posts.findMany({ with: { author: … } })` under
-    // `mask({ users: { ssn } })` served the child's `ssn` in the clear while
-    // `ctx.db.findMany("posts", …)` refused it. Which unmasked tables can reach
-    // a masked one is exactly the relation→table map this middleware does not
-    // have (see `maskedAnywhere`), so the condition is the same fail-closed one
-    // every guard uses: any mask at all ⇒ re-bind everything. Codegen binds all
-    // facade entries — `.global()` D1 tables included — through the one shard
-    // ctx-db, so re-binding cannot send a read to the wrong backend.
+    // SECURITY: the generated per-table facade (`ctx.db.users.findMany(...)`) is bound to the UNWRAPPED
+    // writer, so `copyDatabaseEntries` re-binds it through the wrapper. EVERY entry, not only masked
+    // tables': an unmasked root reaches masked columns through a `with` hop or relation predicate, and
+    // this middleware has no relation→table map (see `maskedAnywhere`), so any mask re-binds all.
+    // `.global()` entries go through the same shard ctx-db, so this cannot pick the wrong backend.
     copyDatabaseEntries(wrapped, base, maskedAnywhere.size > 0);
 
     const relationGate = (base as unknown as Record<PropertyKey, unknown>)[RLS_RELATION_GATE_SYMBOL];
@@ -1290,15 +1218,6 @@ const wrapDatabase = <Context>(
 
     return wrapped;
 };
-
-/**
- * Procedure-builder middleware. Apply per-request via `.use(mask(policies))`.
- * Closes over the policy map at builder-construction time; resolves identity +
- * the `bypass` decision per call against the live ctx.
- *
- * IMPORTANT: a mask is in scope only for procedures whose builder chain
- * includes this middleware — opt-in, never global (the same invariant as RLS).
- */
 
 /** Columns the engine adds to every row; they are not in a table's declared shape and are never renamed. */
 const SYSTEM_COLUMNS: ReadonlySet<string> = new Set(["_commitSeq", "_creationTime", "_id"]);
@@ -1399,12 +1318,8 @@ const mask = <Context extends MaskContextIn = MaskContextIn>(
         return next({ ctx: extension });
     };
 
-    // Surface the masked table→column NAMES on the middleware so the
-    // procedure builder can hoist them onto the registered function
-    // (`fn.maskedTables`) — see `policy-tag.ts` for why nothing downstream of
-    // this tag ever sees the strategies/closures, and why the shape/mask
-    // fail-closed check (plan 208) reads codegen's static discovery instead
-    // of this tag at runtime.
+    // Column names only (see `policy-tag.ts`), hoisted onto the function as `fn.maskedTables`. The
+    // shape/mask fail-closed check (plan 208) uses codegen's static discovery, not this tag.
     const columns = new Map<string, ReadonlySet<string>>();
 
     for (const [table, strategies] of perTable) {

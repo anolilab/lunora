@@ -23,14 +23,10 @@
  */
 
 import { queryParameter } from "./browser-location";
+import { CONTROL_CHARACTERS } from "./redirect-to";
 
 /** Fields that may be seeded from the URL. Deliberately small; never a secret. */
 const PREFILLABLE = new Set(["email", "name", "username"]);
-
-// A prefilled value lands in an input, so the only characters worth refusing are
-// the control ones that could break out of the surrounding markup or a log line.
-// eslint-disable-next-line no-control-regex -- detecting control characters is the point; the range is spelled out because that is what it is.
-const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]/u;
 
 /**
  * Read `field` from the current URL's query string.

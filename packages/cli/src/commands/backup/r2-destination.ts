@@ -29,13 +29,13 @@ import { BACKUP_KEY_PREFIX, backupManifestKey, backupObjectKey, isBackupManifest
 
 import { displaySafe } from "../../../../../shared/display-safe";
 import type { Logger } from "../../util/logger";
+import { STORAGE_ENDPOINT_PATH } from "../data-transfer/shared";
 import type { BlobUploadContext } from "../data-transfer/storage-blobs";
 import { bucketQuery, listStorageObjects, MAX_VERIFIED_UPLOAD_BYTES, uploadStorageBlob } from "../data-transfer/storage-blobs";
 import type { BackupDestination } from "./destination";
 
 /** Admin route serving one object's bytes back (see `@lunora/runtime`'s storage admin routes). */
 const STORAGE_OBJECT_ENDPOINT_PATH = "/_lunora/admin/storage/object";
-const STORAGE_ENDPOINT_PATH = "/_lunora/admin/storage";
 
 /** Sidecar reads in flight while listing. Enough to hide round-trip latency without opening a socket per snapshot. */
 const MANIFEST_READ_CONCURRENCY = 8;

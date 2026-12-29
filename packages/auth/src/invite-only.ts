@@ -108,6 +108,7 @@ import { LunoraError } from "@lunora/errors";
 import type { BetterAuthOptions, BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 
+import { constantTimeEqual } from "../../../shared/constant-time-equal";
 import { canonicalEmail } from "./canonical-email";
 import type { LunoraAuth } from "./create-auth";
 
@@ -279,26 +280,6 @@ const hashToken = async (token: string): Promise<string> => {
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
 
     return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-};
-
-/**
- * Compare two hex digests without leaking where they diverge. Length is checked
- * first and is not secret (every digest is the same length), then every
- * remaining character is examined whatever the earlier ones said.
- */
-const digestsMatch = (a: string, b: string): boolean => {
-    if (a.length !== b.length) {
-        return false;
-    }
-
-    let difference = 0;
-
-    for (let index = 0; index < a.length; index += 1) {
-        // eslint-disable-next-line no-bitwise -- accumulating differences without branching is the point.
-        difference |= (a.codePointAt(index) ?? 0) ^ (b.codePointAt(index) ?? 0);
-    }
-
-    return difference === 0;
 };
 
 /** Read `user.email` off a hook payload, normalized. The parameter is structural so both hook signatures pass without a cast. */
@@ -550,7 +531,7 @@ const inviteOnly = (options: InviteOnlyOptions = {}): BetterAuthPlugin => {
                         // invitation past this hook to earn that code tells the holder
                         // of a stale link that the address IS on the list — the exact
                         // distinction the uniform rejection exists to hide.
-                        if (typeof stored !== "string" || !digestsMatch(stored, presentedHash) || !isUsableInvitation(row)) {
+                        if (typeof stored !== "string" || !constantTimeEqual(stored, presentedHash) || !isUsableInvitation(row)) {
                             refuse();
                         }
                     }),

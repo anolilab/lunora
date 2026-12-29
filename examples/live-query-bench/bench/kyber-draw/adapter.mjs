@@ -142,6 +142,21 @@ const broadcast = (frame) => {
 };
 
 /**
+ * Stores drawing events in the log and sends them to every stream.
+ * @param {Array<{ type: string, client: string, data: object, t?: number }>} drawn the events, in order
+ * @param {number} now the time they were drawn
+ */
+const publish = (drawn, now) => {
+    for (const d of drawn) {
+        events.push({ id: ++lastId, type: d.type, data: d.data, client: d.client, at: now, ...(d.t === undefined ? {} : { t: d.t }) });
+    }
+
+    if (drawn.length > 0) {
+        broadcast({ kind: "batch", now, sent: {}, events: events.slice(-drawn.length) });
+    }
+};
+
+/**
  * Stores an event as the page drew it, and sends it to every stream.
  * @param {string} type the event type
  * @param {string} client the visitor it belongs to
@@ -149,10 +164,7 @@ const broadcast = (frame) => {
  * @param {number | undefined} t the page's clock, when it sent one
  */
 const emit = (type, client, data, t) => {
-    const row = { id: ++lastId, type, data, client, at: Date.now(), ...(t === undefined ? {} : { t }) };
-
-    events.push(row);
-    broadcast({ kind: "batch", now: Date.now(), sent: {}, events: [row] });
+    publish([{ type, client, data, t }], Date.now());
 };
 
 /**
@@ -403,17 +415,7 @@ const drawStrokes = (strokes, drawn, state, now) => {
  * @param {{ client: string, strokeId: string, strokeAt: number, color: string, width: number, points: Array<{ x: number, y: number, t?: number }> }} stored one stored stroke
  * @returns {object} the stroke, finished
  */
-const finishedStroke = (stored) => {
-    return {
-        client: stored.client,
-        color: stored.color,
-        finished: true,
-        points: stored.points,
-        strokeAt: stored.strokeAt,
-        strokeId: stored.strokeId,
-        width: stored.width,
-    };
-};
+const finishedStroke = (stored) => ({ ...stored, finished: true });
 
 /**
  * A visitor's live row, as the stroke it is drawing: finished once its pen has lifted.
@@ -508,21 +510,6 @@ export const catchUp = async (fetchPage, state, now) => {
     drawStrokes(strokes, drawn, state, now);
 
     return drawn;
-};
-
-/**
- * Stores drawing events in the log and sends them to every stream.
- * @param {Array<{ type: string, client: string, data: object, t?: number }>} drawn the events, in order
- * @param {number} now the time they were drawn
- */
-const publish = (drawn, now) => {
-    for (const d of drawn) {
-        events.push({ id: ++lastId, type: d.type, data: d.data, client: d.client, at: now, ...(d.t === undefined ? {} : { t: d.t }) });
-    }
-
-    if (drawn.length > 0) {
-        broadcast({ kind: "batch", now, sent: {}, events: events.slice(-drawn.length) });
-    }
 };
 
 const onFeed = (feed) => {

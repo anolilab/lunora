@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,6 +59,37 @@ const removeTemporaryDirectories = async (): Promise<void> => {
     await Promise.all(temporaryDirectories.splice(0).map(async (directory) => rm(directory, { force: true, recursive: true })));
 };
 
+const temporaryDirectory = async (): Promise<string> => {
+    const directory = await mkdtemp(join(tmpdir(), "lunora-replica-"));
+
+    temporaryDirectories.push(directory);
+
+    return directory;
+};
+
+/** The published names in `directory`: staging files have a directory of their own, which stays once a write has used it. */
+const published = async (directory: string): Promise<string[]> => {
+    const names = await readdir(directory);
+
+    return names.filter((name) => ![".lunora-staging", ".lunora-staging.d"].includes(name));
+};
+
+/** A promise with its resolver, for holding one store call until the test says so. */
+const gate = (): { closed: Promise<void>; open: () => void } => {
+    let open!: () => void;
+    const closed = new Promise<void>((resolve) => {
+        open = resolve;
+    });
+
+    return { closed, open };
+};
+
+/** Whether the stored bytes hold `text`. */
+const contains = (stored: Uint8Array | undefined, text: string): boolean =>
+    Buffer.from(stored ?? [])
+        .toString("latin1")
+        .includes(text);
+
 const engines: [name: string, make: () => SnapshotEngine][] = [
     ["sql.js", (): SnapshotEngine => createSqlJsEngine(sqlJs())],
     ["better-sqlite3", (): SnapshotEngine => createBetterSqlite3Engine(Database)],
@@ -76,16 +107,7 @@ const engines: [name: string, make: () => SnapshotEngine][] = [
 
 const stores: [name: string, make: () => Promise<ByteStore>][] = [
     ["memory", async (): Promise<ByteStore> => memoryByteStore()],
-    [
-        "file",
-        async (): Promise<ByteStore> => {
-            const directory = await mkdtemp(join(tmpdir(), "lunora-replica-"));
-
-            temporaryDirectories.push(directory);
-
-            return fileByteStore(directory);
-        },
-    ],
+    ["file", async (): Promise<ByteStore> => fileByteStore(await temporaryDirectory())],
     ["indexedDB", async (): Promise<ByteStore> => indexedDbByteStore({ factory: new IDBFactory() })],
     [
         "opfs",
@@ -107,4 +129,4 @@ const todos = (...ids: string[]): TableDiff =>
         ids.map((id) => ({ data: { id, title: `todo ${id}` }, type: "insert" as const })),
     );
 
-export { combos, engines, loadEngines, removeTemporaryDirectories, sqlJs, stores, temporaryDirectories, todos };
+export { combos, contains, engines, gate, loadEngines, published, removeTemporaryDirectories, sqlJs, stores, temporaryDirectories, temporaryDirectory, todos };

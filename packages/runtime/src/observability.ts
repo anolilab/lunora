@@ -18,8 +18,8 @@ import { toPlainOperatorContext } from "../../../shared/error-detail";
 import type { ContextLogLevel, LogEvent, LogSinkContext } from "../../../shared/log-event";
 import type { LogFields } from "../../../shared/log-fields";
 import type { MetricEvent } from "../../../shared/metric-event";
-import type { TraceSamplingConfig, TraceSamplingDecision } from "../../../shared/sampling";
-import { resolveTraceSampling, shouldExportTrace } from "../../../shared/sampling";
+import type { TraceSamplingDecision } from "../../../shared/sampling";
+import { shouldExportTrace } from "../../../shared/sampling";
 import type { SpanEvent } from "../../../shared/span-event";
 
 /**
@@ -166,17 +166,9 @@ export interface ObservabilityEvent {
     userAgent?: string;
 }
 
-/**
- * The `ctx.log` observability contract lives in `shared/` (inlined into each
- * `dist`) so the DO that builds the events and the runtime sink that consumes
- * them agree by construction rather than by hand-mirrored duplication. Re-exported
- * here under the runtime's historical names.
- *
- * `LogLevel` is the canonical `ctx.log` severity union (the five console tiers
- * plus `trace`/`fatal`); ObservabilitySinkContext is the shared per-event sink
- * context (a `waitUntil` to keep a background send alive past the response).
- */
+/** The canonical `ctx.log` severity union: the five console tiers plus `trace`/`fatal`. */
 export type LogLevel = ContextLogLevel;
+/** Per-event sink context: a `waitUntil` to keep a background send alive past the response. */
 export type ObservabilitySinkContext = LogSinkContext;
 
 /**
@@ -340,29 +332,20 @@ export interface ObservabilitySink {
  * dropped unless the trace was sampled or (with errors force-kept) this dispatch
  * errored — the tail bias.
  *
- * `sampling` is the legacy fallback for callers with no settled decision: it
- * re-derives the verdict from `event.traceId`. A dispatch with no `traceId` (a
- * fan-out aggregation, which mints none) is always kept, and both an absent
- * `decision` and an absent `sampling` keep everything, so all are
- * backward-compatible.
+ * An absent `decision` keeps everything (a fan-out aggregation settles none).
  */
-
 export const emitRpcEvent = (
     sink: ObservabilitySink | undefined,
     event: ObservabilityEvent,
     context?: ObservabilitySinkContext,
-    sampling?: TraceSamplingConfig,
     decision?: TraceSamplingDecision,
 ): void => {
     if (!sink?.onRpc) {
         return;
     }
 
-    // Honor a decision the dispatch already settled (including a trusted
-    // upstream's sampled-out `00`) over re-deriving one from the legacy config.
-    const verdict = decision ?? (sampling !== undefined && event.traceId !== undefined ? resolveTraceSampling(sampling, event.traceId) : undefined);
-
-    if (verdict !== undefined && !shouldExportTrace(verdict, !event.ok)) {
+    // A decision the dispatch already settled (including a trusted upstream's sampled-out `00`) gates the export.
+    if (decision !== undefined && !shouldExportTrace(decision, !event.ok)) {
         return;
     }
 
@@ -411,12 +394,6 @@ export const flushSink = (sink: ObservabilitySink | undefined, context?: Observa
         // Swallow — see emitRpcEvent.
     }
 };
-
-// NOTE: there is deliberately no `emitSpanEvent` / `emitMetricEvent` to mirror
-// the two above. Spans and metrics originate in `@lunora/do`, which cannot
-// import this package (the dependency edge runs the other way), and the runtime
-// itself never emits them — so such helpers would have no possible caller. The
-// DO applies the identical swallow inline in its own `recordSpan`/`recordMetric`.
 
 export { type ErrorDetail } from "../../../shared/error-detail";
 export { type LogEvent } from "../../../shared/log-event";

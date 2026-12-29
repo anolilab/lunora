@@ -405,6 +405,28 @@ const exclaimed = {
     },
 };
 
+/** A broadcast hook that records stored updates and inserted rows the way the shard's hook reports them. */
+const mirrorBroadcast = () => {
+    const inserted = new Map<string, Map<string, Record<string, unknown>>>();
+    const updated: StoredUpdate[] = [];
+    const broadcast: NonNullable<Parameters<typeof createShardContextDatabase>[0]["broadcast"]> = (delta, write) => {
+        const update = storedUpdateOf(delta, write);
+
+        if (update !== undefined) {
+            updated.push(update);
+        }
+
+        if (delta.op === "insert" && delta.row !== undefined) {
+            const rows = inserted.get(delta.table) ?? new Map<string, Record<string, unknown>>();
+
+            rows.set(delta.key, structuredClone(delta.row));
+            inserted.set(delta.table, rows);
+        }
+    };
+
+    return { broadcast, inserted, updated };
+};
+
 /** A mirror shard's writer, with the inserts and updates its broadcast hook reported. */
 interface MirrorShard {
     inserted: Map<string, Map<string, Record<string, unknown>>>;
@@ -519,28 +541,14 @@ describe("a mirror's update replayed through a deployed writer", () => {
     const shard = async (options: { customers?: string[]; schema?: SchemaLike; userId: string }) => {
         const harness = createSqliteExec();
         const shardSchema = options.schema ?? schema;
-        const inserted = new Map<string, Map<string, Record<string, unknown>>>();
-        const updated: StoredUpdate[] = [];
+        const { broadcast, inserted, updated } = mirrorBroadcast();
 
         runShardMigrations(harness.sql, shardSchema);
 
         const writerFor = (userId: string) =>
             createShardContextDatabase({
                 auth: { identity: null, userId },
-                broadcast: (delta, write) => {
-                    const update = storedUpdateOf(delta, write);
-
-                    if (update !== undefined) {
-                        updated.push(update);
-                    }
-
-                    if (delta.op === "insert" && delta.row !== undefined) {
-                        const rows = inserted.get(delta.table) ?? new Map<string, Record<string, unknown>>();
-
-                        rows.set(delta.key, structuredClone(delta.row));
-                        inserted.set(delta.table, rows);
-                    }
-                },
+                broadcast,
                 clock: () => 1000,
                 schema: shardSchema,
                 sql: harness.sql,
@@ -901,27 +909,13 @@ describe("a mirror's soft delete replayed through a deployed writer", () => {
     /** A shard writer over its own SQLite holding projects "p1" / "p2" of owner "a", "p3" of "b", and task "t1" of "p1". */
     const shard = async () => {
         const harness = createSqliteExec();
-        const inserted = new Map<string, Map<string, Record<string, unknown>>>();
-        const updated: StoredUpdate[] = [];
+        const { broadcast, inserted, updated } = mirrorBroadcast();
 
         runShardMigrations(harness.sql, schema);
 
         const writer = createShardContextDatabase({
             auth: { identity: null, userId: "alice" },
-            broadcast: (delta, write) => {
-                const update = storedUpdateOf(delta, write);
-
-                if (update !== undefined) {
-                    updated.push(update);
-                }
-
-                if (delta.op === "insert" && delta.row !== undefined) {
-                    const rows = inserted.get(delta.table) ?? new Map<string, Record<string, unknown>>();
-
-                    rows.set(delta.key, structuredClone(delta.row));
-                    inserted.set(delta.table, rows);
-                }
-            },
+            broadcast,
             clock: () => now,
             schema,
             sql: harness.sql,

@@ -198,4 +198,4 @@ const verifyWebhookDelivery = async (
 };
 
 export type { VerifyWebhookSignatureOptions, WebhookDeliveryIdentity, WebhookHeaderSource };
-export { DELIVERY_IDENTITY_HEADERS, mergeWebhookHeaders, signWebhookBody, signWebhookDelivery, verifyWebhookDelivery, verifyWebhookSignature };
+export { mergeWebhookHeaders, signWebhookBody, signWebhookDelivery, verifyWebhookDelivery, verifyWebhookSignature };

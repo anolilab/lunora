@@ -1,14 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { ExecutionContextLike } from "../src/create-worker";
-import { createWorker } from "../src/create-worker";
+import { createWorker, NOOP_EXECUTION_CONTEXT as fakeContext } from "../src/create-worker";
 import { PAUSE_CACHE_MS, PAUSE_READ_DEADLINE_MS, PAUSED_QUEUE_RETRY_SECONDS } from "../src/deployment-pause";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
-
-const fakeContext: ExecutionContextLike = {
-    passThroughOnException: () => undefined,
-    waitUntil: () => undefined,
-};
 
 const ADMIN_TOKEN = "admin-bear";
 const admin = { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" };

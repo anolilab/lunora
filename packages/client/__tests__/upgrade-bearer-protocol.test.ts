@@ -2,11 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { decodeBearerProtocol, LUNORA_WS_PROTOCOL } from "../../../shared/ws-bearer-protocol";
 import { LunoraClient } from "../src/lunora-client";
-import type { FunctionReference } from "../src/types";
-
-const fnRef = (path: string): FunctionReference => {
-    return { __lunoraRef: path };
-};
+import { fnRef } from "./lib/harness";
 
 interface Opened {
     options?: unknown;

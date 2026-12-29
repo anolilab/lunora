@@ -40,7 +40,7 @@ const bindings = workerEnv as CloudflareBindings;
 
 /**
  * The Worker env bindings this module needs. Lunora generates a richer `Env`
- * for your project; this is the minimal slice `buildAuth` reads. `DB` is your
+ * for your project; this is the minimal slice `authOptions`/`getAuth` read. `DB` is your
  * D1 binding (declared in `wrangler.jsonc`); better-auth accepts a D1Database
  * directly as its `database`.
  */

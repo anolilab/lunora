@@ -183,7 +183,7 @@ describe("createServices with identity", () => {
     });
 
     it("counts the hop it is making and refuses to mint past the cap", async () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         const binding = recordingBinding(() => new Response("ok"));
 
@@ -204,7 +204,6 @@ describe("createServices with identity", () => {
             status: 403,
         });
         expect(binding.calls).toHaveLength(1);
-        expect(MAX_SERVICE_CALL_DEPTH).toBe(4);
     });
 
     it("streams a request body through unchanged", async () => {

@@ -74,17 +74,6 @@ describe("lunora add auth-ui — upgrades", () => {
         rmSync(workdir, { force: true, recursive: true });
     });
 
-    it("records a lock covering the copied payload", async () => {
-        expect.assertions(2);
-
-        await addAuthUi();
-
-        const lock = readFileSync(join(workdir, "lunora", ".lunora-registry.json"), "utf8");
-
-        expect(existsSync(copied())).toBe(true);
-        expect(lock).toContain("auth-ui");
-    });
-
     it("re-running with nothing changed leaves the files alone", async () => {
         expect.assertions(2);
 

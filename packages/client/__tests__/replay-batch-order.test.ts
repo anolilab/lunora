@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_BATCH_ENTRIES } from "../../../shared/batch-wire";
 import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryPersistence } from "../src/persistence";
-import { createSocketHarness, fnRef, jsonResponse, settle } from "./lib/harness";
+import { createQueueingClient, createSocketHarness, fnRef, jsonResponse, settle } from "./lib/harness";
 
 describe("batched replay order", () => {
     afterEach(() => {
@@ -106,17 +106,7 @@ describe("batched replay order", () => {
                 }),
             });
         });
-        const { sockets, WebSocket } = createSocketHarness();
-        const client = new LunoraClient({
-            fetch: fetchImpl,
-            heartbeatIntervalMs: 0,
-            offlineQueue: { queueBeforeFirstConnect: true },
-            persistence: createInMemoryPersistence(),
-            url: "http://app.test",
-            WebSocket,
-        });
-
-        client.subscribe(fnRef("todos.list"), {}, () => undefined);
+        const { client, sockets } = createQueueingClient(createInMemoryPersistence(), undefined, fetchImpl);
 
         const writes = Array.from({ length: 4 }, (_, index) => client.mutation(fnRef("todos.set"), { text: `w${index.toString()}` }));
 

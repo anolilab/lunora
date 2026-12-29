@@ -1,43 +1,9 @@
-import type { FunctionReference, SubscriptionErrorCallback } from "@lunora/client";
+import type { AgentThreadRecord, AgentThreadStatus, FunctionReference, SubscriptionErrorCallback } from "@lunora/client";
 import type { Accessor } from "solid-js";
 import { createMemo } from "solid-js";
 
 import { createMutation } from "./create-mutation";
 import { createSubscription } from "./create-subscription";
-
-/**
- * The lifecycle status stored on an agent thread. Client-safe mirror of
- * `@lunora/agent`'s `AgentThreadStatus` — re-declared here (rather than imported)
- * so this Solid entry never pulls in the server-only `@lunora/agent` module graph
- * (the adapter stays Solid + `@lunora/client` only). Keep in sync with
- * `packages/agent/src/types.ts`.
- */
-type AgentThreadStatus = "awaiting_input" | "cancelled" | "error" | "idle" | "running";
-
-/**
- * The live thread record surfaced by the `agents:agentThread` query. A structural
- * subset of the persisted thread row — every field beyond `status` is optional so
- * the shape stays forgiving as the server schema grows. Keep in sync with the
- * `agent_threads` table in `packages/agent/src/component.ts`.
- */
-interface AgentThreadRecord {
-    createdAt?: number;
-
-    /**
-     * The failure message when `status === "error"`, `null` once a later run
-     * cleared it, absent on a thread that has never failed. Read it for
-     * truthiness — `null` and absent both mean "no error".
-     */
-    error?: null | string;
-    /** The workflow instance id of the in-flight run — the handle `cancel` targets. */
-    instanceId?: string;
-    messageCount?: number;
-    /** The verified thread owner, when the run was started with one. */
-    owner?: string;
-    status: AgentThreadStatus;
-    title?: string;
-    updatedAt?: number;
-}
 
 /** A plain value or a Solid accessor of it — matching `createQuery`'s reactive-args contract. */
 type MaybeAccessor<T> = Accessor<T> | T;
@@ -160,5 +126,6 @@ const createAgent = (options: CreateAgentOptions): CreateAgentResult => {
     return { cancel, error, pending: runMutation.pending, run, status, thread };
 };
 
-export type { AgentThreadRecord, AgentThreadStatus, CreateAgentApi, CreateAgentOptions, CreateAgentResult, MaybeAccessor };
+export type { CreateAgentApi, CreateAgentOptions, CreateAgentResult, MaybeAccessor };
+export type { AgentThreadRecord, AgentThreadStatus } from "@lunora/client";
 export { createAgent, NO_MUTATION_REF, resolveMaybe };

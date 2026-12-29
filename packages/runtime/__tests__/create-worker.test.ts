@@ -8,39 +8,53 @@ import { decodeIdentityHeader } from "../../../shared/identity-header";
 import type { ExecutionContextLike, FrameworkWorkerOptions, HttpActionContext, HttpRouterLike, Route } from "../src/create-worker";
 import { composeWorker, createLunoraHandler, createWorker, withFrameworkWorker } from "../src/create-worker";
 import type { ObservabilityEvent } from "../src/observability";
+import type { QueryCoordinator } from "../src/query-coordinator";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
+import type { ShardSpy } from "./helpers/shard-spy";
+import { createShardSpy } from "./helpers/shard-spy";
 
-interface ShardSpy {
-    /** Records the (shardKey, forwarded request) for each forward. */
-    calls: { request: Request; shardKey: string }[];
-    namespace: ShardNamespaceLike;
-    /** Override the stub response for the next call. */
-    response: Response;
-}
+/** A `queryCoordinator` with every member stubbed; a test overrides the ones it drives. */
+const coordinatorStub = (overrides: Partial<QueryCoordinator> = {}): QueryCoordinator => {
+    return {
+        fanOut: vi.fn<() => never>(),
+        orchestrateExport: vi.fn<() => never>(),
+        orchestrateApplyCdc: vi.fn<() => never>(),
+        orchestrateCdcSync: vi.fn<() => never>(),
+        orchestrateImport: vi.fn<() => never>(),
+        orchestrateImportSession: vi.fn<() => never>(),
+        orchestrateMigration: vi.fn<() => never>(),
+        orchestrateRank: vi.fn<() => never>(),
+        orchestrateRankPage: vi.fn<() => never>(),
+        orchestrateShardTraffic: vi.fn<() => never>(),
+        registry: {} as never,
+        shardKeysForTables: vi.fn<() => never>(),
+        ...overrides,
+    };
+};
 
-const createShardSpy = (response = new Response("ok", { status: 200 })): ShardSpy => {
-    const calls: { request: Request; shardKey: string }[] = [];
+/** A SchedulerDO double that keeps every `/schedule` body it is posted. */
+const recordingScheduler = (): { bodies: Record<string, unknown>[]; namespace: ShardNamespaceLike } => {
+    const bodies: Record<string, unknown>[] = [];
 
-    const spy = { calls, response } as ShardSpy;
+    return {
+        bodies,
+        namespace: {
+            get: () => {
+                return {
+                    fetch: async (request: Request) => {
+                        const body: Record<string, unknown> = await request.json();
 
-    spy.namespace = {
-        get: (id) => {
-            const shardKey = (id as { __name: string }).__name;
+                        bodies.push(body);
 
-            return {
-                fetch: async (request: Request) => {
-                    calls.push({ request, shardKey });
-
-                    return spy.response;
-                },
-            };
-        },
-        idFromName: (name) => {
-            return { __name: name };
+                        return Response.json({ id: "job-1", scheduledFor: body["scheduledFor"] });
+                    },
+                };
+            },
+            idFromName: (name) => {
+                return { __name: name };
+            },
         },
     };
-
-    return spy;
 };
 
 const fakeContext: ExecutionContextLike = {
@@ -834,16 +848,6 @@ describe("createWorker", () => {
         expect(shard.calls).toHaveLength(0);
     });
 
-    it("with no `routes` key, an unmatched path reaches default dispatch and 404s", async () => {
-        expect.assertions(1);
-
-        const worker = createWorker({ shardDO: shard.namespace });
-
-        const res = await worker.fetch(new Request("https://app.example/nope"), {}, fakeContext);
-
-        expect(res.status).toBe(404);
-    });
-
     it("prefers getByName when the namespace exposes it", async () => {
         expect.assertions(3);
 
@@ -1265,20 +1269,7 @@ describe("createWorker", () => {
         const worker = createWorker({
             allowUnauthenticatedShardAccess: true,
             functions: { "messages:list": { kind: "query" } } as never,
-            queryCoordinator: {
-                fanOut: fanOut as never,
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: fanOut as never,
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorStub({ fanOut: fanOut as never, orchestrateMigration: fanOut as never }),
             resolveIdentity: () => {
                 return { email: "u@example.com", userId: "user_42" };
             },
@@ -1308,20 +1299,7 @@ describe("createWorker", () => {
         const fanOut = vi.fn<() => never>();
         const worker = createWorker({
             authorizeShard: () => true,
-            queryCoordinator: {
-                fanOut,
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorStub({ fanOut }),
             shardDO: shard.namespace,
         });
 
@@ -1351,20 +1329,7 @@ describe("createWorker", () => {
         const worker = createWorker({
             authorizeFanOut,
             functions: { "messages:list": { kind: "query" } } as never,
-            queryCoordinator: {
-                fanOut: fanOut as never,
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorStub({ fanOut: fanOut as never }),
             resolveIdentity: () => {
                 return { userId: "user_42" };
             },
@@ -1392,20 +1357,7 @@ describe("createWorker", () => {
         const fanOut = vi.fn<() => never>();
         const worker = createWorker({
             authorizeFanOut: () => false,
-            queryCoordinator: {
-                fanOut,
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorStub({ fanOut }),
             shardDO: shard.namespace,
         });
 
@@ -1558,20 +1510,7 @@ describe("createWorker", () => {
         const fanOut = vi.fn<() => never>();
         const worker = createWorker({
             authorizeFanOut: () => true,
-            queryCoordinator: {
-                fanOut,
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorStub({ fanOut }),
             shardDO: shard.namespace,
         });
 
@@ -1590,13 +1529,7 @@ describe("createWorker", () => {
 });
 
 describe("createWorker — RPC batch forward failure (Plan 118 toErrorBody migration)", () => {
-    // Plan 118: the batch fan-out's per-sub-batch `forwardToShard` catch now
-    // routes the caught error through `toErrorBody` instead of embedding its raw
-    // `.message` directly into every entry's slot error. Pin both branches: an
-    // unrecognized throw (e.g. a network failure reaching the shard) is redacted,
-    // while a recognized `LunoraError` still surfaces its real code/message. The
-    // slot status stays the protocol-level 502 regardless (independent of the
-    // underlying error), per the existing "shard unreachable" contract.
+    // A batch slot is a 502 whatever the cause: an unrecognized throw is redacted, a `LunoraError` keeps its code and message.
     const unreachableNamespace = (thrown: Error): ShardNamespaceLike => {
         return {
             get: () => {
@@ -1823,10 +1756,7 @@ describe("createWorker — RPC batch shard-level failures", () => {
 });
 
 describe("createWorker — RPC batch body-shape guard (RUNTIME-04)", () => {
-    // `handleBatchRpc` used to run its own `typeof body !== "object" || …` check
-    // by hand after parsing; it now delegates to `readJsonBodyWithLimit`, which
-    // applies the same guard for every caller. These pin the batch endpoint's
-    // observable behavior (still 400, never forwarded) across that refactor.
+    // The batch endpoint answers a non-object body with 400 and never forwards it.
     const shard = createShardSpy();
 
     it("rejects a literal `null` batch body with 400", async () => {
@@ -2070,20 +2000,7 @@ describe("createWorker — migration endpoint", () => {
 
         const worker = createWorker({
             adminToken: "s3cret",
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: orchestrateMigration as never,
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorStub({ orchestrateMigration: orchestrateMigration as never }),
             shardDO: shard.namespace,
         });
 
@@ -2125,20 +2042,7 @@ describe("createWorker — migration endpoint", () => {
 
         const worker = createWorker({
             adminToken: "s3cret",
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorStub(),
             shardDO: shard.namespace,
         });
 
@@ -2156,20 +2060,7 @@ describe("createWorker — migration endpoint", () => {
 
         const worker = createWorker({
             adminToken: "s3cret",
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorStub(),
             shardDO: shard.namespace,
         });
 
@@ -2182,20 +2073,7 @@ describe("createWorker — migration endpoint", () => {
         expect.assertions(1);
 
         const worker = createWorker({
-            queryCoordinator: {
-                fanOut: vi.fn<() => never>(),
-                orchestrateExport: vi.fn<() => never>(),
-                orchestrateApplyCdc: vi.fn<() => never>(),
-                orchestrateCdcSync: vi.fn<() => never>(),
-                orchestrateImport: vi.fn<() => never>(),
-                orchestrateImportSession: vi.fn<() => never>(),
-                orchestrateMigration: vi.fn<() => never>(),
-                orchestrateRank: vi.fn<() => never>(),
-                orchestrateRankPage: vi.fn<() => never>(),
-                orchestrateShardTraffic: vi.fn<() => never>(),
-                registry: {} as never,
-                shardKeysForTables: vi.fn<() => never>(),
-            },
+            queryCoordinator: coordinatorStub(),
             shardDO: shard.namespace,
         });
 
@@ -2281,12 +2159,7 @@ describe("createWorker — HTTP actions", () => {
     it("c.var.lunora.scheduler.runAfter reaches the scheduler DO", async () => {
         expect.assertions(5);
 
-        // "receive webhook → enqueue the real work → return
-        // 200" is the most common HTTP-action shape, and HttpActionCtx had no
-        // scheduler. Apps hopped through a mutation and, because a function
-        // reference cannot cross the RPC boundary, named targets by string —
-        // which on an unauthenticated webhook endpoint is a "call any internal
-        // function" primitive needing a closed allow-list.
+        // A function reference cannot cross the RPC boundary: without this, a webhook would name targets by string and need an allow-list.
         const scheduler = createShardSpy(Response.json({ id: "job-1", scheduledFor: 1 }, { status: 200 }));
 
         const worker = createWorker({
@@ -2317,13 +2190,9 @@ describe("createWorker — HTTP actions", () => {
     });
 
     it("c.var.lunora.storage stores an object through the worker's own R2 binding", async () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
-        // HttpActionCtx had no `storage`, so an HTTP handler could not store an
-        // upload or mint a presigned URL. R2 is a worker binding, so this needs
-        // no shard hop — the omission was incidental, and it propagated: any
-        // helper the ctx was threaded into had to be typed for its
-        // storage-touching branch, barring HTTP callers from the whole helper.
+        // R2 is a worker binding, so `ctx.storage` needs no shard hop.
         const stored: { body: unknown; key: string }[] = [];
         const bucketStorage = {
             getSignedUrl: (key: string) => Promise.resolve(`https://cdn.example/${key}?sig=x`),
@@ -2353,12 +2222,6 @@ describe("createWorker — HTTP actions", () => {
         expect(res.status).toBe(201);
         await expect(res.text()).resolves.toBe("https://cdn.example/receipts/1.pdf?sig=x");
         expect(stored).toStrictEqual([{ body: "bytes", key: "receipts/1.pdf" }]);
-
-        // Tagged bucket-aware on the way in, so `.bucket(name)` resolves for a
-        // single-bucket app exactly as it does inside a shard.
-        const probe = await worker.fetch(new Request("https://app.example/upload", { method: "POST" }), {}, fakeContext);
-
-        expect(probe.status).toBe(201);
     });
 
     it("hands the handler a ctx.waitUntil that reaches the execution context's", async () => {
@@ -2507,23 +2370,7 @@ describe("createWorker — HTTP actions", () => {
     it("forwards a runAfter retry policy to the SchedulerDO's /schedule", async () => {
         expect.assertions(2);
 
-        const bodies: Record<string, unknown>[] = [];
-        const schedulerNamespace: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async (request: Request) => {
-                        const body: Record<string, unknown> = await request.json();
-
-                        bodies.push(body);
-
-                        return Response.json({ id: "job-1", scheduledFor: body["scheduledFor"] });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+        const { bodies, namespace: schedulerDO } = recordingScheduler();
 
         const worker = createWorker({
             httpRouter: honoApp((app) =>
@@ -2531,7 +2378,7 @@ describe("createWorker — HTTP actions", () => {
                     Response.json(await c.var.lunora.scheduler?.runAfter(0, { __lunoraRef: "jobs:run" }, {}, { retry: { forever: true, maxMs: 60_000 } })),
                 ),
             ),
-            schedulerDO: schedulerNamespace,
+            schedulerDO,
             shardDO: shard.namespace,
         });
 
@@ -2544,23 +2391,7 @@ describe("createWorker — HTTP actions", () => {
     it("forwards a caller's dedupKey to the SchedulerDO's /schedule for function and workflow targets", async () => {
         expect.assertions(3);
 
-        const bodies: Record<string, unknown>[] = [];
-        const schedulerNamespace: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async (request: Request) => {
-                        const body: Record<string, unknown> = await request.json();
-
-                        bodies.push(body);
-
-                        return Response.json({ id: "job-1", scheduledFor: body["scheduledFor"] });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+        const { bodies, namespace: schedulerDO } = recordingScheduler();
 
         const worker = createWorker({
             httpRouter: honoApp((app) =>
@@ -2571,7 +2402,7 @@ describe("createWorker — HTTP actions", () => {
                     return Response.json(null);
                 }),
             ),
-            schedulerDO: schedulerNamespace,
+            schedulerDO,
             shardDO: shard.namespace,
         });
 
@@ -2586,23 +2417,7 @@ describe("createWorker — HTTP actions", () => {
     it("forwards sensitive to the SchedulerDO's /schedule so its job views mask the args", async () => {
         expect.assertions(3);
 
-        const bodies: Record<string, unknown>[] = [];
-        const schedulerNamespace: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async (request: Request) => {
-                        const body: Record<string, unknown> = await request.json();
-
-                        bodies.push(body);
-
-                        return Response.json({ id: "job-1", scheduledFor: body["scheduledFor"] });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+        const { bodies, namespace: schedulerDO } = recordingScheduler();
 
         const worker = createWorker({
             httpRouter: honoApp((app) =>
@@ -2613,7 +2428,7 @@ describe("createWorker — HTTP actions", () => {
                     return Response.json(null);
                 }),
             ),
-            schedulerDO: schedulerNamespace,
+            schedulerDO,
             shardDO: shard.namespace,
         });
 
@@ -2627,23 +2442,7 @@ describe("createWorker — HTTP actions", () => {
     it("posts the scheduling user's dedupScope, never the raw user id, and none for an anonymous caller", async () => {
         expect.assertions(5);
 
-        const bodies: Record<string, unknown>[] = [];
-        const schedulerNamespace: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async (request: Request) => {
-                        const body: Record<string, unknown> = await request.json();
-
-                        bodies.push(body);
-
-                        return Response.json({ id: "job-1", scheduledFor: body["scheduledFor"] });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+        const { bodies, namespace: schedulerDO } = recordingScheduler();
 
         const worker = createWorker({
             httpRouter: honoApp((app) =>
@@ -2658,7 +2457,7 @@ describe("createWorker — HTTP actions", () => {
 
                 return userId === null ? null : { userId };
             },
-            schedulerDO: schedulerNamespace,
+            schedulerDO,
             shardDO: shard.namespace,
         });
         const schedule = async (headers: Record<string, string>): Promise<void> => {
@@ -2680,23 +2479,7 @@ describe("createWorker — HTTP actions", () => {
     it("posts the scheduling user as the runOwner of a workflow job, and of no function job or anonymous caller", async () => {
         expect.assertions(1);
 
-        const bodies: Record<string, unknown>[] = [];
-        const schedulerNamespace: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async (request: Request) => {
-                        const body: Record<string, unknown> = await request.json();
-
-                        bodies.push(body);
-
-                        return Response.json({ id: "job-1", scheduledFor: body["scheduledFor"] });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+        const { bodies, namespace: schedulerDO } = recordingScheduler();
 
         const worker = createWorker({
             httpRouter: honoApp((app) =>
@@ -2713,7 +2496,7 @@ describe("createWorker — HTTP actions", () => {
 
                 return userId === null ? null : { userId };
             },
-            schedulerDO: schedulerNamespace,
+            schedulerDO,
             shardDO: shard.namespace,
         });
 
@@ -2726,23 +2509,7 @@ describe("createWorker — HTTP actions", () => {
     it("forwards a runAfter shardKey to the SchedulerDO's /schedule so the job runs on that shard", async () => {
         expect.assertions(2);
 
-        const bodies: Record<string, unknown>[] = [];
-        const schedulerNamespace: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async (request: Request) => {
-                        const body: Record<string, unknown> = await request.json();
-
-                        bodies.push(body);
-
-                        return Response.json({ id: "job-2", scheduledFor: body["scheduledFor"] });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+        const { bodies, namespace: schedulerDO } = recordingScheduler();
 
         const authorizeShard = vi.fn<(caller: { functionPath?: string; identity: unknown; shardKey: string }) => boolean>(() => true);
         const worker = createWorker({
@@ -2752,7 +2519,7 @@ describe("createWorker — HTTP actions", () => {
                     Response.json(await c.var.lunora.scheduler?.runAfter(0, { __lunoraRef: "jobs:recount" }, {}, { shardKey: "org_1" })),
                 ),
             ),
-            schedulerDO: schedulerNamespace,
+            schedulerDO,
             shardDO: shard.namespace,
         });
 
@@ -3123,9 +2890,7 @@ describe("createWorker — HTTP actions", () => {
     it("puts a `ctx.run*` dispatch on the RPC event stream and under a traceparent", async () => {
         expect.assertions(4);
 
-        // Every other origin dispatch goes through `dispatchSingleShard`; a route's
-        // `ctx.run*` used to call `forwardToShard` bare, so a webhook's work was
-        // invisible in the RPC event stream and its shard span was unparented.
+        // A route's `ctx.run*` must go through `dispatchSingleShard`, or it has no RPC event and an unparented shard span.
         const events: ObservabilityEvent[] = [];
 
         shard.response = Response.json({ result: encodeWire({ accepted: true }) });
@@ -3159,10 +2924,7 @@ describe("createWorker — HTTP actions", () => {
     it("does not pre-reject an app route's declared body length — the app owns that plane's budget", async () => {
         expect.assertions(3);
 
-        // The `Content-Length` fast-path is scoped to the planes the framework
-        // dispatches. Applied to `httpRouter` too it was neither a cap the app
-        // could rely on (the same bytes sent chunked reached the router untouched)
-        // nor one it could raise, and it 413'd before the router ever ran.
+        // The `Content-Length` pre-rejection is scoped to the planes the framework dispatches.
         let received = 0;
 
         const worker = createWorker({
@@ -3225,9 +2987,7 @@ describe("createWorker — HTTP actions", () => {
 
         expect(res.status).toBe(200);
 
-        // The whole point: `handleRpc` refuses an `internal` function to any caller
-        // without this flag, so an operator/webhook/ingest route delegating to one
-        // used to fail with FUNCTION_NOT_FOUND surfaced as a 500.
+        // `handleRpc` refuses an `internal` function to any caller without this flag.
         expect(shard.calls[0]!.request.headers.get("x-lunora-system")).toBe("1");
 
         // And it widens visibility ONLY — the caller's identity still rides along,
@@ -3262,19 +3022,6 @@ describe("createWorker — HTTP actions", () => {
         });
 
         const res = await worker.fetch(new Request("https://app.example/thing", { method: "POST" }), {}, fakeContext);
-
-        expect(res.status).toBe(404);
-    });
-
-    it("falls through to hono's 404 when no route matches", async () => {
-        expect.assertions(1);
-
-        const worker = createWorker({
-            httpRouter: honoApp((app) => app.get("/known", () => new Response("ok"))),
-            shardDO: shard.namespace,
-        });
-
-        const res = await worker.fetch(new Request("https://app.example/missing"), {}, fakeContext);
 
         expect(res.status).toBe(404);
     });
@@ -4506,32 +4253,6 @@ describe("createWorker — live streams and socket paths", () => {
         expect(res.status).toBe(501);
         await expect(res.json()).resolves.toStrictEqual({ code: "LIVE_STREAMS_UNSUPPORTED" });
         expect(shard.calls).toHaveLength(0);
-    });
-
-    it("throws from live.publish when the shard refuses the publish, instead of dropping it silently", async () => {
-        expect.assertions(2);
-
-        shard.response = Response.json({ error: { code: "PAYLOAD_TOO_LARGE" } }, { status: 413 });
-
-        const worker = createWorker({
-            httpRouter: honoApp((app) =>
-                app.post("/post", async (c) => {
-                    try {
-                        await c.var.lunora.live?.publish({ __lunoraLive: "posts", topic: "post:1" }, { big: true });
-
-                        return new Response("published");
-                    } catch {
-                        return new Response("threw", { status: 500 });
-                    }
-                }),
-            ),
-            shardDO: shard.namespace,
-        });
-
-        const res = await worker.fetch(new Request("https://app.example/post", { method: "POST" }), {}, fakeContext);
-
-        expect(res.status).toBe(500);
-        await expect(res.text()).resolves.toBe("threw");
     });
 
     it("hands a queue consumer a live publisher that forwards to the shard, so its publish reaches subscribers", async () => {

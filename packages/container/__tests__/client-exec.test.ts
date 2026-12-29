@@ -567,7 +567,7 @@ describe("containerHandle.exec", () => {
         // router decodes the valid escapes around it and routes to exec.
         await expect(handle.fetch("/%5F%5Flunora/exec/%ZZ", { method: "POST" })).rejects.toThrow(/reserved/u);
         // Still changing after the round cap: refused rather than assumed safe.
-        await expect(handle.fetch(`/${"%25".repeat(1)}${"25".repeat(8)}5F`, { method: "POST" })).rejects.toThrow(/reserved/u);
+        await expect(handle.fetch(`/%25${"25".repeat(8)}5F`, { method: "POST" })).rejects.toThrow(/reserved/u);
 
         expect(requests).toHaveLength(0);
     });
@@ -604,13 +604,12 @@ describe("containerHandle.exec", () => {
         ["a non-string cwd", { cwd: 5 }, /`cwd` must be a string/u],
         ["an env with a number value", { env: { A: 1 } }, /`env` must be an object of string values/u],
         ["a negative timeoutMs", { timeoutMs: -1 }, /`timeoutMs` must be a finite positive number/u],
-        ["a NaN timeoutMs", { timeoutMs: Number.NaN }, /`timeoutMs` must be a finite positive number/u],
+        ["a NaN timeoutMs", { timeoutMs: Number.NaN }, /`timeoutMs` must be a finite positive number.*got NaN/u],
         ["an infinite timeoutMs", { timeoutMs: Number.POSITIVE_INFINITY }, /`timeoutMs` must be a finite positive number/u],
         ["a string timeoutMs", { timeoutMs: "5" }, /`timeoutMs` must be a finite positive number/u],
         ["a zero maxOutputBytes", { maxOutputBytes: 0 }, /`maxOutputBytes` must be a positive whole number/u],
         ["a Map as env", { env: new Map([["A", "1"]]) }, /`env` must be an object of string values/u],
         ["a timeoutMs past the largest timer delay", { timeoutMs: 2 ** 31 }, /no greater than 2147483647/u],
-        ["a NaN timeoutMs, named as NaN", { timeoutMs: Number.NaN }, /got NaN/u],
         ["a NaN maxOutputBytes, named as NaN", { maxOutputBytes: Number.NaN }, /got NaN/u],
     ])("rejects %s before any request is made", async (_name, options, message) => {
         expect.assertions(2);

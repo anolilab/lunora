@@ -20,11 +20,6 @@ const makeContext = (upload: (file: File) => Promise<string>): ControllerContext
     return resolveContext({ authClient, avatar: { upload }, nav: { navigate: vi.fn(), replace: vi.fn() } });
 };
 
-/**
- * `createOrganizationLogoController` carried the exact predicate that
- * `avatar.ts` was explicitly fixed for: a `File` with an empty `type` skipped
- * the accept-list check entirely (plan 260).
- */
 describe("createOrganizationLogoController — empty-MIME sniff", () => {
     it("rejects a file with an empty type and non-image bytes, without uploading", async () => {
         expect.assertions(2);

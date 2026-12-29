@@ -293,5 +293,5 @@ const runClientBuild = async (options: ClientBuildOptions): Promise<string | und
     });
 };
 
-export { clientBuildRefusal, clientBuildRuns, frameworkBuildFor, pluginBuildRuns, runClientBuild, runFrameworkBuild, viteBundleMetaPath };
+export { clientBuildRefusal, clientBuildRuns, frameworkBuildFor, pluginBuildRuns, runClientBuild, viteBundleMetaPath };
 export type { FrameworkTool };

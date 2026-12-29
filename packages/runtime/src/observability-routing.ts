@@ -77,6 +77,19 @@ const guard = (run: () => void): void => {
     }
 };
 
+/** One hook of a wrapped sink: rewrite the event, then `deliver` it unless the rewrite dropped it. */
+const wrapHook =
+    <Event>(deliver: (event: Event, context?: ObservabilitySinkContext) => void, rewrite: ((event: Event) => Event | undefined) | undefined) =>
+    (event: Event, context?: ObservabilitySinkContext): void => {
+        const next = rewrite === undefined ? event : rewrite(event);
+
+        if (next !== undefined) {
+            guard(() => {
+                deliver(next, context);
+            });
+        }
+    };
+
 /**
  * Build a sink that forwards to `sink` through `rewrite`. Only hooks the wrapped
  * sink defines are defined on the result.
@@ -97,43 +110,19 @@ const wrapSink = (sink: ObservabilitySink, rewrite: SinkRewrite): ObservabilityS
     }
 
     if (sink.onLog) {
-        wrapped.onLog = (event: LogEvent, context?: ObservabilitySinkContext) => {
-            const next = rewrite.log === undefined ? event : rewrite.log(event);
-
-            if (next !== undefined) {
-                guard(() => sink.onLog?.(next, context));
-            }
-        };
+        wrapped.onLog = wrapHook<LogEvent>((event, context) => sink.onLog?.(event, context), rewrite.log);
     }
 
     if (sink.onMetric) {
-        wrapped.onMetric = (event: MetricEvent, context?: ObservabilitySinkContext) => {
-            const next = rewrite.metric === undefined ? event : rewrite.metric(event);
-
-            if (next !== undefined) {
-                guard(() => sink.onMetric?.(next, context));
-            }
-        };
+        wrapped.onMetric = wrapHook<MetricEvent>((event, context) => sink.onMetric?.(event, context), rewrite.metric);
     }
 
     if (sink.onRpc) {
-        wrapped.onRpc = (event: ObservabilityEvent, context?: ObservabilitySinkContext) => {
-            const next = rewrite.rpc === undefined ? event : rewrite.rpc(event);
-
-            if (next !== undefined) {
-                guard(() => sink.onRpc?.(next, context));
-            }
-        };
+        wrapped.onRpc = wrapHook<ObservabilityEvent>((event, context) => sink.onRpc?.(event, context), rewrite.rpc);
     }
 
     if (sink.onSpan) {
-        wrapped.onSpan = (event: SpanEvent, context?: ObservabilitySinkContext) => {
-            const next = rewrite.span === undefined ? event : rewrite.span(event);
-
-            if (next !== undefined) {
-                guard(() => sink.onSpan?.(next, context));
-            }
-        };
+        wrapped.onSpan = wrapHook<SpanEvent>((event, context) => sink.onSpan?.(event, context), rewrite.span);
     }
 
     return wrapped;

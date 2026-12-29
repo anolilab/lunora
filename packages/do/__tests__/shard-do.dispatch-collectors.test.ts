@@ -8,20 +8,6 @@ import createSqliteExec from "./_helpers/node-sqlite";
 
 const ADMIN_TOKEN = "collectors-admin";
 
-interface Deferred {
-    promise: Promise<void>;
-    resolve: () => void;
-}
-
-const defer = (): Deferred => {
-    let resolve: () => void = () => {};
-    const promise = new Promise<void>((_resolve) => {
-        resolve = _resolve;
-    });
-
-    return { promise, resolve };
-};
-
 /**
  * Both paths park on a gate the test controls. `first:path` starts first and is
  * released while `second:path` is still mid-handler, so its `endDispatch` lands
@@ -29,19 +15,19 @@ const defer = (): Deferred => {
  */
 class InterleavingShard extends ShardDO {
     public readonly gates = {
-        first: { parked: defer(), release: defer() },
-        second: { parked: defer(), release: defer() },
+        first: { parked: Promise.withResolvers<undefined>(), release: Promise.withResolvers<undefined>() },
+        second: { parked: Promise.withResolvers<undefined>(), release: Promise.withResolvers<undefined>() },
     };
 
     public override async handleRpc(functionPath: string): Promise<unknown> {
         if (functionPath === "first:path") {
-            this.gates.first.parked.resolve();
+            this.gates.first.parked.resolve(undefined);
             await this.gates.first.release.promise;
         }
 
         if (functionPath === "second:path") {
             this.getCtxDbIndexUseHook()("messages", "beforePark");
-            this.gates.second.parked.resolve();
+            this.gates.second.parked.resolve(undefined);
             await this.gates.second.release.promise;
             this.getCtxDbIndexUseHook()("messages", "afterPark");
             this.getCtxDbReadHook()("posts", SCAN_DEP);
@@ -81,9 +67,9 @@ describe("shardDO dispatch collectors under interleaving", () => {
             const second = shard.fetch(rpc("second:path"));
 
             await shard.gates.second.parked.promise;
-            shard.gates.first.release.resolve();
+            shard.gates.first.release.resolve(undefined);
             await first;
-            shard.gates.second.release.resolve();
+            shard.gates.second.release.resolve(undefined);
             await second;
 
             expect(readFunctionMetricIndexHits(database.sql)).toEqual([

@@ -33,7 +33,7 @@ import { sql as dsql } from "drizzle-orm";
 // Type-only import for the structural surface threaded in — a value import
 // would create a runtime cycle with `ctx-db.ts` (which imports this module).
 import type { SqlExec } from "./ctx-db";
-import { runDrizzle } from "./do-exec";
+import { addMissingColumns, runDrizzle } from "./do-exec";
 
 /** Reserved table holding one backfill-progress row per search companion. */
 const SEARCH_STATE_TABLE = "__lunora_search_state";
@@ -45,38 +45,11 @@ const migrateSearchState = (sql: SqlExec): void => {
         dsql`CREATE TABLE IF NOT EXISTS ${dsql.identifier(SEARCH_STATE_TABLE)} (${dsql.identifier("companion")} TEXT PRIMARY KEY, ${dsql.identifier("cursor")} TEXT, ${dsql.identifier("done")} INTEGER NOT NULL DEFAULT 0, ${dsql.identifier("profile")} TEXT, ${dsql.identifier("covered")} INTEGER NOT NULL DEFAULT 0)`,
     );
 
-    // A table created by an earlier build has no `profile` / `covered` column, and
-    // `CREATE TABLE IF NOT EXISTS` will not add one — every read would then fail on
-    // the missing column. Pragma-checked rather than blindly ALTERed: this runs on
-    // every cold start, and an ALTER that raises "duplicate column" each time is two
-    // failed statements per wake. Same shape as `reactor-state.ts`.
-    const existing = new Set(
-        runDrizzle<{ name: string }>(sql, dsql`PRAGMA table_info(${dsql.identifier(SEARCH_STATE_TABLE)})`)
-            .toArray()
-            .map((column) => column.name),
-    );
+    addMissingColumns(sql, SEARCH_STATE_TABLE, { covered: "INTEGER NOT NULL DEFAULT 0", profile: "TEXT" });
 
-    if (!existing.has("profile")) {
-        runDrizzle(sql, dsql`ALTER TABLE ${dsql.identifier(SEARCH_STATE_TABLE)} ADD COLUMN ${dsql.identifier("profile")} TEXT`);
-    }
-
-    if (!existing.has("covered")) {
-        runDrizzle(sql, dsql`ALTER TABLE ${dsql.identifier(SEARCH_STATE_TABLE)} ADD COLUMN ${dsql.identifier("covered")} INTEGER NOT NULL DEFAULT 0`);
-    }
-
-    // Backfill `covered` for rows that predate the column, in its OWN statement
-    // rather than inside the `ALTER` above.
-    //
-    // Sharing the ALTER's try meant this ran only on the single call that added
-    // the column: if the process stopped between the two — or the UPDATE itself
-    // failed — every later call took the ALTER's catch and skipped the backfill
-    // forever. An index completed before this build would then read as uncovered
-    // for good, and refuse every search for the length of its next rebuild.
-    //
-    // `done` already carries the answer for those rows: a companion recorded as
-    // finished has walked the whole table. `AND covered = 0` makes this a no-op
-    // write after the first successful pass, so paying for it on every migration
-    // call costs a matchless scan of a table with one row per index.
+    // Backfill `covered` from `done` (a finished companion has walked the whole table) in its own idempotent
+    // statement, never tied to the call that added the column: a crash between the two would otherwise leave a
+    // finished index uncovered, refusing every search until rebuilt. `AND covered = 0` makes repeats write nothing.
     runDrizzle(
         sql,
         dsql`UPDATE ${dsql.identifier(SEARCH_STATE_TABLE)} SET ${dsql.identifier("covered")} = 1 WHERE ${dsql.identifier("done")} = 1 AND ${dsql.identifier("covered")} = 0`,

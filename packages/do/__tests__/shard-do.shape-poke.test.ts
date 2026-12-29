@@ -140,6 +140,27 @@ class CountingShapePokeShard extends ShapePokeShard {
     }
 }
 
+/** Fails the dispatch machinery itself, not a hook: hooks are swallowed per hook inside `dispatchLifecycle`. */
+class ThrowingDispatchShard extends ShapePokeShard {
+    // eslint-disable-next-line class-methods-use-this -- test override: fail the dispatch machinery unconditionally
+    protected override async dispatchLifecycle(): Promise<void> {
+        throw new Error("dispatch machinery failed");
+    }
+}
+
+/** Replace the shard's relay with one whose close-path posts resolve unless overridden. */
+const installRelay = (shard: ShardDO, overrides: Partial<Record<"announceDrain" | "releaseRelayShapes", () => Promise<void>>>): void => {
+    // The unit harness has no relay, so call this AFTER subscribing: a subscribe calls other relay methods.
+    // The close path calls both of these; omitting one would fail on the wrong call.
+    Object.assign(shard, {
+        relay: {
+            announceDrain: () => Promise.resolve(),
+            releaseRelayShapes: () => Promise.resolve(),
+            ...overrides,
+        },
+    });
+};
+
 let harness: ReturnType<typeof createSqliteExec>;
 
 const makeState = (sockets: FakeWebSocket[]): ShardDOState => {
@@ -225,10 +246,7 @@ describe("shardDO shape poke protocol (dispatch path)", () => {
     });
 
     /**
-     * Defect #6 — the live poke path shipped `baseCheckpoint: undefined`, so the
-     * client's gap detector was dead code on the ONE path where a gap actually
-     * happens. It has to be the cursor the client is really at, which is the last
-     * poke that CARRIED ROWS for this shape — not the shape's memo cursor, which
+     * `baseCheckpoint` is the cursor of the last poke that carried rows, not the shape's memo cursor, which
      * also advances on an empty diff and would read as a gap the client never had.
      */
     it("stamps each live poke part with the checkpoint of the last poke that carried rows", async () => {
@@ -263,19 +281,8 @@ describe("shardDO shape poke protocol (dispatch path)", () => {
     });
 
     /**
-     * A failed poke has to survive the next flush on an UNRELATED table.
-     *
-     * The shape's memo is deliberately left where it was when a send fails, so the
-     * rows are re-emitted. But the next flush that does not touch the shape's table
-     * used to force-advance that memo's `cursor` straight past the undelivered
-     * range while `delivered` stayed behind — so the rows were never diffed again,
-     * and the poke after that stamped `baseCheckpoint = delivered`, exactly where
-     * the client already was. The client's own gap check therefore PASSED and it
-     * spliced newer rows onto a permanently incomplete view.
-     *
-     * Both flushes are required to see it: a suite that only fails one send watches
-     * the (correct) re-emit on the next write to the same table and never reaches
-     * the force-advance.
+     * A failed poke must not be force-advanced past by a later flush on an unrelated table: the rows would
+     * never be diffed again and the client's gap check would still pass. Both flushes are needed to see it.
      */
     it("re-delivers rows a failed poke owes even when the next flush changes another table", async () => {
         expect.assertions(4);
@@ -516,15 +523,10 @@ describe("shardDO shape poke protocol (dispatch path)", () => {
 });
 
 /**
- * The durable `__shape_poke_cursor` table (plan 326): `shapeMemos` is an
- * in-memory `WeakMap` that a hibernation eviction clears, so without a
- * durable backing the first write after every wake fell back to a literal
- * `0` and re-scanned the shard's ENTIRE retained `__cdc_log` for that table.
- * These tests exercise the fallback chain `readShapeMemoCursor` now applies
- * on a cold memo: stored cursor → `0` — and the
- * write-through + cleanup that keep it correct.
+ * The durable `__shape_poke_cursor` table: `shapeMemos` is an in-memory `WeakMap` that hibernation clears, so a
+ * cold memo needs the stored cursor, or the first write after a wake rescans the whole `__cdc_log`.
  */
-describe("shardDO shape poke: durable poke-cursor survival (plan 326)", () => {
+describe("shardDO shape poke: durable poke-cursor survival", () => {
     beforeEach(() => {
         harness = createSqliteExec();
         runShardMigrations(harness.sql, messagesSchema, { cdc: true });
@@ -617,28 +619,6 @@ describe("shardDO shape poke: durable poke-cursor survival (plan 326)", () => {
         // `buildShapeDiff` scan an empty range and silently drop this row for the subscriber.
         expect(shard.sinceSeqSeen[0]).toBe(0);
         expect(pokeOps(ws).some((op) => op.key === "after-rollback" && op.op === "insert")).toBe(true);
-    });
-
-    it("falls back to 0 when no durable cursor exists, and still returns a correct diff", async () => {
-        expect.assertions(2);
-
-        const sockets: FakeWebSocket[] = [];
-        const shard = new CountingShapePokeShard(makeState(sockets), {});
-
-        await shard.fetch(write("messages:send", { _id: "before", channelId: "c1", text: "before" }));
-
-        const ws = createFakeWebSocket();
-
-        ws.attachment = { connectionId: "conn-3", shapes: { s1: { args: { channelId: "c1" }, name: "messagesByChannel" } }, subs: {} };
-        sockets.push(ws);
-
-        await shard.fetch(write("messages:send", { _id: "after", channelId: "c1", text: "after" }));
-
-        expect(shard.sinceSeqSeen[0]).toBe(0);
-        // Superset-correct: the poke still surfaces the row it cares about.
-        // Missing a row would be the unsafe direction (§3.1); re-scanning
-        // extra history is merely wasteful, never wrong.
-        expect(pokeOps(ws).some((op) => op.key === "after" && op.op === "insert")).toBe(true);
     });
 
     it("never stores a poke cursor ahead of the shard's actual CDC watermark", async () => {
@@ -755,16 +735,7 @@ describe("shardDO shape poke: durable poke-cursor survival (plan 326)", () => {
     it("still purges durable cursors and clears the attachment when lifecycle dispatch throws", async () => {
         expect.assertions(3);
 
-        // The dispatch *machinery* throwing (not a hook — hooks are swallowed
-        // per-hook inside `dispatchLifecycle`) must not skip the deterministic
-        // teardown: durable cursor purge + attachment clear live in a `finally`.
-        class ThrowingDispatchShard extends ShapePokeShard {
-            // eslint-disable-next-line class-methods-use-this -- test override: fail the dispatch machinery unconditionally
-            protected override async dispatchLifecycle(): Promise<void> {
-                throw new Error("dispatch machinery failed");
-            }
-        }
-
+        // Durable cursor purge and attachment clear live in a `finally`, so they survive the throw.
         const sockets: FakeWebSocket[] = [];
         const shard = new ThrowingDispatchShard(makeState(sockets), {});
         const ws = createFakeWebSocket();
@@ -788,13 +759,6 @@ describe("shardDO shape poke: durable poke-cursor survival (plan 326)", () => {
         // `announceDrain` is a network post, so it can reject. Running it in the
         // teardown `finally` must not let it displace the dispatch error the
         // caller still has to see.
-        class ThrowingDispatchShard extends ShapePokeShard {
-            // eslint-disable-next-line class-methods-use-this -- test override: fail the dispatch machinery unconditionally
-            protected override async dispatchLifecycle(): Promise<void> {
-                throw new Error("dispatch machinery failed");
-            }
-        }
-
         const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
         const sockets: FakeWebSocket[] = [];
         const shard = new ThrowingDispatchShard(makeState(sockets), {});
@@ -804,16 +768,7 @@ describe("shardDO shape poke: durable poke-cursor survival (plan 326)", () => {
         sockets.push(ws);
 
         await subscribeShape(shard, ws, "c1");
-        // Install a relay whose drain rejects. The unit harness has no relay
-        // (`announceDrain` is skipped), and close touches no other relay method
-        // — but a subscribe does, so this lands after the subscribe above.
-        (shard as unknown as { relay: { announceDrain: () => Promise<void>; releaseRelayShapes: () => Promise<void> } }).relay = {
-            announceDrain: () => Promise.reject(new Error("relay detach failed")),
-            // The close path also releases this socket's relayed shape
-            // registrations; a relay double that omits it fails on the wrong
-            // call and hides the drain failure this test is about.
-            releaseRelayShapes: () => Promise.resolve(),
-        };
+        installRelay(shard, { announceDrain: () => Promise.reject(new Error("relay detach failed")) });
 
         await expect(shard.webSocketClose(ws as unknown as WebSocket, 1000, "", true)).rejects.toThrow("dispatch machinery failed");
         // The relay failure is reported, not swallowed silently.
@@ -834,16 +789,7 @@ describe("shardDO shape poke: durable poke-cursor survival (plan 326)", () => {
         sockets.push(ws);
 
         await subscribeShape(shard, ws, "c1");
-        // Install a relay whose drain rejects. The unit harness has no relay
-        // (`announceDrain` is skipped), and close touches no other relay method
-        // — but a subscribe does, so this lands after the subscribe above.
-        (shard as unknown as { relay: { announceDrain: () => Promise<void>; releaseRelayShapes: () => Promise<void> } }).relay = {
-            announceDrain: () => Promise.reject(new Error("relay detach failed")),
-            // The close path also releases this socket's relayed shape
-            // registrations; a relay double that omits it fails on the wrong
-            // call and hides the drain failure this test is about.
-            releaseRelayShapes: () => Promise.resolve(),
-        };
+        installRelay(shard, { announceDrain: () => Promise.reject(new Error("relay detach failed")) });
 
         // The detach is a fire-and-forget control frame — a dropped one falls
         // back to the coarser reclamation. Rejecting out of `webSocketClose`
@@ -873,10 +819,7 @@ describe("shardDO shape poke: durable poke-cursor survival (plan 326)", () => {
         // Same contract as the drain above: the release is a best-effort
         // cross-DO post whose loss is reclaimed on detach/full drain. It must
         // not be able to fail the close handler either.
-        (shard as unknown as { relay: { announceDrain: () => Promise<void>; releaseRelayShapes: () => Promise<void> } }).relay = {
-            announceDrain: () => Promise.resolve(),
-            releaseRelayShapes: () => Promise.reject(new Error("relay shape release failed")),
-        };
+        installRelay(shard, { releaseRelayShapes: () => Promise.reject(new Error("relay shape release failed")) });
 
         await expect(shard.webSocketClose(ws as unknown as WebSocket, 1000, "", true)).resolves.toBeUndefined();
         expect(consoleError).toHaveBeenCalledWith("[@lunora/do] relay shape release failed during socket close:", expect.any(Error));

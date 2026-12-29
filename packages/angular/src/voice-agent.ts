@@ -2,33 +2,12 @@ import type { Signal } from "@angular/core";
 import { DestroyRef, inject, signal } from "@angular/core";
 import type { FunctionReference, LunoraClient } from "@lunora/client";
 
+import type { CreateMicrophone, CreateSpeaker, VoiceAudioFormat, VoiceMicrophone, VoiceSpeaker } from "../../../shared/voice-audio";
+import { createBrowserMicrophone, createBrowserSpeaker } from "../../../shared/voice-audio";
+import type { VoiceClientFrame, VoiceServerFrame } from "../../../shared/voice-socket";
 import { agentNameFromReference, voiceCloseError, voiceSocketUrl, watchVoiceIdentity } from "../../../shared/voice-socket";
 import { resolveLunoraClient } from "./client";
 import { outsideAngularRunner } from "./platform";
-import type { CreateMicrophone, CreateSpeaker, VoiceAudioFormat, VoiceMicrophone, VoiceSpeaker } from "./voice-audio";
-import { createBrowserMicrophone, createBrowserSpeaker } from "./voice-audio";
-
-/**
- * A server-to-client control frame (JSON). Client-safe mirror of
- * `@lunora/agent`'s `VoiceServerFrame`. Audio never rides these frames — it
- * arrives as separate binary WebSocket messages.
- */
-type VoiceServerFrame =
-    | { audioFormat: VoiceAudioFormat; type: "ready" }
-    | { message: string; type: "error" }
-    | { text: string; type: "assistant_delta" }
-    | { text: string; type: "assistant_done" }
-    | { text: string; type: "user_transcript" }
-    | { type: "assistant_discarded" }
-    | { type: "interrupted" };
-
-/**
- * A client-to-server control frame (JSON). Client-safe mirror of
- * `@lunora/agent`'s `VoiceClientFrame`. `text` submits a typed turn (no audio);
- * `commit` closes the current spoken utterance; `interrupt` barges in on an
- * in-flight assistant turn.
- */
-type VoiceClientFrame = { text: string; type: "text" } | { type: "commit" } | { type: "interrupt" };
 
 /**
  * The `agents.<name>Voice` reference codegen emits for a voice-enabled agent — a
@@ -149,14 +128,7 @@ const DEFAULT_INTERRUPT_CHUNKS = 3;
 interface VoiceConnection {
     audioFormat: VoiceAudioFormat;
 
-    /**
-     * `true` from the moment a turn is committed (`commit` / `text`) until it
-     * completes — the `thinking` half of a turn, which `speaking` does not cover
-     * because that only flips once the first `assistant_delta` lands. Together
-     * they are the mic's `isTurnActive` gate: without the first half, turn
-     * detection kept running through the whole STT+LLM window and ambient noise
-     * fired a second, refused `commit`.
-     */
+    /** A committed turn still in flight; see `MicrophoneConfig.isTurnActive`. */
     awaitingTurn: boolean;
     microphone: VoiceMicrophone | undefined;
     socket: VoiceSocket;
@@ -277,8 +249,6 @@ const voiceAgent = (options: VoiceAgentOptions): VoiceAgentResult => {
         status.set("idle");
         audioLevel.set(0);
     };
-
-    const endCall = teardown;
 
     const handleServerFrame = (frame: VoiceServerFrame): void => {
         const connection = current;
@@ -585,7 +555,7 @@ const voiceAgent = (options: VoiceAgentOptions): VoiceAgentResult => {
     return {
         audioLevel: audioLevel.asReadonly(),
         connected: connected.asReadonly(),
-        endCall,
+        endCall: teardown,
         error: error.asReadonly(),
         interimTranscript: interimTranscript.asReadonly(),
         isMuted: isMuted.asReadonly(),
@@ -598,5 +568,5 @@ const voiceAgent = (options: VoiceAgentOptions): VoiceAgentResult => {
 };
 
 export type { VoiceAgentOptions, VoiceAgentResult, VoiceReference, VoiceStatus };
-export type { VoiceAudioFormat } from "./voice-audio";
+export type { VoiceAudioFormat } from "../../../shared/voice-audio";
 export { voiceAgent };

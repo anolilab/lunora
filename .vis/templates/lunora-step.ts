@@ -9,11 +9,12 @@
  * by codegen and need no wrangler/worker-entry wiring — import one into a
  * workflow body and run it with `context.runStep(step, args)`.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { createTemplate } from "@visulima/vis/generate";
 
+import { appendDeclaration } from "./_helpers/append-declaration";
 import { camelCase } from "./_helpers/case";
 
 const definitionFor = (exportName: string): string => `/**
@@ -88,16 +89,10 @@ export default createTemplate({
             };
         }
 
-        const original = readFileSync(stepsPath, "utf8");
-
-        if (new RegExp(String.raw`\bexport\s+const\s+${exportName}\b`, "u").test(original)) {
-            throw new Error(`step "${exportName}" already exists in ${stepsPath} — pick a different name.`);
-        }
-
-        const separator = original.endsWith("\n") ? "\n" : "\n\n";
+        const content = appendDeclaration(stepsPath, [exportName], "step", definitionFor(exportName));
 
         return {
-            files: { lunora: { "steps.ts": `${original}${separator}${definitionFor(exportName)}` } },
+            files: { lunora: { "steps.ts": content } },
             filesMeta: { "lunora/steps.ts": { force: true } },
             suggestions: [`Added step "${exportName}" to lunora/steps.ts.`, ...suggestions],
         };

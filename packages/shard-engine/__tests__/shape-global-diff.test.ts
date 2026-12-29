@@ -228,14 +228,11 @@ describe("relay poke wire fidelity (encodeRowsPatch + preEncoded)", () => {
         const forwarded = JSON.parse(JSON.stringify({ rowsPatch: encoded })) as { rowsPatch: typeof encoded };
 
         // Relay side: re-frame WITHOUT a second encode.
-        const frames =
-            forwarded.rowsPatch.length > 0
-                ? buildPokeFrames(
-                      [{ rowsPatch: forwarded.rowsPatch, shapeId: "s1" }],
-                      { baseCheckpoint: undefined, checkpoint: 1, epoch: "e1", lastMutationId: undefined, pokeId: "p1" },
-                      { preEncoded: true },
-                  )
-                : [];
+        const frames = buildPokeFrames(
+            [{ rowsPatch: forwarded.rowsPatch, shapeId: "s1" }],
+            { baseCheckpoint: undefined, checkpoint: 1, epoch: "e1", lastMutationId: undefined, pokeId: "p1" },
+            { preEncoded: true },
+        );
 
         const pokePart = frames
             .map((frame) => JSON.parse(frame) as { rowsPatch?: { value?: unknown }[]; type: string })

@@ -7,6 +7,7 @@ import { createHyperdriveGlobalCtxDb } from "../src/global";
 import { mysqlDialect, postgresDialect } from "../src/global-dialect";
 import type { MysqlHarness } from "./_helpers/mysql-mem";
 import { tryCreateMysqlHarness } from "./_helpers/mysql-mem";
+import { COMBOS, nullPlacementOrder, pageAll } from "./_helpers/null-placement";
 import type { PgliteHarness } from "./_helpers/pglite-exec";
 import createPgliteHarness from "./_helpers/pglite-exec";
 
@@ -86,48 +87,13 @@ const SCORES: [string, Record<string, unknown>][] = [
     ["h", { profile: "x" }],
 ];
 
-interface Combo {
-    nulls: "first" | "last";
-    sort: "asc" | "desc";
-}
+/** `scores` reduced to each row's `profile.age`, NULL wherever the path does not reach a number. */
+const SCORE_AGES = SCORES.map(([id, row]): [string, null | number] => {
+    const { profile } = row;
+    const value = typeof profile === "object" && profile !== null && !Array.isArray(profile) ? (profile as Record<string, unknown>)["age"] : undefined;
 
-const COMBOS: Combo[] = [
-    { nulls: "first", sort: "asc" },
-    { nulls: "last", sort: "asc" },
-    { nulls: "first", sort: "desc" },
-    { nulls: "last", sort: "desc" },
-];
-
-/** The order a correct engine returns: by age with the NULL group where asked, ties by id in the sort's direction. */
-const expectedOrder = ({ nulls, sort }: Combo): string[] => {
-    const age = (id: string): number | null => {
-        const row = SCORES.find(([rowId]) => rowId === id)?.[1];
-        const profile = row?.["profile"];
-        const value = typeof profile === "object" && profile !== null && !Array.isArray(profile) ? (profile as Record<string, unknown>)["age"] : undefined;
-
-        return typeof value === "number" ? value : null;
-    };
-    const sign = sort === "asc" ? 1 : -1;
-
-    return SCORES.map(([id]) => id).toSorted((leftId, rightId) => {
-        const left = age(leftId);
-        const right = age(rightId);
-
-        if (left !== right) {
-            if (left === null) {
-                return nulls === "first" ? -1 : 1;
-            }
-
-            if (right === null) {
-                return nulls === "first" ? 1 : -1;
-            }
-
-            return (left - right) * sign;
-        }
-
-        return leftId.localeCompare(rightId) * sign;
-    });
-};
+    return [id, typeof value === "number" ? value : null];
+});
 
 let mysql: MysqlHarness;
 let mysqlUnavailable: string | undefined;
@@ -165,27 +131,6 @@ const matching = async (writer: DatabaseWriterLike, where: Record<string, unknow
     const page = await writer.findMany("docs", { where });
 
     return page.page.map((row) => String(row["_id"])).toSorted(byId);
-};
-
-/** Page through `scores` three rows at a time and return every id in the order the pages came back. */
-const pageAll = async (writer: DatabaseWriterLike, combo: Combo): Promise<string[]> => {
-    const seen: string[] = [];
-    let cursor: null | string | undefined;
-
-    for (let guard = 0; guard < 10; guard += 1) {
-        // eslint-disable-next-line no-await-in-loop -- each page needs the previous page's cursor
-        const page = await writer.findMany("scores", { cursor, limit: 3, orderBy: [{ "profile.age": combo }] });
-
-        seen.push(...page.page.map((row) => String(row["_id"])));
-
-        if (page.isDone) {
-            return seen;
-        }
-
-        cursor = page.continueCursor;
-    }
-
-    throw new Error("paging did not terminate");
 };
 
 describe.each([["postgres"], ["mysql"]] as const)("global store — dotted JSON paths on %s", (engine) => {
@@ -368,7 +313,7 @@ describe.each([["postgres"], ["mysql"]] as const)("global store — dotted JSON 
         async (combo) => {
             expect.assertions(1);
 
-            await expect(pageAll(await seed(engine), combo)).resolves.toStrictEqual(expectedOrder(combo));
+            await expect(pageAll(await seed(engine), "scores", "profile.age", combo)).resolves.toStrictEqual(nullPlacementOrder(SCORE_AGES, combo));
         },
         TEST_TIMEOUT,
     );

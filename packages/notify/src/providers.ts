@@ -19,14 +19,8 @@ import type { WebhookConfig } from "./webhook";
 import { WEBHOOK_PROVIDER_ID, webhookBreakerKey, webhookProvider } from "./webhook";
 
 /**
- * The web-push `endpoint` of a routed target, or `undefined` when the target is
- * an opaque FCM registration token instead.
- *
- * This is BOTH the routing predicate and the endpoint accessor, deliberately: the
- * two used to be separate functions that each JSON-parsed the target and each
- * encoded its own idea of "what a web-push target looks like" — and they had
- * already drifted (one demanded `keys` for the string form but not the object
- * form). One parse, one shape, one place to change it.
+ * The web-push `endpoint` of a routed target, or `undefined` for an opaque FCM registration token.
+ * Both the routing predicate and the endpoint accessor, so the two agree on what a web-push target is.
  */
 const webPushEndpoint = (target: unknown): string | undefined => {
     let parsed: unknown = target;
@@ -170,13 +164,8 @@ const PARTIAL_DELIVERY_CODE = "PUSH_PARTIALLY_DELIVERED";
  * {@link mergeGroupResults} returns — the one failure that must NOT be retried
  * by the engine's middleware, because that retry re-sends the whole payload and
  * the delivered group would get the notification again on every attempt.
- *
- * Still true now that the router retries the failed group itself: the two are
- * the same rule from opposite ends. The router retries the group because it
- * still holds that group's narrowed payload; the middleware must not, because it
- * only has the whole one. A partial that reaches here has already spent its
- * group's retry budget (see {@link GROUP_RETRIES}), so re-running the provider
- * would buy a duplicate and nothing else.
+ * A partial that reaches here has already spent its group's retry budget (see
+ * {@link GROUP_RETRIES}).
  */
 const isPartialDelivery = (error: unknown): boolean => isLunoraError(error) && error.code === PARTIAL_DELIVERY_CODE;
 
@@ -251,8 +240,6 @@ const mergeGroupResults = (webPush: Result<NotificationResult>, fcm: Result<Noti
 
     return data === undefined ? { success: true } : { data, success: true };
 };
-
-/** FCM answers that re-sending cannot fix: a bad request (400), auth (401/403), not found (404), too large (413), or a refusal with a long Retry-After. */
 
 /**
  * Whether a retry cannot change this failure. Two classes qualify: a recipient that
@@ -561,15 +548,13 @@ const URGENCIES: ReadonlySet<unknown> = new Set<WebPushConfig["urgency"]>(["high
 const isUrgency = (value: unknown): value is WebPushConfig["urgency"] => URGENCIES.has(value);
 
 /** A message's own push `ttl`, rejected with `BAD_REQUEST` unless it is a non-negative integer (seconds). */
-const checkPushTtl = (ttl: unknown): number | undefined => {
+const checkPushTtl = (ttl: unknown): void => {
     if (ttl !== undefined && (typeof ttl !== "number" || !Number.isInteger(ttl) || ttl < 0)) {
         throw new LunoraError(
             "BAD_REQUEST",
             `@lunora/notify: push ttl must be a non-negative integer number of seconds, got ${typeof ttl === "number" ? String(ttl) : typeof ttl}`,
         );
     }
-
-    return ttl;
 };
 
 /**

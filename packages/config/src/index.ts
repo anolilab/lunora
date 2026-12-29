@@ -132,7 +132,7 @@ export type {
     InferredContainer,
     InferredWorkflow,
 } from "./infer-bindings";
-export { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings } from "./infer-bindings";
+export { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings, secretSourcesOrUndefined } from "./infer-bindings";
 export type { LinkedProject } from "./linked-project";
 export { LINKED_PROJECT_DIR, LINKED_PROJECT_FILE, readLinkedProject, writeLinkedProject } from "./linked-project";
 export type { LintIgnoreOutcome, LintIgnoreStatus, LintTool } from "./lint-ignores";

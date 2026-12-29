@@ -13,13 +13,14 @@
  * The `dlq` option (default: yes) scaffolds the production best-practice setup:
  * the queue bounds redelivery with `maxRetries` and routes exhausted messages to
  * a paired dead-letter sink instead of dropping them silently. Answer no for a
- * bare single-queue declaration (the previous default).
+ * bare single-queue declaration.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { createTemplate } from "@visulima/vis/generate";
 
+import { appendDeclaration } from "./_helpers/append-declaration";
 import { camelCase, dashCase } from "./_helpers/case";
 
 const IMPORT_LINE = `import { defineQueue } from "@lunora/queue";`;
@@ -174,18 +175,10 @@ export default createTemplate({
             };
         }
 
-        const original = readFileSync(queuesPath, "utf8");
-
-        for (const name of newExports) {
-            if (new RegExp(String.raw`\bexport\s+const\s+${name}\b`, "u").test(original)) {
-                throw new Error(`queue "${name}" already exists in ${queuesPath} — pick a different name.`);
-            }
-        }
-
-        const separator = original.endsWith("\n") ? "\n" : "\n\n";
+        const content = appendDeclaration(queuesPath, newExports, "queue", body);
 
         return {
-            files: { lunora: { "queues.ts": `${original}${separator}${body}` } },
+            files: { lunora: { "queues.ts": content } },
             filesMeta: { "lunora/queues.ts": { force: true } },
             suggestions: [`Added ${added} to lunora/queues.ts.`, ...suggestions],
         };

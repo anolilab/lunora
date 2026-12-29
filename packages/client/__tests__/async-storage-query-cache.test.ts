@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { AsyncStorageLike } from "../src/async-storage-persistence";
 import { createAsyncStorageQueryCache } from "../src/async-storage-query-cache";
 import type { CachedQuery } from "../src/types";
+import { createFakeAsyncStorage } from "./lib/fake-async-storage";
 
 const entry = (overrides: Partial<CachedQuery> = {}): CachedQuery => {
     return {
@@ -10,29 +10,6 @@ const entry = (overrides: Partial<CachedQuery> = {}): CachedQuery => {
         ts: 1,
         value: { count: 1 },
         ...overrides,
-    };
-};
-
-/** A `Map`-backed stand-in for React Native's async key/value store. */
-const createFakeAsyncStorage = (): AsyncStorageLike & { raw: (key: string) => string | undefined; set: (key: string, value: string) => void } => {
-    const store = new Map<string, string>();
-
-    return {
-        getItem: (key) => Promise.resolve(store.get(key) ?? null),
-        raw: (key) => store.get(key),
-        removeItem: (key) => {
-            store.delete(key);
-
-            return Promise.resolve();
-        },
-        set: (key, value) => {
-            store.set(key, value);
-        },
-        setItem: (key, value) => {
-            store.set(key, value);
-
-            return Promise.resolve();
-        },
     };
 };
 

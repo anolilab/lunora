@@ -126,10 +126,6 @@ const WidgetForm = ({ draft, editing, onCancel, onChange, onSubmit }: WidgetForm
     const onWidgetKindChange = (event: React.ChangeEvent<HTMLSelectElement>): void => {
         onChange({ ...draft, kind: event.target.value as WidgetKind });
     };
-    const onSubmitClick = (): void => {
-        onSubmit();
-    };
-
     const isText = draft.kind === "text";
     // A text tile is saveable on its body; every other kind needs a query. Both
     // need a title, which is the only thing the grid renders before the tile runs.
@@ -210,7 +206,7 @@ const WidgetForm = ({ draft, editing, onCancel, onChange, onSubmit }: WidgetForm
                     <Button data-testid="dashboards-form-cancel" onClick={onCancel} size="sm" type="button" variant="outline">
                         {t("Cancel")}
                     </Button>
-                    <Button data-testid="dashboards-form-save" disabled={!canSave} onClick={onSubmitClick} size="sm" type="button">
+                    <Button data-testid="dashboards-form-save" disabled={!canSave} onClick={onSubmit} size="sm" type="button">
                         {editing ? t("Save widget") : t("Add widget")}
                     </Button>
                 </div>
@@ -274,14 +270,9 @@ const DashboardsPanel = ({ initialShardKey }: DashboardsPanelProps): ReactElemen
     };
 
     /**
-     * Ask the assistant to read this widget's result SHAPE and write back both
-     * the columns it found and the shape it chose.
-     *
-     * It writes `chartKind` as well as `chartAxes` because accepting a
-     * suggestion IS a choice — the operator clicked the button. Storing only the
-     * axes would leave the shape at the mercy of the suggested series surviving
-     * `SqlResultChart`'s column gate, which is exactly the silent-fallback this
-     * workstream exists to remove.
+     * Ask the assistant to read this widget's result shape and write back the columns and chart kind.
+     * `chartKind` too: accepting a suggestion is a choice, and axes alone would leave the shape to
+     * `SqlResultChart`'s column gate, which falls back silently.
      */
     const onSuggestChart = (id: string, result: SqlConsoleResult): void => {
         setInferringId(id);
@@ -295,16 +286,9 @@ const DashboardsPanel = ({ initialShardKey }: DashboardsPanelProps): ReactElemen
         };
 
         /*
-         * `.finally()` on the promise, not a `try`/`finally` STATEMENT: React
-         * Compiler cannot lower a `TryStatement` here and bails on the whole
-         * component, so one spinner reset would cost every other value in this
-         * panel its memoization.
-         *
-         * Nothing is caught because `inferChart` swallows its own failures and
-         * answers `undefined` for both an AI error and a degraded reply; the
-         * operator sees the cause through the `assistant.reason("chart")` alert
-         * below. `.finally()` still runs on a rejection, so the spinner clears
-         * either way.
+         * `.finally()`, not a `try`/`finally` statement: React Compiler bails on the whole component
+         * for a `TryStatement` here. Nothing is caught: `inferChart` swallows its own failures and
+         * answers `undefined`; the cause shows through the `assistant.reason("chart")` alert.
          */
         fireAndForget(
             apply().finally(() => {
@@ -424,5 +408,3 @@ const DashboardsPanel = ({ initialShardKey }: DashboardsPanelProps): ReactElemen
 };
 
 export default DashboardsPanel;
-
-export type { DashboardsPanelProps };

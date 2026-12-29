@@ -299,16 +299,11 @@ const runQueryMetricsScenarios = (factory: () => SqlHarness): void => {
             // Warm the handle: creates both tables and marks the statement known.
             recordQueryMetric(sql, "SELECT * FROM posts WHERE id = 1", 5, 1, 0);
 
-            const original = sql.exec.bind(sql);
-            const seen: string[] = [];
-
-            vi.spyOn(sql, "exec").mockImplementation((query: string, ...parameters: unknown[]) => {
-                seen.push(query);
-
-                return (original as any)(query, ...parameters);
-            });
+            const execSpy = vi.spyOn(sql, "exec");
 
             recordQueryMetric(sql, "SELECT * FROM posts WHERE id = 2", 6, 1, 0);
+
+            const seen = execSpy.mock.calls.map(([query]) => query);
 
             expect(seen.some((query) => query.includes("CREATE TABLE"))).toBe(false);
             expect(seen.some((query) => query.includes("COUNT(*)"))).toBe(false);

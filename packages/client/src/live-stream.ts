@@ -32,7 +32,7 @@ import {
     LIVE_SYNCED_EVENT_NAME,
 } from "../../../shared/live-stream";
 import { SSE_IDLE_TIMEOUT_MS } from "../../../shared/sse";
-import { RESUBSCRIBE_CONCURRENCY, SOCKET_STABLE_MS } from "./client-tuning";
+import { LIVE_CONTROL_TIMEOUT_MS, RESUBSCRIBE_CONCURRENCY, SOCKET_STABLE_MS } from "./client-tuning";
 import onNetworkWake from "./network-wake";
 import { createReconnect } from "./reconnect";
 import readOrIdle from "./stream-idle";
@@ -154,9 +154,6 @@ const LEADING_SPACE = /^ /u;
 
 /** A retained position no topic has reached: a subscribe that asks from it is answered with a gap at the topic's newest message. */
 const UNVERIFIED_CURSOR = Number.MAX_SAFE_INTEGER;
-
-/** Bound on one control POST, so a stalled request cannot hold the stream. Same bound as `sendControl`. */
-const LIVE_STREAM_CONTROL_TIMEOUT_MS = 10_000;
 
 /**
  * Derive the control URL from the connect URL (`…/connect` → `…/control`), keeping any
@@ -340,13 +337,13 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
 
     /**
      * POST one control call. Resolves the HTTP status, or `undefined` when the request never completed or
-     * did not finish within {@link LIVE_STREAM_CONTROL_TIMEOUT_MS}.
+     * did not finish within {@link LIVE_CONTROL_TIMEOUT_MS}.
      */
     const postControl = async (body: Record<string, unknown>): Promise<number | undefined> => {
         const abort = new AbortController();
         const timer = setTimeout(() => {
             abort.abort();
-        }, LIVE_STREAM_CONTROL_TIMEOUT_MS);
+        }, LIVE_CONTROL_TIMEOUT_MS);
 
         controlAborters.add(abort);
 
@@ -726,7 +723,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
      * Re-register every active subscription on the current connection id, at most {@link RESUBSCRIBE_CONCURRENCY}
      * at a time: a client with many topics would otherwise send one POST per topic in the same tick. A transient
      * failure (no reply, 5xx, 404 or 401) aborts the connection, so the reconnect loop registers them again; a
-     * refusal is final, as with a fresh subscribe. Statuses are judged in subscription order, as before.
+     * refusal is final, as with a fresh subscribe.
      *
      * Resolves `true` only when every active subscription was registered on the connection this call started
      * on. A connection change stops the workers early; the replacement connection's own resubscribe covers the rest.

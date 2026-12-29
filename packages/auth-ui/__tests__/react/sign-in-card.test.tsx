@@ -2,10 +2,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { AuthClient, AuthResponse } from "../../src/core";
+import type { AuthClient } from "../../src/core";
 import { AuthUIProvider, SignInCard } from "../../src/react";
-
-const ok = <T,>(data: T = null as T): Promise<AuthResponse<T>> => Promise.resolve({ data, error: null });
+import { signInStubClient } from "../fake-client";
 
 const renderCard = (client: AuthClient): { nav: { navigate: ReturnType<typeof vi.fn>; replace: ReturnType<typeof vi.fn> } } => {
     const nav = { navigate: vi.fn(), replace: vi.fn() };
@@ -21,24 +20,9 @@ const renderCard = (client: AuthClient): { nav: { navigate: ReturnType<typeof vi
     return { nav };
 };
 
-const stubClient = (): AuthClient =>
-    ({
-        emailOtp: { sendVerificationOtp: vi.fn(() => ok()) },
-        requestPasswordReset: vi.fn(() => ok()),
-        resetPassword: vi.fn(() => ok()),
-        signIn: {
-            email: vi.fn(() => ok({ user: { email: "a@b.co" } })),
-            emailOtp: vi.fn(() => ok()),
-            magicLink: vi.fn(() => ok()),
-            social: vi.fn(() => ok()),
-        },
-        signUp: { email: vi.fn(() => ok()) },
-        twoFactor: { disable: vi.fn(), enable: vi.fn(), verifyOtp: vi.fn(), verifyTotp: vi.fn() },
-    }) as unknown as AuthClient;
-
 describe(SignInCard, () => {
     it("renders the sign-in form", () => {
-        renderCard(stubClient());
+        renderCard(signInStubClient());
 
         expect(screen.getByLabelText("Email")).toBeDefined();
         expect(screen.getByLabelText("Password")).toBeDefined();
@@ -47,7 +31,7 @@ describe(SignInCard, () => {
     it("renders the built-in German strings for locale de, with an app override on top", () => {
         render(
             <AuthUIProvider
-                authClient={stubClient()}
+                authClient={signInStubClient()}
                 locale="de-AT"
                 localizations={{ de: { signIn: "Einloggen" } }}
                 nav={{ navigate: vi.fn(), replace: vi.fn() }}
@@ -61,13 +45,13 @@ describe(SignInCard, () => {
     });
 
     it("still renders its title as an h1 — a standalone auth screen is the page's only heading", () => {
-        renderCard(stubClient());
+        renderCard(signInStubClient());
 
         expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Sign in");
     });
 
     it("submits credentials and navigates on success", async () => {
-        const client = stubClient();
+        const client = signInStubClient();
         const { nav } = renderCard(client);
 
         fireEvent.change(screen.getByLabelText("Email"), { target: { value: "a@b.co" } });
@@ -81,7 +65,7 @@ describe(SignInCard, () => {
     });
 
     it("shows a validation error for an empty email", async () => {
-        renderCard(stubClient());
+        renderCard(signInStubClient());
 
         fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 

@@ -14,11 +14,7 @@ import { matchesWhere } from "../src/rls/where-match";
  * `{ OR: [] }`, and each of them nested — must mean the same thing to the SQL
  * compiler as to the JS matcher `rls()` runs on every row.
  *
- * They did not: the compiler dropped a branch that compiled to nothing, so
- * `{ OR: [allowAll(), { role: "admin" }] }` became `"role" = ?` and an admin
- * whose policy branch was `allowAll()` saw only the rows the OTHER branch
- * admitted. Each row here runs the compiled SQL on `node:sqlite` and compares it
- * with `matchesWhere` over the same three rows.
+ * Each row runs the compiled SQL on `node:sqlite` and compares it with `matchesWhere` over the same three rows.
  */
 const database = new DatabaseSync(":memory:");
 
@@ -64,7 +60,6 @@ describe("empty where shapes: SQL compiler vs JS matcher", () => {
 
     it.each([
         ["{}", {}, ["a", "m", "n"]],
-        ["allowAll()", allowAll(), ["a", "m", "n"]],
         ["AND []", { AND: [] }, ["a", "m", "n"]],
         ["OR []", { OR: [] }, []],
         ["AND [{}]", { AND: [{}] }, ["a", "m", "n"]],

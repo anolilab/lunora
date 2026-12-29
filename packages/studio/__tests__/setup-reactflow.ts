@@ -18,16 +18,8 @@ import { configure } from "@testing-library/react";
 // Testing Library's 1s default to mount under parallel-test contention (and
 // v8-coverage instrumentation), so `findBy`/`waitFor` get more headroom.
 //
-// Deliberately NOT keyed on CI. The previous version gave 5s under CI and kept
-// "the snappy default for fast feedback" locally, which has it backwards: CI is
-// a dedicated runner, while `pnpm run test` locally fans 108 tasks across a
-// machine that is also running an editor and a browser. Local is the more
-// contended environment and had the tighter budget — these `findByTestId` calls
-// were failing at 4.2s and 6.5s against a 1s limit, on a machine where they pass
-// instantly in isolation.
-//
-// The timeout only bounds how long a PASSING query waits, so the headroom costs
-// nothing when the suite is healthy.
+// Deliberately not keyed on CI: a local parallel run is the more contended one. The timeout only bounds how
+// long a passing query waits, so the headroom costs nothing when the suite is healthy.
 configure({ asyncUtilTimeout: 5000 });
 
 /* eslint-disable class-methods-use-this -- no-op DOM stub: ResizeObserver methods intentionally do nothing */
@@ -137,27 +129,11 @@ for (const methodName of ["scroll", "scrollBy", "scrollTo"] as const) {
 // per run. The studio's chart tests assert on rendered output, not pixel
 // geometry, so a consistent non-zero rect keeps them quiet without changing
 // what the tests actually verify.
-// Capture the native implementation before overwriting it. A plain method
-// reference (`proto.getBoundingClientRect`) trips `@typescript-eslint/unbound
-// -method`, and `.bind()` fixes lint but changes the receiver to the prototype
-// object itself, which jsdom's native implementation rejects (`… called on an
-// object that is not a valid instance of Element`). Reading the property
-// descriptor keeps the original `this`-forwarding `.call` semantics intact.
-const originalGetBoundingClientRect = ((): ((this: Element) => DOMRect) => {
-    let descriptor: PropertyDescriptor | undefined;
-    let cursor: unknown = globalThis.Element.prototype;
-
-    while (descriptor === undefined && typeof cursor === "object" && cursor !== null) {
-        descriptor = Object.getOwnPropertyDescriptor(cursor, "getBoundingClientRect");
-        cursor = Object.getPrototypeOf(cursor);
-    }
-
-    return descriptor?.value as (this: Element) => DOMRect;
-})();
+// Read through `Reflect`: a plain method reference trips `unbound-method`, and `.bind()` would make the
+// prototype the receiver, which jsdom rejects as not an Element.
+const originalGetBoundingClientRect = Reflect.get(globalThis.Element.prototype, "getBoundingClientRect");
 
 (globalThis.Element.prototype as any).getBoundingClientRect = function getBoundingClientRect(): DOMRect {
-    // Delegate to the original for the window-like/foreign-element cases that
-    // already have a real implementation (none under jsdom, but defensive).
     const original = originalGetBoundingClientRect.call(this);
 
     if (original.width === 0 && original.height === 0) {

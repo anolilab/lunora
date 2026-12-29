@@ -50,6 +50,13 @@ type CommandBody<TOptions extends Record<string, unknown>, TData> = (context: Co
  */
 type CommandHandler<TOptions extends Record<string, unknown>> = CommandExecute<Toolbox<Console, TOptions>>;
 
+/** Log why a command failed and return the same reason on its result, so `--format json` carries it. */
+const failure = (logger: Logger, error: string, code: number): { code: number; error: string } => {
+    logger.error(error);
+
+    return { code, error };
+};
+
 /**
  * Write the `--format json` envelope — the single serialization point for every
  * command. Nothing is written in `pretty` mode, and nothing when the command
@@ -79,12 +86,7 @@ const defineHandler =
     <TOptions extends Record<string, unknown>, TData = never>(body: CommandBody<TOptions, TData>): CommandExecute<Toolbox<Console, TOptions>> =>
     async (toolbox) => {
         const logger = createLogger();
-        // Before the body runs, and before anything is logged: an unreadable
-        // `--format` leaves every decision below (what goes on stdout, where the
-        // progress lines land) unanswerable, and it is the invocation that is
-        // wrong — the same exit 2 a bad flag has always produced. Every
-        // `--format` is declared `type: String`, so cerebro hands over a string
-        // or nothing.
+        // Parsed before the body logs anything, since it decides what goes to stdout; an unreadable one is a usage error.
         const parsed = parseOutputFormat(toolbox.commandName, (toolbox.options as { format?: string }).format);
 
         if ("error" in parsed) {
@@ -127,13 +129,11 @@ const defineHandler =
             // `cli.ts` gives an error that escapes cerebro itself. Anything else
             // logs the bare message.
             logger.error(isLunoraError(error) || findSolutionByMessage(message) !== undefined ? renderLunoraError(error) : message);
-            // The hint block is for a human; a `--format json` consumer gets the
-            // same failure as the envelope it can parse. Without this a thrown
-            // error left stdout empty and the reason only in prose on stderr.
+            // A `--format json` consumer gets the failure as an envelope it can parse; the hint block is for humans.
             emitDocument(format, { code, error: message });
             toolbox.process.exit(code);
         }
     };
 
-export { defineHandler };
+export { defineHandler, failure };
 export type { CommandHandler };

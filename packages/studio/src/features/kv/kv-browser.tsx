@@ -1,25 +1,19 @@
 import type { KvNamespaceSummary } from "@lunora/client";
+import type { LunoraAdminClient } from "@lunora/client/admin";
 import type { ReactElement } from "react";
-import { useEffect, useState } from "react";
 
 import { Card, CardContent } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
+import { Icon } from "../../components/ui/icon";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
-import useStudioClient from "../../hooks/use-studio-client";
+import useSelectableList from "../../hooks/use-selectable-list";
 import { useT } from "../../i18n/i18n-context";
-import { errorMessage, fireAndForget } from "../../lib/internal";
 import KvKeyList from "./kv-key-list";
 
-interface KvBrowserProps {
-    /**
-     * Load the worker's registered KV namespaces. Defaults to
-     * `client.listKvNamespaces`, which hits the admin-gated
-     * `GET /_lunora/admin/kv/namespaces` endpoint — so the panel works out of
-     * the box under `<LunoraProvider>`, provided the worker is built with a
-     * `kvIntrospector` and `adminToken`.
-     */
-    readonly loadNamespaces?: () => Promise<KvNamespaceSummary[]>;
-}
+/** Registered namespaces, from the admin-gated endpoint; needs a worker built with `kvIntrospector` and `adminToken`. */
+const listNamespaces = (client: LunoraAdminClient): Promise<KvNamespaceSummary[]> => client.listKvNamespaces();
+
+const bindingOf = (namespace: KvNamespaceSummary): string => namespace.binding;
 
 /**
  * Read-write **KV namespace browser**. Lists every Workers KV namespace the
@@ -27,41 +21,9 @@ interface KvBrowserProps {
  * namespace's keys and value editor live in `KvKeyList` / `KvValueEditor`, each
  * keyed on its identity so a selection change remounts (and resets) it.
  */
-export const KvBrowser = ({ loadNamespaces }: KvBrowserProps = {}): ReactElement => {
-    const client = useStudioClient();
+const KvBrowser = (): ReactElement => {
     const t = useT();
-
-    const [namespaces, setNamespaces] = useState<KvNamespaceSummary[] | null>(null);
-    const [nsError, setNsError] = useState<null | string>(null);
-    const [selectedNs, setSelectedNs] = useState<null | string>(null);
-
-    // Load the namespace list on mount.
-    useEffect(() => {
-        const token = { cancelled: false };
-
-        fireAndForget(
-            (async (): Promise<void> => {
-                try {
-                    const result = await (loadNamespaces ?? (() => client.listKvNamespaces()))();
-
-                    if (!token.cancelled) {
-                        setNamespaces(result);
-                        setNsError(null);
-                        setSelectedNs((current) => current ?? result[0]?.binding ?? null);
-                    }
-                } catch (error_) {
-                    if (!token.cancelled) {
-                        setNamespaces(null);
-                        setNsError(errorMessage(error_));
-                    }
-                }
-            })(),
-        );
-
-        return () => {
-            token.cancelled = true;
-        };
-    }, [client, loadNamespaces]);
+    const { error: nsError, items: namespaces, selected: selectedNs, setSelected: setSelectedNs } = useSelectableList(listNamespaces, bindingOf);
 
     const onSelectNs = (event: React.MouseEvent<HTMLTableRowElement>): void => {
         setSelectedNs(event.currentTarget.dataset.ns ?? null);
@@ -78,19 +40,7 @@ export const KvBrowser = ({ loadNamespaces }: KvBrowserProps = {}): ReactElement
             {namespaces !== null && namespaces.length === 0 && (
                 <EmptyState
                     description={t("Add a kv_namespaces binding to wrangler.jsonc — it appears here automatically, no wiring needed.")}
-                    icon={
-                        <svg
-                            aria-hidden="true"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={1.6}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="M5 5h14v4H5V5Zm0 5h14v4H5v-4Zm0 5h14v4H5v-4Z" />
-                        </svg>
-                    }
+                    icon={<Icon d="M5 5h14v4H5V5Zm0 5h14v4H5v-4Zm0 5h14v4H5v-4Z" />}
                     testId="kv-empty"
                     title={t("No KV namespaces.")}
                 />
@@ -128,4 +78,4 @@ export const KvBrowser = ({ loadNamespaces }: KvBrowserProps = {}): ReactElement
     );
 };
 
-export type { KvBrowserProps };
+export default KvBrowser;

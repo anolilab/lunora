@@ -5,37 +5,8 @@ import type { ExecutionContextLike, ResolvedIdentity } from "../src/create-worke
 import { createWorker } from "../src/create-worker";
 import type { IdentityContractLike, IdentityResolver } from "../src/identity-resolvers";
 import { composeIdentityResolvers, routeIdentityResolvers } from "../src/identity-resolvers";
-import type { ShardNamespaceLike } from "../src/resolve-shard";
-
-interface ShardSpy {
-    calls: { request: Request; shardKey: string }[];
-    namespace: ShardNamespaceLike;
-    response: Response;
-}
-
-const createShardSpy = (response = new Response("ok", { status: 200 })): ShardSpy => {
-    const calls: { request: Request; shardKey: string }[] = [];
-    const spy = { calls, response } as ShardSpy;
-
-    spy.namespace = {
-        get: (id) => {
-            const shardKey = (id as { __name: string }).__name;
-
-            return {
-                fetch: async (request: Request) => {
-                    calls.push({ request, shardKey });
-
-                    return spy.response;
-                },
-            };
-        },
-        idFromName: (name) => {
-            return { __name: name };
-        },
-    };
-
-    return spy;
-};
+import type { ShardSpy } from "./helpers/shard-spy";
+import { createShardSpy } from "./helpers/shard-spy";
 
 const fakeContext: ExecutionContextLike = {
     passThroughOnException: () => undefined,

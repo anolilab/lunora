@@ -265,19 +265,8 @@ class DurableStreamRunner {
 
             request.sink.fail(failureOf(body));
         } finally {
-            // Sweep on EVERY attach, not only on the branch that claims a new
-            // run: joining a live run, replaying a terminal transcript and
-            // resuming an interrupted one all returned before the old sweep
-            // site, so a shard whose streaming settled into those (or stopped
-            // starting runs at all) kept every expired transcript forever,
-            // whatever its retention was set to.
-            //
-            // AFTER the attach, deliberately. The sweep deletes on
-            // `startedAt + ttlMs`, so running it first would delete the very
-            // transcript an expired-but-replayable resume is about to read — a
-            // replay that works today would start returning nothing. `trim` is
-            // itself throttled, so this costs a clock read on all but one
-            // attach per GC interval.
+            // Sweep on every attach (not only a new run), AFTER it: the sweep deletes on `startedAt + ttlMs`,
+            // so running first would erase the transcript an expired-but-replayable resume is about to read.
             this.trim(this.sql());
         }
     }
@@ -286,11 +275,6 @@ class DurableStreamRunner {
     public detach(runKey: string, sink: DurableStreamSink): void {
         this.draining.delete(sink);
         this.runs.get(runKey)?.sinks.delete(sink);
-    }
-
-    /** Whether a run is currently producing on this instance. */
-    public isLive(runKey: string): boolean {
-        return this.runs.has(runKey);
     }
 
     /** The attach state machine proper — see {@link DurableStreamRunner.attach}, which owns its failure path. */

@@ -13,11 +13,6 @@
  * 4. Merges results via a {@link MergeStrategy} — `concat`, `sum`,
  * `topK`, or `first`. All four are serializable from the wire so the
  * client (or codegen) can describe the merge without sending closures.
- *
- * The DO-storage-backed routing table the plan describes is hidden behind
- * the {@link ShardRegistry} interface — we ship a static implementation
- * (`createStaticShardRegistry`) here and leave the DO/KV-backed registry
- * for a follow-up once codegen opts schemas into cross-shard call sites.
  */
 import { toErrorBody } from "@lunora/errors";
 import type { RankDirection as RankPageDirection, RankPageRow, RankPageRowKey as RankPageKey, ShardRankPageResult } from "@lunora/shard-engine";
@@ -310,16 +305,6 @@ interface ShardRankOutcome {
     shardKey: string;
 }
 
-/*
- * The shard-local rank-page wire types — `RankPageKey` (per-row sort key, byte-
- * identical to the companion's `ORDER BY __partition__, __sort_k<i>__, __id__`),
- * `RankPageRow`, `RankPageDirection`, and `ShardRankPageResult` — are owned by
- * `@lunora/do` (which writes the rank companion the keys mirror) and imported at
- * the top of this file, so this cross-package wire contract has a single source
- * of truth instead of two structurally-identical copies that can silently drift.
- * They are re-exported below under the same `@lunora/runtime` public names.
- */
-
 /**
  * Cross-shard ranked-pagination request. Like {@link RankFanOutRequest} there's
  * no caller-supplied merge — the merge is the fixed k-way merge by the rank-key
@@ -435,7 +420,7 @@ interface QueryCoordinator {
      * The opaque `continueCursor` is a composite of per-shard cursors so the
      * next page resumes each shard strictly-after the last row the global page
      * consumed from it — pages never drop or duplicate a row at a shard
-     * boundary. The cross-shard `rankPage()` path (PLAN5 §7.1 / PLAN2 #3).
+     * boundary.
      */
     orchestrateRankPage: (namespace: ShardNamespaceInput, request: RankPageFanOutRequest) => Promise<RankPageFanOutResult>;
 
@@ -1246,23 +1231,25 @@ const rollUpImport = (results: ReadonlyArray<ShardRpcOutcome>): ImportFanOutResu
             inserted[table] = (inserted[table] ?? 0) + count;
         }
 
-        const payloadErrors = payload?.errors;
+        const shardErrors = Array.isArray(payload?.errors)
+            ? (payload.errors as ReadonlyArray<{ code: string; line: number; message: string; table: string }>)
+            : [];
+        const shardConflicts = payload?.conflicts ?? 0;
+        const shardDeleted = payload?.deleted ?? 0;
+        const shardReplaced = payload?.replaced ?? 0;
 
-        if (Array.isArray(payloadErrors)) {
-            errors.push(...(payloadErrors as ReadonlyArray<{ code: string; line: number; message: string; table: string }>));
-        }
-
-        conflicts += payload?.conflicts ?? 0;
-        deleted += payload?.deleted ?? 0;
-        replaced += payload?.replaced ?? 0;
+        errors.push(...shardErrors);
+        conflicts += shardConflicts;
+        deleted += shardDeleted;
+        replaced += shardReplaced;
 
         shards.push({
             result: {
-                conflicts: payload?.conflicts ?? 0,
-                deleted: payload?.deleted ?? 0,
-                errors: payload?.errors ?? [],
+                conflicts: shardConflicts,
+                deleted: shardDeleted,
+                errors: shardErrors,
                 inserted: shardInserted,
-                replaced: payload?.replaced ?? 0,
+                replaced: shardReplaced,
             },
             shardKey: result.shardKey,
         });
@@ -1290,11 +1277,7 @@ type ShardRpcOutcome = ShardRpcError | ShardRpcOk;
 
 /**
  * Per-shard RPC inputs that are identical across an entire fan-out — body,
- * headers, URL. The cross-shard-fanout bench surfaced that callOneShard was
- * paying `JSON.stringify(body)` and `{...headers}` once per shard, even
- * though every shard in a fan-out receives the same payload. Precomputing
- * them once in `runBoundedFanOut` and threading them through saves N-1
- * stringifications + spreads at N = 64.
+ * headers, URL. Body and headers are precomputed once per fan-out.
  */
 interface PreparedShardRpc {
     readonly body: string;
@@ -1375,13 +1358,7 @@ const callOneShard = async (namespace: ShardNamespaceInput, shardKey: string, pr
 
     const timeoutPromise = new Promise<ShardRpcError>((resolve) => {
         timeoutId = setTimeout(() => {
-            try {
-                controller.abort();
-            } catch {
-                // AbortController.abort() is documented as safe, but guard
-                // against runtime stubs that throw — the timeout error still
-                // needs to propagate.
-            }
+            controller.abort();
 
             resolve({ code: "SHARD_TIMEOUT", kind: "err", message: `shard "${shardKey}" timed out after ${String(timeoutMs)}ms`, shardKey, timedOut: true });
         }, timeoutMs);
@@ -1399,16 +1376,9 @@ const callOneShard = async (namespace: ShardNamespaceInput, shardKey: string, pr
             const response = await stub.fetch(forwarded);
 
             if (!response.ok) {
-                // A shard's refusal is a VERDICT, and the status alone does not
-                // carry it: `CDC_TIMELINE_FORKED`, `CDC_LOG_TRIMMED` and
-                // `CDC_PAYLOAD_COMPACTED` are all 409 and demand three different
-                // things of the caller. The shard already shaped the envelope
-                // with the same `toErrorBody` this function's catch below uses
-                // (`ShardDO.errorToResponse`), so the code is catalogued and the
-                // message is redacted before it ever reaches this hop — echoing
-                // both is the documented contract of {@link ShardError.code},
-                // which read off the status alone was true on the throw path and
-                // false on this one.
+                // A shard's refusal is a verdict the status alone does not carry (three CDC codes are all 409),
+                // so echo its code and message. The shard built the envelope with `toErrorBody`, so both are
+                // catalogued and redacted.
                 const envelope = await readShardErrorEnvelope(response);
                 const status = `shard "${shardKey}" returned ${String(response.status)}`;
 
@@ -1427,10 +1397,7 @@ const callOneShard = async (namespace: ShardNamespaceInput, shardKey: string, pr
 
             return { kind: "ok", shardKey, value };
         } catch (error: unknown) {
-            // Shape it the way every other error leaving this runtime is shaped.
-            // `fanOut` reports failures as DATA — the envelope is `Response.json`-ed
-            // to the caller — so a raw `error.message` here would echo whatever the
-            // shard (or the platform beneath it) put in a throw. `toErrorBody`
+            // The envelope reaches the caller as data, so a raw `error.message` could leak; `toErrorBody`
             // echoes a catalogued `LunoraError` and redacts everything else.
             const { body } = toErrorBody(error, { fallbackCode: "INTERNAL", redactedMessage: "shard call failed" });
 
@@ -1743,20 +1710,11 @@ const mergeRank = (values: ReadonlyArray<unknown>): RankMergeResult => {
     let before = 0;
     let total = 0;
 
-    for (const v of values) {
-        if (v === null || typeof v !== "object") {
-            continue;
-        }
+    for (const value of values) {
+        const counts = readRankCounts(value);
 
-        const payload = v as { before?: unknown; total?: unknown };
-
-        if (typeof payload.before === "number" && Number.isFinite(payload.before)) {
-            before += payload.before;
-        }
-
-        if (typeof payload.total === "number" && Number.isFinite(payload.total)) {
-            total += payload.total;
-        }
+        before += counts.before;
+        total += counts.total;
     }
 
     return { position: before + 1, total };
@@ -2371,9 +2329,5 @@ export type {
     ShardTrafficFanOutRequest,
     ShardTrafficFanOutResult,
 };
-// The shard-local rank-page wire types are owned by `@lunora/do` and re-exported
-// here for consumers. Kept as a type-only `import` + `export` (not `export…from`)
-// on purpose: `@lunora/do` is a type-only dev dependency, so a real re-export
-// edge would pull it into the runtime's production dependency graph.
-// eslint-disable-next-line unicorn/prefer-export-from -- keep @lunora/do a type-only dev dep; no runtime re-export edge
+// eslint-disable-next-line unicorn/prefer-export-from -- the names are also used locally, imported from @lunora/shard-engine under aliases
 export type { RankPageDirection, RankPageKey, RankPageRow, ShardRankPageResult };

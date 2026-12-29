@@ -14,19 +14,6 @@ const makePreloaded = (): Preloaded<{ items: string[] }> => {
 };
 
 describe("serializePreloaded", () => {
-    it("round-trips a Preloaded token through JSON.parse(JSON.stringify(...))", () => {
-        expect.assertions(1);
-
-        const preloaded = makePreloaded();
-
-        // Asserting the explicit JSON round-trip is the point of this test —
-        // structuredClone would defeat it by not exercising serialization.
-        // eslint-disable-next-line unicorn/prefer-structured-clone -- intentional JSON round-trip assertion.
-        const roundTripped = JSON.parse(JSON.stringify(preloaded));
-
-        expect(roundTripped).toEqual(preloaded);
-    });
-
     it("round-trips through serializePreloaded -> deserializePreloaded", () => {
         expect.assertions(1);
 

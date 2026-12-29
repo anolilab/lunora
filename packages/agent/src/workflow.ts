@@ -115,7 +115,7 @@ const compileAgentWorkflow = (
             // first run, not when the Worker evaluates the generated class that wraps this.
             const [
                 { runAgentLoop },
-                { createAgentGenerate, createCompact, createEpisodeExtract, createGraphExtract, createStreamGenerate },
+                { createAgentGenerate, createCompact, createEpisodeExtract, createGraphExtract },
                 { default: resolveAgentRun },
                 { otlpTelemetry },
             ] = await Promise.all([import("./agent-loop"), import("./generate"), import("./resolve-run"), import("./telemetry/otlp")]);
@@ -128,41 +128,21 @@ const compileAgentWorkflow = (
 
             return runAgentLoop({
                 agent: runtimeAgent,
-                // Automatic history compaction. Dormant unless the agent declares
-                // a `compaction` config; the loop gates on it, so any other agent
-                // takes the byte-identical no-compaction path.
+                // The loop gates each optional seam on the agent's config; graph and episodic extraction also need an owner.
                 compact: createCompact(),
                 env: context.env,
                 exports: context.exports,
                 exportName,
-                // Run-end graph extraction. Dormant unless the agent declares a
-                // `kind: "graph"` memory source AND the run carries an owner — the
-                // loop gates on both, so a semantic-only agent takes the
-                // byte-identical no-extraction path.
                 extractGraph: createGraphExtract(),
-                // Run-end episode recording. Dormant unless the agent declares a
-                // `kind: "episodic"` memory source AND the run carries an owner —
-                // the loop gates on both, so any other agent is byte-identical.
                 extractEpisode: createEpisodeExtract(),
                 generate: createAgentGenerate(runtimeAgent, context.env),
                 instanceId: context.event.instanceId,
                 params: context.params,
                 paths: options?.paths ?? DEFAULT_AGENT_FUNCTION_PATHS,
-                // Deliberately NOT `context.run`: it forwards no identity (so an
-                // owner-gated thread read would come back empty and the model
-                // would answer blind), and it numbers its calls as replay-dedup
-                // ids, which a body like this one — most of its dispatches sit
-                // inside memoized `step.do` callbacks — renumbers on every
-                // replay. The host's injected `fetch` rides along — a runner
-                // built here would otherwise fall back to a global that may be
-                // the wrong transport, or absent entirely. See `resolve-run.ts`.
+                // Not `context.run`: it forwards no identity (owner-gated reads come back empty) and its
+                // replay-dedup ids shift when memoized steps skip calls. See `resolve-run.ts`.
                 run: resolveAgentRun(context.params.owner, context.env, context.fetchImpl),
                 step: context.step,
-                // The streaming seam is wired and ready, but stays dormant until a
-                // live token sink is threaded onto the run (a follow-up wires
-                // `onTokenDelta` to the stream transport). With no sink the loop
-                // takes the byte-identical non-streaming `generate` path.
-                streamGenerate: createStreamGenerate(runtimeAgent, context.env),
             });
         },
         name: agent.name ?? agentDefaultName(exportName),

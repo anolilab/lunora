@@ -22,16 +22,10 @@ export * from "../core";
  * ```
  */
 
-// Verification + invitation screens.
 export { default as AcceptInvitationCard } from "./AcceptInvitationCard.svelte";
-// Plugin cards.
 export { default as AdminUsersCard } from "./AdminUsersCard.svelte";
-// Auth cards.
 export { default as AnonymousButton } from "./AnonymousButton.svelte";
-
-// Account + settings cards.
 export { default as AppearanceCard } from "./AppearanceCard.svelte";
-// Primitives.
 export { default as AuthCard } from "./AuthCard.svelte";
 export { default as AuthDivider } from "./AuthDivider.svelte";
 export { default as AuthLink } from "./AuthLink.svelte";
@@ -62,8 +56,6 @@ export { default as FormBanner } from "./FormBanner.svelte";
 export { default as ImpersonationBanner } from "./ImpersonationBanner.svelte";
 export { default as LinkedAccountsCard } from "./LinkedAccountsCard.svelte";
 export { default as MagicLinkCard } from "./MagicLinkCard.svelte";
-
-// Organization cards.
 export { default as MembersCard } from "./MembersCard.svelte";
 export { default as MultiSessionCard } from "./MultiSessionCard.svelte";
 export { default as OneTap } from "./OneTap.svelte";
@@ -88,7 +80,6 @@ export { default as SubmitButton } from "./SubmitButton.svelte";
 export { default as TeamsCard } from "./TeamsCard.svelte";
 export { default as TwoFactorCard } from "./TwoFactorCard.svelte";
 export { default as TwoFactorSetupCard } from "./TwoFactorSetupCard.svelte";
-// The signed-in user's chrome.
 export { default as UserAvatar } from "./UserAvatar.svelte";
 export { default as UserButton } from "./UserButton.svelte";
 export { default as UserInvitationsCard } from "./UserInvitationsCard.svelte";

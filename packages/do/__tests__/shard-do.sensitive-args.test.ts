@@ -1,4 +1,4 @@
-import type { LogEventInput } from "@lunora/observability";
+import type { LogEvent } from "@lunora/observability";
 import { readRequestLog, SENSITIVE_ARG_MASK } from "@lunora/observability";
 import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
 import { encodeWire } from "@lunora/wire";
@@ -8,6 +8,7 @@ import type { SpanEvent } from "../../../shared/span-event";
 import type { SensitiveScope, ShardDOState, TelemetrySink } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import createSqliteExec from "./_helpers/node-sqlite";
+import makeState from "./_helpers/shard-state";
 
 /**
  * A `v.sensitive` argument is masked by what it IS, not what it is called. The
@@ -41,16 +42,6 @@ class SensitiveShard extends ShardDO {
         return functionPath.startsWith("vault:") ? new Set(["value"]) : new Set();
     }
 }
-
-const makeState = (database: ReturnType<typeof createSqliteExec>): ShardDOState => {
-    return {
-        acceptWebSocket() {},
-        getWebSockets() {
-            return [];
-        },
-        storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
-    };
-};
 
 const rpc = (functionPath: string, args: Record<string, unknown>): Request =>
     new Request("https://shard.internal/rpc", {
@@ -166,7 +157,7 @@ describe("shardDO request log masks v.sensitive arguments", () => {
  * `/rpc` dispatch threads in by value. `vault:hold` parks on a gate the test
  * controls, so two dispatches can be interleaved on one instance.
  */
-class TelemetryShard extends ShardDO {
+class TelemetryShard extends SensitiveShard {
     public sink: TelemetrySink = {};
 
     public captured: SensitiveScope | undefined;
@@ -326,14 +317,7 @@ class TelemetryShard extends ShardDO {
 
         return { ok: true };
     }
-
-    // eslint-disable-next-line class-methods-use-this -- test double: the marked names are fixed per path
-    protected override sensitiveArgNames(functionPath: string): ReadonlySet<string> {
-        return functionPath.startsWith("vault:") ? new Set(["value"]) : new Set();
-    }
 }
-
-const telemetryRpc = (functionPath: string, args: Record<string, unknown>): Request => rpc(functionPath, args);
 
 /** A request whose args go through the wire codec, the only way a byte value reaches a handler. */
 const wireRpc = (functionPath: string, args: Record<string, unknown>): Request =>
@@ -351,7 +335,7 @@ describe("shardDO scrubs a v.sensitive value from every record a dispatch writes
         expect.assertions(5);
 
         const database = createSqliteExec();
-        const logs: LogEventInput[] = [];
+        const logs: LogEvent[] = [];
         const spans: SpanEvent[] = [];
 
         try {
@@ -359,7 +343,7 @@ describe("shardDO scrubs a v.sensitive value from every record a dispatch writes
 
             shard.sink = { onLog: (event) => logs.push(event), onSpan: (span) => spans.push(span) };
 
-            await shard.fetch(telemetryRpc("vault:record", { label: "primary", value: SECRET }));
+            await shard.fetch(rpc("vault:record", { label: "primary", value: SECRET }));
 
             const charged = logs.find((event) => event.message === "charged");
             const wide = logs.find((event) => event.eventName === "lunora.dispatch");
@@ -379,14 +363,14 @@ describe("shardDO scrubs a v.sensitive value from every record a dispatch writes
         expect.assertions(2);
 
         const database = createSqliteExec();
-        const logs: LogEventInput[] = [];
+        const logs: LogEvent[] = [];
 
         try {
             const shard = new TelemetryShard(makeState(database), {});
 
             shard.sink = { onLog: (event) => logs.push(event), onSpan: () => undefined };
 
-            await shard.fetch(telemetryRpc("vault:fields", { label: "primary", value: SECRET }));
+            await shard.fetch(rpc("vault:fields", { label: "primary", value: SECRET }));
 
             const named = logs.find((event) => event.message === "named");
 
@@ -401,14 +385,14 @@ describe("shardDO scrubs a v.sensitive value from every record a dispatch writes
         expect.assertions(3);
 
         const database = createSqliteExec();
-        const logs: LogEventInput[] = [];
+        const logs: LogEvent[] = [];
 
         try {
             const shard = new TelemetryShard(makeState(database), {});
 
             shard.sink = { onLog: (event) => logs.push(event), onSpan: () => undefined };
 
-            await shard.fetch(telemetryRpc("vault:composed", { label: "primary", value: { "ops-mailbox": 1 } }));
+            await shard.fetch(rpc("vault:composed", { label: "primary", value: { "ops-mailbox": 1 } }));
 
             const rejected = logs.find((event) => event.message.startsWith("rejected"));
 
@@ -420,38 +404,21 @@ describe("shardDO scrubs a v.sensitive value from every record a dispatch writes
         }
     });
 
-    it("masks a key of a marked object written as a plain log message", async () => {
+    it.each([
+        { path: "vault:message", title: "masks a key of a marked object written as a plain log message" },
+        { path: "vault:event", title: "masks a key of a marked object used as an event name, in the logs" },
+    ])("$title", async ({ path }) => {
         expect.assertions(2);
 
         const database = createSqliteExec();
-        const logs: LogEventInput[] = [];
+        const logs: LogEvent[] = [];
 
         try {
             const shard = new TelemetryShard(makeState(database), {});
 
             shard.sink = { onLog: (event) => logs.push(event), onSpan: () => undefined };
 
-            await shard.fetch(telemetryRpc("vault:message", { label: "primary", value: { "ops-mailbox": 1 } }));
-
-            expect(logs.length).toBeGreaterThan(0);
-            expect(JSON.stringify(logs)).not.toContain("ops-mailbox");
-        } finally {
-            database.close();
-        }
-    });
-
-    it("masks a key of a marked object used as an event name, in the logs", async () => {
-        expect.assertions(2);
-
-        const database = createSqliteExec();
-        const logs: LogEventInput[] = [];
-
-        try {
-            const shard = new TelemetryShard(makeState(database), {});
-
-            shard.sink = { onLog: (event) => logs.push(event), onSpan: () => undefined };
-
-            await shard.fetch(telemetryRpc("vault:event", { label: "primary", value: { "ops-mailbox": 1 } }));
+            await shard.fetch(rpc(path, { label: "primary", value: { "ops-mailbox": 1 } }));
 
             expect(logs.length).toBeGreaterThan(0);
             expect(JSON.stringify(logs)).not.toContain("ops-mailbox");
@@ -464,7 +431,7 @@ describe("shardDO scrubs a v.sensitive value from every record a dispatch writes
         expect.assertions(4);
 
         const database = createSqliteExec();
-        const logs: LogEventInput[] = [];
+        const logs: LogEvent[] = [];
         const spans: SpanEvent[] = [];
 
         try {
@@ -472,7 +439,7 @@ describe("shardDO scrubs a v.sensitive value from every record a dispatch writes
 
             shard.sink = { onLog: (event) => logs.push(event), onSpan: (span) => spans.push(span) };
 
-            await shard.fetch(telemetryRpc("vault:serialize", { label: "primary", value: TRICKY }));
+            await shard.fetch(rpc("vault:serialize", { label: "primary", value: TRICKY }));
 
             const sent = logs.find((event) => event.message.startsWith("sent "));
             const serialize = spans.find((span) => span.name === "serialize");
@@ -496,7 +463,7 @@ describe("shardDO scrubs a v.sensitive value from every record a dispatch writes
         try {
             const shard = new TelemetryShard(makeState(database), {});
 
-            await shard.fetch(telemetryRpc("vault:fail", { label: "primary", value: SECRET }));
+            await shard.fetch(rpc("vault:fail", { label: "primary", value: SECRET }));
 
             const root = shard["spans"].entries().find((span) => span.dispatch === true);
 
@@ -511,7 +478,7 @@ describe("shardDO scrubs a v.sensitive value from every record a dispatch writes
         expect.assertions(3);
 
         const database = createSqliteExec();
-        const logs: LogEventInput[] = [];
+        const logs: LogEvent[] = [];
 
         try {
             const shard = new TelemetryShard(makeState(database), {});
@@ -522,10 +489,10 @@ describe("shardDO scrubs a v.sensitive value from every record a dispatch writes
             });
             shard.sink = { onLog: (event) => logs.push(event) };
 
-            const first = shard.fetch(telemetryRpc("vault:hold", { label: "first", note: "first saw", value: "first-secret-value" }));
+            const first = shard.fetch(rpc("vault:hold", { label: "first", note: "first saw", value: "first-secret-value" }));
             // The second dispatch runs to completion while the first is parked, and
             // quotes the first's value in its own text: it must come through intact.
-            await shard.fetch(telemetryRpc("vault:hold", { label: "second", note: "second saw first-secret-value and", value: "second-secret-value" }));
+            await shard.fetch(rpc("vault:hold", { label: "second", note: "second saw first-secret-value and", value: "second-secret-value" }));
             openFirst();
             await first;
 
@@ -544,14 +511,14 @@ describe("shardDO scrubs a v.sensitive value from every record a dispatch writes
         expect.assertions(2);
 
         const database = createSqliteExec();
-        const logs: LogEventInput[] = [];
+        const logs: LogEvent[] = [];
 
         try {
             const shard = new TelemetryShard(makeState(database), {});
 
             shard.sink = { onLog: (event) => logs.push(event) };
 
-            await shard.fetch(telemetryRpc("vault:compose", { child: "child-secret-value", value: SECRET }));
+            await shard.fetch(rpc("vault:compose", { child: "child-secret-value", value: SECRET }));
 
             const line = logs.find((event) => event.message.startsWith("child saw"));
 
@@ -566,14 +533,14 @@ describe("shardDO scrubs a v.sensitive value from every record a dispatch writes
         expect.assertions(3);
 
         const database = createSqliteExec();
-        const logs: LogEventInput[] = [];
+        const logs: LogEvent[] = [];
 
         try {
             const shard = new TelemetryShard(makeState(database), {});
 
             shard.sink = { onLog: (event) => logs.push(event) };
 
-            await shard.fetch(telemetryRpc("vault:retain", { label: "primary", value: SECRET }));
+            await shard.fetch(rpc("vault:retain", { label: "primary", value: SECRET }));
 
             shard.retained?.info(`late ${SECRET}`, { label: "primary", value: SECRET });
 
@@ -605,7 +572,7 @@ describe("shardDO scrubs a marked value that a validator transforms before the h
         expect.assertions(5);
 
         const database = createSqliteExec();
-        const logs: LogEventInput[] = [];
+        const logs: LogEvent[] = [];
         const spans: SpanEvent[] = [];
 
         try {
@@ -613,7 +580,7 @@ describe("shardDO scrubs a marked value that a validator transforms before the h
 
             shard.sink = { onLog: (event) => logs.push(event), onSpan: (span) => spans.push(span) };
 
-            await shard.fetch(telemetryRpc("vault:normalize", { label: "primary", value: "  Hunter2-Token  " }));
+            await shard.fetch(rpc("vault:normalize", { label: "primary", value: "  Hunter2-Token  " }));
 
             const normalized = logs.find((event) => event.message.startsWith("normalized"));
             const step = spans.find((span) => span.name === "step");
@@ -636,7 +603,7 @@ describe("lifecycle hooks run under the sensitive scope of their event", () => {
         expect.assertions(2);
 
         const database = createSqliteExec();
-        const logs: LogEventInput[] = [];
+        const logs: LogEvent[] = [];
 
         try {
             const shard = new LifecycleShard(makeState(database), {});
@@ -658,7 +625,7 @@ describe("run-as dispatches under the sensitive scope of their arguments", () =>
         expect.assertions(3);
 
         const database = createSqliteExec();
-        const logs: LogEventInput[] = [];
+        const logs: LogEvent[] = [];
 
         try {
             const shard = new TelemetryShard(makeState(database), { LUNORA_ADMIN_TOKEN: "run-as-admin" });
@@ -686,45 +653,30 @@ describe("run-as dispatches under the sensitive scope of their arguments", () =>
 });
 
 describe("shardDO masks a marked byte value in every form a handler logs it", () => {
-    it("masks a UTF-8 byte value passed straight to the logger, instead of writing its numeric indices", async () => {
+    it.each([
+        {
+            indices: "104,117,110",
+            title: "masks a UTF-8 byte value passed straight to the logger, instead of writing its numeric indices",
+            value: new TextEncoder().encode(SECRET),
+        },
+        { indices: "255,104", title: "masks a non-UTF-8 byte value passed straight to the logger", value: RAW_SECRET_BYTES },
+    ])("$title", async ({ indices, value }) => {
         expect.assertions(2);
 
         const database = createSqliteExec();
-        const logs: LogEventInput[] = [];
+        const logs: LogEvent[] = [];
 
         try {
             const shard = new TelemetryShard(makeState(database), {});
 
             shard.sink = { onLog: (event) => logs.push(event) };
 
-            await shard.fetch(wireRpc("vault:bytes", { value: new TextEncoder().encode(SECRET) }));
+            await shard.fetch(wireRpc("vault:bytes", { value }));
 
             const got = logs.find((event) => event.message.startsWith("got"));
 
             expect(got?.message).toBe(`got ${SENSITIVE_ARG_MASK}`);
-            expect(JSON.stringify(logs)).not.toContain("104,117,110");
-        } finally {
-            database.close();
-        }
-    });
-
-    it("masks a non-UTF-8 byte value passed straight to the logger", async () => {
-        expect.assertions(2);
-
-        const database = createSqliteExec();
-        const logs: LogEventInput[] = [];
-
-        try {
-            const shard = new TelemetryShard(makeState(database), {});
-
-            shard.sink = { onLog: (event) => logs.push(event) };
-
-            await shard.fetch(wireRpc("vault:bytes", { value: RAW_SECRET_BYTES }));
-
-            const got = logs.find((event) => event.message.startsWith("got"));
-
-            expect(got?.message).toBe(`got ${SENSITIVE_ARG_MASK}`);
-            expect(JSON.stringify(logs)).not.toContain("255,104");
+            expect(JSON.stringify(logs)).not.toContain(indices);
         } finally {
             database.close();
         }
@@ -734,7 +686,7 @@ describe("shardDO masks a marked byte value in every form a handler logs it", ()
         expect.assertions(2);
 
         const database = createSqliteExec();
-        const logs: LogEventInput[] = [];
+        const logs: LogEvent[] = [];
 
         try {
             const shard = new TelemetryShard(makeState(database), {});

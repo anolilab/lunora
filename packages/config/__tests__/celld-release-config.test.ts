@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 
 import type { CelldReleaseManifest, CelldReleaseOptions } from "../src/celld";
 import {
-    CELLD_RELEASE_BINDING_TYPES,
     celldConfigFromRelease,
     CelldReleaseConfigError,
     isReleaseAlias,
@@ -192,22 +191,5 @@ describe(isReservedReleaseAlias, () => {
         for (const label of RESERVED_RELEASE_ALIASES) {
             expect(isReleaseAlias(label)).toBe(true);
         }
-    });
-});
-
-describe("celld release binding types", () => {
-    it("lists the binding types a celld fleet runs", () => {
-        expect.assertions(1);
-
-        expect([...CELLD_RELEASE_BINDING_TYPES].toSorted((a, b) => a.localeCompare(b))).toStrictEqual([
-            "assets",
-            "d1",
-            "durable_object",
-            "kv",
-            "queue_consumer",
-            "queue_producer",
-            "r2",
-            "workflow",
-        ]);
     });
 });

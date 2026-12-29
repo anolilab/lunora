@@ -55,12 +55,6 @@ class RoomShard extends ShardDO {
     }
 }
 
-const flush = async (): Promise<void> => {
-    await new Promise((resolve) => {
-        setTimeout(resolve, 5);
-    });
-};
-
 describe("shardDO rooms on a relay", () => {
     const makeRig = (admitJoin: () => boolean = () => true) => {
         const { open, peers } = makeRelayRig((role, state, env) => new RoomShard(state, env, role === "owner" ? admitJoin : () => true));
@@ -91,7 +85,8 @@ describe("shardDO rooms on a relay", () => {
 
         await send({ topic: TOPIC, type: "whisper_subscribe" });
         await send({ data: encodeWire({ text: "hi" }), topic: TOPIC, type: "whisper" });
-        await flush();
+        // The owner forwards its broadcast to the relay without awaiting it.
+        await socket.untilFrames((frame) => frame.type === "whisper" && frame.topic === TOPIC);
 
         const message = owner.calls.find((call) => call.args["kind"] === "message");
 
@@ -107,24 +102,13 @@ describe("shardDO rooms on a relay", () => {
 
         await sendAsPeer({ topic: TOPIC, type: "whisper_subscribe" });
         await send({ topic: TOPIC, type: "whisper_subscribe" });
-        await flush();
+        // One relay-side pass serves every member, so once the peer has the frame the joiner was already considered.
+        await peer.untilFrames((frame) => frame.type === "whisper" && frame.topic === TOPIC);
 
         // The joiner's own `{ joined: "user-a" }` broadcast is skipped on its socket...
         expect(socket.frames.filter((frame) => frame.type === "whisper")).toHaveLength(0);
         // ...while the member who was already there receives it.
         expect(peer.frames.filter((frame) => frame.type === "whisper" && frame.topic === TOPIC)).toHaveLength(1);
-    });
-
-    it("keeps no per-socket state on the owner: a relay socket's stand-in is not retained between events", async () => {
-        expect.assertions(1);
-
-        const { owner, send } = makeRig();
-
-        await send({ topic: TOPIC, type: "whisper_subscribe" });
-        await flush();
-
-        // A relay socket can vanish without a close; nothing on the owner may wait for one.
-        expect(Object.keys(owner)).not.toContain("relayRoomProxies");
     });
 
     it("forwards a leave to the owner's onLeave and clears the relay membership", async () => {

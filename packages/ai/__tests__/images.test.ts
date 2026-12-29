@@ -93,13 +93,15 @@ describe("ai.images.generate", () => {
     });
 
     it("routes an openai slug through the OpenAI-compatible proxy when one is configured", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         await createAi({ env: { [AI_PROXY_URL_ENV]: "https://proxy.internal/v1" } }).images.generate({ model: "openai/dall-e-3", prompt: "x" });
         const call = generateImage.mock.calls[0]?.[0];
 
         expect(generateImage).toHaveBeenCalledTimes(1);
         expect(call?.model.provider).toBe("lunora-proxy.image");
+        // The proxy takes the full slug, as chat does.
+        expect(call?.model.modelId).toBe("openai/dall-e-3");
     });
 
     it("runs a Workers AI image id through the binding and normalises { image }", async () => {
@@ -186,14 +188,6 @@ describe("ai.images.generate", () => {
         expect(call?.model.config.url?.({ path: "/images/generations", modelId: "dall-e-3" })).toBe(
             "https://gateway.ai.cloudflare.com/v1/acct-123/explicit-gw/openai/images/generations",
         );
-    });
-
-    it("routes an openai slug through the proxy with the full slug, as chat does", async () => {
-        expect.assertions(1);
-
-        await createAi({ env: { [AI_PROXY_URL_ENV]: "https://proxy.internal/v1" } }).images.generate({ model: "openai/dall-e-3", prompt: "x" });
-
-        expect(generateImage.mock.calls[0]?.[0].model.modelId).toBe("openai/dall-e-3");
     });
 
     it("generates one Workers AI image per call for a count over one", async () => {

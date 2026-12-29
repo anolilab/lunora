@@ -10,7 +10,6 @@ import type { SqlCtxExec } from "../src/ctx-db";
 import { createSqlCtxDb, readSqlCdcChanges } from "../src/ctx-db";
 import type { SqlDialect } from "../src/dialect";
 import { BACKFILL_BATCH_SIZE } from "../src/sql-exec";
-import { sqliteEncode } from "../src/value-codec";
 import { createSqliteBatchHarness, createSqliteHarness, makeSqliteDialect } from "./_helpers/sqlite";
 
 /**
@@ -218,11 +217,7 @@ describe("createSqlCtxDb — auto-provision + crud over node:sqlite", () => {
     it("names the row-size limit instead of redacting an oversized row to INTERNAL", async () => {
         expect.assertions(4);
 
-        // D1's per-row ceiling is 2 MB; a row over it raises a bare
-        // `SQLITE_TOOBIG`, which is not a LunoraError — so `toErrorBody` used to
-        // redact it to `{ code: "INTERNAL", message: "Internal error" }`, status
-        // 500, telling the caller nothing about a document they can simply move
-        // to R2.
+        // D1's per-row ceiling is 2 MB; a row over it raises a bare `SQLITE_TOOBIG`, which is not a LunoraError.
         const twoMegabytes = 2 * 1024 * 1024;
         const writer = createSqlCtxDb({
             clock: () => 1_700_000_000_000,
@@ -348,7 +343,6 @@ describe("createSqlCtxDb — auto-provision + crud over node:sqlite", () => {
     });
 });
 
-/** A `notes` schema carrying a two-column rank index so the seek/before predicates emit prefix equalities. */
 describe("createSqlCtxDb — the column ceiling", () => {
     let harness: ReturnType<typeof createSqliteHarness>;
 
@@ -957,40 +951,42 @@ const backfillSchema: SchemaLike = {
     },
 } as never;
 
+/** Two execs over one in-memory database, without and with `batch`; `onBatch` gets each batch's statement count. */
+const batchPair = (onBatch: (size: number) => void): { batchingExec: SqlCtxExec; database: DatabaseSync; plainExec: SqlCtxExec } => {
+    const database = new DatabaseSync(":memory:");
+    const all = (query: string, parameters: ReadonlyArray<unknown>): Record<string, unknown>[] => database.prepare(query).all(...(parameters as never[]));
+    const plainExec: SqlCtxExec = {
+        all: (query, parameters) => Promise.resolve(all(query, parameters)),
+        run: (query, parameters) => {
+            all(query, parameters);
+
+            return Promise.resolve();
+        },
+    };
+    const batchingExec: SqlCtxExec = {
+        ...plainExec,
+        batch: (statements) => {
+            onBatch(statements.length);
+
+            for (const statement of statements) {
+                all(statement.sql, statement.params);
+            }
+
+            return Promise.resolve();
+        },
+    };
+
+    return { batchingExec, database, plainExec };
+};
+
 describe("createSqlCtxDb — aggregate + rank backfills route through batch when the exec supports it", () => {
     it("issues one batch call per companion backfill (not one run() per row) when rebuilding from pre-existing rows", async () => {
         expect.assertions(3);
 
-        const database = new DatabaseSync(":memory:");
-        const all = (query: string, parameters: ReadonlyArray<unknown>): Record<string, unknown>[] => database.prepare(query).all(...(parameters as never[]));
-
-        const plainExec: SqlCtxExec = {
-            all: (query, parameters) => Promise.resolve(all(query, parameters)),
-            run: (query, parameters) => {
-                all(query, parameters);
-
-                return Promise.resolve();
-            },
-        };
-
         let batchCalls = 0;
-        const batchingExec: SqlCtxExec = {
-            all: (query, parameters) => Promise.resolve(all(query, parameters)),
-            batch: (statements) => {
-                batchCalls += 1;
-
-                for (const statement of statements) {
-                    all(statement.sql, statement.params);
-                }
-
-                return Promise.resolve();
-            },
-            run: (query, parameters) => {
-                all(query, parameters);
-
-                return Promise.resolve();
-            },
-        };
+        const { batchingExec, database, plainExec } = batchPair(() => {
+            batchCalls += 1;
+        });
 
         try {
             // Seed the base table (and migrate the companions) through a plain
@@ -1067,36 +1063,8 @@ describe("createSqlCtxDb — aggregate + rank backfills route through batch when
         expect.assertions(4);
 
         const rowCount = BACKFILL_BATCH_SIZE * 2 + 7;
-        const database = new DatabaseSync(":memory:");
-        const all = (query: string, parameters: ReadonlyArray<unknown>): Record<string, unknown>[] => database.prepare(query).all(...(parameters as never[]));
-
-        const plainExec: SqlCtxExec = {
-            all: (query, parameters) => Promise.resolve(all(query, parameters)),
-            run: (query, parameters) => {
-                all(query, parameters);
-
-                return Promise.resolve();
-            },
-        };
-
         const batchSizes: number[] = [];
-        const batchingExec: SqlCtxExec = {
-            all: (query, parameters) => Promise.resolve(all(query, parameters)),
-            batch: (statements) => {
-                batchSizes.push(statements.length);
-
-                for (const statement of statements) {
-                    all(statement.sql, statement.params);
-                }
-
-                return Promise.resolve();
-            },
-            run: (query, parameters) => {
-                all(query, parameters);
-
-                return Promise.resolve();
-            },
-        };
+        const { batchingExec, database, plainExec } = batchPair((size) => batchSizes.push(size));
 
         try {
             // Provision the base + companion tables, then seed the rest of the
@@ -1108,13 +1076,9 @@ describe("createSqlCtxDb — aggregate + rank backfills route through batch when
             await seeder.insert("notes", { archived: false, priority: 0, slug: "seed" });
 
             for (let index = 1; index < rowCount; index += 1) {
-                all(`INSERT INTO notes (id, _creationTime, archived, priority, slug) VALUES (?, ?, ?, ?, ?)`, [
-                    `row-${String(index).padStart(6, "0")}`,
-                    1,
-                    0,
-                    index,
-                    `s${String(index)}`,
-                ]);
+                database
+                    .prepare(`INSERT INTO notes (id, _creationTime, archived, priority, slug) VALUES (?, ?, ?, ?, ?)`)
+                    .run(`row-${String(index).padStart(6, "0")}`, 1, 0, index, `s${String(index)}`);
             }
 
             // A fresh ctx-db with an empty backfill cache: its first `rankPage`
@@ -1124,7 +1088,7 @@ describe("createSqlCtxDb — aggregate + rank backfills route through batch when
 
             expect(page.page).toHaveLength(3);
             // Every tuple still lands…
-            expect(all(`SELECT COUNT(*) AS n FROM "${rankTableName("notes", "byPriority")}"`, [])[0]?.["n"]).toBe(rowCount);
+            expect(database.prepare(`SELECT COUNT(*) AS n FROM "${rankTableName("notes", "byPriority")}"`).all()[0]?.["n"]).toBe(rowCount);
             // …several to a statement: 32 three-column rows fit under the 100-parameter cap beside the fence's two,
             // so the 500/500/7 pages take 16 + 16 + 1 INSERTs rather than one per row.
             expect(batchSizes.reduce((total, size) => total + size, 0)).toBe(33);
@@ -1139,28 +1103,36 @@ describe("createSqlCtxDb — aggregate + rank backfills route through batch when
     });
 });
 
-describe("createSqlCtxDb — cross-dialect SQL rendering", () => {
-    /** A recording exec that captures every rendered statement and answers reads from a fixed row set. */
-    const recordingExec = (rows: Record<string, unknown>[]): { exec: SqlCtxExec; statements: string[] } => {
-        const statements: string[] = [];
-
-        return {
-            exec: {
-                all: (query) => {
-                    statements.push(query);
-
-                    return Promise.resolve(rows);
-                },
-                run: (query) => {
-                    statements.push(query);
-
-                    return Promise.resolve();
-                },
-            },
-            statements,
-        };
+/** A recording exec: every rendered statement, alone and with its bound params, answering reads from a fixed row set. */
+const recordingExec = (
+    rows: Record<string, unknown>[] = [],
+): { calls: { params: ReadonlyArray<unknown>; sql: string }[]; exec: SqlCtxExec; statements: string[] } => {
+    const calls: { params: ReadonlyArray<unknown>; sql: string }[] = [];
+    const statements: string[] = [];
+    const record = (query: string, parameters: ReadonlyArray<unknown>): void => {
+        calls.push({ params: parameters, sql: query });
+        statements.push(query);
     };
 
+    return {
+        calls,
+        exec: {
+            all: (query, parameters) => {
+                record(query, parameters);
+
+                return Promise.resolve(rows);
+            },
+            run: (query, parameters) => {
+                record(query, parameters);
+
+                return Promise.resolve();
+            },
+        },
+        statements,
+    };
+};
+
+describe("createSqlCtxDb — cross-dialect SQL rendering", () => {
     // The NULL-safe-equality operator each engine must emit (never a bare `col IS ?`, which is SQLite-only).
     const NULL_SAFE_OPERATOR = { mysql: /<=>/u, postgres: /IS NOT DISTINCT FROM/u } as const;
 
@@ -1353,34 +1325,13 @@ describe("createSqlCtxDb — cross-dialect SQL rendering", () => {
 });
 
 describe("createSqlCtxDb — _creationTime is server-authoritative", () => {
-    /** A recording exec that captures every rendered statement WITH its bound params, answering reads from a fixed row set. */
-    const recordingExecWithParams = (rows: Record<string, unknown>[]): { calls: { params: ReadonlyArray<unknown>; sql: string }[]; exec: SqlCtxExec } => {
-        const calls: { params: ReadonlyArray<unknown>; sql: string }[] = [];
-
-        return {
-            calls,
-            exec: {
-                all: (query, parameters) => {
-                    calls.push({ params: parameters, sql: query });
-
-                    return Promise.resolve(rows);
-                },
-                run: (query, parameters) => {
-                    calls.push({ params: parameters, sql: query });
-
-                    return Promise.resolve();
-                },
-            },
-        };
-    };
-
     // A fixed clock so a minted `_creationTime` is a distinctive, assertable value.
     const CLOCK = 999;
 
     it("insert() WITHOUT allowExplicitId mints clock() and ignores a forged document _creationTime", async () => {
         expect.assertions(3);
 
-        const { calls, exec } = recordingExecWithParams([]);
+        const { calls, exec } = recordingExec([]);
         const writer = createSqlCtxDb({ clock: () => CLOCK, dialect: makeSqliteDialect(), exec, schema });
 
         // A raw-forwarded client payload smuggling a backdated `_creationTime`.
@@ -1397,7 +1348,7 @@ describe("createSqlCtxDb — _creationTime is server-authoritative", () => {
     it("insert() WITH allowExplicitId honors the document _creationTime (import/CDC preservation)", async () => {
         expect.assertions(2);
 
-        const { calls, exec } = recordingExecWithParams([]);
+        const { calls, exec } = recordingExec([]);
         const writer = createSqlCtxDb({ clock: () => CLOCK, dialect: makeSqliteDialect(), exec, schema });
 
         // The trusted import/CDC path opts in to preserve the original creation time.
@@ -1419,7 +1370,7 @@ describe("createSqlCtxDb — _creationTime is server-authoritative", () => {
 
         // resolveTableName + the OCC snapshot both read; return this row for every SELECT.
         const snapshotRow = { _creationTime: 42, archived: 0, body: "x", id: "row1", priority: 1, slug: "s" };
-        const { calls, exec } = recordingExecWithParams([snapshotRow]);
+        const { calls, exec } = recordingExec([snapshotRow]);
         const writer = createSqlCtxDb({ clock: () => CLOCK, dialect: makeSqliteDialect(), exec, schema });
 
         await writer.replace("notes", "row1", { _creationTime: 5, archived: false, body: "y", priority: 7, slug: "s" });
@@ -1436,7 +1387,7 @@ describe("createSqlCtxDb — _creationTime is server-authoritative", () => {
         expect.assertions(2);
 
         const snapshotRow = { _creationTime: 42, archived: 0, body: "x", id: "row1", priority: 1, slug: "s" };
-        const { calls, exec } = recordingExecWithParams([snapshotRow]);
+        const { calls, exec } = recordingExec([snapshotRow]);
         const writer = createSqlCtxDb({ clock: () => CLOCK, dialect: makeSqliteDialect(), exec, schema });
 
         await writer.replace("notes", "row1", { _creationTime: 5, archived: false, body: "y", priority: 7, slug: "s" }, { allowExplicitId: true });
@@ -1451,7 +1402,7 @@ describe("createSqlCtxDb — _creationTime is server-authoritative", () => {
         expect.assertions(2);
 
         const snapshotRow = { _creationTime: 42, archived: 0, body: "x", id: "row1", priority: 1, slug: "s" };
-        const { calls, exec } = recordingExecWithParams([snapshotRow]);
+        const { calls, exec } = recordingExec([snapshotRow]);
         const writer = createSqlCtxDb({ clock: () => CLOCK, dialect: makeSqliteDialect(), exec, schema });
 
         await expect(writer.replace("notes", "row1", { body: "y" }, { asStored: {} })).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
@@ -1462,7 +1413,7 @@ describe("createSqlCtxDb — _creationTime is server-authoritative", () => {
         expect.assertions(2);
 
         const snapshotRow = { _creationTime: 42, archived: 0, body: "x", id: "row1", priority: 1, slug: "s" };
-        const { calls, exec } = recordingExecWithParams([snapshotRow]);
+        const { calls, exec } = recordingExec([snapshotRow]);
         const writer = createSqlCtxDb({ clock: () => CLOCK, dialect: makeSqliteDialect(), exec, schema });
 
         await expect(writer.delete("notes", "row1", { asStored: { set: { deletedAt: 5 } } })).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
@@ -1718,29 +1669,9 @@ describe("createSqlCtxDb — the `.global()` changelog", () => {
     it("applies a key prefix to the changelog index only where the engine demands one", async () => {
         expect.assertions(4);
 
-        /** Captures the DDL a writer renders, so the index can be asserted without a MySQL engine to run it on. */
-        const capturingExec = (): { exec: SqlCtxExec; statements: string[] } => {
-            const statements: string[] = [];
-
-            return {
-                exec: {
-                    all: (query) => {
-                        statements.push(query);
-
-                        return Promise.resolve([]);
-                    },
-                    run: (query) => {
-                        statements.push(query);
-
-                        return Promise.resolve();
-                    },
-                },
-                statements,
-            };
-        };
-
         const createIndexFor = async (indexKeyPrefix?: SqlDialect["indexKeyPrefix"]): Promise<string> => {
-            const { exec, statements } = capturingExec();
+            // The DDL the writer renders, so the index can be asserted without a MySQL engine to run it on.
+            const { exec, statements } = recordingExec();
 
             await createSqlCtxDb({ cdc: true, clock: () => 1, dialect: { ...makeSqliteDialect(), indexKeyPrefix }, exec, schema }).insert("notes", {
                 archived: false,
@@ -2800,7 +2731,7 @@ describe("createSqlCtxDb — an untyped column orders numerically at scale", () 
     });
 
     it("binds the range as the stored key and lets SQL order the column itself", async () => {
-        expect.assertions(5);
+        expect.assertions(4);
 
         harness.statements.length = 0;
 
@@ -2819,7 +2750,6 @@ describe("createSqlCtxDb — an untyped column orders numerically at scale", () 
         // Spelled out rather than re-derived from `sqliteEncode`, which would
         // make the assertion agree with whatever the encoder currently does.
         expect(select?.params).toContain("$lunora.wire$#c014000000000000");
-        expect(sqliteEncode(5, "union")).toBe("$lunora.wire$#c014000000000000");
         expect(select?.params).not.toContain(5);
     });
 

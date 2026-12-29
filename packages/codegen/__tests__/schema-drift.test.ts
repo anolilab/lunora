@@ -266,8 +266,7 @@ describe("schema-drift", () => {
             expect.assertions(3);
 
             // `lunora build` reaches this gate through `runDeployCommand({ dryRun: true })`.
-            // It used to report "deploy blocked:" — sending the operator to look for a
-            // deployment that was never attempted.
+            // Reporting "deploy blocked:" would send the operator to look for a deployment that was never attempted.
             const current = buildSchemaSnapshot(schema([table("users", { name: numberField })]), []);
             const decision = evaluateSchemaDrift({ baseline, command: "build", current, migrations: [] });
 
@@ -326,7 +325,7 @@ describe("schema-drift", () => {
         });
 
         it("a shard-mode change stays blocked, and the message names the migration path with a concrete example", () => {
-            expect.assertions(5);
+            expect.assertions(4);
 
             const current = buildSchemaSnapshot(schema([table("users", { name: stringField }, { shardMode: { field: "tenantId", kind: "shardBy" } })]), []);
             const decision = evaluateSchemaDrift({ baseline, current, migrations: [] });
@@ -337,7 +336,6 @@ describe("schema-drift", () => {
                 'defineMigration({ id: "rehome_users", table: "users", covers: { shardMode: "shardBy:tenantId", table: "users" }',
             );
             expect(decision.reason).toContain("lunora import users.ndjson");
-            expect(decision.reason).toContain('covers: { shardMode: "shardBy:tenantId", table: "users" }');
         });
 
         it("a shard-mode flip needs a migration whose `covers` names that table and the mode it moves to", () => {
@@ -375,12 +373,11 @@ describe("schema-drift", () => {
         });
 
         it("the blocked message names what the migration must declare, with a one-line example", () => {
-            expect.assertions(3);
+            expect.assertions(2);
 
             const current = buildSchemaSnapshot(schema([table("users", { name: stringField }, { shardMode: "global" })]), []);
             const { reason } = evaluateSchemaDrift({ baseline, current, migrations: [] });
 
-            expect(reason).toContain('covers: { shardMode: "global:d1", table: "users" }');
             expect(reason).toContain("lunora export --tables users --out users.ndjson");
             expect(reason).toContain('defineMigration({ id: "rehome_users", table: "users", covers: { shardMode: "global:d1", table: "users" }');
         });

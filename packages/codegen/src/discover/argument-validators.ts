@@ -4,32 +4,17 @@ import { Node, SyntaxKind } from "ts-morph";
 import type { ArgumentValidatorIR } from "../ir";
 import { isServerSurfaceModule } from "../module-specifiers";
 import { procedureArgumentObjects } from "../procedure-argument-objects";
-import { listLunoraSourceFiles, lunoraRelativePath, propertyKeyName } from "./ast";
+import { flatMapLunoraSources, propertyKeyName } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { importAliases } from "./callee";
 import { classifyProcedureCall } from "./functions/classify-procedure-call";
 
 /**
- * Chain methods that actually bound a string's length.
- *
- * `.meta()` is deliberately absent. It is documented in `@lunora/values` as
- * carrying "pure metadata (description + JSON Schema constraint fragment) with
- * no effect on runtime parsing" — it reuses the parser unchanged — so a
- * `.meta({ schema: { maxLength: 200 } })` is a claim about the emitted schema and
- * nothing the runtime enforces. The text-matching predicate this replaced
- * accepted it, and accepted the bare substrings `length` and `max` anywhere in
- * the initializer besides: a comment, a nested field NAME (`v.object({ maxItems
- * })`), a default string. Every one of those cleared the lint for an argument
- * that is genuinely unbounded.
- *
- * `.check()` stays: it is the escape hatch a length predicate is written through
- * (`v.string().check((s) => s.length <= 200, …)`), and its predicate is a
- * function body this pass cannot read. Accepting it over-clears rather than
- * over-reports, which is the right direction for an advisory lint.
- *
- * Same shape as `admin-routes.ts`'s guard detection, and for the same reason
- * written down there: the path literal and the comments must not be able to
- * false-clear the check.
+ * Chain methods that actually bound a string's length, matched on the AST chain
+ * so a comment, a field name or a default string cannot clear the lint.
+ * `.meta()` is absent: in `@lunora/values` it is pure metadata with no effect on
+ * runtime parsing. `.check()` counts although its predicate cannot be read here:
+ * over-clearing is the right direction for an advisory lint.
  */
 const BOUNDING_METHODS = new Set(["check", "length", "max"]);
 
@@ -217,9 +202,6 @@ const enclosingFunction = (node: Node): Node | undefined => {
     return current;
 };
 
-/** A `return` statement's operand, typed as possibly absent because a bare `return;` has none. */
-const returnOperand = (statement: Node): Node | undefined => (Node.isReturnStatement(statement) ? statement.getExpression() : undefined);
-
 /** The expressions a helper body returns: its arrow expression body, or each `return` of its own function. */
 const returnedExpressions = (body: Node): Node[] => {
     if (Node.isArrowFunction(body) && !Node.isBlock(body.getBody())) {
@@ -229,11 +211,7 @@ const returnedExpressions = (body: Node): Node[] => {
     return body
         .getDescendantsOfKind(SyntaxKind.ReturnStatement)
         .filter((statement) => enclosingFunction(statement)?.compilerNode === body.compilerNode)
-        .flatMap((statement) => {
-            const operand = returnOperand(statement);
-
-            return operand ? [operand] : [];
-        });
+        .flatMap((statement) => statement.getExpression() ?? []);
 };
 
 /**
@@ -384,16 +362,7 @@ const argumentValidatorsInSourceFile = (sourceFile: SourceFile, relativePath: st
  * storage-abuse vector — the `unbounded_string_arg` lint). Only procedures with at least one flagged arg
  * are recorded. Internal functions are skipped: they take server-trusted input.
  */
-const discoverArgumentValidators = (project: Project, lunoraDirectory: string): ArgumentValidatorIR[] => {
-    const procedures: ArgumentValidatorIR[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-
-        procedures.push(...argumentValidatorsInSourceFile(sourceFile, lunoraRelativePath(lunoraDirectory, filePath)));
-    }
-
-    return procedures;
-};
+const discoverArgumentValidators = (project: Project, lunoraDirectory: string): ArgumentValidatorIR[] =>
+    flatMapLunoraSources(project, lunoraDirectory, argumentValidatorsInSourceFile);
 
 export default discoverArgumentValidators;

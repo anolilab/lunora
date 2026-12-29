@@ -61,97 +61,95 @@ import createSqliteExec from "./_helpers/node-sqlite";
 
 /**
  * Canonical key set of `StudioFeaturesResult`. `@lunora/studio` hand-mirrors this
- * type (it can't import `@lunora/do`) and duplicates this exact tuple in its own
+ * type (it can't import `@lunora/do`) and duplicates this key set in its own
  * drift guard. `lint:types` fails here if a key is added to / removed from
- * `StudioFeaturesResult` without updating this tuple — and there if the studio
+ * `StudioFeaturesResult` without updating this union — and there if the studio
  * copy drifts — forcing both packages to move together.
  */
-const STUDIO_FEATURE_KEYS = [
-    "analytics",
-    "auth",
-    "containers",
-    "flags",
-    "kv",
-    "mail",
-    "notifications",
-    "payments",
-    "privacy",
-    "platform",
-    "queues",
-    "scheduler",
-    "storage",
-    "vectors",
-    "workflows",
-] as const;
+type StudioFeatureKey =
+    | "analytics"
+    | "auth"
+    | "containers"
+    | "flags"
+    | "kv"
+    | "mail"
+    | "notifications"
+    | "payments"
+    | "privacy"
+    | "platform"
+    | "queues"
+    | "scheduler"
+    | "storage"
+    | "vectors"
+    | "workflows";
 
 /** `true` only when `Keys` and `Canonical` are mutually assignable (the exact same key set). */
 type KeysMatch<Keys extends string, Canonical extends string> = [Keys] extends [Canonical] ? ([Canonical] extends [Keys] ? true : never) : never;
 
 // Compile-time drift guard: assigning `true` fails tsc the moment the key sets diverge.
-const STUDIO_FEATURES_KEY_GUARD: KeysMatch<keyof StudioFeaturesResult, (typeof STUDIO_FEATURE_KEYS)[number]> = true;
+const STUDIO_FEATURES_KEY_GUARD: KeysMatch<keyof StudioFeaturesResult, StudioFeatureKey> = true;
 
 /**
  * Canonical key set of `QueueMetadata`, duplicated by `@lunora/studio`'s hand
  * mirror the same way as `StudioFeaturesResult`. Forces both packages' copies of
  * the `listQueues` wire shape to move together. `deadLetterQueue` and `topic` are optional.
  */
-const QUEUE_METADATA_KEYS = ["binding", "deadLetterQueue", "exportName", "mode", "name", "topic"] as const;
+type QueueMetadataKey = "binding" | "deadLetterQueue" | "exportName" | "mode" | "name" | "topic";
 
-const QUEUE_METADATA_KEY_GUARD: KeysMatch<keyof QueueMetadata, (typeof QUEUE_METADATA_KEYS)[number]> = true;
+const QUEUE_METADATA_KEY_GUARD: KeysMatch<keyof QueueMetadata, QueueMetadataKey> = true;
 
 /**
  * Canonical key sets of `TraceSpan` / `TraceSummary` — the `getTraces` wire
  * shapes `@lunora/studio` hand-mirrors (it can't import `@lunora/do`) and
  * duplicates in its own drift guard. `lint:types` fails here if a key moves
- * without the tuple moving — and there if the studio copy drifts — so the
+ * without the union moving — and there if the studio copy drifts — so the
  * waterfall renderer can't silently fall behind the fold that feeds it.
  */
-const TRACE_SPAN_KEYS = ["attributes", "depth", "durationMs", "error", "events", "kind", "name", "offsetMs", "ok", "parentSpanId", "spanId"] as const;
+type TraceSpanKey = "attributes" | "depth" | "durationMs" | "error" | "events" | "kind" | "name" | "offsetMs" | "ok" | "parentSpanId" | "spanId";
 
-const TRACE_SPAN_KEY_GUARD: KeysMatch<keyof TraceSpan, (typeof TRACE_SPAN_KEYS)[number]> = true;
+const TRACE_SPAN_KEY_GUARD: KeysMatch<keyof TraceSpan, TraceSpanKey> = true;
 
-const TRACE_SUMMARY_KEYS = ["durationMs", "functionPath", "ok", "rootName", "shardKey", "spans", "startTs", "traceId"] as const;
+type TraceSummaryKey = "durationMs" | "functionPath" | "ok" | "rootName" | "shardKey" | "spans" | "startTs" | "traceId";
 
-const TRACE_SUMMARY_KEY_GUARD: KeysMatch<keyof TraceSummary, (typeof TRACE_SUMMARY_KEYS)[number]> = true;
+const TRACE_SUMMARY_KEY_GUARD: KeysMatch<keyof TraceSummary, TraceSummaryKey> = true;
 
 /**
  * Canonical key set of `MetricSeries` — the `getMetricSeries` wire shape
  * `@lunora/studio` hand-mirrors (it can't import `@lunora/do`) and duplicates in
- * its own drift guard. `lint:types` fails here if a key moves without the tuple
+ * its own drift guard. `lint:types` fails here if a key moves without the union
  * moving — and there if the studio copy drifts — so the Instruments table can't
  * silently fall behind the fold that feeds it. `attributes`/`shardKey` optional.
  */
-const METRIC_SERIES_KEYS = [
-    "attributes",
-    "count",
-    "exemplarTraceId",
-    "firstTs",
-    "functionPath",
-    "kind",
-    "last",
-    "lastTs",
-    "max",
-    "min",
-    "name",
-    "shardKey",
-    "sum",
-] as const;
+type MetricSeriesKey =
+    | "attributes"
+    | "count"
+    | "exemplarTraceId"
+    | "firstTs"
+    | "functionPath"
+    | "kind"
+    | "last"
+    | "lastTs"
+    | "max"
+    | "min"
+    | "name"
+    | "shardKey"
+    | "sum";
 
-const METRIC_SERIES_KEY_GUARD: KeysMatch<keyof MetricSeries, (typeof METRIC_SERIES_KEYS)[number]> = true;
+const METRIC_SERIES_KEY_GUARD: KeysMatch<keyof MetricSeries, MetricSeriesKey> = true;
 
 /**
  * Canonical key sets of the `getMetricHistory` wire shapes — the durable rollups
  * `@lunora/studio` hand-mirrors for the Instruments trend sparkline. `lint:types`
- * fails here if a key moves without the tuple — and there if the studio copy
+ * fails here if a key moves without the union — and there if the studio copy
  * drifts. `exemplarTraceId` (point), `attributes`/`shardKey` (series) optional.
  */
-const METRIC_HISTORY_POINT_KEYS = ["bucketMs", "count", "exemplarTraceId", "last", "max", "min", "sum"] as const;
+type MetricHistoryPointKey = "bucketMs" | "count" | "exemplarTraceId" | "last" | "max" | "min" | "sum";
 
-const METRIC_HISTORY_POINT_KEY_GUARD: KeysMatch<keyof MetricHistoryPoint, (typeof METRIC_HISTORY_POINT_KEYS)[number]> = true;
+const METRIC_HISTORY_POINT_KEY_GUARD: KeysMatch<keyof MetricHistoryPoint, MetricHistoryPointKey> = true;
 
-const METRIC_HISTORY_SERIES_KEYS = ["attributes", "functionPath", "kind", "name", "points", "shardKey"] as const;
+type MetricHistorySeriesKey = "attributes" | "functionPath" | "kind" | "name" | "points" | "shardKey";
 
-const METRIC_HISTORY_SERIES_KEY_GUARD: KeysMatch<keyof MetricHistorySeries, (typeof METRIC_HISTORY_SERIES_KEYS)[number]> = true;
+const METRIC_HISTORY_SERIES_KEY_GUARD: KeysMatch<keyof MetricHistorySeries, MetricHistorySeriesKey> = true;
 
 /**
  * Canonical key set of `QueueMessageRow` (the `getQueueMessages` consumed-message
@@ -159,34 +157,22 @@ const METRIC_HISTORY_SERIES_KEY_GUARD: KeysMatch<keyof MetricHistorySeries, (typ
  * above. Forces both packages' copies of the log-row wire shape to move together —
  * `error`/`exportName` are optional.
  */
-const QUEUE_MESSAGE_ROW_KEYS = [
-    "attempts",
-    "body",
-    "capturedAt",
-    "deadLettered",
-    "error",
-    "exportName",
-    "id",
-    "messageId",
-    "outcome",
-    "queue",
-    "timestamp",
-] as const;
+type QueueMessageRowKey = "attempts" | "body" | "capturedAt" | "deadLettered" | "error" | "exportName" | "id" | "messageId" | "outcome" | "queue" | "timestamp";
 
-const QUEUE_MESSAGE_ROW_KEY_GUARD: KeysMatch<keyof QueueMessageRow, (typeof QUEUE_MESSAGE_ROW_KEYS)[number]> = true;
+const QUEUE_MESSAGE_ROW_KEY_GUARD: KeysMatch<keyof QueueMessageRow, QueueMessageRowKey> = true;
 
 /**
  * Canonical key set of `RecordQueueMessageInput` — the `recordQueueMessage`
  * admin-RPC payload the worker's capture sink POSTs. `@lunora/queue`'s
  * `CapturedQueueMessage` is its structural mirror across the deliberate
- * no-dependency-edge boundary and duplicates this exact tuple in its own drift
+ * no-dependency-edge boundary and duplicates this key set in its own drift
  * guard, so a field added to / dropped from either side fails that side's build
  * before a capture write silently loses (or forges) a column. `deadLettered` /
  * `error` / `exportName` are optional.
  */
-const RECORD_QUEUE_MESSAGE_INPUT_KEYS = ["attempts", "body", "deadLettered", "error", "exportName", "messageId", "outcome", "queue", "timestamp"] as const;
+type RecordQueueMessageInputKey = "attempts" | "body" | "deadLettered" | "error" | "exportName" | "messageId" | "outcome" | "queue" | "timestamp";
 
-const RECORD_QUEUE_MESSAGE_INPUT_KEY_GUARD: KeysMatch<keyof RecordQueueMessageInput, (typeof RECORD_QUEUE_MESSAGE_INPUT_KEYS)[number]> = true;
+const RECORD_QUEUE_MESSAGE_INPUT_KEY_GUARD: KeysMatch<keyof RecordQueueMessageInput, RecordQueueMessageInputKey> = true;
 
 /**
  * Canonical key sets of `FlagEvaluation` / `FlagsResult`, duplicated by
@@ -195,13 +181,13 @@ const RECORD_QUEUE_MESSAGE_INPUT_KEY_GUARD: KeysMatch<keyof RecordQueueMessageIn
  * an optional field (`errorCode`/`reason`/`variant`) on one side fails the
  * build rather than silently shipping a missing studio cell.
  */
-const FLAG_EVALUATION_KEYS = ["errorCode", "key", "reason", "type", "value", "variant"] as const;
+type FlagEvaluationKey = "errorCode" | "key" | "reason" | "type" | "value" | "variant";
 
-const FLAG_EVALUATION_KEY_GUARD: KeysMatch<keyof FlagEvaluation, (typeof FLAG_EVALUATION_KEYS)[number]> = true;
+const FLAG_EVALUATION_KEY_GUARD: KeysMatch<keyof FlagEvaluation, FlagEvaluationKey> = true;
 
-const FLAGS_RESULT_KEYS = ["clientKeys", "configured", "flags"] as const;
+type FlagsResultKey = "clientKeys" | "configured" | "flags";
 
-const FLAGS_RESULT_KEY_GUARD: KeysMatch<keyof FlagsResult, (typeof FLAGS_RESULT_KEYS)[number]> = true;
+const FLAGS_RESULT_KEY_GUARD: KeysMatch<keyof FlagsResult, FlagsResultKey> = true;
 
 /**
  * Canonical key sets of the `getFanoutMetrics` wire shapes (plan 075 Phase 1),
@@ -210,29 +196,28 @@ const FLAGS_RESULT_KEY_GUARD: KeysMatch<keyof FlagsResult, (typeof FLAGS_RESULT_
  * together — adding or dropping a counter/topic field fails the build rather than
  * silently shipping a missing studio cell.
  */
-const FANOUT_TOPIC_STAT_KEYS = ["kind", "subscribers", "topic"] as const;
+type FanoutTopicStatKey = "kind" | "subscribers" | "topic";
 
-const FANOUT_TOPIC_STAT_KEY_GUARD: KeysMatch<keyof FanoutTopicStat, (typeof FANOUT_TOPIC_STAT_KEYS)[number]> = true;
+const FANOUT_TOPIC_STAT_KEY_GUARD: KeysMatch<keyof FanoutTopicStat, FanoutTopicStatKey> = true;
 
-const FANOUT_PATH_COUNTERS_KEYS = ["maxMs", "passes", "peakSocketsIterated", "socketsDelivered", "socketsIterated", "totalMs"] as const;
+type FanoutPathCountersKey = "maxMs" | "passes" | "peakSocketsIterated" | "socketsDelivered" | "socketsIterated" | "totalMs";
 
-const FANOUT_PATH_COUNTERS_KEY_GUARD: KeysMatch<keyof FanoutPathCounters, (typeof FANOUT_PATH_COUNTERS_KEYS)[number]> = true;
+const FANOUT_PATH_COUNTERS_KEY_GUARD: KeysMatch<keyof FanoutPathCounters, FanoutPathCountersKey> = true;
 
-const FANOUT_METRICS_RESULT_KEYS = [
-    "globalPoll",
-    "maxRelays",
-    "peakSubscribers",
-    "promoted",
-    "relayCount",
-    "shapePoke",
-    "shapeProbe",
-    "sinceMs",
-    "topics",
-    "totalConnections",
-    "whisper",
-] as const;
+type FanoutMetricsResultKey =
+    | "globalPoll"
+    | "maxRelays"
+    | "peakSubscribers"
+    | "promoted"
+    | "relayCount"
+    | "shapePoke"
+    | "shapeProbe"
+    | "sinceMs"
+    | "topics"
+    | "totalConnections"
+    | "whisper";
 
-const FANOUT_METRICS_RESULT_KEY_GUARD: KeysMatch<keyof FanoutMetricsResult, (typeof FANOUT_METRICS_RESULT_KEYS)[number]> = true;
+const FANOUT_METRICS_RESULT_KEY_GUARD: KeysMatch<keyof FanoutMetricsResult, FanoutMetricsResultKey> = true;
 
 /** One arm of the `ExplainIssueResult` union, minus the discriminant. */
 type ExplainIssueArm<D extends boolean> = Omit<Extract<ExplainIssueResult, { degraded: D }>, "degraded">;
@@ -275,18 +260,20 @@ class AdminShard extends ShardDO {
     }
 }
 
+/** A `ShardDO` with no overrides beyond the abstract dispatch, to observe the base admin behaviour. */
+class BareShard extends ShardDO {
+    // eslint-disable-next-line class-methods-use-this -- override stub; admin RPCs never dispatch through it
+    public override async handleRpc(): Promise<unknown> {
+        return null;
+    }
+}
+
 /** Exposes the companions the shard's ctx-db memo holds as verified. */
 class CompanionMemoShard extends AdminShard {
     public verifiedCompanions(): Set<string> {
         return this.ctxDbTuning().companionMemo.verified;
     }
 }
-
-/**
- * Mirrors the codegen subclass that overrides `workflowsMetadata()` with the
- * project's discovered workflow declarations — shared by every test that needs
- * a shard which "sees" the order-pipeline workflow.
- */
 
 /**
  * Stands in for a `defineWorkflowEvent` validator. It trims while parsing, so a
@@ -428,13 +415,7 @@ describe("shardDO admin introspection", () => {
         database.raw(`CREATE TABLE "messages" ("__id__" TEXT PRIMARY KEY, "text" TEXT)`);
         database.raw(`INSERT INTO "messages" VALUES ('m1', 'hello'), ('m2', 'world')`);
 
-        state = {
-            acceptWebSocket() {},
-            getWebSockets() {
-                return [];
-            },
-            storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
-        };
+        state = stateFor(database.sql);
     });
 
     afterEach(() => {
@@ -831,144 +812,26 @@ describe("shardDO admin introspection", () => {
         });
     });
 
-    it("keeps StudioFeaturesResult's keys in lockstep with the studio's hand-mirror", () => {
-        expect.assertions(2);
+    it("holds the key sets of the hand-mirrored wire shapes in lockstep", () => {
+        expect.assertions(1);
 
-        // The compile-time guard (STUDIO_FEATURES_KEY_GUARD) is what actually fails
-        // the build on drift; this asserts the tuple matches the wire shape at runtime too.
-        expect(STUDIO_FEATURES_KEY_GUARD).toBe(true);
-        expect([...STUDIO_FEATURE_KEYS]).toStrictEqual([
-            "analytics",
-            "auth",
-            "containers",
-            "flags",
-            "kv",
-            "mail",
-            "notifications",
-            "payments",
-            "privacy",
-            "platform",
-            "queues",
-            "scheduler",
-            "storage",
-            "vectors",
-            "workflows",
-        ]);
-    });
-
-    it("keeps QueueMetadata's keys in lockstep with the studio's hand-mirror", () => {
-        expect.assertions(2);
-
-        expect(QUEUE_METADATA_KEY_GUARD).toBe(true);
-        expect([...QUEUE_METADATA_KEYS]).toStrictEqual(["binding", "deadLetterQueue", "exportName", "mode", "name", "topic"]);
-    });
-
-    it("keeps the getTraces wire shapes in lockstep with the studio's hand-mirror", () => {
-        expect.assertions(3);
-
-        // The compile-time guards are what actually fail the build on drift; these
-        // assert the tuples match the wire shapes at runtime too.
-        expect(TRACE_SPAN_KEY_GUARD).toBe(true);
-        expect(TRACE_SUMMARY_KEY_GUARD).toBe(true);
-        expect([...TRACE_SUMMARY_KEYS]).toStrictEqual(["durationMs", "functionPath", "ok", "rootName", "shardKey", "spans", "startTs", "traceId"]);
-    });
-
-    it("keeps the getMetricSeries wire shape in lockstep with the studio's hand-mirror", () => {
-        expect.assertions(2);
-
-        expect(METRIC_SERIES_KEY_GUARD).toBe(true);
-        expect([...METRIC_SERIES_KEYS]).toStrictEqual([
-            "attributes",
-            "count",
-            "exemplarTraceId",
-            "firstTs",
-            "functionPath",
-            "kind",
-            "last",
-            "lastTs",
-            "max",
-            "min",
-            "name",
-            "shardKey",
-            "sum",
-        ]);
-    });
-
-    it("keeps the getMetricHistory wire shapes in lockstep with the studio's hand-mirror", () => {
-        expect.assertions(4);
-
-        expect(METRIC_HISTORY_POINT_KEY_GUARD).toBe(true);
-        expect([...METRIC_HISTORY_POINT_KEYS]).toStrictEqual(["bucketMs", "count", "exemplarTraceId", "last", "max", "min", "sum"]);
-        expect(METRIC_HISTORY_SERIES_KEY_GUARD).toBe(true);
-        expect([...METRIC_HISTORY_SERIES_KEYS]).toStrictEqual(["attributes", "functionPath", "kind", "name", "points", "shardKey"]);
-    });
-
-    it("keeps QueueMessageRow's keys in lockstep with the studio's hand-mirror", () => {
-        expect.assertions(2);
-
-        expect(QUEUE_MESSAGE_ROW_KEY_GUARD).toBe(true);
-        expect([...QUEUE_MESSAGE_ROW_KEYS]).toStrictEqual([
-            "attempts",
-            "body",
-            "capturedAt",
-            "deadLettered",
-            "error",
-            "exportName",
-            "id",
-            "messageId",
-            "outcome",
-            "queue",
-            "timestamp",
-        ]);
-    });
-
-    it("keeps RecordQueueMessageInput's keys in lockstep with @lunora/queue's CapturedQueueMessage", () => {
-        expect.assertions(2);
-
-        expect(RECORD_QUEUE_MESSAGE_INPUT_KEY_GUARD).toBe(true);
-        expect([...RECORD_QUEUE_MESSAGE_INPUT_KEYS]).toStrictEqual([
-            "attempts",
-            "body",
-            "deadLettered",
-            "error",
-            "exportName",
-            "messageId",
-            "outcome",
-            "queue",
-            "timestamp",
-        ]);
-    });
-
-    it("keeps FlagEvaluation/FlagsResult keys in lockstep with the studio's hand-mirror", () => {
-        expect.assertions(4);
-
-        expect(FLAG_EVALUATION_KEY_GUARD).toBe(true);
-        expect([...FLAG_EVALUATION_KEYS]).toStrictEqual(["errorCode", "key", "reason", "type", "value", "variant"]);
-        expect(FLAGS_RESULT_KEY_GUARD).toBe(true);
-        expect([...FLAGS_RESULT_KEYS]).toStrictEqual(["clientKeys", "configured", "flags"]);
-    });
-
-    it("keeps the getFanoutMetrics wire shapes in lockstep with the studio's hand-mirror", () => {
-        expect.assertions(6);
-
-        expect(FANOUT_TOPIC_STAT_KEY_GUARD).toBe(true);
-        expect([...FANOUT_TOPIC_STAT_KEYS]).toStrictEqual(["kind", "subscribers", "topic"]);
-        expect(FANOUT_PATH_COUNTERS_KEY_GUARD).toBe(true);
-        expect([...FANOUT_PATH_COUNTERS_KEYS]).toStrictEqual(["maxMs", "passes", "peakSocketsIterated", "socketsDelivered", "socketsIterated", "totalMs"]);
-        expect(FANOUT_METRICS_RESULT_KEY_GUARD).toBe(true);
-        expect([...FANOUT_METRICS_RESULT_KEYS]).toStrictEqual([
-            "globalPoll",
-            "maxRelays",
-            "peakSubscribers",
-            "promoted",
-            "relayCount",
-            "shapePoke",
-            "shapeProbe",
-            "sinceMs",
-            "topics",
-            "totalConnections",
-            "whisper",
-        ]);
+        // `lint:types` is what fails on drift; this only keeps the guard consts used.
+        expect([
+            STUDIO_FEATURES_KEY_GUARD,
+            QUEUE_METADATA_KEY_GUARD,
+            TRACE_SPAN_KEY_GUARD,
+            TRACE_SUMMARY_KEY_GUARD,
+            METRIC_SERIES_KEY_GUARD,
+            METRIC_HISTORY_POINT_KEY_GUARD,
+            METRIC_HISTORY_SERIES_KEY_GUARD,
+            QUEUE_MESSAGE_ROW_KEY_GUARD,
+            RECORD_QUEUE_MESSAGE_INPUT_KEY_GUARD,
+            FLAG_EVALUATION_KEY_GUARD,
+            FLAGS_RESULT_KEY_GUARD,
+            FANOUT_TOPIC_STAT_KEY_GUARD,
+            FANOUT_PATH_COUNTERS_KEY_GUARD,
+            FANOUT_METRICS_RESULT_KEY_GUARD,
+        ]).not.toContain(false);
     });
 
     it("serves declared-workflow metadata from the codegen-overridden hook", async () => {
@@ -1824,9 +1687,7 @@ describe("shardDO admin introspection", () => {
             }
 
             // eslint-disable-next-line class-methods-use-this -- test stub mirroring the codegen override
-            protected override tableIndexes(
-                table: string,
-            ): { fields: string[]; name: string; type: "index" | "rank" | "search" | "vector"; unique?: boolean }[] {
+            protected override tableIndexes(table: string): TestTableIndexInfo {
                 return table === "posts"
                     ? [
                           { fields: ["authorId"], name: "byAuthor", type: "index" },
@@ -2101,8 +1962,7 @@ describe("shardDO admin introspection", () => {
         const shard = new AdminShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
         // The Container DO owns the classification and sends a crash as
-        // `level: "error"`. The shard used to read the exit code instead, which
-        // filed every idle stop (exit 143) as a crash.
+        // `level: "error"`.
         const infoStop = {
             container: "transcoder",
             event: "stop",
@@ -2214,7 +2074,7 @@ describe("shardDO admin introspection", () => {
     });
 
     it("explainIssue degrades to the grounded hint when no AI binding is configured", async () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         const shard = new AdminShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
@@ -2230,10 +2090,9 @@ describe("shardDO admin introspection", () => {
 
         const { result } = await response.json<{ result: ExplainIssueResultView }>();
 
-        expect(result).toMatchObject({ degraded: true, groundedId: "cloudflare-error-1101", reason: "no-ai-binding" });
         // `groundedId` names the matched solution; the hint BODY stays off the wire
         // (the client derives it from the same catalog offline).
-        expect(result.groundedId).toBe("cloudflare-error-1101");
+        expect(result).toMatchObject({ degraded: true, groundedId: "cloudflare-error-1101", reason: "no-ai-binding" });
         // No binding → no AI explanation.
         expect(result.explanation).toBeUndefined();
     });
@@ -2295,7 +2154,7 @@ describe("shardDO admin introspection", () => {
     });
 
     it("explainIssue degrades to the hint when the AI call throws", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const AI = { run: () => Promise.reject(new Error("model unavailable")) };
         const shard = new AdminShard(state, { AI, LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
@@ -2305,7 +2164,6 @@ describe("shardDO admin introspection", () => {
         const { result } = await response.json<{ result: ExplainIssueResultView }>();
 
         expect(result).toMatchObject({ degraded: true, groundedId: "cloudflare-error-522", reason: "ai-error" });
-        expect(result.groundedId).toBe("cloudflare-error-522");
     });
 
     it("explainIssue degrades when the model yields no usable text", async () => {
@@ -2563,13 +2421,7 @@ describe("shardDO admin data migrations", () => {
             await writer.insert("users", { _id: `u${String(index)}`, name: `user ${String(index)}`, version: 0 });
         }
 
-        state = {
-            acceptWebSocket() {},
-            getWebSockets() {
-                return [];
-            },
-            storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
-        };
+        state = stateFor(database.sql);
     });
 
     afterEach(() => {
@@ -2707,8 +2559,7 @@ describe("shardDO admin data migrations", () => {
         expect.assertions(3);
 
         // The alarm's ingest tier throws, so `pollTier` contains it and records a
-        // `source:poll` line — an alarm-path log site, which used to be recorded
-        // with no trace at all.
+        // `source:poll` line, which must carry the trigger's trace.
         class FailingSourceShard extends AdminShard {
             // eslint-disable-next-line class-methods-use-this -- test stub mirroring the codegen override
             protected override pollExternalSources(): Promise<number | undefined> {
@@ -2735,7 +2586,7 @@ describe("shardDO admin data migrations", () => {
     });
 
     it("getFunctionStats reports per-function call and error counts", async () => {
-        expect.assertions(6);
+        expect.assertions(5);
 
         const shard = new CountingShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
@@ -2758,7 +2609,6 @@ describe("shardDO admin data migrations", () => {
         expect(body.result.functions).toHaveLength(2);
         expect(byPath.get("messages:list")).toMatchObject({ calls: 2, errors: 0, lastErrorMessage: null });
         expect(byPath.get("boom:explode")).toMatchObject({ calls: 1, errors: 1, lastErrorMessage: "boom" });
-        expect(byPath.get("messages:list")?.lastErrorMessage).toBeNull();
         expect(body.result.sinceMs).toBeTypeOf("number");
     });
 
@@ -2841,10 +2691,6 @@ describe("shardDO admin data migrations", () => {
         expect(body.result.entries[0]!.redactedArgs).toStrictEqual({ password: "p@ssw0rd" }); // gitleaks:allow -- test fixture password, not a real secret
     });
 
-    /**
-     * Safely parse a JSON string to a plain object.
-     * @returns the parsed object, or `undefined` when parsing fails or the value is not a plain object
-     */
     const tryParseJson = (raw: unknown): Record<string, unknown> | undefined => {
         try {
             const parsed = JSON.parse(String(raw)) as unknown;
@@ -3102,9 +2948,8 @@ describe("shardDO admin data migrations", () => {
 
         const shard = new LoggingShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
-        // `log`/`trace`/`fatal` used to fold onto `info`/`debug`/`error`, which made
-        // the three tiers unreadable in the Studio Logs panel. Each is now buffered
-        // at the level the caller actually logged at.
+        // `log`/`trace`/`fatal` are buffered at their own level, not folded onto
+        // `info`/`debug`/`error`.
         shard.log("a:b", "log", ["hi"]);
         shard.log("a:b", "trace", ["deep"]);
         shard.log("a:b", "fatal", ["boom"]);
@@ -3168,25 +3013,14 @@ describe("shardDO admin row writes", () => {
         database = createSqliteExec();
         runShardMigrations(database.sql, usersSchema);
 
-        state = {
-            acceptWebSocket() {},
-            getWebSockets() {
-                return [];
-            },
-            storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
-        };
+        state = stateFor(database.sql);
     });
 
     afterEach(() => {
         database.close();
     });
 
-    const writeRequest = (args: Record<string, unknown>): Request =>
-        new Request("https://shard.internal/rpc", {
-            body: JSON.stringify({ args, functionPath: ADMIN_FUNCTIONS.writeRow }),
-            headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
-            method: "POST",
-        });
+    const writeRequest = (args: Record<string, unknown>): Request => adminRequest(ADMIN_FUNCTIONS.writeRow, args);
 
     const rowCount = (): number => Number(database.raw(`SELECT COUNT(*) AS c FROM "users"`)[0]?.["c"] ?? 0);
 
@@ -3261,13 +3095,6 @@ describe("shardDO admin row writes", () => {
 
     it("base ShardDO rejects writeRow as an unknown table (no override)", async () => {
         expect.assertions(2);
-
-        class BareShard extends ShardDO {
-            // eslint-disable-next-line class-methods-use-this -- override stub; the admin-write path never dispatches an RPC
-            public override async handleRpc(): Promise<unknown> {
-                return null;
-            }
-        }
 
         const shard = new BareShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
@@ -3351,25 +3178,14 @@ describe("shardDO admin rankBefore", () => {
         database = createSqliteExec();
         runShardMigrations(database.sql, messagesRankSchema);
 
-        state = {
-            acceptWebSocket() {},
-            getWebSockets() {
-                return [];
-            },
-            storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
-        };
+        state = stateFor(database.sql);
     });
 
     afterEach(() => {
         database.close();
     });
 
-    const rankBeforeRequest = (args: Record<string, unknown>): Request =>
-        new Request("https://shard.internal/rpc", {
-            body: JSON.stringify({ args, functionPath: ADMIN_FUNCTIONS.rankBefore }),
-            headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
-            method: "POST",
-        });
+    const rankBeforeRequest = (args: Record<string, unknown>): Request => adminRequest(ADMIN_FUNCTIONS.rankBefore, args);
 
     it("counts strictly-before rows for an explicit key on this shard", async () => {
         expect.assertions(2);
@@ -3408,13 +3224,6 @@ describe("shardDO admin rankBefore", () => {
     it("base ShardDO rejects rankBefore as not implemented (no override)", async () => {
         expect.assertions(2);
 
-        class BareShard extends ShardDO {
-            // eslint-disable-next-line class-methods-use-this -- override stub; the admin-rank path never dispatches an RPC
-            public override async handleRpc(): Promise<unknown> {
-                return null;
-            }
-        }
-
         const shard = new BareShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
         const response = await shard.fetch(rankBeforeRequest({ index: "leaderboard", partitionKey: "", rowId: "x1", sortValues: [75], table: "messages" }));
@@ -3432,25 +3241,14 @@ describe("shardDO admin rankPage", () => {
         database = createSqliteExec();
         runShardMigrations(database.sql, messagesRankSchema);
 
-        state = {
-            acceptWebSocket() {},
-            getWebSockets() {
-                return [];
-            },
-            storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
-        };
+        state = stateFor(database.sql);
     });
 
     afterEach(() => {
         database.close();
     });
 
-    const rankPageRequest = (args: Record<string, unknown>): Request =>
-        new Request("https://shard.internal/rpc", {
-            body: JSON.stringify({ args, functionPath: ADMIN_FUNCTIONS.rankPage }),
-            headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
-            method: "POST",
-        });
+    const rankPageRequest = (args: Record<string, unknown>): Request => adminRequest(ADMIN_FUNCTIONS.rankPage, args);
 
     it("returns this shard's local ranked slice with correctly-keyed rows + hasMore", async () => {
         expect.assertions(4);
@@ -3507,13 +3305,6 @@ describe("shardDO admin rankPage", () => {
 
     it("base ShardDO rejects rankPage as not implemented (no override)", async () => {
         expect.assertions(2);
-
-        class BareShard extends ShardDO {
-            // eslint-disable-next-line class-methods-use-this -- override stub; the admin-rank path never dispatches an RPC
-            public override async handleRpc(): Promise<unknown> {
-                return null;
-            }
-        }
 
         const shard = new BareShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
@@ -3606,11 +3397,8 @@ describe("shardDO admin CDC bigint/bytes egress", () => {
     it("survives export → replay for a bigint/bytes row", async () => {
         expect.assertions(3);
 
-        // `readCdcChanges` DECODES post-images, and `jsonResponse` is plain
-        // `Response.json`: pre-fix the bigint threw a raw TypeError out of the
-        // admin handler and the `ArrayBuffer` would have reached a consumer's
-        // backup as `{}`. The egress now wire-encodes and `applyCdc` decodes,
-        // so streaming export and point-in-time replay agree.
+        // `readCdcChanges` DECODES post-images, so egress must wire-encode
+        // bigint/bytes (`Response.json` cannot) and `applyCdc` must decode them.
         database = createSqliteExec();
         runShardMigrations(database.sql, moneySchema, { cdc: true });
 
@@ -3885,13 +3673,7 @@ describe("shardDO admin applyCdc", () => {
         database = createSqliteExec();
         runShardMigrations(database.sql, usersSchema);
 
-        state = {
-            acceptWebSocket() {},
-            getWebSockets() {
-                return [];
-            },
-            storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
-        };
+        state = stateFor(database.sql);
     });
 
     afterEach(() => {
@@ -3957,11 +3739,8 @@ const todosRankByDone: RankIndexDefinitionLike = {
 const todosSchema: SchemaLike = {
     tables: {
         /**
-         * A `.softDelete()` sibling of `todos`, so the bulk ops are exercised on
-         * BOTH delete modes from one harness. Its absence is why the bulk-delete
-         * non-convergence below shipped: every bulk test ran against a table whose
-         * writer-routed delete physically removes the row, so the tombstone branch
-         * — where a scan re-matches the rows it just wrote — was never reached.
+         * A `.softDelete()` sibling of `todos`, so the bulk ops also exercise the
+         * tombstone branch, where a scan can re-match the rows it just wrote.
          */
         notes: {
             indexes: [],
@@ -4080,24 +3859,12 @@ describe("shardDO admin bulk delete", () => {
         database = createSqliteExec();
         runShardMigrations(database.sql, todosSchema);
 
-        state = {
-            acceptWebSocket() {},
-            getWebSockets() {
-                return [];
-            },
-            storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
-        };
+        state = stateFor(database.sql);
     });
 
     afterEach(() => {
         database.close();
     });
-
-    const bulkRequest = (functionPath: string, args: Record<string, unknown>): Request => {
-        const headers = { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" };
-
-        return new Request("https://shard.internal/rpc", { body: JSON.stringify({ args, functionPath }), headers, method: "POST" });
-    };
 
     const rowCount = (): number => Number(database.raw(`SELECT COUNT(*) AS c FROM "todos"`)[0]?.["c"] ?? 0);
 
@@ -4143,7 +3910,7 @@ describe("shardDO admin bulk delete", () => {
         const shard = new BulkOpsShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
         const response = await shard.fetch(
-            bulkRequest(ADMIN_FUNCTIONS.deleteRows, { filters: [{ column: "projectId", operator: "eq", value: "p1" }], table: "todos" }),
+            adminRequest(ADMIN_FUNCTIONS.deleteRows, { filters: [{ column: "projectId", operator: "eq", value: "p1" }], table: "todos" }),
         );
 
         expect(response.status).toBe(200);
@@ -4166,7 +3933,7 @@ describe("shardDO admin bulk delete", () => {
 
         const shard = new BulkOpsShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
-        await shard.fetch(bulkRequest(ADMIN_FUNCTIONS.deleteRows, { filters: [{ column: "projectId", operator: "eq", value: "p1" }], table: "todos" }));
+        await shard.fetch(adminRequest(ADMIN_FUNCTIONS.deleteRows, { filters: [{ column: "projectId", operator: "eq", value: "p1" }], table: "todos" }));
 
         // The count aggregate reads its counter shadow table — only correct if
         // every delete went THROUGH the writer (not raw SQL).
@@ -4194,7 +3961,7 @@ describe("shardDO admin bulk delete", () => {
 
         const shard = new BulkOpsShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
-        const response = await shard.fetch(bulkRequest(ADMIN_FUNCTIONS.deleteRows, { limit: 2, search: "p1", table: "todos" }));
+        const response = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.deleteRows, { limit: 2, search: "p1", table: "todos" }));
         const body = await response.json<{ result: { count: number; hasMore: boolean } }>();
 
         expect(body.result.count).toBe(2);
@@ -4213,7 +3980,7 @@ describe("shardDO admin bulk delete", () => {
 
         const shard = new BulkOpsShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
-        const response = await shard.fetch(bulkRequest(ADMIN_FUNCTIONS.clearTable, { table: "todos" }));
+        const response = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.clearTable, { table: "todos" }));
         const body = await response.json<{ result: { count: number; hasMore: boolean } }>();
 
         expect(body.result).toEqual({ count: 5, hasMore: false });
@@ -4236,17 +4003,13 @@ describe("shardDO admin bulk delete", () => {
 
         const shard = new MeteredBulkShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
-        await shard.fetch(bulkRequest(ADMIN_FUNCTIONS.deleteRows, { filters: [{ column: "projectId", operator: "eq", value: "p1" }], table: "todos" }));
+        await shard.fetch(adminRequest(ADMIN_FUNCTIONS.deleteRows, { filters: [{ column: "projectId", operator: "eq", value: "p1" }], table: "todos" }));
 
-        // One budget, threaded by value into every per-row write. Per-row
-        // metering allocated a tracker (and re-ran `estimateBytes` against a
-        // fresh one) for each of the 40 rows.
+        // One budget, threaded by value into every per-row write.
         expect(new Set(shard.meters).size).toBe(1);
 
-        // And because it IS one budget, it bounds the operation: the batch stops
-        // at the ceiling instead of writing every matching row. That is the
-        // whole point of metering a bulk op — a per-row meter costs the work and
-        // bounds nothing.
+        // One shared meter bounds the whole operation: the batch stops at the
+        // ceiling instead of writing every matching row.
         expect(shard.meters.length).toBeLessThanOrEqual(11);
         expect(rowCount()).toBeGreaterThan(0);
     });
@@ -4255,7 +4018,7 @@ describe("shardDO admin bulk delete", () => {
         expect.assertions(1);
 
         const shard = new BulkOpsShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
-        const response = await shard.fetch(bulkRequest(ADMIN_FUNCTIONS.deleteRows, {}));
+        const response = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.deleteRows, {}));
 
         expect(response.status).toBe(400);
     });
@@ -4274,7 +4037,7 @@ describe("shardDO admin bulk delete", () => {
         await seedProject(seed, "p1", 3);
 
         const shard = new BulkOpsShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
-        const response = await shard.fetch(bulkRequest(ADMIN_FUNCTIONS.deleteRows, { table: "todos" }));
+        const response = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.deleteRows, { table: "todos" }));
 
         expect(response.status).toBe(400);
 
@@ -4297,7 +4060,7 @@ describe("shardDO admin bulk delete", () => {
         await seedProject(seed, "p1", 3);
 
         const shard = new BulkOpsShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
-        const response = await shard.fetch(bulkRequest(ADMIN_FUNCTIONS.deleteRows, { search: "   ", table: "todos" }));
+        const response = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.deleteRows, { search: "   ", table: "todos" }));
 
         expect(response.status).toBe(400);
         expect(rowCount()).toBe(3);
@@ -4307,7 +4070,7 @@ describe("shardDO admin bulk delete", () => {
         expect.assertions(1);
 
         const shard = new BulkOpsShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
-        const response = await shard.fetch(bulkRequest(ADMIN_FUNCTIONS.deleteRows, { search: "p1", table: "nope" }));
+        const response = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.deleteRows, { search: "p1", table: "nope" }));
 
         expect(response.status).toBe(404);
     });
@@ -4315,19 +4078,12 @@ describe("shardDO admin bulk delete", () => {
     it("base ShardDO rejects deleteRows as an unknown table (no override)", async () => {
         expect.assertions(2);
 
-        class BareShard extends ShardDO {
-            // eslint-disable-next-line class-methods-use-this -- override stub; the admin bulk-delete path never dispatches an RPC
-            public override async handleRpc(): Promise<unknown> {
-                return null;
-            }
-        }
-
         const seed = createShardContextDatabase({ schema: todosSchema, sql: database.sql });
 
         await seedProject(seed, "p1", 1);
 
         const shard = new BareShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
-        const response = await shard.fetch(bulkRequest(ADMIN_FUNCTIONS.deleteRows, { search: "p1", table: "todos" }));
+        const response = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.deleteRows, { search: "p1", table: "todos" }));
 
         // The id collection succeeds, but the base `runShardWrite` stub rejects
         // the first row as an unknown table.
@@ -4347,7 +4103,7 @@ describe("shardDO admin bulk delete", () => {
             const shard = new BulkOpsShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
             const response = await shard.fetch(
-                bulkRequest(ADMIN_FUNCTIONS.patchRows, {
+                adminRequest(ADMIN_FUNCTIONS.patchRows, {
                     doc: { done: true },
                     filters: [{ column: "projectId", operator: "eq", value: "p1" }],
                     table: "todos",
@@ -4382,7 +4138,7 @@ describe("shardDO admin bulk delete", () => {
             do {
                 // eslint-disable-next-line no-await-in-loop -- draining the bounded op is inherently sequential, exactly as the studio's loop does it
                 const response = await shard.fetch(
-                    bulkRequest(ADMIN_FUNCTIONS.patchRows, {
+                    adminRequest(ADMIN_FUNCTIONS.patchRows, {
                         // `""` on the first call: its PRESENCE is what puts the id scan
                         // into ordered keyset mode, so the returned cursor is a real
                         // boundary rather than the last id of an arbitrary scan.
@@ -4420,7 +4176,7 @@ describe("shardDO admin bulk delete", () => {
             const shard = new BulkOpsShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
             await shard.fetch(
-                bulkRequest(ADMIN_FUNCTIONS.patchRows, {
+                adminRequest(ADMIN_FUNCTIONS.patchRows, {
                     doc: { projectId: "p2" },
                     filters: [{ column: "projectId", operator: "eq", value: "p1" }],
                     table: "todos",
@@ -4438,7 +4194,7 @@ describe("shardDO admin bulk delete", () => {
             expect.assertions(2);
 
             const shard = new BulkOpsShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
-            const response = await shard.fetch(bulkRequest(ADMIN_FUNCTIONS.patchRows, { doc: {}, table: "todos" }));
+            const response = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.patchRows, { doc: {}, table: "todos" }));
 
             expect(response.status).toBe(400);
             await expect(response.json()).resolves.toMatchObject({ error: { code: "BAD_REQUEST" } });
@@ -4448,7 +4204,7 @@ describe("shardDO admin bulk delete", () => {
             expect.assertions(1);
 
             const shard = new BulkOpsShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
-            const response = await shard.fetch(bulkRequest(ADMIN_FUNCTIONS.patchRows, { doc: { done: true } }));
+            const response = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.patchRows, { doc: { done: true } }));
 
             expect(response.status).toBe(400);
         });
@@ -4487,7 +4243,7 @@ describe("shardDO admin bulk delete", () => {
             // pre-patch values until some unrelated later write happens to flush.
             const shard = new FailingPatchShard({ ...state, getWebSockets: () => [socket] }, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN }, 2);
             const response = await shard.fetch(
-                bulkRequest(ADMIN_FUNCTIONS.patchRows, {
+                adminRequest(ADMIN_FUNCTIONS.patchRows, {
                     doc: { done: true },
                     filters: [{ column: "projectId", operator: "eq", value: "p1" }],
                     table: "todos",
@@ -4503,7 +4259,6 @@ describe("shardDO admin bulk delete", () => {
     });
 
     describe("patchRows — a NOT_FOUND mid-batch", () => {
-        /** Deletes `victim` under the batch just before its own write, as a concurrent mutation would. */
         /** Deletes `victim` while another row of the batch is written, as a concurrent mutation between rows would. */
         class RacingDeleteShard extends BulkOpsShard {
             public victim: string | undefined;
@@ -4564,7 +4319,7 @@ describe("shardDO admin bulk delete", () => {
         }
 
         const auditOps = async (shard: BulkOpsShard): Promise<{ detail?: Record<string, unknown>; op: string }[]> => {
-            const response = await shard.fetch(bulkRequest(ADMIN_FUNCTIONS.getAuditLog, {}));
+            const response = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.getAuditLog, {}));
             const { result } = await response.json<{ result: { entries: { detail?: string | Record<string, unknown>; op: string }[] } }>();
 
             return result.entries.map((entry) => {
@@ -4579,7 +4334,7 @@ describe("shardDO admin bulk delete", () => {
 
             const shard = new FirstRowTriggerNotFoundShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
             const response = await shard.fetch(
-                bulkRequest(ADMIN_FUNCTIONS.patchRows, {
+                adminRequest(ADMIN_FUNCTIONS.patchRows, {
                     doc: { done: true },
                     filters: [{ column: "projectId", operator: "eq", value: "p1" }],
                     table: "todos",
@@ -4602,7 +4357,7 @@ describe("shardDO admin bulk delete", () => {
 
             const shard = new UnprobeableShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
             const response = await shard.fetch(
-                bulkRequest(ADMIN_FUNCTIONS.patchRows, {
+                adminRequest(ADMIN_FUNCTIONS.patchRows, {
                     doc: { done: true },
                     filters: [{ column: "projectId", operator: "eq", value: "p1" }],
                     table: "todos",
@@ -4622,7 +4377,7 @@ describe("shardDO admin bulk delete", () => {
 
             const shard = new TriggerDeletesTargetShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
             const response = await shard.fetch(
-                bulkRequest(ADMIN_FUNCTIONS.patchRows, {
+                adminRequest(ADMIN_FUNCTIONS.patchRows, {
                     doc: { done: true },
                     filters: [{ column: "projectId", operator: "eq", value: "p1" }],
                     table: "todos",
@@ -4645,7 +4400,7 @@ describe("shardDO admin bulk delete", () => {
             shard.victim = String(database.raw(`SELECT "id" FROM "todos" WHERE json_extract("__doc__", '$.projectId') = 'p1'`).at(-1)?.["id"]);
 
             const response = await shard.fetch(
-                bulkRequest(ADMIN_FUNCTIONS.patchRows, {
+                adminRequest(ADMIN_FUNCTIONS.patchRows, {
                     doc: { done: true },
                     filters: [{ column: "projectId", operator: "eq", value: "p1" }],
                     table: "todos",
@@ -4672,7 +4427,7 @@ describe("shardDO admin bulk delete", () => {
             [, shard.failing] = p1Ids();
 
             const response = await shard.fetch(
-                bulkRequest(ADMIN_FUNCTIONS.patchRows, {
+                adminRequest(ADMIN_FUNCTIONS.patchRows, {
                     doc: { done: true },
                     filters: [{ column: "projectId", operator: "eq", value: "p1" }],
                     table: "todos",
@@ -4686,20 +4441,9 @@ describe("shardDO admin bulk delete", () => {
 
     describe("client drain against a real shard", () => {
         /**
-         * Drives the STUDIO'S OWN drain loop (`shared/bulk-drain`) against a real
-         * `ShardDO` — no mock client, no hand-written server.
-         *
-         * This is the seam every other test in this feature stops short of. The
-         * studio's component tests mock the server; the tests above bypass the
-         * client. The one defect that reached `alpha` lived exactly between them: the
-         * client dropped its opening keyset cursor, the shard answered an unordered
-         * scan with a cursor anyway, and BOTH mocks had independently "corrected" the
-         * missing cursor into "ordered, from the top" — so neither could see it.
-         *
-         * Crossing the seam is what makes the ids matter: they are real
-         * `crypto.randomUUID()` values, so insertion order (what an unordered scan
-         * returns) is uncorrelated with id order (what a keyset walk assumes). An
-         * unordered opening batch therefore skips a random ~half of the table.
+         * Drives the studio's own drain loop (`shared/bulk-drain`) against a real
+         * `ShardDO`, crossing the client/server seam. Ids are real `crypto.randomUUID()`
+         * values, so unordered scan order differs from the id order a keyset walk assumes.
          */
         const drainThroughShard = async (
             shard: ShardDO,
@@ -4720,7 +4464,7 @@ describe("shardDO admin bulk delete", () => {
                 query: async (batchArgs) => {
                     batches += 1;
 
-                    const response = await shard.fetch(bulkRequest(functionPath, batchArgs));
+                    const response = await shard.fetch(adminRequest(functionPath, batchArgs));
 
                     if (!response.ok) {
                         throw new Error(`bulk op failed: ${response.status.toString()}`);
@@ -4853,7 +4597,7 @@ describe("shardDO admin bulk delete", () => {
         // `deleteRows` sends no cursor, so its scan is unordered and the last id it
         // saw is an arbitrary point in id space. Handing that back would invite a
         // caller to resume from it and skip every matching row sorting below.
-        const unordered = await shard.fetch(bulkRequest(ADMIN_FUNCTIONS.deleteRows, { limit: 2, search: "p1", table: "todos" }));
+        const unordered = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.deleteRows, { limit: 2, search: "p1", table: "todos" }));
 
         await expect(unordered.json<{ result: { cursor?: string } }>()).resolves.toStrictEqual({
             result: { count: 2, hasMore: true },
@@ -4861,7 +4605,7 @@ describe("shardDO admin bulk delete", () => {
 
         // `patchRows` opens with `after: ""`, so its scan IS ordered and a cursor
         // comes back.
-        const ordered = await shard.fetch(bulkRequest(ADMIN_FUNCTIONS.patchRows, { after: "", doc: { done: true }, limit: 2, table: "todos" }));
+        const ordered = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.patchRows, { after: "", doc: { done: true }, limit: 2, table: "todos" }));
         const body = await ordered.json<{ result: { cursor?: string } }>();
 
         expect(body.result.cursor).toBeDefined();
@@ -4881,14 +4625,14 @@ describe("shardDO admin bulk delete", () => {
         await seedNotes(seed, "p1", 5);
 
         const shard = new BulkOpsShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
-        const response = await shard.fetch(bulkRequest(ADMIN_FUNCTIONS.clearTable, { limit: 3, table: "notes" }));
+        const response = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.clearTable, { limit: 3, table: "notes" }));
         const body = await response.json<{ result: { count: number; hasMore: boolean } }>();
 
         expect(body.result).toStrictEqual({ count: 3, hasMore: true });
         // The three it counted are the three the table lost.
         expect(notesPhysical()).toBe(2);
 
-        const second = await shard.fetch(bulkRequest(ADMIN_FUNCTIONS.clearTable, { limit: 3, table: "notes" }));
+        const second = await shard.fetch(adminRequest(ADMIN_FUNCTIONS.clearTable, { limit: 3, table: "notes" }));
 
         await expect(second.json<{ result: { count: number; hasMore: boolean } }>()).resolves.toStrictEqual({
             result: { count: 2, hasMore: false },
@@ -4898,20 +4642,9 @@ describe("shardDO admin bulk delete", () => {
 });
 
 /**
- * The five admin reads that `schema-history-reads.ts` registers in a lookup
- * table rather than as arms of `readAdminOp`'s if-chain.
- *
- * They are LIVE wiring: `@lunora/studio` invokes every one of these paths by
- * name (`use-sql-diagnostics` → `lintSql`, `use-back-relations` →
- * `backRelationCounts`, `query-insights-range` → `getQueryInsights`,
- * `schema-history` → `schemaHistory` / `schemaVersion`). What was missing is a
- * test that drives them through the SERVER: the studio's own tests mock the
- * RPC client, so before this block both halves were tested only against each
- * other's stubs: the lookup in `schema-history-reads.ts` had never once
- * returned a resolver.
- *
- * Every test here goes in through `ShardDO.fetch` with a real admin envelope —
- * the same entry the studio's client posts to — not by calling a resolver.
+ * The five admin reads `schema-history-reads.ts` registers in a lookup table,
+ * invoked by name by `@lunora/studio`. Each goes through `ShardDO.fetch` with a
+ * real admin envelope, so the lookup itself is exercised, not just a resolver.
  */
 describe("shardDO admin schema-history reads", () => {
     let database: ReturnType<typeof createSqliteExec>;
@@ -5098,13 +4831,7 @@ describe("shardDO admin findRelated", () => {
         await seed.insert("messages", { _id: "m1", authorId: "u1", body: "hello" }, { allowExplicitId: true });
         await seed.insert("messages", { _id: "m2", authorId: "u1", body: "again" }, { allowExplicitId: true });
 
-        state = {
-            acceptWebSocket() {},
-            getWebSockets() {
-                return [];
-            },
-            storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
-        };
+        state = stateFor(database.sql);
     });
 
     afterEach(() => {
@@ -5203,13 +4930,6 @@ describe("shardDO admin findRelated", () => {
 
     it("base ShardDO rejects findRelated as not implemented (no override)", async () => {
         expect.assertions(2);
-
-        class BareShard extends ShardDO {
-            // eslint-disable-next-line class-methods-use-this -- override stub; the admin path never dispatches an RPC
-            public override async handleRpc(): Promise<unknown> {
-                return null;
-            }
-        }
 
         const shard = new BareShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
         const response = await shard.fetch(findRelatedRequest({ id: "u1", table: "users" }));

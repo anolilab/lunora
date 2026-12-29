@@ -1,10 +1,10 @@
 /**
  * Dev-server port pair for the checkout a process runs in.
  *
- * The playground (`:5173`) and the studio (`:5174`) used to be pinned, so two
- * git worktrees running dev servers at once fought over the same pair. Here the
- * pair is shifted by an offset: the main checkout and CI keep the legacy pair, a
- * linked worktree gets a stable offset hashed from its absolute root, and
+ * Two git worktrees running dev servers at once must not fight over the
+ * playground (`:5173`) and studio (`:5174`) pair, so the pair is shifted by an
+ * offset: the main checkout and CI keep the legacy pair, a linked worktree gets a
+ * stable offset hashed from its absolute root, and
  * `LUNORA_DEV_PORT_OFFSET` (an integer; `0` forces the legacy pair) overrides both.
  *
  * Both ports of the pair move together, and so does every other port in
@@ -128,11 +128,7 @@ export const resolveDevPorts = ({ env, linked, root }: DevPortInputs): DevPorts 
         return withOffset(offset, "env");
     }
 
-    if (env.CI !== undefined && env.CI !== "") {
-        return withOffset(0, "legacy");
-    }
-
-    if (!linked) {
+    if ((env.CI !== undefined && env.CI !== "") || !linked) {
         return withOffset(0, "legacy");
     }
 

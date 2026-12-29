@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { IDBFactory } from "fake-indexeddb";
@@ -8,14 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { indexedDbByteStore, opfsByteStore } from "../src/storage/byte-stores";
 import { fileByteStore } from "../src/storage/node";
 import { fakeOpfsDirectory } from "./_helpers/fake-opfs";
-import { removeTemporaryDirectories, temporaryDirectories } from "./_helpers/storage-fixtures";
-
-/** The published names in `directory`: staging files have a directory of their own, which stays once a write has used it. */
-const published = async (directory: string): Promise<string[]> => {
-    const names = await readdir(directory);
-
-    return names.filter((name) => ![".lunora-staging", ".lunora-staging.d"].includes(name));
-};
+import { published, removeTemporaryDirectories, temporaryDirectory } from "./_helpers/storage-fixtures";
 
 // eslint-disable-next-line vitest/require-top-level-describe -- the temporary directories are shared by every block of the file, so the cleanup is file-scoped
 afterEach(removeTemporaryDirectories);
@@ -214,9 +206,7 @@ describe("byte stores", () => {
     it("fileByteStore rethrows a failure that is not a missing file", async () => {
         expect.assertions(1);
 
-        const directory = await mkdtemp(join(tmpdir(), "lunora-replica-"));
-
-        temporaryDirectories.push(directory);
+        const directory = await temporaryDirectory();
 
         // A directory where the file should be: readFile fails with EISDIR, not ENOENT.
         await mkdir(join(directory, "x"));
@@ -229,9 +219,7 @@ describe("file byte store erasure", () => {
     it("removes a staging file a crash left behind together with the snapshot", async () => {
         expect.assertions(1);
 
-        const directory = await mkdtemp(join(tmpdir(), "lunora-replica-"));
-
-        temporaryDirectories.push(directory);
+        const directory = await temporaryDirectory();
 
         const store = fileByteStore(directory);
 
@@ -246,9 +234,7 @@ describe("file byte store erasure", () => {
     it("does not leave its staging file behind when the rename fails", async () => {
         expect.assertions(2);
 
-        const directory = await mkdtemp(join(tmpdir(), "lunora-replica-"));
-
-        temporaryDirectories.push(directory);
+        const directory = await temporaryDirectory();
 
         // A non-empty directory where the snapshot should go: the rename cannot replace it.
         await mkdir(join(directory, "x"));
@@ -261,9 +247,7 @@ describe("file byte store erasure", () => {
     it("reports a removal that failed instead of treating the snapshot as erased", async () => {
         expect.assertions(1);
 
-        const directory = await mkdtemp(join(tmpdir(), "lunora-replica-"));
-
-        temporaryDirectories.push(directory);
+        const directory = await temporaryDirectory();
         await mkdir(join(directory, "x"));
 
         await expect(fileByteStore(directory).remove("x")).rejects.toBeInstanceOf(Error);

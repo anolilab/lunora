@@ -31,15 +31,7 @@ const DEFAULT_MAX_DIMENSION = 10_000;
 
 const DEFAULT_OUTPUT_FORMAT: ImageOutputFormat = "image/webp";
 
-const isR2ObjectBody = (input: ImageInput): input is R2ObjectBodyLike => {
-    if (typeof input !== "object") {
-        return false;
-    }
-
-    const object: object = input;
-
-    return "body" in object && !(input instanceof ArrayBuffer) && !(input instanceof Uint8Array);
-};
+const isR2ObjectBody = (input: ImageInput): input is R2ObjectBodyLike => "body" in input && !(input instanceof ArrayBuffer) && !(input instanceof Uint8Array);
 
 /**
  * Normalize any accepted input into the `ReadableStream` of `Uint8Array` chunks

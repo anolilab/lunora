@@ -20,13 +20,12 @@ import { writeFileSync } from "node:fs";
 import { applyModify, findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 
 import { capErrorBody } from "../../../../../../shared/cap-error-body";
+import { cloudflareRestRequest } from "../../../../../../shared/cloudflare-rest";
 import { displaySafe } from "../../../../../../shared/display-safe";
 import { nonEmpty, resolveCloudflareCredentials } from "../../../util/cloudflare-credentials";
 import { EXIT_CODE, exitCodeForStatus } from "../../../util/exit-code";
 import type { Logger } from "../../../util/logger";
 import { AI_GATEWAY_ACCOUNT_ID_VAR, AI_GATEWAY_ID_VAR } from "./variables";
-
-const API_BASE = "https://api.cloudflare.com/client/v4/accounts";
 
 /** AI Gateway ids are 1–64 characters (the create endpoint's `id` constraint). */
 const MAX_GATEWAY_ID_LENGTH = 64;
@@ -91,42 +90,24 @@ const fail = (logger: Logger, code: number, message: string): AiCommandResult =>
     return { code, error: message };
 };
 
-/** Cloudflare's `{ success, errors, result }` envelope, parsed defensively. */
+/** The error half of Cloudflare's `{ success, errors, result }` envelope. */
 interface CloudflareEnvelope {
     errors?: ReadonlyArray<{ code?: number; message?: string }>;
-    result?: Record<string, unknown>;
-    success?: boolean;
 }
 
-interface GatewayResponse {
-    body: CloudflareEnvelope | undefined;
-    ok: boolean;
-    status: number;
-    text: string;
-}
-
-const callGatewayApi = async (fetchImpl: typeof globalThis.fetch, url: string, token: string, init: RequestInit = {}): Promise<GatewayResponse> => {
-    const response = await fetchImpl(url, {
-        ...init,
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    });
-    const text = await response.text();
-    let body: CloudflareEnvelope | undefined;
+/** A single-line, capped description of a failed API call: the envelope's messages, else the raw body (a gateway 5xx can be an HTML page). */
+const describeFailure = ({ status, text }: { status: number; text: string }): string => {
+    let messages: string[] = [];
 
     try {
-        body = JSON.parse(text) as CloudflareEnvelope;
+        const { errors = [] } = JSON.parse(text) as CloudflareEnvelope;
+
+        messages = errors.map((entry) => entry.message).filter((message): message is string => typeof message === "string");
     } catch {
-        // A gateway 5xx can be an HTML page — keep the raw text for the message.
+        // Not an envelope: report the raw text.
     }
 
-    return { body, ok: response.ok && body?.success !== false, status: response.status, text };
-};
-
-/** A single-line, capped description of a failed API call. */
-const describeFailure = (response: GatewayResponse): string => {
-    const messages = (response.body?.errors ?? []).map((entry) => entry.message).filter((message): message is string => typeof message === "string");
-
-    return `${String(response.status)}: ${displaySafe(capErrorBody(messages.length > 0 ? messages.join("; ") : response.text))}`;
+    return `${String(status)}: ${displaySafe(capErrorBody(messages.length > 0 ? messages.join("; ") : text))}`;
 };
 
 /**
@@ -217,17 +198,18 @@ const printNextSteps = (logger: Logger, gatewayId: string): void => {
 /** Create the gateway, or reuse it when the id is already taken on the account. A failure is logged and returned as the command result. */
 const ensureGateway = async (
     logger: Logger,
-    fetchImpl: typeof globalThis.fetch,
+    fetchImpl: typeof globalThis.fetch | undefined,
     accountId: string,
     token: string,
     gatewayId: string,
     collectLogs: boolean,
 ): Promise<AiCommandResult | { action: "created" | "existing"; collectLogs: boolean }> => {
-    const base = `${API_BASE}/${encodeURIComponent(accountId)}/ai-gateway/gateways`;
-    const existing = await callGatewayApi(fetchImpl, `${base}/${encodeURIComponent(gatewayId)}`, token);
+    const request = { accountId, apiToken: token, fetch: fetchImpl };
+    const gatewaysPath = "/ai-gateway/gateways";
+    const existing = await cloudflareRestRequest({ ...request, path: `${gatewaysPath}/${encodeURIComponent(gatewayId)}` });
 
     if (existing.ok) {
-        const reported = existing.body?.result?.["collect_logs"];
+        const reported = (existing.body["result"] as Record<string, unknown> | undefined)?.["collect_logs"];
 
         return { action: "existing", collectLogs: typeof reported === "boolean" ? reported : collectLogs };
     }
@@ -241,16 +223,20 @@ const ensureGateway = async (
 
     // The create endpoint requires these six fields; caching and rate limiting
     // stay off (`0`) so the gateway only observes until the user opts in.
-    const created = await callGatewayApi(fetchImpl, base, token, {
-        body: JSON.stringify({
-            cache_invalidate_on_update: true,
-            cache_ttl: 0,
-            collect_logs: collectLogs,
-            id: gatewayId,
-            rate_limiting_interval: 0,
-            rate_limiting_limit: 0,
-        }),
-        method: "POST",
+    const created = await cloudflareRestRequest({
+        ...request,
+        init: {
+            body: JSON.stringify({
+                cache_invalidate_on_update: true,
+                cache_ttl: 0,
+                collect_logs: collectLogs,
+                id: gatewayId,
+                rate_limiting_interval: 0,
+                rate_limiting_limit: 0,
+            }),
+            method: "POST",
+        },
+        path: gatewaysPath,
     });
 
     if (!created.ok) {
@@ -367,7 +353,7 @@ const runAiGatewayCommand = async (options: AiCommandOptions): Promise<AiCommand
         return fail(logger, EXIT_CODE.AUTH, `ai-gateway: missing ${missing.join(" and ")}.`);
     }
 
-    const outcome = await ensureGateway(logger, options.fetch ?? globalThis.fetch.bind(globalThis), accountId, token, gatewayId, collectLogs);
+    const outcome = await ensureGateway(logger, options.fetch, accountId, token, gatewayId, collectLogs);
 
     if ("code" in outcome) {
         return outcome;

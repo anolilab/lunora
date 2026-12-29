@@ -69,7 +69,6 @@ describe("index", () => {
     afterEach(() => {
         vi.restoreAllMocks();
         vi.unstubAllEnvs();
-        vi.restoreAllMocks();
         rmSync(workdir, { force: true, recursive: true });
     });
 
@@ -325,8 +324,6 @@ describe("index", () => {
 
             const plugins = lunora({ overlay: false, projectRoot: workdir, validateWrangler: true });
 
-            expect(Array.isArray(plugins)).toBe(true);
-
             const names = plugins.map((plugin) => plugin.name);
 
             expect(names).toContain("lunora:codegen");
@@ -425,12 +422,11 @@ describe("index", () => {
     });
 
     describe("vERSION", () => {
-        it("reflects the real package.json version, not the old hardcoded 0.0.0", () => {
-            expect.assertions(2);
+        it("reflects the package.json version", () => {
+            expect.assertions(1);
 
             const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
 
-            expect(VERSION).not.toBe("0.0.0");
             expect(VERSION).toBe(manifest.version);
         });
     });

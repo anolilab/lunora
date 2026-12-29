@@ -4,11 +4,10 @@
  * probe order and JSONC-parse boilerplate live in exactly one place.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import type { ParseError } from "jsonc-parser";
 import { parse as parseJsonc } from "jsonc-parser";
-
-import join from "../path";
 
 /** Candidate wrangler config filenames, in the order every consumer probes them. */
 const WRANGLER_FILES = ["wrangler.jsonc", "wrangler.json"] as const;

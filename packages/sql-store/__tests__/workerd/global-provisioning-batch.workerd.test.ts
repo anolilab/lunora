@@ -10,39 +10,13 @@
  * Round trips are counted through the exec because that is the number that costs latency on D1: this is the proof that
  * the batched route actually ran rather than quietly deferring everything.
  */
-import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
-import { renderSql } from "@lunora/shard-engine/sql";
+import type { SchemaLike } from "@lunora/shard-engine";
 import { env } from "cloudflare:test";
-import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import asSql from "../../src/as-sql";
 import type { SqlCtxExec } from "../../src/ctx-db";
 import { runSqlGlobalTableMigrations } from "../../src/ctx-db-global-provisioning";
-import type { SqlDialect } from "../../src/dialect";
-
-const UNIQUE_VIOLATION_RE = /unique constraint failed/iu;
-const SQL_AFFINITY: Record<string, string> = { boolean: "INTEGER", number: "REAL" };
-
-const sqliteDialect: SqlDialect = {
-    columnType: (kind) => SQL_AFFINITY[kind ?? ""] ?? "TEXT",
-    companionTypes: { autoincrementPrimaryKey: "INTEGER PRIMARY KEY AUTOINCREMENT", integer: "INTEGER", key: "TEXT", real: "REAL", text: "TEXT" },
-    frameworkColumns: () => [
-        { name: "id", type: "TEXT PRIMARY KEY" },
-        { name: "_creationTime", type: "REAL NOT NULL" },
-    ],
-    isUniqueViolation: (error) => error instanceof Error && UNIQUE_VIOLATION_RE.test(error.message),
-    maxTableColumns: 100,
-    name: "sqlite",
-    render: (query) => renderSql("sqlite", asSql(query)),
-    supportsFts5: false,
-    supportsReturning: true,
-    tableExists: (table) => sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${table}`,
-};
-
-const col = (kind: string, extra: Record<string, unknown> = {}): ValidatorLike => {
-    return { _meta: { column: { notNull: true, ...extra } }, kind };
-};
+import { col, d1Dialect } from "./_helpers/d1";
 
 /** `count` tables under `prefix` (D1 storage is shared across the tests in this file), each with two indexes, every 4th with a bigint column. */
 const schemaFor = (prefix: string, count: number): SchemaLike =>
@@ -117,8 +91,8 @@ describe("batched .global() provisioning on D1 in workerd", () => {
         const batched = d1Exec({ withBatch: true });
         const sequential = d1Exec({ withBatch: false });
 
-        await runSqlGlobalTableMigrations(batched.exec, schemaFor("wb_b", 20), sqliteDialect);
-        await runSqlGlobalTableMigrations(sequential.exec, schemaFor("wb_s", 20), sqliteDialect);
+        await runSqlGlobalTableMigrations(batched.exec, schemaFor("wb_b", 20), d1Dialect);
+        await runSqlGlobalTableMigrations(sequential.exec, schemaFor("wb_s", 20), d1Dialect);
 
         // One catalog read and a few batches against well over a hundred round trips one statement at a time.
         expect(batched.trips()).toBeLessThanOrEqual(6);
@@ -136,11 +110,11 @@ describe("batched .global() provisioning on D1 in workerd", () => {
 
         const first = d1Exec({ withBatch: true });
 
-        await runSqlGlobalTableMigrations(first.exec, schemaFor("wb_n", 8), sqliteDialect);
+        await runSqlGlobalTableMigrations(first.exec, schemaFor("wb_n", 8), d1Dialect);
 
         const second = d1Exec({ withBatch: true });
 
-        await runSqlGlobalTableMigrations(second.exec, schemaFor("wb_n", 8), sqliteDialect);
+        await runSqlGlobalTableMigrations(second.exec, schemaFor("wb_n", 8), d1Dialect);
 
         // sqlite_master, then the marker table's rows (the schema has bigint columns).
         expect(second.trips()).toBe(2);

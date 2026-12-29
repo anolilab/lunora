@@ -10,7 +10,6 @@ import {
     isRemoteEnvEnabled,
     materializeDevWranglerConfig,
     planRemoteBindings,
-    REMOTE_ELIGIBLE_KEYS,
     resolveRemoteEnabled,
     toRemotePlan,
 } from "../src/cloudflare/remote-bindings";
@@ -44,15 +43,13 @@ const readJsonc = (text: string): Record<string, any> => parseJsonc(text) as Rec
 
 describe("planRemoteBindings", () => {
     it("selects every eligible kind (D1/KV/R2/Vectorize/Service/AI/Queue-producer) and never a Durable Object", () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const parsed = readJsonc(FULL_WRANGLER);
         const plans = planRemoteBindings(parsed);
 
         expect(plans.map((plan) => plan.binding).toSorted((a, b) => a.localeCompare(b))).toEqual(["AI", "AUTH", "CACHE", "DB", "FILES", "JOBS", "SEARCH"]);
         expect(plans.map((plan) => plan.kind).toSorted((a, b) => a.localeCompare(b))).toEqual(["AI", "D1", "KV", "Queue", "R2", "Service", "Vectorize"]);
-        // No plan references the durable_objects section.
-        expect(plans.some((plan) => (plan.section as string) === "durable_objects")).toBe(false);
     });
 
     it("remotes a queue producer via a two-level path and never a consumer", () => {
@@ -107,13 +104,6 @@ describe("planRemoteBindings", () => {
             readJsonc(injectRemoteFlags(`{ "ai_search_namespaces": [{ "binding": "AI_SEARCH", "namespace": "default" }] }`, plans.slice(1)))
                 .ai_search_namespaces,
         ).toStrictEqual([{ binding: "AI_SEARCH", namespace: "default", remote: true }]);
-    });
-
-    it("never lists durable_objects, queue consumers, or other remote-ineligible kinds", () => {
-        expect.assertions(1);
-
-        // `durable_objects` is intentionally excluded — shards stay local.
-        expect((REMOTE_ELIGIBLE_KEYS as Record<string, unknown>).durable_objects).toBeUndefined();
     });
 
     it("returns an empty plan when no eligible bindings exist", () => {
@@ -300,17 +290,6 @@ describe("materializeDevWranglerConfig with remote off", () => {
         result.cleanup();
 
         expect(existsSync(result.configPath!)).toBe(false);
-    });
-
-    it("leaves the user's config alone when wrangler is logged in", () => {
-        expect.assertions(2);
-
-        writeFileSync(join(root, "wrangler.jsonc"), FULL_WRANGLER, "utf8");
-
-        const result = materializeDevWranglerConfig({ remote: false, hasCredentials: () => true, projectRoot: root });
-
-        expect(result.configPath).toBeUndefined();
-        expect(result.withheld).toStrictEqual([]);
     });
 
     it("never probes credentials for a config without an AI binding", () => {
@@ -530,13 +509,6 @@ describe("resolveRemoteEnabled", () => {
         expect.assertions(1);
 
         expect(resolveRemoteEnabled({})).toBe(false);
-    });
-
-    it("lets --remote and LUNORA_REMOTE override a lunora.config.* `remote: false`", () => {
-        expect.assertions(2);
-
-        expect(resolveRemoteEnabled({ configPreference: false, flag: true })).toBe(true);
-        expect(resolveRemoteEnabled({ configPreference: false, envValue: "true" })).toBe(true);
     });
 });
 

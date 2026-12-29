@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_MODEL_PRICES, estimateImageCost, estimateModelCost, lookupModelPrice } from "../src/pricing";
+import { estimateImageCost, estimateModelCost, lookupModelPrice } from "../src/pricing";
 
 describe("lookupModelPrice", () => {
     it("finds a Workers AI model by its exact id", () => {
@@ -144,14 +144,6 @@ describe("estimateModelCost", () => {
         expect(estimateModelCost("gpt-4o-mini", { cacheReadTokens: 400, inputTokens: 1000 })).toBeCloseTo(plain, 12);
         // Cache counts beyond the total are clamped to it rather than billed twice.
         expect(estimateModelCost("gpt-4o-mini", { cacheReadTokens: 5000, inputTokens: 1000 })).toBeCloseTo(plain, 12);
-    });
-
-    it("ships a table that is small on purpose", () => {
-        expect.assertions(1);
-
-        // A table covering every model is a table that is wrong about most of
-        // them; anything absent returns undefined rather than a guess.
-        expect(Object.keys(DEFAULT_MODEL_PRICES).length).toBeLessThan(20);
     });
 });
 

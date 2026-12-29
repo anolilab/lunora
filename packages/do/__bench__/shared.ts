@@ -64,6 +64,16 @@ const makeCdcShardFixture = (schema: SchemaLike, sockets: unknown[] = []): { sql
     return { sql: harness.sql, state, writer };
 };
 
+/** The one-table `messages` schema the shape and RPC benches share. */
+const messagesBenchSchema: SchemaLike = {
+    tables: {
+        messages: {
+            indexes: [{ fields: ["channelId"], name: "by_channel" }],
+            shape: { authorId: { kind: "string" }, channelId: { kind: "string" }, text: { kind: "string" } },
+        },
+    },
+};
+
 /**
  * Dispatches per sample for a bench that goes through `ShardDO.fetch`. A shard writes its
  * function metrics and request-log rows once every 8 dispatches (`DEFAULT_METRICS_FLUSH_EVERY`),
@@ -85,5 +95,5 @@ const freezeDate = (): void => {
     });
 };
 
-export { FLUSH_CYCLE, freezeDate, makeCdcShardFixture, makeWriter };
+export { FLUSH_CYCLE, freezeDate, makeCdcShardFixture, makeWriter, messagesBenchSchema };
 export type { BenchSql };

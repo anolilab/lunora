@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { toBase64Url } from "../../../shared/base64";
 import { createIdentityVerifier } from "../src/consent-identity";
-import { defaultClaims, signIdentityToken, toBase64Url } from "./identity-token";
+import { defaultClaims, signIdentityToken } from "./identity-token";
 
 const KEY = "k".repeat(32);
 const OTHER_KEY = "o".repeat(32);

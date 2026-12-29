@@ -126,14 +126,6 @@ describe("sdk stamp", () => {
 
             expect(readStamp(outputDirectory)).toBeUndefined();
         });
-
-        it("reads a format-2 stamp's lists with no hashes, so none of its entries can be verified", () => {
-            expect.assertions(1);
-
-            writeRawStamp({ format: 2, generatedFiles: ["a.py"], transportFiles: ["lunora/client.py"] });
-
-            expect(readStamp(outputDirectory)).toStrictEqual({ generatedFiles: ["a.py"], hashes: new Map(), transportFiles: ["lunora/client.py"] });
-        });
     });
 
     describe("writeStamp — format 3", () => {

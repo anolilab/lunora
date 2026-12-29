@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 
 import { ConfirmButton } from "../../components/confirm-button";
 import { EmptyState } from "../../components/ui/empty-state";
+import { Icon } from "../../components/ui/icon";
 import type { AssistantRpc } from "../../hooks/use-assistant-rpc";
 import { useT } from "../../i18n/i18n-context";
 import type { ColumnMeta, TablePage } from "../../lib/admin";
@@ -134,18 +135,9 @@ const DataBrowserViewControls = ({
                     </button>
                 )}
                 {/*
-                 * The count is dropped, not defaulted, while the COUNT read is still
-                 * in flight: `total` is then the loaded page's length and the delete
-                 * runs over the whole predicate. Both labels also say the delete
-                 * cascades — these bulk paths never open the per-row cascade preview,
-                 * so this is the only place the operator is told.
-                 *
-                 * And "Permanently", because these two paths are the ones that remove
-                 * rows PHYSICALLY: the server's bulk delete arm passes `hard: true`,
-                 * so a `.softDelete()` table is emptied rather than tombstoned. The
-                 * row editor's delete and the checkbox-selection delete go through
-                 * `writeRow`, which keeps the table's declared soft-delete behaviour —
-                 * which is exactly why only these two labels say it.
+                 * The count is dropped while the COUNT is in flight: `total` is then only the loaded page.
+                 * "Permanently" and "cascades": the bulk delete passes `hard: true` (bypassing `.softDelete()`)
+                 * and never opens the per-row cascade preview, so these labels are the only warning.
                  */}
                 {editable && total > 0 && hasPredicate && (
                     <ConfirmButton
@@ -161,17 +153,9 @@ const DataBrowserViewControls = ({
                     </ConfirmButton>
                 )}
                 {/*
-                 * Gated on an active predicate exactly like "Delete N matching", so the
-                 * label's "matching" is always true. Deliberately NOT offered unfiltered:
-                 * the whole-table equivalent is `clearTable`'s territory, which the
-                 * codebase already decided needs its own confirmed action rather than
-                 * riding on a predicate button.
-                 *
-                 * No `ConfirmButton` on top: the dialog is the confirmation step — it
-                 * names the row count and cannot be submitted without a parsed value.
-                 * Which is why this one waits for `totalKnown` rather than dropping
-                 * the number the way the two delete buttons do: every line of that
-                 * dialog is built from the count, including the unique-index guard.
+                 * Gated on a predicate so "matching" is true; a whole-table patch is deliberately not offered.
+                 * No `ConfirmButton`: the dialog confirms, and every line of it needs the real count, hence
+                 * `totalKnown`.
                  */}
                 {editable && totalKnown && total > 0 && hasPredicate && (
                     <button className={CONTROL_TOGGLE_BTN} data-testid="db-bulk-patch" onClick={onBulkPatch} type="button">
@@ -369,19 +353,7 @@ const DataBrowserPage = ({
             <div className="flex flex-1 items-center justify-center p-6">
                 <EmptyState
                     description="Rows you insert into this table will show up here."
-                    icon={
-                        <svg
-                            aria-hidden="true"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={1.6}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="M4 5h16v14H4V5Zm0 5h16M10 10v9M4 14.5h16" />
-                        </svg>
-                    }
+                    icon={<Icon d="M4 5h16v14H4V5Zm0 5h16M10 10v9M4 14.5h16" />}
                     testId="db-empty-rows"
                     title="This table is empty."
                 />

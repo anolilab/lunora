@@ -18,12 +18,12 @@
  * for its paths, one before it cannot.
  */
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
 
 import type { SecurityHeadersOptions } from "../../../../shared/security-headers";
 import { parseSecurityHeaders, resolveSecurityHeaders } from "../../../../shared/security-headers";
-import join from "../path";
 
 const HEADERS_FILE = "_headers";
 

@@ -139,6 +139,31 @@ const startApp = async () => {
     return { arrivals, close: () => server.close(), host: () => hosts[0], origin: server.origin, registry };
 };
 
+/** One SSE response: `readUntil` reads until `arrived` holds or the stream ends, and returns everything received so far. */
+const frameReader = (response: Response) => {
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let received = "";
+
+    return {
+        cancel: () => reader.cancel(),
+        readUntil: async (arrived: (text: string) => boolean): Promise<string> => {
+            while (!arrived(received)) {
+                // eslint-disable-next-line no-await-in-loop -- each frame is read before the next is awaited
+                const { done, value } = await reader.read();
+
+                if (done) {
+                    break;
+                }
+
+                received += decoder.decode(value, { stream: true });
+            }
+
+            return received;
+        },
+    };
+};
+
 describe("live topic streams on the node host", () => {
     let app: Awaited<ReturnType<typeof startApp>> | undefined;
 
@@ -162,9 +187,7 @@ describe("live topic streams on the node host", () => {
 
         expect(connectionId).toMatch(/^[0-9a-f-]{36}$/u);
 
-        const reader = connect.body!.getReader();
-        const decoder = new TextDecoder();
-        let received = "";
+        const frames = frameReader(connect);
 
         const subscribe = await fetch(`${app.origin}/live/feed/control`, {
             body: JSON.stringify({ action: "subscribe", connectionId, subscriptionId: "s1", topic: "news" }),
@@ -182,20 +205,11 @@ describe("live topic streams on the node host", () => {
 
         expect(published.status).toBe(200);
 
-        while (!received.includes("headline")) {
-            // eslint-disable-next-line no-await-in-loop -- each frame is read before the next is awaited
-            const { done, value } = await reader.read();
-
-            if (done) {
-                break;
-            }
-
-            received += decoder.decode(value, { stream: true });
-        }
+        const received = await frames.readUntil((text) => text.includes("headline"));
 
         expect(received).toContain('event: live\ndata: {"topic":"news","data":{"headline":"hi"}}');
 
-        await reader.cancel();
+        await frames.cancel();
     });
 
     it("replays a retained topic's messages, from this host's SQLite, to a subscriber that joins after they were published", async () => {
@@ -217,9 +231,7 @@ describe("live topic streams on the node host", () => {
 
         const connect = await fetch(`${app.origin}/live/feed/connect`);
         const connectionId = connect.headers.get("x-lunora-live-connection");
-        const reader = connect.body!.getReader();
-        const decoder = new TextDecoder();
-        let received = "";
+        const frames = frameReader(connect);
 
         await fetch(`${app.origin}/live/feed/control`, {
             body: JSON.stringify({ action: "subscribe", connectionId, subscriptionId: "s1", topic: "kept" }),
@@ -227,22 +239,13 @@ describe("live topic streams on the node host", () => {
             method: "POST",
         });
 
-        while (!received.includes("event: synced")) {
-            // eslint-disable-next-line no-await-in-loop -- each frame is read before the next is awaited
-            const { done, value } = await reader.read();
-
-            if (done) {
-                break;
-            }
-
-            received += decoder.decode(value, { stream: true });
-        }
+        const received = await frames.readUntil((text) => text.includes("event: synced"));
 
         const headlines = [...received.matchAll(/"headline":"(\w+)"/gu)].map((match) => match[1]);
 
         expect(headlines).toStrictEqual(["first", "second"]);
 
-        await reader.cancel();
+        await frames.cancel();
     });
 
     it("serves a retained publish and subscribe that arrive while another request's transaction is open, once it commits", async () => {
@@ -252,8 +255,8 @@ describe("live topic streams on the node host", () => {
 
         const connect = await fetch(`${app.origin}/live/feed/connect`);
         const connectionId = connect.headers.get("x-lunora-live-connection");
-        const reader = connect.body!.getReader();
-        const decoder = new TextDecoder();
+        const frames = frameReader(connect);
+
         // The host exists once the shard has served a request, which the connect was.
         const { host, arrivals } = app;
         let commit!: () => void;
@@ -295,23 +298,12 @@ describe("live topic streams on the node host", () => {
         await expect(publishing.then(({ status }) => status)).resolves.toBe(200);
         await expect(subscribing.then(({ status }) => status)).resolves.toBe(200);
 
-        let received = "";
-
-        while (!received.includes("event: synced") || !received.includes("during")) {
-            // eslint-disable-next-line no-await-in-loop -- each frame is read before the next is awaited
-            const { done, value } = await reader.read();
-
-            if (done) {
-                break;
-            }
-
-            received += decoder.decode(value, { stream: true });
-        }
+        const received = await frames.readUntil((text) => text.includes("event: synced") && text.includes("during"));
 
         // Replayed or delivered live, never both: one copy of the message.
         expect(received.match(/"headline":"during"/gu)).toHaveLength(1);
 
-        await reader.cancel();
+        await frames.cancel();
     });
 
     it("ends a user's subscription on a revoke, tells the stream, and leaves it open for the user's other topics", async () => {
@@ -322,25 +314,10 @@ describe("live topic streams on the node host", () => {
         const caller = { "x-test-user": "u1" };
         const connect = await fetch(`${app.origin}/live/feed/connect`, { headers: caller });
         const connectionId = connect.headers.get("x-lunora-live-connection");
-        const reader = connect.body!.getReader();
-        const decoder = new TextDecoder();
-        let received = "";
+        const frames = frameReader(connect);
 
         const post = async (path: string, body: Record<string, unknown>): Promise<Response> =>
             fetch(`${app!.origin}${path}`, { body: JSON.stringify(body), headers: { ...caller, "content-type": "application/json" }, method: "POST" });
-
-        const readUntil = async (marker: string): Promise<void> => {
-            while (!received.includes(marker)) {
-                // eslint-disable-next-line no-await-in-loop -- each frame is read before the next is awaited
-                const { done, value } = await reader.read();
-
-                if (done) {
-                    break;
-                }
-
-                received += decoder.decode(value, { stream: true });
-            }
-        };
 
         await post("/live/feed/control", { action: "subscribe", connectionId, subscriptionId: "s1", topic: "news" });
         await post("/live/feed/control", { action: "subscribe", connectionId, subscriptionId: "s2", topic: "sport" });
@@ -349,18 +326,20 @@ describe("live topic streams on the node host", () => {
 
         await expect(revoked.json()).resolves.toStrictEqual({ revoked: 1 });
 
-        await readUntil('event: revoked\ndata: {"reason":"removed","subscriptionIds":["s1"],"topic":"news"}');
+        const revokedFrames = await frames.readUntil((text) =>
+            text.includes('event: revoked\ndata: {"reason":"removed","subscriptionIds":["s1"],"topic":"news"}'),
+        );
 
-        expect(received).toContain('event: revoked\ndata: {"reason":"removed","subscriptionIds":["s1"],"topic":"news"}');
+        expect(revokedFrames).toContain('event: revoked\ndata: {"reason":"removed","subscriptionIds":["s1"],"topic":"news"}');
 
         // The sentinel on `sport` arrives after the publish to `news`, so its frame proves the revoked topic was dispatched and is absent.
         await post("/news/publish", { data: { headline: "late" }, topic: "news" });
         await post("/news/publish", { data: { headline: "kept" }, topic: "sport" });
-        await readUntil("kept");
+        const received = await frames.readUntil((text) => text.includes("kept"));
 
         expect(received).not.toContain("late");
         expect(received).toContain('event: live\ndata: {"topic":"sport","data":{"headline":"kept"}}');
 
-        await reader.cancel();
+        await frames.cancel();
     });
 });

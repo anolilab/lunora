@@ -1,95 +1,25 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import type { CallExpression, Identifier, Node as TsNode, Project, SourceFile } from "ts-morph";
-import { Node, SyntaxKind } from "ts-morph";
+import type { CallExpression, Node as TsNode, Project, SourceFile } from "ts-morph";
+import { Node } from "ts-morph";
 
 import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { diagnosticAt } from "../diagnostics";
 import type { ShapeIR } from "../ir";
 import { isServerPackageModule } from "../module-specifiers";
 import pascalCase from "../pascal-case";
-import { declarationLineOf, findObjectProperty, unwrapToCallExpression } from "./ast";
-import { addressableExportNameOf } from "./attribution";
+import { declarationLineOf, findObjectProperty } from "./ast";
+import { exportedFactoryCalls } from "./attribution";
+import { isFactoryCallee } from "./callee";
 import { argsFromCall } from "./functions/internal/expose";
 import mayReadIp from "./ip-reads";
 
 /** The only file shapes may be declared in — mirrors `lunora/queues.ts`. */
 const SHAPES_FILENAME = "shapes.ts";
 
-/**
- * Decide whether a callee identifier refers to `defineShape` from
- * `@lunora/server` (or its `lunorash/server` umbrella subpath). Mirrors
- * `isDefineQueue`: trust the import declaration when the checker has a symbol
- * (so aliasing survives), and fall back to the surface text when no symbol is
- * available.
- */
-const isDefineShape = (identifier: Identifier): boolean => {
-    const symbol = identifier.getSymbol();
-
-    if (!symbol) {
-        return identifier.getText() === "defineShape";
-    }
-
-    for (const declaration of symbol.getDeclarations()) {
-        if (!Node.isImportSpecifier(declaration)) {
-            continue;
-        }
-
-        if (!isServerPackageModule(declaration.getImportDeclaration().getModuleSpecifierValue())) {
-            return false;
-        }
-
-        return declaration.getNameNode().getText() === "defineShape";
-    }
-
-    return false;
-};
-
-/**
- * Decide whether `identifier` is a namespace binding of an allowed shape module —
- * the `server` in `import * as server from "@lunora/server"`. Used to recognize
- * the member-access callee form `server.defineShape(...)`.
- */
-const isShapeNamespaceImport = (identifier: Identifier): boolean => {
-    const symbol = identifier.getSymbol();
-
-    if (!symbol) {
-        return false;
-    }
-
-    for (const declaration of symbol.getDeclarations()) {
-        if (!Node.isNamespaceImport(declaration)) {
-            continue;
-        }
-
-        const importDeclaration = declaration.getFirstAncestorByKind(SyntaxKind.ImportDeclaration);
-
-        return importDeclaration !== undefined && isServerPackageModule(importDeclaration.getModuleSpecifierValue());
-    }
-
-    return false;
-};
-
-/**
- * Decide whether a call's callee is `defineShape` — either the bare imported
- * identifier (`defineShape(...)`) or a namespace member access
- * (`server.defineShape(...)`). Both are valid ES module syntax, so discovery
- * must see shapes declared either way.
- */
-const isDefineShapeCallee = (callee: TsNode): boolean => {
-    if (Node.isIdentifier(callee)) {
-        return isDefineShape(callee);
-    }
-
-    if (Node.isPropertyAccessExpression(callee)) {
-        const object = callee.getExpression();
-
-        return callee.getName() === "defineShape" && Node.isIdentifier(object) && isShapeNamespaceImport(object);
-    }
-
-    return false;
-};
+/** Whether a call's callee is `@lunora/server`'s `defineShape`, bare or through a namespace import. */
+const isDefineShapeCallee = (callee: TsNode): boolean => isFactoryCallee(callee, "defineShape", isServerPackageModule);
 
 /**
  * Read the `table` string literal from a `defineShape({ table: "…" })` config
@@ -173,45 +103,16 @@ const shapesFromSource = (source: SourceFile): ShapeIR[] => {
     // `<Name>CollectionOptions` interface twice into collections.ts.
     const byInterfaceName = new Map<string, string>();
 
-    for (const declaration of source.getVariableDeclarations()) {
-        const callExpression = unwrapToCallExpression(declaration.getInitializer());
-
-        if (!callExpression) {
-            continue;
-        }
-
-        const callee = callExpression.getExpression();
-
-        if (!isDefineShapeCallee(callee)) {
-            continue;
-        }
-
-        const nameNode = declaration.getNameNode();
-
-        // Only the `export` keyword can export a destructuring; an unexported one is a local.
-        if (!Node.isIdentifier(nameNode)) {
-            if (declaration.getVariableStatement()?.hasExportKeyword() !== true) {
-                continue;
-            }
-
-            throw diagnosticAt(nameNode, "defineShape exports must be plain named exports (no destructuring)");
-        }
-
-        const exportName = addressableExportNameOf(declaration, "binding");
-
-        if (exportName === undefined) {
-            continue;
-        }
-
+    for (const { call, declaration, exportName, nameNode } of exportedFactoryCalls(source, "defineShape", isDefineShapeCallee, "binding")) {
         claimInterfaceName(byInterfaceName, exportName, nameNode);
 
         shapes.push({
-            args: argsFromCall(callExpression),
+            args: argsFromCall(call),
             exportName,
             filePath: "shapes",
             line: declarationLineOf(declaration),
-            ...(shapeMayReadIp(callExpression) ? { readsIp: true as const } : {}),
-            table: tableLiteralFrom(callExpression),
+            ...(shapeMayReadIp(call) ? { readsIp: true as const } : {}),
+            table: tableLiteralFrom(call),
         });
     }
 

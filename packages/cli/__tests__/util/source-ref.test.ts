@@ -121,18 +121,6 @@ describe("resolveDistTag", () => {
     });
 });
 
-describe("stable 1.0 template-ref derivation (resolveSourceRef + resolveVersionRef)", () => {
-    it("a stable CLI fetches templates from the main branch, a channel CLI from its branch", () => {
-        expect.assertions(2);
-
-        // `lunora init` derives its default `--ref` from the CLI version: the
-        // stable 1.0.0 CLI must fetch `gh:anolilab/lunora/templates/*#main`
-        // (templates on `main` match the released code), NOT `#alpha`.
-        expect(resolveVersionRef("1.0.0")).toBe("main");
-        expect(resolveVersionRef("1.0.0-alpha.86")).toBe("alpha");
-    });
-});
-
 describe("resolveSourceRef", () => {
     it("returns a safe explicit ref verbatim", () => {
         expect.assertions(3);

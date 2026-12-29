@@ -88,7 +88,7 @@ const reportContainerLifecycle = async (env: unknown, envelope: ContainerLifecyc
         // No admin token ⇒ the root shard's admin gate would reject the write;
         // skip silently so the buffer push is simply absent (the terminal still
         // has the event).
-        if (!adminBearer || adminBearer.length === 0) {
+        if (!adminBearer) {
             return;
         }
 
@@ -107,5 +107,3 @@ const reportContainerLifecycle = async (env: unknown, envelope: ContainerLifecyc
 
 export type { ShardNamespaceLike };
 export { RECORD_CONTAINER_EVENT_OP, reportContainerLifecycle, ROOT_SHARD_NAME };
-
-export { type DurableObjectJurisdiction } from "../jurisdiction";

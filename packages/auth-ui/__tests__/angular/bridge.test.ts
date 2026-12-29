@@ -13,7 +13,7 @@
  * templates are checked where they run, in a consumer's app, plus `tsc` over
  * this port.
  */
-import { DestroyRef, Injector, runInInjectionContext } from "@angular/core";
+import { Injector, runInInjectionContext } from "@angular/core";
 import { TestBed } from "@angular/core/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -128,7 +128,6 @@ describe("controllerSignal", () => {
 
         expect(bridge.state().status).toBe("idle");
 
-        TestBed.inject(DestroyRef).onDestroy(() => undefined);
         TestBed.resetTestingModule();
 
         expect(destroyed).toBe(true);

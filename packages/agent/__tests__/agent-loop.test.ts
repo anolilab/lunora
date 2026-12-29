@@ -30,14 +30,10 @@ const CAPPED_TOOL_FAILURE_PATTERN = /^Error: tool "charge" failed and will not b
 const IN_FLIGHT_PATTERN = /already has a run in flight/u;
 const TRANSIENT_WAIT_FAILURE_PATTERN = /temporarily unavailable/u;
 
-/**
- * A token sink that captures only token deltas, narrowing off the ephemeral
- * progress arm (exercised by the reportProgress test) so `deltas` stays
- * token-typed.
- */
 /** One provider stream part as the mock model's `doStream` emits it. */
 type ProviderStreamPart = Awaited<ReturnType<MockLanguageModelV4["doStream"]>>["stream"] extends ReadableStream<infer Part> ? Part : never;
 
+/** A token sink keeping only token deltas (drops the progress arm), so `deltas` stays token-typed. */
 const captureTokenDeltas =
     (deltas: AgentTokenDelta[]): AgentTokenSink =>
     (event) => {
@@ -142,16 +138,6 @@ class DurableStepJournal {
     }
 }
 
-/** Drain the microtask queue so a paused run reaches its `waitForEvent` hibernation. */
-const flushMicrotasks = async (): Promise<void> => {
-    await new Promise((resolve) => {
-        setTimeout(resolve, 0);
-    });
-    await new Promise((resolve) => {
-        setTimeout(resolve, 0);
-    });
-};
-
 /**
  * Wait until a run that is expected to park on the wait `name` (its `times`th
  * park) has done so. A run that is meant to hibernate never settles, so it is
@@ -167,12 +153,6 @@ const parkedOn = async (run: Promise<unknown>, journal: DurableStepJournal, name
     ]);
 };
 
-/**
- * In-memory double of the agent runtime functions (`agents:*`), dispatched by
- * `__lunoraRef` exactly like the real `/_lunora/scheduler/dispatch` runner —
- * with the same idempotency semantics the component's mutations implement
- * (keyed appends, get-or-create threads, counter-allocated seq).
- */
 /** A scripted LLM: pops one decision per turn, records what it was shown. */
 const scriptedGenerate = (script: AgentGenerateResult[]): AgentGenerate & { seen: ReadonlyArray<unknown>[] } => {
     const seen: ReadonlyArray<unknown>[] = [];
@@ -996,21 +976,7 @@ describe(runAgentLoop, () => {
         expect(runtime.threads.get("thread-1")?.error).toContain("maxTurns");
     });
 
-    it("records a hallucinated tool name as an error result and lets the model recover", async () => {
-        const agent = defineAgent({ model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" });
-        const runtime = memoryRuntime();
-        const generate = scriptedGenerate([toolTurn("c1", "notARealTool", {}), finalTurn("sorry, no such tool")]);
-
-        const result = await runAgentLoop(loopDefaults(agent, { generate, run: runtime.run }));
-
-        expect(result.stopped).toBe("final");
-
-        const toolMessage = [...runtime.messages.values()].find((message) => message.role === "tool");
-
-        expect(toolMessage?.content).toContain('unknown tool "notARealTool"');
-    });
-
-    it.each(["constructor", "toString", "__proto__"])("records a call to the inherited name %s as an unknown tool", async (name) => {
+    it.each(["notARealTool", "constructor", "toString", "__proto__"])("records a call to the unregistered name %s as an unknown tool", async (name) => {
         const agent = defineAgent({ model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" });
         const runtime = memoryRuntime();
         const generate = scriptedGenerate([toolTurn("c1", name, {}), finalTurn("sorry, no such tool")]);
@@ -1411,10 +1377,7 @@ describe(runAgentLoop, () => {
         // Phase A — the run pauses on the approval and never gets past it.
         const paused = runAgentLoop(loopDefaults(agent, { generate, run: runtime.run, step: journal }));
 
-        paused.catch(() => {
-            /* the paused invocation never settles — Cloudflare freezes it */
-        });
-        await flushMicrotasks();
+        await parkedOn(paused, journal, "approval:call_1");
 
         expect(toolRuns).toBe(0);
         expect(journal.waitedNames).toStrictEqual(["approval:call_1"]);
@@ -1620,10 +1583,7 @@ describe(runAgentLoop, () => {
 
         const paused = runAgentLoop(loopDefaults(agent, { generate, run: runtime.run, step: journal }));
 
-        paused.catch(() => {
-            /* the paused invocation never settles */
-        });
-        await flushMicrotasks();
+        await parkedOn(paused, journal, "approval:call_1");
 
         const marker = [...runtime.messages.values()].find((message) => message.status === "awaiting_approval");
 
@@ -1982,6 +1942,8 @@ describe(runAgentLoop, () => {
 
         // The failed attempt persisted nothing but the user turn.
         expect(runtime.threads.get("thread-1")?.status).toBe("error");
+        // The provider billed the failed attempt, so the run that failed reports those tokens.
+        expect(runtime.threads.get("thread-1")?.usage).toStrictEqual({ inputTokens: 2, outputTokens: 1, status: "complete", totalTokens: 3 });
         expect([...runtime.messages.values()].map((message) => message.role)).toStrictEqual(["user"]);
 
         // The retry replays the same journal: the failed step runs again and its answer is the one kept.
@@ -2000,6 +1962,8 @@ describe(runAgentLoop, () => {
 
         expect(assistant.map((message) => message.content)).toStrictEqual(["Whole answer."]);
         expect(runtime.threads.get("thread-1")?.status).toBe("idle");
+        // The retry is the same turn: its tokens count once, not on top of the failed attempt's.
+        expect(runtime.threads.get("thread-1")?.usage).toStrictEqual({ inputTokens: 2, outputTokens: 1, status: "complete", totalTokens: 3 });
         // The retry re-streams from the start, so a live consumer sees the prefix again before the whole answer.
         expect(deltas.map((delta) => delta.text)).toStrictEqual(["Partial ", "Whole answer."]);
     });
@@ -2274,7 +2238,6 @@ describe("a failing run-completion dispatch", () => {
             }),
         ).catch((error_: unknown) => error_)) as Error;
 
-        // The bookkeeping failure used to REPLACE the real cause in the instance record.
         expect(error.message).toBe("the model provider is down");
         expect((error.cause as Error).message).toBe("completeRun dispatch failed");
     });
@@ -2474,11 +2437,8 @@ describe("thread-scoped approval grants", () => {
     });
 });
 
-/** One provider stream part as a model's `doStream` emits it. */
-type ModelStreamPart = Awaited<ReturnType<InstanceType<typeof MockLanguageModelV4>["doStream"]>>["stream"] extends ReadableStream<infer Part> ? Part : never;
-
 /** The provider's closing `finish` part, with a fixed usage. */
-const stopPart = (): ModelStreamPart => {
+const stopPart = (): ProviderStreamPart => {
     return {
         finishReason: { raw: "stop", unified: "stop" },
         type: "finish",
@@ -2490,7 +2450,7 @@ const stopPart = (): ModelStreamPart => {
 };
 
 /** A mock model whose successive `doStream` calls each play one array of provider parts. */
-const streamingModel = (turns: ReadonlyArray<ReadonlyArray<ModelStreamPart>>): MockLanguageModelV4 => {
+const streamingModel = (turns: ReadonlyArray<ReadonlyArray<ProviderStreamPart>>): MockLanguageModelV4 => {
     const remaining = [...turns];
 
     return new MockLanguageModelV4({
@@ -2498,7 +2458,7 @@ const streamingModel = (turns: ReadonlyArray<ReadonlyArray<ModelStreamPart>>): M
             const parts = remaining.shift() ?? [];
 
             return Promise.resolve({
-                stream: new ReadableStream<ModelStreamPart>({
+                stream: new ReadableStream<ProviderStreamPart>({
                     start: (controller) => {
                         for (const part of parts) {
                             controller.enqueue(part);
@@ -2573,60 +2533,6 @@ describe("a turn whose stream fails in-band and is retried", () => {
         const assistant = [...runtime.messages.values()].filter((message) => message.role === "assistant");
 
         expect(assistant.map((message) => message.content)).toStrictEqual(["Retried answer."]);
-    });
-});
-
-describe("usage of a failed streamed turn", () => {
-    it("counts the tokens the failed attempt was billed on the run that failed, and once more when the retry completes", async () => {
-        expect.assertions(4);
-
-        const agent = defineAgent({ model: "test-model" });
-        const runtime = memoryRuntime();
-        const journal = new DurableStepJournal();
-        const deltas: AgentTokenDelta[] = [];
-        const onTokenDelta = captureTokenDeltas(deltas);
-        const billed = {
-            inputTokens: { cacheRead: undefined, cacheWrite: undefined, noCache: 2, total: 2 },
-            outputTokens: { reasoning: undefined, text: 1, total: 1 },
-        };
-        const attempts: ProviderStreamPart[][] = [
-            [
-                { id: "t0", type: "text-start" },
-                { delta: "Partial ", id: "t0", type: "text-delta" },
-                { id: "t0", type: "text-end" },
-                { finishReason: { raw: "stream-truncated", unified: "error" }, type: "finish", usage: billed },
-            ],
-            [
-                { id: "t1", type: "text-start" },
-                { delta: "Whole answer.", id: "t1", type: "text-delta" },
-                { id: "t1", type: "text-end" },
-                { finishReason: { raw: "stop", unified: "stop" }, type: "finish", usage: billed },
-            ],
-        ];
-        let call = 0;
-        const model = new MockLanguageModelV4({
-            doStream: () => {
-                const parts = attempts[call] ?? [];
-
-                call += 1;
-
-                return Promise.resolve({ stream: simulateReadableStream({ chunks: parts }) });
-            },
-        });
-        const streamGenerate = createStreamGenerate({ ...agent, model }, {});
-
-        await expect(runAgentLoop(loopDefaults(agent, { onTokenDelta, run: runtime.run, step: journal, streamGenerate }))).rejects.toThrow(
-            "provider reason: stream-truncated",
-        );
-
-        // The provider billed the failed attempt, so the run that failed reports those tokens.
-        expect(runtime.threads.get("thread-1")?.usage).toStrictEqual({ inputTokens: 2, outputTokens: 1, status: "complete", totalTokens: 3 });
-
-        const result = await runAgentLoop(loopDefaults(agent, { onTokenDelta, run: runtime.run, step: journal, streamGenerate }));
-
-        // The retry is the same turn: its tokens count once, so the total is not the failed attempt added on top of it.
-        expect(result).toMatchObject({ stopped: "final", usage: { inputTokens: 2, outputTokens: 1, status: "complete", totalTokens: 3 } });
-        expect(runtime.threads.get("thread-1")?.usage).toStrictEqual({ inputTokens: 2, outputTokens: 1, status: "complete", totalTokens: 3 });
     });
 });
 

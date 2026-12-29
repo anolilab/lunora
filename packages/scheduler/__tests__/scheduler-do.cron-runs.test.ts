@@ -2,18 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DISPATCH_LEASE_MS, SchedulerDO } from "../src/scheduler-do";
 import type { CronRunInFlight, CronRunRecord } from "../src/types";
-import { post } from "./blocking-scheduler";
+import { pinClock, post } from "./blocking-scheduler";
 import { createFakeState } from "./fake-state";
 
 const env = { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" };
-
-const pinClock = (at: number): ((to: number) => void) => {
-    const now = vi.spyOn(Date, "now").mockReturnValue(at);
-
-    return (to: number) => {
-        now.mockReturnValue(to);
-    };
-};
 
 type Begin = { acquired: false; reason: string; runningSince: number } | { acquired: true; runId: string };
 

@@ -17,15 +17,14 @@
  * editor routes these to the migration handoff (Item 5).
  */
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
-import type { CodegenOptions } from "@lunora/codegen";
-
-import join from "../path";
 import type { ApplyFailureReason, DestructiveEdit, SchemaEdit } from "../schema-edit/mutate";
 import { applyAdditiveEdit, classifyEdit } from "../schema-edit/mutate";
 import type { ParseSchemaResult, SchemaTable } from "../schema-edit/parse";
 import { parseSchema } from "../schema-edit/parse";
 import { runStudioCodegen } from "./codegen-options";
+import type { LocalEndpointRequest, LocalEndpointResponse } from "./serve-json-handler";
 import writeFileAtomic from "./write-atomic";
 
 /**
@@ -36,36 +35,14 @@ import writeFileAtomic from "./write-atomic";
 const SCHEMA_EDIT_ENDPOINT = "/__lunora/schema-edit";
 
 /** A request adapted from the host transport. */
-interface SchemaEditRequest {
-    /** API-spec mode the host runs codegen with; forwarded to the regeneration. */
-    readonly apiSpec?: CodegenOptions["apiSpec"];
-    /** Parsed JSON body for a `POST`; ignored for `GET`. */
-    readonly body?: unknown;
-    /** Lazy function mode the host runs codegen with; forwarded to the regeneration. */
-    readonly lazyFunctions?: CodegenOptions["lazyFunctions"];
-    /** HTTP method (`GET` / `POST`). */
-    readonly method: string;
-    /** Project root containing the `lunora/` directory. */
-    readonly projectRoot: string;
-    /** Override the lunora subdirectory name. Defaults to `"lunora"`. */
-    readonly schemaDirectory?: string;
-    /** The wrangler config (absolute) the dev worker runs, whose queues and assets a studio edit regenerates from. */
-    readonly workerConfigPath?: string;
-}
+type SchemaEditRequest = LocalEndpointRequest;
 
 /** A response the host transport serialises back as JSON with `status`. */
-interface SchemaEditResponse {
-    readonly body: unknown;
-    readonly status: number;
-}
+type SchemaEditResponse = LocalEndpointResponse;
 
 /** Map an apply-failure reason to an HTTP status. */
 const statusForFailure = (reason: ApplyFailureReason): number => {
-    if (reason === "destructive") {
-        return 409;
-    }
-
-    if (reason === "duplicate-table" || reason === "duplicate-column" || reason === "duplicate-index") {
+    if (reason === "destructive" || reason === "duplicate-table" || reason === "duplicate-column" || reason === "duplicate-index") {
         return 409;
     }
 

@@ -7,30 +7,22 @@ import { describe, expect, it } from "vitest";
 
 import { withAuthAudit } from "../src/audit-hooks";
 import { createAuth } from "../src/create-auth";
-import type { SqlExecutor } from "../src/sql-store";
+import { executorFor } from "./helpers/sqlite-auth-db";
 
 const SECRET = "x".repeat(32);
 
 /** Rows the hook wrote, read straight from the audit table, oldest first. */
 interface AuditRow {
-    detail: string | null;
     event: string;
     outcome: string;
 }
 
 describe("an end-session request that only asks for confirmation records no logout", () => {
     it("writes no sign-out row for the confirmation page, which ends no session", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const sqlite = new DatabaseSync(":memory:");
-        const executor: SqlExecutor = {
-            all: (sql, parameters) => Promise.resolve(sqlite.prepare(sql).all(...(parameters as never[])) as Record<string, unknown>[]),
-            run: (sql, parameters) => {
-                sqlite.prepare(sql).run(...(parameters as never[]));
-
-                return Promise.resolve();
-            },
-        };
+        const executor = executorFor(sqlite);
         const auth = createAuth(
             withAuthAudit(
                 {
@@ -61,10 +53,9 @@ describe("an end-session request that only asks for confirmation records no logo
                 redirect: "manual",
             }),
         );
-        const rows = sqlite.prepare("SELECT event, outcome, detail FROM __lunora_auth_audit__ ORDER BY seq").all() as unknown as AuditRow[];
+        const rows = sqlite.prepare("SELECT event, outcome FROM __lunora_auth_audit__ ORDER BY seq").all() as unknown as AuditRow[];
 
         await expect(logout.text()).resolves.toContain("Confirm logout");
         expect(rows.map((row) => row.event)).toStrictEqual(["sign-up"]);
-        expect(rows.some((row) => row.event === "sign-out")).toBe(false);
     });
 });

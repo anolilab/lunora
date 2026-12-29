@@ -212,7 +212,7 @@ describe("lunora codegen", () => {
         });
 
         it("warns when distinct cron expressions exceed the per-Worker limit", () => {
-            expect.assertions(2);
+            expect.assertions(1);
 
             writeFileSync(join(workdir, "lunora", "crons.ts"), cronsFile(4), "utf8");
 
@@ -226,7 +226,6 @@ describe("lunora codegen", () => {
             const cronWarnings = warnings.filter((message) => message.includes("Cron Triggers per Worker"));
 
             expect(cronWarnings).toHaveLength(1);
-            expect(cronWarnings[0]).toContain("Cron Triggers per Worker");
         });
 
         it("does not warn at the cron-trigger limit", () => {
@@ -557,17 +556,9 @@ describe("lunora codegen", () => {
         it("teaches the project's linter to skip the generated output", async () => {
             expect.assertions(2);
 
-            // `init` offers this and `add` re-applies it, which covers a project
-            // Lunora scaffolded. A project that adopted Lunora INTO an existing
-            // codebase never runs either, so nothing told its linter about
-            // `_generated/` and the first lint buried real findings under
-            // thousands of generated-file errors. Every project runs codegen.
+            // A project that adopted Lunora without `init` or `add` still runs codegen.
             seedWorkflow('import { createShardDO } from "../lunora/_generated/shard.js";\nexport const ShardDO = createShardDO();\n');
-            // A linter already configured, and nothing that ever ran `lunora init`
-            // to tell it about `_generated/` — what an existing codebase adopting
-            // Lunora looks like. Detected from the config file rather than a
-            // manifest, so this fixture does not also have to satisfy codegen's
-            // required-add-on check.
+            // Detected from the config file, so the fixture need not satisfy codegen's required-add-on check.
             writeFileSync(join(workdir, ".prettierrc"), JSON.stringify({ semi: true }), "utf8");
             writeFileSync(join(workdir, ".prettierignore"), "dist\n", "utf8");
 
@@ -583,11 +574,7 @@ describe("lunora codegen", () => {
         it("says so when the check itself could not run, instead of reading as clean", async () => {
             expect.assertions(2);
 
-            // Inference is best-effort here — the commands that GATE on export
-            // gaps own its failures. But returning silently made a skipped check
-            // indistinguishable from a passing one, so a project whose entry
-            // could not be resolved read `lunora codegen` as proof its workflows
-            // were wired and found out at deploy.
+            // Inference is best-effort, but a skipped check must not read as a passing one.
             seedWorkflow('import { createShardDO } from "../lunora/_generated/shard.js";\nexport const ShardDO = createShardDO();\n');
 
             vi.mocked(inferExportedClasses).mockRejectedValueOnce(new Error("cannot resolve the worker entry"));

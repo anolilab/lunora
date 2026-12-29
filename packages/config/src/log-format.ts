@@ -69,8 +69,6 @@ interface LunoraEvent {
     outcome?: unknown;
     shard?: unknown;
     source?: unknown;
-    /** `type: "log"` — the dispatch span id, for trace correlation. */
-    spanId?: unknown;
     tablesRead?: unknown;
     tablesWritten?: unknown;
     /** `type: "log"` — the trace id this line belongs to. */

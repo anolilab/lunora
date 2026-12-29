@@ -27,9 +27,9 @@ import type { R2MultipartUploadLike, R2UploadedPartLike } from "@lunora/platform
 import { sha256 } from "@noble/hashes/sha2.js";
 
 import { fromBase64 } from "../../../shared/base64";
+import { toHex } from "../../../shared/hex";
 import type { StorageObject, WorkerOptions } from "./create-worker";
 import { LunoraError } from "./errors";
-import { toHex } from "./storage-admin-routes";
 
 const RESTORE_STAGING_PREFIX = "_lunora/restore/";
 
@@ -388,7 +388,7 @@ const sweepStaleStaging = async (store: StagingStore, buckets: ReadonlyArray<str
     return swept;
 };
 
-export type { ChunkRecord, StagingStore };
+export type { ChunkRecord, StagingStore, Where };
 export {
     assertWholeChunk,
     chunkKey,
@@ -398,7 +398,6 @@ export {
     fixedChunks,
     listAll,
     parseChunk,
-    RESTORE_STAGING_PREFIX,
     seal,
     stageChunk,
     stagedChunks,

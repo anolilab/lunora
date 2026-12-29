@@ -17,6 +17,15 @@ const write = (name: string, source: string): void => {
 
 const signals = (): PlatformCodeSignals => discoverPlatformSignals(project, join(workdir, "lunora"));
 
+const writeGeneratedAppBuilder = (): void => {
+    mkdirSync(join(workdir, "_generated"));
+    writeFileSync(
+        join(workdir, "_generated", "app.ts"),
+        `export class AppBuilder<Env extends object> {\n    deliveryAuthorization(selector: (env: Env) => unknown): this {\n        return this;\n    }\n}\n`,
+        "utf8",
+    );
+};
+
 // eslint-disable-next-line no-secrets/no-secrets -- false positive: a function name in a describe label, not a credential
 describe("discoverPlatformSignals", () => {
     beforeEach(() => {
@@ -177,12 +186,7 @@ describe("discoverPlatformSignals", () => {
 
         // The builder is not bound in this file, so the checker types it from
         // the generated class.
-        mkdirSync(join(workdir, "_generated"));
-        writeFileSync(
-            join(workdir, "_generated", "app.ts"),
-            `export class AppBuilder<Env extends object> {\n    deliveryAuthorization(selector: (env: Env) => unknown): this {\n        return this;\n    }\n}\n`,
-            "utf8",
-        );
+        writeGeneratedAppBuilder();
         write(
             "helper.ts",
             `import type { AppBuilder } from "../_generated/app";\n\nexport const configure = (builder: AppBuilder<object>) => builder.deliveryAuthorization(() => undefined);\n`,
@@ -194,12 +198,7 @@ describe("discoverPlatformSignals", () => {
     it("flags a `.deliveryAuthorization(...)` call on a builder imported from another file", () => {
         expect.assertions(1);
 
-        mkdirSync(join(workdir, "_generated"));
-        writeFileSync(
-            join(workdir, "_generated", "app.ts"),
-            `export class AppBuilder<Env extends object> {\n    deliveryAuthorization(selector: (env: Env) => unknown): this {\n        return this;\n    }\n}\n`,
-            "utf8",
-        );
+        writeGeneratedAppBuilder();
         write("builder.ts", `import type { AppBuilder } from "../_generated/app";\n\nexport declare const app: AppBuilder<object>;\n`);
         write("use.ts", `import { app } from "./builder";\n\nexport const verdict = app.deliveryAuthorization(() => undefined);\n`);
 
@@ -209,12 +208,7 @@ describe("discoverPlatformSignals", () => {
     it("flags a `.deliveryAuthorization(...)` call on a generic parameter constrained to AppBuilder", () => {
         expect.assertions(1);
 
-        mkdirSync(join(workdir, "_generated"));
-        writeFileSync(
-            join(workdir, "_generated", "app.ts"),
-            `export class AppBuilder<Env extends object> {\n    deliveryAuthorization(selector: (env: Env) => unknown): this {\n        return this;\n    }\n}\n`,
-            "utf8",
-        );
+        writeGeneratedAppBuilder();
         write(
             "helper.ts",
             `import type { AppBuilder } from "../_generated/app";\n\nexport const configure = <T extends AppBuilder<object>>(builder: T) => builder.deliveryAuthorization(() => undefined);\n`,
@@ -251,19 +245,10 @@ describe("discoverPlatformSignals", () => {
         expect(signals().deliveryAuthorization).toBe(true);
     });
 
-    it("flags a delivery-authorization builder call as deliveryAuthorization", () => {
-        expect.assertions(1);
-
-        write("app.ts", `export const app = defineApp().deliveryAuthorization(() => async () => undefined).build();\n`);
-
-        expect(signals().deliveryAuthorization).toBe(true);
-    });
-
     it("does not flag a `deliveryAuthorization` method on an unrelated object", () => {
         expect.assertions(1);
 
-        // Matched by name alone, this produced a node/celld platform diagnostic
-        // for any object with that method anywhere under lunora/.
+        // Name-only matching would flag any object with this method anywhere under lunora/.
         write(
             "auth.ts",
             `const myObject = { deliveryAuthorization: (value: unknown) => value };\n\nexport const verdict = myObject.deliveryAuthorization(1);\n`,
@@ -425,9 +410,7 @@ describe("discoverPlatformSignals", () => {
     it("does not treat an explicit `durable: false` as a declaration", () => {
         expect.assertions(1);
 
-        // Presence of the key used to be the whole test, so an app that
-        // explicitly opted OUT of durability hard-failed the build on a host
-        // that rates durableStreams unsupported.
+        // An explicit opt-out must not hard-fail the build on a host without durableStreams.
         write("feed.ts", `import { procedure } from "@lunora/server";\n\nexport const feed = procedure.stream(async function* () {}, { durable: false });\n`);
 
         expect(signals().durableStreams).toBe(false);
@@ -436,10 +419,7 @@ describe("discoverPlatformSignals", () => {
     it("does not treat a parenthesized `durable: (false)` as a declaration", () => {
         expect.assertions(1);
 
-        // The opt-out is read off the initializer's TEXT, so any wrapping the
-        // user's formatter leaves behind — `(false)`, `((false))` — used to read
-        // as a declaration and hard-fail the build on a host that rates
-        // durableStreams unsupported.
+        // The opt-out is read off the initializer's text, so formatter parentheses must not hide it.
         write("feed.ts", `import { procedure } from "@lunora/server";\n\nexport const feed = procedure.stream(async function* () {}, { durable: (false) });\n`);
 
         expect(signals().durableStreams).toBe(false);
@@ -448,10 +428,8 @@ describe("discoverPlatformSignals", () => {
     it("detects a destructured ctx.secrets read", () => {
         expect.assertions(1);
 
-        // The gate exists so codegen refuses an app reading ctx.secrets on a
-        // host without a secrets binding, instead of emitting a surface that
-        // throws on first use. Matching only `ctx.secrets` handed that app
-        // exactly the surface it was supposed to refuse.
+        // A destructured read must trip the gate too, or a host without a secrets binding gets a
+        // surface that throws on first use.
         write(
             "keys.ts",
             `import { action } from "@lunora/server";\n\nexport const send = action({ args: {}, handler: async (ctx) => {\n    const { secrets } = ctx;\n\n    return secrets.get("STRIPE_KEY");\n} });\n`,
@@ -475,17 +453,6 @@ describe("discoverPlatformSignals", () => {
         write(
             "announce.ts",
             `import { action } from "@lunora/server";\n\nexport const announce = action({ args: {}, handler: async (context) => {\n    const ctx = context;\n\n    return ctx.live.publish("posts", {});\n} });\n`,
-        );
-
-        expect(signals().liveContext).toBe(true);
-    });
-
-    it("detects a ctx.live read through a plain `ctx` parameter", () => {
-        expect.assertions(1);
-
-        write(
-            "announce.ts",
-            `import { action } from "@lunora/server";\n\nexport const announce = action({ args: {}, handler: async (ctx) => ctx.live.publish("posts", {}) });\n`,
         );
 
         expect(signals().liveContext).toBe(true);

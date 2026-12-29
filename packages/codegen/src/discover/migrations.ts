@@ -3,7 +3,6 @@ import type {
     CallExpression,
     FunctionDeclaration,
     FunctionExpression,
-    Identifier,
     MethodDeclaration,
     ObjectLiteralExpression,
     Project,
@@ -18,42 +17,14 @@ import type { MigrationIR } from "../ir";
 import { isServerPackageModule } from "../module-specifiers";
 import { findObjectProperty, listLunoraSourceFiles, lunoraRelativePath, unwrapToCallExpression } from "./ast";
 import { addressableExportNameOf, exportedVariableDeclarationsOf } from "./attribution";
-import { namespaceMemberOf } from "./callee";
+import { isFactoryCallee } from "./callee";
 
 /**
- * Decide whether a callee identifier refers to `@lunora/server`'s
- * `defineMigration` (granular or through the `lunorash/server` umbrella subpath —
- * an unrecognized specifier silently drops the migration from
- * `LUNORA_MIGRATIONS`, so `lunora migrate up` finds nothing). Mirrors
- * `resolveCalleeKind`: trust the import declaration when the type checker has one
- * (so `import { defineMigration as dm }` still resolves), and fall back to the
- * surface text when no symbol is available (no tsconfig wired up).
+ * Whether a call's callee is `@lunora/server`'s `defineMigration` (granular or through the `lunorash/server` umbrella
+ * subpath), bare or through a namespace import. An unrecognized specifier silently drops the migration from
+ * `LUNORA_MIGRATIONS`, so `lunora migrate up` finds nothing.
  */
-const isDefineMigration = (identifier: Identifier): boolean => {
-    const symbol = identifier.getSymbol();
-
-    if (!symbol) {
-        return identifier.getText() === "defineMigration";
-    }
-
-    for (const declaration of symbol.getDeclarations()) {
-        if (!Node.isImportSpecifier(declaration)) {
-            continue;
-        }
-
-        if (!isServerPackageModule(declaration.getImportDeclaration().getModuleSpecifierValue())) {
-            return false;
-        }
-
-        return declaration.getNameNode().getText() === "defineMigration";
-    }
-
-    return false;
-};
-
-/** Whether a call's callee is `defineMigration`, imported by name or reached through a namespace import. */
-const isDefineMigrationCallee = (callee: Node): boolean =>
-    Node.isIdentifier(callee) ? isDefineMigration(callee) : namespaceMemberOf(callee, isServerPackageModule) === "defineMigration";
+const isDefineMigrationCallee = (callee: Node): boolean => isFactoryCallee(callee, "defineMigration", isServerPackageModule);
 
 /** Read a static string-literal property off the `defineMigration({...})` argument, or undefined. */
 const stringProperty = (object: ObjectLiteralExpression, name: string): string | undefined => {

@@ -8,6 +8,7 @@ import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
+import { ChevronRight } from "../../components/ui/icon";
 import { Input } from "../../components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
@@ -82,34 +83,10 @@ interface IssueDetailProps {
 }
 
 /**
- * The expanded detail under one Issue row: the raw sample message, then two
- * layers of help for the error.
- *
- * The first is a grounded fix derived entirely client-side from `@lunora/errors`
- * (`findIssueSolution` over the sample message) — offline, instant, and always
- * shown when the catalog recognizes the error (a Lunora code, a codegen build
- * error, or a Cloudflare platform error).
- *
- * The second is an opt-in plain-language explanation behind a button that invokes
- * the `__lunora_admin__:explainIssue` action. That action re-derives the same
- * lookup server-side and asks the app's `AI` binding to explain the error from
- * those facts. With no binding wired (or a model error) it degrades to a note
- * pointing back at the grounded fix — the AI layer is additive, never the only
- * help. The call fires once per click (a one-shot `client.query`, not a live
- * subscription).
- *
- * Two lifetime rules explain why this owns the state and takes `expanded`, rather
- * than being conditionally mounted by the caller.
- *
- * First, every piece of state here belongs to ONE sample message, so the caller
- * keys this component on `issue.sampleMessage`. The Issues read is live, and a
- * re-fold can swap the message under a row whose `hash` is unchanged; remounting
- * drops the stale explanation, the stale error, and an in-flight request's busy
- * flag together, where gating the render alone would leave the latter two behind.
- *
- * Second, collapsing must NOT discard an explanation. Unmounting on collapse would
- * throw away an inference the operator already paid for, and silently drop the
- * result of one still in flight. So this stays mounted and renders `null` instead.
+ * The expanded detail under one Issue row: the sample message, an offline catalog fix, and an opt-in
+ * AI explanation (`__lunora_admin__:explainIssue`). Its state belongs to one sample message, so the
+ * caller keys it on `issue.sampleMessage` (a live re-fold can swap it under an unchanged `hash`).
+ * It stays mounted when collapsed (rendering `null`) so a paid-for or in-flight explanation survives.
  */
 const IssueDetail = ({ expanded, issue, shardKey }: IssueDetailProps): null | ReactElement => {
     const client = useStudioClient();
@@ -261,18 +238,10 @@ const IssueRow = ({ busy, issue, rowError, runTriage, shardKey }: IssueRowProps)
                         onClick={toggle}
                         type="button"
                     >
-                        <svg
-                            aria-hidden="true"
+                        <ChevronRight
                             className={`mt-1 size-3 shrink-0 text-muted-foreground transition-transform ${expanded ? "rotate-90" : ""}`}
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
                             strokeWidth={2}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="m9 6 6 6-6 6" />
-                        </svg>
+                        />
                         <span className="min-w-0">
                             <span className="block truncate font-medium" title={issue.title}>
                                 {issue.title}
@@ -380,9 +349,6 @@ const IssueRow = ({ busy, issue, rowError, runTriage, shardKey }: IssueRowProps)
                 </TableCell>
             </TableRow>
 
-            {/* Always mounted so collapsing keeps an already-paid-for explanation, but
-                keyed on the sample message so a live re-fold under an unchanged hash
-                remounts rather than carrying the old text's explanation over. */}
             <IssueDetail expanded={expanded} issue={issue} key={issue.sampleMessage} shardKey={shardKey} />
         </>
     );
@@ -390,7 +356,7 @@ const IssueRow = ({ busy, issue, rowError, runTriage, shardKey }: IssueRowProps)
 
 /**
  * The Issues observability page — grouped error triage over the durable request
- * log, now with a triage workflow (resolve / ignore / reopen, assignee, and
+ * log, with a triage workflow (resolve / ignore / reopen, assignee, and
  * severity). Every `error`-outcome row (a Worker throw or a `container:<name>`
  * crash) that shares a fingerprint (`functionPath :: bucket(message)`) folds into
  * a single Issue: title, culprit, event count, first/last-seen, plus the
@@ -436,7 +402,7 @@ const IssuesPanel = ({ initialShardKey }: IssuesPanelProps): ReactElement => {
             await client.query(reference, { ...args, hash }, callOptions(queryShardKey));
         });
 
-    /** Localized label for a status-filter button; a switch avoids a nested ternary and keeps `t()` keys literal. */
+    /** Localized label for a status-filter button; the `if` chain avoids a nested ternary and keeps `t()` keys literal. */
     const statusFilterLabel = (value: StatusFilter): string => {
         if (value === "all") {
             return t("All");

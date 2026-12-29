@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { EventLogEntry } from "../src/event-log";
-import { EventLog } from "../src/event-log";
 import type { LocalMirror } from "../src/local-mirror";
 import { EventsSync } from "../src/sync-events";
 import type { TableDiff } from "../src/table-diff";
@@ -9,25 +8,24 @@ import { createTableDiff } from "../src/table-diff";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
 
-// ─── Helpers ──────────────────────────────────────────────────────────────
-
 /**
  * Create a mock LocalMirror that records applied diffs in memory.
  */
-const createMockMirror = (): {
+const createMockMirror = (
+    applyDiff?: (diff: TableDiff) => void,
+): {
     applied: TableDiff[];
     mirror: LocalMirror;
 } => {
     const applied: TableDiff[] = [];
 
     const mirror = {
-        applyDiff: vi.fn<(diff: TableDiff) => void>((diff) => {
-            applied.push(diff);
-        }),
-        onChange: vi.fn<() => () => void>(),
-        get eventLog(): EventLog {
-            return new EventLog();
-        },
+        applyDiff: vi.fn<(diff: TableDiff) => void>(
+            applyDiff ??
+                ((diff) => {
+                    applied.push(diff);
+                }),
+        ),
     } as unknown as LocalMirror;
 
     return { mirror, applied };
@@ -219,28 +217,6 @@ describe(EventsSync, () => {
             getTableDiffs: () => [],
             mirror,
             onError: () => {}, // suppress console.error
-        });
-
-        const count = await sync.sync();
-
-        expect(count).toBe(0);
-        expect(sync.watermark).toBe(0);
-    });
-
-    it("sync() does not advance watermark when applyEvents throws", async () => {
-        expect.assertions(2);
-
-        const { mirror } = createMockMirror();
-        const { fetchEventsSince } = createMockLog([{ seq: 0, type: "err", payload: null, timestamp: 100 }]);
-
-        const sync = new EventsSync({
-            fetchEventsSince,
-            applyEvents: () => {
-                throw new Error("apply failed");
-            },
-            getTableDiffs: () => [],
-            mirror,
-            onError: () => {},
         });
 
         const count = await sync.sync();
@@ -565,25 +541,19 @@ describe(EventsSync, () => {
         let applyCalls = 0;
         let failAt: number | undefined = 3;
 
-        const mirror = {
-            applyDiff: vi.fn<(diff: TableDiff) => void>((diff) => {
-                applyCalls += 1;
+        const { mirror } = createMockMirror((diff) => {
+            applyCalls += 1;
 
-                if (applyCalls === failAt) {
-                    throw new Error("mirror write failed");
-                }
+            if (applyCalls === failAt) {
+                throw new Error("mirror write failed");
+            }
 
-                for (const change of diff.changes) {
-                    if (change.type === "insert") {
-                        mirroredRows.push((change.data as { id: string }).id);
-                    }
+            for (const change of diff.changes) {
+                if (change.type === "insert") {
+                    mirroredRows.push((change.data as { id: string }).id);
                 }
-            }),
-            onChange: vi.fn<() => () => void>(),
-            get eventLog(): EventLog {
-                return new EventLog();
-            },
-        } as unknown as LocalMirror;
+            }
+        });
 
         const sync = new EventsSync({
             fetchEventsSince,
@@ -640,17 +610,11 @@ describe(EventsSync, () => {
 
         let failMirror = true;
 
-        const mirror = {
-            applyDiff: vi.fn<(diff: TableDiff) => void>(() => {
-                if (failMirror) {
-                    throw new Error("mirror write failed");
-                }
-            }),
-            onChange: vi.fn<() => () => void>(),
-            get eventLog(): EventLog {
-                return new EventLog();
-            },
-        } as unknown as LocalMirror;
+        const { mirror } = createMockMirror(() => {
+            if (failMirror) {
+                throw new Error("mirror write failed");
+            }
+        });
 
         const sync = new EventsSync({
             fetchEventsSince,

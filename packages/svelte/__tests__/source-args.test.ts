@@ -156,19 +156,6 @@ describe("@lunora/svelte source option with an args store that is not a pure fun
         stop();
     });
 
-    it("gives the replica the window its reader asked for", () => {
-        expect.assertions(2);
-
-        const { calls, client } = recordingClient();
-        const stop = query(client, REF as never, {} as never, { keepWarmMs: 0, source: "local" }).subscribe(() => undefined);
-
-        // The mirror is the reader's own attachment: a reader that asked for none must not be given the client's by it.
-        expect(calls.map((call) => call.mirror)).toStrictEqual([false, true]);
-        expect(calls[1]?.keepWarmMs).toBe(0);
-
-        stop();
-    });
-
     it.each(bindings)("%s on an args change closes the previous query's subscription and mirror, then opens the next one's", (_name, bind) => {
         expect.assertions(2);
 

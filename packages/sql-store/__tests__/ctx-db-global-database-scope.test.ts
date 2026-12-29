@@ -1,7 +1,8 @@
-import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
+import type { SchemaLike } from "@lunora/shard-engine";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createSqlCtxDb } from "../src/ctx-db";
+import col from "./_helpers/col";
 import { createSqliteBatchHarness, makeSqliteDialect } from "./_helpers/sqlite";
 
 /**
@@ -10,18 +11,14 @@ import { createSqliteBatchHarness, makeSqliteDialect } from "./_helpers/sqlite";
  * databases each provision their own tables instead of the second skipping its sweep and failing on a missing table.
  * The batch harness has D1's `batch`, the path D1 provisions through.
  */
-const column = (kind: string): ValidatorLike => {
-    return { _meta: { column: { notNull: true } }, kind };
-};
-
 const schema: SchemaLike = {
     tables: {
         audit_log: {
             indexes: [{ fields: ["action"], name: "by_action" }],
-            shape: { action: column("string") },
+            shape: { action: col("string") },
             shardMode: { database: "audit", kind: "global" },
         },
-        users: { indexes: [], shape: { name: column("string") }, shardMode: { kind: "global" } },
+        users: { indexes: [], shape: { name: col("string") }, shardMode: { kind: "global" } },
     },
 };
 

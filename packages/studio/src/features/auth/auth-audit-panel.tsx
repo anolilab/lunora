@@ -72,16 +72,11 @@ const AuthAuditPanel = (): ReactElement => {
 
     const [search, setSearch] = useState<string>("");
 
-    // One-shot admin read of the auth audit trail. The auth store is D1-backed and
-    // HTTP-only (no per-shard WS), so unlike the admin-op audit panel this isn't
-    // `live` — Refresh re-runs the read.
     const { data, error, errorSource, isLoading, refetch } = useAdminQuery<AuthAuditLogResult>(ADMIN_FUNCTIONS.getAuthAuditLog, {});
 
     const entries: AuthAuditEntry[] = data?.entries ?? [];
 
-    // Client-side substring filter (case-insensitive) over the already-fetched
-    // entries — matching event type, actor id/email, target address/id, IP, and outcome. Never
-    // triggers a refetch. (React Compiler memoizes this derivation — no useMemo.)
+    // React Compiler memoizes this derivation, so no useMemo.
     const needle = search.trim().toLowerCase();
     const filtered: AuthAuditEntry[] =
         needle === ""
@@ -156,7 +151,7 @@ const AuthAuditPanel = (): ReactElement => {
                                         <TableCell>
                                             <Badge variant="secondary">{entry.event}</Badge>
                                         </TableCell>
-                                        <TableCell className="max-w-[24ch] truncate font-mono text-xs" title={entry.actorId ?? undefined}>
+                                        <TableCell className="max-w-[24ch] truncate font-mono text-xs" title={entry.actorId}>
                                             {entry.actorEmail ?? entry.actorId ?? <span className="text-muted-foreground">—</span>}
                                         </TableCell>
                                         <TableCell className="max-w-[28ch] truncate font-mono text-xs" title={targetIdOf(entry)}>
@@ -171,7 +166,7 @@ const AuthAuditPanel = (): ReactElement => {
                                                 <span className="ml-1 text-muted-foreground">· {targetIdOf(entry)}</span>
                                             )}
                                         </TableCell>
-                                        <TableCell className="max-w-[28ch] truncate text-xs text-muted-foreground" title={entry.userAgent ?? undefined}>
+                                        <TableCell className="max-w-[28ch] truncate text-xs text-muted-foreground" title={entry.userAgent}>
                                             {entry.ip ?? <span className="text-muted-foreground">—</span>}
                                             {entry.userAgent !== undefined && <span className="ml-1 opacity-70">· {entry.userAgent}</span>}
                                         </TableCell>

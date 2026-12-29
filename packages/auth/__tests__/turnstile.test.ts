@@ -130,25 +130,10 @@ describe("verifyTurnstile", () => {
         expect(result.success).toBe(true);
     });
 
-    it("throws a structural LunoraError on a non-2xx response", async () => {
-        expect.assertions(2);
-
-        const fetch = vi.fn<FetchLike>(async () => jsonResponse({}, { ok: false, status: 500 }));
-
-        const error = (await verifyTurnstile({ fetch, secret: "sek", token: "tok" }).catch((error_: unknown) => error_)) as {
-            code?: string;
-            name?: string;
-            status?: number;
-        };
-
-        expect(error.name).toBe("LunoraError");
-        expect(error.status).toBe(503);
-    });
-
-    it("throws a structural SERVICE_UNAVAILABLE LunoraError on a 2xx with a non-JSON body", async () => {
-        expect.assertions(3);
-
-        const fetch = vi.fn<FetchLike>(
+    it.each<[string, FetchLike]>([
+        ["a non-2xx response", async () => jsonResponse({}, { ok: false, status: 500 })],
+        [
+            "a 2xx with a non-JSON body",
             async () =>
                 ({
                     json: async () => {
@@ -157,35 +142,21 @@ describe("verifyTurnstile", () => {
                     ok: true,
                     status: 200,
                 }) as unknown as Response,
-        );
+        ],
+        [
+            "a transport failure",
+            async () => {
+                throw new Error("network down");
+            },
+        ],
+    ])("throws a structural SERVICE_UNAVAILABLE LunoraError on %s", async (_label, fetch) => {
+        expect.assertions(1);
 
-        const error = (await verifyTurnstile({ fetch, secret: "sek", token: "tok" }).catch((error_: unknown) => error_)) as {
-            code?: string;
-            name?: string;
-            status?: number;
-        };
-
-        expect(error.name).toBe("LunoraError");
-        expect(error.code).toBe("SERVICE_UNAVAILABLE");
-        expect(error.status).toBe(503);
-    });
-
-    it("throws a structural LunoraError on a transport failure", async () => {
-        expect.assertions(3);
-
-        const fetch = vi.fn<FetchLike>(async () => {
-            throw new Error("network down");
+        await expect(verifyTurnstile({ fetch, secret: "sek", token: "tok" })).rejects.toMatchObject({
+            code: "SERVICE_UNAVAILABLE",
+            name: "LunoraError",
+            status: 503,
         });
-
-        const error = (await verifyTurnstile({ fetch, secret: "sek", token: "tok" }).catch((error_: unknown) => error_)) as {
-            code?: string;
-            name?: string;
-            status?: number;
-        };
-
-        expect(error.name).toBe("LunoraError");
-        expect(error.code).toBe("SERVICE_UNAVAILABLE");
-        expect(error.status).toBe(503);
     });
 
     it("bounds the siteverify call with a deadline", async () => {

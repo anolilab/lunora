@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { Badge } from "../../components/ui/badge";
 import { Card, CardContent } from "../../components/ui/card";
+import { ChevronRight } from "../../components/ui/icon";
 import useStudioClient from "../../hooks/use-studio-client";
 import useStudioFeatures from "../../hooks/use-studio-features";
 import { useT } from "../../i18n/i18n-context";
@@ -21,12 +22,6 @@ interface BindingGroup {
     testId: string;
 }
 
-const ChevronRight = (): ReactElement => (
-    <svg aria-hidden="true" className="size-4 text-muted-foreground" fill="none" stroke="currentColor" strokeWidth={1.6} viewBox="0 0 24 24">
-        <path d="m9 6 6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-);
-
 /** A single binding-capability card — clickable, opening its studio tab. */
 const BindingCard = ({ group }: { readonly group: BindingGroup }): ReactElement => {
     const t = useT();
@@ -43,7 +38,7 @@ const BindingCard = ({ group }: { readonly group: BindingGroup }): ReactElement 
             <CardContent className="flex flex-col gap-2 py-4">
                 <div className="flex items-center justify-between">
                     <span className="text-sm font-medium text-foreground">{group.label}</span>
-                    <ChevronRight />
+                    <ChevronRight className="size-4 text-muted-foreground" />
                 </div>
                 <span className="text-xs text-muted-foreground">{count === 1 ? t("1 binding") : t("{count} bindings", { count })}</span>
                 {count > 0 && (

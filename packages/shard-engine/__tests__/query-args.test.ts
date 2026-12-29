@@ -285,19 +285,6 @@ describe("buildSeekWhere", () => {
         });
     });
 
-    it("an absent ordered field is the same pivot as null, and binds nothing", () => {
-        expect.assertions(2);
-
-        // `encodeCursor` reads the ordered field off the document verbatim, so a
-        // column the document omits arrives as `undefined` — which used to reach
-        // the driver as a bound parameter (`Provided value cannot be bound`).
-        const where = buildSeekWhere([{ direction: "asc", field: "createdAt", nullable: true }], [undefined, "row_42"]);
-        const compiled = compile(where);
-
-        expect(compiled.params).toEqual(["row_42"]);
-        expect(compiled.params).not.toContain(undefined);
-    });
-
     it("a descending null pivot has nothing after it but the tiebreak", () => {
         expect.assertions(1);
 

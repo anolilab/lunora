@@ -14,9 +14,8 @@ const declareWhenGiven = (declared: "eu" | "fedramp" | "us" | undefined): void =
 const specs = [{ binding: "CONTAINER_TRANSCODER", exportName: "transcoder" }];
 
 /** A container namespace whose ids carry the jurisdiction view they came from. */
-const createNamespace = (): { names: string[]; namespace: ContainerNamespaceLike; pinnedTo: string[] } => {
+const createNamespace = (): { names: string[]; namespace: ContainerNamespaceLike } => {
     const names: string[] = [];
-    const pinnedTo: string[] = [];
     const view = (label: string): ContainerNamespaceLike => {
         return {
             get: () => {
@@ -34,13 +33,8 @@ const createNamespace = (): { names: string[]; namespace: ContainerNamespaceLike
         names,
         namespace: {
             ...view("global"),
-            jurisdiction: (jurisdiction) => {
-                pinnedTo.push(jurisdiction);
-
-                return view(jurisdiction);
-            },
+            jurisdiction: (jurisdiction) => view(jurisdiction),
         },
-        pinnedTo,
     };
 };
 

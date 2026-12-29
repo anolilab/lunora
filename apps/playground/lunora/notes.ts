@@ -25,8 +25,7 @@ const policies = definePolicies([
     definePolicy({ on: "insert", table: "notes", when: ({ auth, row }) => row?.ownerId === auth.userId }),
 ]);
 
-const notesReadRls = rls(policies);
-const notesWriteRls = rls(policies);
+const notesRls = rls(policies);
 
 /**
  * List the caller's notes. Deliberately reads the WHOLE table — the `rls()`
@@ -34,7 +33,7 @@ const notesWriteRls = rls(policies);
  * rows. Do NOT add a hand-written owner filter here: the auth-rls E2E exists
  * to prove the policy (not the handler) is the isolation boundary.
  */
-export const list = query.use(notesReadRls).query(async ({ ctx }): Promise<Doc<"notes">[]> => ctx.db.query("notes").take(200));
+export const list = query.use(notesRls).query(async ({ ctx }): Promise<Doc<"notes">[]> => ctx.db.query("notes").take(200));
 
 /**
  * One page of the caller's notes, under the same RLS read policy as
@@ -60,7 +59,7 @@ export const listPage = query
             schema: { maximum: 200, minimum: 1, type: "integer" },
         }),
     })
-    .use(notesReadRls)
+    .use(notesRls)
     .query(
         async ({ args, ctx }): Promise<PaginationResult<Doc<"notes">>> =>
             await ctx.db.query("notes").paginate({ cursor: args.cursor, numItems: args.numItems }),
@@ -77,7 +76,7 @@ export const add = mutation
         text: v.string().max(1024),
     })
     .use(dbRateLimit(limits, "add", { key: (ctx) => ctx.auth.userId ?? ctx.ip ?? "anonymous" }))
-    .use(notesWriteRls)
+    .use(notesRls)
     .mutation(async ({ args, ctx }): Promise<Id<"notes">> => {
         const noteId = await ctx.db.insert("notes", {
             createdAt: args.createdAt,

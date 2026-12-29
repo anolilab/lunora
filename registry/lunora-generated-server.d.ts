@@ -85,7 +85,4 @@ declare module "#lunora/_generated/server.js" {
     export interface CloudflareBindings {
         readonly [binding: string]: unknown;
     }
-
-    /** Alias for {@link CloudflareBindings} — the typed shape of `env`. */
-    export type Env = CloudflareBindings;
 }

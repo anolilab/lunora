@@ -18,9 +18,9 @@ const View = ({ roomId }: { roomId: string }): ReactElement => {
     return <div data-testid="view">{`${roomId}:${present === undefined ? "loading" : JSON.stringify(present)}|err=${error?.message ?? "-"}`}</div>;
 };
 
-/** Joins room-a with a `leave` reference, so its teardown sends one. */
-const LeavingRoomA = (): ReactElement => {
-    usePresence("room-a", {
+/** Joins a room with a `leave` reference, so its teardown sends one. */
+const Leaving = ({ roomId = "room-a" }: { roomId?: string }): ReactElement => {
+    usePresence(roomId, {
         heartbeat: HEARTBEAT,
         intervalMs: 60_000,
         leave: { __lunoraRef: "presence:leave" },
@@ -65,7 +65,7 @@ describe("usePresence — room change", () => {
         render(
             <StrictMode>
                 <LunoraProvider client={mock.asClient}>
-                    <LeavingRoomA />
+                    <Leaving />
                 </LunoraProvider>
             </StrictMode>,
         );
@@ -97,7 +97,7 @@ describe("usePresence — room change", () => {
 
         const view = render(
             <LunoraProvider client={mock.asClient}>
-                <LeavingRoomA />
+                <Leaving />
             </LunoraProvider>,
         );
 
@@ -116,17 +116,6 @@ describe("usePresence — room change", () => {
     it("leaves each room it stops showing, and the last one on unmount, through the leave mutation", async () => {
         expect.hasAssertions();
 
-        const Leaving = ({ roomId }: { roomId: string }): ReactElement => {
-            usePresence(roomId, {
-                heartbeat: HEARTBEAT,
-                intervalMs: 60_000,
-                leave: { __lunoraRef: "presence:leave" },
-                listPresent: LIST_PRESENT,
-                sessionId: "s1",
-            });
-
-            return <div />;
-        };
         const mock = createMockClient();
         const view = render(
             <LunoraProvider client={mock.asClient}>

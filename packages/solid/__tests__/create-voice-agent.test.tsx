@@ -20,7 +20,6 @@ interface FakeSocket {
     onerror: ((event: unknown) => void) | null;
     onmessage: ((event: { data: unknown }) => void) | null;
 
-    onopen: ((event: unknown) => void) | null;
     readyState: number;
     send: (data: unknown) => void;
     readonly sent: unknown[];
@@ -103,8 +102,7 @@ const renderVoice = ({ gateMic, reference = "agents:supportVoice", wsUrl }: Voic
     let socketHandle: FakeSocket | undefined;
     let micHandle: MicHandle | undefined;
     let speakerHandle: SpeakerHandle | undefined;
-    // Every URL the primitive asked for, in order. The harness used to drop its
-    // `url` argument, which left the whole endpoint derivation asserted by nothing.
+    // Every URL the primitive asked for, in order.
     const openedUrls: string[] = [];
     const sockets: FakeSocket[] = [];
     const micGates: MicGate[] = [];
@@ -119,7 +117,6 @@ const renderVoice = ({ gateMic, reference = "agents:supportVoice", wsUrl }: Voic
             onclose: null,
             onerror: null,
             onmessage: null,
-            onopen: null,
             readyState: 1,
             send: (data: unknown) => sent.push(data),
             sent,
@@ -335,18 +332,6 @@ describe(createVoiceAgent, () => {
         expect(result.connected()).toBe(true);
         // The `Voice` suffix strip is only observable in the URL: without it the
         // endpoint would read `/_lunora/voice/supportVoice`.
-        expect(openedUrls).toStrictEqual(["ws://localhost:8787/_lunora/voice/support?threadKey=t1"]);
-
-        unmount();
-    });
-
-    it("builds the voice endpoint from the agent name, the threadKey, and the client's socket origin", async () => {
-        const { openedUrls, result, unmount } = renderVoice();
-
-        await result.startCall();
-
-        // The whole derivation — `agents:` strip, `Voice` strip, ws(s) scheme,
-        // path, encoded threadKey — is only ever observable here.
         expect(openedUrls).toStrictEqual(["ws://localhost:8787/_lunora/voice/support?threadKey=t1"]);
 
         unmount();
@@ -601,7 +586,6 @@ describe(createVoiceAgent, () => {
                 onclose: null,
                 onerror: null,
                 onmessage: null,
-                onopen: null,
                 readyState: 1,
                 send: vi.fn<(data: unknown) => void>(),
             });

@@ -2,16 +2,13 @@ import type { DatabaseWriterLike, SchemaLike, ValidatorLike } from "@lunora/shar
 import { describe, expect, it } from "vitest";
 
 import { createSqlCtxDb } from "../src/ctx-db";
+import col from "./_helpers/col";
 import { createSqliteBatchHarness, makeSqliteDialect } from "./_helpers/sqlite";
 
 /**
  * An `onDelete: "set null"` rewrite of a holder row takes the cascade verdict on the row it would store, as a cascading
  * removal takes it on the row it removes.
  */
-
-const col = (kind: string, extra: Record<string, unknown> = {}): ValidatorLike => {
-    return { _meta: { column: { notNull: true, ...extra } }, kind };
-};
 
 const optionalString: ValidatorLike = {
     _meta: { column: { notNull: true }, inner: { _meta: { column: { notNull: true } }, kind: "string" } },

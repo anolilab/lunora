@@ -257,7 +257,6 @@ interface CreateUploadHandlerOptions<Context = unknown> {
     maxFileSizeFor?: (context: UploadSizeContext<Context>) => number | undefined | Promise<number | undefined>;
     protocol?: UploadProtocol;
     public?: boolean;
-    silent?: boolean;
     storage: UploadStorage;
 }
 ```

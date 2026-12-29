@@ -359,9 +359,6 @@ describe("createPresence (Solid)", () => {
         expect(fake.connectionContextHolders[1]?.released).toBe(true);
     });
 
-    // An RLS denial or a session expiry on the `listPresent` subscription used to be
-    // dropped on the floor: `present` simply froze at its last value with nothing to
-    // read and no handler to call. Matches React's `usePresence` error channel.
     it("surfaces a listPresent subscription error on `error` and through `onError`", async () => {
         const fake = createPresenceFakeClient();
         const seen: { code?: string; message: string }[] = [];
@@ -551,54 +548,8 @@ describe("createPresence (Solid)", () => {
         expect(sent()).toStrictEqual(["presence:heartbeat", "presence:leave"]);
     });
 
-    it("releases a room whose root is disposed while its subscription replays a refusal", async () => {
-        expect.assertions(2);
-
-        const fake = createPresenceFakeClient();
-        const original = fake.client.subscribe.bind(fake.client);
-        let disposeRoot = (): void => {};
-
-        // A replayed refusal reaches onError before subscribe returns.
-        vi.spyOn(fake.client, "subscribe").mockImplementation((...args: Parameters<typeof original>) => {
-            const unsubscribe = original(...args);
-
-            fake.subscribeCalls.at(-1)?.onError?.({ code: "FORBIDDEN", message: "no" });
-
-            return unsubscribe;
-        });
-
-        const Presence = (): null => {
-            createPresence("a", {
-                heartbeat: HEARTBEAT,
-                intervalMs: 60_000,
-                listPresent: LIST_PRESENT,
-                onError: () => {
-                    disposeRoot();
-                },
-                sessionId: "sess-fixed",
-            });
-
-            return null;
-        };
-
-        createRoot((dispose) => {
-            disposeRoot = dispose;
-
-            return (
-                <LunoraProvider client={fake.client}>
-                    <Presence />
-                </LunoraProvider>
-            );
-        });
-
-        await flushAsync();
-
-        expect(fake.connectionContextHolders.map((holder) => holder.released)).toStrictEqual([true]);
-        expect(fake.subscribeCalls.map((call) => call.unsubscribed)).toStrictEqual([true]);
-    });
-
-    it("sends the room's leave once when its root is disposed while its subscription replays a refusal", async () => {
-        expect.assertions(1);
+    it("releases the room and sends its leave once when its root is disposed while its subscription replays a refusal", async () => {
+        expect.assertions(3);
 
         const fake = createPresenceFakeClient();
         const original = fake.client.subscribe.bind(fake.client);
@@ -649,6 +600,8 @@ describe("createPresence (Solid)", () => {
 
         await leaveSent.promise;
 
+        expect(fake.connectionContextHolders.map((holder) => holder.released)).toStrictEqual([true]);
+        expect(fake.subscribeCalls.map((call) => call.unsubscribed)).toStrictEqual([true]);
         expect(
             mutation.mock.calls.filter((call) => (call[0] as unknown as Record<string, string>)["__lunoraRef"] === "presence:leave").map((call) => call[1]),
         ).toStrictEqual([{ roomId: "a", sessionId: "sess-fixed" }]);

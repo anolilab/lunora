@@ -96,12 +96,12 @@ describe("alerts gating", () => {
             "utf8",
         );
 
-        const { shard } = runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] }).generated;
+        const { api, shard } = runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] }).generated;
 
         expect(shard).not.toContain("alertsConfig");
         expect(shard).not.toContain("alertsDefinition");
         // The functions it declares stay ordinary procedures.
-        expect(runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] }).generated.api).toContain("alerts");
+        expect(api).toContain("alerts");
     }, 300_000);
 
     it.each([

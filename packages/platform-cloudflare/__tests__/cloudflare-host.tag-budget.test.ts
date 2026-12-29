@@ -14,36 +14,17 @@ import { createSocketHost } from "../src/cloudflare-host";
  * blames a tag the caller never supplied.
  */
 
-/** A hibernatable-socket double: the surface the host adapter touches. */
-class FakeSocket {
-    private attachment: unknown;
-
-    // eslint-disable-next-line class-methods-use-this -- socket double: the adapter only needs the method to exist
-    public close(): void {}
-
-    public deserializeAttachment(): unknown {
-        return this.attachment;
-    }
-
-    // eslint-disable-next-line class-methods-use-this -- socket double: the adapter only needs the method to exist
-    public send(): void {}
-
-    public serializeAttachment(value: unknown): void {
-        this.attachment = value;
-    }
-}
-
 /** A `DurableObjectState` double that records every `acceptWebSocket` call so a rejected accept can be asserted never to have reached it. */
 const stateRecordingAccepts = () => {
     const calls: string[][] = [];
 
     return {
-        acceptWebSocket(_socket: FakeSocket, socketTags?: string[]) {
+        acceptWebSocket(_socket: object, socketTags?: string[]) {
             calls.push(socketTags ?? []);
         },
         calls,
         getTags: () => [] as string[],
-        getWebSockets: () => [] as FakeSocket[],
+        getWebSockets: () => [] as object[],
     };
 };
 
@@ -55,7 +36,7 @@ describe("createSocketHost accept-time tag budget", () => {
         const host = createSocketHost(state as never);
         const nineTags = Array.from({ length: 9 }, (_unused, index) => `tag-${String(index)}`);
 
-        host.accept(new FakeSocket(), undefined, nineTags);
+        host.accept({}, undefined, nineTags);
 
         expect(state.calls).toHaveLength(1);
         expect(state.calls[0]).toHaveLength(10);
@@ -72,7 +53,7 @@ describe("createSocketHost accept-time tag budget", () => {
         let thrown: unknown;
 
         try {
-            host.accept(new FakeSocket(), undefined, tenTags);
+            host.accept({}, undefined, tenTags);
         } catch (error) {
             thrown = error;
         }
@@ -93,7 +74,7 @@ describe("createSocketHost accept-time tag budget", () => {
         let thrown: unknown;
 
         try {
-            host.accept(new FakeSocket(), undefined, [tooLong]);
+            host.accept({}, undefined, [tooLong]);
         } catch (error) {
             thrown = error;
         }
@@ -110,7 +91,7 @@ describe("createSocketHost accept-time tag budget", () => {
         const host = createSocketHost(state as never);
         const exactly256 = "x".repeat(256);
 
-        expect(() => host.accept(new FakeSocket(), undefined, [exactly256])).not.toThrow();
+        expect(() => host.accept({}, undefined, [exactly256])).not.toThrow();
     });
 
     it("leaves a zero-tag accept unchanged", () => {
@@ -119,7 +100,7 @@ describe("createSocketHost accept-time tag budget", () => {
         const state = stateRecordingAccepts();
         const host = createSocketHost(state as never);
 
-        host.accept(new FakeSocket());
+        host.accept({});
 
         expect(state.calls).toHaveLength(1);
         expect(state.calls[0]).toHaveLength(1);

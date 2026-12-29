@@ -25,21 +25,13 @@ import {
     AuthCardComponent,
     AuthFieldComponent,
     FormBannerComponent,
+    nextId,
     SkeletonComponent,
     SubmitButtonComponent,
     UsernameAvailabilityComponent,
 } from "./primitives";
 import { injectAuthUIContext } from "./provider";
 import { UserAvatarComponent } from "./user-button";
-
-let pickerIdCounter = 0;
-
-/** A DOM id per instance. Hoisted out of the template literal so the increment is a statement, not an expression buried in a string. */
-const nextId = (prefix: string): string => {
-    pickerIdCounter += 1;
-
-    return `${prefix}${String(pickerIdCounter)}`;
-};
 
 /**
  * Which OAuth providers are attached, with link/unlink.
@@ -110,7 +102,6 @@ class LinkedAccountsCardComponent {
 
     protected readonly linkable = computed(() => linkableProviders(this.state().items, this.context().social));
 
-    /** Delegates to the shared helper — Angular templates can only call members. */
     protected readonly providerLabel = providerLabel;
 
     // eslint-disable-next-line class-methods-use-this -- a pure predicate the template calls; a field would allocate one closure per instance.

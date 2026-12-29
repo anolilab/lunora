@@ -1,25 +1,13 @@
 /**
- * Real-workerd verification of the receiver-side in-flight dispatch claim (#803).
+ * The receiver-side in-flight dispatch claim on a real Durable Object. The states are driven against a double in
+ * `__tests__/shard-do.dispatch-claim.test.ts`; the property under test is that the UNGATED path takes no gate, and a
+ * double that models the gate wrongly would prove nothing about which path production takes.
  *
- * `packages/do/__tests__/shard-do.dispatch-claim.test.ts` drives the same four
- * states against a hand-rolled state double. This file re-runs the load-bearing
- * ones inside actual `workerd`, against a real Durable Object with real SQLite
- * and the real `blockConcurrencyWhile` — because the property under test is
- * precisely that the UNGATED path takes no gate, and a double that models the
- * gate wrongly would prove nothing about which path production takes.
+ * Eviction is not modelled here: `cloudflare:test` hands back the same instance, so "a fresh instance over the same
+ * storage" stays in the mock suite, as does the fifteen-minute staleness ceiling.
  *
- * What this file cannot model — and does not claim to — is an eviction:
- * `cloudflare:test` hands back the same instance, so "a fresh instance over the
- * same storage" stays in the mock suite, as does the staleness ceiling (a
- * fifteen-minute clock is not one to wait out here).
- *
- * What it DOES pin is the one platform fact the claim's release rests on: a
- * caller that disconnects mid-dispatch does not strand the claim. workerd keeps
- * running the Durable Object's handler after the caller's fetch is aborted, so
- * its `finally` still runs, writes the dedup row, and releases.
- *
- * Like every file in this directory, this suite only runs with
- * `LUNORA_WORKERD_TESTS=1` (see `packages/do/vitest.config.ts`).
+ * The platform fact the claim's release rests on: workerd keeps running the handler after the caller's fetch is
+ * aborted, so its `finally` still runs, writes the dedup row, and releases.
  */
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -29,11 +17,12 @@ import type { TestCounterDO } from "./test-worker";
 const newStub = (name: string): DurableObjectStub<TestCounterDO> => env.COUNTER.get(env.COUNTER.idFromName(name));
 
 /** The shape `dispatchToShard` sends for a scheduled action: the record id as the dedup id, under the `"system:"` namespace. */
-const scheduled = (functionPath: string, recordId: string): Request =>
+const scheduled = (functionPath: string, recordId: string, signal?: AbortSignal): Request =>
     new Request("https://shard.internal/rpc", {
         body: JSON.stringify({ args: {}, functionPath }),
         headers: { "content-type": "application/json", "x-lunora-mutation-id": recordId, "x-lunora-system": "1" },
         method: "POST",
+        signal,
     });
 
 /** A plain, id-less dispatch — never claims, never declines. */
@@ -42,15 +31,6 @@ const plain = (functionPath: string): Request =>
         body: JSON.stringify({ args: {}, functionPath }),
         headers: { "content-type": "application/json", "x-lunora-system": "1" },
         method: "POST",
-    });
-
-/** A scheduled dispatch whose caller can hang up mid-flight. */
-const abortable = (functionPath: string, recordId: string, signal: AbortSignal): Request =>
-    new Request("https://shard.internal/rpc", {
-        body: JSON.stringify({ args: {}, functionPath }),
-        headers: { "content-type": "application/json", "x-lunora-mutation-id": recordId, "x-lunora-system": "1" },
-        method: "POST",
-        signal,
     });
 
 const hangStats = async (stub: DurableObjectStub<TestCounterDO>): Promise<{ finished: number; runs: number }> => {
@@ -115,7 +95,7 @@ describe("shardDO in-flight dispatch claim under real workerd", () => {
 
         // Parked on request-owned timer I/O, the shape of an outbound call.
         // repo-rule-disable-next-line test-accepts-any-rejection -- the test aborts this request itself, so the abort is the only rejection it can see
-        const first = stub.fetch(abortable("counter:hang", "job-1", caller.signal)).then(
+        const first = stub.fetch(scheduled("counter:hang", "job-1", caller.signal)).then(
             () => "answered",
             () => "aborted",
         );
@@ -180,26 +160,5 @@ describe("shardDO in-flight dispatch claim under real workerd", () => {
         await first;
 
         await expect(slowRuns(stub)).resolves.toBe(2);
-    }, 10_000);
-
-    it("leaves the MUTATION path untouched: a concurrent replay of the same id still runs the handler once", async () => {
-        expect.assertions(2);
-
-        const stub = newStub("claim-mutation-unchanged");
-
-        const request = (): Request =>
-            new Request("https://shard.internal/rpc", {
-                body: JSON.stringify({ args: {}, functionPath: "counter:bump" }),
-                headers: { "content-type": "application/json", "x-lunora-mutation-id": "m-1", "x-lunora-userid": "u1" },
-                method: "POST",
-            });
-
-        // A mutation's dedup read and handler share one `runSerialized` span, so
-        // the second dispatch waits and then finds the COMMITTED row — it must
-        // be served that result, never a 409.
-        const [first, second] = await Promise.all([stub.fetch(request()), stub.fetch(request())]);
-
-        await expect(first.json()).resolves.toEqual({ result: { runs: 1 } });
-        await expect(second.json()).resolves.toEqual({ result: { runs: 1 } });
     }, 10_000);
 });

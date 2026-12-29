@@ -149,9 +149,7 @@ const credentialKey = (request: Request): string | undefined => {
         return undefined;
     }
 
-    // Escaped NUL (\u0000) as the separator so the two header values can never
-    // collide across the boundary; written as an escape, not a literal 0x00 byte,
-    // to keep this file text (greppable/diffable). Byte-identical key at runtime.
+    // NUL separator (escaped, so the file stays text) keeps the two header values from colliding.
     return `${authorization}\u0000${cookie}`;
 };
 
@@ -287,12 +285,6 @@ const memoizeIdentity = (resolver: IdentityResolver, options: MemoizeIdentityOpt
                 return undefined;
             });
 
-        // `Map.set` on an EXISTING key keeps its original insertion position, so a
-        // refreshed hot credential would stay at the old end of the iteration order and
-        // could be evicted below before genuinely staler entries added since. Delete
-        // first so the re-insert moves it to the back — the eviction loop reads
-        // insertion order as recency.
-        cache.delete(key);
         evictOldestEntry(cache, maxEntries);
         cache.set(key, entry);
 

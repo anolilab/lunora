@@ -506,16 +506,6 @@ const countUnkept = async (sql: AuthSqlReader, table: string, kept: ReadonlyArra
 };
 
 /**
- * Why a planned replace row cannot be written, if it cannot; one tracker per plan.
- *
- * A row with no known column is refused here rather than at the commit: `INSERT INTO t () VALUES ()` is a
- * syntax error, and the dry run that vets a staged restore before its shards are swapped has to see it, or the
- * restore fails half-written.
- */
-const replaceRowRefusal = (row: Row, table: string): string | undefined =>
-    Object.keys(row).length === 0 ? `no column of the row exists on "${table}"` : undefined;
-
-/**
  * The statements that make `tables` hold exactly `rows` — every table (and
  * `clearTables`) emptied children-first, then the rows inserted parents-first —
  * plus what they will delete. Nothing runs here; the caller runs the list as
@@ -559,10 +549,10 @@ const planAuthReplace = async (
             table,
         );
 
-        const refusal = replaceRowRefusal(row, table);
-
-        if (refusal !== undefined) {
-            errors.push({ index, message: refusal, table });
+        // Refused here, not at the commit: `INSERT INTO t () VALUES ()` is a syntax error, and the dry run that
+        // vets a staged restore before its shards are swapped has to see it, or the restore fails half-written.
+        if (Object.keys(row).length === 0) {
+            errors.push({ index, message: `no column of the row exists on "${table}"`, table });
             continue;
         }
 
@@ -750,9 +740,8 @@ const createDoAuthDataPort = (post: (body: Row) => Promise<Response>): AuthDataP
     };
 };
 
-export type { AuthDataPortLike, AuthImportResult, AuthReplaceResult, AuthSqlReader, CredentialColumns };
+export type { AuthDataPortLike, AuthImportResult, AuthReplaceResult, CredentialColumns };
 export {
-    PAGE_ROWS as AUTH_DATA_PAGE_ROWS,
     authCredentialColumns,
     authCredentialTableNames,
     authTableNames,

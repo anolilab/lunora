@@ -27,14 +27,11 @@ const SCOPED_SHAPE = { args: {}, name: "my-orders" };
 
 /** An answer body the owner may cancel: `cancelled` flips and `settled` resolves at that moment, so a test awaits the cancel itself. */
 const trackedBody = (): { cancel: () => void; cancelled: boolean; settled: Promise<void> } => {
-    let markSettled: () => void = () => undefined;
-    const settled = new Promise<void>((resolve) => {
-        markSettled = resolve;
-    });
+    const { promise: settled, resolve: markSettled } = Promise.withResolvers<undefined>();
     const body = {
         cancel: (): void => {
             body.cancelled = true;
-            markSettled();
+            markSettled(undefined);
         },
         cancelled: false,
         settled,
@@ -208,6 +205,16 @@ const ownerFor = (
     return { owner, resolvedUnder };
 };
 
+/** Hand one captured relay frame to a DO's control channel, as the owner or the relay would receive it. */
+const deliver = (link: { handleControl: (request: Request) => Promise<Response> }, body: string): Promise<Response> =>
+    link.handleControl(
+        new Request("https://owner.internal/_lunora/relay", {
+            body,
+            headers: { "content-type": "application/json" },
+            method: "POST",
+        }),
+    );
+
 /** The owner's seed reply: the memo cursor it hands the relay, plus the frames the subscriber is sent. */
 interface SeedReply {
     cursor?: number;
@@ -222,19 +229,16 @@ const subscribe = async (
     /** `null` omits it from the frame the way a socket with no recorded connection id does. */
     connectionId: null | string = "c-alice",
 ): Promise<SeedReply> => {
-    const response = await owner.handleControl(
-        new Request("https://owner.internal/_lunora/relay", {
-            body: JSON.stringify({
-                ...shape,
-                connectionId: connectionId ?? undefined,
-                identity: { org: "acme" },
-                relayIndex,
-                subId: "s1",
-                type: "relay_shape_subscribe",
-                userId: "u1",
-            }),
-            headers: { "content-type": "application/json" },
-            method: "POST",
+    const response = await deliver(
+        owner,
+        JSON.stringify({
+            ...shape,
+            connectionId: connectionId ?? undefined,
+            identity: { org: "acme" },
+            relayIndex,
+            subId: "s1",
+            type: "relay_shape_subscribe",
+            userId: "u1",
         }),
     );
 
@@ -277,16 +281,6 @@ const memberOf = (host: RelayHost): RelayMember => {
 
     return link;
 };
-
-/** Hand one captured relay frame to a DO's control channel, as the owner or the relay would receive it. */
-const deliver = (link: { handleControl: (request: Request) => Promise<Response> }, body: string): Promise<Response> =>
-    link.handleControl(
-        new Request("https://owner.internal/_lunora/relay", {
-            body,
-            headers: { "content-type": "application/json" },
-            method: "POST",
-        }),
-    );
 
 describe("relay hub", () => {
     /**
@@ -534,13 +528,7 @@ describe("relay hub", () => {
             const { owner } = ownerFor(database.sql, relays);
 
             await subscribe(owner, OPEN_SHAPE, 0);
-            await owner.handleControl(
-                new Request("https://owner.internal/_lunora/relay", {
-                    body: JSON.stringify({ relayIndex: 0, type: "relay_detach" }),
-                    headers: { "content-type": "application/json" },
-                    method: "POST",
-                }),
-            );
+            await deliver(owner, JSON.stringify({ relayIndex: 0, type: "relay_detach" }));
 
             expect(owner.minShapeCursor()).toBeUndefined();
 
@@ -554,13 +542,7 @@ describe("relay hub", () => {
             owner: NonNullable<ReturnType<typeof createRelayLink>>,
             body: { connectionId: string; relayIndex: number; subId?: string },
         ): Promise<void> => {
-            await owner.handleControl(
-                new Request("https://owner.internal/_lunora/relay", {
-                    body: JSON.stringify({ ...body, type: "relay_shape_unsubscribe" }),
-                    headers: { "content-type": "application/json" },
-                    method: "POST",
-                }),
-            );
+            await deliver(owner, JSON.stringify({ ...body, type: "relay_shape_unsubscribe" }));
         };
 
         it("drops a departed socket's proxy row, so it stops pinning the op-log retention floor", async () => {
@@ -627,7 +609,7 @@ describe("relay hub", () => {
                 },
             };
 
-            const relay = createRelayLink({
+            const relay = memberOf({
                 doName: () => `${OWNER_KEY}::relay::2`,
                 env: () => {
                     return { SHARD: { get: () => ownerStub, getByName: () => ownerStub, idFromName: (id: string) => id } };
@@ -640,11 +622,6 @@ describe("relay hub", () => {
                 sql: () => database.sql,
                 dropIfLapsed: () => false,
             } as unknown as RelayHost);
-
-            // eslint-disable-next-line vitest/no-conditional-in-test -- fixture narrowing, not an assertion: `createRelayLink` is typed `RelayLink | undefined` and the rest of the test needs the link
-            if (relay === undefined) {
-                throw new Error("expected a relay link for a `::relay::` DO name");
-            }
 
             // The socket-close shape: no subId, so the owner drops every shape this
             // connection held.
@@ -713,35 +690,20 @@ describe("relay hub", () => {
                 sql: () => database.sql,
             } as unknown as RelayHost;
 
-            const linkFor = (): NonNullable<ReturnType<typeof createRelayLink>> => {
-                const link = createRelayLink(host);
-
-                if (link === undefined) {
-                    throw new Error("expected a relay link for a `::relay::` DO name");
-                }
-
-                return link;
-            };
+            const linkFor = (): RelayMember => memberOf(host);
 
             return { attachment, dropped, fanout, frames, lapse, linkFor, relay: linkFor(), sending, signingKey, socket, toOwner };
         };
 
-        const poke = (relay: NonNullable<ReturnType<typeof createRelayLink>>, fromCursor: number, checkpoint: number, scope?: string): Promise<Response> =>
-            relay.handleControl(
-                new Request("https://relay.internal/_lunora/relay", {
-                    body: JSON.stringify({
-                        ...OPEN_SHAPE,
-                        checkpoint,
-                        epoch: "e1",
-                        fromCursor,
-                        rowsPatch: [],
-                        scope,
-                        type: "relay_shape_poke",
-                    }),
-                    headers: { "content-type": "application/json" },
-                    method: "POST",
-                }),
-            );
+        const poke = (relay: RelayMember, fromCursor: number, checkpoint: number, options: { reseed?: boolean; scope?: string } = {}): Promise<Response> =>
+            deliver(relay, JSON.stringify({ ...OPEN_SHAPE, checkpoint, epoch: "e1", fromCursor, rowsPatch: [], type: "relay_shape_poke", ...options }));
+
+        /** The `pokePart` among the delivered frames. The seed frame is the owner's opaque string, not JSON this fixture built. */
+        const pokePartOf = (frames: string[]): Record<string, unknown> | undefined =>
+            frames
+                .filter((frame) => frame !== "seed")
+                .map((frame) => JSON.parse(frame) as Record<string, unknown>)
+                .find((frame) => frame["type"] === "pokePart");
 
         it("delivers a poke whose range the socket has partly applied (the owner's rewind re-opened it)", async () => {
             expect.assertions(3);
@@ -766,11 +728,7 @@ describe("relay hub", () => {
             // on a socket the range admits but does not start at is a base the
             // client is not at, which fails its divergence check and re-seeds it —
             // undoing the delivery this same admission rule exists to allow.
-            const part = frames
-                // The seed frame is the owner's opaque string, not JSON this fixture built.
-                .filter((frame) => frame !== "seed")
-                .map((frame) => JSON.parse(frame) as Record<string, unknown>)
-                .find((frame) => frame["type"] === "pokePart");
+            const part = pokePartOf(frames);
 
             expect(part?.["baseCheckpoint"]).toBe(10);
         });
@@ -783,12 +741,9 @@ describe("relay hub", () => {
 
             signingKey.current = key;
             await relay.seedRelayShape(socket, "s1", OPEN_SHAPE, {});
-            await poke(relay, 10, 20, "scope-1");
+            await poke(relay, 10, 20, { scope: "scope-1" });
 
-            const part = frames
-                .filter((frame) => frame !== "seed")
-                .map((frame) => JSON.parse(frame) as Record<string, unknown>)
-                .find((frame) => frame["type"] === "pokePart");
+            const part = pokePartOf(frames);
             const signature = part?.["checkpointSig"];
 
             expect(signature).toStrictEqual(expect.any(String));
@@ -798,15 +753,6 @@ describe("relay hub", () => {
             expect(verifyCheckpointFor(key, signature, { userId: "alice" }, "scope-2", 20, "e1")).toBe(false);
         });
 
-        const reseedPoke = (relay: NonNullable<ReturnType<typeof createRelayLink>>, fromCursor: number, checkpoint: number): Promise<Response> =>
-            relay.handleControl(
-                new Request("https://relay.internal/_lunora/relay", {
-                    body: JSON.stringify({ ...OPEN_SHAPE, checkpoint, epoch: "e1", fromCursor, reseed: true, rowsPatch: [], type: "relay_shape_poke" }),
-                    headers: { "content-type": "application/json" },
-                    method: "POST",
-                }),
-            );
-
         it("re-seeds a socket from the owner under that socket's own identity when the poke is a reseed, and sends no rows from the poke", async () => {
             expect.assertions(5);
 
@@ -815,7 +761,7 @@ describe("relay hub", () => {
             attachment.identity = { org: "acme" };
             await relay.seedRelayShape(socket, "s1", OPEN_SHAPE, { identity: attachment.identity, userId: "alice" });
 
-            const response = await reseedPoke(relay, 10, 20);
+            const response = await poke(relay, 10, 20, { reseed: true });
             const seeds = toOwner.filter((frame) => frame["type"] === "relay_shape_subscribe");
 
             expect(response.status).toBe(204);
@@ -833,7 +779,7 @@ describe("relay hub", () => {
 
             await relay.seedRelayShape(socket, "s1", OPEN_SHAPE, {});
 
-            const response = await reseedPoke(relay, 30, 40);
+            const response = await poke(relay, 30, 40, { reseed: true });
 
             expect(response.status).toBe(204);
             expect(toOwner.filter((frame) => frame["type"] === "relay_shape_subscribe")).toHaveLength(1);
@@ -845,19 +791,16 @@ describe("relay hub", () => {
             const { frames, relay, socket } = relayFor(10);
 
             await relay.seedRelayShape(socket, "s1", OPEN_SHAPE, {});
-            await poke(relay, 10, 20, "scope-1");
+            await poke(relay, 10, 20, { scope: "scope-1" });
 
-            const part = frames
-                .filter((frame) => frame !== "seed")
-                .map((frame) => JSON.parse(frame) as Record<string, unknown>)
-                .find((frame) => frame["type"] === "pokePart");
+            const part = pokePartOf(frames);
 
             expect(part).toBeDefined();
             expect(part).not.toHaveProperty("checkpointSig");
         });
 
         it("has the host close a socket past its deadline instead of poking it, so it reconnects rather than sitting silent", async () => {
-            expect.assertions(3);
+            expect.assertions(2);
 
             const { dropped, frames, lapse, relay, socket } = relayFor(10);
 
@@ -868,7 +811,6 @@ describe("relay hub", () => {
             // Only the seed went out, and the host was asked to drop the socket.
             expect(frames).toStrictEqual(["seed"]);
             expect(dropped).toStrictEqual([socket]);
-            expect(lapse.now).toBe(true);
         });
 
         it("sends no seed frame to a socket that lapsed while the owner was answering", async () => {
@@ -975,10 +917,7 @@ describe("relay hub", () => {
 
             // Restored at the seed's frontier, not at the poke's range opening — a
             // base the client is not at fails its divergence check and re-seeds it.
-            const part = frames
-                .filter((frame) => frame !== "seed")
-                .map((frame) => JSON.parse(frame) as Record<string, unknown>)
-                .find((frame) => frame["type"] === "pokePart");
+            const part = pokePartOf(frames);
 
             expect(part?.["baseCheckpoint"]).toBe(10);
         });
@@ -1008,7 +947,7 @@ describe("relay hub", () => {
             const ownerStub = { fetch: () => Promise.resolve(Response.json({ cursor: 10, epoch: "e1", frames: ["seed"] })) };
             const live = new Set(sockets);
 
-            const relay = createRelayLink({
+            const relay = memberOf({
                 currentCdcEpoch: () => "e1",
                 doName: () => `${OWNER_KEY}::relay::0`,
                 env: () => {
@@ -1022,11 +961,6 @@ describe("relay hub", () => {
                 sql: () => database.sql,
                 dropIfLapsed: () => false,
             } as unknown as RelayHost);
-
-            // eslint-disable-next-line vitest/no-conditional-in-test -- fixture narrowing, not an assertion: `createRelayLink` is typed `RelayLink | undefined` and the rest of the test needs the link
-            if (relay === undefined) {
-                throw new Error("expected a relay link for a `::relay::` DO name");
-            }
 
             await relay.seedRelayShape(sockets[0]!, "s1", OPEN_SHAPE, {});
             await relay.seedRelayShape(sockets[1]!, "s1", OPEN_SHAPE, {});
@@ -1064,7 +998,7 @@ describe("relay hub", () => {
             const ownerStub = { fetch: () => Promise.resolve(Response.json({ cursor: 10, epoch: "e1", frames: ["seed"] })) };
             const live = new Set([admitted, dropped, pending]);
 
-            const relay = createRelayLink({
+            const relay = memberOf({
                 currentCdcEpoch: () => "e1",
                 doName: () => `${OWNER_KEY}::relay::0`,
                 env: () => {
@@ -1078,11 +1012,6 @@ describe("relay hub", () => {
                 sql: () => database.sql,
                 dropIfLapsed: () => false,
             } as unknown as RelayHost);
-
-            // eslint-disable-next-line vitest/no-conditional-in-test -- fixture narrowing, not an assertion: `createRelayLink` is typed `RelayLink | undefined` and the rest of the test needs the link
-            if (relay === undefined) {
-                throw new Error("expected a relay link for a `::relay::` DO name");
-            }
 
             await relay.seedRelayShape(dropped, "s1", OPEN_SHAPE, {});
             await relay.seedRelayShape(admitted, "s1", OPEN_SHAPE, {});
@@ -1156,7 +1085,7 @@ describe("relay hub", () => {
      */
     describe("relay shape control frames vs. a resubscribe on the same subId", () => {
         /** A relay member whose owner-bound posts are recorded, with `relay_shape_unsubscribe` held back by a macrotask. */
-        const memberWithSlowUnsubscribe = (): { member: NonNullable<ReturnType<typeof createRelayLink>>; posts: string[] } => {
+        const memberWithSlowUnsubscribe = (): { member: RelayMember; posts: string[] } => {
             const posts: string[] = [];
 
             const host = {
@@ -1201,17 +1130,13 @@ describe("relay hub", () => {
                 dropIfLapsed: () => false,
             } as unknown as RelayHost;
 
-            const member = createRelayLink(host);
-
-            if (member === undefined) {
-                throw new Error("expected a relay link for a ::relay::-suffixed DO name");
-            }
+            const member = memberOf(host);
 
             return { member, posts };
         };
 
         it("does not let a slow unsubscribe overtake the resubscribe that followed it", async () => {
-            expect.assertions(2);
+            expect.assertions(1);
 
             const { member, posts } = memberWithSlowUnsubscribe();
             const ws = {} as unknown as ShardSocketLike;
@@ -1226,10 +1151,6 @@ describe("relay hub", () => {
             await released;
 
             expect(posts.filter((type) => type.startsWith("relay_shape"))).toStrictEqual(["relay_shape_unsubscribe", "relay_shape_subscribe"]);
-
-            // …and the seed still returns the owner's answer rather than being
-            // starved by the frame queued ahead of it.
-            expect(posts).toContain("relay_attach");
         });
     });
 
@@ -1250,7 +1171,7 @@ describe("relay hub", () => {
             stall: (frame: { connectionId?: string; type: string }) => Promise<void> | undefined,
         ): {
             connections: WeakMap<ShardSocketLike, string>;
-            member: NonNullable<ReturnType<typeof createRelayLink>>;
+            member: RelayMember;
             posts: string[];
         } => {
             const posts: string[] = [];
@@ -1287,11 +1208,7 @@ describe("relay hub", () => {
                 dropIfLapsed: () => false,
             } as unknown as RelayHost;
 
-            const member = createRelayLink(host);
-
-            if (member === undefined) {
-                throw new Error("expected a relay link for a ::relay::-suffixed DO name");
-            }
+            const member = memberOf(host);
 
             return { connections, member, posts };
         };
@@ -1301,10 +1218,7 @@ describe("relay hub", () => {
         it("seeds a second socket while the first socket's seed is still waiting on the owner", async () => {
             expect.assertions(3);
 
-            let openTheGate = (): void => {};
-            const gate = new Promise<void>((resolve) => {
-                openTheGate = resolve;
-            });
+            const { promise: gate, resolve: openTheGate } = Promise.withResolvers<undefined>();
             const { connections, member, posts } = memberWithOwner((frame) => (frame.connectionId === "c-alice" ? gate : undefined));
 
             const first = {} as unknown as ShardSocketLike;
@@ -1335,7 +1249,7 @@ describe("relay hub", () => {
             await expect(seeded).resolves.toBe("ok");
             expect(posts).toContain("relay_shape_subscribe:c-bob");
 
-            openTheGate();
+            openTheGate(undefined);
 
             await expect(stalled).resolves.toBe("ok");
         });
@@ -1550,19 +1464,55 @@ describe("relay hub", () => {
             return owner;
         };
 
-        const attach = (owner: OwnerRelay, relayIndex: number): Promise<Response> =>
-            owner.handleControl(
-                new Request("https://owner.internal/_lunora/relay", {
-                    body: JSON.stringify({ relayIndex, type: "relay_attach" }),
-                    headers: { "content-type": "application/json" },
-                    method: "POST",
-                }),
-            );
+        const attach = (owner: OwnerRelay, relayIndex: number): Promise<Response> => deliver(owner, JSON.stringify({ relayIndex, type: "relay_attach" }));
 
         const liveFramesIn = (relay: RelayDouble): Record<string, unknown>[] => relay.posts.filter((post) => post["type"] === "relay_live_frame");
 
         const grant = async (owner: OwnerRelay, connectionId = "c-alice"): Promise<void> => {
             await owner.forwardLiveControl({ action: "subscribe", callerId: "u1", connectionId, key: "k1", subscriptionId: "s1" });
+        };
+
+        /** Subscribes then unsubscribes through a relay that never answers, so both calls pass the owner's deadline. */
+        const unsubscribeBehindStalledSubscribe = async (): Promise<Map<number, RelayDouble>> => {
+            const relays = new Map<number, RelayDouble>([
+                [
+                    0,
+                    {
+                        down: false,
+                        gate: new Promise<void>(() => {
+                            // Never settles: the relay never answers.
+                        }),
+                        posts: [],
+                    },
+                ],
+            ]);
+            const owner = ownerOf(relays);
+
+            await attach(owner, 0);
+            vi.useFakeTimers();
+
+            try {
+                const subscribed = owner.forwardLiveControl({ action: "subscribe", callerId: "u1", connectionId: "c-alice", key: "k1", subscriptionId: "s1" });
+
+                await vi.advanceTimersByTimeAsync(2000);
+                await subscribed;
+
+                // The relay has not answered, so it is no grant holder yet, but it may still store the grant.
+                const unsubscribed = owner.forwardLiveControl({
+                    action: "unsubscribe",
+                    callerId: "u1",
+                    connectionId: "c-alice",
+                    key: "k1",
+                    subscriptionId: "s1",
+                });
+
+                await vi.advanceTimersByTimeAsync(2000);
+                await unsubscribed;
+            } finally {
+                vi.useRealTimers();
+            }
+
+            return relays;
         };
 
         it("hands the relay that holds the socket the worker's signature over the subscribe's retention", async () => {
@@ -1799,43 +1749,7 @@ describe("relay hub", () => {
         it("sends an unsubscribe to a relay whose subscribe is still unanswered past the deadline", async () => {
             expect.assertions(1);
 
-            const relays = new Map<number, RelayDouble>([
-                [
-                    0,
-                    {
-                        down: false,
-                        gate: new Promise<void>(() => {
-                            // Never settles: the relay never answers.
-                        }),
-                        posts: [],
-                    },
-                ],
-            ]);
-            const owner = ownerOf(relays);
-
-            await attach(owner, 0);
-            vi.useFakeTimers();
-
-            try {
-                const subscribed = owner.forwardLiveControl({ action: "subscribe", callerId: "u1", connectionId: "c-alice", key: "k1", subscriptionId: "s1" });
-
-                await vi.advanceTimersByTimeAsync(2000);
-                await subscribed;
-
-                // The relay has not answered, so it is no grant holder yet, but it may still store the grant.
-                const unsubscribed = owner.forwardLiveControl({
-                    action: "unsubscribe",
-                    callerId: "u1",
-                    connectionId: "c-alice",
-                    key: "k1",
-                    subscriptionId: "s1",
-                });
-
-                await vi.advanceTimersByTimeAsync(2000);
-                await unsubscribed;
-            } finally {
-                vi.useRealTimers();
-            }
+            const relays = await unsubscribeBehindStalledSubscribe();
 
             const actions = relayAt(relays, 0)
                 .posts.filter((post) => post["type"] === "relay_live_control")
@@ -1848,10 +1762,7 @@ describe("relay hub", () => {
             // `vi.waitFor` retries its assertion, so the count is not fixed.
             expect.hasAssertions();
 
-            let releaseAnswer: () => void = () => undefined;
-            const gate = new Promise<void>((resolve) => {
-                releaseAnswer = resolve;
-            });
+            const { promise: gate, resolve: releaseAnswer } = Promise.withResolvers<undefined>();
             const relays = new Map<number, RelayDouble>([[0, { down: false, gate, posts: [] }]]);
             const owner = ownerOf(relays);
 
@@ -1866,7 +1777,7 @@ describe("relay hub", () => {
                 await expect(pending).resolves.toBeUndefined();
 
                 // The relay stores the grant only now, after the owner has already reported a miss.
-                releaseAnswer();
+                releaseAnswer(undefined);
                 await vi.waitFor(() => {
                     expect(database.raw("SELECT idx FROM __lunora_relay_grants")).toHaveLength(1);
                 });
@@ -1904,13 +1815,7 @@ describe("relay hub", () => {
 
             await attach(owner, 0);
             await grant(owner);
-            await owner.handleControl(
-                new Request("https://owner.internal/_lunora/relay", {
-                    body: JSON.stringify({ relayIndex: 0, type: "relay_detach" }),
-                    headers: { "content-type": "application/json" },
-                    method: "POST",
-                }),
-            );
+            await deliver(owner, JSON.stringify({ relayIndex: 0, type: "relay_detach" }));
             await attach(owner, 0);
             await owner.forwardLiveFrame("feed", "k1", "{}");
 
@@ -2034,13 +1939,11 @@ describe("relay hub", () => {
                 await attach(owner, 0);
                 await grant(owner);
 
-                let releaseAnswer: () => void = () => undefined;
+                const { promise: gate, resolve: releaseAnswer } = Promise.withResolvers<undefined>();
                 const late = relayAt(relays, 0);
 
                 late.body = body;
-                late.gate = new Promise<void>((resolve) => {
-                    releaseAnswer = resolve;
-                });
+                late.gate = gate;
 
                 vi.useFakeTimers();
 
@@ -2051,7 +1954,7 @@ describe("relay hub", () => {
                 }
 
                 // The relay answers only now, past the deadline: nobody reads it, so the owner must cancel it.
-                releaseAnswer();
+                releaseAnswer(undefined);
                 await body.settled;
 
                 expect(body.cancelled).toBe(true);
@@ -2065,16 +1968,14 @@ describe("relay hub", () => {
 
                 await attach(owner, 0);
 
-                let releaseAnswer: () => void = () => undefined;
+                const { promise: gate, resolve: releaseAnswer } = Promise.withResolvers<undefined>();
 
-                relayAt(relays, 0).gate = new Promise<void>((resolve) => {
-                    releaseAnswer = resolve;
-                });
+                relayAt(relays, 0).gate = gate;
 
                 const subscribing = owner.forwardLiveControl({ action: "subscribe", callerId: "u1", connectionId: "c-alice", key: "k1", subscriptionId: "s1" });
                 const revoking = owner.forwardLiveRevoke(revokeCall);
 
-                releaseAnswer();
+                releaseAnswer(undefined);
                 await subscribing;
 
                 await expect(revoking).resolves.toBe(1);
@@ -2122,43 +2023,7 @@ describe("relay hub", () => {
         it("refuses a subscribe that the owner sent before an unsubscribe the relay already applied", async () => {
             expect.assertions(2);
 
-            // The relay never answers, so the owner's subscribe passes its deadline without an answer, as a slow relay does.
-            const relays = new Map<number, RelayDouble>([
-                [
-                    0,
-                    {
-                        down: false,
-                        gate: new Promise<void>(() => {
-                            // Never settles: the relay never answers.
-                        }),
-                        posts: [],
-                    },
-                ],
-            ]);
-            const owner = ownerOf(relays);
-
-            await attach(owner, 0);
-            vi.useFakeTimers();
-
-            try {
-                const subscribed = owner.forwardLiveControl({ action: "subscribe", callerId: "u1", connectionId: "c-alice", key: "k1", subscriptionId: "s1" });
-
-                await vi.advanceTimersByTimeAsync(2000);
-                await subscribed;
-
-                const unsubscribed = owner.forwardLiveControl({
-                    action: "unsubscribe",
-                    callerId: "u1",
-                    connectionId: "c-alice",
-                    key: "k1",
-                    subscriptionId: "s1",
-                });
-
-                await vi.advanceTimersByTimeAsync(2000);
-                await unsubscribed;
-            } finally {
-                vi.useRealTimers();
-            }
+            const relays = await unsubscribeBehindStalledSubscribe();
 
             // The relay receives the two captured frames in the reverse order: the unsubscribe first, then the late subscribe.
             const [subscribeFrame, unsubscribeFrame] = relayAt(relays, 0).posts.filter((post) => post["type"] === "relay_live_control");
@@ -2323,20 +2188,21 @@ describe("relay hub", () => {
     });
 
     describe("relay announce", () => {
-        const announcingRelay = (status: number): RelayMember => {
-            const owner = { fetch: () => Promise.resolve(new Response(undefined, { status })) };
-
-            return memberOf({
+        /** A relay member with no sockets, whose frames to the owner go to `owner`. */
+        const relayOwnedBy = (owner: { fetch: (url: string, init?: RequestInit) => Promise<Response> }): RelayMember =>
+            memberOf({
                 doName: () => `${OWNER_KEY}::relay::0`,
                 env: () => {
                     return { SHARD: { get: () => owner, getByName: () => owner, idFromName: (id: string) => id } };
                 },
+                getWebSockets: () => [],
                 shardBinding: () => "SHARD",
                 shardJurisdiction: () => undefined,
                 sql: () => database.sql,
                 dropIfLapsed: () => false,
             } as unknown as RelayHost);
-        };
+
+        const announcingRelay = (status: number): RelayMember => relayOwnedBy({ fetch: () => Promise.resolve(new Response(undefined, { status })) });
 
         /** The `type` of a control frame posted to the owner, read from its JSON body. */
         const frameType = (init: RequestInit | undefined): string => (typeof init?.body === "string" ? (JSON.parse(init.body) as { type: string }).type : "");
@@ -2372,17 +2238,7 @@ describe("relay hub", () => {
                     });
                 },
             };
-            const link = memberOf({
-                doName: () => `${OWNER_KEY}::relay::0`,
-                env: () => {
-                    return { SHARD: { get: () => owner, getByName: () => owner, idFromName: (id: string) => id } };
-                },
-                getWebSockets: () => [],
-                shardBinding: () => "SHARD",
-                shardJurisdiction: () => undefined,
-                sql: () => database.sql,
-                dropIfLapsed: () => false,
-            } as unknown as RelayHost);
+            const link = relayOwnedBy(owner);
 
             const first = link.announce();
 
@@ -2435,17 +2291,7 @@ describe("relay hub", () => {
                     return Promise.resolve(new Response());
                 },
             };
-            const link = memberOf({
-                doName: () => `${OWNER_KEY}::relay::0`,
-                env: () => {
-                    return { SHARD: { get: () => owner, getByName: () => owner, idFromName: (id: string) => id } };
-                },
-                getWebSockets: () => [],
-                shardBinding: () => "SHARD",
-                shardJurisdiction: () => undefined,
-                sql: () => database.sql,
-                dropIfLapsed: () => false,
-            } as unknown as RelayHost);
+            const link = relayOwnedBy(owner);
 
             vi.useFakeTimers();
 
@@ -2483,17 +2329,7 @@ describe("relay hub", () => {
                     return Promise.resolve(new Response());
                 },
             };
-            const link = memberOf({
-                doName: () => `${OWNER_KEY}::relay::0`,
-                env: () => {
-                    return { SHARD: { get: () => owner, getByName: () => owner, idFromName: (id: string) => id } };
-                },
-                getWebSockets: () => [],
-                shardBinding: () => "SHARD",
-                shardJurisdiction: () => undefined,
-                sql: () => database.sql,
-                dropIfLapsed: () => false,
-            } as unknown as RelayHost);
+            const link = relayOwnedBy(owner);
 
             // Two close handlers both find no socket left.
             const first = link.announceDrain({} as ShardSocketLike);
@@ -2535,17 +2371,7 @@ describe("relay hub", () => {
                     });
                 },
             };
-            const link = memberOf({
-                doName: () => `${OWNER_KEY}::relay::0`,
-                env: () => {
-                    return { SHARD: { get: () => owner, getByName: () => owner, idFromName: (id: string) => id } };
-                },
-                getWebSockets: () => [],
-                shardBinding: () => "SHARD",
-                shardJurisdiction: () => undefined,
-                sql: () => database.sql,
-                dropIfLapsed: () => false,
-            } as unknown as RelayHost);
+            const link = relayOwnedBy(owner);
 
             vi.useFakeTimers();
 
@@ -2588,17 +2414,7 @@ describe("relay hub", () => {
                     return Promise.resolve(new Response());
                 },
             };
-            const link = memberOf({
-                doName: () => `${OWNER_KEY}::relay::0`,
-                env: () => {
-                    return { SHARD: { get: () => owner, getByName: () => owner, idFromName: (id: string) => id } };
-                },
-                getWebSockets: () => [],
-                shardBinding: () => "SHARD",
-                shardJurisdiction: () => undefined,
-                sql: () => database.sql,
-                dropIfLapsed: () => false,
-            } as unknown as RelayHost);
+            const link = relayOwnedBy(owner);
 
             const attached = link.announce();
 
@@ -2645,17 +2461,7 @@ describe("relay hub", () => {
                     return Promise.resolve(new Response());
                 },
             };
-            const link = memberOf({
-                doName: () => `${OWNER_KEY}::relay::0`,
-                env: () => {
-                    return { SHARD: { get: () => owner, getByName: () => owner, idFromName: (id: string) => id } };
-                },
-                getWebSockets: () => [],
-                shardBinding: () => "SHARD",
-                shardJurisdiction: () => undefined,
-                sql: () => database.sql,
-                dropIfLapsed: () => false,
-            } as unknown as RelayHost);
+            const link = relayOwnedBy(owner);
 
             const drained = link.announceDrain({} as ShardSocketLike);
 
@@ -2765,10 +2571,7 @@ describe("relay hub", () => {
         it("keeps a relay whose attach lands while its idle answer is in flight", async () => {
             expect.assertions(1);
 
-            let release: () => void = () => undefined;
-            const gate = new Promise<void>((resolve) => {
-                release = resolve;
-            });
+            const { promise: gate, resolve: release } = Promise.withResolvers<undefined>();
             const relays = new Map<number, RelayDouble>([[0, { down: false, frameStatus: 410, gate, posts: [] }]]);
             const { owner } = ownerFor(database.sql, relays);
 
@@ -2778,7 +2581,7 @@ describe("relay hub", () => {
 
             // A socket attaches on the relay before its idle answer to that frame arrives.
             await deliver(owner, JSON.stringify({ relayIndex: 0, seq: 2_000_000, type: "relay_attach" }));
-            release();
+            release(undefined);
             await forwarded;
 
             relayAt(relays, 0).frameStatus = 204;

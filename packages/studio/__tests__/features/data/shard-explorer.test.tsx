@@ -12,7 +12,6 @@ vi.mock(import("../../../src/lib/shard-history"), async (importOriginal) => {
     return {
         ...mod,
         loadRecentShards: vi.fn<() => string[]>(() => []),
-        recordShard: vi.fn<(key: string) => string[]>(() => []),
     };
 });
 

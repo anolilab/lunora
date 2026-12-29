@@ -27,7 +27,7 @@ import { piiRules, redact, standardRules } from "@visulima/redact";
 
 import { maskCredentials } from "../../../shared/credential-redaction";
 import { importHmacKey } from "../../../shared/hmac-key";
-import { auditHookConfigOf, auditRunConfigOf, isAuditBeforeHook } from "./audit-hook-configs";
+import { AUDIT_BEFORE_HOOKS, AUDIT_HOOK_CONFIGS, AUDIT_RUN_CONFIGS } from "./audit-hook-configs";
 import type { SqlExecutor } from "./sql-store";
 
 /** Reserved append-only table backing the Studio "Security / audit" page. Auto-hidden from the data browser by the `__lunora` prefix. */
@@ -503,9 +503,6 @@ const appendAuthAuditEntry = async (
         sql: `INSERT INTO "${AUTH_AUDIT_TABLE}" (ts, event, outcome, actor_id, actor_email, target_email, ip, user_agent, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     };
 
-    // Bounded retention only when asked: drop every row older than the most
-    // recent `retention` by `seq`, mirroring the admin log's `trimCdcChanges`.
-    // Omitted retention keeps the full trail (compliance default).
     await (typeof options.retention === "number" && options.retention > 0
         ? insertAndTrim(executor, insert, options.retention)
         : executor.run(insert.sql, insert.params));
@@ -526,13 +523,8 @@ const appendAuthAuditEntry = async (
  * leave everything between the cursor and them unreachable once the caller
  * advanced past it.
  *
- * `limit` is NaN-safe: a non-finite/non-number value (e.g. a caller passing
- * `Number.NaN`, or an upstream boundary that failed to reject one) falls back
- * to {@link DEFAULT_READ_LIMIT} rather than reaching `Math.min`/`Math.max`,
- * which both propagate `NaN` and would otherwise bind it as the SQL `LIMIT`
- * parameter. This is the library-level fix; `#readAudit` (`./auth-do`) also
- * rejects a non-numeric `limit` at the boundary with a 400 — this clamp is the
- * safety net for every OTHER caller of this function too.
+ * A non-finite `limit` falls back to {@link DEFAULT_READ_LIMIT}, so `NaN` is never bound as the SQL `LIMIT` for a
+ * library caller (`#readAudit` in `./auth-do` also rejects it with a 400).
  */
 const readAuthAuditLog = async (executor: SqlExecutor, options: ReadAuthAuditOptions = {}): Promise<AuthAuditEntry[]> => {
     await ensureAuthAuditTable(executor);
@@ -540,11 +532,6 @@ const readAuthAuditLog = async (executor: SqlExecutor, options: ReadAuthAuditOpt
     const limit = Number.isFinite(options.limit) ? Math.max(1, Math.min(options.limit as number, MAX_READ_LIMIT)) : DEFAULT_READ_LIMIT;
     const clauses: string[] = ["seq > ?"];
     const parameters: unknown[] = [options.sinceSeq ?? 0];
-    // A `sinceSeq` cursor is a FORWARD walk, so the page it returns has to be the
-    // rows just above the cursor — ascending. Combined with `DESC` the lower bound
-    // returns the NEWEST rows instead, and advancing the cursor to the highest
-    // `seq` seen skips every older row, silently, after one page. Without a cursor
-    // the read stays newest-first, which is what the studio's panel renders.
     const direction = options.sinceSeq === undefined ? "DESC" : "ASC";
 
     if (options.actorId !== undefined) {
@@ -667,7 +654,7 @@ const createAuthAuditWriter = (
 ): AuthAuditWriter => {
     const after = auth?.options.hooks?.after;
     const before = auth?.options.hooks?.before;
-    const config = typeof after === "function" ? auditHookConfigOf(after) : undefined;
+    const config = typeof after === "function" ? AUDIT_HOOK_CONFIGS.get(after) : undefined;
     // Resolved once: the secret better-auth resolved (`options.secret`, else `secrets` or the env), and the instance a
     // hand-wrapped audit hook records its settings under.
     const resolveInstance = async (): Promise<{ hashKey: string | undefined; key: object | undefined }> => {
@@ -680,7 +667,7 @@ const createAuthAuditWriter = (
     // The audit before hook marks an instance that installed the trail; beside it, an after hook the registry cannot
     // read was set over the audit hook or wrapped around it by hand, and admin rows would miss its retention and
     // onRecord export. Without it the app never installed the trail, and its own after hook is no concern.
-    if (typeof after === "function" && config === undefined && typeof before === "function" && isAuditBeforeHook(before)) {
+    if (typeof after === "function" && config === undefined && typeof before === "function" && AUDIT_BEFORE_HOOKS.has(before)) {
         // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
         console.warn(
             "@lunora/auth: the auth instance's hooks.after is not the audit hook withAuthAudit or authAuditHook installed. If it replaced the audit hook, admin-plane audit rows never get its retention and onRecord export; if it wraps it, they get them only once an auth request has run it in this isolate. Wrap the auth options with withAuthAudit(options, { executor, ... }), which runs your own hooks.after and then records the row, or pass your wrapper to registerAuthAuditHook(wrapper, config)",
@@ -706,7 +693,7 @@ const createAuthAuditWriter = (
                     : entry;
             // A hand-wrapped audit hook is unreadable from the instance, but once it has run it left its settings
             // under the instance.
-            const settings = config ?? (key === undefined ? undefined : auditRunConfigOf(key));
+            const settings = config ?? (key === undefined ? undefined : AUDIT_RUN_CONFIGS.get(key));
             const persisted = await appendAuthAuditEntry(executor, scoped, { hashKey, redactDetail: settings?.redactDetail, retention: settings?.retention });
 
             try {

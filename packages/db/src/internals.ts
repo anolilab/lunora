@@ -277,8 +277,6 @@ const takeOutboxRejection = (idempotencyKey: string): (() => void) | undefined =
 interface ExecutorOutboxSinkOptions {
     /** Max persisted-but-unconfirmed writes before `enqueue` rejects with `OFFLINE_QUEUE_OVERFLOW` (default 1000, matching `OfflineQueue`). */
     maxItems?: number;
-    /** `mutationFns` key the replay handler is registered under (default {@link OUTBOX_MUTATION_FN_NAME}). */
-    mutationFnName?: string;
 }
 
 /**
@@ -297,7 +295,6 @@ interface ExecutorOutboxSinkOptions {
  */
 const createExecutorOutboxSink = (executor: OutboxExecutor, options: ExecutorOutboxSinkOptions = {}): OutboxSink => {
     const maxItems = options.maxItems ?? 1000;
-    const mutationFunctionName = options.mutationFnName ?? OUTBOX_MUTATION_FN_NAME;
 
     return {
         /**
@@ -377,7 +374,7 @@ const createExecutorOutboxSink = (executor: OutboxExecutor, options: ExecutorOut
                 autoCommit: false,
                 idempotencyKey: mutation.idempotencyKey,
                 metadata,
-                mutationFnName: mutationFunctionName,
+                mutationFnName: OUTBOX_MUTATION_FN_NAME,
             });
 
             transaction.mutate(() => {
@@ -488,8 +485,6 @@ const makeDiffEmit =
     (next: Map<string, T>): void => {
         writer.begin();
 
-        // Serialize each incoming row once; the string is used for both the
-        // change comparison and to repopulate the cache after commit.
         const nextJson = new Map<string, string>();
 
         for (const [key, value] of next) {
@@ -502,8 +497,7 @@ const makeDiffEmit =
             } else if (syncedJson.get(key) !== valueJson) {
                 writer.write({ type: "update", value });
             }
-            // Unchanged row: no write. The cached string equality check replaces
-            // the previous JSON.stringify(previous) call, halving serialization work.
+            // Unchanged row: no write.
         }
 
         for (const key of syncedJson.keys()) {
@@ -514,8 +508,7 @@ const makeDiffEmit =
 
         writer.commit();
 
-        // Replace the JSON cache atomically with the new snapshot.
-        // All valueJson strings were already computed above — no extra serialization.
+        // Replace the cache with the new snapshot.
         syncedJson.clear();
 
         for (const [key, valueJson] of nextJson) {

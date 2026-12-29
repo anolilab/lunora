@@ -11,10 +11,8 @@ import type { DispatchBookmark, QueryReadScope, ShardDOState, SubscriptionOutcom
 import { ROOT_DO_SIZE_WARN_BYTES, ROOT_SHARD_NAME, ShardDO, subscriptionListDeltas } from "../src/shard-do";
 
 /**
- * The Workers runtime exposes `serializeAttachment` / `deserializeAttachment`
- * as **instance methods on the WebSocket** — not on the DO state. Our fake
- * mirrors that shape so the production code can be exercised without the
- * adapter shim the workerd integration tests used to need.
+ * Workers exposes `serializeAttachment` / `deserializeAttachment` as **instance
+ * methods on the WebSocket**, not on the DO state; the fake mirrors that.
  */
 interface FakeWebSocket {
     addEventListener?: never;
@@ -213,11 +211,8 @@ class ReexecShard extends ShardDO {
     ): Promise<SubscriptionOutcome | null> {
         this.execCount += 1;
         this.argsDuringExec = args;
-        // Identity is now threaded EXPLICITLY by the caller (mirrors the codegen
-        // `buildCtx`, which reads `options.identity` for subscriptions instead of
-        // the shared per-request field). The subscription bridge always passes an
-        // anonymous identity, so a concurrent RPC's `currentRequestUserId` can
-        // never leak in.
+        // The subscription bridge passes an explicit anonymous identity, so a
+        // concurrent RPC's `currentRequestUserId` cannot leak in.
         this.userIdDuringExec = identity?.userId;
 
         const refusal = this.refusals.get(functionPath);
@@ -282,7 +277,6 @@ describe("shardDO", () => {
     it("returns 500 with a redacted message when handleRpc throws", async () => {
         expect.assertions(4);
 
-        shard.rpcResult = undefined;
         const failing = new TestShard(state, {});
         const sensitive = "table users column secret_token does not exist";
 
@@ -563,12 +557,8 @@ describe("shardDO", () => {
     it("broadcastDelta visits own subscriptions only, never inherited ones", () => {
         expect.assertions(2);
 
-        // Pins the iteration choice. The per-socket loop walks `Object.keys`,
-        // which is own-only — the same set `Object.entries` gave before it. A
-        // bare `for...in` measures marginally faster and would pass every other
-        // test in this file, but it also walks the prototype chain, so a polluted
-        // `Object.prototype` would turn into phantom subscriptions delivered to
-        // every socket. Cheap to state, invisible otherwise.
+        // `Object.keys` on purpose: `for...in` also walks the prototype chain, so a
+        // polluted `Object.prototype` would deliver phantom subscriptions to every socket.
         const socket = createFakeWebSocket();
         const subs = Object.create({ inherited: { table: "messages" } }) as Record<string, { table: string }>;
 
@@ -949,7 +939,7 @@ describe("shardDO identity capture", () => {
         // both forms can actually transport.
         const claims = { email: "user@example.com", roles: ["admin"] };
 
-        const legacyResponse = shard.fetch(
+        await shard.fetch(
             new Request("https://shard.internal/rpc", {
                 body: JSON.stringify({ args: {}, functionPath: "messages:list" }),
                 headers: {
@@ -960,8 +950,6 @@ describe("shardDO identity capture", () => {
                 method: "POST",
             }),
         );
-
-        await legacyResponse;
 
         const legacyObserved = shard.observedIdentity;
 
@@ -1056,12 +1044,8 @@ describe("shardDO upgrade gating", () => {
     it("passes the gate for any origin when the allowlist is a wildcard", async () => {
         expect.hasAssertions();
 
-        // `@lunora/runtime`'s CORS layer documents `*` as "permits any origin"
-        // and honours it. Reading the same variable more strictly here meant a
-        // project configured that way had every WebSocket upgrade rejected with
-        // a bare 403 — a browser sends its real `Origin`, never `*`, so the
-        // exact-match list never matched. Live queries, subscriptions and
-        // presence all died with nothing naming the cause.
+        // A browser sends its real `Origin`, never `*`, so `*` must admit any
+        // origin here, as it does in `@lunora/runtime`'s CORS layer.
         const shard = new TestShard(createFakeState(), { LUNORA_ALLOWED_ORIGINS: "*" });
 
         await expectPassedGate(shard, upgradeRequest("https://shard.internal/", { headers: { Origin: "https://anything.example" } }));
@@ -1183,6 +1167,17 @@ describe("shardDO subscription re-execution", () => {
         expect(JSON.parse(ws.sent.at(-1)!)).toEqual({ data: [{ sessionId: "a", x: 50, y: 80 }], id: "sub-1", type: "data" });
     });
 
+    const paidRefusal = {
+        code: "BAD_REQUEST",
+        error: {
+            code: "BAD_REQUEST",
+            docsUrl: "https://lunora.sh/docs/errors#bad_request",
+            message: 'paid (`.x402`) function "cursors:listCursors" cannot be subscribed; call it individually over /_lunora/rpc',
+        },
+        id: "sub-1",
+        type: "error",
+    };
+
     it("refuses to subscribe a paid (.x402) query instead of seeding it free", async () => {
         expect.assertions(4);
 
@@ -1205,16 +1200,7 @@ describe("shardDO subscription re-execution", () => {
         // The paywall lives at the origin worker, which a WebSocket never
         // crosses: the shard must answer with the batch gate's refusal, seed
         // nothing, and register nothing — so no later poke can leak it either.
-        expect(JSON.parse(ws.sent[0]!)).toEqual({
-            code: "BAD_REQUEST",
-            error: {
-                code: "BAD_REQUEST",
-                docsUrl: "https://lunora.sh/docs/errors#bad_request",
-                message: 'paid (`.x402`) function "cursors:listCursors" cannot be subscribed; call it individually over /_lunora/rpc',
-            },
-            id: "sub-1",
-            type: "error",
-        });
+        expect(JSON.parse(ws.sent[0]!)).toEqual(paidRefusal);
         expect(ws.sent).toHaveLength(1);
         expect(shard.execCount).toBe(0);
         expect(ws.attachment).toEqual({ subs: {} });
@@ -1253,16 +1239,7 @@ describe("shardDO subscription re-execution", () => {
         // Never re-run, so no paid result is pushed...
         expect(shard.execCount).toBe(execBefore);
         // ...the client is told why...
-        expect(JSON.parse(ws.sent.at(-1)!)).toEqual({
-            code: "BAD_REQUEST",
-            error: {
-                code: "BAD_REQUEST",
-                docsUrl: "https://lunora.sh/docs/errors#bad_request",
-                message: 'paid (`.x402`) function "cursors:listCursors" cannot be subscribed; call it individually over /_lunora/rpc',
-            },
-            id: "sub-1",
-            type: "error",
-        });
+        expect(JSON.parse(ws.sent.at(-1)!)).toEqual(paidRefusal);
         // ...and the registration is gone, so the next flush skips it too.
         expect(ws.attachment?.subs).toEqual({});
     });
@@ -2110,16 +2087,16 @@ describe("shardDO wire-typed subscription args (decode-at-entry)", () => {
     });
 });
 
-describe("subscriptionListDeltas", () => {
-    const row = (id: string, rest: Record<string, unknown> = {}): Record<string, unknown> => {
-        return { _creationTime: 1, _id: id, ...rest };
-    };
+const idRow = (id: string, rest: Record<string, unknown> = {}): Record<string, unknown> => {
+    return { _creationTime: 1, _id: id, ...rest };
+};
 
+describe("subscriptionListDeltas", () => {
     it("emits an insert delta for a row present only in the new result", () => {
         expect.assertions(1);
 
-        const prev = JSON.stringify([row("a")]);
-        const next = [row("a"), row("b", { text: "hi" })];
+        const prev = JSON.stringify([idRow("a")]);
+        const next = [idRow("a"), idRow("b", { text: "hi" })];
 
         expect(subscriptionListDeltas(prev, next, "messages")).toEqual([
             { key: "b", op: "insert", row: { _creationTime: 1, _id: "b", text: "hi" }, table: "messages" },
@@ -2129,8 +2106,8 @@ describe("subscriptionListDeltas", () => {
     it("emits an update delta for a surviving row whose body changed", () => {
         expect.assertions(1);
 
-        const prev = JSON.stringify([row("a", { text: "old" })]);
-        const next = [row("a", { text: "new" })];
+        const prev = JSON.stringify([idRow("a", { text: "old" })]);
+        const next = [idRow("a", { text: "new" })];
 
         expect(subscriptionListDeltas(prev, next, "messages")).toEqual([
             { key: "a", op: "update", row: { _creationTime: 1, _id: "a", text: "new" }, table: "messages" },
@@ -2140,8 +2117,8 @@ describe("subscriptionListDeltas", () => {
     it("emits a delete delta (no row) for a row dropped from the new result", () => {
         expect.assertions(1);
 
-        const prev = JSON.stringify([row("a"), row("b")]);
-        const next = [row("a")];
+        const prev = JSON.stringify([idRow("a"), idRow("b")]);
+        const next = [idRow("a")];
 
         expect(subscriptionListDeltas(prev, next, "messages")).toEqual([{ key: "b", op: "delete", table: "messages" }]);
     });
@@ -2149,8 +2126,8 @@ describe("subscriptionListDeltas", () => {
     it("emits nothing for an unchanged list (no row bodies differ)", () => {
         expect.assertions(1);
 
-        const prev = JSON.stringify([row("a"), row("b")]);
-        const next = [row("a"), row("b")];
+        const prev = JSON.stringify([idRow("a"), idRow("b")]);
+        const next = [idRow("a"), idRow("b")];
 
         expect(subscriptionListDeltas(prev, next, "messages")).toEqual([]);
     });
@@ -2158,20 +2135,20 @@ describe("subscriptionListDeltas", () => {
     it("returns the snapshot sentinel when the new result is not an array", () => {
         expect.assertions(1);
 
-        expect(subscriptionListDeltas(JSON.stringify([row("a")]), { count: 1 }, "messages")).toBeUndefined();
+        expect(subscriptionListDeltas(JSON.stringify([idRow("a")]), { count: 1 }, "messages")).toBeUndefined();
     });
 
     it("returns the snapshot sentinel when the previous snapshot is not an array", () => {
         expect.assertions(1);
 
-        expect(subscriptionListDeltas(JSON.stringify({ count: 0 }), [row("a")], "messages")).toBeUndefined();
+        expect(subscriptionListDeltas(JSON.stringify({ count: 0 }), [idRow("a")], "messages")).toBeUndefined();
     });
 
     it("returns the snapshot sentinel when any row lacks a string _id", () => {
         expect.assertions(2);
 
         expect(subscriptionListDeltas(JSON.stringify([{ x: 1 }]), [{ x: 2 }], "messages")).toBeUndefined();
-        expect(subscriptionListDeltas(JSON.stringify([row("a")]), [row("a"), { x: 2 }], "messages")).toBeUndefined();
+        expect(subscriptionListDeltas(JSON.stringify([idRow("a")]), [idRow("a"), { x: 2 }], "messages")).toBeUndefined();
     });
 
     it("returns the snapshot sentinel when a list carries a duplicate _id (delta keying would lose rows)", () => {
@@ -2181,15 +2158,15 @@ describe("subscriptionListDeltas", () => {
         // the same `_id` twice. The delta protocol keys by `_id`, so the client
         // would collapse the collisions and end up shorter than the snapshot —
         // both the new and the previous side must force the full-snapshot path.
-        expect(subscriptionListDeltas(JSON.stringify([row("a")]), [row("a"), row("a", { text: "dup" })], "messages")).toBeUndefined();
-        expect(subscriptionListDeltas(JSON.stringify([row("a"), row("a")]), [row("a")], "messages")).toBeUndefined();
+        expect(subscriptionListDeltas(JSON.stringify([idRow("a")]), [idRow("a"), idRow("a", { text: "dup" })], "messages")).toBeUndefined();
+        expect(subscriptionListDeltas(JSON.stringify([idRow("a"), idRow("a")]), [idRow("a")], "messages")).toBeUndefined();
     });
 
     it("returns the snapshot sentinel when surviving rows were reordered (client can't reorder in place)", () => {
         expect.assertions(1);
 
-        const prev = JSON.stringify([row("a"), row("b")]);
-        const next = [row("b"), row("a")];
+        const prev = JSON.stringify([idRow("a"), idRow("b")]);
+        const next = [idRow("b"), idRow("a")];
 
         expect(subscriptionListDeltas(prev, next, "messages")).toBeUndefined();
     });
@@ -2197,13 +2174,10 @@ describe("subscriptionListDeltas", () => {
     it("still decomposes a near-total change — cost is not this function's call", () => {
         expect.assertions(1);
 
-        // 2 deletes + 1 insert against a new array of length 1. This used to
-        // return the snapshot sentinel via a row-count cap, which was a cost
-        // heuristic living in a function that cannot see the wire. The diff is
-        // expressible, so it is returned; `subscriptionFrames` decides whether
-        // sending it is cheaper than the snapshot, by measuring the real frames.
-        const prev = JSON.stringify([row("a"), row("b")]);
-        const next = [row("c")];
+        // An expressible diff is always returned: `subscriptionFrames` decides
+        // snapshot versus delta by measuring the real frames.
+        const prev = JSON.stringify([idRow("a"), idRow("b")]);
+        const next = [idRow("c")];
 
         expect(subscriptionListDeltas(prev, next, "messages")).toHaveLength(3);
     });
@@ -2211,33 +2185,25 @@ describe("subscriptionListDeltas", () => {
     it("falls back to a non-empty table name when the read-table set is empty", () => {
         expect.assertions(1);
 
-        const prev = JSON.stringify([row("a")]);
-        const next = [row("a"), row("b")];
+        const prev = JSON.stringify([idRow("a")]);
+        const next = [idRow("a"), idRow("b")];
         const deltas = subscriptionListDeltas(prev, next, "");
 
-        expect(deltas?.[0]?.table).not.toBe("");
+        expect(deltas?.[0]?.table).toBe(DELTA_PLACEHOLDER_TABLE);
     });
 
-    // -------------------------------------------------------------------------
-    // Finding #6 — the optional `frames` sink must produce frame bodies that are
-    // byte-identical to `JSON.stringify(delta)` (so the production caller can
-    // splice them straight into the wire frame without re-serializing the row),
-    // and each row must be stringified exactly once per refresh (no double
-    // serialization across the change-detection compare and the frame payload).
-    // -------------------------------------------------------------------------
     it("the frames sink yields bodies byte-identical to JSON.stringify(delta) across insert/update/delete", () => {
         expect.assertions(2);
 
         // One delete (c), one update (a), one insert (d) — exercises all three branches.
-        const prev = JSON.stringify([row("a", { text: "old" }), row("b"), row("c")]);
-        const next = [row("a", { text: "new" }), row("b"), row("d", { text: "fresh" })];
+        const prev = JSON.stringify([idRow("a", { text: "old" }), idRow("b"), idRow("c")]);
+        const next = [idRow("a", { text: "new" }), idRow("b"), idRow("d", { text: "fresh" })];
 
         const frames: string[] = [];
         const deltas = subscriptionListDeltas(prev, next, "messages", frames);
 
         expect(deltas).toBeDefined();
-        // Each collected frame body must equal exactly what the old code produced
-        // via `JSON.stringify(delta)` — same key order, same row serialization.
+        // Same key order and row serialization, so the caller splices each body straight into the wire frame.
         expect(frames).toEqual((deltas ?? []).map((delta) => JSON.stringify(delta)));
     });
 
@@ -2264,7 +2230,7 @@ describe("subscriptionListDeltas", () => {
 
         // `a` survives with a body change (update path, runs the compare);
         // `c` is brand new (insert path, no compare). Both must be stringified once.
-        const prev = JSON.stringify([row("a", { text: "old" })]);
+        const prev = JSON.stringify([idRow("a", { text: "old" })]);
         const next = [countingRow("a", "new"), countingRow("c", "fresh")];
 
         const frames: string[] = [];
@@ -2282,10 +2248,6 @@ describe("shardDO subscription delta push", () => {
     beforeEach(() => {
         state = createFakeState();
     });
-
-    const idRow = (id: string, rest: Record<string, unknown> = {}): Record<string, unknown> => {
-        return { _creationTime: 1, _id: id, ...rest };
-    };
 
     /**
      * `count` rows that never change, prepended to a fixture so the list is long
@@ -2387,28 +2349,29 @@ describe("shardDO subscription delta push", () => {
         expect(last.delta).toEqual({ key: "b", op: "insert", row: idRow("b", { text: "hi" }), table: "messages" });
     });
 
-    it("a query that read two tables stamps the placeholder, not the first table, on a row delta", async () => {
+    it.each([
+        ["a query that read two tables stamps the placeholder, not the first table, on a row delta", ["members", "messages"], DELTA_PLACEHOLDER_TABLE],
+        ["a single-table query still names its table alongside an unvouchable read", ["messages", UNVOUCHABLE_DEP], "messages"],
+        ["an admin read that depends on every table stamps the placeholder, not the wildcard", [ADMIN_WILDCARD], DELTA_PLACEHOLDER_TABLE],
+    ])("%s", async (_name, tables, expectedTable) => {
         expect.assertions(2);
 
         const shard = new ReexecShard(state, {});
         const ws = createFakeWebSocket();
 
         shard.registerSocket(ws);
-        shard.outcomes.set("messages:list", { result: [...filler(16), idRow("a")], tables: new Set(["members", "messages"]) });
+        shard.outcomes.set("messages:list", { result: [...filler(16), idRow("a")], tables: new Set(tables) });
 
         await subscribeMessages(shard, ws);
 
-        shard.outcomes.set("messages:list", {
-            result: [...filler(16), idRow("a"), idRow("b", { text: "hi" })],
-            tables: new Set(["members", "messages"]),
-        });
+        shard.outcomes.set("messages:list", { result: [...filler(16), idRow("a"), idRow("b", { text: "hi" })], tables: new Set(tables) });
         shard.changedTableOnRpc = "messages";
         await shard.writeRpc();
 
         const last = JSON.parse(ws.sent.at(-1)!);
 
         expect(last).toMatchObject({ id: "sub-1", type: "delta" });
-        expect(last.delta).toStrictEqual({ key: "b", op: "insert", row: idRow("b", { text: "hi" }), table: DELTA_PLACEHOLDER_TABLE });
+        expect(last.delta).toStrictEqual({ key: "b", op: "insert", row: idRow("b", { text: "hi" }), table: expectedTable });
     });
 
     it("a subscription served by re-execution never receives a broadcast delta", async () => {
@@ -2456,54 +2419,6 @@ describe("shardDO subscription delta push", () => {
         warn.mockRestore();
     });
 
-    it("a single-table query still names its table alongside an unvouchable read", async () => {
-        expect.assertions(2);
-
-        const shard = new ReexecShard(state, {});
-        const ws = createFakeWebSocket();
-
-        shard.registerSocket(ws);
-        shard.outcomes.set("messages:list", { result: [...filler(16), idRow("a")], tables: new Set(["messages", UNVOUCHABLE_DEP]) });
-
-        await subscribeMessages(shard, ws);
-
-        shard.outcomes.set("messages:list", {
-            result: [...filler(16), idRow("a"), idRow("b", { text: "hi" })],
-            tables: new Set(["messages", UNVOUCHABLE_DEP]),
-        });
-        shard.changedTableOnRpc = "messages";
-        await shard.writeRpc();
-
-        const last = JSON.parse(ws.sent.at(-1)!);
-
-        expect(last).toMatchObject({ id: "sub-1", type: "delta" });
-        expect(last.delta).toStrictEqual({ key: "b", op: "insert", row: idRow("b", { text: "hi" }), table: "messages" });
-    });
-
-    it("an admin read that depends on every table stamps the placeholder, not the wildcard", async () => {
-        expect.assertions(2);
-
-        const shard = new ReexecShard(state, {});
-        const ws = createFakeWebSocket();
-
-        shard.registerSocket(ws);
-        shard.outcomes.set("messages:list", { result: [...filler(16), idRow("a")], tables: new Set([ADMIN_WILDCARD]) });
-
-        await subscribeMessages(shard, ws);
-
-        shard.outcomes.set("messages:list", {
-            result: [...filler(16), idRow("a"), idRow("b", { text: "hi" })],
-            tables: new Set([ADMIN_WILDCARD]),
-        });
-        shard.changedTableOnRpc = "messages";
-        await shard.writeRpc();
-
-        const last = JSON.parse(ws.sent.at(-1)!);
-
-        expect(last).toMatchObject({ id: "sub-1", type: "delta" });
-        expect(last.delta).toStrictEqual({ key: "b", op: "insert", row: idRow("b", { text: "hi" }), table: DELTA_PLACEHOLDER_TABLE });
-    });
-
     it("a non-list result still pushes a data snapshot on a subsequent change", async () => {
         expect.assertions(2);
 
@@ -2539,12 +2454,9 @@ describe("shardDO subscription delta push", () => {
 
         const sentBefore = ws.sent.length;
 
-        // Every row changes. `subscriptionListDeltas` accepts this — 20 deltas
-        // for a 20-row result is within its own row-count cap — but each frame
-        // re-pays the `{"type":"delta","id":…,"table":…}` envelope that one
-        // snapshot pays once, so 20 frames carry MORE bytes than the single
-        // `{type:"data"}` frame holding the same rows. Row count cannot see
-        // that; the byte comparison in `pushSubscriptionData` can.
+        // Every row changes. Each delta frame re-pays the `{"type":"delta","id":…,"table":…}`
+        // envelope that one snapshot pays once, so 20 frames carry MORE bytes than the single
+        // `{type:"data"}` frame. Only the byte comparison in `pushSubscriptionData` sees that.
         const after = before.map((row) => {
             return { ...row, text: "edited" };
         });
@@ -2604,13 +2516,6 @@ describe("shardDO subscription delta push", () => {
         expect(merged).toEqual(nextResult);
     });
 
-    // -------------------------------------------------------------------------
-    // Finding #6 — the pushed `{type:"delta"}` frame strings must be byte-for-byte
-    // identical to the legacy `JSON.stringify(delta)`-based encoding, even though
-    // the production path now reuses the diff's per-row fingerprint instead of
-    // re-serializing the delta. Reconstruct the expected wire strings from the
-    // returned deltas and assert exact string equality (not just structural).
-    // -------------------------------------------------------------------------
     it("pushed delta frame strings are byte-identical to the JSON.stringify(delta) encoding", async () => {
         expect.assertions(2);
 

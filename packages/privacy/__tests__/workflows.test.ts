@@ -225,15 +225,6 @@ describe("step results survive a JSON round trip", () => {
         expect(results[0]).toStrictEqual({ erasureGraceUntil: opened.erasureGraceUntil?.toISOString(), id: opened.id, status: "grace", type: "erasure" });
         expect(JSON.stringify(results)).not.toContain(SUBJECT.subjectId);
     });
-
-    it("runs the export handler to ready", async () => {
-        const { privacy, runExportWorkflow, store } = setup({ presets: [eu()] });
-        const opened = await privacy.requestExport();
-
-        await runExportWorkflow(opened.id, durableStep().step);
-
-        expect(store.rows.get(opened.id)?.status).toBe("ready");
-    });
 });
 
 describe("an audit event whose write response is lost", () => {

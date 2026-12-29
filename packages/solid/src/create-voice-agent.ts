@@ -2,34 +2,13 @@ import type { FunctionReference } from "@lunora/client";
 import type { Accessor } from "solid-js";
 import { createSignal, onCleanup } from "solid-js";
 
+import type { CreateMicrophone, CreateSpeaker, VoiceAudioFormat, VoiceMicrophone, VoiceSpeaker } from "../../../shared/voice-audio";
+import { createBrowserMicrophone, createBrowserSpeaker } from "../../../shared/voice-audio";
+import type { VoiceClientFrame, VoiceServerFrame } from "../../../shared/voice-socket";
 import { agentNameFromReference, voiceCloseError, voiceSocketUrl, watchVoiceIdentity } from "../../../shared/voice-socket";
 import { useLunora } from "./context";
 import type { MaybeAccessor } from "./create-agent";
 import { resolveMaybe } from "./create-agent";
-import type { CreateMicrophone, CreateSpeaker, VoiceAudioFormat, VoiceMicrophone, VoiceSpeaker } from "./voice-audio";
-import { createBrowserMicrophone, createBrowserSpeaker } from "./voice-audio";
-
-/**
- * A server-to-client control frame (JSON). Client-safe mirror of
- * `@lunora/agent`'s `VoiceServerFrame`. Audio never rides these frames — it
- * arrives as separate binary WebSocket messages.
- */
-type VoiceServerFrame =
-    | { audioFormat: VoiceAudioFormat; type: "ready" }
-    | { message: string; type: "error" }
-    | { text: string; type: "assistant_delta" }
-    | { text: string; type: "assistant_done" }
-    | { text: string; type: "user_transcript" }
-    | { type: "assistant_discarded" }
-    | { type: "interrupted" };
-
-/**
- * A client-to-server control frame (JSON). Client-safe mirror of
- * `@lunora/agent`'s `VoiceClientFrame`. `text` submits a typed turn (no audio);
- * `commit` closes the current spoken utterance; `interrupt` barges in on an
- * in-flight assistant turn.
- */
-type VoiceClientFrame = { text: string; type: "text" } | { type: "commit" } | { type: "interrupt" };
 
 /**
  * The `agents.<name>Voice` reference codegen emits for a voice-enabled agent — a
@@ -49,7 +28,6 @@ interface VoiceSocket {
     onerror: ((event: unknown) => void) | null;
 
     onmessage: ((event: { data: unknown }) => void) | null;
-    onopen: ((event: unknown) => void) | null;
     readonly readyState: number;
     send: (data: ArrayBufferView | ArrayBufferLike | string) => void;
 }
@@ -550,5 +528,5 @@ const createVoiceAgent = (options: CreateVoiceAgentOptions): CreateVoiceAgentRes
 };
 
 export type { CreateVoiceAgentOptions, CreateVoiceAgentResult, VoiceReference, VoiceStatus };
-export type { VoiceAudioFormat } from "./voice-audio";
+export type { VoiceAudioFormat } from "../../../shared/voice-audio";
 export { createVoiceAgent };

@@ -4,10 +4,8 @@ import type { DatabaseWriterLike, SchemaLike } from "../../src/ctx-db";
 import { backfillAggregateIndexes, createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../../src/ctx-db";
 import { clearCompanionSignatures, CompanionMemo } from "../../src/ctx-db-companion-state";
 import type { AggregateIndexDefinitionLike, AggregateResult } from "../../src/schema-types";
+import { spySql } from "../_helpers/ctx-db-migration-spy";
 import type { SqlHarness } from "../_helpers/sql-harness";
-
-/** The harness factory of the project running this scenario — see {@link runAggregateScenarios}. */
-let createHarness: () => SqlHarness;
 
 /**
  * Exercises the aggregate-index runtime — trigger-maintained counters, indexed
@@ -137,11 +135,9 @@ const seed = async (writer: DatabaseWriterLike): Promise<void> => {
  * from `../workerd/ctx-db.aggregates.workerd.test.ts`.
  */
 const runAggregateScenarios = (factory: () => SqlHarness): void => {
-    createHarness = factory;
-
     describe("ctx-db aggregates", () => {
         beforeEach(() => {
-            harness = createHarness();
+            harness = factory();
         });
 
         afterEach(() => {
@@ -275,11 +271,8 @@ const runAggregateScenarios = (factory: () => SqlHarness): void => {
             it("refuses a filtered counter for a request that does not carry its filter", async () => {
                 expect.assertions(3);
 
-                // `activeByProject` is `by: ["projectId"], where: { archived: false }`,
-                // so its counter holds the ACTIVE p1 count (3) and the table holds 4.
-                // Routing `{ projectId: "p1" }` to it answered the narrower question
-                // the caller did not ask — `{ projectId }` does not imply
-                // `archived === false`.
+                // The `activeByProject` counter holds the ACTIVE p1 count (3) and the table holds 4; `{ projectId }`
+                // does not imply `archived === false`, so it must not route there.
                 const writer = setupWriter(makeSchema(activeByProject));
 
                 await seed(writer);
@@ -297,12 +290,8 @@ const runAggregateScenarios = (factory: () => SqlHarness): void => {
             it("counts documents that simply OMIT a field the index filters on `null`", async () => {
                 expect.assertions(3);
 
-                // The dominant filtered-index shape is a tombstone marker the live
-                // rows never carry at all. The read path renders `{ deletedAt: null }`
-                // as `IS NULL` and an absent key extracts to SQL NULL, so the scan
-                // counts those rows; the companion's predicate test used a strict
-                // `undefined !== null` and counted NONE of them. Every read routed to
-                // the counter answered 0 while the table held rows.
+                // The read path renders `{ deletedAt: null }` as `IS NULL` and an absent key extracts to SQL NULL, so
+                // the companion predicate must treat `undefined` as `null` too.
                 const liveByProject: AggregateIndexDefinitionLike = {
                     by: ["projectId"],
                     name: "liveByProject",
@@ -327,13 +316,8 @@ const runAggregateScenarios = (factory: () => SqlHarness): void => {
             it("does not route an UNFILTERED groupBy to a filtered index's counter", async () => {
                 expect.assertions(3);
 
-                // The index's static `where` used to be folded into the "partial key"
-                // the caller counts against the `by` arity. For a groupBy with no
-                // `where` at all that made a 0-key partial look like a fully-pinned
-                // 1-key one, so the read took the single-row lookup with a `by`-tuple
-                // of NULLs — which matches no counter row — and returned no groups.
-                // Even had it matched, `activeByProject` excludes archived rows and
-                // this request asked for all of them.
+                // The index's static `where` must not count as a pinned `by` key: `activeByProject` excludes archived
+                // rows and this request asks for all of them.
                 const writer = setupWriter(makeSchema(activeByProject));
 
                 await seed(writer);
@@ -1041,20 +1025,12 @@ const runAggregateScenarios = (factory: () => SqlHarness): void => {
         describe("companionMemo", () => {
             /** Count the marker lookups a writer built over `memo` pays on its first write. */
             const markerLookups = async (schema: SchemaLike, memo?: CompanionMemo): Promise<number> => {
-                const statements: string[] = [];
-                const spied: SqlHarness["sql"] = {
-                    ...harness.sql,
-                    exec: (query: string, ...bindings: unknown[]) => {
-                        statements.push(query);
-
-                        return harness.sql.exec(query, ...bindings);
-                    },
-                };
+                const { sql: spied, stats } = spySql(harness.sql);
                 const writer = createShardContextDatabase({ clock: () => 1_700_000_000_000, companionMemo: memo, schema, sql: spied });
 
                 await writer.insert("todos", { archived: false, projectId: "p1", seq: 1 });
 
-                return statements.filter((query) => query.startsWith("SELECT") && query.includes("__lunora_companion_state")).length;
+                return stats.statements.filter((query) => query.startsWith("SELECT") && query.includes("__lunora_companion_state")).length;
             };
 
             it("is shared across ctx-db instances, so only the first dispatch verifies a companion", async () => {

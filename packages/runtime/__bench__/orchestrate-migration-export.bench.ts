@@ -34,12 +34,12 @@ const makeShardStub = (payload: unknown): ShardNamespaceLike => {
     };
 };
 
-interface MigrateSetup {
+interface Setup {
     coordinator: ReturnType<typeof createQueryCoordinator>;
     namespace: ShardNamespaceLike;
 }
 
-const buildMigrateSetup = (count: number): MigrateSetup => {
+const buildMigrateSetup = (count: number): Setup => {
     const shardKeys = Array.from({ length: count }, (_, index) => `s${String(index)}`);
 
     return {
@@ -48,12 +48,7 @@ const buildMigrateSetup = (count: number): MigrateSetup => {
     };
 };
 
-interface ExportSetup {
-    coordinator: ReturnType<typeof createQueryCoordinator>;
-    namespace: ShardNamespaceLike;
-}
-
-const buildExportSetup = (count: number, rowsPerShard: number): ExportSetup => {
+const buildExportSetup = (count: number, rowsPerShard: number): Setup => {
     const shardKeys = Array.from({ length: count }, (_, index) => `s${String(index)}`);
     const rows = Array.from({ length: rowsPerShard }, (_, index) => {
         return {

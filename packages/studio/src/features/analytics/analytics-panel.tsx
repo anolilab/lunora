@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Card } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
+import { Icon } from "../../components/ui/icon";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import type { MessageId } from "../../i18n/i18n-context";
 import { useT } from "../../i18n/i18n-context";
@@ -181,19 +182,7 @@ export const AnalyticsPanel = ({ runQuery }: AnalyticsPanelProps = {}): ReactEle
                 description={t(
                     "Analytics usage panels read through your worker, never from the browser. Pass studio.analyticsSqlQuery, a runner that calls an admin-only action running functionUsageQuery(panel) through ctx.analyticsSql, to enable these panels.",
                 )}
-                icon={
-                    <svg
-                        aria-hidden="true"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={1.6}
-                        viewBox="0 0 24 24"
-                    >
-                        <path d="M5 20V10m6.5 10V4M18 20v-7M3 20h18" />
-                    </svg>
-                }
+                icon={<Icon d="M5 20V10m6.5 10V4M18 20v-7M3 20h18" />}
                 testId="analytics-not-configured"
                 title={t("Analytics usage panels are not wired up.")}
             />

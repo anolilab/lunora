@@ -62,8 +62,6 @@ interface BrowserSpy extends BrowserLike {
 
 type AnyHandler = (route: never) => unknown;
 
-type RouteHandler = <TResponse extends RouteResponseLike>(route: RouteLike<TResponse>) => unknown;
-
 interface FakeLaunch extends BrowserLaunchLike {
     browsers: BrowserSpy[];
     /** Hand one request to the newest context's handlers, the way Playwright does, and report what they did. */
@@ -415,5 +413,5 @@ const fakeLaunch = (config: FakeLaunchOptions = {}): FakeLaunch => {
     return launch;
 };
 
-export type { BrowserSpy, ContextSpy, DispatchKind, FakeLaunch, FakeResponse, PageSpy, RouteHandler, RouteOutcome, SocketOutcome };
+export type { BrowserSpy, ContextSpy, DispatchKind, FakeLaunch, FakeResponse, PageSpy, RouteOutcome, SocketOutcome };
 export { fakeBinding, fakeLaunch };

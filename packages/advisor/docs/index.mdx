@@ -257,15 +257,6 @@ order. Each finding has `level`, `name`, `title`, `detail`, `description`,
 The runtime tier reads `shardTraffic`, `tableScans`, and `indexHits` off the
 `LintContext`. The Studio backend fills all three from the shards' admin signal.
 
-An Analytics-Engine-backed alternative feeder, `loadAnalyticsRuntimeMetrics`,
-exists in source (`src/ae-metrics.ts`) but is **quarantined**: not exported from
-`@lunora/advisor`'s package root, and not importable by consumers of the
-published package. Nothing in the runtime writes the AE events it would read,
-so wiring it up today would silently read as "no dead indexes" rather than "no
-data" for the `index_utilization` lint. It stays internal, as groundwork for a
-future writer, until that gap closes. See the docblock atop `ae-metrics.ts` for
-the full read contract.
-
 ## Suppressing one finding
 
 When a finding is accepted for your app, accept that one finding at one site with

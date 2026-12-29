@@ -401,9 +401,7 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
         };
     };
 
-    const storage: ReplicaStorage = { connect: (host, connectOptions) => new ClientReplica(open, eraserOf, host, connectOptions), open };
-
-    return storage;
+    return { connect: (host, connectOptions) => new ClientReplica(open, eraserOf, host, connectOptions), open };
 };
 
 export { createSnapshotStorage };

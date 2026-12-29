@@ -17,18 +17,11 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 ### `AgentApprovalGrant` (interface)
 
-```ts
-interface AgentApprovalGrant {
-    createdAt: number;
-    toolName: string;
-}
-```
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentApprovalTarget` (type)
 
-```ts
-type AgentApprovalTarget = Pick<AgentChatMessage, "approvalSlot" | "toolCallId">;
-```
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentChatApi` (interface)
 
@@ -36,7 +29,7 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 ### `AgentChatMessage` (interface)
 
-_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentChatOptions` (interface)
 
@@ -48,7 +41,7 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 ### `AgentLiveEvent` (type)
 
-_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentOptions` (interface)
 
@@ -56,7 +49,7 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 ### `AgentProgressEvent` (interface)
 
-_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentResult` (interface)
 
@@ -76,23 +69,23 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 ### `AgentThreadRecord` (interface)
 
-_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentThreadStatus` (type)
 
-_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentTokenDelta` (interface)
 
-_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentTokenStreamReference` (type)
 
-_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentToolEvent` (type)
 
-_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `AgentToolEventsApi` (interface)
 
@@ -320,7 +313,9 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 ### `VoiceAudioFormat` (type)
 
-_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+```ts
+type VoiceAudioFormat = "mp3" | "wav";
+```
 
 ### `VoiceReference` (type)
 

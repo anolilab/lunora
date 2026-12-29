@@ -56,12 +56,10 @@
  */
 
 import type { SdkMethod, SdkNamespace } from "../spec";
-import { argsChoice, assertDistinctMembers, commentText, generatedHeaderLines, referencedModels, stringLiteral, toPascalCase } from "../spec";
+import { argsChoice, assertDistinctMembers, commentedHeader, commentText, referencedModels, stringLiteral, toPascalCase } from "../spec";
 import type { SdkRenderInput, SdkTarget } from "../target";
 
-const GENERATED_HEADER = `${generatedHeaderLines("dart")
-    .map((line) => `// ${line}`)
-    .join("\n")}\n\n`;
+const GENERATED_HEADER = commentedHeader("dart", "//");
 
 /**
  * The emitted package manifest.
@@ -142,17 +140,9 @@ const memberName = (raw: string): string => {
 };
 
 /**
- * Escape a value for a Dart `"…"` literal.
- *
- * Dart interpolates `$`, exactly as Kotlin does, and `$` is a legal JavaScript
- * identifier character — so an export named `$client` would otherwise produce
- * `"billing:$client"`, which compiles, runs, and posts a variable's value as the
- * wire path. A wire KEY carries one just as easily, since it comes from a user's
- * own `v.object({ … })`.
- *
- * Layered ON TOP of `stringLiteral` rather than repeating its rules: escaping
- * backslashes in both would emit a literal that decodes to two of them. The
- * dollar pass runs last so the escape it inserts is not itself re-escaped.
+ * Dart interpolates `$` like Kotlin, so an export named `$client` would post a variable's
+ * value as the wire path or key. The dollar pass runs after `stringLiteral`, so neither
+ * escape is escaped again.
  */
 const dartLiteral = (value: string): string => stringLiteral(value).replaceAll("$", String.raw`\$`);
 
@@ -213,8 +203,8 @@ const TO_JSON_ENTRY = /^ {8}"(?:[^\\"]|\\.)*": .*,$/gmu;
  * `v.nullable(v.string())` set to null must be a PRESENT key holding null, since
  * the validator requires it. quicktype writes `"x": x` for both, so whichever
  * behaviour the transport picks at runtime is wrong for the other half: pruning
- * nulls (which this target used to do) broke every `v.nullable()` argument, and
- * not pruning breaks every unset optional.
+ * nulls breaks every `v.nullable()` argument, and not pruning breaks every unset
+ * optional.
  *
  * Only the model knows which is which, and it does: quicktype marks a required
  * field `required this.x` in the constructor and an optional one plain
@@ -321,9 +311,6 @@ const dartParameters = (method: SdkMethod): string => {
 
     return argsChoice(method, {
         none: named,
-        // A function whose args no model can express (a `v.bigint()`/`v.bytes()`
-        // schema, or a shape this backend could not name) still TAKES arguments —
-        // wire-shaped ones. Dropping the parameter would make it uncallable.
         typed: (type) => `${type} args, ${named}`,
         untyped: `Object? args, ${named}`,
     });

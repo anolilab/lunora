@@ -18,6 +18,9 @@ interface ColumnWindow {
     readonly tailPx: number;
 }
 
+/** Columns this far outside the viewport still mount. */
+const OVERSCAN_PX = 300;
+
 /**
  * Choose which columns to actually mount for a horizontal scroll position.
  *
@@ -40,14 +43,13 @@ const columnWindow = (
     pinnedIds: ReadonlySet<string>,
     scrollLeft: number,
     viewportPx: number,
-    overscanPx = 300,
 ): ColumnWindow => {
     if (viewportPx <= 0) {
         return { ids: new Set(columns.map((column) => column.id)), leadPx: 0, tailPx: 0 };
     }
 
-    const from = scrollLeft - overscanPx;
-    const to = scrollLeft + viewportPx + overscanPx;
+    const from = scrollLeft - OVERSCAN_PX;
+    const to = scrollLeft + viewportPx + OVERSCAN_PX;
     const ids = new Set<string>();
     let cursor = 0;
     let leadPx = 0;

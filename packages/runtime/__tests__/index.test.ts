@@ -20,8 +20,6 @@ describe("index", () => {
     it("exports the composeWorker composition helper", () => {
         expect.assertions(1);
 
-        expectTypeOf(composeWorker).toBeFunction();
-
         expect(typeof composeWorker).toBe("function");
     });
 });

@@ -2,10 +2,8 @@ import { usageStatus } from "@lunora/ai/create";
 import type { Telemetry } from "ai";
 
 import type { CommonOptions } from "./common";
-import { contentText, describeError, failedTurnEvent, readField, summarizeUsage, toolInputOf } from "./common";
+import { contentText, describeError, readField, stringOr, summarizeUsage, toolInputOf, toolNameOf } from "./common";
 import { createInFlightCalls } from "./in-flight-calls";
-
-const stringOr = (value: unknown, fallback: string): string => (typeof value === "string" && value.length > 0 ? value : fallback);
 
 /**
  * Braintrust's LLM-span metric name for each usage field, so token counts roll up in
@@ -163,32 +161,6 @@ export const braintrustTelemetry = (options: BraintrustTelemetryOptions): Teleme
         },
     );
 
-    /**
-     * Close the call an `onAbort` / `onError` event names. Both carry the model
-     * call's `callId` in ai@7; an event without one closes nothing rather than
-     * charging the failure to an unrelated run's still-open span.
-     */
-    const closeByCallId = (event: unknown, raw: unknown, fallbackMessage: string): void => {
-        const callId = readField(event, "callId");
-
-        if (typeof callId !== "string") {
-            return;
-        }
-
-        // Only a real message is preferred over the fallback: `String(unknown)`
-        // renders an event object as "[object Object]", which is worse than
-        // saying nothing. A DOMException abort reason IS an Error here.
-        let message = fallbackMessage;
-
-        if (raw instanceof Error) {
-            message = raw.message;
-        } else if (typeof raw === "string" && raw.length > 0) {
-            message = raw;
-        }
-
-        calls.close(callId, false, message, failedTurnEvent(raw));
-    };
-
     return {
         executeLanguageModelCall: (options_) => {
             const { callId, execute } = options_;
@@ -234,9 +206,7 @@ export const braintrustTelemetry = (options: BraintrustTelemetryOptions): Teleme
                         try {
                             result = await execute();
                         } catch (error) {
-                            // The provider call itself failed, so this IS the end of
-                            // the span and no end event will follow.
-                            calls.close(callId, false, error instanceof Error ? error.message : String(error), failedTurnEvent(error));
+                            calls.closeThrown(callId, error);
                             failCall(error);
 
                             return;
@@ -260,7 +230,7 @@ export const braintrustTelemetry = (options: BraintrustTelemetryOptions): Teleme
             return delivered;
         },
         executeTool: (options_) => {
-            const toolName = readField(readField(options_, "toolCall"), "toolName");
+            const toolName = toolNameOf(options_);
 
             // A tool execution genuinely IS over when `execute()` resolves, so the
             // plain awaiting wrapper is the right one here.
@@ -282,7 +252,7 @@ export const braintrustTelemetry = (options: BraintrustTelemetryOptions): Teleme
             );
         },
         onAbort: (event: unknown) => {
-            closeByCallId(event, readField(event, "reason"), "aborted");
+            calls.closeFailed(event, readField(event, "reason"), "aborted");
         },
         onEnd: (event: unknown) => {
             calls.fromLifecycle(event);
@@ -295,15 +265,9 @@ export const braintrustTelemetry = (options: BraintrustTelemetryOptions): Teleme
                 { name: "error", type: "error" },
             );
 
-            closeByCallId(error, readField(error, "error"), "the model call failed");
+            calls.closeFailed(error, readField(error, "error"), "the model call failed");
         },
         onLanguageModelCallEnd: (event: unknown) => {
-            const callId = readField(event, "callId");
-
-            if (typeof callId !== "string") {
-                return;
-            }
-
             // Fired after the response has been normalized and parsed — for a
             // stream that is after its `finish` part, so this is the first moment
             // the call's real duration AND its token usage are both known.

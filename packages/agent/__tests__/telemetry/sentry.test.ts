@@ -7,15 +7,7 @@ import { createAgentGenerate, createStreamGenerate } from "../../src/generate";
 import type { SentryLike, SentrySpan } from "../../src/telemetry/sentry";
 import { sentryTelemetry } from "../../src/telemetry/sentry";
 import type { GenerateResult } from "./model-fixtures";
-import { drain, failedGenerateModel, failedStreamModel, generatingModel, reportedUsage, STOP, streamingModel, withTelemetry } from "./model-fixtures";
-
-/**
- * The ai@7 `Telemetry` event shapes are broad and churn across patch releases;
- * the tool cases intentionally pass minimal fixtures to exercise the
- * integration's defensive partial-field reads. `evt` widens a fixture to the
- * callback's event type without fabricating every unrelated field.
- */
-const evt = (fixture: Record<string, unknown>): never => fixture as unknown as never;
+import { drain, evt, failedGenerateModel, failedStreamModel, generatingModel, reportedUsage, STOP, streamingModel, withTelemetry } from "./model-fixtures";
 
 /** Run `end` once `result` settles, either way — a detached observer, never awaited. */
 const finishWhenSettled = (result: unknown, end: () => void): void => {
@@ -420,21 +412,5 @@ describe(sentryTelemetry, () => {
         sentryTelemetry({ Sentry }).onError?.(error);
 
         expect(captured).toStrictEqual([error]);
-    });
-
-    it("passes the caller's Sentry namespace through (dependency injection)", async () => {
-        const startSpan = vi.fn<(context: unknown, callback: (span: unknown) => unknown) => unknown>((_context, callback) =>
-            callback({ end: () => undefined }),
-        );
-        const Sentry = { captureException: vi.fn<(error: unknown) => void>(), startSpan } as unknown as SentryLike;
-
-        await sentryTelemetry({ Sentry }).executeTool?.({
-            callId: "c",
-            execute: () => Promise.resolve(1),
-            toolCall: evt({ toolName: "t" }),
-            toolCallId: "tc",
-        });
-
-        expect(startSpan).toHaveBeenCalledTimes(1);
     });
 });

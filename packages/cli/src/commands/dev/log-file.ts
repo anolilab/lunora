@@ -59,4 +59,4 @@ const readLogTail = (path: string, count: number): string[] => {
 /** The absolute capture-log path for a project, honouring the state record when present. */
 const resolveLogPath = (cwd: string, state: DevServerState | undefined): string => state?.logFile ?? join(cwd, DEV_LOG_FILE);
 
-export { LOG_TAIL_MAX_BYTES, readLogTail, resolveLogPath };
+export { readLogTail, resolveLogPath };

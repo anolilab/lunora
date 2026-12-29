@@ -519,7 +519,7 @@ describe("autumn adapter", () => {
         });
 
         it("checkEntitlement resolves a product (priceId) check from the customer's plans", async () => {
-            expect.assertions(2);
+            expect.assertions(1);
 
             // Autumn's `check` is feature-only, so a product check reads the customer's plans; the default
             // customer holds an active "pro" product → allowed, with no numeric balance.
@@ -528,11 +528,10 @@ describe("autumn adapter", () => {
             const result = await adapter.checkEntitlement?.({ priceId: "pro", referenceId: "user_1" });
 
             expect(result).toEqual({ allowed: true, unlimited: false });
-            expect(result?.balance).toBeUndefined();
         });
 
         it("checkEntitlement reads a top-level numeric `balance` shape without losing it (regression)", async () => {
-            expect.assertions(2);
+            expect.assertions(1);
 
             // Classic autumn-js returns `balance` as a top-level NUMBER (+ `included_usage`/`usage`),
             // not a nested object. `asRecord(number)` is `{}`, so a naive descent would drop the balance.
@@ -542,7 +541,6 @@ describe("autumn adapter", () => {
             const result = await adapter.checkEntitlement?.({ featureId: "credits", referenceId: "user_1" });
 
             expect(result).toEqual({ allowed: true, balance: 100, limit: 500, unlimited: false, used: 400 });
-            expect(result?.balance).toBe(100);
         });
 
         it("checkEntitlement defaults requiredBalance to 1 when quantity is omitted (fail-closed)", async () => {

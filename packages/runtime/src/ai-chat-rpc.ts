@@ -13,10 +13,6 @@
  * holding the dispatch for the length of a conversation would block every other
  * admin read on that shard. Intercepting the op here means it never touches the
  * dispatch at all.
- *
- * Structurally a copy of `auth-audit-rpc.ts` — a `*_OP` constant, a deps closure,
- * a builder, and a `*_NOT_CONFIGURED` 400 — deliberately, so there is one
- * worker-RPC idiom rather than two.
  */
 import { decodeWire, encodeWire } from "@lunora/wire";
 
@@ -48,18 +44,8 @@ import { LunoraError } from "./errors";
 const AI_CHAT_OP = "__lunora_admin__:aiChat";
 
 /**
- * The availability probe the Studio asks once on mount.
- *
- * Served HERE rather than on the shard, which is where it used to live, so that
- * the level it reports is the level that GATES a turn — `deps.optInLevel()`, the
- * same call {@link buildAiChat} makes on the same deps object. The shard read
- * `env.LUNORA_AI_OPT_IN` itself, so the readout was a second answer to the
- * question rather than a report of the first, and the two could only be trusted
- * to agree for as long as codegen was the only thing wiring the worker.
- *
- * The shard still narrows the same var for its own one-shot assistant ops
- * (`ShardDO.aiBinding`) — a READER of `LUNORA_AI_OPT_IN` through the same
- * `asOptInLevel`, not a second decision about what the level is.
+ * The availability probe, served here so it reports the level that gates a turn (`deps.optInLevel()`).
+ * The shard's one-shot ops read the same `LUNORA_AI_OPT_IN` through `asOptInLevel`.
  */
 const AI_AVAILABLE_OP = "__lunora_admin__:aiAvailable";
 
@@ -205,15 +191,8 @@ const LIST_TABLES_OP = "__lunora_admin__:listTables";
 /**
  * Build a tool runner over the worker's forwarder.
  *
- * Lives here rather than in `create-worker.ts` because it closes over nothing
- * from that closure except `forward` itself — everything else is an argument. Put
- * there it needed a forward-declared `let` and a hand-kept type annotation a
- * thousand lines from its definition; here it is an ordinary function.
- *
- * Goes through the same forwarder and the same admin ops the studio itself calls,
- * so the security question stays "does the existing gate still hold" rather than
- * "is this new capability safe". `runSql`'s statement has already passed
- * `classifyStatement` in the engine before it arrives.
+ * Goes through the same forwarder and admin ops the studio itself calls, so the existing gate applies.
+ * `runSql`'s statement has already passed `classifyStatement` in the engine.
  */
 const chatToolRunner = (
     forward: ForwardToShard,
@@ -227,9 +206,7 @@ const chatToolRunner = (
         // Resolved per read: a turn can outlast the signal a named token's first read carried.
         const response = await forward(request, path, args, shardKey, await resolveHeaders(), undefined, signal);
 
-        // A non-2xx body is an error envelope, not data. Without this check it was
-        // JSON-stringified into an observation prefixed "Tool result:", telling the
-        // model that a 403 was what the table contained.
+        // A non-2xx body is an error envelope, not data: the model must not read it as a tool result.
         if (!response.ok) {
             return { error: `the tool call failed (${response.status.toString()})` };
         }
@@ -286,16 +263,10 @@ const chatToolRunner = (
  * stream is constructed, so a refused caller still gets an ordinary JSON error
  * response rather than an event stream carrying a refusal.
  *
- * **Answers `text/event-stream`, always** (plan 364 W5). One transport, not two:
- * a streaming op beside a whole-answer one would be two places for the admin
- * gate, the data-sharing level and the approval ticket to drift, and this repo is
- * pre-1.0 so the old path is gone rather than deprecated. Nothing is lost by it —
- * the terminal `event: complete` frame carries the same whole {@link ChatResult}
- * the op used to answer with, in the same wire envelope, so a reader that only
- * waits for that frame behaves exactly as before. The `data:` frames in front of
- * it are narration (see `ChatStreamEvent`) and carry nothing a caller must act
- * on, which is what makes an interrupted stream safe: a turn that never reaches
- * its terminal frame has produced nothing to commit.
+ * **Answers `text/event-stream`, always.** The terminal `event: complete` frame carries the whole
+ * {@link ChatResult} in the usual wire envelope. The `data:` frames before it are narration (see
+ * `ChatStreamEvent`) and carry nothing a caller must act on: a turn that never reaches its terminal
+ * frame has produced nothing to commit.
  *
  * Never throws for a model failure: `generateChat` returns a degraded result
  * carrying a reason the UI renders, which is the contract every other assistant
@@ -309,15 +280,11 @@ const buildAiChat = (deps: AiChatRpcDeps): AiChatRpcHandler => {
         const rawSchema = args["schema"];
 
         /*
-         * The shard the console has OPEN, named by the caller — which answers plan
-         * 364's open question 2, and which the reply echoes back in `toolCalls`. It
-         * is also the shard an approval ticket is bound to, so it is resolved once
-         * here for both.
+         * The shard the console has OPEN, named by the caller and echoed back in `toolCalls`. An approval ticket
+         * is bound to it too, so it is resolved once for both.
          *
-         * An absent or empty key means the ROOT shard, the same convention every
-         * other dispatch path uses. Forwarding `""` raw addressed a Durable Object
-         * literally named "", which has no tables — so every tool read came back
-         * empty.
+         * An absent or empty key means the ROOT shard, as on every dispatch path: forwarding `""` would address a
+         * Durable Object literally named "", which has no tables.
          */
         const named = args["shardKey"];
         const shardKey = typeof named === "string" && named !== "" ? named : deps.defaultShardKey();
@@ -516,7 +483,7 @@ const buildAiAvailable = (deps: Pick<AiChatRpcDeps, "assertAdmin" | "getBinding"
         const level = deps.optInLevel(env);
         const result: AiAvailableResult = { available: level !== "disabled" && deps.getBinding(env) !== undefined, level };
 
-        return Promise.resolve(Response.json({ result: encodeWire(result) }, { headers: { "content-type": "application/json" }, status: 200 }));
+        return Promise.resolve(Response.json({ result: encodeWire(result) }));
     };
 
     return handle;
@@ -540,10 +507,7 @@ const buildAiOneShotGate =
 
         deps.assertAdmin(request);
 
-        return Response.json(
-            { result: encodeWire({ degraded: true, reason: "no-ai-binding" }) },
-            { headers: { "content-type": "application/json" }, status: 200 },
-        );
+        return Response.json({ result: encodeWire({ degraded: true, reason: "no-ai-binding" }) });
     };
 
 export { AI_AVAILABLE_OP, AI_CHAT_OP, buildAiAvailable, buildAiChat, buildAiOneShotGate, schemaFact };

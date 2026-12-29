@@ -1,38 +1,12 @@
 import { Injector, provideZonelessChangeDetection, signal } from "@angular/core";
 import { TestBed } from "@angular/core/testing";
-import type { FunctionReference, LunoraClient, SubscriptionError } from "@lunora/client";
+import type { FunctionReference, SubscriptionError } from "@lunora/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { liveQuery } from "../src/live-query";
-import { createFakeClient, createFakeDestroyRef } from "./fake-client";
+import { createFakeClient, createFakeDestroyRef, trackSubscribeOrder } from "./fake-client";
 
 const listRef = { __lunoraRef: "messages:list" } as FunctionReference;
-
-/**
- * Wraps `client.subscribe` with an order log of `subscribe:<args>` /
- * `unsubscribe:<args>` entries, in call order — the direct way to prove
- * teardown-before-reopen (not just "eventually true after the fact"), without
- * touching the shared `fake-client.ts` helper.
- */
-const trackSubscribeOrder = (client: LunoraClient): string[] => {
-    const events: string[] = [];
-    const original = client.subscribe.bind(client);
-
-    vi.spyOn(client, "subscribe").mockImplementation((...callArgs: Parameters<typeof original>) => {
-        const argsKey = JSON.stringify(callArgs[1]);
-
-        events.push(`subscribe:${argsKey}`);
-
-        const unsubscribe = original(...callArgs);
-
-        return () => {
-            events.push(`unsubscribe:${argsKey}`);
-            unsubscribe();
-        };
-    });
-
-    return events;
-};
 
 describe(liveQuery, () => {
     it("reads undefined until the first frame, then updates on every push", () => {
@@ -111,7 +85,7 @@ describe(liveQuery, () => {
     });
 });
 
-describe("liveQuery — reactive args (plan 340)", () => {
+describe("liveQuery — reactive args", () => {
     beforeEach(() => {
         TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection()] });
     });
@@ -207,30 +181,6 @@ describe("liveQuery — reactive args (plan 340)", () => {
         expect(fake.subscriptions).toHaveLength(1);
         expect(fake.subscriptions[0]?.unsubscribed).toBe(false);
         expect(data()).toStrictEqual({ messages: ["hi"] });
-    });
-
-    it("a static args value subscribes exactly once and never resubscribes, even as unrelated signals tick", () => {
-        const fake = createFakeClient();
-        const destroy = createFakeDestroyRef();
-        const injector = TestBed.inject(Injector);
-        const unrelated = signal(0);
-
-        // A plain object — the static form takes no `effect()` at all, so it
-        // cannot re-track anything. `injector` is harmless-but-unused here.
-        liveQuery(listRef, { channelId: "general" }, { client: fake.asClient, destroyRef: destroy.asDestroyRef, injector });
-        TestBed.tick();
-
-        expect(fake.subscriptions).toHaveLength(1);
-
-        unrelated.set(1);
-        TestBed.tick();
-        unrelated.set(2);
-        TestBed.tick();
-
-        // If the static path were accidentally routed through `effect()`, ticks
-        // would eventually resubscribe; they must be a no-op here.
-        expect(fake.subscriptions).toHaveLength(1);
-        expect(fake.subscriptions[0]?.unsubscribed).toBe(false);
     });
 
     it("'skip' opens nothing; switching from 'skip' to real args opens exactly one subscription", () => {

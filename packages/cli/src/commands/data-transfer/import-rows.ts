@@ -7,6 +7,7 @@
  */
 import { LunoraError } from "@lunora/errors";
 
+import { isPlainObject } from "./mapping-shapes";
 import type { StorageRemapReport, UnresolvedStorageReference } from "./storage-remap";
 import { remapStorageReferences } from "./storage-remap";
 
@@ -96,9 +97,6 @@ const createRowTransformer = (config: RowTransformConfig): ((line: string, lineN
     };
 
     const parseEnvelope = (trimmed: string, lineNumber: number): ImportEnvelope => {
-        // Deliberately `unknown`: `JSON.parse` returns any JSON value, and typing
-        // it as an object up front is what let a `null` line reach a property
-        // read and throw a bare TypeError.
         let parsed: unknown;
 
         try {
@@ -116,13 +114,8 @@ const createRowTransformer = (config: RowTransformConfig): ((line: string, lineN
             );
         }
 
-        // The shape check comes first because `JSON.parse("null")` is a
-        // SUCCESSFUL parse, and reading `["table"]` off `null` is the one input
-        // that throws a bare TypeError with no line number — the failure this
-        // whole path exists to remove. Scalars and arrays read as `undefined`
-        // and would reach the same error anyway; they are grouped here so one
-        // message covers every "not an envelope" line.
-        const envelope = parsed === null || typeof parsed !== "object" || Array.isArray(parsed) ? undefined : (parsed as Record<string, unknown>);
+        // `JSON.parse("null")` succeeds, so shape-check before reading `table`.
+        const envelope = isPlainObject(parsed) ? parsed : undefined;
 
         if (envelope === undefined || typeof envelope["table"] !== "string") {
             throw new LunoraError("INTERNAL", `line ${String(lineNumber)}: import envelope is missing a string \`table\``);
@@ -175,5 +168,4 @@ const createRowTransformer = (config: RowTransformConfig): ((line: string, lineN
     };
 };
 
-export type { RowTransformConfig };
-export { createRowTransformer };
+export default createRowTransformer;

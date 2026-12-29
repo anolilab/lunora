@@ -3,38 +3,13 @@
  * SQLite (the same backend the existing ctx-db tests run against) so we
  * exercise the real `onRead`/write-invalidation seam end-to-end.
  */
-import { DatabaseSync } from "node:sqlite";
-
 import type { DatabaseWriterLike, SchemaLike, SocketAttachment, SqlExec, SubscriptionEnvelope } from "@lunora/shard-engine";
-import { CompanionMemo, createShardCtxDb as createShardContextDatabase, ReactiveCache, reactiveCacheKey, runShardMigrations } from "@lunora/shard-engine";
+import { CompanionMemo, createShardCtxDb as createShardContextDatabase, ReactiveCache, runShardMigrations } from "@lunora/shard-engine";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { QueryReadScope, ShardDOOptions, ShardDOState, SubscriptionOutcome } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
-
-interface NodeStatement {
-    all: (...params: unknown[]) => Record<string, unknown>[];
-    get: (...params: unknown[]) => Record<string, unknown> | undefined;
-    run: (...params: unknown[]) => void;
-}
-
-const makeSql = (): SqlExec & { __raw: DatabaseSync } => {
-    const database = new DatabaseSync(":memory:");
-
-    return {
-        __raw: database,
-        exec: <Row = Record<string, unknown>>(sqlText: string, ...params: unknown[]) => {
-            const stmt = database.prepare(sqlText) as unknown as NodeStatement;
-            const rows = stmt.all(...params) as unknown as Row[];
-
-            return {
-                one: () => rows[0] as Row,
-                [Symbol.iterator]: () => rows[Symbol.iterator](),
-                toArray: () => rows,
-            };
-        },
-    };
-};
+import createSqliteExec from "./_helpers/node-sqlite";
 
 const schema: SchemaLike = {
     tables: {
@@ -55,7 +30,7 @@ const schema: SchemaLike = {
 };
 
 const newDatabase = () => {
-    const sql = makeSql();
+    const { sql } = createSqliteExec();
 
     runShardMigrations(sql, schema);
 
@@ -255,7 +230,7 @@ describe("ctx-db + reactiveCache integration", () => {
                 },
             },
         };
-        const sql = makeSql();
+        const { sql } = createSqliteExec();
 
         runShardMigrations(sql, rankSchema);
 
@@ -335,10 +310,6 @@ class CachingShard extends ShardDO {
     public execCount = new Map<string, number>();
 
     public mutationTablesToInvalidate: { id: string; table: string }[] = [];
-
-    public constructor(state: ShardDOState, env: unknown, options: ShardDOOptions = {}) {
-        super(state, env, options);
-    }
 
     public override async handleRpc(functionPath: string, args: Record<string, unknown>): Promise<unknown> {
         // Mutations advertise a table they wrote; the test fixture invalidates
@@ -580,10 +551,6 @@ describe("shardDO + reactiveCache: subscription bridge", () => {
 
         // First HTTP dispatch lands the entry.
         await shard.handleRpc("users:list", {});
-        // Subscribe explicitly on the cache key so the entry is pinned.
-        const key = reactiveCacheKey("users:list", {}, null);
-
-        shard.cacheRef()?.subscribe(key, "sub-a");
 
         // Open a WS subscription so refreshSubscriptions picks it up.
         const ws = createFakeWebSocket();
@@ -738,7 +705,7 @@ describe("shardDO + reactiveCache: range-precise cached-query invalidation (plan
     }
 
     const newRangeShard = (): RangeCachingShard => {
-        const sql = makeSql();
+        const { sql } = createSqliteExec();
 
         runShardMigrations(sql, rangeSchema);
 
@@ -809,17 +776,8 @@ describe("shardDO + reactiveCache: range-precise cached-query invalidation (plan
         expect(shard.cacheRef()?.size().entries).toBe(1);
     });
 
-    // Regression for the missed-invalidation gap: a query that reads the SAME
-    // table through BOTH a provable range (`.withIndex(...).eq(...)`, which
-    // reports through `onReadRange` and deps nothing on its own) AND a by-id
-    // read (`writer.get(table, id)`, which reports through `onRead` and marks the
-    // table unnarrowable). Before the fix, `ReadFootprint.ranges()` drops the
-    // table's slice entirely once it is marked unnarrowable, so the cache
-    // entry ends up with deps `{messages:<seededId>}` and an EMPTY range set —
-    // an insert of a brand-new row into the very same range then matches
-    // neither the per-id dep nor any range dep, and the stale entry survives.
-    // `runCachedQuery`'s whole-table `SCAN_DEP` fallback (mirroring
-    // `executeSubscription`'s `footprint.tables` fallback) closes that gap.
+    // `get(id)` makes the table unnarrowable, which drops its range deps, so `runCachedQuery`
+    // must fall back to the whole-table `SCAN_DEP` or an insert inside the range evicts nothing.
     it("a mixed range + get(id) read on the same table falls back to whole-table invalidation on an insert inside the range", async () => {
         expect.assertions(2);
 
@@ -843,9 +801,7 @@ describe("shardDO + reactiveCache: range-precise cached-query invalidation (plan
 
         expect(shard.cacheRef()?.size().entries).toBe(1);
 
-        // A write INSIDE the range that was also read by id. Pre-fix this
-        // evicts nothing (missed invalidation); post-fix the whole-table
-        // fallback dep catches it.
+        // A write inside the range that was also read by id.
         await shard.writer.insert("messages", { body: "new", channelId: "A" });
 
         expect(shard.cacheRef()?.size().entries).toBe(0);
@@ -853,14 +809,8 @@ describe("shardDO + reactiveCache: range-precise cached-query invalidation (plan
 });
 
 /**
- * The wiring the reactive cache was unreachable without: the BASE `/rpc`
- * dispatch path routing a registered `query` through `runCachedQuery`.
- *
- * Every codegen-emitted shard is `class extends ShardDOBase` with no constructor
- * and no cache wrap in `handleRpc`, so before this the cache could only run if a
- * hand-written subclass did both. The subclass below mirrors what the emitter
- * actually produces — a plain `handleRpc`, plus the two hooks it overrides —
- * and asserts the base class does the rest.
+ * The base `/rpc` dispatch path routes a registered `query` through `runCachedQuery`.
+ * The subclass below mirrors the emitted shard: a plain `handleRpc` plus the two hooks.
  */
 describe("shardDO + reactiveCache: base dispatch wiring", () => {
     const REGISTRY: Readonly<Record<string, "action" | "mutation" | "query">> = {
@@ -952,13 +902,8 @@ describe("shardDO + reactiveCache: base dispatch wiring", () => {
         expect(shard.cacheRef()?.stats().hits).toBe(1);
     });
 
-    // Regression: the dep tracker used to be an INSTANCE field on the DO, which
-    // serves concurrent `/rpc` dispatches. A second query arriving while the
-    // first was parked on an await hit `runCachedQuery`'s re-entry guard — it
-    // was never read from the cache and never stored, and its reads stamped
-    // into the FIRST query's dep set. The tracker is threaded per dispatch now
-    // (`runCachedQuery` -> `handleRpc` -> `buildCtx` -> the ctx-db read hooks),
-    // so the two are independent.
+    // The DO serves concurrent `/rpc` dispatches, so the dep tracker is threaded per dispatch,
+    // never held on the instance.
     it("two concurrent dispatches each get their own tracker: both memoized, neither's deps include the other's tables", async () => {
         expect.assertions(5);
 
@@ -986,7 +931,7 @@ describe("shardDO + reactiveCache: base dispatch wiring", () => {
         parkA.open();
         await a;
 
-        // Pre-fix B was bypassed entirely, leaving ONE entry.
+        // B is memoized too, not bypassed.
         expect(shard.cacheRef()?.size().entries).toBe(2);
 
         // Both are real memos: neither handler re-runs.
@@ -1076,11 +1021,8 @@ describe("runCachedQuery nested dispatch", () => {
         shard = new CachingShard(state, {}, { reactiveCache: {} });
     });
 
-    // `runCachedQuery`'s `outer` parameter is the threaded successor to the old
-    // instance-field re-entry guard. Nothing in this repo passes it — the emitted
-    // shard deliberately never wraps `handleRpc`, and `ctx.runQuery` dispatches the
-    // handler directly — so without these two tests it is an untested claim about
-    // a hazard, which is the exact shape this cache shipped in for a year.
+    // Nothing in this repo passes `runCachedQuery`'s `outer`: the emitted shard never wraps
+    // `handleRpc`, so only these two tests cover it.
     it("threads the outer scope so a nested query's reads land in the outer dep set", async () => {
         expect.assertions(3);
 

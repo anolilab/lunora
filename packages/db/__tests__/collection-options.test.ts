@@ -32,26 +32,20 @@ const makeClient = () => {
                 onRows: (rows: Record<string, unknown>[]) => void,
                 options?: { onCheckpoint?: (watermark: { checkpoint?: number; mutationId?: number }) => void; shardKey?: string },
             ) => () => void
-        >(
-            (
-                shape: { args?: Record<string, unknown>; name: string },
-                onRows: (rows: Record<string, unknown>[]) => void,
-                options?: { onCheckpoint?: (watermark: { checkpoint?: number; mutationId?: number }) => void; shardKey?: string },
-            ) => {
-                const unsubscribe = vi.fn<() => void>();
+        >((shape, onRows, options) => {
+            const unsubscribe = vi.fn<() => void>();
 
-                shapeSubscribes.push({
-                    name: shape.name,
-                    onCheckpoint: options?.onCheckpoint,
-                    onRows,
-                    shapeArgs: shape.args,
-                    shardKey: options?.shardKey,
-                    unsubscribe,
-                });
+            shapeSubscribes.push({
+                name: shape.name,
+                onCheckpoint: options?.onCheckpoint,
+                onRows,
+                shapeArgs: shape.args,
+                shardKey: options?.shardKey,
+                unsubscribe,
+            });
 
-                return unsubscribe;
-            },
-        ),
+            return unsubscribe;
+        }),
     };
 
     return {
@@ -97,7 +91,7 @@ const recordingWriter = (): { ops: WriterOp[]; writer: { begin: () => void; comm
 const syncStarterOf = (config: { sync?: unknown }): ((writer: never) => () => void) => (config.sync as { sync: (writer: never) => () => void }).sync;
 
 describe("a field the server removed", () => {
-    it("leaves the synced row when the next snapshot no longer carries it", async () => {
+    it("drops a field the next snapshot no longer carries", async () => {
         expect.assertions(2);
 
         const { client, shapeSubscribes } = makeClient();
@@ -578,21 +572,13 @@ describe("lunoraCollectionOptions (list source)", () => {
 });
 
 /**
- * Plan 266 S4 — the `list` path's `onRows` compensator resolves the checkpoint
- * gate off `client.confirmedMutationWatermark`, a PROVISIONAL signal advanced
- * by the RPC ack the moment a write is accepted, independent of whether that
- * write's rows have actually synced via a `data` frame yet. Two writes to the
- * same list, HTTP-ack-races-WS-broadcast: write A (mutationId 5) and write B
- * (mutationId 6) are BOTH acked before A's `data` frame (reflecting only A's
- * row) arrives — the compensator reads the watermark (6) rather than what
- * THIS frame actually represents, dropping B's still-unsynced overlay early.
- *
- * The fix threads a frame-carried watermark (fed by `onCheckpoint`, which a
- * fixed client now fires from a `data` frame's own `lastMutationId` BEFORE
- * `onRows`, not just from `settled` frames) and prefers it over the
- * compensator once any such watermark has been observed.
+ * The `list` path's `onRows` compensator reads `client.confirmedMutationWatermark`,
+ * a provisional signal the RPC ack advances before the write's rows sync. With
+ * writes A (5) and B (6) both acked before A's `data` frame arrives, resolving off
+ * it drops B's still-unsynced overlay, so the frame's own watermark (fed by
+ * `onCheckpoint` before `onRows`) wins over the compensator.
  */
-describe("lunoraCollectionOptions (list source) — data-frame watermark race (plan 266 S4)", () => {
+describe("lunoraCollectionOptions (list source) — data-frame watermark race", () => {
     it("a data frame reflecting only A's write must not resolve B's still-unsynced overlay merely because B's RPC ack raced ahead", async () => {
         expect.assertions(1);
 
@@ -619,7 +605,7 @@ describe("lunoraCollectionOptions (list source) — data-frame watermark race (p
         const pendingA = options.checkpoints.awaitMutationId(5).then(() => order.push("A"));
         const pendingB = options.checkpoints.awaitMutationId(6).then(() => order.push("B"));
 
-        // A fixed client fires `onCheckpoint` with the FRAME's own watermark
+        // The client fires `onCheckpoint` with the FRAME's own watermark
         // (5 — this frame reflects only A's commit) before `onRows`, stamped
         // `rowsFollow` because this frame's rows are about to land — see
         // `handleDataMessage`'s ordering.
@@ -629,11 +615,8 @@ describe("lunoraCollectionOptions (list source) — data-frame watermark race (p
         await Promise.resolve();
         await Promise.resolve();
 
-        // A's overlay legitimately drops (A's row IS in this frame). B's must
-        // NOT — its own rows haven't synced, only its ack has. Against
-        // baseline (pre-fix) `onRows` unconditionally resolves off the
-        // provisional watermark (6), dropping B's overlay too — this is the
-        // repro failure.
+        // A's overlay drops (A's row is in this frame). B's must not: only its
+        // ack has arrived, not its rows.
         expect(order).toStrictEqual(["A"]);
 
         // Neither promise is awaited to completion — the assertion above runs
@@ -692,7 +675,7 @@ describe("lunoraCollectionOptions (list source) — data-frame watermark race (p
         expect(order).toStrictEqual(["resolved"]);
     });
 
-    it("a genuinely-zero frame watermark does not permanently disable the RPC-ack fallback (thermos H1)", async () => {
+    it("a genuinely-zero frame watermark does not permanently disable the RPC-ack fallback", async () => {
         expect.assertions(1);
 
         // Every socket announces a clientId unconditionally, and a fresh
@@ -743,16 +726,15 @@ describe("lunoraCollectionOptions (list source) — data-frame watermark race (p
         void pending;
     });
 
-    it("a follower's onRows falls back to the RPC-ack watermark instead of a stale leader-era value (thermos H2)", async () => {
+    it("a follower's onRows falls back to the RPC-ack watermark instead of a stale leader-era value", async () => {
         expect.assertions(1);
 
         // A demoted leader's own writes now go over HTTP RPC; the cross-tab
         // `subscription-data` broadcast that drives a follower's `onRows`
-        // deliberately never carries `lastMutationId` (plan 266 S3's
-        // clientId-scoping lives on the SETTLED path only). A sticky
-        // watermark left over from before demotion would resolve every
-        // later `onRows` against that stale value instead of ever falling
-        // back — hanging every follower-issued write for the full
+        // deliberately never carries `lastMutationId` (clientId-scoping is on the
+        // SETTLED path only). A sticky watermark left over from before demotion
+        // would resolve every later `onRows` against that stale value instead of
+        // falling back, hanging every follower write for the full
         // CHECKPOINT_FALLBACK_MS.
         const { client } = makeClient();
         const watermark = (client as unknown as { confirmedMutationWatermark: ReturnType<typeof vi.fn> }).confirmedMutationWatermark;

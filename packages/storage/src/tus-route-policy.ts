@@ -33,6 +33,10 @@ const TUS_RESUMABLE = "1.0.0";
 const tusErrorResponse = (status: number, error: { code: string; message: string; name: string }): Response =>
     Response.json({ error }, { headers: { "content-type": "application/json", "Tus-Resumable": TUS_RESUMABLE }, status });
 
+const badRequest = (message: string, code = "BadRequestError"): RouteCheck => {
+    return { refusal: tusErrorResponse(400, { code, message, name: "BadRequestError" }) };
+};
+
 /**
  * TUS `Upload-Metadata`, parsed by `@visulima/storage`'s own TUS parser, so
  * `maxFileSizeFor` decides on the metadata that is stored and a header
@@ -104,37 +108,22 @@ const tusRoutePolicy = (verifiesChecksums: boolean): RoutePolicy => {
             const parsed = tusMetadata(request.headers.get("Upload-Metadata") ?? "");
 
             if ("error" in parsed) {
-                return { refusal: tusErrorResponse(400, { code: "BadRequestError", message: parsed.error, name: "BadRequestError" }) };
+                return badRequest(parsed.error);
             }
 
             if (!verifiesChecksums && request.headers.has("Upload-Checksum")) {
-                return {
-                    refusal: tusErrorResponse(400, {
-                        code: ERRORS.UNSUPPORTED_CHECKSUM_ALGORITHM,
-                        message: "Upload-Checksum is not supported on this upload route: its storage verifies no checksums",
-                        name: "BadRequestError",
-                    }),
-                };
+                return badRequest(
+                    "Upload-Checksum is not supported on this upload route: its storage verifies no checksums",
+                    ERRORS.UNSUPPORTED_CHECKSUM_ALGORITHM,
+                );
             }
 
             if (request.headers.has("Upload-Concat")) {
-                return {
-                    refusal: tusErrorResponse(400, {
-                        code: "BadRequestError",
-                        message: "Upload-Concat is not supported on this upload route: it does not assemble uploads from other uploads",
-                        name: "BadRequestError",
-                    }),
-                };
+                return badRequest("Upload-Concat is not supported on this upload route: it does not assemble uploads from other uploads");
             }
 
             if (request.headers.has("Upload-Defer-Length")) {
-                return {
-                    refusal: tusErrorResponse(400, {
-                        code: "BadRequestError",
-                        message: "Upload-Defer-Length is not supported on this upload route: declare Upload-Length so maxFileSize can be checked",
-                        name: "BadRequestError",
-                    }),
-                };
+                return badRequest("Upload-Defer-Length is not supported on this upload route: declare Upload-Length so maxFileSize can be checked");
             }
 
             return { declared: { contentType: undefined, metadata: parsed.metadata } };

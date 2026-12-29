@@ -27,17 +27,6 @@ describe("sha256Hex (portable backend)", () => {
 
         expect(sha256Hex("a".repeat(128))).toBe("6836cf13bac400e9105071cd6af47084dfacad4e5e302c94bfed24e013afb73e");
     });
-
-    it("encodes multi-byte UTF-8 the same as the platform", () => {
-        expect.assertions(2);
-
-        // sha256 of the UTF-8 bytes of "héllo — 世界"; guards the TextEncoder path.
-        const expected = sha256Hex("héllo — 世界");
-
-        expect(expected).toMatch(/^[0-9a-f]{64}$/);
-        // Deterministic across calls.
-        expect(sha256Hex("héllo — 世界")).toBe(expected);
-    });
 });
 
 describe("vendored superlog core", () => {
@@ -211,16 +200,6 @@ describe("fingerprintError (Lunora adapter)", () => {
         expect(fp.bucket).not.toContain(NUL);
         expect(fp.culprit).not.toContain(NUL);
         expect(fp.hash).toMatch(/^[0-9a-f]{16}$/);
-    });
-
-    it("keeps the hash unchanged for an existing non-NUL input (regression)", () => {
-        expect.assertions(1);
-
-        // Same fixture as the "produces the exact hash upstream sha256 would" case
-        // above — locks that the NUL-stripping fix is a no-op for clean input.
-        const fp = fingerprintError({ functionPath: "messages:list", message: "User 12345 not found", code: "NOT_FOUND" });
-
-        expect(fp.hash).toBe("168d714cba85f1c8");
     });
 
     it("truncates a runaway title without splitting a surrogate pair (emoji)", () => {

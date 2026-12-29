@@ -12,9 +12,6 @@ import { isFtsAvailable } from "../../src/do-sql";
 import { TransactionHeadroomTracker } from "../../src/transaction-headroom";
 import type { SqlHarness } from "../_helpers/sql-harness";
 
-/** The harness factory of the project running this scenario — see {@link runHeadroomScenarios}. */
-let createHarness: () => SqlHarness;
-
 const schema: SchemaLike = {
     tables: {
         notes: {
@@ -59,8 +56,6 @@ const codeOf = async (act: () => Promise<unknown>): Promise<string | undefined> 
  * from `../workerd/ctx-db.headroom.workerd.test.ts`.
  */
 const runHeadroomScenarios = (factory: () => SqlHarness): void => {
-    createHarness = factory;
-
     describe("ctx-db transaction headroom", () => {
         let sql: SqlExec;
 
@@ -72,8 +67,17 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
                 sql,
             });
 
+        const seedNotes = async (count: number, body: (index: number) => string = () => "b"): Promise<void> => {
+            const seed = build({ maxWrittenRows: 100 });
+
+            for (let index = 0; index < count; index += 1) {
+                // eslint-disable-next-line no-await-in-loop -- deterministic seed order
+                await seed.insert("notes", { body: body(index), bucket: "a" });
+            }
+        };
+
         beforeEach(() => {
-            sql = createHarness().sql;
+            sql = factory().sql;
             runShardMigrations(sql, schema);
         });
 
@@ -110,12 +114,7 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
         it("charges an indexed fluent read by the rows it returned", async () => {
             expect.assertions(1);
 
-            const seed = build({ maxWrittenRows: 100 });
-
-            for (let index = 0; index < 20; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- deterministic seed order
-                await seed.insert("notes", { body: "b", bucket: "a" });
-            }
+            await seedNotes(20);
 
             // The fluent reader stamps one range dep, not one per row, so this is
             // the path a naive dep-counting meter would miss entirely.
@@ -147,12 +146,7 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
         it("charges a full-table scan by the rows it materialized", async () => {
             expect.assertions(1);
 
-            const seed = build({ maxWrittenRows: 100 });
-
-            for (let index = 0; index < 20; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- deterministic seed order
-                await seed.insert("notes", { body: "b", bucket: "a" });
-            }
+            await seedNotes(20);
 
             // A full scan stamps ONE `*scan` dep rather than a dep per row, so a
             // meter counting dependency stamps would see nothing at all here.
@@ -164,12 +158,7 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
         it("charges a filtered page by the rows it scanned, not the page it returned", async () => {
             expect.assertions(1);
 
-            const seed = build({ maxWrittenRows: 100 });
-
-            for (let index = 0; index < 30; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- deterministic seed order
-                await seed.insert("notes", { body: index === 0 ? "keep" : "drop", bucket: "a" });
-            }
+            await seedNotes(30, (index) => (index === 0 ? "keep" : "drop"));
 
             // A filtered page skips the SQL LIMIT, so it scans the whole table to
             // fill one row — the meter must see the scan, not the page.
@@ -189,12 +178,7 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
         it("stops a read on total bytes even when the row count is fine", async () => {
             expect.assertions(1);
 
-            const seed = build({ maxWrittenRows: 100 });
-
-            for (let index = 0; index < 20; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- deterministic seed order
-                await seed.insert("notes", { body: "x".repeat(200), bucket: "a" });
-            }
+            await seedNotes(20, () => "x".repeat(200));
 
             const reader = build({ maxReadBytes: 2000, maxReadRows: 1_000_000 });
 
@@ -711,12 +695,7 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
         it("does not charge read bytes inside an unmetered deleteAll", async () => {
             expect.assertions(1);
 
-            const seed = build({ maxWrittenRows: 100 });
-
-            for (let index = 0; index < 10; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- deterministic seed order
-                await seed.insert("notes", { body: "x".repeat(200), bucket: "a" });
-            }
+            await seedNotes(10, () => "x".repeat(200));
 
             await expect(build({ maxReadBytes: 100 }).deleteAll?.("notes")).resolves.toStrictEqual({ deleted: 10 });
         });
@@ -783,12 +762,7 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
         it("does not charge an aggregate companion rebuild to the writing transaction", async () => {
             expect.assertions(1);
 
-            const seed = build({ maxWrittenRows: 100 });
-
-            for (let index = 0; index < 10; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- deterministic seed order
-                await seed.insert("notes", { body: "x".repeat(200), bucket: "a" });
-            }
+            await seedNotes(10, () => "x".repeat(200));
 
             const withAggregate: SchemaLike = {
                 tables: { notes: { ...schema.tables["notes"]!, aggregateIndexes: [{ by: ["bucket"], name: "count_by_bucket", on: "notes", op: "count" }] } },
@@ -841,12 +815,7 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
         it("warns once when a read crosses 80% of a ceiling", async () => {
             expect.assertions(2);
 
-            const seed = build({ maxWrittenRows: 100 });
-
-            for (let index = 0; index < 9; index += 1) {
-                // eslint-disable-next-line no-await-in-loop -- deterministic seed order
-                await seed.insert("notes", { body: "b", bucket: "a" });
-            }
+            await seedNotes(9);
 
             const warnings: unknown[] = [];
             const reader = createShardContextDatabase({
@@ -927,7 +896,7 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
             }) as unknown as DatabaseWriterLike;
 
         const writerWithCeiling = (crossed: string[], maxWrittenRows: number, globalDb = globalDouble(crossed)): DatabaseWriterLike => {
-            const { sql } = createHarness();
+            const { sql } = factory();
 
             runShardMigrations(sql, globalSchema);
 
@@ -1024,7 +993,7 @@ const runHeadroomScenarios = (factory: () => SqlHarness): void => {
                 };
             });
             const crossed: string[] = [];
-            const { sql } = createHarness();
+            const { sql } = factory();
 
             runShardMigrations(sql, globalSchema);
 

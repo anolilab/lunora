@@ -17,7 +17,7 @@ import { useAutoRefresh } from "../../hooks/use-auto-refresh";
 import useStudioClient from "../../hooks/use-studio-client";
 import type { TFunction } from "../../i18n/i18n-context";
 import { useT } from "../../i18n/i18n-context";
-import type { QueueMessageOutcome, QueueMessageRow, QueueMessagesResult, QueueMetadata, QueuesResult, ReplayQueueMessageResult } from "../../lib/admin";
+import type { QueueMessageOutcome, QueueMessageRow, QueueMessagesResult, QueueMetadata, QueuesResult } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { adminRef, callOptions, errorMessage, fireAndForget, formatTimestamp, jsonRowReplacer } from "../../lib/internal";
 import { computeQueueReliability } from "./reliability";
@@ -589,9 +589,6 @@ const QueuesPanel = ({ limit }: QueuesPanelProps): ReactElement => {
 
         setSending(true);
 
-        // `args` is built before the `try`: React Compiler bails on a conditional (or
-        // optional-chaining) expression *inside* a try/catch. And no `finally` (that also
-        // bails) — the catch swallows the error, so the trailing `setSending(false)` always runs.
         // A topic target publishes like `ctx.topics.<name>.publish`: one send per subscription.
         const requests = sendTargets(exportName, topics).map((target) =>
             batchMode ? { batch: body as unknown[], delaySeconds, exportName: target } : { body, delaySeconds, exportName: target },
@@ -611,9 +608,8 @@ const QueuesPanel = ({ limit }: QueuesPanelProps): ReactElement => {
         setActionError(null);
         setReplayingId(id);
 
-        // No `finally` (it bails the compiler): the catch swallows, so `setReplayingId(null)` always runs.
         try {
-            (await client.query(REPLAY_QUEUE_MESSAGE, { id }, callOptions(""))) as ReplayQueueMessageResult;
+            await client.query(REPLAY_QUEUE_MESSAGE, { id }, callOptions(""));
             refetchMessages();
         } catch (error_) {
             setActionError(errorMessage(error_));

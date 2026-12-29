@@ -1,5 +1,5 @@
 import { memoryAdapter } from "better-auth/adapters/memory";
-import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from "vitest";
+import { beforeEach, describe, expect, expectTypeOf, it } from "vitest";
 
 import { createAuth } from "../src/create-auth";
 import { LunoraAuthHeadersError, withAuthPlugins } from "../src/middleware";
@@ -50,6 +50,30 @@ const runMiddleware = async <ContextOut>(
     return captured as ContextOut;
 };
 
+// Pre-seed every table the configured plugins touch: the memory adapter doesn't materialise tables on first
+// write, it expects the key to already exist on the backing record.
+const seedMemoryDatabase = (): Record<string, unknown[]> => {
+    return {
+        account: [],
+        invitation: [],
+        member: [],
+        organization: [],
+        session: [],
+        team: [],
+        user: [],
+        verification: [],
+    };
+};
+
+const buildAuth = (database: Record<string, unknown[]>) =>
+    createAuth({
+        baseURL: "http://localhost",
+        database: memoryAdapter(database),
+        emailAndPassword: { enabled: true },
+        plugins: [organization(), admin()],
+        secret: SECRET,
+    });
+
 describe("withAuthPlugins", () => {
     let memoryDatabase: Record<string, unknown[]>;
     // `any` rather than `ReturnType<typeof createAuth>` so the plugin-contributed
@@ -58,38 +82,13 @@ describe("withAuthPlugins", () => {
     let auth: any;
 
     beforeEach(() => {
-        // Pre-seed every table the configured plugins touch — the memory
-        // adapter doesn't materialise tables on first write, it expects the
-        // key to already exist on the backing record.
-        memoryDatabase = {
-            account: [],
-            invitation: [],
-            member: [],
-            organization: [],
-            session: [],
-            team: [],
-            user: [],
-            verification: [],
-        };
-        auth = createAuth({
-            baseURL: "http://localhost",
-            database: memoryAdapter(memoryDatabase),
-            emailAndPassword: { enabled: true },
-            plugins: [organization(), admin()],
-            secret: SECRET,
-        });
+        memoryDatabase = seedMemoryDatabase();
+        auth = buildAuth(memoryDatabase);
 
         // The in-memory adapter materialises rows in-place, so no migration
         // pass is needed here. A real D1 wiring would call `ensureMigrated`
         // at boot time, but better-auth's migration runner only supports the
         // kysely adapter — so we don't exercise it under memory.
-    });
-
-    afterEach(() => {
-        // Memory adapter rows live on `memoryDb`, scoped per test — nothing to
-        // tear down explicitly, but resetting the reference helps reveal
-        // leaks if a test accidentally captures the previous instance.
-        memoryDatabase = {};
     });
 
     it("installs `authApi` onto ctx as the auth instance's api surface", async () => {
@@ -294,23 +293,7 @@ describe("withAuthPlugins — runtime header guard", () => {
 
         // Drive the guard over an actual `auth.api` surface so the throw fires
         // before better-auth's own session-less privilege escalation runs.
-        const memoryDatabase: Record<string, unknown[]> = {
-            account: [],
-            invitation: [],
-            member: [],
-            organization: [],
-            session: [],
-            team: [],
-            user: [],
-            verification: [],
-        };
-        const auth = createAuth({
-            baseURL: "http://localhost",
-            database: memoryAdapter(memoryDatabase),
-            emailAndPassword: { enabled: true },
-            plugins: [organization(), admin()],
-            secret: "x".repeat(32),
-        });
+        const auth = buildAuth(seedMemoryDatabase());
 
         const middleware = withAuthPlugins(auth);
         const context = await runMiddleware<{

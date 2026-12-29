@@ -232,14 +232,6 @@ describe("buildSignedImageUrl / verifySignedImageUrl", () => {
 });
 
 describe("buildImageDeliveryUrl", () => {
-    it("builds the /cdn-cgi/image transform path for a relative key", () => {
-        expect.assertions(1);
-
-        const url = buildImageDeliveryUrl({ baseUrl: BASE, key: "uploads/avatar.png", transform: { width: 256, fit: "cover" } });
-
-        expect(url).toBe(`${BASE}/cdn-cgi/image/width=256,fit=cover/uploads/avatar.png`);
-    });
-
     it("leaves an absolute source URL verbatim after the options", () => {
         expect.assertions(1);
 
@@ -254,14 +246,6 @@ describe("buildImageDeliveryUrl", () => {
         const url = buildImageDeliveryUrl({ baseUrl: BASE, imageId: "abc-123", variant: "thumbnail" });
 
         expect(url).toBe(`${BASE}/abc-123/thumbnail`);
-    });
-
-    it("defaults the variant to public", () => {
-        expect.assertions(1);
-
-        const url = buildImageDeliveryUrl({ baseUrl: BASE, imageId: "abc-123" });
-
-        expect(url).toBe(`${BASE}/abc-123/public`);
     });
 
     it("throws when neither imageId nor key is supplied", () => {

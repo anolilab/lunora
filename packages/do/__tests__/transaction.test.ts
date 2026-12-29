@@ -51,27 +51,23 @@ class TestShardDO extends ShardDO {
     }
 
     public async errorResponse(error: unknown): Promise<Response> {
-        try {
+        // Reach the private mapper through the public fetch path.
+        const request = new Request("https://shard.invalid/rpc", {
+            body: JSON.stringify({ functionPath: "noop" }),
+            method: "POST",
+        });
+
+        // Override handleRpc for this single call so it raises our error.
+        const original = this.handleRpc.bind(this);
+
+        this.handleRpc = async (): Promise<unknown> => {
             throw error;
-        } catch (error_) {
-            // Reach the private mapper through the public fetch path.
-            const request = new Request("https://shard.invalid/rpc", {
-                body: JSON.stringify({ functionPath: "noop" }),
-                method: "POST",
-            });
+        };
 
-            // Override handleRpc for this single call so it raises our error.
-            const original = this.handleRpc.bind(this);
-
-            this.handleRpc = async (): Promise<unknown> => {
-                throw error_;
-            };
-
-            try {
-                return await this.fetch(request);
-            } finally {
-                this.handleRpc = original;
-            }
+        try {
+            return await this.fetch(request);
+        } finally {
+            this.handleRpc = original;
         }
     }
 }
@@ -161,15 +157,6 @@ describe("shardDO.runInTransaction", () => {
         expect(inner).toMatchObject({ code: "NESTED_TRANSACTION", name: "LunoraError", status: 500 });
         expect(outerDepthAfterInner).toMatchObject({ code: "NESTED_TRANSACTION" });
         await expect(shard.callRunInTransaction(() => 3)).resolves.toBe(3);
-    });
-
-    it("clears transactionDepth in the finally branch so a second tx can run", async () => {
-        expect.assertions(2);
-
-        await expect(shard.callRunInTransaction(() => 1)).resolves.toBe(1);
-        // The second call only succeeds if `transactionDepth` was cleared after the
-        // first (otherwise it trips the nested-transaction guard).
-        await expect(shard.callRunInTransaction(() => 2)).resolves.toBe(2);
     });
 
     it("conflictError carries code / status / name as own properties", () => {

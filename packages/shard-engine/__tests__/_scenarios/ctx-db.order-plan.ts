@@ -4,33 +4,9 @@ import type { DatabaseWriterLike, SchemaLike, SqlExec } from "../../src/ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../../src/ctx-db";
 import type { SqlHarness } from "../_helpers/sql-harness";
 
-/** The harness factory of the project running this scenario — see {@link runOrderPlanScenarios}. */
-let createHarness: () => SqlHarness;
-
 /**
- * What an ordered read COSTS, asserted on the query plan a real `node:sqlite`
- * builds for the statement the store actually emits.
- *
- * Two sort-key defects lived here, and both are invisible at toy scale — a few
- * hundred rows sort so fast that a temp B-tree and an index walk are the same
- * wall clock. The plan is what states which one ran, so that is what these
- * assert; the timings are in the commit that fixed them.
- *
- * A repeated eq-pinned field: `where: { channel }` +
- * `orderBy: [{ channel }, { priority }]` names a column that holds ONE value
- * across every returned row, so it contributes nothing to the order — but SQLite
- * will not drop an equality-pinned term from an ORDER BY over an expression
- * index, and sorted every match into a temp B-tree. The fluent reader has
- * dropped these since `unpinnedIndexFields`; the object form did not.
- *
- * A UNIQUE index: it is created WITHOUT the `(…, _creationTime, id)` sort keys
- * every other index carries — deliberately, since they would join what is unique
- * — so splicing `_creationTime` into the ORDER BY made the index unusable for
- * the sort and every ordered read over it a full-table sort.
- *
- * Correctness rides along in the same fixture: a plan change that skipped or
- * repeated rows across a page boundary would still produce a fast plan, so the
- * unique-index case pages the WHOLE table and counts what came back.
+ * What an ordered read COSTS, asserted on the query plan a real `node:sqlite` builds for the statement the store
+ * emits. The plan, not timing, is asserted: at toy scale a temp B-tree and an index walk take the same wall clock.
  */
 
 const schema = {
@@ -52,11 +28,9 @@ const schema = {
 /**
  * Rows in the fixture, and channels to spread them over.
  *
- * 10k / 5 puts 2,000 rows behind every `channel` equality. That is the number
- * that matters: the defect is "sort every MATCH to return `limit` of them", so a
- * fixture whose matches number in the dozens reproduces nothing, and this repo
- * has shipped the same class of bug twice behind exactly that fixture. The
- * planner also needs a table big enough to prefer a declared index over a scan.
+ * 10k / 5 puts 2,000 rows behind every `channel` equality. A fixture whose matches number in the dozens reproduces
+ * no "sort every match to return `limit` of them" defect, and the planner needs a table big enough to prefer a
+ * declared index over a scan.
  */
 const ROW_COUNT = 10_000;
 const CHANNELS = 5;
@@ -90,11 +64,9 @@ const planOf = (statement: { params: unknown[]; text: string }): string =>
  * from `../workerd/ctx-db.order-plan.workerd.test.ts`.
  */
 const runOrderPlanScenarios = (factory: () => SqlHarness): void => {
-    createHarness = factory;
-
     describe("ctx-db ordered reads — index walk vs temp B-tree", () => {
         beforeEach(async () => {
-            harness = createHarness();
+            harness = factory();
             seen = [];
 
             const recordingSql: SqlExec = {
@@ -178,7 +150,7 @@ const runOrderPlanScenarios = (factory: () => SqlHarness): void => {
         }, 60_000);
 
         it("still pages every row exactly once over the unique index", async () => {
-            expect.assertions(3);
+            expect.assertions(2);
 
             // Dropping a sort key is only safe while the remaining keys still order
             // the rows totally. If they did not, a page boundary would skip or repeat
@@ -209,7 +181,6 @@ const runOrderPlanScenarios = (factory: () => SqlHarness): void => {
 
             expect(ids.size).toBe(ROW_COUNT);
             expect(pages).toBeLessThanOrEqual(20);
-            expect(cursor === null || pages <= 20).toBe(true);
         }, 60_000);
     });
 };

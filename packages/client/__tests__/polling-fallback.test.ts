@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
 import { createPollingFallback } from "../src/polling-fallback";
-import type { FunctionReference } from "../src/types";
+import { createSocketHarness, fnRef, jsonResponse } from "./lib/harness";
 
 /**
  * The HTTP polling fallback: what keeps live queries moving on a network that
@@ -132,78 +132,7 @@ describe("createPollingFallback", () => {
 
 // --- The client wiring ------------------------------------------------------
 
-interface MockSocket {
-    close: () => void;
-    open: () => void;
-    receive: (frame: unknown) => void;
-    refuse: (code: number) => void;
-    sent: string[];
-    triggerClose: () => void;
-}
-
-const sockets: MockSocket[] = [];
-
-/** A socket that only opens when a test says so, so a refused upgrade is modelled exactly. */
-const createMockWebSocket = (): typeof WebSocket => {
-    class WS {
-        public readyState = 0;
-
-        public sent: string[] = [];
-
-        private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-        public constructor(public readonly url: string) {
-            sockets.push(this);
-        }
-
-        public addEventListener(type: string, listener: (event?: unknown) => void): void {
-            this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
-        }
-
-        public close(): void {
-            this.readyState = 3;
-        }
-
-        public open(): void {
-            this.readyState = 1;
-            this.dispatch("open");
-        }
-
-        public send(data: string): void {
-            this.sent.push(data);
-        }
-
-        public triggerClose(): void {
-            this.readyState = 3;
-            this.dispatch("close");
-        }
-
-        /** The server closes the socket with a code, as a refused connect frame does. */
-        public refuse(code: number): void {
-            this.readyState = 3;
-            this.dispatch("close", { code, reason: "" });
-        }
-
-        /** A server frame, as the shard sends it. */
-        public receive(frame: unknown): void {
-            this.dispatch("message", { data: JSON.stringify(frame) });
-        }
-
-        private dispatch(type: string, event?: unknown): void {
-            for (const listener of this.listeners.get(type) ?? []) {
-                listener(event);
-            }
-        }
-    }
-
-    return WS as unknown as typeof WebSocket;
-};
-
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
-
-const jsonResponse = (body: unknown): Response => Response.json(body, { headers: { "content-type": "application/json" }, status: 200 });
+const { sockets, WebSocket } = createSocketHarness();
 
 /**
  * Reconnect settings that make an attempt deterministic and fast: no jitter and a
@@ -241,7 +170,7 @@ describe("lunoraClient polling fallback", () => {
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
             reconnect: FAST_RECONNECT,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
 
         const received: unknown[] = [];
@@ -268,7 +197,7 @@ describe("lunoraClient polling fallback", () => {
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
             reconnect: FAST_RECONNECT,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
 
         client.subscribe(fnRef("messages:list"), {}, () => {});
@@ -293,7 +222,7 @@ describe("lunoraClient polling fallback", () => {
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
             reconnect: FAST_RECONNECT,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
 
         client.subscribe(fnRef("messages:list"), {}, () => {});
@@ -327,7 +256,7 @@ describe("lunoraClient polling fallback", () => {
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
             reconnect: FAST_RECONNECT,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
 
         client.subscribe(fnRef("messages:list"), {}, () => {});
@@ -358,7 +287,7 @@ describe("lunoraClient polling fallback", () => {
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
             reconnect: FAST_RECONNECT,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
 
         client.subscribe(fnRef("messages:list"), {}, () => {});
@@ -366,7 +295,7 @@ describe("lunoraClient polling fallback", () => {
         // Each upgrade opens, then the shard refuses its connect frame with 4003 and never sends identity.
         for (let attempt = 0; attempt < 2; attempt += 1) {
             sockets.at(-1)?.open();
-            sockets.at(-1)?.refuse(4003);
+            sockets.at(-1)?.triggerClose({ code: 4003 });
             // eslint-disable-next-line no-await-in-loop -- each refused attempt must settle before the next reconnect is armed
             await vi.advanceTimersByTimeAsync(STEP_MS);
         }
@@ -387,7 +316,7 @@ describe("lunoraClient polling fallback", () => {
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
             reconnect: FAST_RECONNECT,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
 
         client.subscribe(fnRef("messages:list"), {}, () => {});
@@ -430,7 +359,7 @@ describe("lunoraClient polling fallback", () => {
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
             reconnect: FAST_RECONNECT,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
 
         client.setAuthToken("admin-bear", "admin-bear");
@@ -468,7 +397,7 @@ describe("lunoraClient polling fallback", () => {
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
             reconnect: FAST_RECONNECT,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
         const statuses: string[] = [];
 
@@ -516,7 +445,7 @@ describe("lunoraClient polling fallback", () => {
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
             reconnect: FAST_RECONNECT,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
 
         client.subscribe(fnRef("todos:list"), {}, () => {});
@@ -571,7 +500,7 @@ describe("lunoraClient polling fallback", () => {
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
             reconnect: FAST_RECONNECT,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
 
         client.subscribe(fnRef("todos:list"), {}, () => {});
@@ -617,24 +546,19 @@ describe("lunoraClient polling fallback", () => {
         vi.useFakeTimers();
         vi.stubGlobal("navigator", { onLine: true });
 
-        const originReachable = false;
         const fetchMock = vi.fn<typeof fetch>(async (input) => {
             if ((input as string).includes("rpc-batch")) {
                 return jsonResponse({ results: [{ body: { result: [] }, id: 0, status: 200 }] });
             }
 
-            if (!originReachable) {
-                throw new TypeError("Failed to fetch");
-            }
-
-            return jsonResponse({ result: "done" });
+            throw new TypeError("Failed to fetch");
         });
         const client = new LunoraClient({
             fetch: fetchMock,
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
             reconnect: FAST_RECONNECT,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
 
         client.subscribe(fnRef("todos:list"), {}, () => {});
@@ -695,7 +619,7 @@ describe("lunoraClient polling fallback", () => {
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
             reconnect: FAST_RECONNECT,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
 
         client.subscribe(fnRef("todos:list"), {}, () => {});
@@ -753,7 +677,7 @@ describe("lunoraClient polling fallback", () => {
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
             reconnect: FAST_RECONNECT,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
         const counter = fnRef("counter:get");
         const seen: unknown[] = [];
@@ -805,7 +729,7 @@ describe("lunoraClient polling fallback", () => {
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
             reconnect: FAST_RECONNECT,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
 
         // Connected once; then the only query goes away, so nothing is polled.
@@ -861,7 +785,7 @@ describe("lunoraClient polling fallback", () => {
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 60_000 },
             reconnect: FAST_RECONNECT,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
         const seen: unknown[] = [];
 
@@ -908,7 +832,7 @@ describe("lunoraClient polling fallback", () => {
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
             reconnect: FAST_RECONNECT,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
 
         client.subscribe(fnRef("todos:list"), {}, () => {});
@@ -970,7 +894,7 @@ describe("lunoraClient polling fallback", () => {
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
             reconnect: { initialDelayMs: 60_000, jitter: false, maxDelayMs: 60_000 },
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
 
         client.subscribe(fnRef("messages:list"), {}, () => {});
@@ -999,7 +923,7 @@ describe("lunoraClient polling fallback", () => {
             pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
             reconnect: FAST_RECONNECT,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
         const good: unknown[] = [];
         const errors: unknown[] = [];

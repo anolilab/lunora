@@ -40,22 +40,11 @@ export interface EvaluationInput {
     score: number;
 }
 
-/** Characters allowed unescaped in an evaluation-name key segment. */
-const SAFE_NAME_CHAR = /[\w.-]/u;
-
 /**
  * Replace every character outside the OTEL-safe set with `_`, so a scorer name
  * carrying a colon/space still yields a well-formed attribute key segment.
  */
-export const sanitizeEvaluationName = (name: string): string => {
-    let out = "";
-
-    for (const char of name) {
-        out += SAFE_NAME_CHAR.test(char) ? char : "_";
-    }
-
-    return out;
-};
+export const sanitizeEvaluationName = (name: string): string => name.replaceAll(/[^\w.-]/gu, "_");
 
 /**
  * Build the `gen_ai.evaluation.<name>.*` attribute bag for one eval verdict — the

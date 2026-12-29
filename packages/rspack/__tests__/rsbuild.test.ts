@@ -5,10 +5,10 @@ import type { RsbuildConfig, RsbuildPlugin } from "@rsbuild/core";
 import { createRsbuild } from "@rsbuild/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { BuildEnvironmentLike, DevServerLike, RsbuildApiLike, RsbuildConfigLike, RspackConfigLike } from "../src/rsbuild";
+import type { BuildEnvironmentLike, RsbuildApiLike, RsbuildConfigLike, RspackConfigLike } from "../src/rsbuild";
 import { lunoraRsbuild, withLunoraProxy } from "../src/rsbuild";
 import { startWorker } from "../src/worker";
-import { createFixture } from "./fixture";
+import { createFixture, freePort } from "./fixture";
 
 // The celld dev session is stubbed: the routing decision is what is under test,
 // and the session itself has its own suite in `@lunora/config`.
@@ -32,26 +32,6 @@ vi.mock(import("@lunora/config"), async (importOriginal) => {
 /** The actionable message a missing wrangler must produce. */
 const WRANGLER_MISSING_RE = /wrangler` was not found on PATH/u;
 
-/** An OS-assigned free port, released before the caller binds it. */
-const freePort = async (): Promise<number> => {
-    const { createServer } = await import("node:net");
-    const server = createServer();
-
-    await new Promise<void>((resolve) => {
-        server.listen(0, "127.0.0.1", resolve);
-    });
-
-    const { port } = server.address() as { port: number };
-
-    await new Promise<void>((resolve) => {
-        server.close(() => {
-            resolve();
-        });
-    });
-
-    return port;
-};
-
 /** Read the record form of `server.proxy`, failing loudly if the plugin produced an array. */
 const recordProxy = (config: RsbuildConfigLike): Record<string, unknown> => {
     const proxy = config.server?.proxy;
@@ -73,11 +53,20 @@ const fixture = (...args: Parameters<typeof createFixture>): string => {
     return root;
 };
 
-/** Records what the plugin asks Rsbuild to change, without running Rsbuild. */
-const captureSetup = (plugin: ReturnType<typeof lunoraRsbuild>): { rsbuild: RsbuildConfigLike; rspack: RspackConfigLike; startedDevServer: boolean } => {
-    let rsbuild: RsbuildConfigLike = {};
+type BeforeStart = Parameters<RsbuildApiLike["onBeforeStartDevServer"]>[0];
+type CloseDevServer = Parameters<RsbuildApiLike["onCloseDevServer"]>[0];
+type AfterBuild = Parameters<RsbuildApiLike["onAfterBuild"]>[0];
+
+/** Records what the plugin asks Rsbuild to change and which hooks it registers, without running Rsbuild. */
+const captureSetup = (
+    plugin: ReturnType<typeof lunoraRsbuild>,
+    initial: RsbuildConfigLike = {},
+): { afterBuild?: AfterBuild; beforeStart?: BeforeStart; close?: CloseDevServer; rsbuild: RsbuildConfigLike; rspack: RspackConfigLike } => {
+    let rsbuild = initial;
     let rspack: RspackConfigLike = {};
-    let startedDevServer = false;
+    let afterBuild: AfterBuild | undefined;
+    let beforeStart: BeforeStart | undefined;
+    let close: CloseDevServer | undefined;
 
     const api: RsbuildApiLike = {
         getRsbuildConfig: () => rsbuild,
@@ -87,17 +76,21 @@ const captureSetup = (plugin: ReturnType<typeof lunoraRsbuild>): { rsbuild: Rsbu
         modifyRspackConfig: (callback) => {
             rspack = callback(rspack);
         },
-        onAfterBuild: () => {},
-        onAfterStartDevServer: () => {},
-        onBeforeStartDevServer: () => {
-            startedDevServer = true;
+        onAfterBuild: (callback) => {
+            afterBuild = callback;
         },
-        onCloseDevServer: () => {},
+        onAfterStartDevServer: () => {},
+        onBeforeStartDevServer: (callback) => {
+            beforeStart = callback;
+        },
+        onCloseDevServer: (callback) => {
+            close = callback;
+        },
     };
 
     plugin.setup(api);
 
-    return { rsbuild, rspack, startedDevServer };
+    return { afterBuild, beforeStart, close, rsbuild, rspack };
 };
 
 describe(lunoraRsbuild, () => {
@@ -138,26 +131,14 @@ describe(lunoraRsbuild, () => {
 
         const root = fixture();
         const plugin = lunoraRsbuild({ projectRoot: root, validateWrangler: false });
-        let config: RsbuildConfigLike = { server: { proxy: { "/_lunora": { target: "http://127.0.0.1:9999" } } } };
-
-        plugin.setup({
-            getRsbuildConfig: () => config,
-            modifyRsbuildConfig: (callback) => {
-                config = callback(config);
-            },
-            modifyRspackConfig: () => {},
-            onAfterBuild: () => {},
-            onAfterStartDevServer: () => {},
-            onBeforeStartDevServer: () => {},
-            onCloseDevServer: () => {},
-        });
+        const { rsbuild } = captureSetup(plugin, { server: { proxy: { "/_lunora": { target: "http://127.0.0.1:9999" } } } });
 
         // The plugin supplies a default, not a policy.
-        expect(recordProxy(config)["/_lunora"]).toStrictEqual({ target: "http://127.0.0.1:9999" });
+        expect(recordProxy(rsbuild)["/_lunora"]).toStrictEqual({ target: "http://127.0.0.1:9999" });
     });
 
     it("preserves an array-form server.proxy instead of collapsing it to an object", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         // Rsbuild accepts `server.proxy` as an array. Spreading one into an object
         // literal turns its entries into numeric keys, and Rsbuild then reads each
@@ -166,7 +147,6 @@ describe(lunoraRsbuild, () => {
         const existing = [{ target: "http://localhost:3000" }];
         const result = withLunoraProxy(existing, 8787);
 
-        expect(Array.isArray(result)).toBe(true);
         expect(result).toStrictEqual([
             { target: "http://localhost:3000" },
             { changeOrigin: true, pathFilter: "/_lunora", target: "http://127.0.0.1:8787", ws: true },
@@ -191,23 +171,10 @@ describe(lunoraRsbuild, () => {
         vi.spyOn(console, "warn").mockImplementation(() => {});
 
         const root = fixture();
-        let beforeStart: ((params: { server: DevServerLike }) => Promise<void> | void) | undefined;
 
         const plugin = lunoraRsbuild({ projectRoot: root, studio: false, validateWrangler: false, workerPort: 1 });
 
-        plugin.setup({
-            getRsbuildConfig: () => {
-                return {};
-            },
-            modifyRsbuildConfig: (callback) => callback({}),
-            modifyRspackConfig: (callback) => callback({}),
-            onAfterBuild: () => {},
-            onAfterStartDevServer: () => {},
-            onBeforeStartDevServer: (callback) => {
-                beforeStart = callback;
-            },
-            onCloseDevServer: () => {},
-        });
+        const { beforeStart } = captureSetup(plugin);
 
         // Port 1 is privileged, so the spawn fails fast — all this asserts is the
         // ORDER of what happened before it did.
@@ -241,12 +208,12 @@ describe(lunoraRsbuild, () => {
         expect.assertions(2);
 
         const root = fixture();
-        const { rsbuild, startedDevServer } = captureSetup(lunoraRsbuild({ projectRoot: root, studio: false, validateWrangler: false, worker: false }));
+        const { beforeStart, rsbuild } = captureSetup(lunoraRsbuild({ projectRoot: root, studio: false, validateWrangler: false, worker: false }));
 
         // A project running the Worker itself still wants the same-origin route —
         // getting `ws` right by hand is the mistake this prevents.
         expect(recordProxy(rsbuild)["/_lunora"]).toMatchObject({ ws: true });
-        expect(startedDevServer).toBe(false);
+        expect(beforeStart).toBeUndefined();
     });
 
     it("re-reads `target` from lunora.config on each dev-server start, so an edit is picked up at the next start", async () => {
@@ -261,21 +228,7 @@ describe(lunoraRsbuild, () => {
 
         writeFileSync(join(root, "lunora.config.ts"), 'export default { target: "cloudflare" };\n', "utf8");
 
-        let beforeStart: ((params: { server: DevServerLike }) => Promise<void> | void) | undefined;
-
-        lunoraRsbuild({ projectRoot: root, studio: false, validateWrangler: false, workerPort }).setup({
-            getRsbuildConfig: () => {
-                return {};
-            },
-            modifyRsbuildConfig: (callback) => callback({}),
-            modifyRspackConfig: (callback) => callback({}),
-            onAfterBuild: () => {},
-            onAfterStartDevServer: () => {},
-            onBeforeStartDevServer: (callback) => {
-                beforeStart = callback;
-            },
-            onCloseDevServer: () => {},
-        });
+        const { beforeStart } = captureSetup(lunoraRsbuild({ projectRoot: root, studio: false, validateWrangler: false, workerPort }));
 
         // No wrangler on PATH: a cloudflare start fails at the lookup instead of spawning one.
         const path = process.env.PATH;
@@ -310,22 +263,8 @@ describe(lunoraRsbuild, () => {
 
         writeFileSync(join(root, "lunora.config.ts"), 'export default { target: "cloudflare" };\n', "utf8");
 
-        let beforeStart: ((params: { server: DevServerLike }) => Promise<void> | void) | undefined;
-
         // Validation is on here: the broken wrangler config below must make the next pass fail.
-        lunoraRsbuild({ projectRoot: root, studio: false, workerPort }).setup({
-            getRsbuildConfig: () => {
-                return {};
-            },
-            modifyRsbuildConfig: (callback) => callback({}),
-            modifyRspackConfig: (callback) => callback({}),
-            onAfterBuild: () => {},
-            onAfterStartDevServer: () => {},
-            onBeforeStartDevServer: (callback) => {
-                beforeStart = callback;
-            },
-            onCloseDevServer: () => {},
-        });
+        const { beforeStart } = captureSetup(lunoraRsbuild({ projectRoot: root, studio: false, workerPort }));
 
         const path = process.env.PATH;
 
@@ -382,24 +321,10 @@ describe(startWorker, () => {
         vi.spyOn(console, "warn").mockImplementation(() => {});
 
         const root = fixture();
-        let beforeStart: ((params: { server: DevServerLike }) => Promise<void> | void) | undefined;
-        let close: (() => Promise<void> | void) | undefined;
 
-        lunoraRsbuild({ projectRoot: root, studio: false, target: "celld", validateWrangler: false, workerPort: 8799 }).setup({
-            getRsbuildConfig: () => {
-                return {};
-            },
-            modifyRsbuildConfig: (callback) => callback({}),
-            modifyRspackConfig: (callback) => callback({}),
-            onAfterBuild: () => {},
-            onAfterStartDevServer: () => {},
-            onBeforeStartDevServer: (callback) => {
-                beforeStart = callback;
-            },
-            onCloseDevServer: (callback) => {
-                close = callback;
-            },
-        });
+        const { beforeStart, close } = captureSetup(
+            lunoraRsbuild({ projectRoot: root, studio: false, target: "celld", validateWrangler: false, workerPort: 8799 }),
+        );
 
         await beforeStart?.({ server: { middlewares: { use: () => {} } } });
 
@@ -414,21 +339,7 @@ describe(startWorker, () => {
     describe("managed _headers after a production build", () => {
         /** Run the plugin's `onAfterBuild` for the given environments, as `rsbuild build` would. */
         const build = async (root: string, environments: Record<string, BuildEnvironmentLike>, isWatch = false): Promise<void> => {
-            let afterBuild: Parameters<RsbuildApiLike["onAfterBuild"]>[0] | undefined;
-
-            lunoraRsbuild({ projectRoot: root, studio: false, validateWrangler: false, worker: false }).setup({
-                getRsbuildConfig: () => {
-                    return {};
-                },
-                modifyRsbuildConfig: (callback) => callback({}),
-                modifyRspackConfig: (callback) => callback({}),
-                onAfterBuild: (callback) => {
-                    afterBuild = callback;
-                },
-                onAfterStartDevServer: () => {},
-                onBeforeStartDevServer: () => {},
-                onCloseDevServer: () => {},
-            });
+            const { afterBuild } = captureSetup(lunoraRsbuild({ projectRoot: root, studio: false, validateWrangler: false, worker: false }));
 
             await afterBuild?.({ environments, isWatch });
         };

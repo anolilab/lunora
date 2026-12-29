@@ -1,7 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
-
 import { LunoraError } from "@lunora/errors";
-import type { SqlExec } from "@lunora/shard-engine";
 import { v } from "@lunora/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,20 +7,9 @@ import type { LockContext, LockLease, LockRunResult } from "../src/lock";
 import { defineLock, LOCK_TABLE } from "../src/lock";
 import { defineSchemaExtension } from "../src/plugin";
 import { defineSchema, defineTable } from "../src/schema";
+import nodeSqlExec from "./_helpers/node-sqlite";
 
 const lock = defineLock();
-
-const nodeSqlExec = (): SqlExec => {
-    const database = new DatabaseSync(":memory:");
-
-    return {
-        exec: <Row>(query: string, ...params: unknown[]) => {
-            const rows = database.prepare(query).all(...(params as never[])) as Row[];
-
-            return { one: () => rows[0] as Row, [Symbol.iterator]: () => rows[Symbol.iterator](), toArray: () => rows };
-        },
-    };
-};
 
 /**
  * An action's `ctx.db` over real SQLite: every write autocommits, as an action's

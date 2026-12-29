@@ -27,6 +27,7 @@ import type { FakeNotifyControls, NotifySurfaces } from "./fake-notify";
 import { createFakeNotify } from "./fake-notify";
 import type { FakeQueueControls, QueueSurface } from "./fake-queues";
 import { createFakeQueues } from "./fake-queues";
+import type { FakeSchedulerControls } from "./fake-scheduler";
 import { createFakeScheduler, DEFAULT_SHARD_KEY } from "./fake-scheduler";
 import type { FakeTopicControls, TopicSurface } from "./fake-topics";
 import { createFakeTopics } from "./fake-topics";
@@ -74,8 +75,7 @@ type FunctionRegistry = Record<string, { handler: (...parameters: never[]) => un
 /**
  * Options accepted by {@link lunoraTest}.
  *
- * All options are optional — `lunoraTest(schema)` preserves v1 behaviour with
- * clearly-throwing stubs for unsupported surfaces.
+ * All options are optional; an unsupported surface throws when a handler uses it.
  */
 interface LunoraTestOptions {
     /**
@@ -99,18 +99,14 @@ interface LunoraTestOptions {
      * regardless of this flag (mirroring production's admin/migration system
      * paths).
      *
-     * Set to `false` to opt back into the pre-guard permissive behaviour (every
-     * `lunoraTest` release before this option existed): every procedure's
-     * `ctx.db` goes unguarded even under a `.rls("required")` schema. This
-     * forfeits the "a passing suite means the deploy is safe" guarantee — a
-     * procedure that forgot `.use(rls(...))` will pass in tests and throw
-     * `RlsRequiredError` on its first production request. No effect when the
-     * schema does not declare `.rls("required")` (the guard is a no-op there
-     * either way).
+     * Set to `false` to leave every procedure's `ctx.db` unguarded even under a
+     * `.rls("required")` schema. A procedure that forgot `.use(rls(...))` then passes
+     * in tests and throws `RlsRequiredError` on its first production request. No
+     * effect when the schema does not declare `.rls("required")`.
      * @default true
      * @example
      * ```ts
-     * // Restores the old permissive behavior for a suite not yet migrated.
+     * // A suite whose procedures do not all use `rls()` yet.
      * const t = lunoraTest(schema, { enforceRls: false });
      * ```
      */
@@ -380,19 +376,14 @@ interface TestHarness {
     run: <R>(function_: InlineMutationFunction<R>) => Promise<R>;
 
     /**
-     * Controls for the fake in-memory scheduler. Always present; scheduler
-     * jobs only execute when you call `advance(ms)` or `runPending()`.
-     *
-     * - `list()` — snapshot of all pending jobs (enqueue order).
-     * - `advance(ms)` — tick the virtual clock forward by `ms` ms, executing every job
-     * whose `scheduledFor` is now at or below virtual now.
-     * - `runPending()` — execute all currently pending jobs regardless of their scheduled time.
+     * Controls for the fake in-memory scheduler (see {@link FakeSchedulerControls}). Always
+     * present; jobs only execute when you call `advance(ms)` or `runPending()`.
      *
      * One scheduler serves every shard. A job runs on the shard its `shardKey`
      * names, else on the shard that scheduled it; `shardKey: null` is the default
      * shard.
      */
-    scheduler: import("./fake-scheduler").FakeSchedulerControls;
+    scheduler: FakeSchedulerControls;
 
     /**
      * Subscribe to a registered query (or inline query function) and receive
@@ -602,19 +593,17 @@ const buildSubscribe = (
             }
         };
 
-        /** Curry `emit` so the seq is captured and `.then(emitAt(seq))` stays a clean reference pass. */
-        const emitAt =
-            (seq: number) =>
-            (value: unknown): void => {
-                emit(seq, value);
-            };
+        const evaluate = (seq: number): void => {
+            runQuery()
+                .then((value) => {
+                    emit(seq, value);
 
-        /** Curry `emitError` so the seq is captured for a `.catch(emitErrorAt(seq))`. */
-        const emitErrorAt =
-            (seq: number) =>
-            (error: unknown): void => {
-                emitError(seq, error);
-            };
+                    return undefined;
+                })
+                .catch((error: unknown) => {
+                    emitError(seq, error);
+                });
+        };
 
         const listener = (): void => {
             if (done) {
@@ -628,7 +617,7 @@ const buildSubscribe = (
             // Fire-and-forget: re-run the query and emit. A rejection is surfaced to
             // waiting/next next() callers via emitError (not propagated back to the
             // mutation that triggered the re-eval).
-            runQuery().then(emitAt(seq)).catch(emitErrorAt(seq));
+            evaluate(seq);
         };
 
         mutationListeners.add(listener);
@@ -718,7 +707,7 @@ const buildSubscribe = (
         // Emit the initial snapshot (seq 0, the baseline) so the first next() sees
         // data immediately without waiting for a mutation. A failing initial query
         // is surfaced through emitError so the first next() rejects rather than hangs.
-        runQuery().then(emitAt(0)).catch(emitErrorAt(0));
+        evaluate(0);
 
         return iterator;
     };
@@ -740,37 +729,17 @@ const buildSubscribe = (
  * `LunoraTestOptions.enforceRls` to opt out, and `run`'s doc for the trusted
  * escape hatch (always unguarded).
  *
- * **v1 surfaces now supported:**
- *
- * - `ctx.env` (all contexts): inject the validated env via `options.env`; unset it
- * stays `undefined`, matching the optional `ctx.env?` field.
- * - `ctx.fetch` (actions and HTTP routes): inject a custom `fetch` via `options.fetch`.
- * - `harness.http(router, path, init)`: send a request to an `httpRouter()` route.
- * - `ctx.scheduler` (mutations + actions): fully functional fake with virtual clock;
- * control via `harness.scheduler.advance(ms)` / `runPending()` / `list()`. As in
- * production it is transactional inside a mutation: a job scheduled by a mutation
- * that then throws never becomes pending.
- * - `ctx.queues` (mutations + actions): recording producers for `options.queues`;
- * inspect via `harness.queues.sent(name)`.
- * - `ctx.topics` (mutations + actions): recording publishers for `options.topics`;
- * inspect via `harness.topics.published(name)`.
- * - `ctx.notify` / `ctx.push` (all contexts): built from `options.notify` with
- * recorded deliveries and in-memory subscriptions; inspect via `harness.notify.sent()`.
- * - `harness.subscribe(query, args)`: async iterable that re-emits after mutations.
- * - `.shardBy()` and `.global()` tables: `harness.forShard(key)` runs on another shard.
- *
- * **v1 stubs (still throwing):** `ctx.storage`, `ctx.vectors`, `ctx.workflows`.
- * These are clearly documented follow-ups.
+ * `.shardBy()` / `.global()` tables, the scheduler, queues, topics, notify, events, HTTP routes
+ * and subscriptions run in memory (see {@link LunoraTestOptions} and {@link TestHarness});
+ * `ctx.env` and `ctx.fetch` are what the options inject. `ctx.storage`, `ctx.vectors`,
+ * `ctx.workflows` and `ctx.secrets` throw.
  */
 const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarness => {
-    // Build the function registry map from the options object.
     const functionRegistryMap = new Map<string, { handler: unknown; kind: string }>(
         Object.entries(options?.functions ?? {}).map(([path, function_]) => [path, function_ as { handler: unknown; kind: string }]),
     );
 
-    // Mutation listeners — subscription sources register here to be notified
-    // after every mutation/run completes. Each listener is called with no args
-    // and should re-evaluate its query snapshot.
+    // Subscriptions register here to re-evaluate after every mutation/run.
     const mutationListeners = new Set<() => void>();
 
     // Set while a stored `.global()` row has not been announced: it stays when its mutation rolls back, and an action
@@ -862,7 +831,8 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
         const { database, rawDatabase } = createWriters(resolved);
         const sendSurfaces: QueueSurface & TopicSurface = { ...queueSurfacesFor(scheduler), ...topicSurfacesFor(scheduler) };
 
-        const queryContext: CallerSurface & NotifySurfaces & QueryCtx = {
+        // The members every context shares. `now` is not among them: a spread would evaluate the getter once.
+        const base = {
             ...notifySurfaces,
             auth,
             caller,
@@ -870,9 +840,6 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             env: options?.env,
             log: noopLog,
             metrics: noopMetrics,
-            get now(): number {
-                return runClock.getStore() ?? currentNow();
-            },
             newId: () => crypto.randomUUID(),
             // Math.random, as production's unkeyed draw does, so a test that stubs it controls the value.
             // eslint-disable-next-line sonarjs/pseudo-random -- the unkeyed draw is Math.random by design; secrets use crypto.getRandomValues
@@ -880,6 +847,13 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             shardKey,
             span: dispatchSpan.handle,
             trace: passthroughTrace,
+        };
+
+        const queryContext: CallerSurface & NotifySurfaces & QueryCtx = {
+            ...base,
+            get now(): number {
+                return runClock.getStore() ?? currentNow();
+            },
 
             runQuery: ((reference: never, args: never) =>
                 // eslint-disable-next-line @typescript-eslint/no-use-before-define -- lazy closure: invoked only when a handler calls ctx.runQuery, after construction completes
@@ -890,25 +864,12 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
         };
 
         const mutationContext: HarnessMutationContext = {
-            ...notifySurfaces,
+            ...base,
             ...eventSurfaces,
             ...sendSurfaces,
-            auth,
-            caller,
-            db: database,
-            env: options?.env,
-            log: noopLog,
-            metrics: noopMetrics,
             get now(): number {
                 return runClock.getStore() ?? currentNow();
             },
-            newId: () => crypto.randomUUID(),
-            // Math.random, as production's unkeyed draw does, so a test that stubs it controls the value.
-            // eslint-disable-next-line sonarjs/pseudo-random -- the unkeyed draw is Math.random by design; secrets use crypto.getRandomValues
-            random: () => Math.random(),
-            shardKey,
-            span: dispatchSpan.handle,
-            trace: passthroughTrace,
 
             runMutation: ((reference: never, args: never) =>
                 // eslint-disable-next-line @typescript-eslint/no-use-before-define -- lazy closure: invoked only when a handler calls ctx.runMutation, after construction completes
@@ -924,14 +885,6 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
             workflows: stubProxy("workflows") as MutationCtx["workflows"],
         };
 
-        // The trusted escape hatch's context: same auth/env/scheduler/runMutation/
-        // runQuery as `mutationContext` (composed `ctx.runMutation`/`ctx.runQuery`
-        // calls still dispatch registered procedures through the GUARDED
-        // `mutationContext`/`queryContext` closures above — only DIRECT `ctx.db`
-        // access from a `t.run` body is unguarded), but `db` is the raw writer.
-        // Backs `harness.run` only — `query`/`mutation`/`action` dispatch (both the
-        // registered-procedure and inline-callback forms) stays on the guarded
-        // `queryContext`/`mutationContext`/`actionContext` above.
         // Copy the descriptors, not the values: a spread would evaluate the `now` getter once.
         const rawMutationContext = Object.defineProperties(
             {},
@@ -944,27 +897,13 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
         // `services` is not on the base ActionCtx: codegen adds it to the app's own
         // action context when `lunora.config` declares services.
         const actionContext: ActionCtx & CallerSurface & NotifySurfaces & QueueSurface & TopicSurface & { services: Record<string, object> } = {
-            ...notifySurfaces,
+            ...base,
             ...eventSurfaces,
             ...sendSurfaces,
-            auth,
-            caller,
-            db: database,
-            env: options?.env,
-            // Use the injected fetch when provided; fall back to the v1 stub otherwise.
             fetch: options?.fetch ?? (stubProxy("fetch", "fetch") as ActionCtx["fetch"]),
-            log: noopLog,
-            metrics: noopMetrics,
             get now(): number {
                 return runClock.getStore() ?? currentNow();
             },
-            newId: () => crypto.randomUUID(),
-            // Math.random, as production's unkeyed draw does, so a test that stubs it controls the value.
-            // eslint-disable-next-line sonarjs/pseudo-random -- the unkeyed draw is Math.random by design; secrets use crypto.getRandomValues
-            random: () => Math.random(),
-            shardKey,
-            span: dispatchSpan.handle,
-            trace: passthroughTrace,
 
             runAction: ((reference: never, args: never) =>
                 // eslint-disable-next-line @typescript-eslint/no-use-before-define -- lazy closure: invoked only when a handler calls ctx.runAction, after construction completes

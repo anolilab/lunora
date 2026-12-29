@@ -28,23 +28,5 @@ const AUDIT_BEFORE_HOOKS = new WeakSet<object>();
  */
 const AUDIT_RUN_CONFIGS = new WeakMap<object, AuditHookSinkConfig>();
 
-const registerAuditRunConfig = (instance: object, config: AuditHookSinkConfig): void => {
-    AUDIT_RUN_CONFIGS.set(instance, config);
-};
-
-const auditRunConfigOf = (instance: object): AuditHookSinkConfig | undefined => AUDIT_RUN_CONFIGS.get(instance);
-
-const registerAuditHookConfig = (hook: object, config: AuditHookSinkConfig): void => {
-    AUDIT_HOOK_CONFIGS.set(hook, config);
-};
-
-const registerAuditBeforeHook = (hook: object): void => {
-    AUDIT_BEFORE_HOOKS.add(hook);
-};
-
-const auditHookConfigOf = (hook: object): AuditHookSinkConfig | undefined => AUDIT_HOOK_CONFIGS.get(hook);
-
-const isAuditBeforeHook = (hook: object): boolean => AUDIT_BEFORE_HOOKS.has(hook);
-
-export { auditHookConfigOf, auditRunConfigOf, isAuditBeforeHook, registerAuditBeforeHook, registerAuditHookConfig, registerAuditRunConfig };
+export { AUDIT_BEFORE_HOOKS, AUDIT_HOOK_CONFIGS, AUDIT_RUN_CONFIGS };
 export type { AuditHookSinkConfig };

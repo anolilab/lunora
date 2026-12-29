@@ -2,17 +2,8 @@ import type { JsonSchema, SchemaNodeReader, SchemaSide } from "./json-schema-cor
 import { jsonSchemaFromNode, objectSchemaFromNodes } from "./json-schema-core";
 import type { ColumnMeta, Validator } from "./v";
 
-/** The runtime-introspectable surface of a validator (`kind` + the internal `_meta` bag). */
-interface Introspectable {
-    readonly _meta?: Record<string, unknown>;
-    readonly kind: Validator["kind"];
-}
-
-/** Read a validator's runtime `kind`/`_meta` without importing the package-private `InternalValidator`. */
-const introspect = (validator: Validator): Introspectable => validator;
-
 /** `_meta` of a validator, or an empty bag when absent. */
-const metaOf = (validator: Validator): Record<string, unknown> => introspect(validator)._meta ?? {};
+const metaOf = (validator: Validator): Record<string, unknown> => (validator as { _meta?: Record<string, unknown> })._meta ?? {};
 
 /**
  * Asks the wrapped schema itself, since only it knows whether it defaults. A

@@ -405,7 +405,7 @@ export const createDodoPaymentsAdapter = (options: DodoPaymentsAdapterOptions): 
 
             const session = asRecord(await client.customers.customerPortal.create(input.customerId, { return_url: input.returnUrl }));
 
-            return { url: readString(session, "link") ?? readString(session, "url") ?? "" };
+            return { url: readString(session, "link") ?? "" };
         },
 
         getOrCreateCustomer: async (ref: CustomerRef): Promise<Customer> => {

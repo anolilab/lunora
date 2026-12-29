@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryPersistence } from "../src/persistence";
-import { createSocketHarness, fnRef, jsonResponse, settle } from "./lib/harness";
+import { createQueueingClient, fnRef, jsonResponse, settle } from "./lib/harness";
 
 // What the worker answers when the app's `resolveIdentity` threw: it never looked at the write.
 const identityUnavailable = (): Response =>
@@ -10,22 +9,6 @@ const identityUnavailable = (): Response =>
         { error: { code: "IDENTITY_UNAVAILABLE", message: "The caller's identity could not be resolved right now. Retry the call." } },
         { status: 503 },
     );
-
-const createClient = (fetchImpl: typeof fetch) => {
-    const { sockets, WebSocket } = createSocketHarness();
-    const client = new LunoraClient({
-        fetch: fetchImpl,
-        heartbeatIntervalMs: 0,
-        offlineQueue: { queueBeforeFirstConnect: true },
-        persistence: createInMemoryPersistence(),
-        url: "http://app.test",
-        WebSocket,
-    });
-
-    client.subscribe(fnRef("todos.list"), {}, () => undefined);
-
-    return { client, sockets };
-};
 
 describe("replay of a write the worker could not identify the caller for", () => {
     afterEach(() => {
@@ -43,7 +26,7 @@ describe("replay of a write the worker could not identify the caller for", () =>
 
             return calls <= 2 ? identityUnavailable() : jsonResponse({ result: { ok: true } });
         });
-        const { client, sockets } = createClient(fetchImpl);
+        const { client, sockets } = createQueueingClient(createInMemoryPersistence(), undefined, fetchImpl);
         const write = client.mutation(fnRef("todos.set"), { text: "kept" });
 
         await settle();
@@ -80,7 +63,7 @@ describe("replay of a write the worker could not identify the caller for", () =>
                 }),
             });
         });
-        const { client, sockets } = createClient(fetchImpl);
+        const { client, sockets } = createQueueingClient(createInMemoryPersistence(), undefined, fetchImpl);
         const first = client.mutation(fnRef("todos.set"), { text: "first" });
         const second = client.mutation(fnRef("todos.set"), { text: "second" });
 
@@ -120,7 +103,7 @@ describe("replay of a write the worker could not identify the caller for", () =>
                 ),
             });
         });
-        const { client, sockets } = createClient(fetchImpl);
+        const { client, sockets } = createQueueingClient(createInMemoryPersistence(), undefined, fetchImpl);
         const slot = client.mutation(fnRef("todos.set"), { text: "slot" });
         const sibling = client.mutation(fnRef("todos.set"), { text: "sibling" });
 

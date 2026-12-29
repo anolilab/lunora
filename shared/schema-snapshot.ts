@@ -20,6 +20,7 @@
  * the severity classification, and the content hash.
  */
 
+import { compareCodeUnits } from "./compare-code-units";
 import { contentDigest } from "./content-digest";
 import { applyDeclaredRenames, SHARD_BY_PREFIX } from "./schema-snapshot-renames";
 
@@ -29,18 +30,9 @@ const SCHEMA_SNAPSHOT_VERSION = 1 as const;
 /**
  * A single field's structural shape.
  *
- * `kind` + `optional` were once the whole record, which made every change INSIDE
- * a validator invisible to the diff, to the serialized baseline, and to the
- * content hash — `v.id("users")` → `v.id("orgs")`, `v.array(v.string())` →
- * `v.array(v.bigint())` (which changes the storage projection), a swapped union
- * member, an added `.unique()`. Zero drift, byte-identical snapshot, same hash,
- * so `recordSchemaVersion` did not even append a ledger row.
- *
- * Everything past `optional` is therefore recorded too. All of it is declared
- * OPTIONAL so a baseline written before the deepening still parses (no
- * {@link SCHEMA_SNAPSHOT_VERSION} bump, which `parseSnapshotJson` would turn into
- * a hard reject with no upgrade path) — see {@link recordsFieldDetail} for how the
- * differ tells "this baseline predates the detail" from "this field has none".
+ * The detail past `kind` and `optional` is all OPTIONAL so a baseline without it
+ * still parses, with no {@link SCHEMA_SNAPSHOT_VERSION} bump (a hard reject in
+ * `parseSnapshotJson`). See {@link recordsFieldDetail}.
  */
 interface FieldSnapshot {
     /** `v.object({…})` member shapes, key-sorted. */
@@ -656,17 +648,11 @@ const safeFieldChange = (tableName: string, type: DriftChange["type"], summary: 
     return { remediation: "none", scope: "table", severity: "safe", summary, table: tableName, type };
 };
 
-/** Union members in canonical order: the builder sorted them by their serialized form, which includes a `v.from()` output. */
-const byForm = (a: FieldSnapshot, b: FieldSnapshot): number => {
-    const left = JSON.stringify(a);
-    const right = JSON.stringify(b);
-
-    if (left === right) {
-        return 0;
-    }
-
-    return left < right ? -1 : 1;
-};
+/**
+ * Canonical order for `v.union(...)` members, by serialized form (which includes a `v.from()` output). A union is a set, so
+ * argument order must not report drift or move the content hash; the builder and the differ must sort identically.
+ */
+export const byForm = (a: FieldSnapshot, b: FieldSnapshot): number => compareCodeUnits(JSON.stringify(a), JSON.stringify(b));
 
 /** The field with every `v.from()` output type in its subtree dropped, union members re-sorted. */
 const withoutFromOutput = (field: FieldSnapshot): FieldSnapshot => {
@@ -1447,7 +1433,6 @@ export {
     diffExistingField,
     diffSchemaSnapshots,
     hashSchemaSnapshot,
-    isValidTableSnapshot,
     parseSnapshotJson,
     SCHEMA_SNAPSHOT_VERSION,
     serializeSchemaSnapshot,

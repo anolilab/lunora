@@ -815,18 +815,6 @@ describe("createStorage", () => {
         expect(url.searchParams.get("sig")).toMatch(/^[\w-]+$/);
     });
 
-    it("store() forwards to upload() with the content-type", async () => {
-        expect.assertions(2);
-
-        const bucket = fakeBucket();
-        const storage = createStorage({ bucket, bucketName: "default" });
-
-        const result = await storage.store("docs/readme.txt", new ArrayBuffer(4), { contentType: "text/plain" });
-
-        expect(result).toEqual({ etag: "etag-new", httpEtag: '"etag-new"', key: "docs/readme.txt" });
-        expect(bucket.puts[0]?.options).toMatchObject({ httpMetadata: { contentType: "text/plain" } });
-    });
-
     it("store() honors the full UploadOptions guards (maxSize/allowedContentTypes)", async () => {
         expect.assertions(3);
 

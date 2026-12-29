@@ -1,25 +1,13 @@
 /**
- * Regression tests for issue #797: `ctx.db.<table>` — the per-table ORM facade
- * (`ctx.db.notes.findMany(...)`) — must exist on the harness ctx, with and
- * without `.use(rls(...))`, and must route through the policies when it is
- * there.
- *
- * The harness builds its own ctx rather than running codegen's generated
- * `buildCtx`, and it used to skip the facade glue that `buildCtx` emits: every
- * `ctx.db.<table>` read answered `undefined` here while working in production
- * ("TypeError: Cannot read properties of undefined (reading 'findMany')"). The
- * `rls()` middleware re-binds the facade entries it finds on the writer it
- * wraps, so with none on the writer there was nothing to re-bind either.
- *
- * These tests dispatch through the REAL procedure builder and the REAL
- * `createShardCtxDb` writer — not a hand-built double — because a double glues
- * its own facade and would pass either way.
+ * `ctx.db.<table>` facades must exist on the harness ctx, with and without `.use(rls(...))`, and route
+ * through the policies. Dispatch uses the REAL procedure builder and `createShardCtxDb` writer: a
+ * hand-built double glues its own facade and would pass either way.
  */
-import type { Middleware, Policy } from "@lunora/server";
-import { definePolicies, definePolicy, defineSchema, defineTable, initLunora, rls, v } from "@lunora/server";
+import { definePolicies, definePolicy, defineSchema, defineTable, initLunora, v } from "@lunora/server";
 import { describe, expect, it } from "vitest";
 
 import { lunoraTest } from "../src/index";
+import rlsForTest from "./rls-for-test";
 
 const { mutation, query } = initLunora.dataModel().create();
 
@@ -32,10 +20,6 @@ const schema = defineSchema({
     notes: defineTable({ body: v.string(), userId: v.string() }).index("by_user", ["userId"]),
     other: defineTable({ label: v.string() }),
 });
-
-/** Same permissive cast `rls-enforcement.test.ts` pins: the raw builder types `ctx.db` nominally. */
-const rlsForTest = <Context>(policies: ReadonlyArray<Policy<Context>>): Middleware<any, any> =>
-    (rls as unknown as (p: ReadonlyArray<Policy<Context>>) => Middleware<any, any>)(policies);
 
 const policies = definePolicies([
     definePolicy({

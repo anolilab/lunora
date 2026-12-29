@@ -4,25 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QUERY_CACHE_DEBOUNCE_MS } from "../src/client-tuning";
 import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryQueryCache } from "../src/query-cache";
-import type { FunctionReference, QueryCacheAdapter } from "../src/types";
+import type { QueryCacheAdapter } from "../src/types";
+import { createSocketHarness, fnRef } from "./lib/harness";
 
 /**
- * The durable read cache across a reload, for the only auth shape the adapters
- * actually produce.
- *
- * A cache entry is stamped with the identity fingerprint, which settles on the
- * resolved subject (`subj:<id>`) once `/get-session` answers. But every adapter
- * (`react`, `vue`, `svelte`, `solid`, `angular`) sets the token from storage
- * FIRST and learns the subject a round trip later — so on the next reload the
- * gate was asked `"<len>:<hash>" === "subj:<id>"`, said no, and dropped the
- * entry. The feature was inert for every bearer-token app: blank panels on
- * reload, and nothing at all on an offline cold start, where the subject never
- * resolves.
+ * The durable read cache across a reload. Every adapter sets the token from storage before the subject
+ * resolves, so an entry stamped `subj:<id>` must still seed when only the token is known.
  */
-
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
 
 /** Run the read cache's write debounce and wait for whatever it writes to land. Needs fake timers. */
 const flushReadCache = async (put: MockInstance<QueryCacheAdapter["put"]>): Promise<void> => {
@@ -30,66 +18,7 @@ const flushReadCache = async (put: MockInstance<QueryCacheAdapter["put"]>): Prom
     await Promise.all(put.mock.results.map(async (result) => result.value));
 };
 
-interface MockSocket {
-    open: () => void;
-    receive: (payload: unknown) => void;
-    sent: Record<string, unknown>[];
-}
-
-const sockets: MockSocket[] = [];
-
-const createMockWebSocket = (): typeof WebSocket => {
-    class WS {
-        public readonly url: string;
-
-        public readyState = 0;
-
-        private readonly sent: Record<string, unknown>[] = [];
-
-        private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-        public constructor(url: string) {
-            this.url = url;
-            sockets.push({
-                open: () => {
-                    this.readyState = 1;
-                    this.emit("open");
-                },
-                receive: (payload: unknown) => {
-                    this.emit("message", { data: JSON.stringify(payload) });
-                },
-                sent: this.sent,
-            });
-        }
-
-        public addEventListener(type: string, listener: (event?: unknown) => void): void {
-            const existing = this.listeners.get(type) ?? [];
-
-            existing.push(listener);
-            this.listeners.set(type, existing);
-        }
-
-        public close(): void {
-            this.readyState = 3;
-        }
-
-        public removeEventListener(type: string): void {
-            this.listeners.delete(type);
-        }
-
-        public send(raw: string): void {
-            this.sent.push(JSON.parse(raw));
-        }
-
-        private emit(type: string, event?: unknown): void {
-            for (const listener of this.listeners.get(type) ?? []) {
-                listener(event);
-            }
-        }
-    }
-
-    return WS as unknown as typeof WebSocket;
-};
+const { sockets, WebSocket } = createSocketHarness();
 
 const makeClient = (queryCache: QueryCacheAdapter): LunoraClient =>
     new LunoraClient({
@@ -99,7 +28,7 @@ const makeClient = (queryCache: QueryCacheAdapter): LunoraClient =>
         persistence: false,
         queryCache,
         url: "http://app.test",
-        WebSocket: createMockWebSocket(),
+        WebSocket,
     });
 
 /** Session 1: a tab that subscribed, resolved its session, and cached a server frame. */
@@ -117,7 +46,7 @@ const writeCache = async (queryCache: QueryCacheAdapter, token: string): Promise
 
     socket?.open();
 
-    const subscribeId = socket?.sent.find((message) => message.type === "subscribe")?.id;
+    const subscribeId = socket?.frames().find((message) => message.type === "subscribe")?.id;
 
     // What `adoptResolvedSubject` does once `/get-session` answers.
     client.setAuthToken(token, "user-1");
@@ -207,14 +136,7 @@ describe("durable read cache on a bearer-token reload", () => {
         client.close();
     });
 
-    /**
-     * The other side of the same relabel: the sticky subject rides onto a token
-     * nothing has checked it against — `setAuthToken(token, token)` with no subject,
-     * which is what every adapter does on a reload, and what a switched account
-     * looks like from here. The fingerprint still reads `subj:user-1`, so an
-     * entry stamped with it matched on the label alone and handed the NEW
-     * account the previous account's cached rows.
-     */
+    /** A sticky subject rides onto a token nothing checked it against; it must not hand a switched account the old rows. */
     it("refuses an entry stamped with a subject the credential in hand was never checked against", async () => {
         expect.hasAssertions();
 
@@ -268,14 +190,7 @@ describe("durable read cache on a bearer-token reload", () => {
         client.close();
     });
 
-    /**
-     * Navigating away from a route and back, offline. The hydrated entry was
-     * one-shot per key: `subscribe()` consumed it, the last unsubscribe dropped
-     * the state that held its value, and nothing re-seeded — so the remount
-     * rendered `undefined` for the rest of the offline session while the durable
-     * store still held the rows. React masked it behind TanStack's `gcTime`;
-     * every other adapter showed it on the first navigation.
-     */
+    /** The hydrated entry must outlive the last unsubscribe, or a remount while offline renders nothing. */
     it("seeds again when a route remounts after its last subscriber detached", async () => {
         expect.hasAssertions();
 
@@ -344,7 +259,7 @@ describe("durable read cache on a bearer-token reload", () => {
 
         socket?.open();
 
-        const subscribeId = socket?.sent.find((message) => message.type === "subscribe")?.id;
+        const subscribeId = socket?.frames().find((message) => message.type === "subscribe")?.id;
 
         socket?.receive({ cursor: 9, data: [{ _id: "t2", text: "fresh row" }], id: subscribeId, type: "data" });
 
@@ -408,7 +323,7 @@ describe("durable read cache on a cookie-session cold start", () => {
 
         writeSocket?.open();
 
-        const subscribeId = writeSocket?.sent.find((message) => message.type === "subscribe")?.id;
+        const subscribeId = writeSocket?.frames().find((message) => message.type === "subscribe")?.id;
 
         writer.setAuthToken(null, "user-1");
         writeSocket?.receive({ cursor: 7, data: [{ _id: "t1", text: "cached row" }], id: subscribeId, type: "data" });
@@ -434,7 +349,7 @@ describe("durable read cache on a cookie-session cold start", () => {
             persistence: false,
             queryCache,
             url: "http://app.test",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
 
         await client.whenReady();

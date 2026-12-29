@@ -41,7 +41,7 @@ const Lobby = ({ displayName, userId }: LobbyProperties): ReactElement => {
     const claimedReference = useRef(false);
 
     useEffect(() => {
-        if (claimedReference.current || me === undefined || me !== null) {
+        if (claimedReference.current || me !== null) {
             return;
         }
 

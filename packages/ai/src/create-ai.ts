@@ -314,6 +314,21 @@ const upstreamErrorCode = (status: number): string =>
 /** Upstream error bodies can be whole HTML pages; a `LunoraError` message reaches the client unredacted. */
 const UPSTREAM_DETAIL_MAX_LENGTH = 300;
 
+/** Throw a `LunoraError` carrying the status and a bounded excerpt of the body when an upstream call failed. */
+const assertUpstreamOk = async (response: Response, operation: string): Promise<void> => {
+    if (response.ok) {
+        return;
+    }
+
+    const text = await response.text().catch(() => "");
+    const detail = text.slice(0, UPSTREAM_DETAIL_MAX_LENGTH);
+
+    throw new LunoraError(
+        upstreamErrorCode(response.status),
+        `@lunora/ai: ${operation} failed with HTTP ${String(response.status)}${detail === "" ? "" : `: ${detail}`}`,
+    );
+};
+
 /** A proxy host a bearer token may reach over plain HTTP: this machine only. */
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
@@ -626,16 +641,6 @@ const resolveMarkdownDocument = async (input: AiToMarkdownInput, options: AiToMa
     return bytesDocument(input, options, maxBytes);
 };
 
-const toInteger = (value: string | undefined): number | undefined => {
-    if (value === undefined || value === "") {
-        return undefined;
-    }
-
-    const parsed = Number(value);
-
-    return Number.isInteger(parsed) ? parsed : undefined;
-};
-
 /** `"1024x1024"` → `{ width, height }`, matching the Workers AI image inputs. The size is validated before this runs. */
 const parseImageSize = (size: string | undefined): { height?: number; width?: number } => {
     if (size === undefined) {
@@ -644,7 +649,7 @@ const parseImageSize = (size: string | undefined): { height?: number; width?: nu
 
     const [width, height] = size.split("x");
 
-    return { height: toInteger(height), width: toInteger(width) };
+    return { height: Number(height), width: Number(width) };
 };
 
 /** The format a leading-bytes signature names, or `undefined` when none matches. */
@@ -701,15 +706,7 @@ const toAiImage = async (output: unknown): Promise<AiImage | undefined> => {
     }
 
     if (output instanceof Response) {
-        if (!output.ok) {
-            const text = await output.text().catch(() => "");
-            const detail = text.slice(0, UPSTREAM_DETAIL_MAX_LENGTH);
-
-            throw new LunoraError(
-                upstreamErrorCode(output.status),
-                `@lunora/ai: image generation failed with HTTP ${String(output.status)}${detail === "" ? "" : `: ${detail}`}`,
-            );
-        }
+        await assertUpstreamOk(output, "image generation");
 
         const bytes = new Uint8Array(await output.arrayBuffer());
 
@@ -775,14 +772,8 @@ const createAi = (options: LunoraAiOptions): LunoraAi => {
     // object past AI Gateway's key limit and get it rejected whole.
     const gatewayMetadataFields = gateway?.metadata === undefined ? buildAiGatewayMetadataFields(effectiveMetadata) : undefined;
 
-    // The model defaults come from `env` when the caller did not pass them, for
-    // the same reason the gateway does: the generated shard builds this facade as
-    // `createAi({ binding, env, metadata })` with those three fields fixed, so
-    // `env` is the ONLY seam an app can reach. Without this, `defaultModel` /
-    // `defaultEmbeddingModel` were unsettable by any Lunora app and the no-argument
-    // `ctx.ai.model()` / `ctx.ai.embeddingModel()` always threw — including through
-    // `defineRag`, whose `embeddingModel` is documented as optional. An explicit
-    // option still wins.
+    // `env` is the only seam an app can reach: the generated shard fixes
+    // `createAi({ binding, env, metadata })`. An explicit option wins.
     const effectiveDefaultModel = defaultModel ?? readEnv(env, AI_DEFAULT_MODEL_ENV);
     const effectiveDefaultEmbeddingModel = defaultEmbeddingModel ?? readEnv(env, AI_DEFAULT_EMBEDDING_MODEL_ENV);
     // One provider serves `@cf/…` ids, `"<provider>/<model>"` catalog slugs and
@@ -941,15 +932,7 @@ const createAi = (options: LunoraAiOptions): LunoraAi => {
         const { gatewayId, ...request } = searchOptions ?? {};
         const response = await binding.websearch({ ...request, gatewayId: gatewayId ?? resolvedGateway?.id ?? DEFAULT_GATEWAY_ID, query });
 
-        if (!response.ok) {
-            const text = await response.text().catch(() => "");
-            const detail = text.slice(0, UPSTREAM_DETAIL_MAX_LENGTH);
-
-            throw new LunoraError(
-                upstreamErrorCode(response.status),
-                `@lunora/ai: web search failed with HTTP ${String(response.status)}${detail === "" ? "" : `: ${detail}`}`,
-            );
-        }
+        await assertUpstreamOk(response, "web search");
 
         const body = (await response.json().catch(() => undefined)) as Partial<AiWebSearchResult> | null | undefined;
 
@@ -1106,25 +1089,6 @@ const createAi = (options: LunoraAiOptions): LunoraAi => {
         return { images, model: input.model };
     };
 
-    const generateForModel = async (requestedModel: string, input: AiImageGenerateInput): Promise<AiImageGenerateResult> => {
-        if (requestedModel.startsWith("@")) {
-            return generateWorkersAiImage(input);
-        }
-
-        const slash = requestedModel.indexOf("/");
-        const providerPrefix = slash === -1 ? "" : requestedModel.slice(0, slash);
-        const modelId = slash === -1 ? "" : requestedModel.slice(slash + 1);
-
-        if ((providerPrefix === "openai" || providerPrefix === "google") && modelId.length > 0) {
-            return generateProviderImage(providerPrefix, modelId, input);
-        }
-
-        throw new LunoraError(
-            "AI_UNKNOWN_IMAGE_MODEL",
-            `@lunora/ai: no image provider for "${requestedModel}" — pass a Workers AI image id (@cf/…), or an "openai/<model>" or "google/<model>" slug`,
-        );
-    };
-
     const generateImageForModel = async (input: AiImageGenerateInput): Promise<AiImageGenerateResult> => {
         const requestedModel = input.model;
         const count = input.count ?? 1;
@@ -1143,7 +1107,22 @@ const createAi = (options: LunoraAiOptions): LunoraAi => {
         // A `@cf/…` (or `@hf/…`) id is a Workers AI model; everything else is a
         // `"<provider>/<model>"` slug, of which only openai and google have an
         // image endpoint wired here.
-        return generateForModel(requestedModel, input);
+        if (requestedModel.startsWith("@")) {
+            return generateWorkersAiImage(input);
+        }
+
+        const slash = requestedModel.indexOf("/");
+        const providerPrefix = slash === -1 ? "" : requestedModel.slice(0, slash);
+        const modelId = slash === -1 ? "" : requestedModel.slice(slash + 1);
+
+        if ((providerPrefix === "openai" || providerPrefix === "google") && modelId.length > 0) {
+            return generateProviderImage(providerPrefix, modelId, input);
+        }
+
+        throw new LunoraError(
+            "AI_UNKNOWN_IMAGE_MODEL",
+            `@lunora/ai: no image provider for "${requestedModel}" — pass a Workers AI image id (@cf/…), or an "openai/<model>" or "google/<model>" slug`,
+        );
     };
 
     return { embeddingModel, images: { generate: generateImageForModel }, model, run, toMarkdown, websearch, workersai };

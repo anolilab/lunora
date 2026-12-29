@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createSqlCtxDb, readSqlCdcChanges } from "../src/ctx-db";
 import type { SqlCtxExec } from "../src/sql-exec";
-import { createSqliteBatchHarness, createSqliteHarness, makeSqliteDialect } from "./_helpers/sqlite";
+import col from "./_helpers/col";
+import type { Harness } from "./_helpers/sqlite";
+import { makeSqliteDialect, routes } from "./_helpers/sqlite";
 
 /**
  * A rename chain, `notes` to `memos` to `pages`, is three deploys on one `.global()` store. The changelog entries it
@@ -13,29 +15,15 @@ import { createSqliteBatchHarness, createSqliteHarness, makeSqliteDialect } from
  */
 const dialect = makeSqliteDialect();
 
-const column = (kind: string, extra: Record<string, unknown> = {}): ValidatorLike => {
-    return { _meta: { column: { notNull: true, ...extra } }, kind };
-};
-
 const table = (name: string, shape: Record<string, ValidatorLike>, extra: Record<string, unknown> = {}): SchemaLike =>
     ({ tables: { [name]: { indexes: [], shape, shardMode: { kind: "global" }, ...extra } } }) as never;
 
-const first = table("notes", { body: column("string") });
-const second = table("memos", { text: column("string", { renamedFrom: "body" }) }, { renamedFromTable: "notes" });
-const third = table("pages", { content: column("string", { renamedFrom: "text" }) }, { renamedFromTable: "memos" });
+const first = table("notes", { body: col("string") });
+const second = table("memos", { text: col("string", { renamedFrom: "body" }) }, { renamedFromTable: "notes" });
+const third = table("pages", { content: col("string", { renamedFrom: "text" }) }, { renamedFromTable: "memos" });
 
-const columnSecond = table("notes", { text: column("string", { renamedFrom: "body" }) });
-const columnThird = table("notes", { content: column("string", { renamedFrom: "text" }) });
-
-interface Harness {
-    close: () => void;
-    exec: SqlCtxExec;
-}
-
-const routes: [string, () => Harness][] = [
-    ["statement by statement", createSqliteHarness],
-    ["batched", createSqliteBatchHarness],
-];
+const columnSecond = table("notes", { text: col("string", { renamedFrom: "body" }) });
+const columnThird = table("notes", { content: col("string", { renamedFrom: "text" }) });
 
 describe.each(routes)("a rename chain on one global store (%s)", (_route, makeHarness) => {
     let store: Harness;
@@ -142,9 +130,9 @@ describe.each(routes)("a rename chain on one global store (%s)", (_route, makeHa
         expect.assertions(1);
 
         const exact = 9_007_199_254_740_993n;
-        const one = table("ledger", { amount: column("bigint") });
-        const two = table("ledger", { total: column("bigint", { renamedFrom: "amount" }) });
-        const three = table("ledger", { sum: column("bigint", { renamedFrom: "total" }) });
+        const one = table("ledger", { amount: col("bigint") });
+        const two = table("ledger", { total: col("bigint", { renamedFrom: "amount" }) });
+        const three = table("ledger", { sum: col("bigint", { renamedFrom: "total" }) });
 
         await deploy(one, "ledger", { amount: exact });
         await deploy(two, "ledger", { total: exact + 1n });

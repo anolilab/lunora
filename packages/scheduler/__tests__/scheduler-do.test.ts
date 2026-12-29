@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { toBase64Url } from "../../../shared/base64";
 import { schedulerDispatchCanonical } from "../../../shared/scheduler-dispatch";
@@ -16,6 +16,18 @@ interface ScheduleResponseBody {
 interface CancelResponseBody {
     cancelled: boolean;
 }
+
+/** Rewrite the job's time-index key to the epoch so the next alarm fire picks it up. */
+const forceDue = (state: ReturnType<typeof createFakeState>): void => {
+    const indexKey = [...state.storageMap.keys()].find((key) => key.startsWith("t:"));
+
+    if (indexKey !== undefined) {
+        const recordId = state.storageMap.get(indexKey);
+
+        state.storageMap.delete(indexKey);
+        state.storageMap.set(`t:${"0".padStart(15, "0")}:${String(recordId)}`, recordId);
+    }
+};
 
 const readSchedule = async (response: Response): Promise<ScheduleResponseBody> => response.json<ScheduleResponseBody>();
 
@@ -90,8 +102,6 @@ describe("schedulerDO", () => {
 
         expect(response.status).toBe(200);
         expect(body.scheduledFor).toBe(scheduledFor);
-
-        expectTypeOf(body.id).toBeString();
 
         expect(state.alarm).toBe(scheduledFor);
     });
@@ -500,7 +510,13 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
     });
 
     it("parks a job under dead: after MAX_RETRY_ATTEMPTS and clears id:/retry:", async () => {
-        expect.assertions(4);
+        expect.assertions(6);
+
+        const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+        onTestFinished(() => {
+            warnSpy.mockRestore();
+        });
 
         const state = createFakeState();
         const scheduler = new FailingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
@@ -510,14 +526,7 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
         // Fire the alarm enough times to exhaust MAX_RETRY_ATTEMPTS (5). Each
         // fire we force the re-armed entry due again.
         for (let index = 0; index < 7; index += 1) {
-            const indexKey = [...state.storageMap.keys()].find((key) => key.startsWith("t:"));
-
-            if (indexKey) {
-                const recordId = state.storageMap.get(indexKey);
-
-                state.storageMap.delete(indexKey);
-                state.storageMap.set(`t:${"0".padStart(15, "0")}:${String(recordId)}`, recordId);
-            }
+            forceDue(state);
 
             // eslint-disable-next-line no-await-in-loop -- sequential alarm fires
             await scheduler.alarm();
@@ -530,21 +539,12 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
         const dead = state.storageMap.get(`dead:${id}`) as ScheduleRecord;
 
         expect(dead.attempts).toBeGreaterThan(5);
+        // Parking in the dead-letter store warns once, naming the job.
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(warnSpy.mock.calls[0]?.[0]).toContain(id);
     });
 
     describe("retry.forever", () => {
-        /** Rewrite the job's time-index key to the epoch so the next alarm fire picks it up. */
-        const forceDue = (state: ReturnType<typeof createFakeState>): void => {
-            const indexKey = [...state.storageMap.keys()].find((key) => key.startsWith("t:"));
-
-            if (indexKey !== undefined) {
-                const recordId = state.storageMap.get(indexKey);
-
-                state.storageMap.delete(indexKey);
-                state.storageMap.set(`t:${"0".padStart(15, "0")}:${String(recordId)}`, recordId);
-            }
-        };
-
         const retryRow = (state: ReturnType<typeof createFakeState>): ScheduleRecord | undefined =>
             [...state.storageMap.entries()].find(([key]) => key.startsWith("retry:"))?.[1] as ScheduleRecord | undefined;
 
@@ -730,7 +730,7 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
         // index key: `alarm()` reads the record off the header, so a rewrite that
         // touches only the index leaves the claim delete pointing at a key that
         // no longer exists and the forced entry survives every pass.
-        const forceDue = (): void => {
+        const forceDueWithHeader = (): void => {
             const indexKey = [...state.storageMap.keys()].find((key) => key.startsWith("t:"));
 
             if (indexKey === undefined) {
@@ -750,7 +750,7 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
         };
 
         for (let index = 0; index < 7; index += 1) {
-            forceDue();
+            forceDueWithHeader();
 
             // eslint-disable-next-line no-await-in-loop -- sequential alarm fires
             await scheduler.alarm();
@@ -765,44 +765,6 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
         expect(scheduler.attempts).toBe(dispatchedByPark);
     });
 
-    it("logs a warning when a job is parked in the dead-letter store", async () => {
-        expect.assertions(2);
-
-        const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-
-        try {
-            const state = createFakeState();
-            const scheduler = new FailingScheduler(
-                state,
-                { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" },
-                Number.POSITIVE_INFINITY,
-            );
-
-            const id = await scheduledId(await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Date.now() - 1000 })));
-
-            // Fire the alarm enough times to exhaust MAX_RETRY_ATTEMPTS (5). Each
-            // fire we force the re-armed entry due again.
-            for (let index = 0; index < 7; index += 1) {
-                const indexKey = [...state.storageMap.keys()].find((key) => key.startsWith("t:"));
-
-                if (indexKey) {
-                    const recordId = state.storageMap.get(indexKey);
-
-                    state.storageMap.delete(indexKey);
-                    state.storageMap.set(`t:${"0".padStart(15, "0")}:${String(recordId)}`, recordId);
-                }
-
-                // eslint-disable-next-line no-await-in-loop -- sequential alarm fires
-                await scheduler.alarm();
-            }
-
-            expect(warnSpy).toHaveBeenCalledTimes(1);
-            expect(warnSpy.mock.calls[0]?.[0]).toContain(id);
-        } finally {
-            warnSpy.mockRestore();
-        }
-    });
-
     it("does not leave a dangling dispatched: marker (claim is index-only)", async () => {
         expect.assertions(2);
 
@@ -812,9 +774,7 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
         await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Date.now() - 1000 }));
         await scheduler.alarm();
 
-        // The old crash-recovery marker protocol is gone: idempotency comes from
-        // the time-index deletion alone, so no `dispatched:` key should ever
-        // appear, and a successful fire leaves nothing behind.
+        // The claim is index-only: no `dispatched:` key is ever written.
         expect([...state.storageMap.keys()].filter((key) => key.startsWith("dispatched:"))).toHaveLength(0);
         // Only the store's own markers and the job's terminal history remain.
         expect(
@@ -887,14 +847,7 @@ describe("schedulerDO — dead-letter admin endpoints", () => {
         );
 
         for (let index = 0; index < 7; index += 1) {
-            const indexKey = [...state.storageMap.keys()].find((key) => key.startsWith("t:"));
-
-            if (indexKey) {
-                const recordId = state.storageMap.get(indexKey);
-
-                state.storageMap.delete(indexKey);
-                state.storageMap.set(`t:${"0".padStart(15, "0")}:${String(recordId)}`, recordId);
-            }
+            forceDue(state);
 
             // eslint-disable-next-line no-await-in-loop -- sequential alarm fires to exhaust the retry budget
             await scheduler.alarm();
@@ -1063,7 +1016,7 @@ describe("schedulerDO — alarm contract (fake clock)", () => {
         factory: (state: ConstructorParameters<typeof SchedulerDO>[0], env: ConstructorParameters<typeof SchedulerDO>[1]) => T,
         now: number,
     ) => {
-        const created = createAlarmHarness(factory, { env: { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" }, now });
+        const created = createAlarmHarness(factory, { now });
 
         dispose = created.dispose;
 

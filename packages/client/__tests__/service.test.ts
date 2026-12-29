@@ -84,7 +84,7 @@ describe("createServiceClient", () => {
     });
 
     it("wire-encodes a bigint argument instead of throwing on JSON.stringify", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         // Plain JSON cannot carry a `bigint` — `JSON.stringify` throws on one. The
         // HTTP client wire-encodes every argument for exactly this reason, and a
@@ -96,7 +96,6 @@ describe("createServiceClient", () => {
 
         const body: { args: { cents: unknown } } = await service.calls[0]!.json();
 
-        expect(body.args.cents).toBeDefined();
         expect(JSON.stringify(body.args.cents)).toContain("9007199254740993");
     });
 
@@ -114,23 +113,24 @@ describe("createServiceClient", () => {
     });
 
     it("rethrows the worker's error envelope with its code", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         // A caller across a binding should see the same `.code` it would see
         // calling the function in-process — otherwise every cross-worker call
         // needs its own error mapping.
         const service = binding({ error: { code: "NOT_FOUND", message: "no such thread" } }, { status: 404 });
 
-        await expect(createServiceClient(service).query(reference<"query", undefined, null>("threads:get"))).rejects.toThrow("no such thread");
-        await expect(createServiceClient(service).query(reference<"query", undefined, null>("threads:get"))).rejects.toMatchObject({ code: "NOT_FOUND" });
+        await expect(createServiceClient(service).query(reference<"query", undefined, null>("threads:get"))).rejects.toMatchObject({
+            code: "NOT_FOUND",
+            message: "no such thread",
+        });
     });
 
     it("keeps the server code when the error data cannot be wire-decoded", async () => {
         expect.assertions(2);
 
-        // The worker's verdict is the coded envelope. A `data` the codec refuses
-        // must be dropped, as the HTTP path does. Thrown bare, the codec's own
-        // SyntaxError replaced the verdict, so a caller saw no `code` at all.
+        // A `data` the codec refuses is dropped, as on the HTTP path, so the codec's own
+        // error never replaces the coded verdict.
         const service = binding(
             { error: { code: "NOT_FOUND", data: ["$lunora.wire$", "bigint", "not-a-number"], message: "no such thread" } },
             { status: 404 },
@@ -155,7 +155,7 @@ describe("createServiceClient", () => {
     });
 
     it("preserves hint, why and docsUrl, not just code", async () => {
-        expect.assertions(3);
+        expect.assertions(1);
 
         // These come from the error catalog and are what make a failure
         // actionable; restoring only `code`/`data` would give a service-binding
@@ -165,19 +165,18 @@ describe("createServiceClient", () => {
             { status: 404 },
         );
 
-        await expect(createServiceClient(service).query(reference<"query", undefined, null>("threads:get"))).rejects.toMatchObject({ hint: "check the id" });
         await expect(createServiceClient(service).query(reference<"query", undefined, null>("threads:get"))).rejects.toMatchObject({
             docsUrl: "https://lunora.dev/e/not-found",
+            hint: "check the id",
+            why: "no such thread",
         });
-        await expect(createServiceClient(service).query(reference<"query", undefined, null>("threads:get"))).rejects.toMatchObject({ why: "no such thread" });
     });
 
     it("reports a JSON body that is not an object instead of crashing on it", async () => {
         expect.assertions(2);
 
-        // `response.json()` resolves `null` for `null` and a scalar for `4`, on
-        // either of which `"error" in parsed` throws `TypeError: Cannot use 'in'
-        // operator` — burying the real cause under an unrelated crash.
+        // `response.json()` resolves `null` for `null` and a scalar for `4`, and
+        // `"error" in` either throws an unrelated `TypeError`.
         await expect(createServiceClient(binding("null")).query(reference<"query", undefined, null>("threads:list"))).rejects.toThrow(/not an object/u);
         await expect(createServiceClient(binding("4")).query(reference<"query", undefined, null>("threads:list"))).rejects.toThrow(/not an object/u);
     });
@@ -195,11 +194,8 @@ describe("createServiceClient", () => {
     it("treats a non-object error slot as no envelope at all", async () => {
         expect.assertions(4);
 
-        // §4.2: only an OBJECT `error` slot is an envelope. This path narrowed
-        // the BODY (above) but not the slot, so a proxy's `{"error": null}` page
-        // raised `TypeError: Cannot read properties of null` and
-        // `{"error": "bad gateway"}` an `Error` with no `code` — the two shapes
-        // the eight ports are now held to on the same fixture.
+        // §4.2: only an OBJECT `error` slot is an envelope; a proxy page may answer
+        // `{"error": null}` or a string. The SDK ports are held to the same shapes.
         for (const slot of [null, "bad gateway", ["bad gateway"], 7]) {
             const service = binding({ error: slot }, { status: 502 });
 

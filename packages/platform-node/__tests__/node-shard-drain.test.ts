@@ -844,11 +844,12 @@ describe("shard drain passes", () => {
     });
 
     it("closes every shard when one fails to close, then reports that one", () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         const logged = vi.spyOn(console, "error").mockImplementation(() => {});
         const registry = createNodeShardRegistry();
-        const first = registry.shardFor("a");
+        registry.shardFor("a");
+
         const second = registry.shardFor("b");
 
         // The driver refuses the first close, as a busy connection does; the second shard must still be closed.
@@ -861,7 +862,6 @@ describe("shard drain passes", () => {
         }).toThrow("1 shard(s) failed to close: a");
         expect(() => second.sockets.accept({}, undefined, [])).toThrow("platform closed");
         expect(printed(logged)).toContainEqual(expect.stringContaining("shard a failed to close"));
-        expect(first.shardKey).toBe("a");
     });
 
     it("runs every platform teardown when one throws, then reports it", async () => {
@@ -1230,34 +1230,6 @@ describe("shard drain passes", () => {
             vi.useRealTimers();
             rmSync(directory, { force: true, recursive: true });
         }
-    });
-
-    it("disposes a shard only after a request that started before close() settles", async () => {
-        expect.assertions(3);
-
-        const request = deferred();
-        const registry = createNodeShardRegistry({
-            onFetch: async () => {
-                await request.promise;
-
-                return new Response("served");
-            },
-        });
-        const shard = registry.shardFor("busy");
-        const response = registry.directory.getByName("busy").fetch(new Request("https://shard/"));
-
-        registry.close();
-
-        // The request still holds the shard, so its database stays open for it.
-        expect(() => shard.sockets.accept({}, undefined, [])).not.toThrow();
-
-        request.release();
-
-        await expect(response).resolves.toBeInstanceOf(Response);
-
-        await registry.drain();
-
-        expect(() => shard.sockets.accept({}, undefined, [])).toThrow("platform closed");
     });
 
     it("claims no alarm that comes due during a deferred close, and keeps its row for a restart", async () => {

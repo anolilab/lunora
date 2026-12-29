@@ -1086,5 +1086,5 @@ const createAuthJurisdictionMove = (post: (side: MoveSide, body: Row) => Promise
     };
 };
 
-export type { AuthJurisdictionMove, AuthMoveResult, AuthMoveTableReport, MoveOrder, MoveSide };
-export { createAuthJurisdictionMove, handleMoveRequest, MAX_PAGES_PER_CALL, MOVE_PATH, PAGE_ROWS };
+export type { AuthJurisdictionMove, AuthMoveResult, AuthMoveTableReport, MoveOrder };
+export { createAuthJurisdictionMove, handleMoveRequest, MOVE_PATH };

@@ -1,24 +1,16 @@
+import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { readCallSiteCallers } from "../call-site-scope";
 import type { AdvisorProcedureProtection } from "../procedure-protections";
 import type { Finding } from "../types";
-import { coverageFromScore, gradeFromScore, procedureWeight, projectWeight, scoreGlobal, scoreProcedure, weightFor, worstLevel } from "./score";
+import { coverageFromScore, DEFAULT_WEIGHT_BY_LEVEL, gradeFromScore, procedureWeight, projectWeight, scoreGlobal, scoreProcedure, worstLevel } from "./score";
 import classifySensitivity from "./sensitivity";
 import type { AdvisorMap, CheckResult, Coverage, MapSummary, ProcedureScore, ProjectScore } from "./types";
 
 /**
- * Codepoint ordering. `localeCompare` would sort by the host's `LANG`/`LC_ALL`,
- * so the same repo scored on a Danish-locale runner emits a different row order
- * than an `en_US` one — the committed artifact would churn and a
- * `git diff --exit-code` gate would fail for no reason. Ordering must be a
- * property of the data, not the machine.
+ * Code-unit ordering, public as `byCodepoint`. `localeCompare` would sort by the host's `LANG`/`LC_ALL`,
+ * so the committed artifact would churn between runners and a `git diff --exit-code` gate would fail.
  */
-const byCodepoint = (a: string, b: string): number => {
-    if (a === b) {
-        return 0;
-    }
-
-    return a < b ? -1 : 1;
-};
+const byCodepoint: (a: string, b: string) => number = compareCodeUnits;
 
 /** Order checks deterministically so a committed baseline diffs cleanly. */
 const byName = (a: CheckResult, b: CheckResult): number => byCodepoint(a.name, b.name);
@@ -78,7 +70,7 @@ const attributeFindings = (
         const buckets = owners.length === 0 ? [projectChecks] : owners;
 
         for (const bucket of buckets) {
-            bucket.set(finding.name, foldCheck(bucket.get(finding.name), finding.level, finding.name, weightFor(finding.level)));
+            bucket.set(finding.name, foldCheck(bucket.get(finding.name), finding.level, finding.name, DEFAULT_WEIGHT_BY_LEVEL[finding.level]));
         }
     }
 

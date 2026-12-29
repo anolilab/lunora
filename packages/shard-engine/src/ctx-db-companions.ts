@@ -343,13 +343,12 @@ const syncRankIndexEntry = (
 /**
  * The DO-writer locals the companion-maintenance cluster needs. The factory
  * (`createShardCtxDb`) builds one of these and threads it into
- * {@link createCompanionSync}, replacing what was previously closure capture so
- * the cluster is a pure function of its dependencies.
+ * {@link createCompanionSync}, so the cluster is a pure function of its
+ * dependencies.
  */
 interface CompanionSyncDeps {
     /** Broadcast a write delta to live (hibernated) WebSocket subscribers. */
     broadcast: (delta: MutationDelta) => void;
-    /** Invalidate reactive-cache entries that read `(table, id)` / the table's scan bucket. */
 
     /**
      * Index positions a row occupies. Supplied by `ctx-db` (the only layer that
@@ -359,6 +358,8 @@ interface CompanionSyncDeps {
     indexKeysFor: (table: string, document?: Record<string, unknown>) => ReadonlyArray<{ index: string; key: string }> | undefined;
 
     /**
+     * Invalidate reactive-cache entries that read `(table, id)` / the table's scan bucket.
+     *
      * `document` is the row's post-write image, used to derive the index
      * positions it occupies so only the range dependencies covering those
      * positions are invalidated. Omit it and every range on the table is
@@ -613,38 +614,7 @@ const createCompanionSync = (deps: CompanionSyncDeps): CompanionSync => {
             return;
         }
 
-        if (op === "count") {
-            // The +1/−1 steps can collapse to a single delta per group.
-            for (const [record, delta] of [
-                [removes, -1],
-                [adds, 1],
-            ] as const) {
-                if (!record) {
-                    continue;
-                }
-
-                const encoded = encodeAggregateKey(index.by ?? [], record);
-
-                runDrizzle(
-                    sql,
-                    aggUpsertSql(
-                        aggTable,
-                        encoded,
-                        delta,
-                        delta,
-                        dsql`${AGG_VALUE} = ${AGG_VALUE} + excluded.${AGG_VALUE}, ${AGG_COUNT} = ${AGG_COUNT} + excluded.${AGG_COUNT}`,
-                    ),
-                );
-            }
-
-            if (removes) {
-                pruneIfEmpty(encodeAggregateKey(index.by ?? [], removes));
-            }
-
-            return;
-        }
-
-        if (op === "sum" || op === "avg") {
+        if (op === "count" || op === "sum" || op === "avg") {
             for (const [record, sign] of [
                 [removes, -1],
                 [adds, 1],
@@ -653,7 +623,8 @@ const createCompanionSync = (deps: CompanionSyncDeps): CompanionSync => {
                     continue;
                 }
 
-                const numeric = coerceAggregateNumber(record[field]);
+                // `count` tallies rows, so `__value__` mirrors `__count__`.
+                const numeric = op === "count" ? 1 : coerceAggregateNumber(record[field]);
 
                 if (numeric === undefined) {
                     continue;

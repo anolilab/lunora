@@ -23,7 +23,7 @@
  */
 import matchesMetadataFilter from "./metadata-filter";
 import type { RagSqlExec } from "./sql";
-import { assertSafeIdentifier, cosineSimilarity, inListBatches, placeholderList, readJsonColumn } from "./sql";
+import { assertSafeIdentifier, cosineSimilarity, inListBatches, namespaceKey, placeholderList, readJsonColumn, SQL_NULL } from "./sql";
 import type { SqliteVecIndex } from "./sqlite-vec-index";
 import { MAX_K, sqliteVecIndex } from "./sqlite-vec-index";
 import type { RagVectorMatch, RagVectorMatches, RagVectorQueryInput, RagVectorRecord, RagVectorUpsertInput } from "./types";
@@ -91,18 +91,6 @@ const MAX_TOP_K = 100;
  * back to the exact scan, so a selective filter never silently under-returns.
  */
 const OVER_FETCH_FACTORS = [4, 16] as const;
-
-/**
- * The value bound for a SQL NULL. `null` is not interchangeable with
- * `undefined` here — drivers bind `undefined` as "no parameter" or reject it
- * outright, so this is the one place the codebase's no-`null` rule does not
- * apply.
- */
-// eslint-disable-next-line unicorn/no-null -- a SQL NULL binding; `undefined` is not accepted by the drivers
-const SQL_NULL = null;
-
-/** `undefined` and `""` are the same namespace — the un-namespaced one. */
-const namespaceKey = (namespace: string | undefined): string => namespace ?? "";
 
 const sqliteVectorStore = (options: SqliteVectorStoreOptions): RagVectorStore => {
     if (typeof options.exec !== "function") {

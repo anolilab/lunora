@@ -651,23 +651,6 @@ interface RlsChain {
 const readChain = (database: RlsDatabase): RlsChain | undefined =>
     (database as unknown as Record<PropertyKey, unknown>)[RLS_CHAIN_SYMBOL] as RlsChain | undefined;
 
-/**
- * Collect a per-table map from a flat policy list. Order within each table
- * is preserved so the merge below honors author-declared precedence.
- */
-const indexByTable = <Context>(policies: ReadonlyArray<Policy<Context>>): Map<string, Policy<Context>[]> => {
-    const map = new Map<string, Policy<Context>[]>();
-
-    for (const policy of policies) {
-        const existing = map.get(policy.table) ?? [];
-
-        existing.push(policy);
-        map.set(policy.table, existing);
-    }
-
-    return map;
-};
-
 /** Forbids before grants, each group in list order: what a request evaluates, and the order an explanation reports. */
 const forbidsFirst = <T>(entries: ReadonlyArray<T>, policyOf: (entry: T) => { readonly effect?: "forbid" }): T[] => [
     ...entries.filter((entry) => policyOf(entry).effect === "forbid"),
@@ -838,6 +821,16 @@ const computeReadBaseWhere = <Context>(policies: ReadonlyArray<Policy<Context>>,
     return { AND: [granted, ...exclusions] };
 };
 
+/** Write policies are evaluated in memory, which cannot fetch the child rows a relation predicate needs. */
+const assertNoRelationPredicate = (decision: WhereInput): void => {
+    if (containsRelationPredicate(decision)) {
+        throw new LunoraError(
+            "RELATION_PREDICATE_UNSUPPORTED",
+            "relation predicates are not supported in write policies; use a read policy or a flat column check",
+        );
+    }
+};
+
 /**
  * WITH-CHECK pass for a single policy whose USING (pre-image) decision passed
  * with `true`, or abstained (`undefined`), where a refused post-image still
@@ -863,12 +856,7 @@ const satisfiesPostImage = <Context>(policy: Policy<Context>, context: PolicyCon
         return false;
     }
 
-    if (containsRelationPredicate(postDecision)) {
-        throw new LunoraError(
-            "RELATION_PREDICATE_UNSUPPORTED",
-            "relation predicates are not supported in write policies; use a read policy or a flat column check",
-        );
-    }
+    assertNoRelationPredicate(postDecision);
 
     return matchesWhere(nextRow, postDecision);
 };
@@ -888,12 +876,7 @@ const forbidRefuses = (decision: ReturnType<Policy["when"]>, row: Record<string,
         return false;
     }
 
-    if (containsRelationPredicate(decision)) {
-        throw new LunoraError(
-            "RELATION_PREDICATE_UNSUPPORTED",
-            "relation predicates are not supported in write policies; use a read policy or a flat column check",
-        );
-    }
+    assertNoRelationPredicate(decision);
 
     assertForbidPredicate(decision);
 
@@ -945,14 +928,7 @@ const evaluateWritePolicy = <Context>(policy: Policy<Context>, context: PolicyCo
         return false;
     }
 
-    // Relation-crossing predicates need a child fetch the in-memory evaluator
-    // can't perform — reject loudly instead of silently denying.
-    if (containsRelationPredicate(decision)) {
-        throw new LunoraError(
-            "RELATION_PREDICATE_UNSUPPORTED",
-            "relation predicates are not supported in write policies; use a read policy or a flat column check",
-        );
-    }
+    assertNoRelationPredicate(decision);
 
     // WhereInput predicate — the row qualifies only if it matches. Without a
     // row to evaluate against we deny (safer default; in practice the wrapper
@@ -1725,12 +1701,8 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
         const nextRow = computeNextRow ? computeNextRow(located.row) : undefined;
 
         if (!allowsWrite(located.tableName, op, located.row, nextRow)) {
-            // Reject the denied write with FORBIDDEN — the intended, tested
-            // contract for an authorized-but-policy-denied mutation. SECURITY:
-            // do NOT interpolate the owning table name into the message (it was
-            // formerly `${op} on "${located.tableName}" denied by policy`) — an
-            // attacker holding a candidate id could otherwise learn which table
-            // a hidden record lives in. The generic message is table-agnostic.
+            // SECURITY: the message must not name the owning table, or a caller holding a candidate id
+            // learns which table a hidden record lives in.
             throw new LunoraError("FORBIDDEN", `${op} denied by policy`);
         }
 
@@ -2065,9 +2037,8 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                 ...(Number.isFinite(cap) ? { limit: cap + 1 } : {}),
                 relationBaseWhere: relationReadFilter,
             });
-            const ids = resolved.page.map((row) => String(row["_id"]));
 
-            assertWithinBatchCap(ids.length, cap, "deleteWhere", batchLimitError);
+            assertWithinBatchCap(resolved.page.length, cap, "deleteWhere", batchLimitError);
 
             return { deleted: await deleteReadRows(tableName, resolved.page, undefined, where) };
         },
@@ -2684,13 +2655,8 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
     // flat `ctx.db.findMany("<nonPolicyTable>", …)` form was guarded the whole
     // time, so only the idiomatic form leaked.
     //
-    // The old exemption was justified on the grounds that a `.global()` table's
-    // entry is bound to the D1 `globalDb` writer and re-binding it would query
-    // the wrong backend. That premise is false: `packages/codegen/src/emit/shard.ts`
-    // binds every table's facade through the one shard ctx-db, `.global()`
-    // included, precisely because `createShardCtxDb` routes global ops to D1
-    // internally and stamps the subscription hooks — binding a global facade
-    // straight to `globalDb` would skip both. There is no wrong backend here.
+    // `.global()` entries are re-bound too: `createShardCtxDb` routes global ops to D1 itself and stamps
+    // the subscription hooks, so binding one straight to `globalDb` would skip both.
     //
     // Gated on there being any policy at all, so an `rls([])` chain still leaves
     // the runtime's own bindings untouched.
@@ -2751,25 +2717,12 @@ const resolveCan = (
 };
 
 /**
- * The identity claim that carries a request's role labels.
- *
- * Roles have exactly ONE source: the `roles` claim on the identity that
- * `WorkerOptions.resolveIdentity` returned (`@lunora/runtime`'s
- * `ResolvedIdentity` forwards every non-`userId` key verbatim, and
- * `defineIdentity(...)` validates them at the worker's trust boundary before
- * they become `ctx.auth`). There is no second, context-level `roles` field to
- * disagree with it — see {@link AuthLike}.
- */
-
-/**
  * The identity claims that carry role labels, in precedence order.
  *
  * Both, not just `roles`. `@lunora/auth` mirrors better-auth's `admin()` plugin,
  * which stores a multi-role value comma-joined in a SINGULAR `role` column
  * (`serializeRole`) — so an app forwarding its user record verbatim produces a
- * `role` claim and no `roles` claim at all. Reading only the plural name meant
- * the framework's own auth stack resolved to no roles, which is the shape of
- * "documented feature nothing can reach".
+ * `role` claim and no `roles` claim at all.
  */
 const IDENTITY_ROLES_CLAIMS = ["roles", "role"] as const;
 
@@ -2892,7 +2845,7 @@ const rls = <Context extends RlsContextIn = RlsContextIn>(
     // carried alongside steps declared by other `rls()` calls with their own
     // context types — the same erasure `tagRlsMiddleware` stores.
     const erased = policies as ReadonlyArray<Policy>;
-    const perTable = indexByTable(erased);
+    const perTable = Map.groupBy(erased, (policy) => policy.table);
     const rolePermissions = indexRolePermissions(options.roles);
     // The writer shares one map per schema, so one successful check covers every later request on it.
     const checkedAgainst = new WeakSet<object>();
@@ -2994,8 +2947,3 @@ export {
     resolvePolicyAuth,
 };
 export type { AuthLike };
-
-// `matchesWhere` moved to `./where-match` (the declared JS twin of the SQL
-// compiler); re-exported here so the harness and the sibling middlewares keep a
-// single import site for the primitives.
-export { matchesWhere } from "./where-match";

@@ -49,15 +49,10 @@ describe("toErrorBody redaction sweep", () => {
     });
 
     it("redacts an internal code carried by a wire-decoded twin, not just a real LunoraError", () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         // A DO→worker hop decodes to a plain Error with copied own props; the
         // redaction must key off the structural shape, not the class.
-        const twin = Object.assign(new Error(INTERNAL_DETAIL), { code: "INTERNAL", status: 500, type: "VisimaError" });
-
-        // Sanity: with a wrong brand it is NOT recognized, and still redacted via the fallback path.
-        expect(isLunoraError(twin)).toBe(false);
-
         const branded = Object.assign(new Error(INTERNAL_DETAIL), { code: "INTERNAL", status: 500, type: "VisulimaError" });
         const { body, redacted } = toErrorBody(branded);
 

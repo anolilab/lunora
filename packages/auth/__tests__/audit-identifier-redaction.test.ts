@@ -6,17 +6,7 @@ import type { AppendAuthAuditEntry } from "../src/audit";
 import { appendAuthAuditEntry, readAuthAuditLog } from "../src/audit";
 import { buildAuditEntry } from "../src/audit-hooks";
 import type { SqlExecutor } from "../src/sql-store";
-
-const executorFor = (database: DatabaseSync): SqlExecutor => {
-    return {
-        all: (sql, parameters) => Promise.resolve(database.prepare(sql).all(...(parameters as never[])) as Record<string, unknown>[]),
-        run: (sql, parameters) => {
-            database.prepare(sql).run(...(parameters as never[]));
-
-            return Promise.resolve();
-        },
-    };
-};
+import { executorFor } from "./helpers/sqlite-auth-db";
 
 let database: DatabaseSync;
 let executor: SqlExecutor;

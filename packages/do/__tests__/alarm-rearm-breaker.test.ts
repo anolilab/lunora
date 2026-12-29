@@ -329,7 +329,7 @@ describe("alarm re-arm breaker", () => {
 
     describe("a refusal leaves a recovery wake one window out", () => {
         it("arms exactly one recovery wake, at one window plus one millisecond, when the budget is spent", async () => {
-            expect.assertions(3);
+            expect.assertions(2);
 
             vi.spyOn(console, "error").mockImplementation(() => undefined);
             fillWindow(NOW);
@@ -339,7 +339,6 @@ describe("alarm re-arm breaker", () => {
             // One refused tick, one recovery arm. Nothing else is armed.
             expect(armed).toStrictEqual([recoveryWakeAt(NOW)]);
             expect(slot).toBe(NOW + WINDOW + 1);
-            expect(recoveryWakeAt(NOW)).toBe(NOW + WINDOW + 1);
         });
 
         it("keeps an earlier pending alarm rather than pushing it later on a refused cold start", async () => {

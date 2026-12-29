@@ -2,8 +2,9 @@ import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createSqlCtxDb } from "../src/ctx-db";
-import type { SqlCtxExec } from "../src/sql-exec";
-import { createSqliteBatchHarness, createSqliteHarness, makeSqliteDialect } from "./_helpers/sqlite";
+import col from "./_helpers/col";
+import type { Harness } from "./_helpers/sqlite";
+import { makeSqliteDialect, routes } from "./_helpers/sqlite";
 
 /**
  * Which indexes a `.global()` migration may drop is decided by a persisted ledger of the indexes the framework created,
@@ -13,10 +14,6 @@ import { createSqliteBatchHarness, createSqliteHarness, makeSqliteDialect } from
 const LEDGER = "__lunora_framework_indexes";
 const dialect = makeSqliteDialect();
 
-const column = (kind: string, extra: Record<string, unknown> = {}): ValidatorLike => {
-    return { _meta: { column: { notNull: true, ...extra } }, kind };
-};
-
 const global = (
     tableName: string,
     shape: Record<string, ValidatorLike>,
@@ -24,18 +21,8 @@ const global = (
     rankIndexes: unknown[] = [],
 ): SchemaLike => ({ tables: { [tableName]: { indexes, rankIndexes, shape, shardMode: { kind: "global" } } } }) as never;
 
-const plain = global("notes", { slug: column("string") });
-const withIndex = (name: string): SchemaLike => global("notes", { slug: column("string") }, [{ fields: ["slug"], name, unique: false }]);
-
-interface Harness {
-    close: () => void;
-    exec: SqlCtxExec;
-}
-
-const routes: [string, () => Harness][] = [
-    ["statement by statement", createSqliteHarness],
-    ["batched", createSqliteBatchHarness],
-];
+const plain = global("notes", { slug: col("string") });
+const withIndex = (name: string): SchemaLike => global("notes", { slug: col("string") }, [{ fields: ["slug"], name, unique: false }]);
 
 let harness: Harness;
 
@@ -123,9 +110,9 @@ describe.each(routes)("global framework index ownership (%s)", (route, makeHarne
     it("drops a unique index after the table name changed only in case", async () => {
         expect.assertions(2);
 
-        await migrate(global("notes", { slug: column("string", { unique: true }) }));
+        await migrate(global("notes", { slug: col("string", { unique: true }) }));
 
-        const writer = await migrate(global("Notes", { slug: column("string") }), "Notes");
+        const writer = await migrate(global("Notes", { slug: col("string") }), "Notes");
 
         await expect(indexNames().then((names) => names.filter((name) => name.endsWith("_unique_slug")))).resolves.toStrictEqual([]);
 
@@ -137,12 +124,12 @@ describe.each(routes)("global framework index ownership (%s)", (route, makeHarne
     it("refuses a unique index over duplicate rows under the code that names the fix", async () => {
         expect.assertions(1);
 
-        const writer = await migrate(global("notes", { slug: column("string") }));
+        const writer = await migrate(global("notes", { slug: col("string") }));
 
         await writer.insert("notes", { slug: "dup" });
         await writer.insert("notes", { slug: "dup" });
 
-        await expect(migrate(global("notes", { slug: column("string") }, [{ fields: ["slug"], name: "by_slug", unique: true }]))).rejects.toMatchObject({
+        await expect(migrate(global("notes", { slug: col("string") }, [{ fields: ["slug"], name: "by_slug", unique: true }]))).rejects.toMatchObject({
             code: "UNIQUE_INDEX_DUPLICATES",
         });
     });
@@ -155,12 +142,12 @@ describe.each(routes)("global framework index ownership (%s)", (route, makeHarne
         const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
         try {
-            const writer = await migrate(global(table, { slug: column("string") }), table);
+            const writer = await migrate(global(table, { slug: col("string") }), table);
 
             await writer.insert(table, { slug: "dup" });
             await writer.insert(table, { slug: "dup" });
 
-            const blocked = global(table, { slug: column("string") }, [{ fields: ["slug"], name: "by_slug", unique: true }]);
+            const blocked = global(table, { slug: col("string") }, [{ fields: ["slug"], name: "by_slug", unique: true }]);
 
             await expect(migrate(blocked, table)).rejects.toMatchObject({ code: "UNIQUE_INDEX_DUPLICATES" });
             await expect(migrate(blocked, table)).rejects.toMatchObject({ code: "UNIQUE_INDEX_DUPLICATES" });
@@ -174,7 +161,7 @@ describe.each(routes)("global framework index ownership (%s)", (route, makeHarne
     it("rebuilds a unique index that gained a column after the table name changed only in case", async () => {
         expect.assertions(2);
 
-        const shape = { body: column("string"), slug: column("string") };
+        const shape = { body: col("string"), slug: col("string") };
 
         await migrate(global("notes", shape, [{ fields: ["slug"], name: "by_slug", unique: true }]));
 
@@ -190,7 +177,7 @@ describe.each(routes)("global framework index ownership (%s)", (route, makeHarne
     it("drops a unique index declared on `_creationTime` once the declaration is removed", async () => {
         expect.assertions(2);
 
-        await migrate(global("notes", { slug: column("string") }, [{ fields: ["_creationTime"], name: "by_time", unique: true }]));
+        await migrate(global("notes", { slug: col("string") }, [{ fields: ["_creationTime"], name: "by_time", unique: true }]));
 
         const writer = await migrate(plain);
 

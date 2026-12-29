@@ -6,20 +6,8 @@ import { createAuth } from "../src/create-auth";
 import { organization } from "../src/plugins";
 
 /**
- * Round-trip behaviour for the organization/team surface of `createAuthAdmin`
- * (`packages/auth/src/admin.ts`), exercised against the real better-auth
- * runtime on an in-memory adapter (no mocks). This is a sibling to
- * `admin.behaviour.test.ts` — split out because the org/team method group is
- * large enough on its own to blow past that file's line budget — and mirrors
- * its conventions (`expect.assertions(n)`, no mocked adapter, no `.js`
- * extensions).
- *
- * These methods back the Studio's org-management UI through admin-token-gated
- * runtime routes and talk to better-auth's raw `adapter` directly (bypassing
- * the organization plugin's own session-gated endpoints — see the "Trust
- * model" note on `createAuthAdmin`), so there is no session/cookie dance here:
- * every call is made directly against `adminApi`, the same way the runtime
- * calls it.
+ * The organization/team surface of `createAuthAdmin` against a real better-auth instance. These methods are admin-token-gated and
+ * write through the raw `adapter`, bypassing the organization plugin's session-gated endpoints, so no session setup is needed.
  */
 
 const SECRET = "x".repeat(32);
@@ -57,7 +45,7 @@ describe("createAuthAdmin — organizations", () => {
         adminApi = createAuthAdmin(auth);
     });
 
-    it("createOrganization creates the org row and seeds an owner member (Step 1 smoke test)", async () => {
+    it("createOrganization creates the org row and seeds an owner member", async () => {
         expect.assertions(5);
 
         const ownerId = await createUserRow(adminApi, "owner@example.com", "Owner");
@@ -108,34 +96,8 @@ describe("createAuthAdmin — organizations", () => {
         expect(database["member"]).toStrictEqual([expect.objectContaining({ id: member.id, role: "member" })]);
     });
 
-    it('addMember defaults the role to "member" when omitted', async () => {
-        expect.assertions(1);
-
-        const org = await adminApi.createOrganization({ name: "Gamma" });
-        const userId = await createUserRow(adminApi, "gamma-member@example.com", "GammaMember");
-
-        const member = await adminApi.addMember({ organizationId: org.id, userId });
-
-        expect(member.role).toBe("member");
-    });
-
-    // NOTE (see plan 123 NOTES): the memory adapter has no FK enforcement, so
-    // addMember against a nonexistent organizationId silently creates an
-    // orphaned member row rather than throwing. This test pins that *observed*
-    // behavior; it is not asserting the API should behave this way.
-    it("addMember against a nonexistent organization id creates an orphan member row", async () => {
-        expect.assertions(2);
-
-        const userId = await createUserRow(adminApi, "orphan@example.com", "Orphan");
-
-        const member = await adminApi.addMember({ organizationId: "does-not-exist", userId });
-
-        expect(member.organizationId).toBe("does-not-exist");
-        expect((database["member"] as { id: string }[]).some((row) => row.id === member.id)).toBe(true);
-    });
-
     it("updateMemberRole updates exactly the addressed member and leaves others untouched", async () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         const org = await adminApi.createOrganization({ name: "Delta" });
         const userA = await createUserRow(adminApi, "a@example.com", "A");
@@ -152,7 +114,6 @@ describe("createAuthAdmin — organizations", () => {
         const rowB = rows.find((row) => row.id === memberB.id);
 
         expect(rowA?.role).toBe("admin");
-        expect(rowB?.role).toBe("member");
         expect(rowB).toMatchObject({ id: memberB.id, role: "member", userId: userB });
     });
 
@@ -343,10 +304,7 @@ describe("createAuthAdmin — teams & org roles", () => {
     let auth: any;
     let adminApi: ReturnType<typeof createAuthAdmin>;
 
-    // Teams and dynamic access control (custom org roles) aren't enabled by
-    // the base `organization()` config used above or in
-    // `plugins.behaviour.test.ts` — enable both locally, scoped to this
-    // describe only, per plan 123 Step 3.
+    // Teams and dynamic access control (custom org roles) are off in the base `organization()` config, so enable both here.
     beforeEach(() => {
         database = {
             account: [],

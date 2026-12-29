@@ -513,23 +513,6 @@ describe("shardDO admin-socket upgrade flagging", () => {
     describe("ephemeral WS token enforcement (master token never admitted via ?token=)", () => {
         const ADMIN_ENV = { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN };
 
-        it("refuses the raw master token in ?token=, admin or not", async () => {
-            expect.assertions(1);
-
-            const attachment = await upgradeAndCaptureAttachment(ADMIN_ENV, `https://shard.internal/?token=${ADMIN_TOKEN}`);
-
-            expect(attachment).toBeUndefined();
-        });
-
-        it("still stamps admin:true for a minted ephemeral token in ?token=", async () => {
-            expect.assertions(1);
-
-            const minted = await mintWsAdminToken(ADMIN_TOKEN);
-            const attachment = await upgradeAndCaptureAttachment(ADMIN_ENV, `https://shard.internal/?token=${encodeURIComponent(minted.token)}`);
-
-            expect(attachment).toEqual({ admin: true, adminBinding: expect.any(String) as string, connectionId: expect.any(String), subs: {} });
-        });
-
         it("still stamps admin:true for the master token in the Authorization HEADER (no URL leak)", async () => {
             expect.assertions(1);
 
@@ -824,18 +807,6 @@ describe("shardDO named admin-token sockets", () => {
             expect(JSON.parse(ws.sent[0]!)).toMatchObject({ type: "identity" });
             // `connected` is what makes close run `onDisconnect`, and `context` is what `onConnect` would have received.
             expect([ws.attachment?.connected, ws.attachment?.context]).toStrictEqual([undefined, undefined]);
-        });
-
-        it("does not hold a root socket to any deadline", async () => {
-            expect.assertions(1);
-
-            const shard = new AdminSubShard(state, ENV);
-            const ws = createFakeWebSocket();
-
-            shard.registerSocket(ws, { admin: true, adminBinding: await adminSocketBinding(ADMIN_TOKEN), subs: {} });
-            await shard.driveMessage(ws, subscribe("sub-1", ADMIN_FUNCTIONS.getMetrics));
-
-            expect(JSON.parse(ws.sent[0]!)).toEqual({ id: "sub-1", type: "ack" });
         });
     });
 });

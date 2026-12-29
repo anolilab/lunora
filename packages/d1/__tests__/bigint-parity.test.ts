@@ -1,31 +1,20 @@
 import { DatabaseSync } from "node:sqlite";
 
-import type { DatabaseWriterLike, SchemaLike, SqlCursor, SqlExec, ValidatorLike } from "@lunora/shard-engine";
+import type { DatabaseWriterLike, SchemaLike, ValidatorLike } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createD1CtxDb as createD1ContextDatabase } from "../src/d1-ctx-db";
 import { createD1Exec } from "./_helpers/node-sqlite-d1";
+import shardExec from "./_helpers/shard-exec";
 
 /**
  * The `v.bigint()` ordering gate.
  *
- * Neither engine can hold a full-range integer natively, so both store a text
- * form — and the obvious one, plain decimal, is exact for `=` and wrong for
- * everything else: `"9"` sorts after `"10"`, so a range filter, an `ORDER BY`, a
- * page cursor and `MIN`/`MAX` all returned the wrong rows. `where: { n: { gt: 9n } }`
- * came back EMPTY while `10n` and `100n` sat in the table — fail-closed and
- * silent, which is why five audit rounds walked past it.
- *
- * The shard plane fixed this with an order-preserving key (`sql-projection.ts`);
- * the `.global()` plane kept `value.toString()`. Every case below runs the
- * identical rows through both and asserts the two answers are equal — the only
- * thing that holds "same query, same rows, whichever plane stores them" — and
- * pins the expected order by hand so three engines cannot agree on one wrong
- * answer.
- *
- * The pre-existing cross-plane gate (`search-parity.test.ts`) compares string
- * search only, which is exactly the hole this fills.
+ * Neither engine holds a full-range integer natively, so both store text, and plain decimal is exact for `=` but
+ * wrong for ordering (`"9"` sorts after `"10"`): range filters, `ORDER BY`, page cursors and `MIN`/`MAX` need an
+ * order-preserving key. Every case runs identical rows through the shard and `.global()` planes and asserts they
+ * agree, with the expected order pinned by hand so engines cannot agree on one wrong answer.
  */
 
 /** Values chosen so decimal-text order and numeric order disagree on every pair that matters. */
@@ -65,31 +54,6 @@ const globalSchema: SchemaLike = {
 
 let shardHarness: DatabaseSync;
 let globalHarness: ReturnType<typeof createD1Exec>;
-
-/** The DO store's synchronous `SqlExec` over `node:sqlite` (restated, as `search-parity.test.ts` does). */
-const shardExec = (database: DatabaseSync): SqlExec => {
-    return {
-        exec: <Row = Record<string, unknown>>(query: string, ...parameters: unknown[]): SqlCursor<Row> => {
-            const rows = database.prepare(query).all(...(parameters as never[])) as Row[];
-
-            return {
-                one() {
-                    if (rows.length !== 1) {
-                        throw new Error(`expected exactly one row, received ${String(rows.length)}`);
-                    }
-
-                    return rows[0]!;
-                },
-                [Symbol.iterator]() {
-                    return rows[Symbol.iterator]();
-                },
-                toArray() {
-                    return rows;
-                },
-            };
-        },
-    };
-};
 
 const clockFrom = (): (() => number) => {
     let now = 1_700_000_000_000;

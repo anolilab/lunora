@@ -9,21 +9,17 @@
  * `GET /_lunora/health/ready` is the readiness gate: it runs only the readiness
  * checks, which a load balancer polls to decide whether to route traffic.
  *
- * The registry itself is `@visulima/health-check`'s `HealthCheck` class — a pure,
- * dependency-free scheduler (`addChecker` / `getReport` / `isLive`) that is
- * edge-safe on workerd. Its bundled Node checkers (disk/dns/ping/memory) are NOT
- * imported; Lunora ships its own edge-safe binding probes instead.
- *
  * Security posture (plan 177 exit criteria): the body leaks NO secrets or PII. A
  * probe returns only a boolean and a message string the runtime controls — never
  * an env value, connection string, or binding name from user config. In the
  * default `"public"` posture the per-check `message` is omitted entirely AND the
  * check `name` is reduced to its probe kind (`d1`, `r2`, …) so the operator's
- * real binding keys never reach an unauthenticated caller (see `buildBody`); in
+ * real binding keys never reach an unauthenticated caller (see `redactCheckName`); in
  * the `"admin"` posture the endpoint is bearer-gated AND the (still
  * runtime-authored) messages plus the full `kind:key` names are included to aid
  * an operator.
  */
+import { compareCodeUnits } from "../../../shared/compare-code-units";
 import { LunoraError } from "./errors";
 import { methodGuard } from "./method-guard";
 import type { ShardNamespaceLike } from "./resolve-shard";
@@ -205,20 +201,6 @@ const buildRegistry = (probes: ReadonlyArray<HealthProbe>): { criticalNames: Set
 };
 
 /**
- * Assemble the sanitised response body from a registry report. In the `public`
- * posture two things are redacted: the per-check `message` is dropped (only name
- * + up/down survive), and the check `name` is reduced to its probe KIND — the
- * name prefix up to the first `:` (`d1`, `r2`, `queue`, …) with a `#n`
- * disambiguator when a kind repeats. This keeps the operator's real binding keys
- * (`d1:BILLING_LEGACY`, `queue:PII_EXPORT`) out of an unauthenticated response,
- * where they would otherwise leak internal systems / environments / tenant
- * structure. The `admin` posture keeps the full `kind:key` names (Studio and
- * operators depend on their readability). The overall `status` is `unhealthy`
- * when any CRITICAL check is down (drives the `503`), `degraded` when only
- * non-critical checks are down, else `healthy`.
- */
-
-/**
  * Public-posture name redaction: reduce a check name to its probe KIND — the part
  * before the first `:`. Auto-detected probes are `kind:key`, so this yields `d1`,
  * `r2`, … A custom probe name lacking a `:` (e.g. an operator-supplied
@@ -249,6 +231,7 @@ const overallStatus = (anyCriticalDown: boolean, anyDown: boolean): HealthBody["
     return "healthy";
 };
 
+/** Assemble the sanitised response body from a registry report. */
 const buildBody = (
     report: Record<string, { health: { healthy: boolean; message?: string } }>,
     criticalNames: Set<string>,
@@ -282,15 +265,8 @@ const buildBody = (
         });
     }
 
-    // Stable ordering so a contract/snapshot never flakes on registry iteration
-    // order. By UTF-16 CODE UNIT, not `localeCompare` — for the reason
-    // `shared/rest-surface.ts` and `shared/schema-snapshot.ts`'s `sortKeys` both
-    // spell out: `localeCompare` resolves against the runtime's default locale and
-    // ICU version, so it is not stable across machines, which is the one property
-    // the comment above claims. The names here carry `:` and `#`
-    // (`d1`, `d1#2`, `durable-object:default`) — exactly where collation and
-    // code-unit order diverge.
-    checks.sort((a, b) => (a.name < b.name ? -1 : Number(a.name > b.name)));
+    // Code-unit order, so the response does not depend on registry iteration or the machine's locale.
+    checks.sort((a, b) => compareCodeUnits(a.name, b.name));
 
     return {
         anyCriticalDown,

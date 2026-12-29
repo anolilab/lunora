@@ -2,7 +2,7 @@ import type { FunctionDescriptor, FunctionReference } from "@lunora/client";
 import type { LunoraAdminClient } from "@lunora/client/admin";
 import { LunoraError } from "@lunora/errors";
 import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
-import { decodeWire, encodeWire } from "@lunora/wire";
+import { decodeWire, encodeWire, isPlainObject } from "@lunora/wire";
 
 import { callErrorTool, ERROR_TOOL_DEFINITIONS, ERROR_TOOL_NAMES } from "./error-tools";
 import { callObservabilityTool, OBSERVABILITY_TOOL_DEFINITIONS, OBSERVABILITY_TOOL_NAMES } from "./observability-tools";
@@ -13,21 +13,8 @@ import type { ToolDefinition, ToolInputSchema, ToolResult } from "./tool-types";
 import type { HumanApproval } from "./write-confirmation";
 import { confirmWrite, readConfirmation, WRITE_CONFIRMATION_PROPERTIES } from "./write-confirmation";
 
-/**
- * The tool surface this MCP server exposes, and the router in front of it. Each
- * tool maps onto a method the `LunoraAdminClient` already provides, so an AI agent
- * can introspect a deployment (functions, global tables) and invoke its
- * functions over HTTP RPC.
- *
- * The surface is a TABLE of families ({@link TOOL_FAMILIES}), each one a
- * `{ definitions, names, call, gate? }` record. {@link toolDefinitions} is a
- * flatMap over the enabled families and {@link callTool} is "find the owning
- * family, check its gate, dispatch" — so a new family is one table row rather
- * than a name-set check plus a switch case plus a second gate check.
- *
- * Definitions and dispatch live here — separate from the server wiring — so the
- * behaviour is unit-testable against a mock client without driving a transport.
- */
+// Each tool maps onto a `LunoraAdminClient` method. Definitions and dispatch live here, apart from the
+// server wiring, so they are testable against a mock client without a transport.
 
 const RUN_INPUT_SCHEMA: ToolInputSchema = {
     properties: {
@@ -174,9 +161,6 @@ const readFunctionPath = (input: Record<string, unknown>): string => {
     return functionPath;
 };
 
-/** True for a JSON object (`{}`), excluding `null` and arrays (both are `typeof "object"`). */
-const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-
 /** A short human label for a rejected `args` value, for the error message. */
 const describeArgs = (value: unknown): string => (Array.isArray(value) ? "an array" : `a ${typeof value}`);
 
@@ -311,33 +295,6 @@ const assertRunnable = async (client: LunoraAdminClient, functionPath: string, e
 };
 
 /**
- * The confirmation handshake in front of one write. Returns the result to hand
- * back — the `action_required` proposal on an unconfirmed call, or a refusal
- * when the supplied digest does not verify — and `undefined` when the call is
- * confirmed and may execute. See `./write-confirmation`.
- *
- * Runs AFTER {@link assertRunnable}, so a proposal only ever describes a
- * function the deployment really exposes at the kind the tool claims: the
- * proposal a human reviews states that kind, and asking someone to approve a
- * call that would have failed anyway is worse than the error.
- */
-const screenWrite = async (
-    client: LunoraAdminClient,
-    tool: string,
-    kind: "action" | "mutation",
-    run: { args: Record<string, unknown>; functionPath: string; shardKey: string | undefined },
-    input: Record<string, unknown>,
-    sensitiveArgs: ReadonlyArray<string>,
-    approve: HumanApproval | undefined,
-): Promise<ToolResult | undefined> => {
-    const confirmation = readConfirmation(input);
-
-    const proposal = { ...run, idempotencyKey: confirmation.idempotencyKey, kind, tool };
-
-    return confirmWrite(client, proposal, sensitiveArgs, { approve, confirmation });
-};
-
-/**
  * The names of a function's `v.sensitive` arguments, from the discovery descriptor.
  * The proposal shows them masked, and the call is made through a sensitive reference
  * so the client never queues it offline.
@@ -397,7 +354,7 @@ const callReadOnlyTool = async (client: LunoraAdminClient, name: string, input: 
  * Dispatch a write tool.
  *
  * The `allowWrites` gate has already passed by the time this runs — it gates the
- * SURFACE. Each individual write additionally goes through {@link screenWrite}'s
+ * SURFACE. Each individual write additionally goes through {@link confirmWrite}'s
  * two-step confirmation here, so "this server may write" and "this write was
  * reviewed" stay separate questions.
  */
@@ -417,7 +374,12 @@ const callWriteTool = async (client: LunoraAdminClient, name: string, input: Rec
     const descriptor = await assertRunnable(client, functionPath, kind);
     const sensitiveArgs = sensitiveArgumentNamesOf(descriptor);
 
-    const gate = await screenWrite(client, name, kind, { args, functionPath, shardKey }, input, sensitiveArgs, approve);
+    // Runs AFTER `assertRunnable`, so a proposal only describes a function the deployment exposes at this
+    // kind: asking a person to approve a call that would fail anyway is worse than the error.
+    const confirmation = readConfirmation(input);
+    const proposal = { args, functionPath, idempotencyKey: confirmation.idempotencyKey, kind, shardKey, tool: name } as const;
+    // `action_required` on an unconfirmed call, a refusal on a bad digest, `undefined` when it may execute.
+    const gate = await confirmWrite(client, proposal, sensitiveArgs, { approve, confirmation });
 
     if (gate !== undefined) {
         return gate;
@@ -500,7 +462,7 @@ interface ToolFamily {
  */
 const TOOL_FAMILIES: ReadonlyArray<ToolFamily> = [
     { call: callReadOnlyTool, definitions: READ_ONLY_TOOL_DEFINITIONS, names: READ_ONLY_TOOL_NAMES },
-    { call: (_client, name, input) => callErrorTool(name, input), definitions: ERROR_TOOL_DEFINITIONS, names: ERROR_TOOL_NAMES },
+    { call: (_client, _name, input) => callErrorTool(input), definitions: ERROR_TOOL_DEFINITIONS, names: ERROR_TOOL_NAMES },
     {
         call: callRowReadTool,
         definitions: ROW_READ_TOOL_DEFINITIONS,

@@ -9,6 +9,7 @@ import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
+import { Icon } from "../../components/ui/icon";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
@@ -139,19 +140,7 @@ export const MigrationsPanel = ({ initialShardKey }: MigrationsPanelProps): Reac
             {rows !== null && rows.length === 0 && (
                 <EmptyState
                     description={t("Data migrations you run against this shard will be tracked here.")}
-                    icon={
-                        <svg
-                            aria-hidden="true"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={1.6}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="M4 12a8 8 0 0 1 13.7-5.6L20 8M20 4v4h-4M20 12a8 8 0 0 1-13.7 5.6L4 16m0 4v-4h4" />
-                        </svg>
-                    }
+                    icon={<Icon d="M4 12a8 8 0 0 1 13.7-5.6L20 8M20 4v4h-4M20 12a8 8 0 0 1-13.7 5.6L4 16m0 4v-4h4" />}
                     testId="mg-empty"
                     title={t("No migrations have run on this shard.")}
                 />
@@ -205,11 +194,7 @@ export const MigrationsPanel = ({ initialShardKey }: MigrationsPanelProps): Reac
                     />
                     <select
                         aria-label={t("Direction")}
-                        // Mirrors `Input`'s tokens (h-8, px-2.5, text-xs) rather
-                        // than hand-rolling its own: this select had drifted to
-                        // h-9/text-sm, so one row held three different control
-                        // heights. There is no Select primitive to import yet —
-                        // when there is, this should use it.
+                        // Mirrors `Input`'s tokens: there is no Select primitive.
                         className="flex h-8 rounded-md border border-input bg-transparent px-2.5 py-1 text-xs transition-colors outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50 dark:bg-input/30"
                         data-testid="mg-direction"
                         onChange={onDirectionChange}

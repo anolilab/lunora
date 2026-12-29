@@ -110,8 +110,6 @@ interface GridPaginationProps {
     readonly onPrevious: () => void;
     /** Current rows-per-page; enables the page-size selector + page-jump math when provided. */
     readonly pageSize?: number;
-    /** Rows-per-page choices for the selector (defaults to {@link PAGE_SIZE_OPTIONS}). */
-    readonly pageSizeOptions?: ReadonlyArray<number>;
     /** Scopes `data-testid`s: `{prefix}-prev`, `{prefix}-next`, `{prefix}-page-info`, `{prefix}-page-size`, `{prefix}-page-jump`. */
     readonly prefix: string;
     readonly rangeEnd: number;
@@ -134,7 +132,6 @@ const GridPagination = ({
     onPageSizeChange,
     onPrevious,
     pageSize,
-    pageSizeOptions = PAGE_SIZE_OPTIONS,
     prefix,
     rangeEnd,
     rangeStart,
@@ -152,7 +149,7 @@ const GridPagination = ({
         <div className="flex w-full items-center justify-between gap-3 text-xs text-muted-foreground">
             <div className="flex items-center gap-3">
                 {pageSize !== undefined && onPageSizeChange !== undefined && (
-                    <PageSizeSelect onChange={onPageSizeChange} options={pageSizeOptions} prefix={prefix} value={pageSize} />
+                    <PageSizeSelect onChange={onPageSizeChange} options={PAGE_SIZE_OPTIONS} prefix={prefix} value={pageSize} />
                 )}
                 <span className="tabular-nums" data-testid={`${prefix}-page-info`}>
                     {t("{rangeStart}-{rangeEnd} of {total}", { rangeEnd, rangeStart, total })}

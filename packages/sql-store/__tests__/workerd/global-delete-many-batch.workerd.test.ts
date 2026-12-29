@@ -13,32 +13,7 @@ import { describe, expect, it } from "vitest";
 
 import type { SqlCtxExec } from "../../src/ctx-db";
 import { createSqlCtxDb } from "../../src/ctx-db";
-import { col, d1Dialect, d1Exec } from "./_helpers/d1";
-
-/** The shared D1 exec plus `batch` over `env.DB.batch`, counting each kind of call. */
-const countingExec = (): { calls: { all: number; batch: number; run: number }; exec: SqlCtxExec } => {
-    const calls = { all: 0, batch: 0, run: 0 };
-
-    return {
-        calls,
-        exec: {
-            all: async (query, parameters) => {
-                calls.all += 1;
-
-                return d1Exec.all(query, parameters);
-            },
-            batch: async (statements) => {
-                calls.batch += 1;
-                await env.DB.batch(statements.map((statement) => env.DB.prepare(statement.sql).bind(...statement.params)));
-            },
-            run: async (query, parameters) => {
-                calls.run += 1;
-
-                return d1Exec.run(query, parameters);
-            },
-        },
-    };
-};
+import { col, countingD1Exec, d1Dialect } from "./_helpers/d1";
 
 /** One eligible table per test (D1 storage is shared across the tests in this file): no trigger, no companion index. */
 const notesSchema = (table: string): SchemaLike =>
@@ -70,7 +45,7 @@ describe("batched .global() deleteMany on D1 in workerd", () => {
         expect.assertions(3);
 
         const table = "dm_fifty";
-        const { calls, exec } = countingExec();
+        const { calls, exec } = countingD1Exec();
         const writer = createSqlCtxDb({ cdc: true, dialect: d1Dialect, exec, schema: notesSchema(table) });
         const ids = ((await writer.insertMany?.(table, documents(60))) ?? []) as string[];
         const doomed = ids.slice(0, 50).toReversed();
@@ -90,7 +65,7 @@ describe("batched .global() deleteMany on D1 in workerd", () => {
         expect.assertions(2);
 
         const table = "dm_unknown";
-        const writer = createSqlCtxDb({ cdc: true, dialect: d1Dialect, exec: countingExec().exec, schema: notesSchema(table) });
+        const writer = createSqlCtxDb({ cdc: true, dialect: d1Dialect, exec: countingD1Exec().exec, schema: notesSchema(table) });
         const ids = ((await writer.insertMany?.(table, documents(3))) ?? []) as string[];
         const [first, second] = ids as [string, string];
 
@@ -104,7 +79,7 @@ describe("batched .global() deleteMany on D1 in workerd", () => {
         expect.assertions(3);
 
         const table = "dm_wide";
-        const { calls, exec } = countingExec();
+        const { calls, exec } = countingD1Exec();
         const writer = createSqlCtxDb({ cdc: true, dialect: d1Dialect, exec, schema: notesSchema(table) });
         const ids = ((await writer.insertMany?.(table, documents(200))) ?? []) as string[];
 
@@ -128,7 +103,7 @@ describe("batched .global() deleteMany on D1 in workerd", () => {
         let moved = false;
         const seen: { atAbort?: string[]; message?: string } = {};
         const exec: SqlCtxExec = {
-            ...countingExec().exec,
+            ...countingD1Exec().exec,
             batch: async (statements) => {
                 if (!moved && target !== "" && statements.some((statement) => statement.params.includes(target))) {
                     moved = true;

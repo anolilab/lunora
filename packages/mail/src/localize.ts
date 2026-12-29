@@ -1,6 +1,7 @@
 import { LunoraError } from "@lunora/errors";
 import type { ReactElement } from "react";
 
+import { isPlainObject } from "../../../shared/is-plain-object";
 import renderEmail from "./render";
 
 /**
@@ -122,17 +123,6 @@ const filled = <M extends EmailMessages<M>>(table: Partial<M> | undefined): Part
             .filter((key) => Object.prototype.propertyIsEnumerable.call(source, key) && typeof source[key] === "string" && source[key] !== "")
             .map((key) => [key, source[key]]),
     ) as Partial<M>;
-};
-
-const isPlainObject = (value: unknown): boolean => {
-    // A JSON-loaded table can be `null`, which `getPrototypeOf` throws on before the refusal could name its locale.
-    if (typeof value !== "object" || value === null) {
-        return false;
-    }
-
-    const prototype: unknown = Object.getPrototypeOf(value);
-
-    return prototype === Object.prototype || prototype === null;
 };
 
 /**
@@ -362,4 +352,4 @@ const negotiateLocale = (acceptLanguage: string | null | undefined, locales: Rea
 };
 
 export type { EmailContent, EmailMessages, EmailTemplate, EmailTemplateHelpers, PreparedEmail, RenderedEmail, Translate };
-export { defineEmailTemplate, formatMessage, isPlainObject, negotiateLocale };
+export { defineEmailTemplate, formatMessage, negotiateLocale };

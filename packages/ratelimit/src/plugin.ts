@@ -30,22 +30,13 @@ export interface RatelimitApiContext<Context> {
  *         // …
  *     });
  * ```
- *
- * The plugin ships no schema extension — the limiter's persistence is whatever
- * store the resolved {@link RateLimiter} was built with — so it is a
- * middleware-only plugin and is skipped by `installPlugins(...)`'s schema fold.
- *
- * Built as a plain {@link Plugin} literal: the key is the fixed string
- * `"ratelimit"`, so the `definePlugin` validation adds nothing.
  */
 export const ratelimitPlugin = <Context = unknown>(
     limiter: LimiterResolver<Context>,
 ): Plugin<Record<never, never>, Context, Context & RatelimitApiContext<Context>> => {
     return {
         key: "ratelimit",
-        // Tagged PER-DISPATCH like `rateLimit`: the handler consumes budget through
-        // `ctx.api.ratelimit`, an effect of the request, so a reactive-cache hit
-        // that skips the handler would serve the request without charging it.
+        // Per-dispatch, like `rateLimit`: a reactive-cache hit must not skip the charge.
         middleware: tagPerDispatchMiddleware(async ({ ctx, next }) => {
             const resolved = typeof limiter === "function" ? await limiter(ctx) : limiter;
             const existingApi = (ctx as { api?: Record<string, unknown> }).api ?? {};

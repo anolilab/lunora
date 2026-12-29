@@ -34,9 +34,6 @@ describe("insertTableIntoSchema", () => {
             return;
         }
 
-        // The original users entry survives the rewrite verbatim, comments
-        // and all — that's the whole point of going through ts-morph rather
-        // than string-splicing.
         expect(result.text).toContain("email: v.string(),");
     });
 

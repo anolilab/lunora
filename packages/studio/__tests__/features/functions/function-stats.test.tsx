@@ -91,22 +91,34 @@ describe("functionStatsPanel", () => {
     it("defaults to recent order and re-sorts by most-called / slowest on demand", async () => {
         expect.assertions(3);
 
-        render(renderPanel(createClient()));
+        // A third function, so that each of the three sort modes yields a different order.
+        const purge = {
+            calls: 9,
+            errors: 0,
+            lastCalledAt: 500,
+            lastErrorAt: null,
+            lastErrorMessage: null,
+            maxDurationMs: 10,
+            path: "messages:purge",
+            totalDurationMs: 90,
+        };
+
+        render(renderPanel(createClient({ ...STATS, functions: [...STATS.functions, purge] })));
 
         await screen.findByTestId("fs-table");
 
-        // Default "recent": list (lastCalledAt 2000) before send (1000).
-        expect(renderedPaths()).toStrictEqual(["messages:list", "messages:send"]);
+        // Default "recent": by lastCalledAt.
+        expect(renderedPaths()).toStrictEqual(["messages:list", "messages:send", "messages:purge"]);
 
-        // "Most called": list (5) still leads send (2).
+        // "Most called": purge (9), list (5), send (2).
         fireEvent.click(screen.getByTestId("fs-sort-calls"));
 
-        expect(renderedPaths()).toStrictEqual(["messages:list", "messages:send"]);
+        expect(renderedPaths()).toStrictEqual(["messages:purge", "messages:list", "messages:send"]);
 
-        // "Slowest": send (max 3000) now leads list (120).
+        // "Slowest": by max duration.
         fireEvent.click(screen.getByTestId("fs-sort-slowest"));
 
-        expect(renderedPaths()).toStrictEqual(["messages:send", "messages:list"]);
+        expect(renderedPaths()).toStrictEqual(["messages:send", "messages:list", "messages:purge"]);
     });
 
     it("shows an empty state when no functions have run", async () => {
@@ -140,7 +152,7 @@ describe("functionStatsPanel", () => {
     });
 
     it("opens a getFunctionStats subscription on mount (always live)", async () => {
-        expect.assertions(1);
+        expect.hasAssertions();
 
         const mock = createClient();
 
@@ -152,13 +164,7 @@ describe("functionStatsPanel", () => {
         await waitFor(() => {
             const ref = mock.subscribe.mock.calls.at(-1)?.[0] as { __lunoraRef: string } | undefined;
 
-            if (ref?.__lunoraRef !== ADMIN_FUNCTIONS.getFunctionStats) {
-                throw new Error("not subscribed yet");
-            }
+            expect(ref?.__lunoraRef).toBe(ADMIN_FUNCTIONS.getFunctionStats);
         });
-
-        const ref = mock.subscribe.mock.calls.at(-1)?.[0] as { __lunoraRef: string } | undefined;
-
-        expect(ref?.__lunoraRef).toBe(ADMIN_FUNCTIONS.getFunctionStats);
     });
 });

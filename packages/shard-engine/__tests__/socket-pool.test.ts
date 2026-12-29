@@ -30,7 +30,7 @@ describe(runSocketPool, () => {
     });
 
     it("never runs more than `concurrency` workers at once", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const items = Array.from({ length: 20 }, (_, index) => index);
         const gates = items.map(() => defer());
@@ -59,7 +59,6 @@ describe(runSocketPool, () => {
         await run;
 
         // At most 4 in flight at any moment, and the pool actually parallelized.
-        expect(peak).toBeLessThanOrEqual(4);
         expect(peak).toBe(4);
     });
 
@@ -90,7 +89,7 @@ describe(runSocketPool, () => {
     });
 
     it("contains a per-item failure so the remaining items still run", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const items = [0, 1, 2, 3, 4];
         const visited: number[] = [];
@@ -107,6 +106,5 @@ describe(runSocketPool, () => {
         );
 
         expect(visited.toSorted((a, b) => a - b)).toStrictEqual(items);
-        expect(visited).toContain(4);
     });
 });

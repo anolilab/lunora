@@ -10,10 +10,6 @@
  * how do I write one document into it, how do I read it — so they are three
  * implementations of one interface rather than three-way conditionals repeated
  * at each of those points.
- *
- * That repetition is what this file removes. Before it, the DDL, the write path
- * and the read path each re-derived the layout with a differently-spelled
- * if/else, and adding a fourth would have meant finding all three.
  */
 
 // eslint-disable-next-line import/no-extraneous-dependencies -- @lunora/search-core is a devDependency on purpose: packem inlines it into this bundle, so it is not a published runtime dep
@@ -27,7 +23,6 @@ import {
     ftsTableName,
     searchIndexProfile,
     searchTermRange,
-    tokenizeSearch,
 } from "@lunora/search-core";
 import type { SchemaLike, SearchIndexDefinitionLike, TableDefinitionLike } from "@lunora/shard-engine";
 import { DEFAULT_GLOBAL_DATABASE, holdsGlobalRows } from "@lunora/shard-engine";
@@ -123,10 +118,9 @@ interface SearchLayout {
  * search behaves as-you-type. Tokens are `[\p{L}\p{N}]+` by construction, so
  * the `LIKE` pattern carries no wildcard or escape character.
  *
- * `LIKE`, not the half-open range the vocabulary scorer uses, for the same
- * reason the chunk above is not 32: this layout runs only on Postgres and
- * MySQL, so Workerd's 50-byte LIKE cap cannot apply — and on Postgres a range
- * would be strictly worse. The companion's token btree declares
+ * `LIKE`, not the half-open range the vocabulary scorer uses: this layout runs
+ * only on Postgres and MySQL, so Workerd's 50-byte LIKE cap cannot apply — and
+ * on Postgres a range would be strictly worse. The companion's token btree declares
  * `text_pattern_ops` precisely so a prefix `LIKE` stays indexed under a
  * linguistic collation, and a `xxx_pattern_ops` class cannot answer `>=` / `<`
  * at all. A collation-ordered range is also a different set from a
@@ -204,7 +198,7 @@ const runInvertedSearch = async (
     search: SearchStage,
     limit: number,
 ): Promise<Record<string, unknown>[]> => {
-    const tokens = tokenizeSearch(search.query, createSearchAnalyzer(search.definition.language));
+    const tokens = createSearchAnalyzer(search.definition.language).query(search.query);
 
     if (tokens.length === 0) {
         return [];
@@ -244,16 +238,13 @@ const runInvertedSearch = async (
  * common terms, and our contract orders by summed occurrences. The two are
  * unrelated, so a bm25-selected window is not the scorer's top-N — on a corpus
  * where more documents match than the window holds, the documents the contract
- * ranks highest can sit outside it entirely and never be considered. A
- * `.take(3)` then returned three arbitrary rows that claimed to be the best
- * three, and the two FTS5 backends did not even agree with each other.
+ * ranks highest can sit outside it entirely and never be considered.
  *
  * `fts5vocab(…, instance)` exposes one row per term instance, so a term's
  * frequency in a document is a `COUNT`. That makes the query the same shape the
  * portable layout uses — one `SUM(CASE …)` per term, added — and therefore the
- * same answer, by construction rather than by test. `LIMIT` is now exact, so an
- * unbounded read's over-cap probe row reaches the caller's cap check
- * instead of being clamped away.
+ * same answer, by construction rather than by test. `LIMIT` is exact, so an
+ * unbounded read's over-cap probe row reaches the caller's cap check.
  *
  * One branch per term rather than one `WHERE … OR …`: SQLite's planner silently
  * drops a range constraint that is OR'd with an equality on this module, which
@@ -267,7 +258,7 @@ const runFtsSearch = async (
     search: SearchStage,
     limit: number,
 ): Promise<Record<string, unknown>[]> => {
-    const tokens = tokenizeSearch(search.query, createSearchAnalyzer(search.definition.language));
+    const tokens = createSearchAnalyzer(search.definition.language).query(search.query);
 
     if (tokens.length === 0) {
         return [];
@@ -316,7 +307,7 @@ const runNativeSearch = async (
     limit: number,
 ): Promise<Record<string, unknown>[]> => {
     const native = dialect.nativeTextSearch;
-    const tokens = tokenizeSearch(search.query, createSearchAnalyzer(search.definition.language));
+    const tokens = createSearchAnalyzer(search.definition.language).query(search.query);
 
     if (!native || tokens.length === 0) {
         return [];
@@ -470,10 +461,10 @@ const companionProfile = (index: SearchIndexDefinitionLike, dialect: SqlDialect)
  * schemas that predate the flag. The cost is a companion created in the
  * `.global()` database for a table whose rows may live in the Durable Objects —
  * its source-table probe finds nothing, the backfill records itself complete,
- * and it is never touched again. Tightening it to match provisioning was tried
- * and reverted: `SchemaLike` callers legitimately omit `shardMode`, so the
- * strict filter silently stops indexing tables that do want a companion, which
- * is a far worse failure than an empty table.
+ * and it is never touched again. Do not tighten it to match provisioning:
+ * `SchemaLike` callers legitimately omit `shardMode`, so a strict filter silently
+ * stops indexing tables that do want a companion, a far worse failure than an
+ * empty table.
  */
 const globalSearchIndexes = function* (
     schema: SchemaLike,

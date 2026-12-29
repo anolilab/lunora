@@ -34,8 +34,7 @@ const orgNotesPolicy = definePolicies([
     }),
 ]);
 
-const ownRead = rls(ownNotes);
-const ownWrite = rls(ownNotes);
+const ownRls = rls(ownNotes);
 const orgRead = rls(orgNotesPolicy);
 
 const newestFirst = (rows: Document_<"notes">[]): Document_<"notes">[] => rows.toSorted((a, b) => b.createdAt - a.createdAt);
@@ -45,14 +44,14 @@ const newestFirst = (rows: Document_<"notes">[]): Document_<"notes">[] => rows.t
  * the RLS policy is what narrows it to the caller's rows. A live query —
  * `useQuery` re-renders on every write.
  */
-export const mine = query.use(ownRead).query(async ({ ctx }): Promise<Document_<"notes">[]> => newestFirst(await ctx.db.query("notes").take(200)));
+export const mine = query.use(ownRls).query(async ({ ctx }): Promise<Document_<"notes">[]> => newestFirst(await ctx.db.query("notes").take(200)));
 
 /** Every note in the caller's active organization, for its admins only; everyone else gets none. */
 export const orgNotes = query.use(orgRead).query(async ({ ctx }): Promise<Document_<"notes">[]> => newestFirst(await ctx.db.query("notes").take(200)));
 
 export const add = mutation
     .input({ text: v.string().max(2000) })
-    .use(ownWrite)
+    .use(ownRls)
     .mutation(async ({ args: { text }, ctx }): Promise<Id<"notes">> => {
         const { userId } = ctx.auth;
 

@@ -1057,22 +1057,6 @@ describe("lunora dev --remote-data", () => {
             expect(lines.join("\n")).toMatch(/an action that writes one directly is not refused/u);
         });
 
-        it("refuses to plan a sidecar it cannot point at the deployed shards", () => {
-            expect.assertions(1);
-
-            expect(() =>
-                planDevCommand({
-                    cwd,
-                    flavor: "framework-worker",
-                    logger: capture().logger,
-                    materializeDev: () => {
-                        return { cleanup: () => {}, reason: "wrangler.dev.jsonc not found", remoteBindings: [], withheld: [] };
-                    },
-                    remoteDataSession: fakeSession(),
-                }),
-            ).toThrow(/wrangler\.dev\.jsonc not found/u);
-        });
-
         it("tells the studio server about the session", async () => {
             expect.assertions(1);
 

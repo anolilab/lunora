@@ -153,11 +153,7 @@ const startCelldDev = async (project: string, deadlineMs = 90_000, options: { cl
  * writing there (`ENOTEMPTY` on CI).
  */
 const stopCelld = async (child: ChildProcessWithoutNullStreams | undefined): Promise<void> => {
-    if (child === undefined) {
-        return;
-    }
-
-    if (child.exitCode !== null || child.signalCode !== null) {
+    if (child?.exitCode !== null || child.signalCode !== null) {
         return;
     }
 

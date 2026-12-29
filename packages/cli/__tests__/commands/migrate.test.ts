@@ -74,16 +74,7 @@ describe("lunora migrate", () => {
 
     const fixedNow = (): Date => new Date("2024-04-01T12:34:56.000Z");
 
-    /**
-     * `--format json` across the subcommand dispatch.
-     *
-     * This is the branch's largest single refactor — the if-chain became a
-     * `switch` over four `dispatch*` shells, each owning its own document — and
-     * it landed with no `--format` coverage at all. Two independent signals said
-     * so: the code-quality review, and Codecov reporting 54% patch coverage on
-     * this file. The documents are a contract an agent parses, so they are
-     * pinned here rather than left to the first caller to discover.
-     */
+    // The `--format json` documents are a contract an agent parses.
     describe("--format json", () => {
         it("generate emits its document on stdout and keeps prose off it", async () => {
             expect.assertions(4);
@@ -941,10 +932,7 @@ export const backfillReadBy = defineMigration({
         async (url, init) => {
             calls.push({ body: init?.body ? (JSON.parse(init.body) as CapturedCall["body"]) : ({} as CapturedCall["body"]), headers: init?.headers, url });
 
-            // Serialised from the SAME body the double declares: `runMigrateDataCommand`
-            // reads the response through `readAndLogBody`, which calls `text()`, so a
-            // double answering only `json()` made every assertion run against an empty
-            // body — which is how the roll-up exit code went untested.
+            // `text()` serialises the same body as `json()`: `readAndLogBody` reads the response through `text()`.
             return { json: response.json, ok: response.ok, status: response.status, text: async () => JSON.stringify(await response.json()) };
         };
 
@@ -979,7 +967,7 @@ export const backfillReadBy = defineMigration({
             });
 
             expect(result.code).toBe(0);
-            expect(result.requestUrl).toBe("http://localhost:9999/_lunora/migrate");
+            expect(calls[0]?.url).toBe("http://localhost:9999/_lunora/migrate");
             expect(calls).toHaveLength(1);
             expect(calls[0]?.body).toEqual({
                 args: { direction: "up", id: "backfill-read-by" },
@@ -1155,9 +1143,6 @@ export const backfillReadBy = defineMigration({
             expect(calls[0]?.headers?.authorization).toBe("Bearer local");
         });
 
-        // The documented invocation is `lunora migrate up <id>` — the docs once
-        // showed a bare `up`/`status`, which exits 1. Pin the requirement so the
-        // examples cannot drift back.
         it.each(["up", "down", "status"])("requires a migration id for %s", async (subcommand) => {
             expect.assertions(1);
 

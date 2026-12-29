@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 
-import type { ConflictError, SchemaLike, SearchIndexDefinitionLike, ValidatorLike } from "@lunora/shard-engine";
+import type { ConflictError, SchemaLike, SearchIndexDefinitionLike } from "@lunora/shard-engine";
 import { aggregateTableName, rankTableName } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -10,11 +10,8 @@ import { takePostCommitError } from "../src/post-commit-error";
 import type { QueryTimer } from "../src/query-timeout";
 import { SqlQueryTimeoutError } from "../src/query-timeout";
 import { companionFor } from "../src/search-layout";
+import col from "./_helpers/col";
 import { createSqliteBatchHarness, makeSqliteDialect } from "./_helpers/sqlite";
-
-const col = (kind: string): ValidatorLike => {
-    return { _meta: { column: { notNull: true } }, kind };
-};
 
 const schema = {
     tables: {

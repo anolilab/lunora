@@ -1,7 +1,6 @@
 /**
  * The built-in backup that runs on a Cron Trigger (`backupCron` +
- * `backupStore`), extracted from `create-worker.ts` the way `./export-stream`
- * and `./storage-admin-routes` were. Self-contained: it reaches the worker's
+ * `backupStore`). Self-contained: it reaches the worker's
  * options and shard binding through arguments, never through closure.
  *
  * The layout it writes — key, sidecar suffix, manifest fields — comes from
@@ -9,6 +8,7 @@
  * two write into the same bucket on purpose.
  */
 import { exportEndLine } from "../../../shared/export-end";
+import { toHex } from "../../../shared/hex";
 import type { BackupManifestEntry } from "./backup-layout";
 import { BACKUP_KEY_PREFIX, backupManifestKey, backupObjectKey, backupObjectKeyOfManifest, isBackupManifestKey, normalizeBackupPrefix } from "./backup-layout";
 import type { BackupStore, ScheduledControllerLike, WorkerOptions } from "./create-worker";
@@ -17,7 +17,6 @@ import type { ExportRow } from "./export-stream";
 import { streamExportRows } from "./export-stream";
 import type { QueryCoordinator } from "./query-coordinator";
 import type { ShardNamespaceLike } from "./resolve-shard";
-import { toHex } from "./storage-admin-routes";
 
 /** Shared, stateless encoder — `encode()` is reusable, so one instance serves every run. */
 const NDJSON_ENCODER = new TextEncoder();
@@ -159,8 +158,7 @@ const concatChunks = (chunks: ReadonlyArray<Uint8Array>, totalBytes: number): Ui
  * Three callers, one rule: `previewBackupRetention` (what would go),
  * `pruneBackups` (what goes), and `runScheduledBackup` (what it reports and
  * leaves alone). A preview that can disagree with the prune is worse than no
- * preview, and this branch has already shown twice what happens when one rule
- * gets written in two places. Nothing here deletes, so neither reader can.
+ * preview. Nothing here deletes, so neither reader can.
  *
  * The writer check is the whole point. Both backup writers share this prefix
  * and this sidecar suffix so `lunora backup list --bucket` shows one history —
@@ -289,10 +287,8 @@ const pruneBackups = async (
         }
     }
 
-    // Say what was destroyed. Both retention defects found in review (pruning
-    // an operator's snapshots, then another deployment's) were silent
-    // successes, reconstructed afterwards from a missing file — so a prune
-    // leaves a record even though an operator asked for this one.
+    // Say what was destroyed: a wrong deletion is otherwise a silent success, so a prune
+    // leaves a record even though an operator asked for it.
     if (deleted.length > 0) {
         // eslint-disable-next-line no-console -- server-side diagnostic, same channel as the retention-report warning; a Worker has no other operator-visible sink here.
         console.info(`[lunora] backup prune kept the newest ${String(retain)} and deleted ${String(deleted.length)}: ${nameSnapshots(deleted)}`);
@@ -312,8 +308,7 @@ const pruneBackups = async (
  * The worker is the only party that knows its own `backupCron` and
  * `backupRetain`, so this cannot be computed client-side — and the answer is
  * not obvious even to an operator reading the config, because eligibility turns
- * on the `lunoraBackupCron` marker that legacy sidecars lack. Until now the only
- * way to find out was to let a run happen and read what was gone.
+ * on the `lunoraBackupCron` marker that legacy sidecars lack.
  */
 const previewBackupRetention = async (options: WorkerOptions): Promise<BackupRetentionPreview> => {
     const store = options.backupStore;
@@ -459,12 +454,9 @@ const runScheduledBackup = async (
         const { stale } = await selectStaleBackups(store, prefix, options.backupRetain, controller.cron);
 
         if (stale.length > 0) {
-            const shown = stale.slice(0, MAX_LOGGED_PRUNED_KEYS);
-            const rest = stale.length - shown.length;
-
             // eslint-disable-next-line no-console -- server-side diagnostic, the same channel the prune itself uses; a Worker has no other operator-visible sink here.
             console.info(
-                `[lunora] backup retention: ${String(stale.length)} snapshot(s) past the newest ${String(options.backupRetain)} — run \`lunora backup prune\` to remove them: ${shown.join(", ")}${rest > 0 ? ` (+${String(rest)} more)` : ""}`,
+                `[lunora] backup retention: ${String(stale.length)} snapshot(s) past the newest ${String(options.backupRetain)} — run \`lunora backup prune\` to remove them: ${nameSnapshots(stale)}`,
             );
         }
     } catch (error: unknown) {

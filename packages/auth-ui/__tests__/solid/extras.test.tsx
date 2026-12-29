@@ -36,12 +36,10 @@ describe("solid ErrorToaster", () => {
     });
 
     it("removes the toast when its dismiss button is pressed", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         render(() => <ErrorToaster />);
         pushToast("Could not sign out.");
-
-        expect(screen.getByText("Could not sign out.")).toBeDefined();
 
         fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
 

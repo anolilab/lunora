@@ -153,21 +153,7 @@ const detectCloudflareResource = (read: ResourceEnvReader, cf?: unknown): OtlpRe
  * everything. Empty bags are skipped, and merging nothing returns a fresh object
  * so callers can never alias a shared one.
  */
-const mergeResourceAttributes = (...bags: (OtlpResourceAttributes | undefined)[]): OtlpResourceAttributes => {
-    const merged: OtlpResourceAttributes = {};
-
-    for (const bag of bags) {
-        if (bag === undefined) {
-            continue;
-        }
-
-        for (const [key, value] of Object.entries(bag)) {
-            merged[key] = value;
-        }
-    }
-
-    return merged;
-};
+const mergeResourceAttributes = (...bags: (OtlpResourceAttributes | undefined)[]): OtlpResourceAttributes => Object.assign({}, ...bags);
 
 export type { ResourceEnvReader };
 export { detectCloudflareResource, detectHostResource, detectServiceResource, mergeResourceAttributes, readerFromRecord };

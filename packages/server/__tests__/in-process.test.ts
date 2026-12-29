@@ -1,27 +1,15 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { DatabaseSync } from "node:sqlite";
 
-import type { SqlExec, TransactionHeadroomTracker } from "@lunora/shard-engine";
+import type { TransactionHeadroomTracker } from "@lunora/shard-engine";
 import { v } from "@lunora/values";
 import { describe, expect, it } from "vitest";
 
 import { DispatchHeadroom } from "../src/dispatch-headroom";
 import { createInProcessRuntime, resolveInProcessIdentity, runRegisteredFunction } from "../src/in-process";
 import { defineSchema, defineTable } from "../src/schema";
+import nodeSqlExec from "./_helpers/node-sqlite";
 
 const schema = defineSchema({ notes: defineTable({ body: v.string() }) });
-
-const nodeSqlExec = (): SqlExec => {
-    const database = new DatabaseSync(":memory:");
-
-    return {
-        exec: <Row>(query: string, ...params: unknown[]) => {
-            const rows = database.prepare(query).all(...(params as never[])) as Row[];
-
-            return { one: () => rows[0] as Row, [Symbol.iterator]: () => rows[Symbol.iterator](), toArray: () => rows };
-        },
-    };
-};
 
 describe(createInProcessRuntime, () => {
     it("migrates the schema and rolls back every write of a body that throws", async () => {

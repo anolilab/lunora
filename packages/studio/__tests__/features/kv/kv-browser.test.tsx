@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { KvBrowser } from "../../../src/features/kv/kv-browser";
+import KvBrowser from "../../../src/features/kv/kv-browser";
 import type { MockClientHooks } from "../../mock-client";
 import { createMockClient } from "../../mock-client";
 
@@ -24,6 +24,30 @@ const renderBrowser = (mock: MockClientHooks): ReactElement => (
 );
 
 const isDisabled = (testId: string): boolean => screen.getByTestId<HTMLButtonElement>(testId).disabled;
+
+/** `count` keys named `key:0000` upwards. */
+const makeKeySeed = (count: number): Record<string, { value: string }> =>
+    Object.fromEntries(Array.from({ length: count }, (_, index) => [`key:${String(index).padStart(4, "0")}`, { value: "v" }]));
+
+/** Stubs what the windowed key table measures with, returning the resize callbacks it registers. */
+const stubScrollingWindow = (): (() => void)[] => {
+    const callbacks: (() => void)[] = [];
+
+    vi.stubGlobal(
+        "ResizeObserver",
+        // eslint-disable-next-line prefer-arrow-callback -- the stub is called with `new`, which an arrow function cannot be
+        vi.fn(function ResizeObserverStub(callback: () => void) {
+            callbacks.push(callback);
+
+            return { disconnect: vi.fn<() => void>(), observe: vi.fn<(target: Element) => void>(), unobserve: vi.fn<(target: Element) => void>() };
+        }),
+    );
+
+    // jsdom has no scrolling element, so the table would never observe an offset at all.
+    Object.defineProperty(document, "scrollingElement", { configurable: true, value: document.documentElement });
+
+    return callbacks;
+};
 
 describe("kvBrowser", () => {
     let mock: MockClientHooks;
@@ -312,13 +336,7 @@ describe("kvBrowser", () => {
         // checkbox, and focus left the table.
         expect.assertions(2);
 
-        const seed: Record<string, { value: string }> = {};
-
-        for (let index = 0; index < 200; index += 1) {
-            seed[`key:${String(index).padStart(4, "0")}`] = { value: "v" };
-        }
-
-        render(renderBrowser(createMockClient({ kvNamespaces: [{ binding: "CACHE" }], kvSeed: { CACHE: seed } })));
+        render(renderBrowser(createMockClient({ kvNamespaces: [{ binding: "CACHE" }], kvSeed: { CACHE: makeKeySeed(200) } })));
 
         await screen.findByTestId("kv-key-row-key:0000");
 
@@ -333,13 +351,7 @@ describe("kvBrowser", () => {
     it("mounts only a window of a long key list, while select-all still covers every key", async () => {
         expect.assertions(3);
 
-        const seed: Record<string, { value: string }> = {};
-
-        for (let index = 0; index < 2000; index += 1) {
-            seed[`key:${String(index).padStart(4, "0")}`] = { value: "v" };
-        }
-
-        render(renderBrowser(createMockClient({ kvNamespaces: [{ binding: "CACHE" }], kvSeed: { CACHE: seed } })));
+        render(renderBrowser(createMockClient({ kvNamespaces: [{ binding: "CACHE" }], kvSeed: { CACHE: makeKeySeed(2000) } })));
 
         await screen.findByTestId("kv-key-row-key:0000");
 
@@ -355,28 +367,9 @@ describe("kvBrowser", () => {
         // The table's offset is read from layout; a resize above it moves the table with no scroll event.
         expect.assertions(2);
 
-        const callbacks: (() => void)[] = [];
+        const callbacks = stubScrollingWindow();
 
-        vi.stubGlobal(
-            "ResizeObserver",
-            // eslint-disable-next-line prefer-arrow-callback -- the stub is called with `new`, which an arrow function cannot be
-            vi.fn(function ResizeObserverStub(callback: () => void) {
-                callbacks.push(callback);
-
-                return { disconnect: vi.fn<() => void>(), observe: vi.fn<(target: Element) => void>(), unobserve: vi.fn<(target: Element) => void>() };
-            }),
-        );
-
-        // jsdom has no scrolling element, so the table would never observe an offset at all.
-        Object.defineProperty(document, "scrollingElement", { configurable: true, value: document.documentElement });
-
-        const seed: Record<string, { value: string }> = {};
-
-        for (let index = 0; index < 2000; index += 1) {
-            seed[`key:${String(index).padStart(4, "0")}`] = { value: "v" };
-        }
-
-        render(renderBrowser(createMockClient({ kvNamespaces: [{ binding: "CACHE" }], kvSeed: { CACHE: seed } })));
+        render(renderBrowser(createMockClient({ kvNamespaces: [{ binding: "CACHE" }], kvSeed: { CACHE: makeKeySeed(2000) } })));
 
         await screen.findByTestId("kv-key-row-key:0000");
 
@@ -400,24 +393,9 @@ describe("kvBrowser", () => {
         // child-list change can tell the table that its body moved.
         expect.assertions(2);
 
-        vi.stubGlobal(
-            "ResizeObserver",
-            // eslint-disable-next-line prefer-arrow-callback -- the stub is called with `new`, which an arrow function cannot be
-            vi.fn(function ResizeObserverStub() {
-                return { disconnect: vi.fn<() => void>(), observe: vi.fn<(target: Element) => void>(), unobserve: vi.fn<(target: Element) => void>() };
-            }),
-        );
+        stubScrollingWindow();
 
-        // jsdom has no scrolling element, so the table would never observe an offset at all.
-        Object.defineProperty(document, "scrollingElement", { configurable: true, value: document.documentElement });
-
-        const seed: Record<string, { value: string }> = {};
-
-        for (let index = 0; index < 2000; index += 1) {
-            seed[`key:${String(index).padStart(4, "0")}`] = { value: "v" };
-        }
-
-        render(renderBrowser(createMockClient({ kvNamespaces: [{ binding: "CACHE" }], kvSeed: { CACHE: seed } })));
+        render(renderBrowser(createMockClient({ kvNamespaces: [{ binding: "CACHE" }], kvSeed: { CACHE: makeKeySeed(2000) } })));
 
         await screen.findByTestId("kv-key-row-key:0000");
 

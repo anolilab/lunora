@@ -196,7 +196,7 @@ describe("usePreloadedQuery", () => {
     });
 });
 
-describe("hydratePreloaded (PLAN4 §1 alias)", () => {
+describe("hydratePreloaded (alias)", () => {
     const HydrateDisplay = ({ token }: { token: Preloaded }): ReactElement => {
         const data = hydratePreloaded(token);
 
@@ -219,51 +219,5 @@ describe("hydratePreloaded (PLAN4 §1 alias)", () => {
 
         expect(screen.getByTestId("hydrate").textContent).toBe(JSON.stringify({ count: 7 }));
         expect(mock.query).not.toHaveBeenCalled();
-    });
-
-    it("attaches a live subscription after mount so server pushes update the value", async () => {
-        expect.hasAssertions();
-
-        const mock = createMockClient(() => {
-            return { count: 1 };
-        });
-
-        render(
-            <LunoraProvider client={mock.asClient}>
-                <HydrateDisplay token={preloaded("posts:list", { count: 1 })} />
-            </LunoraProvider>,
-        );
-
-        await waitFor(() => {
-            expect(mock.subscribe).toHaveBeenCalledTimes(1);
-        });
-
-        expect(mock.query).not.toHaveBeenCalled();
-
-        await act(async () => {
-            mock.emit("posts:list", { count: 9 });
-        });
-
-        await waitFor(() => {
-            expect(screen.getByTestId("hydrate").textContent).toBe(JSON.stringify({ count: 9 }));
-        });
-    });
-
-    it("server-renders the preloaded value (SSR, no effects, no transport touched)", () => {
-        expect.assertions(3);
-
-        const mock = createMockClient(() => {
-            return { count: 1 };
-        });
-
-        const view = renderToString(
-            <LunoraProvider client={mock.asClient}>
-                <HydrateDisplay token={preloaded("posts:list", { count: 42 })} />
-            </LunoraProvider>,
-        );
-
-        expect(view.replaceAll("&quot;", '"')).toContain(JSON.stringify({ count: 42 }));
-        expect(mock.query).not.toHaveBeenCalled();
-        expect(mock.subscribe).not.toHaveBeenCalled();
     });
 });

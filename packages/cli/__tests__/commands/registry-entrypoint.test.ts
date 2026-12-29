@@ -11,12 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { runAddCommand } from "../../src/commands/registry/index";
 import type { Logger } from "../../src/util/logger";
-
-const silentLogger = (): Logger => {
-    const noop = (): void => {};
-
-    return { error: noop, info: noop, success: noop, warn: noop };
-};
+import silentLogger from "../helpers/silent-logger";
 
 const capturingLogger = (): { lines: string[]; logger: Logger } => {
     const lines: string[] = [];
@@ -145,12 +140,7 @@ describe("lunora add — entrypoint re-export injection", () => {
     it("probes past a marker-less fallback candidate instead of stopping there", async () => {
         expect.assertions(1);
 
-        // No wrangler `main` declared — falls back to WORKER_ENTRY_FALLBACKS.
-        // `src/server.ts` exists first in the fallback order but is NOT the
-        // class-B/C worker entry (no `createShardDO(` marker); `src/index.ts`,
-        // probed later in the fallback order, is. The old candidate-loop
-        // `break` stopped at the first EXISTING candidate regardless of
-        // whether it had the marker, so it never reached `src/index.ts`.
+        // `src/server.ts` comes first in the fallback order but has no `createShardDO(` marker; `src/index.ts` has one.
         writeFileSync(join(workdir, "wrangler.jsonc"), "{}\n", "utf8");
         rmSync(workerEntry(), { force: true });
         writeFileSync(join(workdir, "src", "server.ts"), 'export default { fetch: () => new Response("ok") };\n', "utf8");
@@ -170,12 +160,7 @@ describe("lunora add — entrypoint re-export injection", () => {
     it("ignores a commented-out wrangler main (JSONC-aware, not a naive regex match against raw text)", async () => {
         expect.assertions(1);
 
-        // A regex scan of the raw file text (blind to comments) would
-        // incorrectly treat this out-of-date, commented-out `main` as
-        // pointing at `src/worker.ts` — an existing file with no
-        // `createShardDO(` marker — and (with the old unconditional
-        // break-on-first-existing-candidate bug) give up right there without
-        // ever reaching the real entry (`src/server/index.ts`).
+        // The commented-out `main` must be ignored: it names an existing file with no `createShardDO(` marker.
         writeFileSync(join(workdir, "wrangler.jsonc"), '{\n    // "main": "src/worker.ts"\n}\n', "utf8");
         writeFileSync(join(workdir, "src", "worker.ts"), 'export default { fetch: () => new Response("ok") };\n', "utf8");
 

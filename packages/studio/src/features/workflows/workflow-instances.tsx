@@ -75,11 +75,6 @@ interface WorkflowInstanceHistoryProps {
     readonly workflowName: string;
 }
 
-/** The error `code` the runtime proxy raises when no Cloudflare account id / API token is configured. */
-const NOT_CONFIGURED_CODE = "WORKFLOWS_NOT_CONFIGURED";
-
-const isNotConfigured = (error: unknown): boolean => typeof error === "object" && error !== null && (error as { code?: unknown }).code === NOT_CONFIGURED_CODE;
-
 /** Compactly render a step's `output` / `error` payload, or a dash when neither is present. */
 const formatStepPayload = (step: { error?: unknown; output?: unknown }): string => {
     const value = step.error ?? step.output;
@@ -103,9 +98,8 @@ const formatStepPayload = (step: { error?: unknown; output?: unknown }): string 
  * timeline, and (when client-owned) pause / resume / restart / terminate it.
  *
  * Requires the worker to be built with a `workflowsClient` (a Cloudflare account
- * id + API token); absent it, the list responds with `configured: false` (an
- * older worker reports `WORKFLOWS_NOT_CONFIGURED` instead) and this renders a
- * "set credentials" state while the workflows keep running.
+ * id + API token); absent it, the list responds with `configured: false` and this
+ * renders a "set credentials" state while the workflows keep running.
  *
  * Works under `<LunoraProvider>` via the client's workflow methods; pass the
  * loader props to override the transport (a custom `loadInstances` ⇒ read-only).
@@ -147,10 +141,8 @@ export const WorkflowInstanceHistory = ({ loadDetail, loadInstances, readOnly, r
         const status = statusFilter === "" ? undefined : statusFilter;
 
         try {
-            // The client-owned path reads the page's `configured` flag: a current
-            // worker reports "unconfigured" as a 200 sentinel (no failed request in
-            // the console), while an older worker still throws the
-            // `WORKFLOWS_NOT_CONFIGURED` code — caught below for back-compat. A
+            // The client-owned path reads the page's `configured` flag: the worker
+            // reports "unconfigured" as a 200 sentinel, so no request fails. A
             // custom `loadInstances` override only yields summaries, so it can't be
             // unconfigured.
             if (loadInstances === undefined) {
@@ -183,12 +175,7 @@ export const WorkflowInstanceHistory = ({ loadDetail, loadInstances, readOnly, r
             }
 
             setInstances(null);
-
-            if (isNotConfigured(error_)) {
-                setNotConfigured(true);
-            } else {
-                setError(errorMessage(error_));
-            }
+            setError(errorMessage(error_));
         }
     };
 

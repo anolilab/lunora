@@ -47,6 +47,20 @@ const post = (body: unknown, token: false | string = ADMIN_TOKEN, url = ENSURE):
         method: "POST",
     });
 
+/** An audit writer that keeps every row it is handed. */
+const recordingWriter = (): { rows: AuthAuditWrite[]; writer: AuthAuditWriter } => {
+    const rows: AuthAuditWrite[] = [];
+
+    return {
+        rows,
+        writer: {
+            write: async (entry) => {
+                rows.push(entry);
+            },
+        },
+    };
+};
+
 describe("createWorker — POST /_lunora/admin/auth/users/ensure", () => {
     it("is admin-gated: no bearer is a 403 and the plane is never called", async () => {
         expect.assertions(2);
@@ -137,12 +151,7 @@ describe("createWorker — POST /_lunora/admin/auth/users/ensure", () => {
     it("records the role and address the plane saved when the request named neither role nor casing", async () => {
         expect.assertions(1);
 
-        const rows: AuthAuditWrite[] = [];
-        const writer: AuthAuditWriter = {
-            write: async (entry) => {
-                rows.push(entry);
-            },
-        };
+        const { rows, writer } = recordingWriter();
         const plane = ensuring(
             vi.fn(async () => {
                 return { created: false, user: { email: "ada@example.com", id: "u1", role: "member" } };
@@ -158,12 +167,7 @@ describe("createWorker — POST /_lunora/admin/auth/users/ensure", () => {
     it("audits a /users/create row by its own id and role, even when its app fields are named created and user", async () => {
         expect.assertions(2);
 
-        const rows: AuthAuditWrite[] = [];
-        const writer: AuthAuditWriter = {
-            write: async (entry) => {
-                rows.push(entry);
-            },
-        };
+        const { rows, writer } = recordingWriter();
         const plane: AuthAdmin = {
             ...ensuring(),
             createUser: vi.fn<NonNullable<AuthAdmin["createUser"]>>(async () => {
@@ -185,12 +189,7 @@ describe("createWorker — POST /_lunora/admin/auth/users/ensure", () => {
     it("records whether the user was created and whether a password was set, so a rotation is told apart from a no-op", async () => {
         expect.assertions(1);
 
-        const rows: AuthAuditWrite[] = [];
-        const writer: AuthAuditWriter = {
-            write: async (entry) => {
-                rows.push(entry);
-            },
-        };
+        const { rows, writer } = recordingWriter();
         const plane = ensuring(
             vi.fn(async () => {
                 return { created: false, user: USER };
@@ -212,12 +211,7 @@ describe("createWorker — POST /_lunora/admin/auth/users/ensure", () => {
     it("records one audit row naming the user and the role, and never the password", async () => {
         expect.assertions(3);
 
-        const rows: AuthAuditWrite[] = [];
-        const writer: AuthAuditWriter = {
-            write: async (entry) => {
-                rows.push(entry);
-            },
-        };
+        const { rows, writer } = recordingWriter();
         const worker = createWorker({ adminToken: ADMIN_TOKEN, authAdmin: ensuring(), authAuditWriter: writer, shardDO: noopNamespace });
 
         await worker.fetch(post({ email: "ada@example.com", name: "Ada", password: FIXTURE_SECRET, role: "admin" }), {}, fakeContext);

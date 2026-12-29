@@ -222,7 +222,7 @@ const detectLintTools = (projectRoot: string): LintTool[] => {
     );
 };
 
-/** Marker comment so a re-run can tell its own block from lines the user added. */
+/** Heads the appended block, so a reader can tell it from the user's own lines. */
 const BLOCK_HEADER = "# Lunora generated + derived artifacts";
 
 /** Create or extend `.prettierignore`, appending only the paths it does not already list. */
@@ -233,7 +233,7 @@ const applyPrettier = (projectRoot: string): LintIgnoreOutcome => {
     const missing = LUNORA_IGNORED_PATHS.filter((entry) => !lines.includes(entry));
 
     if (missing.length === 0) {
-        return { path, status: existing === undefined ? "created" : "unchanged", tool: "prettier" };
+        return { path, status: "unchanged", tool: "prettier" };
     }
 
     const block = `${BLOCK_HEADER}\n${missing.join("\n")}\n`;

@@ -7,16 +7,12 @@ import { AnalyticsPanel } from "../../../src/features/analytics/analytics-panel"
 type Runner = (panel: FunctionUsagePanel) => Promise<AnalyticsSqlQueryResult>;
 
 describe("analyticsPanel", () => {
-    it("renders the not-wired empty state and makes no query without a runner", () => {
-        expect.assertions(2);
+    it("renders the not-wired empty state without a runner", () => {
+        expect.assertions(1);
 
-        const runQuery = vi.fn<Runner>();
-
-        // No runQuery → degrade gracefully, never fetch.
         render(<AnalyticsPanel />);
 
         expect(screen.getByTestId("analytics-not-configured")).toBeDefined();
-        expect(runQuery).not.toHaveBeenCalled();
     });
 
     it("asks the runner for each panel by key, never with SQL, and renders the rows", async () => {

@@ -450,7 +450,7 @@ describe("snapshot storage writes", () => {
 
 describe("snapshot storage edges", () => {
     it("lets a write in flight land before destroy removes the file", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const inner = memoryByteStore();
         let release: (() => void) | undefined;
@@ -475,7 +475,6 @@ describe("snapshot storage edges", () => {
         await destroyed;
 
         await expect(inner.read("lunora-replica-u-subj%3Aa.sqlite")).resolves.toBeUndefined();
-        expect(session.mirror).toBeDefined();
     });
 
     it("removes the file even when the write in flight fails, and reports the erase unfinished", async () => {

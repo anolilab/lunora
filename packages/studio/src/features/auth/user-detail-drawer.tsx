@@ -349,14 +349,12 @@ export const UserDetailDrawer = ({ capabilities, onChanged, onClose, user }: Use
                 </Card>
             )}
 
-            {/* --- Related data (capability-gated) ----------------------------- */}
             <UserSessionsPanel busy={busy} runAction={runAction} userId={user.id} version={version} />
             {capabilities.accounts && <UserAccountsPanel busy={busy} runAction={runAction} userId={user.id} version={version} />}
             {(capabilities.twoFactor || capabilities.passkey || capabilities.apiKey) && (
                 <UserSecurityPanel busy={busy} capabilities={capabilities} runAction={runAction} userId={user.id} version={version} />
             )}
 
-            {/* --- Raw fields -------------------------------------------------- */}
             <div className="flex flex-col gap-1" data-testid="ud-fields">
                 <h3 className="font-mono text-[11px] tracking-wide text-muted-foreground uppercase">{t("Fields")}</h3>
                 <dl className="flex flex-col">

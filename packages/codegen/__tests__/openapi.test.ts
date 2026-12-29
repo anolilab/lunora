@@ -164,7 +164,7 @@ describe("emitOpenApi", () => {
     });
 
     it("leaves a QUERY route out, because OpenAPI 3.1 has no query operation", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const document = JSON.parse(
             emitOpenApi({
@@ -173,7 +173,6 @@ describe("emitOpenApi", () => {
             }),
         );
 
-        expect(document.paths["/api/todos"].get).toBeDefined();
         expect(Object.keys(document.paths["/api/todos"])).toStrictEqual(["get"]);
     });
 
@@ -192,14 +191,13 @@ describe("emitOpenApi", () => {
     });
 
     it("emits a reusable LunoraError response component enumerating the standard error codes", () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         const document = JSON.parse(emitOpenApi({ functions: [makeFunction()], httpRoutes: [] }));
 
         const component = document.components.responses.LunoraError;
         const codeEnum = component.content["application/json"].schema.properties.error.properties.code.enum;
 
-        expect(component).toBeDefined();
         expect(codeEnum).toStrictEqual([...LUNORA_ERROR_CODES]);
         expect(codeEnum).toContain("UNAUTHORIZED");
         expect(codeEnum).toContain("FUNCTION_NOT_FOUND");

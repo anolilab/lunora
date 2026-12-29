@@ -37,6 +37,23 @@ const assertMaxEntries = (maxEntries: number, factory: string): number => {
     return maxEntries;
 };
 
+/** Drop the oldest rows by `ts` until the map is back under `maxEntries`; insertion order breaks ties. */
+const evictOldestByTimestamp = (entries: Map<string, StoredQuery>, maxEntries: number): void => {
+    if (entries.size <= maxEntries) {
+        return;
+    }
+
+    const ordered = [...entries.values()].toSorted((a, b) => a.ts - b.ts);
+
+    for (const entry of ordered) {
+        if (entries.size <= maxEntries) {
+            break;
+        }
+
+        entries.delete(entry.key);
+    }
+};
+
 /**
  * In-memory {@link QueryCacheAdapter}. Doesn't survive a reload — it exists so
  * the read-cache wiring can be exercised without IndexedDB (tests, SSR, or as a
@@ -51,24 +68,6 @@ const createInMemoryQueryCache = (options: { maxEntries?: number } = {}): QueryC
         return { ...entry, value: structuredClone(entry.value) };
     };
 
-    const evict = (): void => {
-        if (entries.size <= maxEntries) {
-            return;
-        }
-
-        // Oldest-first by `ts`; drop until back under the cap. Insertion order
-        // is a good-enough tiebreak for equal timestamps.
-        const ordered = [...entries.values()].toSorted((a, b) => a.ts - b.ts);
-
-        for (const entry of ordered) {
-            if (entries.size <= maxEntries) {
-                break;
-            }
-
-            entries.delete(entry.key);
-        }
-    };
-
     return {
         clear: () => {
             entries.clear();
@@ -78,7 +77,7 @@ const createInMemoryQueryCache = (options: { maxEntries?: number } = {}): QueryC
         load: () => Promise.resolve([...entries.values()].map((entry) => clone(entry))),
         put: (key, entry) => {
             entries.set(key, clone({ ...entry, key }));
-            evict();
+            evictOldestByTimestamp(entries, maxEntries);
 
             return Promise.resolve();
         },
@@ -107,16 +106,7 @@ const DEFAULT_STORE = "query-cache";
 /** Secondary index on `ts` so LRU eviction can walk oldest-first without loading every row. */
 const TS_INDEX = "by_ts";
 
-/**
- * Schema version for the read-cache database. The query cache owns its own
- * database ({@link DEFAULT_DATABASE}) so its schema evolves independently of the
- * offline-mutation outbox — the two adapters are toggled independently and never
- * share a version namespace. (They previously shared one `lunora` database at
- * mismatched versions — 1 for the outbox, 2 here — which threw
- * `VersionError: The requested version (1) is less than the existing version (2)`
- * once both were enabled: IndexedDB's version is a property of the database, not
- * the store, so every opener must request the same version.)
- */
+/** IndexedDB versions belong to the database, not the store: this one is separate from the outbox's so they evolve independently. */
 const DATABASE_VERSION = 1;
 
 /**
@@ -125,9 +115,6 @@ const DATABASE_VERSION = 1;
  * LRU eviction. The store handle is opened lazily and cached, so repeated ops
  * reuse one connection.
  *
- * The store lives in its own `lunora-query-cache` database — deliberately
- * separate from the offline-mutation outbox's `lunora-outbox` database so the two
- * independently-toggleable adapters never share (and drift on) a schema version.
  * Throws eagerly if no `IDBFactory` is available — callers in non-browser
  * environments should use {@link createInMemoryQueryCache}.
  */
@@ -226,5 +213,5 @@ const resolveQueryCacheAdapter = (option: false | QueryCacheAdapter | undefined)
     return createIndexedDbQueryCache();
 };
 
-export { assertMaxEntries, createIndexedDbQueryCache, createInMemoryQueryCache, queryCacheKey, resolveQueryCacheAdapter };
+export { assertMaxEntries, createIndexedDbQueryCache, createInMemoryQueryCache, evictOldestByTimestamp, queryCacheKey, resolveQueryCacheAdapter };
 export type { IndexedDbQueryCacheOptions };

@@ -69,11 +69,11 @@ describe("metricsPanel", () => {
     });
 
     it("renders a snapshot whose payload carries no cache key at all", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
-        // NOT `cache: null` — the key is absent, as an older shard sends it. The
-        // stats read `metrics.cache === null`, which is false for `undefined`, so
-        // they took the "present" branch and dereferenced nothing.
+        // NOT `cache: null` — the key is absent, as an older shard sends it. A
+        // `metrics.cache === null` check is false for `undefined`, so it would take
+        // the "present" branch and dereference nothing.
         const noCacheKey: ShardMetrics = {
             databaseSize: 1_572_864,
             errors: 1,
@@ -82,8 +82,6 @@ describe("metricsPanel", () => {
             sinceMs: 1_700_000_000_000,
             uptimeMs: 65_000,
         };
-
-        expect("cache" in noCacheKey).toBe(false);
 
         render(renderPanel(createClient(noCacheKey)));
 
@@ -350,8 +348,6 @@ describe("metricsPanel", () => {
         expect(screen.getByTestId("mt-agg-errors").textContent).toBe("3");
         // Both shards reachable.
         expect(screen.getByTestId("mt-agg-shards").textContent).toContain("2 reachable");
-
-        sessionStorage.clear();
     });
 
     it("drops an aggregate whose shard selection changed while it was in flight", async () => {

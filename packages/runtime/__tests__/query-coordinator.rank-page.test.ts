@@ -10,6 +10,16 @@ interface ShardCall {
     shardKey: string;
 }
 
+const namespaceFor = (stubFor: (shardKey: string) => { fetch: (request: Request) => Promise<Response> }): ShardNamespaceLike => {
+    return {
+        get: (id) => stubFor((id as { __name: string }).__name),
+        getByName: (name) => stubFor(name),
+        idFromName: (name) => {
+            return { __name: name };
+        },
+    };
+};
+
 /**
  * A fake shard that serves a fixed list of rank rows (already in local rank
  * order), honoring the coordinator's `take` and `after` resume key the same way
@@ -354,16 +364,9 @@ const failingShardBStub = (shardKey: string) => {
 
 describe("orchestrateRankPage — failures and request forwarding", () => {
     it("marks the result partial and still pages surviving shards when one shard fails", async () => {
-        expect.assertions(5);
+        expect.assertions(6);
 
-        const stubFor = failingShardBStub;
-        const namespace: ShardNamespaceLike = {
-            get: (id) => stubFor((id as { __name: string }).__name),
-            getByName: (name) => stubFor(name),
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+        const namespace = namespaceFor(failingShardBStub);
         const coordinator = createQueryCoordinator({ registry: createStaticShardRegistry({ scores: ["a", "b"] }) });
 
         const result = await coordinator.orchestrateRankPage(namespace, { index: "lb", table: "scores", take: 100 });
@@ -373,26 +376,7 @@ describe("orchestrateRankPage — failures and request forwarding", () => {
         expect(result.ok).toBe(1);
         expect(ids(result)).toEqual(["a1", "a2"]);
         expect(result.isDone).toBe(false);
-    });
-
-    it("is not done when a never-paged shard fails on the first page", async () => {
-        expect.assertions(3);
-
-        const stubFor = failingShardBStub;
-        const namespace: ShardNamespaceLike = {
-            get: (id) => stubFor((id as { __name: string }).__name),
-            getByName: (name) => stubFor(name),
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
-        const coordinator = createQueryCoordinator({ registry: createStaticShardRegistry({ scores: ["a", "b"] }) });
-
-        const result = await coordinator.orchestrateRankPage(namespace, { index: "lb", table: "scores", take: 100 });
-
-        expect(result.isDone).toBe(false);
         expect(typeof result.continueCursor).toBe("string");
-        expect(result.partial).toBe(true);
     });
 
     it("drops a shard that fails two consecutive pages, so paging ends with the result partial and the shard named", async () => {
@@ -412,13 +396,7 @@ describe("orchestrateRankPage — failures and request forwarding", () => {
                 },
             };
         };
-        const namespace: ShardNamespaceLike = {
-            get: (id) => stubFor((id as { __name: string }).__name),
-            getByName: (name) => stubFor(name),
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+        const namespace = namespaceFor(stubFor);
         const coordinator = createQueryCoordinator({ registry: createStaticShardRegistry({ scores: ["a", "b"] }) });
 
         const page1 = await coordinator.orchestrateRankPage(namespace, { index: "lb", table: "scores", take: 100 });
@@ -437,16 +415,6 @@ describe("orchestrateRankPage — failures and request forwarding", () => {
 
     /** A cursor as a caller sends it back: base64 of its JSON state. */
     const cursorOf = (state: Record<string, unknown>): string => btoa(JSON.stringify(state));
-
-    const namespaceFor = (stubFor: (shardKey: string) => { fetch: (request: Request) => Promise<Response> }): ShardNamespaceLike => {
-        return {
-            get: (id) => stubFor((id as { __name: string }).__name),
-            getByName: (name) => stubFor(name),
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
-    };
 
     it("counts a failure for a shard whose key names an Object.prototype member", async () => {
         expect.assertions(2);
@@ -507,13 +475,7 @@ describe("orchestrateRankPage — failures and request forwarding", () => {
                 },
             };
         };
-        const namespace: ShardNamespaceLike = {
-            get: (id) => stubFor((id as { __name: string }).__name),
-            getByName: (name) => stubFor(name),
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+        const namespace = namespaceFor(stubFor);
         const coordinator = createQueryCoordinator({ registry: createStaticShardRegistry({ scores: ["a", "b"] }) });
 
         const page1 = await coordinator.orchestrateRankPage(namespace, { index: "lb", table: "scores", take: 10 });
@@ -606,13 +568,7 @@ describe("orchestrateRankPage — failures and request forwarding", () => {
                 },
             };
         };
-        const namespace: ShardNamespaceLike = {
-            get: (id) => stubFor((id as { __name: string }).__name),
-            getByName: (name) => stubFor(name),
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+        const namespace = namespaceFor(stubFor);
         const coordinator = createQueryCoordinator({ registry: createStaticShardRegistry({ scores: ["a", "b"] }) });
 
         const collected: string[] = [];
@@ -698,13 +654,7 @@ describe("orchestrateRankPage — failures and request forwarding", () => {
                     Promise.resolve(Response.json({ result: { directions: ["desc"], hasMore: false, rows: rowsByShard[shardKey] ?? [] } }, { status: 200 })),
             };
         };
-        const namespace: ShardNamespaceLike = {
-            get: (id) => stubFor((id as { __name: string }).__name),
-            getByName: (name) => stubFor(name),
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+        const namespace = namespaceFor(stubFor);
         const coordinator = createQueryCoordinator({ registry: createStaticShardRegistry({ scores: ["a", "b"] }) });
 
         // Pass a WRONG ascending hint; the echoed descending order must win.

@@ -1,5 +1,4 @@
-import type { Rect, Virtualizer } from "@tanstack/react-virtual";
-import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ChangeEvent, ReactElement } from "react";
 import { useMemo, useRef, useState } from "react";
 
@@ -9,6 +8,7 @@ import { ShardInput } from "../../components/shard-input";
 import { Badge } from "../../components/ui/badge";
 import { Card, CardContent } from "../../components/ui/card";
 import { EmptyState } from "../../components/ui/empty-state";
+import { Icon } from "../../components/ui/icon";
 import { Input } from "../../components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { useAdminQuery } from "../../hooks/use-admin-query";
@@ -17,6 +17,7 @@ import { useT } from "../../i18n/i18n-context";
 import type { AuditEntry, AuditLogResult } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { formatTimestamp, jsonRowReplacer } from "../../lib/internal";
+import flooredRectObserver from "../../lib/virtual-rect";
 
 interface AuditPanelProps {
     /** Shard key the panel reports on. Defaults to the root shard. */
@@ -37,18 +38,6 @@ const SCROLL_HEIGHT = 480;
 
 /** Number of body columns — the colspan a top/bottom spacer row stretches across. */
 const COLUMN_COUNT = 5;
-
-/**
- * Viewport-rect observer that floors a zero-height measurement to
- * {@link SCROLL_HEIGHT}. A no-op in a real browser (the scroll container has its
- * CSS height); under jsdom — which reports every box as 0×0 — it hands the
- * virtualizer a real viewport so a bounded, deterministic set of rows mounts in
- * tests instead of zero. Mirrors the logs panel's row virtualization.
- */
-const observeViewportRect = (instance: Virtualizer<HTMLDivElement, Element>, callback: (rect: Rect) => void): (() => void) | undefined =>
-    observeElementRect(instance, (rect) => {
-        callback(rect.height > 0 ? rect : { height: SCROLL_HEIGHT, width: rect.width });
-    });
 
 /**
  * Durable audit log for one shard: the admin state-changing operations
@@ -101,7 +90,7 @@ const AuditPanel = ({ initialShardKey }: AuditPanelProps): ReactElement => {
     // Row virtualization over the filtered buffer: only the rows intersecting the
     // bounded viewport (+ overscan) mount, so a durable, retention-capped log never
     // renders hundreds of <tr>s. Spacer rows preserve the real <table> (and its
-    // cells) so the semantics, styling, and tests stay intact. See `observeViewportRect`.
+    // cells) so the semantics, styling, and tests stay intact. See `flooredRectObserver`.
     const scrollRef = useRef<HTMLDivElement>(null);
 
     // react-doctor-disable-next-line react-hooks-js/incompatible-library -- TanStack Virtual returns functions the compiler refuses to memoize; the alternative is not using the library
@@ -110,7 +99,7 @@ const AuditPanel = ({ initialShardKey }: AuditPanelProps): ReactElement => {
         estimateSize: () => ROW_HEIGHT,
         getScrollElement: () => scrollRef.current,
         initialRect: { height: SCROLL_HEIGHT, width: 800 },
-        observeElementRect: observeViewportRect,
+        observeElementRect: (instance, callback) => flooredRectObserver(instance, callback, SCROLL_HEIGHT),
         overscan: 8,
     });
 
@@ -147,17 +136,7 @@ const AuditPanel = ({ initialShardKey }: AuditPanelProps): ReactElement => {
                 <EmptyState
                     description={t("State-changing admin operations are recorded here.")}
                     icon={
-                        <svg
-                            aria-hidden="true"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={1.6}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="M8 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-2M9 3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V3Zm-1 9h8m-8 4h5" />
-                        </svg>
+                        <Icon d="M8 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-2M9 3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1V3Zm-1 9h8m-8 4h5" />
                     }
                     testId="au-empty"
                     title={t("No audit entries.")}

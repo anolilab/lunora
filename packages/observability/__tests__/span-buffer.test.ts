@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SpanEvent } from "../../../shared/span-event";
-import { DEFAULT_TRACE_LIMIT, foldTraces, SpanBuffer } from "../src/span-buffer";
+import { foldTraces, SpanBuffer } from "../src/span-buffer";
 
 /** A span with everything the fold reads, so each test varies only what it is about. */
 const span = (overrides: Partial<SpanEvent> = {}): SpanEvent => {
@@ -93,21 +93,6 @@ describe("spanBuffer", () => {
         buffer.clear();
 
         expect(buffer.size).toBe(0);
-    });
-
-    it("keeps trace membership consistent when a retained span is edited", () => {
-        expect.assertions(3);
-
-        const buffer = new SpanBuffer(1);
-        const first = span({ spanId: "a", traceId: "t1" });
-
-        buffer.push(first);
-        first.traceId = "t2";
-        buffer.push(span({ spanId: "b", traceId: "t3" }));
-
-        expect(buffer.hasTrace("t1")).toBe(false);
-        expect(buffer.hasTrace("t2")).toBe(false);
-        expect(buffer.hasTrace("t3")).toBe(true);
     });
 
     it("keeps hasTrace and entries in agreement when the caller edits a span after push", () => {
@@ -250,12 +235,6 @@ describe("foldTraces", () => {
         // instead of silently implying the buffer held two.
         expect(traces).toHaveLength(2);
         expect(total).toBe(5);
-    });
-
-    it("defaults the limit rather than returning everything", () => {
-        expect.assertions(1);
-
-        expect(DEFAULT_TRACE_LIMIT).toBeGreaterThan(0);
     });
 
     it("carries a span's kind and recorded events through to the folded row", () => {

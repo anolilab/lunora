@@ -1,40 +1,16 @@
 import type { Mock } from "vitest";
 import { describe, expect, it, vi } from "vitest";
 
-import type { BroadcastDelta, DatabaseWriterLike, SchemaLike } from "../src/ctx-db";
-import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
+import type { BroadcastDelta, DatabaseWriterLike } from "../src/ctx-db";
 import { ConflictError } from "../src/transaction";
-import { TransactionHeadroomTracker } from "../src/transaction-headroom";
-import createSqliteExec from "./_helpers/node-sqlite";
+import setup from "./_helpers/global-writer";
 
 /**
  * A bulk insert into a `.global()` table goes to the D1 writer as one `insertMany` call when the writer has one,
  * and each stored row is still broadcast to this shard's live subscriptions, in input order.
  */
 
-const schema: SchemaLike = {
-    tables: { profiles: { indexes: [], shape: { name: { _meta: { column: { notNull: true } }, kind: "string" } }, shardMode: { kind: "global" } } },
-};
-
 const rows = [{ name: "a" }, { name: "b" }, { name: "c" }];
-
-const setup = (globalDb: Partial<DatabaseWriterLike>, maxWrittenRows?: number): { deltas: Parameters<BroadcastDelta>[0][]; writer: DatabaseWriterLike } => {
-    const deltas: Parameters<BroadcastDelta>[0][] = [];
-    const { sql } = createSqliteExec();
-
-    runShardMigrations(sql, schema);
-
-    const writer = createShardContextDatabase({
-        broadcast: (delta) => deltas.push(delta),
-        clock: () => 1_700_000_000_000,
-        globalDb: { writerFor: () => globalDb as DatabaseWriterLike },
-        ...(maxWrittenRows === undefined ? {} : { headroom: new TransactionHeadroomTracker({ maxWrittenRows }) }),
-        schema,
-        sql,
-    });
-
-    return { deltas, writer };
-};
 
 type InsertStub = (table: string, document: Record<string, unknown>) => Promise<string>;
 type InsertManyStub = NonNullable<DatabaseWriterLike["insertMany"]>;

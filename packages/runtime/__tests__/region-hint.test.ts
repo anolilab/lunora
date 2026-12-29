@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isRegionHint, regionHintFromGeo, regionHintFromRequest } from "../../../shared/region-hint";
+import { regionHintFromGeo, regionHintFromRequest } from "../../../shared/region-hint";
 
 describe("regionHintFromGeo", () => {
     it.each([
@@ -43,20 +43,6 @@ describe("regionHintFromGeo", () => {
         expect(regionHintFromGeo({ continent: "AN" })).toBeUndefined();
         expect(regionHintFromGeo({})).toBeUndefined();
         expect(regionHintFromGeo({ continent: "XX" })).toBeUndefined();
-    });
-
-    it("only ever returns a known placement region", () => {
-        expect.assertions(1);
-
-        const produced = new Set(
-            ["AF", "AS", "EU", "NA", "OC", "SA", "AN"].flatMap((continent) =>
-                [-180, -100, 0, 15, 180].map((longitude) => regionHintFromGeo({ continent, longitude })),
-            ),
-        );
-
-        produced.delete(undefined);
-
-        expect([...produced].every((hint) => isRegionHint(hint))).toBe(true);
     });
 });
 

@@ -78,16 +78,11 @@ describe("buildImageDeliveryUrl", () => {
         expect(build).toThrow(/background/);
     });
 
-    it("throws a clear error when an option value contains an equals sign", () => {
+    // `=` separates a key from its value, `?` starts the query string, `/` splits the options segment.
+    it.each(["a=b", "a?b", "a/b"])("throws on the reserved character in the option value %s", (background) => {
         expect.assertions(1);
 
-        expect(() =>
-            buildImageDeliveryUrl({
-                baseUrl: "https://cdn.acme.test",
-                key: "a.png",
-                transform: { background: "a=b" },
-            }),
-        ).toThrow("@lunora/bindings/images:");
+        expect(() => buildImageDeliveryUrl({ baseUrl: "https://cdn.acme.test", key: "a.png", transform: { background } })).toThrow("@lunora/bindings/images:");
     });
 
     it("rejects a raw `#` hex color (it would start the URL fragment and swallow the source path)", () => {
@@ -100,8 +95,6 @@ describe("buildImageDeliveryUrl", () => {
                 transform: { background: "#ff0000", width: 128 },
             });
 
-        // The raw `#` form the old error text endorsed silently truncated the
-        // URL; it must now fail loud and steer the caller to `%23RRGGBB`.
         expect(build).toThrow("@lunora/bindings/images:");
         expect(build).toThrow(/%23RRGGBB/);
     });
@@ -116,21 +109,5 @@ describe("buildImageDeliveryUrl", () => {
         });
 
         expect(url).toBe("https://cdn.acme.test/cdn-cgi/image/background=%23ff0000,width=128/a.png");
-    });
-
-    it("rejects a `?` in an option value (it would start the URL query string)", () => {
-        expect.assertions(1);
-
-        expect(() => buildImageDeliveryUrl({ baseUrl: "https://cdn.acme.test", key: "a.png", transform: { background: "a?b" } })).toThrow(
-            "@lunora/bindings/images:",
-        );
-    });
-
-    it("rejects a `/` in an option value (it would split the options segment)", () => {
-        expect.assertions(1);
-
-        expect(() => buildImageDeliveryUrl({ baseUrl: "https://cdn.acme.test", key: "a.png", transform: { background: "a/b" } })).toThrow(
-            "@lunora/bindings/images:",
-        );
     });
 });

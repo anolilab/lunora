@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { transform } from "esbuild";
+import type { SourceFile } from "ts-morph";
 import { Project, ScriptTarget, SyntaxKind } from "ts-morph";
 import { describe, expect, it } from "vitest";
 
@@ -27,11 +28,16 @@ const emit = (lazyFunctions: boolean): string => {
     return emitShard({ lazyFunctions, schema: discoverSchema(project, schemaPath) });
 };
 
-const generatedHandleRpcMethod = (): string => {
+const generatedShardSource = (): SourceFile => {
     const project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: true });
-    const shardPath = "/virtual/lunora/_generated/shard.ts";
-    const sourceFile = project.createSourceFile(shardPath, emit(true));
-    const method = sourceFile.getDescendantsOfKind(SyntaxKind.MethodDeclaration).find((declaration) => declaration.getName() === "handleRpc");
+
+    return project.createSourceFile("/virtual/lunora/_generated/shard.ts", emit(true));
+};
+
+const generatedHandleRpcMethod = (): string => {
+    const method = generatedShardSource()
+        .getDescendantsOfKind(SyntaxKind.MethodDeclaration)
+        .find((declaration) => declaration.getName() === "handleRpc");
 
     if (!method) {
         throw new Error("Generated lazy shard does not contain handleRpc");
@@ -40,12 +46,23 @@ const generatedHandleRpcMethod = (): string => {
     return method.getText();
 };
 
-const generatedDispatchRun = (): string => {
-    const project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: true });
-    const shardPath = "/virtual/lunora/_generated/shard.ts";
-    const sourceFile = project.createSourceFile(shardPath, emit(true));
+const generatedDispatchRun = (): string =>
+    generatedShardSource().getVariableDeclarationOrThrow("dispatchRun").getFirstAncestorByKindOrThrow(SyntaxKind.VariableStatement).getText();
 
-    return sourceFile.getVariableDeclarationOrThrow("dispatchRun").getFirstAncestorByKindOrThrow(SyntaxKind.VariableStatement).getText();
+/** Transpile `source`, run it in its own Node process and return the JSON it printed. */
+const runRunner = async (source: string): Promise<unknown> => {
+    const projectRoot = mkdtempSync(join(tmpdir(), "lunora-lazy-shard-dispatch-"));
+    const runnerFile = join(projectRoot, "run-handle-rpc.mjs");
+
+    try {
+        const transformed = await transform(source, { format: "esm", loader: "ts", target: "node22" });
+
+        writeFileSync(runnerFile, transformed.code);
+
+        return JSON.parse(execFileSync(process.execPath, [runnerFile], { encoding: "utf8" }));
+    } finally {
+        rmSync(projectRoot, { force: true, recursive: true });
+    }
 };
 
 describe("emitted lazy function dispatch", () => {
@@ -119,12 +136,7 @@ ${generatedDispatchRun()}`,
     it("rejects external internal calls before preparation while allowing trusted system dispatch", async () => {
         expect.assertions(6);
 
-        const projectRoot = mkdtempSync(join(tmpdir(), "lunora-lazy-shard-dispatch-"));
-        const runnerFile = join(projectRoot, "run-handle-rpc.mjs");
-        const generatedMethod = generatedHandleRpcMethod();
-
-        try {
-            const runnerSource = `class LunoraError extends Error {
+        const runnerSource = `class LunoraError extends Error {
   constructor(code, message) { super(message); this.code = code; }
 }
 const LUNORA_FUNCTIONS = {
@@ -148,7 +160,7 @@ class TestShard {
   buildCtx() { return {}; }
   async deferPastResponse() {}
   watchActionWork() { return () => undefined; }
-${generatedMethod}
+${generatedHandleRpcMethod()}
 }
 const external = new TestShard(false);
 let externalError;
@@ -164,36 +176,27 @@ process.stdout.write(JSON.stringify({
   systemResult,
 }));
 `;
-            const transformed = await transform(runnerSource, { format: "esm", loader: "ts", target: "node22" });
-            writeFileSync(runnerFile, transformed.code);
+        const result = (await runRunner(runnerSource)) as {
+            externalCode: string;
+            externalPreparations: number;
+            systemHandlerCalls: number;
+            systemPreparations: number;
+            systemRestores: number;
+            systemResult: { value: string };
+        };
 
-            const result = JSON.parse(execFileSync(process.execPath, [runnerFile], { encoding: "utf8" })) as {
-                externalCode: string;
-                externalPreparations: number;
-                systemHandlerCalls: number;
-                systemPreparations: number;
-                systemRestores: number;
-                systemResult: { value: string };
-            };
-
-            expect(result.externalCode).toBe("FUNCTION_NOT_FOUND");
-            expect(result.externalPreparations).toBe(0);
-            expect(result.systemResult).toEqual({ value: "trusted" });
-            expect(result.systemPreparations).toBe(1);
-            expect(result.systemRestores).toBe(1);
-            expect(result.systemHandlerCalls).toBe(1);
-        } finally {
-            rmSync(projectRoot, { force: true, recursive: true });
-        }
+        expect(result.externalCode).toBe("FUNCTION_NOT_FOUND");
+        expect(result.externalPreparations).toBe(0);
+        expect(result.systemResult).toEqual({ value: "trusted" });
+        expect(result.systemPreparations).toBe(1);
+        expect(result.systemRestores).toBe(1);
+        expect(result.systemHandlerCalls).toBe(1);
     });
+
     it("reports an action's pending work when its handler throws", async () => {
         expect.assertions(2);
 
-        const projectRoot = mkdtempSync(join(tmpdir(), "lunora-lazy-shard-dispatch-"));
-        const runnerFile = join(projectRoot, "run-handle-rpc.mjs");
-
-        try {
-            const runnerSource = `const LUNORA_FUNCTIONS = {
+        const runnerSource = `const LUNORA_FUNCTIONS = {
   "jobs:fail": { args: {}, kind: "action", handler() { throw new Error("handler failed"); } }
 };
 const flushDeferredDeletes = () => undefined;
@@ -216,16 +219,9 @@ let message;
 try { await shard.handleRpc("jobs:fail", {}); } catch (error) { message = error.message; }
 process.stdout.write(JSON.stringify({ finished: shard.finished, message }));
 `;
-            const transformed = await transform(runnerSource, { format: "esm", loader: "ts", target: "node22" });
+        const result = (await runRunner(runnerSource)) as { finished: number; message: string };
 
-            writeFileSync(runnerFile, transformed.code);
-
-            const result = JSON.parse(execFileSync(process.execPath, [runnerFile], { encoding: "utf8" })) as { finished: number; message: string };
-
-            expect(result.message).toBe("handler failed");
-            expect(result.finished).toBe(1);
-        } finally {
-            rmSync(projectRoot, { force: true, recursive: true });
-        }
+        expect(result.message).toBe("handler failed");
+        expect(result.finished).toBe(1);
     });
 });

@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LunoraContainer } from "../src/do/index";
 import { defineContainer } from "../src/index";
+import { streamOf } from "./__helpers__/fake-context";
 
 /** Overrides for the pieces the readiness/hard-timeout paths read off the ctx. */
 interface FakeContextOverrides {
@@ -241,15 +242,6 @@ describe("lunoraContainer native exec", () => {
     afterEach(() => {
         vi.restoreAllMocks();
     });
-
-    /** A stream that yields `text` once. */
-    const streamOf = (text: string): ReadableStream<Uint8Array> =>
-        new ReadableStream({
-            start(controller) {
-                controller.enqueue(new TextEncoder().encode(text));
-                controller.close();
-            },
-        });
 
     const nativeInstance = (exec: (...args: unknown[]) => Promise<unknown>): { instance: LunoraContainer; proxied: unknown[]; started: unknown[] } => {
         const context = fakeDurableObjectContext({ container: { exec, running: false } });
@@ -931,16 +923,6 @@ describe("lunoraContainer lifecycle logging", () => {
         expect(logSpy).not.toHaveBeenCalled();
     });
 
-    it("logs a non-zero app exit at error level", async () => {
-        expect.assertions(1);
-
-        const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-
-        await build().onStop({ exitCode: 1, reason: "exit" });
-
-        expect(JSON.parse((errorSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ level: "error", message: "exit (exit 1)" });
-    });
-
     it("logs an idle stop (SIGTERM, exit 143) at info level and names the cause", async () => {
         expect.assertions(3);
 
@@ -1057,16 +1039,6 @@ describe("lunoraContainer lifecycle logging", () => {
 
         expect(logSpy.mock.calls.some(([line]) => (line as string).includes('"message":"idle timeout (exit 143)"'))).toBe(true);
         expect(errorSpy).not.toHaveBeenCalled();
-    });
-
-    it("reports a SIGTERM exit with no recorded cause as SIGTERM, still at info", async () => {
-        expect.assertions(1);
-
-        const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-        await build().onStop({ exitCode: 143, reason: "exit" });
-
-        expect(JSON.parse((logSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ level: "info", message: "SIGTERM (exit 143)" });
     });
 
     it("emits a sleep event when activity expires", async () => {

@@ -132,28 +132,6 @@ const defineEngineContractSuite = (name: string, factory: EngineHostFactory, vit
                     },
                 }) as unknown as SchemaLike;
 
-            it("raises a CONFLICT of kind `occ` when a write's snapshot is clobbered", async () => {
-                const { close, host } = factory();
-
-                try {
-                    const sql = host.sql as unknown as SqlExec;
-                    const schema = conflictingSchema(sql);
-
-                    runShardMigrations(sql, schema);
-
-                    const database = createShardContextDatabase({ schema, sql });
-
-                    await database.insert("items", { _id: "i1", title: "first", version: 1 }, { allowExplicitId: true });
-
-                    // The trigger patches the row mid-flight, so this update's CAS
-                    // matches nothing. A host whose SQL cannot report `changes()`
-                    // silently loses the whole guarantee, which is why it is here.
-                    await expect(database.patch("items", "i1", { title: "second" })).rejects.toBeInstanceOf(ConflictError);
-                } finally {
-                    close?.();
-                }
-            });
-
             it("reports the conflict as CONFLICT/409 rather than retrying it away", async () => {
                 const { close, host } = factory();
 
@@ -169,18 +147,22 @@ const defineEngineContractSuite = (name: string, factory: EngineHostFactory, vit
 
                     let raised: unknown;
 
+                    // The trigger patches the row mid-flight, so this update's CAS
+                    // matches nothing. A host whose SQL cannot report `changes()`
+                    // silently loses the whole guarantee, which is why it is here.
                     try {
                         await database.patch("items", "i1", { title: "second" });
                     } catch (error) {
                         raised = error;
                     }
 
-                    const conflict = raised as ConflictError & { code: string; status?: number };
+                    const conflict = raised as ConflictError & { code: string };
 
                     // Deliberately NOT retried server-side: the client refetches and
                     // decides. A host that wrapped writes in a retry loop would turn
                     // a visible 409 into silent lost-update, so the absence of a
                     // retry is itself the contract.
+                    expect(raised).toBeInstanceOf(ConflictError);
                     expect(conflict.code).toBe("CONFLICT");
                     expect(conflict.kind).toBe("occ");
                 } finally {
@@ -564,18 +546,6 @@ const defineEngineContractSuite = (name: string, factory: EngineHostFactory, vit
             });
         });
 
-        /**
-         * The `cb632cd7` guarantee: a live subscription must keep evaluating
-         * under the socket's own verified identity.
-         *
-         * The relay tier is where that is easiest to lose. A cohort multicast
-         * computes ONE delta under the anonymous identity and ships it to every
-         * subscriber — correct only while the shape is identity-blind. A shape
-         * whose `where` reads a claim must instead get a per-socket proxy poke
-         * computed under that socket's identity; misclassifying one as uniform
-         * multicasts one tenant's rows onto another tenant's socket, with no
-         * error anywhere.
-         */
         describe("orderBy null placement", () => {
             /**
              * Four NULLs and a tie on 3, so a page boundary falls inside the NULL run and inside a tie. The expected
@@ -687,6 +657,17 @@ const defineEngineContractSuite = (name: string, factory: EngineHostFactory, vit
             });
         });
 
+        /**
+         * A live subscription must keep evaluating under the socket's own verified identity.
+         *
+         * The relay tier is where that is easiest to lose. A cohort multicast
+         * computes ONE delta under the anonymous identity and ships it to every
+         * subscriber — correct only while the shape is identity-blind. A shape
+         * whose `where` reads a claim must instead get a per-socket proxy poke
+         * computed under that socket's identity; misclassifying one as uniform
+         * multicasts one tenant's rows onto another tenant's socket, with no
+         * error anywhere.
+         */
         describe("RLS identity under live subscription", () => {
             const OWNER_KEY = "shard-a";
             /** Identity-blind: every subscriber is owed the same rows. */

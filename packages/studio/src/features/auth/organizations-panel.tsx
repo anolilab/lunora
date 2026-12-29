@@ -59,10 +59,6 @@ const OrganizationsPanel = (): ReactElement => {
         orgsQuery.refetch();
     };
 
-    const onSelectOrg = (id: string): void => {
-        setSelected(id);
-    };
-
     if (ready && !orgEnabled) {
         return (
             <EmptyState
@@ -126,7 +122,7 @@ const OrganizationsPanel = (): ReactElement => {
                                                         aria-pressed={selected === id}
                                                         data-testid={`org-select-${id}`}
                                                         onClick={() => {
-                                                            onSelectOrg(id);
+                                                            setSelected(id);
                                                         }}
                                                         size="xs"
                                                         type="button"

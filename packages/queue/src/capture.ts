@@ -13,7 +13,7 @@
  */
 import { LunoraError } from "@lunora/errors";
 
-import { isDevelopmentEnvironment } from "../../../shared/dev-environment";
+import { resolveCaptureFlag } from "../../../shared/dev-environment";
 import type { PinJurisdiction } from "../../../shared/jurisdiction-pin";
 import { pinToJurisdiction, resolveJurisdiction } from "../../../shared/jurisdiction-pin";
 import type { CapturedQueueMessage, QueueCaptureSink } from "./dispatch";
@@ -65,41 +65,10 @@ interface QueueCaptureOptions {
 /**
  * Whether consumed queue messages should be captured into the studio's log.
  * Explicit `LUNORA_QUEUE_CAPTURE` (`"1"`/`"true"` vs `"0"`/`"false"`) always wins;
- * unset, capture is on only in a development environment. Mirrors
- * `@lunora/mail`'s `shouldCaptureMail` so mail and queue dev capture toggle the
- * same way.
+ * unset, capture is on only in a development environment, as for
+ * `@lunora/mail`.
  */
-const shouldCaptureQueue = (env: QueueEnv): boolean => {
-    const flag = env["LUNORA_QUEUE_CAPTURE"];
-
-    if (typeof flag === "string") {
-        const normalized = flag.toLowerCase();
-
-        if (normalized === "1" || normalized === "true") {
-            return true;
-        }
-
-        if (normalized === "0" || normalized === "false") {
-            return false;
-        }
-
-        // Any other value (e.g. "yes", "on", a typo, or the EMPTY STRING that
-        // wrangler supplies for a declared-but-unset var) is NOT an explicit
-        // override — fall through to environment detection rather than silently
-        // forcing capture off. This branch is the whole difference the docblock
-        // above claimed and did not have: mail warns and falls back, while queue
-        // returned false, so dev capture went quietly dark and the studio's
-        // Queues panel showed nothing consumed with no reason given.
-        // eslint-disable-next-line no-console -- surface a likely-misconfigured flag rather than swallowing it
-        console.warn(
-            `@lunora/queue: unrecognized LUNORA_QUEUE_CAPTURE value "${flag}" — expected "1"/"true" or "0"/"false"; falling back to environment detection.`,
-        );
-    }
-
-    // Every set environment var must name development, as for mail: a production deploy that also carries a
-    // leftover `NODE_ENV=development` would otherwise capture its real messages into the studio log.
-    return isDevelopmentEnvironment(env);
-};
+const shouldCaptureQueue = (env: QueueEnv): boolean => resolveCaptureFlag(env, "LUNORA_QUEUE_CAPTURE", "@lunora/queue");
 
 /**
  * Whether the "capture has nowhere to record" warning has already been emitted in this isolate, so a
@@ -169,13 +138,8 @@ const createQueueCaptureSink = (env: QueueEnv, options: QueueCaptureOptions = {}
             });
 
             if (!response.ok) {
-                // Surface the failure (the dispatcher logs it): a silent 401 from a
-                // stale/rotated LUNORA_ADMIN_TOKEN or a shard-side 500 is otherwise
-                // indistinguishable from success, leaving the studio Queues panel
-                // mysteriously empty. Read the body first so it's consumed (an
-                // unconsumed response body triggers a workerd runtime warning) and
-                // feeds a diagnostic; `dispatchQueueBatch` swallows the throw, so
-                // delivery semantics stay unchanged.
+                // Without this throw a 401 or 500 looks like success. The body is read first because an
+                // unconsumed one makes workerd warn.
                 const detail = await response.text().catch(() => "");
 
                 throw new LunoraError(

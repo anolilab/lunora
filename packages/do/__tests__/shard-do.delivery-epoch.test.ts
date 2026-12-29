@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { ShardDOState, SubscriptionOutcome } from "../src/shard-do";
+import type { SubscriptionOutcome } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import { cleanupDatabases, dataFrames, gate, permit, secret, setup, Socket, TestShard } from "./_helpers/delivery-authorization";
+import { withTransaction } from "./_helpers/sqlite-transaction";
 
 const request = (mutationId?: string) =>
     new Request("https://shard.internal/rpc", {
@@ -198,27 +199,7 @@ describe("delivery authority epoch", () => {
         expect.hasAssertions();
 
         const test = setup();
-        const state = {
-            ...test.state,
-            storage: {
-                ...test.state.storage,
-                transaction: async <T>(run: () => Promise<T>): Promise<T> => {
-                    test.database.sql.exec("BEGIN");
-
-                    try {
-                        const value = await run();
-
-                        test.database.sql.exec("COMMIT");
-
-                        return value;
-                    } catch (error) {
-                        test.database.sql.exec("ROLLBACK");
-
-                        throw error;
-                    }
-                },
-            },
-        } as ShardDOState;
+        const state = withTransaction(test.state, test.database);
         const shard = new TransactionalReceiptShard(state, {}, { deliveryAuthorization: test.authority });
         shard.fail = true;
 

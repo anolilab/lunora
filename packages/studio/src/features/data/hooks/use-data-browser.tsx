@@ -11,7 +11,7 @@ import { useAdminQuery } from "../../../hooks/use-admin-query";
 import useDebounced from "../../../hooks/use-debounced";
 import useMirroredRef from "../../../hooks/use-mirrored-ref";
 import useStudioClient from "../../../hooks/use-studio-client";
-import type { BulkRowOpResult, FacetResult, FilterClause, TableInfo, TablePage, WriteRowResult } from "../../../lib/admin";
+import type { BulkRowOpResult, FacetResult, FilterClause, TableInfo, TablePage } from "../../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../../lib/admin";
 import { adminRef, callOptions, facetFilterValue, fireAndForget, formatCell } from "../../../lib/internal";
 import type { DataView } from "../../../lib/saved-queries";
@@ -37,14 +37,6 @@ const toOrderBy = (sorting: SortingState): undefined | { column: string; directi
 };
 
 /**
- * Coerce a clicked facet value into the string an `EditableFilter` carries (the
- * filter bar's values are strings until coerced for the wire). NULL/undefined map
- * to the empty string; bytes and objects render as the grid renders them, so
- * they don't stringify to `[object Object]` or `{}`.
- */
-const facetValueText = (value: unknown): string => formatCell(value);
-
-/**
  * Hydrate the filter bar from URL/saved-query {@link FilterClause}s. The inverse
  * of `toFilterClauses`: the bar's value is always a string, so every clause value
  * is stringified back for display. Objects can't appear on a real clause value,
@@ -63,7 +55,7 @@ const toEditableFilters = (clauses: ReadonlyArray<FilterClause>): EditableFilter
             ...(clause.path === undefined || clause.path.length === 0 ? {} : { pathSegments: clause.path }),
             ...(clause.value === undefined ? {} : { literal: [clause.value] satisfies [unknown] }),
             operator: clause.operator,
-            value: clause.value === undefined ? "" : facetValueText(clause.value),
+            value: clause.value === undefined ? "" : formatCell(clause.value),
         };
     });
 
@@ -368,6 +360,7 @@ interface BulkDrainSpec {
 const DELETE_DRAIN: BulkDrainSpec = { resumable: false, truncated: DELETE_TRUNCATED, verb: "deleted" };
 const PATCH_DRAIN: BulkDrainSpec = { resumable: true, truncated: PATCH_TRUNCATED, verb: "written" };
 
+/** The data browser's non-render state and handlers: admin RPC reads, live subscriptions, schema-aware writes and pagination. */
 const useDataBrowser = ({
     initialFilters,
     initialOrderBy,
@@ -751,18 +744,12 @@ const useDataBrowser = ({
         }
     }, [tablesQuery.data, debouncedShard, shardScope]);
 
-    // Select a table = navigate the URL to it (the host drops the previous
-    // filters/sort/search so the new table opens clean). The selection itself is
-    // derived from the URL, and the per-table local view state is re-seeded by the
-    // `tableParam`-change effect below — so this is just the navigation.
+    // Selecting a table only navigates: selection derives from the URL, which re-seeds the per-table view state.
     const selectTable = (table: string): void => {
         onSelectTable?.(table);
     };
 
-    // Follow a foreign-key cell: navigate to the target table with the referenced
-    // id pre-filled as the search, so an operator can traverse relations by
-    // clicking. Like `selectTable`, this only navigates — the re-seed effect picks
-    // the `search` up from the new URL.
+    // Follow a foreign-key cell: navigate to the target table with the referenced id pre-filled as the search.
     const navigateToRef = (targetTable: string, id: string): void => {
         onSelectTable?.(targetTable, { search: id });
     };
@@ -815,7 +802,7 @@ const useDataBrowser = ({
     // existing plain clause for the same column so repeated clicks don't stack. A
     // nested-path or `has` row on that column tests another value, so it is kept.
     const facetFilter = (column: string, value: unknown): void => {
-        const row: EditableFilter = { column, literal: [facetFilterValue(value)], operator: "eq", value: facetValueText(value) };
+        const row: EditableFilter = { column, literal: [facetFilterValue(value)], operator: "eq", value: formatCell(value) };
         const replaces = (clause: EditableFilter): boolean =>
             clause.column === column && clause.operator !== "has" && clause.pathSegments === undefined && (clause.path ?? "").trim() === "";
 
@@ -860,13 +847,8 @@ const useDataBrowser = ({
         /* eslint-disable react-you-might-not-need-an-effect/no-event-handler -- the URL is a projection of the active view (a value, not a discrete event); mirroring it when the view changes is the correct pattern. */
         if (selectedTable === null || onViewChangeRef.current === undefined || seededTableParameter !== tableParam || seededViewKey !== incomingViewKey) {
             /* eslint-enable react-you-might-not-need-an-effect/no-event-handler */
-            // The render-time reset above keeps `seededTableParameter`/`seededViewKey`
-            // in lockstep with `tableParam`/the incoming view on every COMMITTED
-            // render, so this branch is a defensive invariant rather than a live gate
-            // now (there's no longer a committed render where a re-seed has landed but
-            // the reset hasn't) — kept so a future change to the reset can't silently
-            // reintroduce the stale-URL-write hazard the two-effect version had to
-            // route around.
+            // Invariant: never write the URL before the render-time reset above has caught `seeded*` up with the
+            // incoming table/view, or a stale URL is written back.
             return;
         }
 
@@ -918,7 +900,7 @@ const useDataBrowser = ({
         try {
             for (const [id, columns] of Object.entries(stagedEdits.staged)) {
                 // eslint-disable-next-line no-await-in-loop -- one patch per edited row; sequential so a failure pins the offending row
-                (await client.query(WRITE_ROW, { doc: columns, id, op: "patch", table: selectedTable }, callOptions(debouncedShard))) as WriteRowResult;
+                await client.query(WRITE_ROW, { doc: columns, id, op: "patch", table: selectedTable }, callOptions(debouncedShard));
                 // `columns` is what this patch actually wrote — pass it so a cell
                 // the operator restaged while the write was in flight survives.
                 stagedEdits.drop(id, columns);
@@ -954,13 +936,6 @@ const useDataBrowser = ({
 
     // Resolve the staged buffer against the loaded page for the old→new diff.
     const stagedChanges = resolveStagedChanges(page, stagedEdits.staged);
-
-    // Search / filters / sort / page-size changes flow straight into `pageArgs`, so
-    // the page query refetches on its own. Each input's handler resets offset to the
-    // first page when it narrows the view (`onFilterChange`, `changeFilters`,
-    // `facetFilter`, `changeSorting`, `changePageSize`, `selectTable`,
-    // `navigateToRef`) — no manual refetch effects are needed (this is what the
-    // React Query migration removes).
 
     // Issue a writeRow op then reload the current page so the change shows. A
     // delete passes no doc; insert (id === "") / patch carry the JSON draft.
@@ -1014,11 +989,7 @@ const useDataBrowser = ({
         }
 
         try {
-            (await client.query(
-                WRITE_ROW,
-                { doc: parsedDocument, id: id ?? undefined, op, table: selectedTable },
-                callOptions(debouncedShard),
-            )) as WriteRowResult;
+            await client.query(WRITE_ROW, { doc: parsedDocument, id: id ?? undefined, op, table: selectedTable }, callOptions(debouncedShard));
             setEditing(null);
             pageQuery.refetch();
         } catch (error) {
@@ -1274,8 +1245,6 @@ const useDataBrowser = ({
         goToPage(Math.max(0, (targetPage - 1) * pageSize));
     };
 
-    // Change rows-per-page; the guarded effect above re-fetches the first page at
-    // the new size.
     const changePageSize = (size: number): void => {
         setPageSize(size);
         setOffset(0);
@@ -1313,7 +1282,7 @@ const useDataBrowser = ({
         try {
             for (const id of ids) {
                 // eslint-disable-next-line no-await-in-loop -- one delete per selected row; sequential so a failure pins the offending row
-                (await client.query(WRITE_ROW, { id, op: "delete", table: selectedTable }, callOptions(debouncedShard))) as WriteRowResult;
+                await client.query(WRITE_ROW, { id, op: "delete", table: selectedTable }, callOptions(debouncedShard));
             }
 
             pageQuery.refetch();
@@ -1395,14 +1364,6 @@ const useDataBrowser = ({
     };
 };
 
-/**
- * All non-render state and handlers for the data browser: the admin RPC reads
- * (`listTables` / `readTablePage`), the live subscriptions, the schema-aware
- * writes, page-local sorting/search, and the derived pagination range. Composes
- * {@link useDataBrowserTable} for the headless table model. Extracted verbatim
- * from the component so behavior, fetch sequencing, and effect dependencies are
- * unchanged — the component is now just markup wiring.
- */
 export type { DataBrowserModel };
 export type { FacetState } from "./use-facets";
 export { serializeView, useDataBrowser };

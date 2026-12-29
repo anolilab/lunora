@@ -30,8 +30,6 @@ export interface AlarmHarness<T extends SchedulerDO> {
      * that expects a fire must first observe an armed alarm.
      */
     fastForwardToAlarm: () => Promise<{ alarmBefore: number; firedAt: number }>;
-    /** The harness's controlled wall clock (what `Date.now()` returns). */
-    now: () => number;
     /** The DO instance under test, constructed over the tracked fake state. */
     scheduler: T;
 
@@ -62,10 +60,7 @@ export interface AlarmHarness<T extends SchedulerDO> {
  * to its scheduled instant — re-scheduling, backoff, and cron-style re-arming
  * all flow through the same wiring the runtime uses.
  */
-export const createAlarmHarness = <T extends SchedulerDO>(
-    factory: SchedulerFactory<T>,
-    options: { env?: SchedulerEnv; now?: number } = {},
-): AlarmHarness<T> => {
+export const createAlarmHarness = <T extends SchedulerDO>(factory: SchedulerFactory<T>, options: { now?: number } = {}): AlarmHarness<T> => {
     const startNow = options.now ?? Date.now();
 
     // Fake timers make the DO's internal `Date.now()` track the harness clock,
@@ -90,8 +85,7 @@ export const createAlarmHarness = <T extends SchedulerDO>(
         await innerDeleteAlarm();
     };
 
-    const env = options.env ?? { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" };
-    const scheduler = factory(base, env);
+    const scheduler = factory(base, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
     return {
         advanceTo: (timestamp: number): void => {
@@ -125,7 +119,6 @@ export const createAlarmHarness = <T extends SchedulerDO>(
 
             return { alarmBefore, firedAt: Date.now() };
         },
-        now: (): number => Date.now(),
         scheduler,
         setAlarmCalls,
         state: base,

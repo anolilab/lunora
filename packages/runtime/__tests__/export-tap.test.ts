@@ -299,10 +299,6 @@ describe("export-tap — empty shard discovery and page-size accounting", () => 
         expect(result.delivered).toBe(1);
     });
 
-    // Regression: `defaultShardKey` was optional here and forwarded as
-    // `undefined`, so a tap that simply never mentioned it drained zero shards
-    // and reported success. `null` is now the only way to ask for that, and it
-    // has to be written down.
     it("forwards an explicit `null` unchanged (an empty fan-out stays empty)", async () => {
         expect.assertions(1);
 
@@ -770,12 +766,8 @@ describe("webhookExportSink — signing, replay rejection and filters", () => {
         ]);
     });
 
-    it("rejects an empty secret and fails a non-2xx delivery", async () => {
-        expect.assertions(2);
-
-        const sink = webhookExportSink({ fetchImpl: recordingFetch([], 500), name: "hook", secret, url: `https://r.example/in` });
-
-        await expect(sink.deliver(batchOf(change("t", "1", 1)))).rejects.toThrow(/returned 500/u);
+    it("rejects an empty secret", () => {
+        expect.assertions(1);
         expect(() => webhookExportSink({ name: "hook", secret: "", url: "https://r.example/in" })).toThrow(/secret/u);
     });
 

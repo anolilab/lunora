@@ -79,12 +79,6 @@ describe("soft-delete scoping + select projection", () => {
         }).run();
     });
 
-    test("findMany — full document", async ({ bench }) => {
-        await bench("findMany — full document", async () => {
-            await plain.findMany("todos", { where: { priority: "high" } });
-        }).run();
-    });
-
     test("findMany — select projection (one field)", async ({ bench }) => {
         await bench("findMany — select projection (one field)", async () => {
             await plain.findMany("todos", { select: ["priority"], where: { priority: "high" } });

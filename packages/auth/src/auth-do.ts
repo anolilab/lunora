@@ -76,16 +76,9 @@ const READ_AUDIT_PATH = "/__lunora/auth/audit";
 const INTERNAL_SECRET_HEADER = "x-lunora-auth-do-secret";
 
 /**
- * Narrow an already-JSON-parsed request body into {@link ReadAuthAuditOptions},
- * or an error message for the first field that fails validation. Guards the
- * one boundary `readAuthAuditLog` itself does not (it trusts its caller):
- * before this, a non-numeric `limit` reached `Math.min`/`Math.max` as `NaN`
- * and was bound as the SQL `LIMIT` parameter, and a malformed body threw an
- * unhandled exception out of `#readAudit` (a 500) instead of a 400. Only the
- * four fields `readAuthAuditLog` reads are accepted; anything else — an
- * unknown key or an ill-typed value — is rejected rather than silently
- * ignored, since a caller sending garbage deserves a 400, not a request that
- * quietly did something other than what was asked.
+ * Narrow an already-JSON-parsed request body into {@link ReadAuthAuditOptions}, or an error message for the first
+ * field that fails validation. `readAuthAuditLog` trusts its caller, so this boundary validates: an unknown key or
+ * ill-typed value is a 400, never silently ignored.
  */
 const parseReadAuditOptions = (parsed: unknown): { error: string } | { options: ReadAuthAuditOptions } => {
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -417,13 +410,6 @@ class LunoraAuthDO {
      * Ordering comes from the reader: newest-first without a cursor, oldest-first
      * when the body carries `sinceSeq`, so a caller walking the cursor forward
      * reaches every row rather than re-reading the head of the log.
-     *
-     * The body is parsed and validated defensively (plan 280 §5 S3): a
-     * malformed body (not JSON at all) previously threw an unhandled exception
-     * out of this method — a 500 — instead of the 400 a caller error deserves;
-     * an ill-typed field (e.g. `limit` as a string) previously reached
-     * `readAuthAuditLog` unchecked and could bind `NaN` as the SQL `LIMIT`.
-     * Both are now rejected here, before the reader ever runs.
      */
     async #readAudit(request: Request): Promise<Response> {
         if (!this.#isTrustedCaller(request)) {

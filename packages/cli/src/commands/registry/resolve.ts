@@ -12,21 +12,10 @@ import { downloadTemplate } from "giget";
 import type { Logger } from "../../util/logger";
 import { resolvePinnedSourceRef, resolveSourceRef } from "../../util/source-ref";
 import { isCustomRegistrySource } from "./apply";
-import { parseManifest } from "./manifest";
+import { parseManifest, VALID_ITEM_NAME } from "./manifest";
 import type { AddCommandOptions, RegistryManifest, ResolvedItem } from "./types";
 
 const DEFAULT_SOURCE_BASE = "gh:anolilab/lunora/registry";
-
-/**
- * A registry item name is a single path segment / identifier. It becomes a
- * filesystem path segment (`join(--from, name)`), a remote giget subpath
- * (`<base>/<name>#<ref>`), and — for schema-extension items — an import
- * specifier and identifier spliced into `lunora/schema.ts`. Allow only
- * letters/digits/`-`/`_`, no leading dot, so a name can never traverse out of
- * the registry root (`../../etc`), inject a path separator, or smuggle code
- * into the generated import.
- */
-const VALID_ITEM_NAME = /^[A-Za-z0-9][\w-]*$/u;
 
 /** Throw on any item name that isn't a safe single-segment identifier. */
 const assertSafeItemName = (name: string): void => {

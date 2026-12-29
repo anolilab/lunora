@@ -5,7 +5,7 @@ import { DiagnosticCategory, SyntaxKind } from "ts-morph";
 
 import { recordErasedReturn } from "../erased-returns";
 import isAnyDegraded from "./internal/any-token";
-import { canonicalTypeText } from "./internal/canonical-type-text";
+import canonicalTypeText from "./internal/canonical-type-text";
 import { containsUnencodableMember, expandUnreachableType, referencesUnreachableLocalType } from "./internal/type-expansion";
 
 /**
@@ -41,8 +41,6 @@ const messageOf = (diagnostic: Diagnostic): string => {
  * `unknown` value being used, and the name it was given is not the root.
  */
 const DERIVATIVE_ERROR = /is of type 'unknown'|on type '\{\}'/;
-
-const isDerivativeError = (message: string): boolean => DERIVATIVE_ERROR.test(message);
 
 /** A type error inside a handler: its message, and whether it is only a consequence of an `unknown` value. */
 interface TypeError {
@@ -116,7 +114,7 @@ const typeErrorWithin = (handler: Node): TypeError | undefined => {
 
     const first = messageOf(earliest);
 
-    if (!isDerivativeError(first)) {
+    if (!DERIVATIVE_ERROR.test(first)) {
         return { derivative: false, message: first };
     }
 
@@ -204,12 +202,8 @@ const sseChunkMembers = (returnType: Type): Type[] | undefined => {
 const renderReturnType = (returnType: Type, handler: Node): string => {
     const rendered = canonicalTypeText(returnType.getText(handler));
 
-    // `any`/empty fall back to `unknown` so downstream typings stay strict.
-    // The checker gives up on a handler that contains a type error (an import of a
-    // removed export, an unresolved name), and the result is one of these. The
-    // fallback to `unknown` is deliberate, so the output is unchanged, but that
-    // fallback used to be silent: codegen exited 0 and nothing said why (#1072).
-    // Report it, naming the error, so the cause is visible.
+    // `any`/empty fall back to `unknown` so downstream typings stay strict. A type error in the
+    // handler (a removed export, an unresolved name) produces one of these, so report it.
     if (!rendered || rendered === "any" || rendered === "never" || rendered === "unknown") {
         const error = typeErrorWithin(handler);
 
@@ -240,18 +234,10 @@ const renderReturnType = (returnType: Type, handler: Node): string => {
         return "unknown";
     }
 
-    // A value `encodeWire` refuses never reaches a caller — it throws at the send
-    // site (`packages/wire/src/wire-codec.ts`: only plain objects, arrays, and the supported
-    // built-ins round-trip). Naming one in the contract types a call that can
-    // never complete: `result.at.format()` compiles and is a runtime TypeError,
-    // and `private`/`#private` members get published to clients besides.
-    //
-    // {@link expandUnreachableType} already declined a class it was asked to
-    // expand, but that only covers the types it walks. A class the handler does
-    // NOT import is not bare-nameable, so the checker prints it fully qualified
-    // and the reachability walk waves it through — `{ at: import("./money").Money }`
-    // reached `api.ts` intact. Every return type funnels through here, so this is
-    // the one place the rule holds for all of them.
+    // `encodeWire` throws on a class instance or callable (`packages/wire/src/wire-codec.ts`), and
+    // naming one publishes `private`/`#private` members to clients. {@link expandUnreachableType}
+    // declines only what it walks: a class the handler does not import prints fully qualified, so
+    // every return type is checked here.
     if (containsUnencodableMember(returnType, handler, 0, new Set<Type>())) {
         return "unknown";
     }
@@ -267,10 +253,7 @@ const renderReturnType = (returnType: Type, handler: Node): string => {
     if (referencesUnreachableLocalType(returnType, handler, handlerFilePath)) {
         const expanded = expandUnreachableType(returnType, handler, handlerFilePath, 0, new Set<Type>());
 
-        // Falling back here is a SILENT downgrade: the caller sees `unknown`
-        // where a shape was inferred, every consumer of it breaks, and codegen
-        // exits 0. Report it the way the argument side already reports an
-        // unreadable `.input()` record (issue #810).
+        // Report a failed expansion, or codegen exits 0 while every consumer sees `unknown`.
         if (expanded === undefined) {
             recordErasedReturn(handler, rendered);
         }

@@ -7,6 +7,7 @@ import { runSqlAggregateMigrations } from "../src/ctx-db-migrations";
 import type { SqlCtxExec } from "../src/sql-exec";
 import { OCC_VERSION_COLUMN } from "../src/sql-exec";
 import { BIGINT_KEY_LENGTH } from "../src/value-codec";
+import col from "./_helpers/col";
 import { createSqliteBatchHarness, createSqliteHarness, makeSqliteDialect } from "./_helpers/sqlite";
 
 /**
@@ -21,36 +22,32 @@ const dialect = makeSqliteDialect();
 const ADD_COLUMN_RE = /add column/iu;
 const BACKFILL_RE = /^update "notes" set "slug"/iu;
 
-const column = (kind: string, extra: Record<string, unknown> = {}): ValidatorLike => {
-    return { _meta: { column: { notNull: true, ...extra } }, kind };
-};
-
 const optional = (inner: ValidatorLike): ValidatorLike => ({ _meta: inner._meta, inner, kind: "optional" }) as ValidatorLike;
 
 /** A table shaped like a real app's: scalar columns, an optional one, two secondary indexes, and (every 5th) a unique column. */
 const tableAt = (position: number, extraField?: string): SchemaLike["tables"][string] => {
     const shape: Record<string, ValidatorLike> = {
-        body: optional(column("string")),
-        createdBy: column("string"),
-        done: column("boolean"),
-        score: column("number"),
-        title: column("string"),
+        body: optional(col("string")),
+        createdBy: col("string"),
+        done: col("boolean"),
+        score: col("number"),
+        title: col("string"),
     };
 
     if (position % 4 === 0) {
-        shape["amount"] = column("bigint");
+        shape["amount"] = col("bigint");
     }
 
     if (position % 6 === 0) {
-        shape["payload"] = column("any");
+        shape["payload"] = col("any");
     }
 
     if (position % 5 === 0) {
-        shape["slug"] = column("string", { unique: true });
+        shape["slug"] = col("string", { unique: true });
     }
 
     if (extraField !== undefined) {
-        shape[extraField] = column("string");
+        shape[extraField] = col("string");
     }
 
     return {
@@ -499,7 +496,7 @@ describe("two isolates provisioning one database at once", () => {
 
         const schema = {
             tables: {
-                notes: { indexes: [], shape: { body: column("string"), slug: column("string", { defaultValue: "untitled" }) }, shardMode: { kind: "global" } },
+                notes: { indexes: [], shape: { body: col("string"), slug: col("string", { defaultValue: "untitled" }) }, shardMode: { kind: "global" } },
             },
         } as unknown as SchemaLike;
 
@@ -533,7 +530,7 @@ describe("two isolates provisioning one database at once", () => {
         const { held, releaseWinner } = holdingWinnerBackfill();
         const schema = {
             tables: {
-                notes: { indexes: [], shape: { body: column("string"), slug: column("string", { defaultValue: "untitled" }) }, shardMode: { kind: "global" } },
+                notes: { indexes: [], shape: { body: col("string"), slug: col("string", { defaultValue: "untitled" }) }, shardMode: { kind: "global" } },
             },
         } as unknown as SchemaLike;
 
@@ -576,7 +573,7 @@ describe("two isolates provisioning one database at once", () => {
         };
         const schema = {
             tables: {
-                notes: { indexes: [], shape: { body: column("string"), slug: column("string", { defaultValue: "untitled" }) }, shardMode: { kind: "global" } },
+                notes: { indexes: [], shape: { body: col("string"), slug: col("string", { defaultValue: "untitled" }) }, shardMode: { kind: "global" } },
             },
         } as unknown as SchemaLike;
 
@@ -613,7 +610,7 @@ describe("two isolates provisioning one database at once", () => {
                 notes: {
                     aggregateIndexes: [{ by: ["body"], name: "byBody", on: "notes", op: "count" }],
                     indexes: [],
-                    shape: { body: column("string") },
+                    shape: { body: col("string") },
                     shardMode: { kind: "global" },
                 },
             },
@@ -653,7 +650,7 @@ describe("two isolates provisioning one database at once", () => {
                 notes: {
                     aggregateIndexes: [{ by: ["body"], name: "byBody", on: "notes", op: "count" }],
                     indexes: [],
-                    shape: { body: column("string") },
+                    shape: { body: col("string") },
                     shardMode: { kind: "global" },
                 },
             },
@@ -687,15 +684,15 @@ describe("backfilling a required column the drift repair finds", () => {
                 notes: {
                     indexes: [],
                     shape: {
-                        body: column("string"),
-                        slug: column("string", {
+                        body: col("string"),
+                        slug: col("string", {
                             defaultFn: () => {
                                 factoryCalls += 1;
 
                                 throw new Error("factory failed");
                             },
                         }),
-                        tag: column("string", { defaultValue: "none" }),
+                        tag: col("string", { defaultValue: "none" }),
                     },
                     shardMode: { kind: "global" },
                 },
@@ -729,9 +726,9 @@ describe("backfilling a required column the drift repair finds", () => {
                 notes: {
                     indexes: [],
                     shape: {
-                        body: column("string"),
-                        slug: column("string"),
-                        tag: column("string", {
+                        body: col("string"),
+                        slug: col("string"),
+                        tag: col("string", {
                             defaultFn: () => {
                                 throw new Error("factory failed");
                             },

@@ -1,6 +1,6 @@
 import { createConfig } from "@anolilab/eslint-config";
 
-// Self-contained flat config for @lunora/values. Each package owns its own
+// Self-contained flat config for @lunora/errors. Each package owns its own
 // setup (no shared local preset); rules build on @anolilab/eslint-config.
 export default createConfig(
     {
@@ -40,43 +40,6 @@ export default createConfig(
             "**/prettier.config.js",
             "**/eslint.config.js",
         ],
-    },
-    // Scoped framework / Web-platform allowances (NOT blanket rule-off):
-    {
-        rules: {
-            // Web platform globals present in the workerd + browser deploy runtimes (and
-            // modern Node); eslint-plugin-n's Node-version data flags them conservatively.
-            "n/no-unsupported-features/node-builtins": [
-                "error",
-                { ignores: ["crypto", "CryptoKey", "SubtleCrypto", "Storage", "sessionStorage", "localStorage"] },
-            ],
-            // Leading-underscore identifiers that are framework API by design: _id /
-            // _creationTime are the public document fields; __lunora* are internal markers;
-            // _meta/__doc__ are data-model internals; __name is a bundler helper. Accidental
-            // dangles (and the trailing-underscore variety) are still flagged.
-            "no-underscore-dangle": [
-                "error",
-                {
-                    allow: [
-                        "_id",
-                        "_creationTime",
-                        "_meta",
-                        "_parse",
-                        "_count",
-                        "_checks",
-                        "_chunk",
-                        "__doc__",
-                        "__name",
-                        "__lunoraRef",
-                        "__lunoraVisibility",
-                        "__lunoraProcedure",
-                        "__lunoraCtx",
-                        "__lunoraTable",
-                        "__lunoraPreloaded",
-                    ],
-                },
-            ],
-        },
     },
     // Formatting rules that conflict with Prettier (which owns formatting). Like
     // @stylistic (off via `stylistic: false`), satisfying these fights Prettier:

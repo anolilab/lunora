@@ -10,7 +10,7 @@ import { EmptyState } from "../../components/ui/empty-state";
 import { Skeleton } from "../../components/ui/skeleton";
 import useStudioClient from "../../hooks/use-studio-client";
 import { useT } from "../../i18n/i18n-context";
-import { formatTimestamp } from "../../lib/internal";
+import { errorMessage, formatTimestamp } from "../../lib/internal";
 import { cn } from "../../lib/utils";
 
 // The two public probe routes. Kept as local string constants (rather than
@@ -75,17 +75,11 @@ const useDefaultProbe = (): DeploymentHealthProbe => {
                 headers: token === null ? {} : { authorization: `Bearer ${token}` },
             });
 
-            let body: HealthBody | null = null;
-
-            try {
-                body = (await response.json()) as HealthBody;
-            } catch {
-                body = null;
-            }
+            const body = (await response.json().catch(() => null)) as HealthBody | null;
 
             return { body, ok: response.ok, status: response.status };
         } catch (error: unknown) {
-            return { body: null, error: error instanceof Error ? error.message : String(error), ok: false, status: 0 };
+            return { body: null, error: errorMessage(error), ok: false, status: 0 };
         }
     };
 };
@@ -137,22 +131,10 @@ export const DeploymentHealthPanel = ({ probe }: DeploymentHealthPanelProps): Re
     const defaultProbe = useDefaultProbe();
     const runProbe = probe ?? defaultProbe;
 
-    // Fetch both probes through the query cache — no manual effect + setState
-    // (which trips react-doctor's set-state-in-effect / stale-deps), and React
-    // Query handles unmount so there's no `mountedRef`. `runProbe` is closed into
-    // `queryFn` rather than keyed on: a function is not query data, and a fresh
-    // closure per render would refetch every render.
-    //
-    // The credentials it closes over ARE data, though, so they go in the key.
-    // `defaultProbe` reads `client.url` / `client.getAuthToken()`, and the studio
-    // shell rebuilds the `LunoraClient` whenever the admin token changes
-    // (`useMemo` on the debounced token in app.tsx) WITHOUT remounting —
-    // `LunoraProvider` builds its `QueryClient` once per mount via `useState`, so
-    // the cache survives the swap. On a bare `["deployment-health"]` key that
-    // meant typing a correct token into a panel showing the 403 "missing admin
-    // token" state kept serving the cached 403 forever. `clientIdentifier()` is a
-    // stable, non-secret per-instance id, so a rebuilt client re-keys and refetches
-    // while a stable one (every test, and the steady state) still fetches once.
+    // `runProbe` is closed over, not keyed: a fresh closure per render would refetch every render.
+    // The credentials it reads are data, so `clientIdentifier()` is in the key: the shell rebuilds the
+    // client on a token change without remounting, and the `QueryClient` survives, so a bare key would
+    // keep serving a cached 403. The identifier is stable per instance and not a secret.
     const { data, isPending } = useQuery({
         queryFn: async (): Promise<{ live: ProbeSnapshot; ready: ProbeSnapshot }> => {
             const [liveResult, readyResult] = await Promise.all([runProbe("live"), runProbe("ready")]);

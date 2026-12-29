@@ -2,25 +2,18 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ModuleKind, ModuleResolutionKind, Project, ScriptTarget } from "ts-morph";
+import { Project } from "ts-morph";
 import { describe, expect, it } from "vitest";
 
 import { runCodegen } from "../src/index";
+import strictCompilerOptions from "./_helpers/strict-compiler-options";
 import { makeFixtureWorkdir } from "./golden-fixtures";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
 const compileShard = (app: string): string => {
     const project = new Project({
-        compilerOptions: {
-            exactOptionalPropertyTypes: true,
-            module: ModuleKind.ESNext,
-            moduleResolution: ModuleResolutionKind.Bundler,
-            noEmit: true,
-            skipLibCheck: true,
-            strict: true,
-            target: ScriptTarget.ES2022,
-        },
+        compilerOptions: { ...strictCompilerOptions, exactOptionalPropertyTypes: true },
     });
 
     project.addSourceFileAtPath(join(app, "_generated", "shard.ts"));

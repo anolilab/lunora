@@ -1,12 +1,12 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { acceptsConnection } from "@lunora/config";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { printWorkerLine, resolveDevWorkerTarget, resolveWorkerPort, startWorker } from "../src/worker";
-import { createFixture } from "./fixture";
+import { createFixture, freePort } from "./fixture";
 
 /** The refusal a port already held by another process must produce. */
 const PORT_IN_USE_RE = /already in use/u;
@@ -46,43 +46,6 @@ const stubWranglerOnPath = (): string => {
     chmodSync(join(binDirectory, "wrangler"), 0o755);
 
     return binDirectory;
-};
-
-/** `true` once something accepts a connection on `port`. */
-const accepts = async (port: number): Promise<boolean> =>
-    new Promise((resolve) => {
-        const socket = connect({ host: "127.0.0.1", port });
-        const settle = (ready: boolean): void => {
-            socket.destroy();
-            resolve(ready);
-        };
-
-        socket.once("connect", () => {
-            settle(true);
-        });
-        socket.once("error", () => {
-            settle(false);
-        });
-    });
-
-/** An OS-assigned free port, released before the caller binds it. */
-const freePort = async (): Promise<number> => {
-    const { createServer } = await import("node:net");
-    const server = createServer();
-
-    await new Promise<void>((resolve) => {
-        server.listen(0, "127.0.0.1", resolve);
-    });
-
-    const { port } = server.address() as { port: number };
-
-    await new Promise<void>((resolve) => {
-        server.close(() => {
-            resolve();
-        });
-    });
-
-    return port;
 };
 
 describe(resolveDevWorkerTarget, () => {
@@ -229,7 +192,7 @@ describe(startWorker, () => {
         vi.stubEnv("PATH", `${binDirectory}:${process.env.PATH ?? ""}`);
 
         // Something else — an orphaned wrangler, a second `rsbuild dev`, `lunora
-        // dev` in another terminal — is already serving. `accepts()` cannot tell
+        // dev` in another terminal — is already serving. `acceptsConnection()` cannot tell
         // that process from ours, so without a pre-flight check the readiness poll
         // succeeds on its first iteration and the dev server proxies `/_lunora/*`
         // to a FOREIGN worker while the one spawned here dies of "port in use".
@@ -332,10 +295,10 @@ describe(startWorker, () => {
         // Resolving BEFORE the port listens is the bug this guards: the dev
         // server starts proxying the moment this returns, and a request to a
         // port nothing holds fails outright rather than retrying.
-        await expect(accepts(port)).resolves.toBe(true);
+        await expect(acceptsConnection(port)).resolves.toBe(true);
 
         await worker.stop();
 
-        await expect(accepts(port)).resolves.toBe(false);
+        await expect(acceptsConnection(port)).resolves.toBe(false);
     }, 45_000);
 });

@@ -39,19 +39,19 @@ describe("shardDO websocket keepalive auto-response", () => {
     });
 
     it("registers a lunora-ping/lunora-pong auto-response at construction", () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         globalScope.WebSocketRequestResponsePair = FakePair;
 
         let captured: unknown;
-        const shard = new TestShard(
+        // eslint-disable-next-line no-new, sonarjs/constructor-for-side-effects -- the constructor's registration is what is under test
+        new TestShard(
             baseState((pair) => {
                 captured = pair;
             }),
             {},
         );
 
-        expect(shard).toBeInstanceOf(TestShard);
         expect(captured).toBeInstanceOf(FakePair);
 
         const pair = captured as FakePair;
@@ -68,19 +68,19 @@ describe("shardDO websocket keepalive auto-response", () => {
     });
 
     it("degrades to a no-op when the WebSocketRequestResponsePair global is absent", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         globalScope.WebSocketRequestResponsePair = undefined;
 
         let called = false;
-        const shard = new TestShard(
+        // eslint-disable-next-line no-new, sonarjs/constructor-for-side-effects -- the constructor's registration is what is under test
+        new TestShard(
             baseState(() => {
                 called = true;
             }),
             {},
         );
 
-        expect(shard).toBeInstanceOf(TestShard);
         expect(called).toBe(false);
     });
 });

@@ -196,4 +196,4 @@ const lazyClient = (options: LunoraMcpServerOptions): (() => Promise<LunoraAdmin
 };
 
 export type { LunoraMcpServerOptions };
-export { assertClientOptions, lazyClient, resolveClient };
+export { lazyClient, resolveClient };

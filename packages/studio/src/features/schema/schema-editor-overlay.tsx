@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../..
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { useT } from "../../i18n/i18n-context";
-import { fireAndForget } from "../../lib/internal";
+import { errorMessage, fireAndForget } from "../../lib/internal";
 import type { AdditiveEdit, SchemaEditResult, SchemaEditTable } from "../../lib/schema-edit";
 import { applyEdit } from "../../lib/schema-edit";
 import type { Mode } from "./schema-editor-mode-bar";
@@ -19,9 +19,7 @@ const COLUMN_TYPES: ReadonlyArray<{ label: string; validator: string }> = [
     { label: "string", validator: "v.string()" },
     { label: "number", validator: "v.number()" },
     { label: "boolean", validator: "v.boolean()" },
-    // `v.bigint()`, not `v.int64()`: `int64` is neither exported by
-    // `@lunora/values` nor on the server's validator allow-list, so every
-    // "bigint" column the palette offered answered `400 invalid-validator`.
+    // `v.bigint()`: neither `@lunora/values` nor the server's validator allow-list has `int64`.
     { label: "bigint", validator: "v.bigint()" },
     { label: "bytes", validator: "v.bytes()" },
     { label: "any", validator: "v.any()" },
@@ -99,7 +97,7 @@ export const SchemaEditorOverlay = ({ onApplied, tableNames }: SchemaEditorOverl
                 reset();
             }
         } catch (error) {
-            setResult({ kind: "error", message: error instanceof Error ? error.message : String(error) });
+            setResult({ kind: "error", message: errorMessage(error) });
         }
 
         setBusy(false);

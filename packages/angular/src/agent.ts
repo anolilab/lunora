@@ -1,117 +1,9 @@
 import type { DestroyRef, Signal } from "@angular/core";
 import { computed, signal } from "@angular/core";
-import type { FunctionReference, LunoraClient, SubscriptionError, SubscriptionErrorCallback } from "@lunora/client";
+import type { AgentThreadRecord, AgentThreadStatus, FunctionReference, LunoraClient, SubscriptionError, SubscriptionErrorCallback } from "@lunora/client";
 
 import { resolveLunoraClient } from "./client";
 import { subscription } from "./subscription";
-
-/**
- * The lifecycle status stored on an agent thread. Client-safe mirror of
- * `@lunora/agent`'s `AgentThreadStatus` — re-declared here (rather than imported)
- * so this Angular entry never pulls in the server-only `@lunora/agent` module graph
- * (the adapter stays Angular + `@lunora/client` only). Keep in sync with
- * `packages/agent/src/types.ts`.
- * @experimental
- */
-type AgentThreadStatus = "awaiting_input" | "cancelled" | "error" | "idle" | "running";
-
-/**
- * The live thread record surfaced by the `agents:agentThread` query. A structural
- * subset of the persisted thread row — every field beyond `status` is optional so
- * the shape stays forgiving as the server schema grows. Keep in sync with the
- * `agent_threads` table in `packages/agent/src/component.ts`.
- * @experimental
- */
-interface AgentThreadRecord {
-    createdAt?: number;
-
-    /**
-     * The failure message when `status === "error"`, `null` once a later run
-     * cleared it, absent on a thread that has never failed. Read it for
-     * truthiness — `null` and absent both mean "no error".
-     */
-    error?: null | string;
-    /** The workflow instance id of the in-flight run — the handle `cancel` targets. */
-    instanceId?: string;
-    messageCount?: number;
-    /** The verified thread owner, when the run was started with one. */
-    owner?: string;
-    status: AgentThreadStatus;
-    title?: string;
-    updatedAt?: number;
-}
-
-/**
- * One persisted (or optimistic) thread message, as `agents:agentMessages`
- * surfaces it. Client-safe mirror of `@lunora/agent`'s `AgentMessageRow` —
- * re-declared here (rather than imported) so this Angular entry never pulls in the
- * server-only `@lunora/agent` module graph. Keep in sync with the
- * `agent_messages` table in `packages/agent/src/component.ts`.
- * @experimental
- */
-interface AgentChatMessage {
-    /** On an `awaiting_approval` message: the slot its run waits under, which a decision must name. */
-    approvalSlot?: string;
-    content: string;
-    createdAt?: number;
-
-    /**
-     * `true` for a client-side optimistic user message not yet acknowledged by
-     * the server. Cleared once the durable history carries the matching user turn.
-     */
-    optimistic?: boolean;
-    role: "assistant" | "system" | "tool" | "user";
-    seq: number;
-    /** Approval or secret-request lifecycle marker on a human-in-the-loop tool message. */
-    status?: "approved" | "awaiting_approval" | "awaiting_secret" | "rejected";
-    toolCallId?: string;
-    toolCalls?: ReadonlyArray<{ id: string; input: unknown; name: string }>;
-    toolName?: string;
-}
-
-/**
- * A live token delta streamed while a turn is generating. Client-safe mirror of
- * `@lunora/agent`'s `AgentTokenDelta`. Ephemeral — deltas feed the chat surface's
- * streaming text live and are never replayed; the persisted assistant message
- * stays the single source of truth.
- * @experimental
- */
-interface AgentTokenDelta {
-    /** Discriminates the token arm of {@link AgentLiveEvent}; unset on the wire (token is the default). */
-    kind?: "token";
-    /** The incremental text chunk the model just produced. */
-    text: string;
-    /** The thread this delta belongs to. */
-    threadKey: string;
-    /** The zero-based index of the turn producing the delta. */
-    turn: number;
-}
-
-/**
- * A live tool-progress event streamed via `ctx.reportProgress(...)`. Client-safe
- * mirror of `@lunora/agent`'s `AgentProgressEvent`. Ephemeral and `toolCallId`-keyed;
- * surfaced by `agentToolEvents`, ignored by the chat surface's streaming text.
- * @experimental
- */
-interface AgentProgressEvent {
-    /** The arbitrary, JSON-serializable payload the tool reported. */
-    data: unknown;
-    /** Discriminates the progress arm of {@link AgentLiveEvent}. */
-    kind: "progress";
-    /** The thread this event belongs to. */
-    threadKey: string;
-    /** The tool call this progress belongs to. */
-    toolCallId: string;
-}
-
-/**
- * A single event on the agent's live-only channel — a streamed token delta or a
- * tool progress event. Client-safe mirror of `@lunora/agent`'s `AgentLiveEvent`.
- * Discriminate on `kind` (`"progress"` for the progress arm; token deltas leave
- * it unset).
- * @experimental
- */
-type AgentLiveEvent = AgentProgressEvent | AgentTokenDelta;
 
 /**
  * The `agents.agentThread` reference the primitive subscribes to for live thread
@@ -247,15 +139,8 @@ const agent = (options: AgentOptions): AgentResult => {
     return { cancel, error, pending: pending.asReadonly(), run, status, thread };
 };
 
-export type {
-    AgentApi,
-    AgentChatMessage,
-    AgentLiveEvent,
-    AgentOptions,
-    AgentProgressEvent,
-    AgentResult,
-    AgentThreadRecord,
-    AgentThreadStatus,
-    AgentTokenDelta,
-};
+export type { AgentApi, AgentOptions, AgentResult };
+export type { AgentThreadRecord, AgentThreadStatus } from "@lunora/client";
 export { agent };
+
+export { type AgentChatMessage, type AgentLiveEvent, type AgentProgressEvent, type AgentTokenDelta } from "@lunora/client";

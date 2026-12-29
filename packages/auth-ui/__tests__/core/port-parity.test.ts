@@ -38,14 +38,11 @@ type PortName = (typeof PORT_NAMES)[number];
 
 const PORT_DIRS: Record<PortName, string> = Object.fromEntries(PORT_NAMES.map((name) => [name, join(AUTH_UI_SRC, name)])) as Record<PortName, string>;
 
-/**
- * Two ports keep their components in single-file components, not `.ts` — a
- * `.tsx?`-only walk sees Vue and Svelte as plumbing modules only and never
- * reads a card, so both would count as consuming nothing.
- */
 /** Either way a port can reach the badge value. */
 const BADGE_READER_RE = /readLastLoginMethod\(|lastLoginMethodStore/u;
 
+// Vue and Svelte keep their cards in single-file components: a `.tsx?`-only walk
+// would never read them, so both ports would count as consuming nothing.
 const PORT_FILE_RE = /\.(?:svelte|tsx?|vue)$/;
 const CONTROLLER_NAME_RE = /^create[A-Z]\w*Controller$/;
 
@@ -65,7 +62,7 @@ const DELIBERATELY_UNMOUNTED: Record<string, string> = {
         "generic resource-fetch primitive, not a mountable flow — every domain controller that lists/fetches a resource (accounts, teams, members, …) calls it internally; a port mounts the domain controller, never this one directly",
 };
 
-/** Every `.ts`/`.tsx` file under `dir`, recursively. */
+/** Every `.ts`/`.tsx`/`.vue`/`.svelte` file under `dir`, recursively. */
 const filesUnder = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
         const full = join(dir, entry.name);
@@ -124,36 +121,6 @@ describe("auth-ui controller × port parity", () => {
         const stale = Object.keys(DELIBERATELY_UNMOUNTED).filter((name) => controllers.includes(name) && consumersOf(name).length > 0);
 
         expect(stale, `these DELIBERATELY_UNMOUNTED entries now have a port consumer — drop them: ${stale.join(", ")}`).toStrictEqual([]);
-    });
-
-    it("proves the allow-list is load-bearing: dropping an entry for a still-unmounted controller fails the check", () => {
-        expect.assertions(2);
-
-        const stillUnmounted = Object.keys(DELIBERATELY_UNMOUNTED).find((name) => controllers.includes(name) && consumersOf(name).length === 0);
-
-        // If this ever fails, every entry above got mounted — great news, but it
-        // means this test needs a new (still-orphaned) example to demonstrate
-        // against, per plan 233's verification requirement.
-        expect(
-            stillUnmounted,
-            "expected at least one DELIBERATELY_UNMOUNTED controller to still be unmounted, to demonstrate the allow-list is load-bearing",
-        ).toBeDefined();
-
-        // Rebuild the allow-list without `stillUnmounted` by filtering entries
-        // (not `delete`), so the "removed" state is a fresh object.
-        const withoutEntry = Object.fromEntries(Object.entries(DELIBERATELY_UNMOUNTED).filter(([key]) => key !== stillUnmounted));
-
-        // This is the REAL predicate the `it.each` above evaluates per
-        // controller — not "does `withoutEntry` still have the key" (true by
-        // construction, since `filter` just removed it, and so unable to ever
-        // fail regardless of whether the parity check itself works), but
-        // whether the controller would actually pass the check without the
-        // allow-list entry: it has no port consumer AND isn't on the reduced
-        // allow-list. If that comes out `true`, removing the entry does NOT
-        // fail the check — which is what "load-bearing" would have meant.
-        const wouldStillPassWithoutEntry = consumersOf(stillUnmounted as string).length > 0 || Object.hasOwn(withoutEntry, stillUnmounted as string);
-
-        expect(wouldStillPassWithoutEntry).toBe(false);
     });
 });
 

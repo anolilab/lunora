@@ -5,7 +5,7 @@ import { createShardPlatform } from "../src/platform";
 
 describe("createShardPlatform", () => {
     it("composes from a Durable Object state alone, with a secret store that refuses to hold a value", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const stored = new Map<string, unknown>();
         const state = {
@@ -22,7 +22,6 @@ describe("createShardPlatform", () => {
         // The one-argument call every existing caller makes.
         const platform = createShardPlatform(state);
 
-        expect(platform.secretValues).toBeDefined();
         await expect(platform.secretValues.put("a value", { scope: "thread-1", ttlMs: 60_000 })).rejects.toBeInstanceOf(SecretValueKeyError);
         // Nothing reached storage, not even sealed: a shard without a key never holds a value.
         expect(stored.size).toBe(0);

@@ -42,7 +42,7 @@ const todosSchema: SchemaLike = {
 
 let harness: ReturnType<typeof createD1Exec>;
 
-const setupTodos = (): DatabaseWriterLike => {
+const setupTodos = (schema: SchemaLike = todosSchema): DatabaseWriterLike => {
     harness.ddl(
         `CREATE TABLE "todos" (
             "id" TEXT PRIMARY KEY,
@@ -55,7 +55,7 @@ const setupTodos = (): DatabaseWriterLike => {
         )`,
     );
 
-    return createD1ContextDatabase({ clock: () => FIXED_CLOCK, exec: harness.exec, schema: todosSchema });
+    return createD1ContextDatabase({ clock: () => FIXED_CLOCK, exec: harness.exec, schema });
 };
 
 /** Seed four todos under p1 (t5,t1,t2,t3 by seq) and one under p2. */
@@ -644,10 +644,6 @@ describe("d1 ctx-db", () => {
 
             await seedRelations(writer);
 
-            // This writer's `findMany` used to call `resolveWith` WITHOUT forwarding
-            // `relationBaseWhere`, so a child table's read policy was dropped on
-            // every relation hop — a cross-tenant read on the global backend. The
-            // shard backend had always forwarded it; only this one drifted.
             const { page } = await writer.findMany("users", {
                 relationBaseWhere: (table) => (table === "messages" ? { body: "hi" } : undefined),
                 with: { messages: true },
@@ -1061,12 +1057,8 @@ describe("d1 ctx-db", () => {
             expect.assertions(3);
 
             let raced = false;
-            // Assigned below, once the schema it needs exists: the competing
-            // writer is a SECOND store over the same database — which is what a
-            // concurrent mutation actually is, another isolate running this same
-            // code against the shared D1 — rather than hand-rolled SQL. The CAS
-            // compares the row version every guarded write bumps, so a competitor
-            // that does not go through the store is not what it detects.
+            // The competitor is a SECOND store over the same database, not hand-rolled SQL: the CAS compares the row
+            // version that only writes through the store bump.
             let competitor: undefined | ReturnType<typeof createD1ContextDatabase>;
 
             // A before-update trigger spans an `await`, giving a competing writer
@@ -1102,19 +1094,7 @@ describe("d1 ctx-db", () => {
                 },
             };
 
-            harness.ddl(
-                `CREATE TABLE "todos" (
-                "id" TEXT PRIMARY KEY,
-                "_creationTime" INTEGER NOT NULL,
-                "_version" INTEGER,
-                "archived" INTEGER,
-                "priority" TEXT,
-                "projectId" TEXT,
-                "seq" INTEGER
-            )`,
-            );
-
-            const writer = createD1ContextDatabase({ clock: () => FIXED_CLOCK, exec: harness.exec, schema });
+            const writer = setupTodos(schema);
 
             competitor = createD1ContextDatabase({ clock: () => FIXED_CLOCK, exec: harness.exec, schema });
 

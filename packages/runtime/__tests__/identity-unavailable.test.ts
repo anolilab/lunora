@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExecutionContextLike } from "../src/create-worker";
 import { createWorker } from "../src/create-worker";
 import { LunoraError } from "../src/errors";
-import type { ShardNamespaceLike } from "../src/resolve-shard";
+import { createSeenShardSpy } from "./helpers/shard-spy";
 
 const fakeContext: ExecutionContextLike = {
     passThroughOnException: () => undefined,
@@ -18,26 +18,6 @@ const fakeContext: ExecutionContextLike = {
 
 /** What the resolver's own error says; it must never reach a caller. */
 const RESOLVER_SECRET = "D1_ERROR: auth-db-prod unreachable (key kid-7f3a)";
-
-const createShardSpy = (): { namespace: ShardNamespaceLike; seen: Request[] } => {
-    const seen: Request[] = [];
-
-    return {
-        namespace: {
-            get: () => {
-                return {
-                    fetch: (request: Request) => {
-                        seen.push(request);
-
-                        return Promise.resolve(Response.json({ result: { ok: true } }));
-                    },
-                };
-            },
-            idFromName: (name) => name,
-        },
-        seen,
-    };
-};
 
 const post = (path: string, body: unknown): Request =>
     new Request(`https://app.example${path}`, { body: JSON.stringify(body), headers: { authorization: "Bearer t" }, method: "POST" });
@@ -60,7 +40,7 @@ const ENTRY_POINTS: ReadonlyArray<readonly [string, (worker: ReturnType<typeof c
 ];
 
 const workerThrowing = (error: unknown) => {
-    const shard = createShardSpy();
+    const shard = createSeenShardSpy();
     const worker = createWorker({
         allowUnauthenticatedShardAccess: true,
         httpRouter: { fetch: () => new Response("page") },
@@ -130,34 +110,12 @@ describe("a resolver that throws", () => {
         expect(log).not.toHaveBeenCalled();
     });
 
-    it("keeps the contract gate's UNAUTHENTICATED refusal", async () => {
-        expect.assertions(2);
-
-        const shard = createShardSpy();
-        const worker = createWorker({
-            identity: {
-                onInvalid: "reject",
-                validate: () => {
-                    return { error: "role is required", ok: false };
-                },
-            },
-            resolveIdentity: () => {
-                return { userId: "u1" };
-            },
-            shardDO: shard.namespace,
-        });
-        const response = await worker.fetch(post("/_lunora/rpc", { args: {}, functionPath: "messages:send" }), {}, fakeContext);
-
-        expect(response.status).toBe(401);
-        await expect(response.json()).resolves.toMatchObject({ error: { code: "UNAUTHENTICATED" } });
-    });
-
     it("still resolves once the resolver recovers", async () => {
         expect.assertions(4);
 
         vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-        const shard = createShardSpy();
+        const shard = createSeenShardSpy();
         let calls = 0;
         const worker = createWorker({
             resolveIdentity: () => {

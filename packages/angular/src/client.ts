@@ -54,16 +54,6 @@ const sharedToken = function <T>(name: string, create: () => InjectionToken<T>):
     return created;
 };
 
-const sharedClientToken = (): InjectionToken<LunoraClient> =>
-    sharedToken<LunoraClient>(
-        "lunora.client",
-        () =>
-            new InjectionToken<LunoraClient>("lunora.client", {
-                factory: (): LunoraClient => new LunoraClient({ url: sameOriginUrl() }),
-                providedIn: "root",
-            }),
-    );
-
 /** The app's `initialAuth` with the client it came with, read by `auth()`. Injector-scoped, so one server request's seed never meets another's. */
 const LUNORA_AUTH_SEED: InjectionToken<AuthSeed | undefined> = sharedToken<AuthSeed | undefined>(
     "lunora.auth-seed",
@@ -82,7 +72,14 @@ const LUNORA_AUTH_SEED: InjectionToken<AuthSeed | undefined> = sharedToken<AuthS
  * point it at a remote URL or hand it a pre-built client.
  * @experimental
  */
-export const LUNORA_CLIENT: InjectionToken<LunoraClient> = sharedClientToken();
+export const LUNORA_CLIENT: InjectionToken<LunoraClient> = sharedToken<LunoraClient>(
+    "lunora.client",
+    () =>
+        new InjectionToken<LunoraClient>("lunora.client", {
+            factory: (): LunoraClient => new LunoraClient({ url: sameOriginUrl() }),
+            providedIn: "root",
+        }),
+);
 
 /**
  * What {@link provideLunora} takes beside the client or its options.

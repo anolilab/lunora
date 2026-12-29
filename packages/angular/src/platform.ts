@@ -43,17 +43,18 @@ export const shouldOpenSubscription = (fromInjectionContext: boolean, injector?:
 };
 
 /**
- * The deferred form of {@link runOutsideAngular}: resolve the zone escape NOW
- * (in the injection context) and apply it LATER. `inject(NgZone)` only works
- * while the primitive body is running, so a primitive that registers its
- * listeners asynchronously — `voiceAgent` opens its socket and its capture graph
- * inside `startCall`, after an `await` — cannot call `runOutsideAngular` at the
- * point it needs it.
+ * Resolve Angular's zone escape NOW and apply it LATER. `inject(NgZone)` only works
+ * while the primitive body is running, and `voiceAgent` opens its socket and capture
+ * graph inside `startCall`, after an `await`.
  *
- * Worth the escape specifically there: a voice call's socket delivers a binary
- * audio frame per synthesized chunk and the capture graph reports an input level
- * roughly twelve times a second, so leaving them inside the zone is an app-wide
- * change-detection pass at audio rate for the whole call.
+ * Worth the escape there: a voice call delivers a binary audio frame per synthesized
+ * chunk and an input level roughly twelve times a second, so inside the zone each
+ * would be an app-wide change-detection pass for the whole call. Signal writes still
+ * refresh bound views from outside the zone.
+ *
+ * `fromInjectionContext` gates the `inject(NgZone)` lookup as in
+ * {@link shouldOpenSubscription}. Calls the task directly otherwise (explicit
+ * `destroyRef` outside DI, or a zoneless app with no `NgZone`).
  */
 export const outsideAngularRunner = (fromInjectionContext: boolean): (<T>(task: () => T) => T) => {
     const zone = fromInjectionContext ? inject(NgZone, { optional: true }) : undefined;
@@ -64,20 +65,6 @@ export const outsideAngularRunner = (fromInjectionContext: boolean): (<T>(task: 
 
     return <T>(task: () => T): T => zone.runOutsideAngular(task);
 };
-
-/**
- * Run `register` outside Angular's zone when a `NgZone` is available, so timers /
- * DOM listeners it sets up (and the callbacks they later fire) do not schedule an
- * app-wide change-detection pass. Signal writes still notify their consumers
- * regardless of the zone, so a view bound to a signal updated from such a
- * callback still refreshes correctly.
- *
- * `fromInjectionContext` gates the `inject(NgZone)` lookup for the same reason as
- * {@link shouldOpenSubscription}: only read from DI when the caller is resolving
- * from DI. Falls back to a direct call otherwise (a call made with an explicit
- * `destroyRef` outside DI, or a zoneless app with no `NgZone`).
- */
-export const runOutsideAngular = <T>(fromInjectionContext: boolean, register: () => T): T => outsideAngularRunner(fromInjectionContext)(register);
 
 /**
  * Wire the reactive-args form of a primitive: re-run `open` whenever the tracked

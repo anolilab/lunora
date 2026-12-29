@@ -24,7 +24,6 @@ import { isPerDispatchMiddleware } from "./per-dispatch-tag";
 import runMiddlewareChain from "./run-middleware";
 import type {
     ActionBuilder,
-    CreateOptions,
     DataModelInit,
     EmptyArgs,
     InternalActionBuilder,
@@ -98,15 +97,6 @@ const withCallContext = (context: unknown, meta: Record<string, unknown> | undef
 };
 
 /**
- * Run the builder's middleware chain and return the fully resolved context. The
- * onion executor itself lives in {@link runMiddlewareChain} (shared with the
- * plugin-middleware composer so both honour the same double-`next()` guard); the
- * builder's terminal simply returns the accumulated context unchanged.
- */
-const runMiddleware = (middlewares: ReadonlyArray<Middleware<unknown, unknown>>, baseContext: unknown): Promise<unknown> =>
-    runMiddlewareChain(middlewares, baseContext, (context) => context);
-
-/**
  * Adapt a user handler (`{ args, ctx }`) to the registered dispatch contract
  * (`(context, args)`). Args are revalidated here so a builder-produced function
  * is interchangeable with one from `query()` / `mutation()` / `action()`. When
@@ -127,7 +117,7 @@ const makeHandler =
 
         admitSensitiveArgs(context, args, parsed);
 
-        const resolvedContext = await runMiddleware(middlewares, withCallContext(context, meta, parsed, middlewares.length));
+        const resolvedContext = await runMiddlewareChain(middlewares, withCallContext(context, meta, parsed, middlewares.length), (resolved) => resolved);
         const result = await userHandler({ args: parsed, ctx: resolvedContext });
 
         return (output ? applyOutput(output, result) : result) as Awaited<R>;
@@ -158,7 +148,7 @@ const makeStreamHandler =
         // caller before returning an iterable — defer the chain to the first
         // `next()` pump by wrapping the iterator with an outer async generator.
         return (async function* drive(): AsyncGenerator<R, void, void> {
-            const resolvedContext = await runMiddleware(middlewares, withCallContext(context, meta, parsed, middlewares.length));
+            const resolvedContext = await runMiddlewareChain(middlewares, withCallContext(context, meta, parsed, middlewares.length), (resolved) => resolved);
             const source = userHandler({ args: parsed, ctx: resolvedContext, signal });
             // Drive the source through an explicit iterator so the abort check
             // can gate each `.next()` *before* the producer is resumed — a
@@ -363,21 +353,10 @@ const makeBuilder = (kind: FunctionKind, state: BuilderState, visibility?: "inte
             };
         },
         // `.meta(obj)` MERGES so a shared base builder can set defaults a
-        // specific procedure then extends, mirroring tRPC.
-        //
-        // Copied and DEEP-frozen because the SAME object reaches every
-        // invocation's `ctx.meta` — a middleware writing `ctx.meta.x = 1` (or
-        // `ctx.meta.rateLimit.hits += 1`) would otherwise edit the procedure's
-        // static declaration and have it observed by every later request in the
-        // isolate — and because the caller keeps owning what they passed (see
-        // `freezeMeta`). A later `.meta()` still extends it: the spread below
-        // reads out of the frozen copy into a fresh object.
+        // specific procedure then extends, mirroring tRPC. Stored
+        // as a frozen copy (see `freezeMeta`).
         meta: (value: Record<string, unknown>) => makeBuilder(kind, { ...state, meta: freezeMeta({ ...state.meta, ...value }) }, visibility),
         output: (validator: Validator) => makeBuilder(kind, { ...state, output: validator }, visibility),
-        // `.stream()` is meaningful only on query builders. It's harmless to expose
-        // on every builder shape (callers can't hit it from action/mutation builders
-        // anyway since the type system narrows it away), but emitting it
-        // unconditionally keeps the runtime free of per-kind branching.
         ...(kind === "query"
             ? {
                   stream: <R>(
@@ -435,7 +414,7 @@ const makeBuilder = (kind: FunctionKind, state: BuilderState, visibility?: "inte
 const initLunora = {
     dataModel: <DataModel>(): DataModelInit<DataModel> => {
         return {
-            create: (_options?: CreateOptions): LunoraBuilders => {
+            create: (): LunoraBuilders => {
                 return {
                     action: makeBuilder("action", { args: {}, middlewares: [] }) as unknown as ActionBuilder<ActionContext, EmptyArgs>,
                     internalAction: makeBuilder("action", { args: {}, middlewares: [] }, "internal") as unknown as InternalActionBuilder<
@@ -459,7 +438,6 @@ export { initLunora };
 
 export type {
     ActionBuilder,
-    CreateOptions,
     DataModelInit,
     EmptyArgs,
     InternalActionBuilder,

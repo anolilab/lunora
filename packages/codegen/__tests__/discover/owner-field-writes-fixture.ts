@@ -91,4 +91,3 @@ const expectReported = (row: Row | undefined): void => {
 };
 
 export { createOwnerFieldFixture, expectReported, insert, ownerMutator, rowAt };
-export type { Row };

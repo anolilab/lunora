@@ -28,7 +28,8 @@ const config = {
 
 const warmLimiter = () => {
     let now = 1_700_000_000_000;
-    const limiter = new RateLimiter({
+
+    return new RateLimiter({
         config,
         now: () => {
             now += 1;
@@ -37,8 +38,6 @@ const warmLimiter = () => {
         },
         store: createSqlStore({ sql: createSql() }),
     });
-
-    return limiter;
 };
 
 const consumeLimiter = warmLimiter();

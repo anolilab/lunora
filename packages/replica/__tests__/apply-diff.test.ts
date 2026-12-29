@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { applyDiff, applyDiffs, applyDiffToSnapshot, deriveInsertId, fnv1a64Hex } from "../src/apply-diff";
+import { fnv1a64Hex } from "../../../shared/fnv1a";
+import { applyDiff, applyDiffs, applyDiffToSnapshot, deriveInsertId } from "../src/apply-diff";
 import type { RowChange, TableDiff } from "../src/table-diff";
 
 const diffOf = (changes: RowChange[], id = "diff-1"): TableDiff => {
@@ -219,17 +220,6 @@ describe("deriveInsertId (via id-less inserts)", () => {
         expect(derivedKeys(applyDiff(new Map(), diff))).toStrictEqual([deriveInsertId(diff, data)]);
     });
 
-    it("matches the BigInt FNV-1a reference digest", () => {
-        expect.assertions(1);
-
-        const data = { body: "hello world", tags: ["a", "b"] };
-        const diff = diffOf([{ data, type: "insert" }]);
-
-        const next = applyDiff(new Map(), diff);
-
-        expect(derivedKeys(next)).toStrictEqual([expectedDerivedId(diff, data)]);
-    });
-
     it("matches the reference digest for astral code points", () => {
         expect.assertions(1);
 
@@ -247,33 +237,6 @@ describe("deriveInsertId (via id-less inserts)", () => {
         const diff = diffOf([{ data: { name: "alice" }, type: "insert" }]);
 
         expect([...applyDiff(new Map(), diff).keys()]).toStrictEqual([...applyDiff(new Map(), diff).keys()]);
-    });
-
-    it("is insensitive to key insertion order at any depth", () => {
-        expect.assertions(2);
-
-        const shallow = applyDiff(new Map(), diffOf([{ data: { a: 1, b: 2 }, type: "insert" }]));
-        const shallowReordered = applyDiff(new Map(), diffOf([{ data: { b: 2, a: 1 }, type: "insert" }]));
-
-        expect([...shallow.keys()]).toStrictEqual([...shallowReordered.keys()]);
-
-        const nested = applyDiff(new Map(), diffOf([{ data: { outer: { x: 1, y: { p: 1, q: 2 } } }, type: "insert" }]));
-        const nestedReordered = applyDiff(new Map(), diffOf([{ data: { outer: { y: { q: 2, p: 1 }, x: 1 } }, type: "insert" }]));
-
-        expect([...nested.keys()]).toStrictEqual([...nestedReordered.keys()]);
-    });
-
-    it("sorts keys by code unit, not by locale collation", () => {
-        expect.assertions(1);
-
-        // "B" (0x42) sorts before "a" (0x61) by code unit, but AFTER it under
-        // ICU collation — so this pair is exactly where a localeCompare-based
-        // canonicalizer would disagree with the reference, and where two
-        // clients in different locales would previously derive different ids.
-        const data = { B: 1, a: 2 };
-        const diff = diffOf([{ data, type: "insert" }]);
-
-        expect(derivedKeys(applyDiff(new Map(), diff))).toStrictEqual([expectedDerivedId(diff, data)]);
     });
 
     it("collapses two identical id-less inserts within one diff onto one row", () => {

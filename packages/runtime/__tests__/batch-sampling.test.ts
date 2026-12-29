@@ -141,36 +141,12 @@ describe("/_lunora/rpc-batch — trace context and head sampling", () => {
         expect(new Set(seen.map((event) => event.traceId))).toStrictEqual(new Set([forwarded.get("traceparent")!.slice(3, 35)]));
     });
 
-    // Every shard in a batch runs its OWN dispatch, so each has to be told a
-    // distinct span id. Handed the same one, each instrumented shard adopts it
-    // as its dispatch root (`resolveTraceAnchor` takes the inbound
-    // `parentSpanId`), and then stamps it onto its `lunora.dispatch` wide event,
-    // its `ctx.log` records and the parent of every `ctx.trace` child — so two
-    // shards put different work on the wire under one `(traceId, spanId)`.
-    //
-    // Three shards, not two: a pairwise check written against a two-shard
-    // fixture passes while a third collides.
-    it("gives every shard in the batch its own span id", async () => {
-        expect.assertions(2);
-
-        const worker = createWorker({
-            // A batch addressing non-default shard keys is default-denied without this.
-            allowUnauthenticatedShardAccess: true,
-            observability: { onRpc: (event) => seen.push(event) },
-            shardDO: shard.namespace,
-        });
-
-        await worker.fetch(shardedBatchRequest(), {}, fakeContext);
-
-        const perShardSpanIds = shard.calls.map((call) => spanIdOf(call.request.headers.get("traceparent")));
-
-        expect(perShardSpanIds).toHaveLength(3);
-        expect(new Set(perShardSpanIds).size).toBe(perShardSpanIds.length);
-    });
-
     // The whole-batch invariant, asserted over the set rather than by comparing
     // ids by hand: nothing the worker puts on the wire, and nothing it tells a
     // shard to call itself, may share an id with anything else in the batch.
+    // `resolveTraceAnchor` adopts the inbound `parentSpanId` as a shard's dispatch
+    // root, so shards handed one id put different work under one `(traceId, spanId)`.
+    // The fixture has three shards: a two-shard one passes while a third collides.
     it("emits no two spans sharing a (traceId, spanId) across the whole batch", async () => {
         expect.assertions(3);
 

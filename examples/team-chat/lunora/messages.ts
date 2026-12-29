@@ -3,18 +3,9 @@ import { rateLimit } from "lunorash/ratelimit";
 import type { PaginationResult } from "lunorash/server";
 
 import type { Doc as Document_, Id } from "./_generated/dataModel";
-import type { ActionCtx, MutationCtx } from "./_generated/server";
 import { action, mutation, query, v } from "./_generated/server";
+import { actionLimiter, byUser, mutationLimiter } from "./limits";
 import { requireMember } from "./membership";
-import { makeRateLimiter } from "./ratelimit/schema";
-
-/**
- * Everyone here is signed in, so limits are keyed by user rather than by IP —
- * one person on a shared network must not be able to exhaust another's budget.
- */
-const actionLimiter = (ctx: ActionCtx) => makeRateLimiter(ctx);
-const mutationLimiter = (ctx: MutationCtx) => makeRateLimiter(ctx);
-const byUser = { key: (ctx: { auth: { userId?: string | null }; ip?: string }): string => ctx.auth.userId ?? ctx.ip ?? "anon" };
 
 const ATTACHMENT_TTL_SECONDS = 3600;
 

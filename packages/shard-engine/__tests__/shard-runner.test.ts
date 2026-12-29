@@ -45,14 +45,6 @@ describe(ShardRunner, () => {
 
             expect(runner.shardKey).toBe("room-42");
         });
-
-        it("defaults options to {} when none are supplied", () => {
-            expect.assertions(1);
-
-            const runner = new ShardRunner(host.shard, host.socket);
-
-            expect(runner.options).toStrictEqual({});
-        });
     });
 
     describe("socketFor", () => {

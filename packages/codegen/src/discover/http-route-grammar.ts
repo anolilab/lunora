@@ -77,4 +77,4 @@ const httpRouteChainOf = (terminalCall: CallExpression): HttpRouteChain | undefi
     return undefined;
 };
 
-export { HTTP_ROUTE_TERMINAL_STEPS, httpRouteChainOf };
+export default httpRouteChainOf;

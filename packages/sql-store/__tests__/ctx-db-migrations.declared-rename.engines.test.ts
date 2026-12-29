@@ -1,26 +1,23 @@
 import { LunoraError } from "@lunora/errors";
-import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
+import type { SchemaLike } from "@lunora/shard-engine";
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import applyGlobalRenames from "../src/declared-renames";
 import type { SqlCtxExec } from "../src/sql-exec";
+import col from "./_helpers/col";
 import { makeSqliteDialect } from "./_helpers/sqlite";
 
 /**
  * Index and column handling of a declared rename on Postgres and MySQL, against a scripted catalog: the two engines hold
  * their indexes under names the SQLite harness cannot show, and a CI run has no server of either.
  */
-const column = (kind: string, extra: Record<string, unknown> = {}): ValidatorLike => {
-    return { _meta: { column: { notNull: true, ...extra } }, kind };
-};
-
 const renamedTable = {
     tables: {
         memos: {
             indexes: [{ fields: ["text"], name: "by_text" }],
             renamedFromTable: "notes",
-            shape: { text: column("string") },
+            shape: { text: col("string") },
             shardMode: { kind: "global" },
         },
     },
@@ -28,11 +25,11 @@ const renamedTable = {
 
 const columnRenamedFrom = (field: string, source: string): SchemaLike =>
     ({
-        tables: { notes: { indexes: [], shape: { [field]: column("string", { renamedFrom: source }) }, shardMode: { kind: "global" } } },
+        tables: { notes: { indexes: [], shape: { [field]: col("string", { renamedFrom: source }) }, shardMode: { kind: "global" } } },
     }) as unknown as SchemaLike;
 
 const caseRenamedColumn = {
-    tables: { notes: { indexes: [], shape: { title: column("string", { renamedFrom: "Title" }) }, shardMode: { kind: "global" } } },
+    tables: { notes: { indexes: [], shape: { title: col("string", { renamedFrom: "Title" }) }, shardMode: { kind: "global" } } },
 } as unknown as SchemaLike;
 
 interface FakeTable {
@@ -335,7 +332,7 @@ const longNamed = {
         memos: {
             indexes: [{ fields: ["text"], name: longIndex }],
             renamedFromTable: "notes",
-            shape: { text: column("string") },
+            shape: { text: col("string") },
             shardMode: { kind: "global" },
         },
     },

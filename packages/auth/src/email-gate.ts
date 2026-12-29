@@ -43,24 +43,6 @@ interface EmailGateHookConfig extends EmailGateConfig {
     onClassify?: (classification: EmailClassification, user: Record<string, unknown>, context: unknown) => void;
 }
 
-/** Map a Lunora transport status to the better-call status string `APIError` accepts. */
-const statusString = (status: number): "BAD_REQUEST" | "INTERNAL_SERVER_ERROR" | "TOO_MANY_REQUESTS" | "UNPROCESSABLE_ENTITY" => {
-    switch (status) {
-        case 400: {
-            return "BAD_REQUEST";
-        }
-        case 422: {
-            return "UNPROCESSABLE_ENTITY";
-        }
-        case 429: {
-            return "TOO_MANY_REQUESTS";
-        }
-        default: {
-            return "INTERNAL_SERVER_ERROR";
-        }
-    }
-};
-
 /**
  * Classify an address under the given list loads and rethrow a policy failure as
  * a better-auth `APIError`, so the transport carries the right status and `code`.
@@ -71,7 +53,7 @@ const gateAddress = async (email: string, config: EmailGateHookConfig, lists: { 
         return await assertEmailAllowed(email, { ...config, lists });
     } catch (error) {
         if (error instanceof LunoraError) {
-            throw new APIError(statusString(error.status), { code: error.code, message: error.message });
+            throw new APIError("BAD_REQUEST", { code: error.code, message: error.message });
         }
 
         throw error;

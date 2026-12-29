@@ -195,10 +195,7 @@ describe("offlineQueue — persistence", () => {
 
         expect(persisted).toHaveLength(1);
         expect(persisted[0]).toMatchObject({ args: { title: "hi" }, functionPath: "posts:create", shardKey: "room-1" });
-        // Runtime check that enqueue minted a non-empty string id. `toBeTypeOf`
-        // (not `expectTypeOf`) is deliberate: the field is statically
-        // `string | undefined`, so a compile-time type assertion would verify
-        // nothing — we need to confirm an id was actually assigned at runtime.
+        // `toBeTypeOf`, not `expectTypeOf`: the field is statically `string | undefined`, so a type assertion checks nothing.
         expect(persisted[0]?.id).toBeTypeOf("string");
         expect(persisted[0]?.id).not.toBe("");
     });
@@ -592,11 +589,7 @@ describe("offlineQueue — persistence error reporting", () => {
 
         await base.append({ args: {}, functionPath: "posts:create", id: "1", identity: "old" });
 
-        // This used to be `remove` then `append`, and the window between them is
-        // not something compensation can close: a process stop after the remove
-        // commits leaves the mutation in NO durable store, while the in-memory
-        // entry has already advanced to the new stamp. A `remove` that never
-        // happens is the only version of this that survives a crash.
+        // A `remove` here would open a window where a process stop loses the write.
         const removals: string[] = [];
         const persistence: PersistenceAdapter = {
             ...base,
@@ -820,7 +813,7 @@ describe("offlineQueue — persistence error reporting", () => {
     });
 
     it("append failure invokes onPersistenceError handler with operation 'append'", async () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const appendError = new Error("quota");
         const faultyPersistence = {
@@ -838,23 +831,6 @@ describe("offlineQueue — persistence error reporting", () => {
         expect(handler).toHaveBeenCalledTimes(1);
         expect(handler.mock.calls[0]?.[0]?.operation).toBe("append");
         expect(handler.mock.calls[0]?.[0]?.error).toBe(appendError);
-    });
-
-    it("append failure passes the assigned mutationId to the handler", async () => {
-        expect.assertions(2);
-
-        const faultyPersistence = {
-            ...createInMemoryPersistence(),
-            append: () => Promise.reject(new Error("quota")),
-        };
-        const handler = vi.fn<(context: PersistenceErrorContext) => void>();
-        const queue = new OfflineQueue({ onPersistenceError: handler }, { persistence: faultyPersistence });
-
-        queue.enqueue({ args: {}, functionPath: "posts:create", reject: () => undefined, resolve: () => undefined });
-
-        await Promise.resolve();
-
-        expect(handler).toHaveBeenCalledTimes(1);
         expect(handler.mock.calls[0]?.[0]?.mutationId).toBeTypeOf("string");
     });
 

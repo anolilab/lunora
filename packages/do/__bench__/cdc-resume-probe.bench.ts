@@ -12,21 +12,16 @@ import { makeCdcShardFixture } from "./shared";
  * this query reads?" — and the interesting property is how its cost moves as
  * that range grows.
  *
- * It used to move linearly: the check read a page of up to 10 000 changes WITH
- * their post-image documents and tested `.some()` over them, so a client that
- * had been away longer paid more to be told nothing had changed — and past the
- * page cap it was not told at all, it was re-snapshotted. This bench varies only
- * the range size, so the shape of the curve is the measurement:
+ * This bench varies only the range size, so the shape of the curve is the
+ * measurement:
  *
  * - **near** — 100 changes behind, the reconnect-after-a-blip case.
- * - **far** — 5 000 changes behind, inside the old page.
- * - **beyond the old cap** — 15 000 changes behind, where the old path stopped
- * answering and forced a full re-send.
+ * - **far** — 5 000 changes behind.
+ * - **beyond the old cap** — 15 000 changes behind.
  * - **touched** — the same large range, but the read-set DOES intersect it: the
  * early-exit direction, which should be cheaper still.
  *
- * A flat line across the first three is the property Linear reports from moving
- * this question onto an index, and the one this path now has.
+ * A flat line across the first three is the property this path has.
  */
 
 /** Calls per sample; `tools/bench-batch.ts` says why a sample is a batch. */
@@ -51,11 +46,7 @@ class ResumeBenchShard extends ShardDO {
     }
 
     public probe(readSet: Set<string>): boolean {
-        return this.evaluateResume(0, readSet, this.epoch()).resumable;
-    }
-
-    private epoch(): string | undefined {
-        return this.currentCdcEpoch();
+        return this.evaluateResume(0, readSet, this.currentCdcEpoch()).resumable;
     }
 }
 

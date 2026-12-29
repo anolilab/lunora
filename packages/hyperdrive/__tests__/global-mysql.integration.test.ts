@@ -86,6 +86,13 @@ const seed = async (writer: DatabaseWriterLike): Promise<void> => {
     await writer.insert("todos", { _id: "t5", archived: false, priority: "high", projectId: "p1", seq: 0 }, { allowExplicitId: true });
 };
 
+/** Drop the `notes` table and its search companions. */
+const resetNotes = async (): Promise<void> => {
+    await harness.query("DROP TABLE IF EXISTS `notes__fts_by_body`");
+    await harness.query("DROP TABLE IF EXISTS `notes`");
+    await harness.query("DROP TABLE IF EXISTS `__lunora_search_state`");
+};
+
 const ids = (docs: Record<string, unknown>[]): unknown[] => docs.map((document_) => document_["_id"]);
 
 describe("hyperdrive global — MySQL (mysql-memory-server) integration", () => {
@@ -570,12 +577,7 @@ describe("hyperdrive global — MySQL (mysql-memory-server) integration", () => 
             async () => {
                 expect.assertions(1);
 
-                // The unconstrained group key takes the enumerate branch, which
-                // aliases the companion's `__key__` column. The alias was emitted
-                // bare — and `KEY` is reserved in MySQL 8, so the statement failed
-                // to parse (ER_PARSE_ERROR) and every `groupBy` whose `by` matches
-                // an `aggregateIndex` and carries no `where` was a 500. Postgres
-                // and SQLite accept the bare token, so only a real MySQL sees it.
+                // The unconstrained group key aliases `__key__`; a bare `KEY` alias is reserved in MySQL 8.
                 await runSqlGlobalTableMigrations(harness.exec, aggregateSchema, mysqlDialect);
                 await runSqlAggregateMigrations(harness.exec, aggregateSchema, mysqlDialect);
                 const writer = writerFor(aggregateSchema);
@@ -619,11 +621,7 @@ describe("hyperdrive global — MySQL (mysql-memory-server) integration", () => 
         const compositeIndexSchema: SchemaLike = {
             tables: {
                 todos: {
-                    // A [string, number] and a [string, string] index — the idiomatic
-                    // `.index("by_project", ["projectId", "seq"])` shape. Each string column
-                    // is LONGTEXT and gets a MySQL key prefix; at the old flat 768-char prefix
-                    // (3072 bytes) a composite that also carries a string field renders a
-                    // >3072-byte key and MySQL rejects CREATE INDEX with ER_TOO_LONG_KEY (1071).
+                    // Composite string keys must fit InnoDB's 3072 bytes.
                     indexes: [
                         { fields: ["projectId", "seq"], name: "by_project_seq" },
                         { fields: ["priority", "projectId"], name: "by_priority_project" },
@@ -691,9 +689,7 @@ describe("hyperdrive global — MySQL (mysql-memory-server) integration", () => 
             async () => {
                 expect.assertions(2);
 
-                await harness.query("DROP TABLE IF EXISTS `notes__fts_by_body`");
-                await harness.query("DROP TABLE IF EXISTS `notes`");
-                await harness.query("DROP TABLE IF EXISTS `__lunora_search_state`");
+                await resetNotes();
                 await runSqlGlobalTableMigrations(harness.exec, searchSchema, mysqlDialect);
 
                 const writer = notesWriter();
@@ -726,9 +722,7 @@ describe("hyperdrive global — MySQL (mysql-memory-server) integration", () => 
             async () => {
                 expect.assertions(2);
 
-                await harness.query("DROP TABLE IF EXISTS `notes__fts_by_body`");
-                await harness.query("DROP TABLE IF EXISTS `notes`");
-                await harness.query("DROP TABLE IF EXISTS `__lunora_search_state`");
+                await resetNotes();
                 await runSqlGlobalTableMigrations(harness.exec, searchSchema, mysqlDialect);
 
                 const writer = notesWriter();
@@ -755,12 +749,6 @@ describe("hyperdrive global — MySQL (mysql-memory-server) integration", () => 
     });
 
     describe("full-text search behind a read policy", () => {
-        const resetNotes = async (): Promise<void> => {
-            await harness.query("DROP TABLE IF EXISTS `notes__fts_by_body`");
-            await harness.query("DROP TABLE IF EXISTS `notes`");
-            await harness.query("DROP TABLE IF EXISTS `__lunora_search_state`");
-        };
-
         const writerOver = async (schema: SchemaLike, onRows: (count: number) => void = () => undefined): Promise<DatabaseWriterLike> => {
             await resetNotes();
             await runSqlGlobalTableMigrations(harness.exec, schema, mysqlDialect);
@@ -862,11 +850,7 @@ describe("hyperdrive global — MySQL (mysql-memory-server) integration", () => 
                     return new Map(rows.map((row) => [String(row["Key_name"]), Number(row["Non_unique"]) === 0]));
                 },
                 query: (text, parameters) => harness.query(text, parameters),
-                reset: async () => {
-                    await harness.query("DROP TABLE IF EXISTS `notes__fts_by_body`");
-                    await harness.query("DROP TABLE IF EXISTS `notes`");
-                    await harness.query("DROP TABLE IF EXISTS `__lunora_search_state`");
-                },
+                reset: resetNotes,
             }),
         )(
             "%s",

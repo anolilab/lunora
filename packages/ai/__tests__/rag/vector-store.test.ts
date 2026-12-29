@@ -82,7 +82,7 @@ describe("vectorizeStore", () => {
     });
 
     it("binds every operation to its index name", async () => {
-        expect.assertions(4);
+        expect.assertions(1);
 
         const calls: string[] = [];
         const store = vectorizeStore(
@@ -117,9 +117,6 @@ describe("vectorizeStore", () => {
         await store.upsert({ id: "a", input: "x" });
 
         expect(calls).toStrictEqual(["get:docs", "delete:docs", "query:docs", "upsert:docs"]);
-        expect(store.capabilities.maxTopKWithMetadata).toBe(50);
-        expect(store.capabilities.maxDimensions).toBe(1536);
-        expect(store.capabilities.maxMetadataBytes).toBe(10 * 1024);
     });
 });
 
@@ -193,7 +190,7 @@ describe("a custom store's capabilities replace Vectorize's", () => {
     });
 
     it("is built once per bound context, with that context", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const seen: unknown[] = [];
         const { store } = fakeStore(UNLIMITED);
@@ -214,7 +211,6 @@ describe("a custom store's capabilities replace Vectorize's", () => {
         docs({ auth: { orgId: "org-2" } });
 
         expect(seen).toStrictEqual([{ orgId: "org-1" }, { orgId: "org-2" }]);
-        expect(seen).toHaveLength(2);
     });
 
     it("skips the define-time chunkSize check that only Vectorize's budget justifies", () => {

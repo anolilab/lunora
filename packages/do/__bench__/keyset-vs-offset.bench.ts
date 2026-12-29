@@ -102,12 +102,10 @@ describe("findMany — keyset vs offset-style at depth 5000", () => {
                 orderBy: [{ seq: "asc" }],
             });
 
-            // Drop the leading PAGE_OFFSET rows JS-side — what naïve "take last
-            // page" pagination has to do without a keyset cursor. Slice result
-            // assigned to a sink so eslint doesn't drop it as dead.
+            // Drop the leading rows JS-side, as "take last page" must without a keyset cursor.
             const dropped = page.page.slice(PAGE_OFFSET);
 
-            if (dropped.length === 0 && PAGE_SIZE > 0) {
+            if (dropped.length === 0) {
                 throw new Error("bench invariant: offset slice returned 0 rows");
             }
         }).run();

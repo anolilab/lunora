@@ -45,9 +45,7 @@ const renderInProvider = (children: ReactElement): void => {
 
 /**
  * With self-serve sign-up closed on the server (`emailAndPassword.disableSignUp`),
- * `SignUpCard` still rendered a full form, `AuthView` still routed `/auth/sign-up`
- * to it, and `SignInCard`'s footer still advertised the link — `signUp` was
- * resolved onto `ControllerContext` but nothing read it (plan 278).
+ * no card renders, routes to or links to the sign-up form.
  */
 describe("signUp gate", () => {
     it("signUpCard renders no form when signUp is closed", async () => {

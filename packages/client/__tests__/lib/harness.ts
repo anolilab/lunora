@@ -7,10 +7,11 @@ import type { FunctionReference, PersistenceAdapter } from "../../src/types";
 export interface HarnessSocket {
     close: () => void;
     /** Parsed control frames sent on this socket, minus `connect` and keepalive pings. */
-    frames: () => { id?: string; type: string }[];
+    frames: () => { [key: string]: unknown; id?: string; type: string }[];
     open: () => void;
     readyState: number;
     receive: (payload: unknown) => void;
+    send: (data: string) => void;
     sent: string[];
     triggerClose: (event?: { code?: number; reason?: string }) => void;
     url: string;
@@ -31,7 +32,14 @@ export const settle = async (): Promise<void> => {
     }
 };
 
-export const createSocketHarness = (): { sockets: HarnessSocket[]; WebSocket: typeof WebSocket } => {
+export const createSocketHarness = ({
+    emitCloseOnClose = false,
+    onSocket,
+}: {
+    /** `close()` fires the `close` event synchronously; by default it is withheld until `triggerClose`, as in a browser. */
+    emitCloseOnClose?: boolean;
+    onSocket?: () => void;
+} = {}): { sockets: HarnessSocket[]; WebSocket: typeof WebSocket } => {
     const sockets: HarnessSocket[] = [];
 
     class WS {
@@ -54,6 +62,7 @@ export const createSocketHarness = (): { sockets: HarnessSocket[]; WebSocket: ty
         public constructor(url: string) {
             this.url = url;
             sockets.push(this);
+            onSocket?.();
         }
 
         public addEventListener(type: string, listener: (event?: unknown) => void): void {
@@ -69,12 +78,16 @@ export const createSocketHarness = (): { sockets: HarnessSocket[]; WebSocket: ty
 
         public close(): void {
             this.readyState = 3;
+
+            if (emitCloseOnClose) {
+                this.triggerClose({ code: 1000 });
+            }
         }
 
-        public frames(): { id?: string; type: string }[] {
+        public frames(): { [key: string]: unknown; id?: string; type: string }[] {
             return this.sent
                 .filter((frame) => frame !== "lunora-ping")
-                .map((frame) => JSON.parse(frame) as { id?: string; type: string })
+                .map((frame) => JSON.parse(frame) as { [key: string]: unknown; id?: string; type: string })
                 .filter((frame) => frame.type !== "connect");
         }
 
@@ -110,6 +123,18 @@ export const createSocketHarness = (): { sockets: HarnessSocket[]; WebSocket: ty
 
     return { sockets, WebSocket: WS as unknown as typeof WebSocket };
 };
+
+/** Deliver one poke carrying no rows to `shapeId`, committed at `checkpoint` on top of `baseCheckpoint`. */
+export const poke = (socket: HarnessSocket | undefined, shapeId: string | undefined, checkpoint: number, baseCheckpoint?: number): void => {
+    const pokeId = `poke-${checkpoint.toString()}`;
+
+    socket?.receive({ ...(baseCheckpoint === undefined ? {} : { baseCheckpoint }), epoch: "e1", pokeId, type: "pokeStart" });
+    socket?.receive({ pokeId, rowsPatch: [], shapeId, type: "pokePart" });
+    socket?.receive({ checkpoint, epoch: "e1", pokeId, type: "pokeEnd" });
+};
+
+/** The id of the first `shape_subscribe` sent on `socket`. */
+export const shapeIdOf = (socket: HarnessSocket | undefined): string | undefined => socket?.frames().find((frame) => frame.type === "shape_subscribe")?.id;
 
 /** A client that queues writes before its first connect, persisting them to `persistence`. Subscribes to `todos.list` unless `subscribe` is false. */
 export const createQueueingClient = (

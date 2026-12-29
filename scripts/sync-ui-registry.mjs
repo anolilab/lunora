@@ -9,12 +9,8 @@
  * `files[]` regeneration and the `--check` drift guard; each caller supplies the
  * paths and the framework table.
  *
- * It exists because a second family exists — `auth-ui` alone did not justify the
- * indirection, and `CLAUDE.md` says as much. What it deliberately does NOT
- * absorb is anything one family has and the other does not (auth's `emails`
- * item, say): a caller keeps its own special cases, because folding a
- * one-of-a-kind branch in here is how a shared engine turns into a config
- * language.
+ * Special cases only one family has (auth's `emails` item, say) stay in that
+ * caller, so the shared engine does not turn into a config language.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, relative, resolve } from "node:path";
@@ -171,7 +167,7 @@ const createUiRegistrySync = (options) => {
             // files[] = hand-authored item files + everything just synced.
             // to = `${prefix}/${from}` — a clean 1:1 prefix, no import rewriting.
             const synced = [...coreFiles, ...viewFiles, "styles.css"];
-            const local = readdirSync(itemDir).filter((name) => handAuthored.has(name) && name !== "registry.json" && name !== "README.md");
+            const local = readdirSync(itemDir).filter((name) => handAuthored.has(name));
             const froms = [...local, ...synced].sort();
 
             await writeManifest(

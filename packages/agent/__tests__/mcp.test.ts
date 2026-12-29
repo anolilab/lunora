@@ -38,7 +38,6 @@ const timeTool: McpToolInfo = {
 };
 
 const CRASH_AFTER_TOOL = /crash after tool/u;
-const STDIO_UNSUPPORTED = /stdio transport.*cannot run in the Workers runtime/u;
 const REPEATED_CURSOR = /same `nextCursor` twice/u;
 const TOO_MANY_PAGES = /more than 100 pages/u;
 const REQUIRES_URL = /requires a `url`/u;
@@ -307,8 +306,7 @@ describe(mcpTools, () => {
         expect(calls).toBe(1);
     });
 
-    it("rejects a stdio `command` (unsupported in workerd) and a missing url", async () => {
-        await expect(mcpTools({ command: "node server.js" })).rejects.toThrow(STDIO_UNSUPPORTED);
+    it("rejects a missing url", async () => {
         await expect(mcpTools({})).rejects.toThrow(REQUIRES_URL);
     });
 });

@@ -21,9 +21,9 @@
  * can report the crash reads it; any other record is removed.
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { atomicWrite } from "./atomic-write";
-import join from "./path";
 
 /** Directory holding per-checkout Lunora state (gitignored by convention). */
 const DEV_STATE_DIR = ".lunora";

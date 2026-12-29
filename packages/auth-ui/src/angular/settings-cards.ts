@@ -227,7 +227,6 @@ class SessionsCardComponent {
     protected readonly state: Signal<ResourceState<AuthSession>> = this.bridge.state;
     protected readonly actions: SessionsActions = this.bridge.actions;
 
-    /** Delegates to the shared helper — Angular templates can only call members. */
     protected sessionLabel = sessionLabel;
 }
 
@@ -278,7 +277,6 @@ class SessionsCardComponent {
     `,
 })
 class PasskeysCardComponent {
-    /** Delegates to the shared helper — Angular templates can only call members. */
     protected readonly rowActionLabel = rowActionLabel;
     private readonly context = injectAuthUIContext();
     protected readonly enabled = computed(() => isFlowEnabled(this.context(), "passkey", "PasskeysCard"));
@@ -289,7 +287,6 @@ class PasskeysCardComponent {
     protected readonly state = this.bridge.state;
     protected readonly actions = this.bridge.actions;
 
-    /** Delegates to the shared helper — Angular templates can only call members. */
     protected passkeyLabel = passkeyLabel;
 
     protected add(): void {

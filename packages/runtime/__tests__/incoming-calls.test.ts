@@ -21,36 +21,11 @@ import {
     mintTokenId,
     signCallToken,
 } from "../../../shared/service-call-token";
-import type { ExecutionContextLike, HttpActionContext, WorkerOptions } from "../src/create-worker";
-import { createWorker } from "../src/create-worker";
-import type { ShardNamespaceLike } from "../src/resolve-shard";
-
-const fakeContext: ExecutionContextLike = {
-    passThroughOnException: () => undefined,
-    waitUntil: () => undefined,
-};
+import type { HttpActionContext, WorkerOptions } from "../src/create-worker";
+import { createWorker, NOOP_EXECUTION_CONTEXT as fakeContext } from "../src/create-worker";
+import { createSeenShardSpy } from "./helpers/shard-spy";
 
 const encoder = new TextEncoder();
-
-const createShardSpy = (): { namespace: ShardNamespaceLike; seen: Request[] } => {
-    const seen: Request[] = [];
-
-    return {
-        namespace: {
-            get: () => {
-                return {
-                    fetch: (request: Request) => {
-                        seen.push(request);
-
-                        return Promise.resolve(Response.json({ result: { ok: true } }));
-                    },
-                };
-            },
-            idFromName: (name) => name,
-        },
-        seen,
-    };
-};
 
 interface KeyPair {
     privateKey: string;
@@ -104,7 +79,7 @@ interface Harness {
 }
 
 const harness = (options: Partial<WorkerOptions> = {}): Harness => {
-    const shard = createShardSpy();
+    const shard = createSeenShardSpy();
     const resolved: string[] = [];
     const worker = createWorker({
         incomingCalls: { accept: ["dashboard"], app: "billing" },
@@ -546,7 +521,7 @@ describe("incoming service calls", () => {
             headers: Record<string, string> = {},
         ): Promise<{ caller: unknown; handled: boolean; seenRequest: Request; shardHeaders: Headers | undefined; status: number; userId: unknown }> => {
             let captured: { caller: unknown; request: Request; userId: unknown } | undefined;
-            const shard = createShardSpy();
+            const shard = createSeenShardSpy();
             const worker = createWorker({
                 httpRouter: {
                     fetch: async (request: Request, env?: unknown) => {
@@ -617,7 +592,7 @@ describe("incoming service calls", () => {
                         return new Response("ok");
                     },
                 },
-                schedulerDO: createShardSpy().namespace,
+                schedulerDO: createSeenShardSpy().namespace,
             });
             const request = new Request("https://billing.example/hook", {
                 headers: { origin: "https://billing.example", [CALL_TOKEN_HEADER]: await tokenFor({ pth: "/hook" }) },
@@ -636,7 +611,7 @@ describe("incoming service calls", () => {
             expect.assertions(3);
 
             const resolved: { access: unknown; cookie: string | null }[] = [];
-            const shard = createShardSpy();
+            const shard = createSeenShardSpy();
             const worker: ReturnType<typeof createWorker> = createWorker({
                 httpRouter: {
                     fetch: async (request: Request, env?: unknown) => {

@@ -297,5 +297,4 @@ class R2UploadPartWriter {
     }
 }
 
-export type { PartWriterLease };
 export { NAME_TAKEN, objectExists, putObject, R2_PART_SIZE, R2UploadPartWriter };

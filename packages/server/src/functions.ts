@@ -2,16 +2,7 @@ import { parseValidatorMap, sensitiveArgumentNames } from "@lunora/values";
 
 import type { ArgsValidator, InferArgs } from "./types";
 
-/**
- * Validate an args record against the validator map. Throws a
- * `ValidationError` with the offending field's path on mismatch.
- *
- * Exported so the procedure builder (`./builder`) reuses one validator
- * implementation rather than forking the arg-parsing logic. The shared
- * field-parser lives in `@lunora/values` ({@link parseValidatorMap}) so the
- * procedure builder, the HTTP route builder, and `@lunora/workflow` steps share
- * one optional-skip + error-prefix implementation; here we pin the `args` label.
- */
+/** Pins the `args` label on the shared field parser; throws `ValidationError` naming the offending field. */
 const validateArgs = <A extends ArgsValidator>(validators: A, args: Record<string, unknown>): InferArgs<A> =>
     parseValidatorMap(validators, args, "args") as InferArgs<A>;
 
@@ -43,5 +34,4 @@ const admitSensitiveArgs = (context: unknown, validators: Readonly<Record<string
     }
 };
 
-export { parseValidatorMap } from "@lunora/values";
 export { admitSensitiveArgs, validateArgs };

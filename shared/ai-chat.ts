@@ -10,7 +10,7 @@
  * the same argument `ai-prompt.ts` makes about its own existence.
  */
 import { classifyStatement } from "./sql-readonly";
-import { asOptInLevel, OPT_IN_LADDER } from "./ai-opt-in";
+import { OPT_IN_LADDER } from "./ai-opt-in";
 import type { AiOptInLevel } from "./ai-opt-in";
 import { fromBase64Url, signCanonical, verifyCanonical } from "./hmac-url";
 import {
@@ -719,9 +719,7 @@ const fitToBudget = (result: unknown): string => {
             .map((list) => `${String(list.items.length - list.kept)} more${lists.length > 1 ? ` ${list.name}` : ""}`);
 
         // The note counts against the budget, because `observation()` caps what it
-        // is handed. Without reserving room for it the suffix was appended and then
-        // chopped straight back off, leaving exactly the mid-object fragment this
-        // function exists to prevent.
+        // is handed.
         return omitted.length === 0 ? text : `${text} (${omitted.join(", ")} omitted)`;
     };
 
@@ -1067,4 +1065,4 @@ const generateChat = async (
     return degraded("ai-error");
 };
 
-export { asOptInLevel, budgetTranscript, generateChat, MAX_TOOL_CALLS, MAX_TRANSCRIPT_CHARS, MAX_TRANSCRIPT_TURNS, OPT_IN_LADDER, TOOL_LEVEL };
+export { budgetTranscript, generateChat, MAX_TOOL_CALLS, MAX_TRANSCRIPT_CHARS, MAX_TRANSCRIPT_TURNS, OPT_IN_LADDER, TOOL_LEVEL };

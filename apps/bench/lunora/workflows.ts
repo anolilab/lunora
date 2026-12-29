@@ -43,9 +43,7 @@ export const onboarding = defineWorkflow<{ email: string; organizationId: string
         };
 
         // A starter removed from the organisation before it starts gets no seed and no mail.
-        const { member: startedAsMember } = (await ctx.step.do("member at start", () =>
-            ctx.run(internal.membership.isMember, { organizationId, userId }, { shardKey: "__root__" }),
-        )) as { member: boolean };
+        const startedAsMember = await ctx.step.do("member at start", starterIsMember);
 
         if (!startedAsMember) {
             return { nudged: false };
@@ -100,9 +98,7 @@ export const onboarding = defineWorkflow<{ email: string; organizationId: string
         }
 
         // The starter may have been removed since the welcome mail: a former member is not nudged.
-        const { member } = (await ctx.step.do("member", () => ctx.run(internal.membership.isMember, { organizationId, userId }, { shardKey: "__root__" }))) as {
-            member: boolean;
-        };
+        const member = await ctx.step.do("member", starterIsMember);
 
         if (!member) {
             return { nudged: false };

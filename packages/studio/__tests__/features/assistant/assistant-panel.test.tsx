@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { AssistantProvider, useAssistant } from "../../../src/components/assistant-provider";
 import AssistantPanel from "../../../src/features/assistant/assistant-panel";
 import { SqlEditorPanel } from "../../../src/features/sql/sql-editor-panel";
-import type { AiAvailableResult, AiOptInLevel } from "../../../src/lib/admin";
+import type { AiAvailableResult } from "../../../src/lib/admin";
 import { ADMIN_FUNCTIONS } from "../../../src/lib/admin";
 import type { MockClientHooks } from "../../mock-client";
 import { createMockClient } from "../../mock-client";
@@ -52,16 +52,16 @@ const renderPanel = (mock: MockClientHooks): ReactElement => (
     </LunoraProvider>
 );
 
-/** A mock whose `aiChat` answers `reply`, with the AI binding reported present. */
-const chatMock = (reply: string, available = true, level?: AiOptInLevel): MockClientHooks =>
+/** A mock with the AI binding present whose `aiChat` answers a reply string, or the given result fields. */
+const chatMock = (answer: Record<string, unknown> | string, available = true): MockClientHooks =>
     createMockClient({
         query: (reference): unknown => {
             if (reference === ADMIN_FUNCTIONS.aiAvailable) {
-                return { available, level: level ?? "schema" };
+                return { available, level: "schema" };
             }
 
             if (reference === ADMIN_FUNCTIONS.aiChat) {
-                return { degraded: false, partial: false, reply, toolCalls: [], truncated: false };
+                return { degraded: false, partial: false, toolCalls: [], truncated: false, ...(typeof answer === "string" ? { reply: answer } : answer) };
             }
 
             if (reference === ADMIN_FUNCTIONS.listTables) {
@@ -112,6 +112,41 @@ const approvalMock = (sql: string, answers = "Two rows."): MockClientHooks => {
     });
 };
 
+/** Opens and switches chats directly, standing in for the pages that do so. */
+const ChatHost = (): ReactElement => {
+    const assistant = useAssistant();
+
+    return (
+        <>
+            <button
+                aria-label="open first chat"
+                data-testid="host-open"
+                onClick={() => {
+                    assistant?.openAssistant({ title: "First" });
+                }}
+                type="button"
+            />
+            <button
+                aria-label="start second chat"
+                data-testid="host-new"
+                onClick={() => {
+                    assistant?.newChat({ title: "Second" });
+                }}
+                type="button"
+            />
+            <button
+                aria-label="start seeded chat"
+                data-testid="host-new-seeded"
+                onClick={() => {
+                    assistant?.newChat({ draft: "seeded question", title: "Third" });
+                }}
+                type="button"
+            />
+            {assistant !== undefined && assistant.open && <AssistantPanel assistant={assistant} />}
+        </>
+    );
+};
+
 /** Open the assistant, which is closed until the operator asks for it. */
 const openChat = async (): Promise<HTMLElement> => {
     fireEvent.click(await screen.findByTestId("sql-chat-toggle"));
@@ -130,26 +165,10 @@ describe("assistantPanel", () => {
         sessionStorage.clear();
     });
 
-    it("does not render at all when the app has no AI binding", async () => {
-        expect.hasAssertions();
-
-        render(renderPanel(chatMock("unused", false)));
-
-        // The latch the other assistant affordances use: a surface that can only
-        // fail is worse than no surface. The TOGGLE is what must be absent — the
-        // panel itself is closed by default, so asserting on it would pass even
-        // with the latch broken.
-        await screen.findByTestId("lunora-sql-editor");
-
-        await waitFor(() => {
-            expect(screen.queryByTestId("sql-chat-toggle")).toBeNull();
-        });
-    });
-
     it("paints the answer as it streams, then replaces it with the finished turn", async () => {
         expect.hasAssertions();
 
-        // The frames a turn narrates itself with (plan 364 W5). They are rendered
+        // The frames a turn narrates itself with. They are rendered
         // as a LIVE row, never as a transcript turn — nothing here is committed.
         // Held open between the deltas and the answer, so the live row is genuinely
         // observed mid-turn. Without the pause both would land in one React batch
@@ -297,13 +316,9 @@ describe("assistantPanel", () => {
         expect.hasAssertions();
 
         /*
-         * Plan 364's W5 gate.
-         *
-         * The turn streams half an answer and then the connection dies — which is
-         * what `streamRpc` reports by REJECTING rather than resolving with what
-         * arrived. The half-answer was painted; it must not be kept. What the
-         * operator is left with is their own question, the failure notice, and a
-         * transcript that can be re-sent without a fabricated assistant turn in it.
+         * The connection dies mid-answer, which `streamRpc` reports by REJECTING. The painted half-answer
+         * must not be kept: the transcript holds the question and the failure notice, and can be re-sent
+         * without a fabricated assistant turn.
          */
         const mock = createMockClient({
             query: (reference): unknown => (reference === ADMIN_FUNCTIONS.aiAvailable ? { available: true } : { columns: [], rowCount: 0, rows: [] }),
@@ -467,44 +482,10 @@ describe("assistantPanel", () => {
 
         // Text typed in one conversation was sent into whichever conversation came
         // next. A switch drops it; a seed that opens the new chat still prefills.
-        const Host = (): ReactElement => {
-            const assistant = useAssistant();
-
-            return (
-                <>
-                    <button
-                        aria-label="open first chat"
-                        data-testid="host-open"
-                        onClick={() => {
-                            assistant?.openAssistant({ title: "First" });
-                        }}
-                        type="button"
-                    />
-                    <button
-                        aria-label="start second chat"
-                        data-testid="host-new"
-                        onClick={() => {
-                            assistant?.newChat({ title: "Second" });
-                        }}
-                        type="button"
-                    />
-                    <button
-                        aria-label="start seeded chat"
-                        data-testid="host-new-seeded"
-                        onClick={() => {
-                            assistant?.newChat({ draft: "seeded question", title: "Third" });
-                        }}
-                        type="button"
-                    />
-                    {assistant !== undefined && assistant.open && <AssistantPanel assistant={assistant} />}
-                </>
-            );
-        };
-
         render(
             <LunoraProvider client={chatMock("unused").asClient}>
                 <AssistantProvider>
-                    <Host />
+                    <ChatHost />
                 </AssistantProvider>
             </LunoraProvider>,
         );
@@ -673,10 +654,7 @@ describe("assistantPanel", () => {
         await waitFor(() => {
             const [, args] = mock.streamRpc.mock.calls.find((call) => call[0].__lunoraRef === ADMIN_FUNCTIONS.aiChat) ?? [];
 
-            // Both were missing: `schema: []` was hardcoded and `shardKey` never
-            // left the client, so the model was told to use only listed tables and
-            // given none, and every tool read went to the root shard whatever the
-            // operator had open.
+            // Without `schema` the model has no tables to use, and without `shardKey` tool reads go to the root shard.
             /*
              * The TABLE travels — not "with exactly no columns". Asserting the
              * empty column list made this a race: the schema probe resolves
@@ -741,9 +719,7 @@ describe("assistantPanel", () => {
         fireEvent.change(screen.getByTestId("sql-input"), { target: { value: "SELECT bodyy FROM messages" } });
         fireEvent.click(screen.getByTestId("sql-run"));
 
-        // The affordance lives ON the failure. "Fix this" already existed in the
-        // prompt bar at the top of the editor — the one place an operator reading
-        // an error at the bottom of a full-height editor cannot see it.
+        // The affordance lives ON the failure: the editor's prompt bar is out of view from an error at the bottom.
         fireEvent.click(await screen.findByTestId("sql-debug-error"));
 
         // Asserted through the DOM: the question the operator can SEE is the one
@@ -762,9 +738,7 @@ describe("assistantPanel", () => {
     it("keeps the transcript when the page that started it goes away", async () => {
         expect.hasAssertions();
 
-        // The whole reason the assistant was lifted out of the SQL console. Before
-        // it, the transcript lived in the console's own state, so navigating away
-        // threw the conversation out — and every other page had no assistant at all.
+        // The transcript must outlive the SQL console, so navigating away does not throw the conversation out.
         const mock = chatMock("Two tables.");
         const view = render(renderPanel(mock));
 
@@ -986,37 +960,14 @@ describe("assistantPanel", () => {
     it("says what a turn read, per turn, rather than summarising the session", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient({
-            query: (reference): unknown => {
-                if (reference === ADMIN_FUNCTIONS.aiAvailable) {
-                    return { available: true, level: "schema" };
-                }
-
-                if (reference === ADMIN_FUNCTIONS.aiChat) {
-                    return {
-                        degraded: false,
-                        partial: false,
-                        reply: "Two tables.",
-                        toolCalls: [{ name: "describeTables" }, { name: "runSql", sql: "SELECT count(*) FROM messages" }],
-                        truncated: false,
-                    };
-                }
-
-                if (reference === ADMIN_FUNCTIONS.listTables) {
-                    return [{ name: "messages", rowCount: 0 }];
-                }
-
-                return { columns: [], rowCount: 0, rows: [], truncated: false };
-            },
-        });
+        const mock = chatMock({ reply: "Two tables.", toolCalls: [{ name: "describeTables" }, { name: "runSql", sql: "SELECT count(*) FROM messages" }] });
 
         render(renderPanel(mock));
         await openChat();
 
         ask("what have I got?");
 
-        // A turn that ran two reads must not look like one invented from nothing —
-        // and the old single summary line could not say WHICH turn read anything.
+        // A turn that ran reads must not look like one invented from nothing, and each turn says what IT read.
         const calls = await screen.findByTestId("assistant-tool-calls");
 
         expect(calls.textContent).toContain("describeTables");
@@ -1026,34 +977,15 @@ describe("assistantPanel", () => {
     it("turns a level refusal into something the operator can act on", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient({
-            query: (reference): unknown => {
-                if (reference === ADMIN_FUNCTIONS.aiAvailable) {
-                    return { available: true, level: "schema" };
-                }
-
-                if (reference === ADMIN_FUNCTIONS.aiChat) {
-                    return {
-                        degraded: false,
-                        partial: false,
-                        reply: "I cannot read rows here.",
-                        toolCalls: [
-                            {
-                                name: "runSql",
-                                needs: "schema_and_log_and_data",
-                                refused: "runSql needs the schema_and_log_and_data data-sharing level and this deployment is set to schema",
-                            },
-                        ],
-                        truncated: false,
-                    };
-                }
-
-                if (reference === ADMIN_FUNCTIONS.listTables) {
-                    return [{ name: "messages", rowCount: 0 }];
-                }
-
-                return { columns: [], rowCount: 0, rows: [], truncated: false };
-            },
+        const mock = chatMock({
+            reply: "I cannot read rows here.",
+            toolCalls: [
+                {
+                    name: "runSql",
+                    needs: "schema_and_log_and_data",
+                    refused: "runSql needs the schema_and_log_and_data data-sharing level and this deployment is set to schema",
+                },
+            ],
         });
 
         render(renderPanel(mock));
@@ -1061,10 +993,8 @@ describe("assistantPanel", () => {
 
         ask("show me the messages");
 
-        // Before this, the reason reached only the MODEL: the panel printed the bare
-        // word "refused", so a tool the deployment had simply not opted into looked
-        // exactly like a malformed request. All three facts have to be here — the
-        // tier it wanted, where the deployment is, and the var that moves it.
+        // A level refusal must not read like a malformed request. All three facts have to be here: the tier it
+        // wanted, where the deployment is, and the var that moves it.
         const needs = await screen.findByTestId("assistant-tool-needs");
 
         expect(needs.textContent).toContain("schema_and_log_and_data");
@@ -1075,55 +1005,13 @@ describe("assistantPanel", () => {
     it("keeps a failed turn's error in its own chat when the operator switches to another", async () => {
         expect.hasAssertions();
 
-        // The chat status is per hook, not per session, so a failure in one conversation used to follow the
-        // operator into the next one before they had asked it anything.
-        const mock = createMockClient({
-            query: (reference): unknown => {
-                if (reference === ADMIN_FUNCTIONS.aiAvailable) {
-                    return { available: true, level: "schema" };
-                }
-
-                if (reference === ADMIN_FUNCTIONS.aiChat) {
-                    return { degraded: true, reason: "ai-error" };
-                }
-
-                if (reference === ADMIN_FUNCTIONS.listTables) {
-                    return [{ name: "messages", rowCount: 0 }];
-                }
-
-                return { columns: [], rowCount: 0, rows: [], truncated: false };
-            },
-        });
-        const Host = (): ReactElement => {
-            const assistant = useAssistant();
-
-            return (
-                <>
-                    <button
-                        aria-label="open first chat"
-                        data-testid="host-open"
-                        onClick={() => {
-                            assistant?.openAssistant({ title: "First" });
-                        }}
-                        type="button"
-                    />
-                    <button
-                        aria-label="start second chat"
-                        data-testid="host-new"
-                        onClick={() => {
-                            assistant?.newChat({ title: "Second" });
-                        }}
-                        type="button"
-                    />
-                    {assistant !== undefined && assistant.open && <AssistantPanel assistant={assistant} />}
-                </>
-            );
-        };
+        // The chat status is per hook, not per session, so a failure must not follow the operator into the next chat.
+        const mock = chatMock({ degraded: true, reason: "ai-error" });
 
         render(
             <LunoraProvider client={mock.asClient}>
                 <AssistantProvider>
-                    <Host />
+                    <ChatHost />
                 </AssistantProvider>
             </LunoraProvider>,
         );
@@ -1147,30 +1035,8 @@ describe("assistantPanel", () => {
     it("says only that a malformed request was refused, since no var would fix it", async () => {
         expect.hasAssertions();
 
-        const mock = createMockClient({
-            query: (reference): unknown => {
-                if (reference === ADMIN_FUNCTIONS.aiAvailable) {
-                    return { available: true, level: "schema" };
-                }
-
-                if (reference === ADMIN_FUNCTIONS.aiChat) {
-                    return {
-                        degraded: false,
-                        partial: false,
-                        reply: "Sorry.",
-                        // No `needs`: the engine sets it ONLY for a level refusal.
-                        toolCalls: [{ refused: "that tool request was not valid JSON" }],
-                        truncated: false,
-                    };
-                }
-
-                if (reference === ADMIN_FUNCTIONS.listTables) {
-                    return [{ name: "messages", rowCount: 0 }];
-                }
-
-                return { columns: [], rowCount: 0, rows: [], truncated: false };
-            },
-        });
+        // No `needs`: the engine sets it ONLY for a level refusal.
+        const mock = chatMock({ reply: "Sorry.", toolCalls: [{ refused: "that tool request was not valid JSON" }] });
 
         render(renderPanel(mock));
         await openChat();

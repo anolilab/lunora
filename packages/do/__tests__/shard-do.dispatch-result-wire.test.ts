@@ -6,6 +6,7 @@ import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import messagesSchema from "./_helpers/messages-schema";
 import createSqliteExec from "./_helpers/node-sqlite";
+import { withTransaction } from "./_helpers/sqlite-transaction";
 
 /**
  * The shard half of the dispatch RESULT wire — the encoder side of the bracket
@@ -104,41 +105,6 @@ const makeState = (database: ReturnType<typeof createSqliteExec>): ShardDOState 
         },
         storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
     };
-};
-
-/**
- * Extends {@link makeState} with `storage.transaction` — workerd's atomic,
- * auto-rolling-back boundary, backed here by real SQLite `BEGIN`/`COMMIT`/
- * `ROLLBACK` on the same connection the handler writes through.
- *
- * Without it `ShardHost.transaction` falls through to a bare call (it has no
- * raw-SQL fallback, because workerd forbids `BEGIN` inside a DO), so nothing
- * rolls back and a rollback assertion would pass vacuously.
- */
-const makeTransactionalState = (database: ReturnType<typeof createSqliteExec>): ShardDOState => {
-    const base = makeState(database);
-
-    return {
-        ...base,
-        storage: {
-            ...base.storage,
-            transaction: async <T>(closure: () => Promise<T>): Promise<T> => {
-                database.sql.exec("BEGIN");
-
-                try {
-                    const value = await closure();
-
-                    database.sql.exec("COMMIT");
-
-                    return value;
-                } catch (error: unknown) {
-                    database.sql.exec("ROLLBACK");
-
-                    throw error;
-                }
-            },
-        },
-    } as ShardDOState;
 };
 
 const rpc = (functionPath: string, headers: Record<string, string> = {}): Request =>
@@ -269,7 +235,7 @@ describe("shardDO dispatch result wire", () => {
         try {
             runShardMigrations(database.sql, messagesSchema, { cdc: true });
 
-            const shard = new WritingMutationShard(makeTransactionalState(database), {}, database);
+            const shard = new WritingMutationShard(withTransaction(makeState(database), database), {}, database);
             let reads = 0;
 
             // JSON-safe for two reads, then a bigint `JSON.stringify` cannot write. A
@@ -301,7 +267,7 @@ describe("shardDO dispatch result wire", () => {
         try {
             runShardMigrations(database.sql, messagesSchema, { cdc: true });
 
-            const shard = new WritingMutationShard(makeTransactionalState(database), {}, database);
+            const shard = new WritingMutationShard(withTransaction(makeState(database), database), {}, database);
 
             shard.value = new Money(500);
 
@@ -311,11 +277,7 @@ describe("shardDO dispatch result wire", () => {
             const headers = { "x-lunora-mutation-id": "m1", "x-lunora-userid": "u1" };
             const first = await shard.fetch(rpc("payments:charge", headers));
 
-            // The encode runs INSIDE the handler's transaction, so the row the
-            // handler wrote went back with it. Previously the write committed,
-            // the dedup row was swallowed by the bookkeeping's best-effort catch,
-            // and the response then failed on a second encode — an effect that
-            // stood behind a non-transient 500 with no replay guard.
+            // The encode runs INSIDE the handler's transaction, so the row the handler wrote goes back with it.
             expect(rows()).toBe(0);
             expect(dedupRows()).toBe(0);
 

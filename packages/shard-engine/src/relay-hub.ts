@@ -1,6 +1,6 @@
 /**
- * Auto-elastic fan-out relay tier — the stateful transport, split by ROLE (plan
- * 075, review-hardened). A `ShardDO` is, for its whole life, EITHER the owner of
+ * Auto-elastic fan-out relay tier — the stateful transport, split by ROLE.
+ * A `ShardDO` is, for its whole life, EITHER the owner of
  * a shard or one of its relays — fixed by its DO name. So the relay state +
  * methods live on two role-typed collaborators chosen ONCE from the name:
  *
@@ -22,7 +22,7 @@
 
 // eslint-disable-next-line max-classes-per-file -- three cohesive collaborators by design: the RelayLink base plus the OwnerRelay and RelayMember roles
 import { LunoraError, toErrorBody } from "@lunora/errors";
-import { decodeWire, encodeWire } from "@lunora/wire";
+import { decodeWire, encodeWire, stableWireKey } from "@lunora/wire";
 
 import { connectionIdRelay } from "../../../shared/relay-name";
 import type { SqlExec } from "./ctx-db";
@@ -42,7 +42,6 @@ import { envPositiveInt } from "./env-int";
 import { encodeFrameErrorData } from "./error-data";
 import type { MaskPoliciesResult, RlsPoliciesResult } from "./introspect";
 import { KeyedQueue } from "./keyed-queue";
-import { stableWireKey } from "./reactive-cache";
 import type { IndexKeyEntry } from "./read-write-set";
 import type {
     LiveRevokeCall,
@@ -128,7 +127,7 @@ const RELAY_QUERY_TIMEOUT_MS = 10_000;
 
 /**
  * `request`, or `undefined` once `ms` passes without an answer. Used for a relay's attach and detach, its lifecycle and query
- * forwards, and the owner's change notices.
+ * forwards, the owner's live controls and its change notices.
  *
  * The deadline only stops the wait: the request still runs and can land after a later one. A late detach is refused by its sequence
  * (see {@link OwnerRelay.onDetach}). A late attach does apply, but the relay it re-registers has no sockets, so it answers the next
@@ -243,8 +242,6 @@ interface RelayHost {
     liveControl: (control: LiveSocketControlCall) => Promise<Response>;
     /** End the live grants `call.userId` holds for `call.key` on the sockets this DO holds, and tell those sockets; returns how many grants ended. Local only: never forwards. */
     liveRevoke: (call: LiveRevokeCall) => number;
-    /** This DO's live hibernatable sockets. */
-
     /** The schema's masked columns (codegen-emitted), for the gate's mask check. */
     maskMetadata: () => MaskPoliciesResult;
     /** A fresh, process-unique poke id (shared monotonic counter with the owner-local poke path). */
@@ -327,9 +324,6 @@ interface RelayPokeDelivery {
     matched: number;
 }
 
-/** Build a JSON `Response` (the owner's seed reply on the control channel). */
-const jsonRelayResponse = (body: unknown): Response => Response.json(body, { headers: { "content-type": "application/json" } });
-
 /** The frames whose `relayIndex` is required: each one is meaningless without the relay slot it came from. */
 const FRAMES_NAMING_A_RELAY = new Set<OwnerRelayFrame["type"]>([
     "relay_attach",
@@ -398,7 +392,7 @@ const applyLiveRevoke = (host: RelayHost, message: RelayLiveRevoke): Response =>
         return new Response("bad request", { status: 400 });
     }
 
-    return jsonRelayResponse({ revoked: host.liveRevoke({ key, ...(typeof reason === "string" ? { reason } : {}), stream, topic, userId }) });
+    return Response.json({ revoked: host.liveRevoke({ key, ...(typeof reason === "string" ? { reason } : {}), stream, topic, userId }) });
 };
 
 // eslint-disable-next-line unicorn/no-null -- 204 No Content has no body; null is the standard "no body" value
@@ -529,7 +523,7 @@ abstract class RelayLink {
                 return this.onQueryRun(message);
             }
             case "relay_room_event": {
-                return jsonRelayResponse(await this.host.relayRoomEvent(message));
+                return Response.json(await this.host.relayRoomEvent(message));
             }
             case "relay_shape_poke": {
                 // Deliver to this relay's cohort sockets, recording the fan-out so a
@@ -556,7 +550,7 @@ abstract class RelayLink {
                 // Decode the wire-encoded shape args (see `seedRelayShape`, the
                 // sending side) so the owner resolves/registers under REAL values —
                 // mirroring the shard's own `shape_subscribe` decode-at-entry.
-                return jsonRelayResponse(this.onShapeSubscribe({ ...message, args: decodeWire(message.args) as Record<string, unknown> }));
+                return Response.json(this.onShapeSubscribe({ ...message, args: decodeWire(message.args) as Record<string, unknown> }));
             }
             case "relay_shape_unsubscribe": {
                 this.onShapeUnsubscribe(message);
@@ -572,7 +566,7 @@ abstract class RelayLink {
                 return noContent();
             }
             case "relay_whisper_authorize": {
-                return jsonRelayResponse({ admitted: await this.host.relayWhisperAuthorize(message.socket, message.topic, message.action) });
+                return Response.json({ admitted: await this.host.relayWhisperAuthorize(message.socket, message.topic, message.action) });
             }
             default: {
                 return assertNeverFrame(message);
@@ -984,34 +978,23 @@ class OwnerRelay extends RelayLink {
         const targets = new Set([...this.liveGrantRelaySet(), ...this.pendingSubscribeRelays.keys()]);
         const counts = await Promise.all(
             [...targets].map(async (index) => {
-                let timer: ReturnType<typeof setTimeout> | undefined;
-                const deadline = new Promise<undefined>((resolve) => {
-                    timer = setTimeout(() => {
-                        resolve(undefined);
-                    }, RELAY_LIVE_CONTROL_TIMEOUT_MS);
-                });
+                const answer = this.requestRelayMessage(relayName(this.roleId.ownerKey, index), { ...call, type: "relay_live_revoke" });
+                const response = await withRelayDeadline(answer, RELAY_LIVE_CONTROL_TIMEOUT_MS);
 
-                try {
-                    const answer = this.requestRelayMessage(relayName(this.roleId.ownerKey, index), { ...call, type: "relay_live_revoke" });
-                    const response = await Promise.race([answer, deadline]);
-
-                    // Past the deadline the answer is dropped unread; release its body whenever it lands.
-                    if (response === undefined) {
-                        releaseUnread(answer, undefined);
-                    }
-
-                    if (response?.ok !== true) {
-                        await response?.body?.cancel().catch(() => undefined);
-
-                        throw new Error(`relay ${String(index)} did not confirm the live revoke`);
-                    }
-
-                    const body = (await response.json()) as { revoked?: unknown };
-
-                    return typeof body.revoked === "number" ? body.revoked : 0;
-                } finally {
-                    clearTimeout(timer);
+                // Past the deadline the answer is dropped unread; release its body whenever it lands.
+                if (response === undefined) {
+                    releaseUnread(answer, undefined);
                 }
+
+                if (response?.ok !== true) {
+                    await response?.body?.cancel().catch(() => undefined);
+
+                    throw new Error(`relay ${String(index)} did not confirm the live revoke`);
+                }
+
+                const body = (await response.json()) as { revoked?: unknown };
+
+                return typeof body.revoked === "number" ? body.revoked : 0;
             }),
         );
 
@@ -1228,7 +1211,7 @@ class OwnerRelay extends RelayLink {
             this.onAttach(message.relayIndex, message.seq);
         }
 
-        return jsonRelayResponse(await this.host.relayQueryRun(message));
+        return Response.json(await this.host.relayQueryRun(message));
     }
 
     protected override onStreamOpen(message: RelayStreamOpen, signal: AbortSignal): Response {
@@ -2051,25 +2034,14 @@ class OwnerRelay extends RelayLink {
                 }
             });
 
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const deadline = new Promise<undefined>((resolve) => {
-            timer = setTimeout(() => {
-                resolve(undefined);
-            }, RELAY_LIVE_CONTROL_TIMEOUT_MS);
+        return withRelayDeadline(answer, RELAY_LIVE_CONTROL_TIMEOUT_MS).then((response) => {
+            // Past the deadline the answer is dropped unread; release its body whenever it lands.
+            if (response === undefined) {
+                releaseUnread(answer, undefined);
+            }
+
+            return response;
         });
-
-        return Promise.race([answer, deadline])
-            .then((response) => {
-                // Past the deadline the answer is dropped unread; release its body whenever it lands.
-                if (response === undefined) {
-                    releaseUnread(answer, undefined);
-                }
-
-                return response;
-            })
-            .finally(() => {
-                clearTimeout(timer);
-            });
     }
 }
 
@@ -2848,33 +2820,11 @@ class RelayMember extends RelayLink {
                 { preEncoded: true },
             );
 
-            // `.map` before `.every`, never `.every` alone: a short-circuit stops
-            // mid-poke, so a `pokeStart` that got out is never followed by its
-            // `pokeEnd` and the client buffers frames it is never told to apply.
-            // Attempt every frame, then take the verdict.
-            //
-            // This is NOT what the owner's local poke path does. `ShardDO`'s
-            // `sendPoke` is a `try { for (…) ws.send(frame) } catch`, which stops
-            // at the first throw — and its own docblock argues that is safe rather
-            // than accidental: parts are buffered and applied only at `pokeEnd`, so
-            // an abandoned poke leaves the client's view untouched, and
-            // `PokeAssembler.start` (packages/client/src/shape-state.ts) evicts the oldest buffer once the map exceeds its
-            // cap. Of the three senders, that one is the odd one out;
-            // `subscriptionFrames`' sender uses this form too. The verdict is the
-            // same either way — one failed frame makes `complete` false — so the
-            // divergence is in what is attempted after the first throw, not in
-            // what is reported.
+            // `.map` before `.every`, so a `pokeStart` is never left without its `pokeEnd`: attempt every frame, then judge.
             const complete = frames.map((frame) => trySendFrame(ws, frame)).every(Boolean);
 
-            // The memo advances either way, and the FAILURE is reported upward
-            // instead. Consecutive pokes are `(A, B]` then `(B, C]`, so a memo
-            // held back at `A` is BEHIND the next poke's base and
-            // `pokeAppliesToMemo` refuses it — and every poke after that — which
-            // is the permanent silent freeze that rule exists to describe. The
-            // owner's `rewindShapeCursor` is the only repair, it acts on a
-            // non-ok response, and it reopens the range for a memo sitting at
-            // `checkpoint`; a held-back memo is outside every range it could
-            // reopen.
+            // The memo advances even on failure, which is reported upward: a memo held back here falls
+            // outside every range `rewindShapeCursor` can reopen.
             memos.set(subId, { cursor: poke.checkpoint, epoch: poke.epoch });
             matched.push(subId);
 

@@ -6,9 +6,7 @@
  * The Vectorize index is an in-memory fake (cosine over a toy embedding); the shard store is the real engine
  * (node:sqlite), and the sync hook, context adapter, guard, rls() and mask() are the real ones.
  */
-import { DatabaseSync } from "node:sqlite";
 
-import type { SqlExec } from "@lunora/shard-engine";
 import { createShardCtxDb, guardVectors, guardWriter, runShardMigrations } from "@lunora/shard-engine";
 import { v } from "@lunora/values";
 import { describe, expect, it } from "vitest";
@@ -18,6 +16,7 @@ import createVectors from "../../bindings/src/vectors/create-vectors";
 import type { Middleware, Policy } from "../src/index";
 import { definePolicy, initLunora, mask, rls } from "../src/index";
 import { defineSchema, defineTable } from "../src/schema";
+import nodeSqlExec from "./_helpers/node-sqlite";
 
 interface TestContext {
     auth: { getIdentity: () => Promise<Record<string, unknown>>; userId: string };
@@ -29,18 +28,6 @@ const lunora = initLunora.dataModel<Record<string, never>>().create();
 
 const rlsForTest = (policies: ReadonlyArray<Policy<TestContext>>): Middleware<any, any> =>
     (rls as unknown as (p: ReadonlyArray<Policy<TestContext>>) => Middleware<any, any>)(policies);
-
-const nodeSqlExec = (): SqlExec => {
-    const database = new DatabaseSync(":memory:");
-
-    return {
-        exec: <Row>(query: string, ...params: unknown[]) => {
-            const rows = database.prepare(query).all(...(params as never[])) as Row[];
-
-            return { one: () => rows[0] as Row, [Symbol.iterator]: () => rows[Symbol.iterator](), toArray: () => rows };
-        },
-    };
-};
 
 /** A toy embedding: letter counts of a, e, s. */
 const embed = (input: string): number[] => {

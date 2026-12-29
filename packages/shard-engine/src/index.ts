@@ -9,10 +9,9 @@
 export type { RangeOperandType } from "../../../shared/json-field-path";
 // Relocated from `@lunora/do`: host-neutral admin/ops, external-source ingest and
 // dev catchers — they touch only SQL and the schema, never a Durable Object.
-// Exactly the names `@lunora/do` published, so its frozen surface is unchanged.
+// The names `@lunora/do` published, so its frozen surface is unchanged, plus `validateAgainstShape` for sql-store.
 export type {
     ExportRow,
-    ExportShardAdminArgs,
     ExportShardArgs,
     ImportConflictMode,
     ImportError,
@@ -28,6 +27,7 @@ export {
     parseImportShardArgs,
     replaceRefusal,
     selectExportTables,
+    validateAgainstShape,
     validateImportRow,
 } from "./admin-export-import";
 export type { AdminTokenSummary } from "./admin-tokens";
@@ -44,11 +44,7 @@ export { AGGREGATE_SQL_FUNCTION, aggregateSqlFunction, matchesStaticWhere, norma
 export type { AggregateTally } from "./aggregate-tally";
 export { aggregateTableName, coerceAggregateNumber, encodeAggregateKey, foldAggregateTally, readAggregateValue } from "./aggregate-tally";
 export { CountRlsUnsupportedError, mergeWhere, planAggregateLookup, selectIndexForAggregate, selectIndexForCount, selectIndexForGroupBy } from "./aggregates";
-// Reactive engine core, moved from `@lunora/do` (plan 114 §5.2). The export
-// list mirrors what that package's barrel published, so its re-exports keep
-// the same public surface.
-export type { AuditEntry } from "./audit-log";
-export type { AppendAuditEntry } from "./audit-log";
+export type { AppendAuditEntry, AuditEntry } from "./audit-log";
 export { appendAuditEntry, AUDIT_LOG_TABLE, ensureAuditTable, readAuditLog } from "./audit-log";
 export type {
     CdcChange,
@@ -361,15 +357,12 @@ export {
     tiebreakDirectionFor,
     uniqueIndexFields,
 } from "./query-args";
-// Consumed by `@lunora/do` internals rather than by end users: these were
-// module-private inside `@lunora/do` before the relocation, and are published
-// here only because the import now crosses a package boundary. They are not
-// part of `@lunora/do`'s frozen surface and it does not re-export them.
+// Consumed by `@lunora/do` internals, which does not re-export these.
 export type { QueueMessageOutcome, QueueMessageRow, RecordQueueMessageInput } from "./queue-catcher";
 export { clearQueueMessages, isLossyBody, QUEUE_TABLE, readQueueMessageById, readQueueMessages, recordQueueMessages } from "./queue-catcher";
 export { encodePartitionKey, matchesRankStaticWhere, RANK_TIEBREAK, rankKeyFromDoc, rankTableName, resolveRankPartition, sortColumnName } from "./rank";
 export type { CacheEntry, ReactiveCacheOptions } from "./reactive-cache";
-export { ReactiveCache, reactiveCacheKey, stableStringify, stableWireKey } from "./reactive-cache";
+export { ReactiveCache, reactiveCacheKey } from "./reactive-cache";
 export type { ReactorDispatchResult, ReactorState, ReactorStats } from "./reactor-state";
 export { listReactorStates, migrateReactorState, REACTOR_STATE_TABLE, reactorNeedsRun, readReactorState, writeReactorState } from "./reactor-state";
 export type { ReadFootprint } from "./read-footprint";
@@ -379,7 +372,15 @@ export { buildIndexRange, indexKeysForRow, keysTouchRanges } from "./read-write-
 export type { WhereFilter } from "./reader-where-filter";
 export { isPushableWhere, planWherePushdown, topLevelConjuncts, whereFilter, whereOfFilter, wherePrefilter } from "./reader-where-filter";
 export type { RelationGraphReader } from "./relation-graph";
-export { deriveRelationEdges, findRelated, RELATED_DEFAULT_LIMIT, RELATED_DEPTH_DECAY, RELATED_MAX_DEPTH, RELATED_MAX_LIMIT } from "./relation-graph";
+export {
+    deriveRelationEdges,
+    findRelated,
+    parseFindRelatedOptions,
+    RELATED_DEFAULT_LIMIT,
+    RELATED_DEPTH_DECAY,
+    RELATED_MAX_DEPTH,
+    RELATED_MAX_LIMIT,
+} from "./relation-graph";
 export type { RelationExistsMarker, ResolveRelationPredicatesOptions } from "./relation-predicates";
 export {
     assertFlatPredicate,
@@ -426,7 +427,7 @@ export type {
     RelayShapeUnsubscribe,
     RelayStreamOpen,
 } from "./relay";
-export { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, relayCountFor, shapeRoutingKey } from "./relay";
+export { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, shapeRoutingKey } from "./relay";
 export type { RelayHost, RelayPokeDelivery } from "./relay-hub";
 export { createRelayLink, DEFAULT_MAX_RELAYS, OwnerRelay, RelayMember } from "./relay-hub";
 export type { RelayedOutcome, RelayedRun } from "./relay-query-batch";
@@ -441,7 +442,6 @@ export {
     remoteDataUnavailableError,
     remoteDataVerdict,
     remoteWriteRefusedError,
-    remoteWriteRetries,
 } from "./remote-data";
 export type {
     RefusedCalls,
@@ -571,13 +571,10 @@ export type { PokeFrameMeta, ShapePokePart, ShapeRowOp } from "./shape-global-di
 export { buildPokeFrames, diffGlobalMembership, encodeRowsPatch, projectColumns } from "./shape-global-diff";
 export type { ShardRunnerOptions } from "./shard-runner";
 export { ShardRunner } from "./shard-runner";
-export { stubByName } from "./sibling-channel";
-export { RELAY_SIGNATURE_HEADER, siblingSecretOf, signSiblingBody, verifySiblingBody } from "./sibling-channel";
+export { RELAY_SIGNATURE_HEADER, siblingSecretOf, signSiblingBody, stubByName, verifySiblingBody } from "./sibling-channel";
 export { runSocketPool } from "./socket-pool";
-export type { SqlConsoleResult } from "./sql-console";
-export type { SqlLintResult } from "./sql-console";
-export { assertReadonly, MAX_SQL_ROWS, runReadonlySql } from "./sql-console";
-export { lintReadonlySql } from "./sql-console";
+export type { SqlConsoleResult, SqlLintResult } from "./sql-console";
+export { assertReadonly, lintReadonlySql, MAX_SQL_ROWS, runReadonlySql } from "./sql-console";
 export type { RenderedSql, SqlEngine } from "./sql-engine";
 export { WORKERD_SQLITE_LIMITS } from "./sql-engine";
 // The canonical order-preserving bigint and float64 codecs. `@lunora/sql-store`
@@ -598,6 +595,7 @@ export type { ChangedKeys, SubscriptionReadFootprint } from "./subscription-rang
 export { mergeChangedKeys, recordChangedKeys, writeTouchesMemo } from "./subscription-range-gate";
 export type {
     ScheduledFunctionDoc,
+    StorageMetadata,
     SystemDatabaseReader,
     SystemDoc,
     SystemQuery,
@@ -606,10 +604,8 @@ export type {
     SystemReaderStorageLike,
     SystemTableName,
 } from "./system-reader";
-export type { StorageMetadata } from "./system-reader";
 export { createSystemReader } from "./system-reader";
-export type { ConflictKind } from "./transaction";
-export type { TransactionSqlLike } from "./transaction";
+export type { ConflictKind, TransactionSqlLike } from "./transaction";
 export { ConflictError } from "./transaction";
 export type { TransactionHeadroom, TransactionLimitKind, TransactionLimits, TransactionLimitWarning } from "./transaction-headroom";
 export { DEFAULT_TRANSACTION_LIMITS, TransactionHeadroomTracker } from "./transaction-headroom";

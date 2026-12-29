@@ -2,7 +2,8 @@ import { LunoraError } from "@lunora/errors";
 import type { NotificationResult, Provider, PushPayload, RecipientResult, Result } from "@visulima/notification";
 import type { FcmConfig } from "@visulima/notification/providers/fcm";
 
-import { mapWithConcurrency } from "./map-with-concurrency";
+import { trimTrailingSlashes } from "../../../shared/trim-trailing-slashes";
+import { DEFAULT_PUSH_CONCURRENCY, mapWithConcurrency } from "./map-with-concurrency";
 
 /**
  * The per-platform blocks of an FCM HTTP v1 message, forwarded as sent. Only the
@@ -92,8 +93,6 @@ interface FcmTransport {
 interface FcmTransportOptions {
     /** Injected for tests; defaults to the global `fetch`. */
     fetch?: typeof fetch;
-    /** Attempts for a direct `sendTo`, including the first. Defaults to four. */
-    maxAttempts?: number;
     /** Base of the exponential retry backoff, in ms. Only a test double changes it. */
     retryBaseDelay?: number;
 }
@@ -104,17 +103,6 @@ type FcmTransportConfig = FcmConfig & {
     retries?: number;
     /** Per-request timeout in milliseconds. */
     timeout?: number;
-};
-
-/** Drops trailing slashes without a backtracking regex: a long run of them is linear here. */
-const withoutTrailingSlashes = (value: string): string => {
-    let end = value.length;
-
-    while (end > 0 && value.charAt(end - 1) === "/") {
-        end -= 1;
-    }
-
-    return value.slice(0, end);
 };
 
 const DEFAULT_ENDPOINT = "https://fcm.googleapis.com";
@@ -128,9 +116,6 @@ const MAX_ATTEMPTS = 4;
 
 /** One POST per engine attempt. The engine's retry middleware owns the retries, so they are not doubled here. */
 const ENGINE_ATTEMPTS = 1;
-
-/** POSTs in flight when one `send` carries several device tokens. */
-const FCM_SEND_CONCURRENCY = 10;
 
 /**
  * The most attempts a configured retry count can buy. Without a ceiling a large count keeps a fan-out send in its retry
@@ -404,8 +389,6 @@ type Attempt = { kind: "done"; messageName: string } | { error: Error; kind: "fi
  */
 const mayRetry = (status: number, fanOut: boolean): boolean => (fanOut ? status === 429 : retryable(status));
 
-/** Read a response and classify it. A retryable status is retried even when its body is unreadable; the status decides. */
-
 /**
  * The verdict on a refused response. Whether its body could be read changes the message, never the rule: a
  * status that may be retried is retried for the `Retry-After` it asked, unless that is longer than we will hold a
@@ -489,7 +472,7 @@ const postMessage = async (
     fanOut: boolean,
 ): Promise<string> => {
     // A trailing slash on the configured endpoint would produce `//v1/...`, which some gateways route differently.
-    const base = withoutTrailingSlashes(config.endpoint ?? DEFAULT_ENDPOINT);
+    const base = trimTrailingSlashes(config.endpoint ?? DEFAULT_ENDPOINT);
     const url = `${base}/v1/projects/${config.projectId}/messages:send`;
     const body = JSON.stringify({ message });
     const baseDelay = options.retryBaseDelay ?? 250;
@@ -581,7 +564,7 @@ const createFcmTransport = (config: FcmTransportConfig, options: FcmTransportOpt
     // `retries` is the FcmConfig's own knob: it sets how many attempts a direct topic or condition send makes.
     // The engine's device path stays one POST per attempt, so its retries are not governed by this field.
     // A non-finite or fractional count would make the loop run zero times or unevenly, so it is clamped to a whole number of attempts.
-    const sendAttempts = attemptCount(options.maxAttempts ?? (config.retries === undefined ? undefined : config.retries + 1), MAX_ATTEMPTS);
+    const sendAttempts = attemptCount(config.retries === undefined ? undefined : config.retries + 1, MAX_ATTEMPTS);
 
     const sendTo: FcmTransport["sendTo"] = async (target, payload) => {
         assertFcmTarget(target);
@@ -622,7 +605,7 @@ const createFcmTransport = (config: FcmTransportConfig, options: FcmTransportOpt
 
             const targets = Array.isArray(payload.to) ? payload.to : [payload.to];
             // One message per recipient, a bounded number in flight; the receipts keep the order of `targets`.
-            const recipients: RecipientResult[] = await mapWithConcurrency(targets, FCM_SEND_CONCURRENCY, async (recipient): Promise<RecipientResult> => {
+            const recipients: RecipientResult[] = await mapWithConcurrency(targets, DEFAULT_PUSH_CONCURRENCY, async (recipient): Promise<RecipientResult> => {
                 try {
                     const messageId = await postMessage(config, token, buildFcmMessage(payload, { token: recipient }), ENGINE_ATTEMPTS, options, false);
 

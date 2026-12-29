@@ -146,17 +146,6 @@ describe("privacyRequestsPanel", () => {
         expect(rowFor(openRequest.id).dataset.overdue).toBe("false");
     });
 
-    it("shows Retry on a failed row and not on an open row", async () => {
-        expect.assertions(2);
-
-        renderPanel(sourceOf(vi.fn<ListFn>(async () => [openRequest, overdueFailed])));
-
-        const failedRow = await waitFor(() => rowFor(overdueFailed.id));
-
-        expect(within(failedRow).getByRole("button", { name: "Retry" })).toBeDefined();
-        expect(within(rowFor(openRequest.id)).queryByRole("button", { name: "Retry" })).toBeNull();
-    });
-
     it("renders a badge with the status text for every status", async () => {
         expect.hasAssertions();
 

@@ -173,11 +173,8 @@ export class EventSource<S extends Record<string, unknown> = Record<string, unkn
             resolvedOptions = payload as AppendOptions | undefined;
         }
 
-        // Build the entry the reducer will see WITHOUT committing it to the
-        // log yet (REPLICA-07): `seq`/`parentSeqNum` are derived exactly the
-        // way `EventLog#append` derives them, so — since nothing else can
-        // touch `this.log` synchronously between this peek and the real
-        // append below — the entry committed on success is identical.
+        // The entry the reducer sees, NOT yet committed to the log. `seq`/`parentSeqNum` match what
+        // `EventLog#append` derives, since nothing else touches `this.log` before the append below.
         const candidate: EventLogEntry = {
             seq: this.log.nextSeq,
             type,
@@ -207,38 +204,21 @@ export class EventSource<S extends Record<string, unknown> = Record<string, unkn
             throw normalizedError;
         }
 
-        // Preflight UNHANDLED handling against the UNCOMMITTED candidate
-        // BEFORE appending to the log: the "fail" strategy (or a throwing
-        // callback) must abort here, or a retry after the thrown error would
-        // duplicate the logical event against an already-advanced log.
-        let handledByCallback = true;
+        // Before the append: a `"fail"` strategy (or throwing callback) must abort here, or a retry
+        // would duplicate the event in the log. A callback returning true counts as handled.
+        const handled = reduced !== UNHANDLED || this.#handleUnknown(candidate);
 
-        if (reduced === UNHANDLED) {
-            handledByCallback = this.#handleUnknown(candidate);
-        }
-
-        // The reducer succeeded (whether it handled the event or returned
-        // UNHANDLED, and unknown-event handling didn't throw) — commit to
-        // the log now. `timestamp` is pinned to the candidate's so the
-        // reducer and the persisted entry are byte-for-byte identical
-        // (REPLICA-07): a second, independently-drawn `Date.now()` here
-        // would make a timestamp-dependent reducer's output unreproducible
-        // on replay.
+        // `timestamp` is pinned to the candidate's, so a timestamp-dependent reducer gives the same
+        // result when the log is replayed.
         const entry = this.log.append(type, pl, undefined, { ...resolvedOptions, timestamp: candidate.timestamp });
 
-        if (reduced === UNHANDLED) {
-            if (handledByCallback) {
-                // The callback returned true ("handled"), but state didn't
-                // change. Emit state-changed anyway (consumer may still want
-                // to know the entry was processed).
-                this.emitter.emit("state-changed", { state: this.#state, entry });
-            }
-
-            return entry;
+        if (reduced !== UNHANDLED) {
+            this.#state = reduced;
         }
 
-        this.#state = reduced;
-        this.emitter.emit("state-changed", { state: this.#state, entry });
+        if (handled) {
+            this.emitter.emit("state-changed", { state: this.#state, entry });
+        }
 
         return entry;
     }
@@ -267,11 +247,7 @@ export class EventSource<S extends Record<string, unknown> = Record<string, unkn
                     this.#state = reduced;
                 }
 
-                // `timestamp` is pinned to the source entry's, for the same
-                // reason `applyEvent` pins it to the candidate's (REPLICA-07):
-                // without it `EventLog#append` stamps `Date.now()`, so a replay
-                // rewrote history to the moment it ran and a timestamp-dependent
-                // reducer could never be re-derived from the replayed log.
+                // Keep the source `timestamp`, so a timestamp-dependent reducer can be re-derived.
                 const appended = this.log.append(entry.type, entry.payload, entry.tableDiffs, {
                     clientId: entry.clientId,
                     sessionId: entry.sessionId,
@@ -279,10 +255,7 @@ export class EventSource<S extends Record<string, unknown> = Record<string, unkn
                     timestamp: entry.timestamp,
                 });
 
-                // Same notification `applyEvent` emits, for the same entries:
-                // `events()` streams off this event, so without it every entry a
-                // replay appended was invisible to a live generator — which the
-                // method contract promises to yield.
+                // `events()` streams off this, so live generators see replayed entries too.
                 this.emitter.emit("state-changed", { state: this.#state, entry: appended });
             } catch (error) {
                 this.emitter.emit("replay-error", {
@@ -390,12 +363,10 @@ export class EventSource<S extends Record<string, unknown> = Record<string, unkn
                     }
                 }
 
-                if (buffer.length === 0) {
-                    // eslint-disable-next-line no-await-in-loop -- intentional sequential wait for the next event
-                    await new Promise<void>((resolve) => {
-                        wake = resolve;
-                    });
-                }
+                // eslint-disable-next-line no-await-in-loop -- intentional sequential wait for the next event
+                await new Promise<void>((resolve) => {
+                    wake = resolve;
+                });
             }
         } finally {
             unsub();
@@ -405,12 +376,6 @@ export class EventSource<S extends Record<string, unknown> = Record<string, unkn
 
     // ── Internal ──────────────────────────────────────────────────────
 
-    /**
-     * Explicit-sentinel detection (not `state === stateBefore` reference
-     * equality) is what lets a reducer legitimately return `state` unchanged
-     * for a type it DOES recognise without being misclassified as unhandled
-     * (REPLICA-07).
-     */
     #handleUnknown(entry: EventLogEntry): boolean {
         const strategy = this.#unknownEventHandling;
 

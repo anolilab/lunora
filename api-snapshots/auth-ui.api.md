@@ -365,10 +365,6 @@ class AuthCardComponent {
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `AuthDeviceRequest` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `AuthDeviceSession` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -410,9 +406,9 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
                 [id]="id"
                 [attr.name]="name()"
                 [type]="type()"
-                [attr.autocomplete]="autoComplete() ?? null"
-                [attr.inputmode]="inputMode() ?? null"
-                [attr.placeholder]="placeholder() ?? null"
+                [attr.autocomplete]="autoComplete()"
+                [attr.inputmode]="inputMode()"
+                [attr.placeholder]="placeholder()"
                 [attr.aria-invalid]="showError()"
                 [attr.aria-describedby]="showError() ? errorId : null"
                 [value]="field().value"
@@ -1656,10 +1652,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `MIN_PASSWORD_LENGTH` (const)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `MagicLinkCardComponent` (class)
 
 ```ts
@@ -2816,9 +2808,8 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
                 <lunora-auth-divider />
             }
             <!--
-              An OAuth-only deployment has no password form to show. Discovery
-              reports that as emailAndPassword: false; without discovery it
-              defaults to true, which is the pre-existing behaviour.
+              OAuth-only deployments hide the password form: discovery reports
+              emailAndPassword: false; without discovery it defaults to true.
             -->
             @if (credentials()) {
                 <form class="lunora-auth-form" novalidate (submit)="$event.preventDefault(); actions.submit()">
@@ -4813,16 +4804,6 @@ interface AuthClient {
 }
 ```
 
-### `AuthDeviceRequest` (interface)
-
-```ts
-interface AuthDeviceRequest {
-    clientId?: string;
-    scope?: string;
-    userCode?: string;
-}
-```
-
 ### `AuthDeviceSession` (interface)
 
 ```ts
@@ -5736,12 +5717,6 @@ interface LogoUploadState {
     logoUrl?: string;
     status: FlowStatus;
 }
-```
-
-### `MIN_PASSWORD_LENGTH` (const)
-
-```ts
-const MIN_PASSWORD_LENGTH: 8;
 ```
 
 ### `MagicLinkField` (type)
@@ -7208,10 +7183,6 @@ interface AuthCardProps {
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `AuthDeviceRequest` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `AuthDeviceSession` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -7725,10 +7696,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `LogoUploadState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `MIN_PASSWORD_LENGTH` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -8930,10 +8897,6 @@ interface AuthCardProps {
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `AuthDeviceRequest` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `AuthDeviceSession` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -9453,10 +9416,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `LogoUploadState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `MIN_PASSWORD_LENGTH` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -10658,10 +10617,6 @@ interface AuthCardProps {
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `AuthDeviceRequest` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `AuthDeviceSession` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -11181,10 +11136,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `LogoUploadState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `MIN_PASSWORD_LENGTH` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -12356,10 +12307,6 @@ Re-exported from `svelte` — signature tracked at its source.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `AuthDeviceRequest` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `AuthDeviceSession` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -12789,10 +12736,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `LogoUploadState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `MIN_PASSWORD_LENGTH` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -13806,10 +13749,6 @@ default as AuthCard
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
-### `AuthDeviceRequest` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
 ### `AuthDeviceSession` (interface)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -14287,10 +14226,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `LogoUploadState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `MIN_PASSWORD_LENGTH` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 

@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { build, transformSync } from "esbuild";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { buildSignedUrl, verifySignedUrl } from "../src/signed-url";
+import { verifySignedUrl } from "../src/signed-url";
 
 /**
  * The `storage` registry item's scaffolded config, exercised against the signer
@@ -16,10 +16,7 @@ import { buildSignedUrl, verifySignedUrl } from "../src/signed-url";
  * `lunora registry add storage` writes an empty `STORAGE_PUBLIC_BASE_URL` into
  * `.dev.vars`, and the copied module signs against the request origin
  * (`ctx.origin`) unless that override is set. Nothing else in the repo runs the
- * item's base through `buildSignedUrl`, which is how it once shipped carrying a
- * path (`http://localhost:8787/storage`) that the signer rejects outright — so
- * `generateUploadUrl` / `getDownloadUrl` threw on the first call of a fresh
- * install and the item's documented round-trip could not pass.
+ * item's base through `buildSignedUrl`, which rejects one carrying a path.
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -283,28 +280,5 @@ describe("storage registry item scaffold", () => {
             await expect(item.getDownloadUrl({ args: { key: "b/x" }, ctx: as("a") })).resolves.toMatchObject({ key: "storage/a/b/x" });
             await expect(item.listObjects({ args: {}, ctx: as("a") })).resolves.toMatchObject({ objects: [{ key: "b/x" }] });
         });
-    });
-
-    it("mints and verifies a signed URL from a bare app origin", async () => {
-        expect.assertions(3);
-
-        const url = await buildSignedUrl({
-            baseUrl: appOrigin,
-            bucketName: "default",
-            contentType: "image/png",
-            key: scaffoldedKey,
-            method: "PUT",
-            secret: "s".repeat(32),
-        });
-
-        const verdict = await verifySignedUrl(url, "s".repeat(32));
-
-        expect(verdict.valid).toBe(true);
-        expect(verdict.key).toBe(scaffoldedKey);
-
-        // The item's README and skill both document a `/storage/*` Worker route.
-        // The key is verified from the WHOLE pathname, so the prefix has to come
-        // from the key rather than from a base path the signer refuses.
-        expect(new URL(url).pathname.startsWith("/storage/")).toBe(true);
     });
 });

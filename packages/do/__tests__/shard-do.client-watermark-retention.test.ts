@@ -1,8 +1,7 @@
 import { runShardMigrations } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ShardDOState } from "../src/shard-do";
-import { ShardDO } from "../src/shard-do";
+import { CountingMutatorShard, makeState } from "./_helpers/counting-mutator-shard";
 import messagesSchema from "./_helpers/messages-schema";
 import createSqliteExec from "./_helpers/node-sqlite";
 
@@ -13,39 +12,8 @@ import createSqliteExec from "./_helpers/node-sqlite";
  * from the watermark it was last confirmed instead of halting on a gap.
  */
 
-class CountingMutatorShard extends ShardDO {
-    public runs = 0;
-
-    public override handleRpc(): Promise<unknown> {
-        return this.runInTransaction(() => {
-            this.runs += 1;
-
-            const result = { runs: this.runs };
-
-            this.commitMutationBookkeeping(result);
-
-            return result;
-        });
-    }
-
-    // eslint-disable-next-line class-methods-use-this -- test stub override: classifies by `functionPath` alone, no instance state.
-    protected override isCustomMutator(functionPath: string): boolean {
-        return functionPath === "messages:sendMutator";
-    }
-}
-
 const DAY_MS = 86_400_000;
 const START = Date.parse("2026-01-01T00:00:00Z");
-
-const makeState = (database: ReturnType<typeof createSqliteExec>): ShardDOState => {
-    return {
-        acceptWebSocket() {},
-        getWebSockets() {
-            return [];
-        },
-        storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
-    };
-};
 
 const push = (clientId: string, seq: number, clientWatermark?: number): Request =>
     new Request("https://shard.internal/rpc", {

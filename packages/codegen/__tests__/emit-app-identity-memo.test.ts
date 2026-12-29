@@ -69,6 +69,23 @@ const wrap = async (
 
 const withCookie = (cookie: string): Request => new Request("https://app.example/_lunora/rpc", { headers: { cookie } });
 
+const ttlFor = async (declaration: Declaration | undefined, env: Record<string, unknown>): Promise<number | undefined> => {
+    const spy: { ttlMs?: number } = {};
+
+    await wrap(
+        () => Promise.resolve(null),
+        env,
+        ((inner: Resolver, o: { ttlMs: number }) => {
+            spy.ttlMs = o.ttlMs;
+
+            return inner;
+        }) as unknown as typeof memoizeIdentity,
+        declaration,
+    );
+
+    return spy.ttlMs;
+};
+
 describe("emitApp — identity memoisation", () => {
     afterAll(() => {
         rmSync(scratch, { force: true, recursive: true });
@@ -189,36 +206,14 @@ describe("emitApp — identity memoisation", () => {
         ["", 60_000],
         ["  ", 60_000],
         ["0", 0],
-    ])("env override %j resolves to a %i ms cache window", async (value, ttlMs) => {
-        expect.assertions(1);
-
-        const spy: { ttlMs?: number } = {};
-
-        await wrap(() => Promise.resolve(null), { LUNORA_IDENTITY_CACHE_MS: value }, ((inner: Resolver, o: { ttlMs: number }) => {
-            spy.ttlMs = o.ttlMs;
-
-            return inner;
-        }) as unknown as typeof memoizeIdentity);
-
-        expect(spy.ttlMs).toBe(ttlMs);
-    });
-
-    it.each([
+        // A numeric wrangler var must resolve, not throw.
         [0, 0],
         [30_000, 30_000],
         [-5, 60_000],
-    ])("a numeric wrangler var %j resolves to a %i ms cache window instead of throwing", async (value, ttlMs) => {
+    ])("env override %j resolves to a %i ms cache window", async (value, ttlMs) => {
         expect.assertions(1);
 
-        const spy: { ttlMs?: number } = {};
-
-        await wrap(() => Promise.resolve(null), { LUNORA_IDENTITY_CACHE_MS: value }, ((inner: Resolver, o: { ttlMs: number }) => {
-            spy.ttlMs = o.ttlMs;
-
-            return inner;
-        }) as unknown as typeof memoizeIdentity);
-
-        expect(spy.ttlMs).toBe(ttlMs);
+        await expect(ttlFor(undefined, { LUNORA_IDENTITY_CACHE_MS: value })).resolves.toBe(ttlMs);
     });
 
     it("never memoises an x-api-key request across requests, so a revoked key stops resolving at once", async () => {
@@ -350,46 +345,11 @@ describe("emitApp — identity memoisation", () => {
                 return { session: { cookieCache: { enabled: false } } };
             },
         };
-        const rolling: Declaration = {
-            options: () => {
-                return { session: { cookieCache: { enabled: true, maxAge: 60 } } };
-            },
-        };
-
-        const ttlFor = async (declaration: Declaration | undefined, env: Record<string, unknown>): Promise<number | undefined> => {
-            const spy: { ttlMs?: number } = {};
-
-            await wrap(
-                () => Promise.resolve(null),
-                env,
-                ((inner: Resolver, o: { ttlMs: number }) => {
-                    spy.ttlMs = o.ttlMs;
-
-                    return inner;
-                }) as unknown as typeof memoizeIdentity,
-                declaration,
-            );
-
-            return spy.ttlMs;
-        };
-
-        it("defaults to per-request memoisation when the cookie cache is off", async () => {
-            expect.assertions(1);
-
-            await expect(ttlFor(strict, {})).resolves.toBe(0);
-        });
-
-        it("keeps the 60s default when the cookie cache is on, or no policy is declared", async () => {
-            expect.assertions(2);
-
-            await expect(ttlFor(rolling, {})).resolves.toBe(60_000);
-            await expect(ttlFor(undefined, {})).resolves.toBe(60_000);
-        });
-
         it.each([
             [{ enabled: true, maxAge: 10 }, 10_000],
             [{ enabled: true }, 60_000],
             [{ enabled: true, maxAge: 600 }, 60_000],
+            [{ enabled: false }, 0],
             [{ enabled: false, maxAge: 10 }, 0],
             [{ maxAge: 30 }, 0],
             [undefined, 60_000],
@@ -542,14 +502,13 @@ describe("emitApp — identity memoisation", () => {
         });
 
         it("declares the memo store per assemble() call, not on the builder", () => {
-            expect.assertions(4);
+            expect.assertions(3);
 
             const source = emitApp({ ...baseOptions, hasAuth: true });
             const assemble = source.slice(source.indexOf("private assemble("), source.indexOf("private buildWorkerOptions("));
 
             expect(assemble).toContain("const identityMemos: IdentityMemoStore = new WeakMap()");
             expect(source).toContain("type IdentityMemoStore = WeakMap<object, ReturnType<typeof memoizeIdentity>>");
-            expect(source).not.toContain("no-secrets");
             expect(source).not.toContain("private readonly identityMemos");
         });
     });

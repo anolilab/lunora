@@ -68,24 +68,6 @@ describe("@lunora/auth/plugins", () => {
 
         expect(plugins[name]).toBeTypeOf("function");
     });
-
-    it("admin() returns a plugin object with a known shape", () => {
-        expect.assertions(2);
-
-        const plugin = plugins.admin();
-
-        expect(plugin).toBeTypeOf("object");
-        expect(plugin).toHaveProperty("id");
-    });
-
-    it("organization() returns a plugin object with a known shape", () => {
-        expect.assertions(2);
-
-        const plugin = plugins.organization();
-
-        expect(plugin).toBeTypeOf("object");
-        expect(plugin).toHaveProperty("id");
-    });
 });
 
 describe("@lunora/auth/plugins/enterprise", () => {

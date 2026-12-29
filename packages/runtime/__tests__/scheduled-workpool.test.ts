@@ -28,18 +28,19 @@ const fakeContext: ExecutionContextLike = {
     waitUntil: () => undefined,
 };
 
-const okShard = (): ShardNamespaceLike => {
+/** A shard namespace that answers every request with `fetch`. */
+const shardWith = (fetch: (request: Request) => Promise<Response>): ShardNamespaceLike => {
     return {
         get: () => {
-            return {
-                fetch: async () => Response.json({ result: null }, { status: 200 }),
-            };
+            return { fetch };
         },
         idFromName: (name) => {
             return { __name: name };
         },
     };
 };
+
+const okShard = (): ShardNamespaceLike => shardWith(async () => Response.json({ result: null }, { status: 200 }));
 
 interface SchedulerCall {
     body: { id?: string; pool?: string };
@@ -77,16 +78,19 @@ const schedulerSpy = (): SchedulerSpy => {
     return { calls, namespace };
 };
 
-const dispatch = (worker: ReturnType<typeof createWorker>, body: Record<string, unknown>): Promise<Response> =>
+/** POST a dispatch body with a custom `env` (for the workflow-binding path). */
+const dispatchWithEnv = (worker: ReturnType<typeof createWorker>, body: Record<string, unknown>, env: unknown): Promise<Response> =>
     worker.fetch(
         new Request("https://app.example/_lunora/scheduler/dispatch", {
             body: JSON.stringify(body),
             headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" },
             method: "POST",
         }),
-        {},
+        env,
         fakeContext,
     );
+
+const dispatch = (worker: ReturnType<typeof createWorker>, body: Record<string, unknown>): Promise<Response> => dispatchWithEnv(worker, body, {});
 
 describe("createWorker — workpool slot renewal", () => {
     afterEach(() => {
@@ -101,22 +105,13 @@ describe("createWorker — workpool slot renewal", () => {
         const sched = schedulerSpy();
         let settle: (response: Response) => void = () => {};
         const reached = Promise.withResolvers<undefined>();
-        const heldShard: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async () => {
-                        reached.resolve(undefined);
+        const heldShard = shardWith(async () => {
+            reached.resolve(undefined);
 
-                        return new Promise<Response>((resolve) => {
-                            settle = resolve;
-                        });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+            return new Promise<Response>((resolve) => {
+                settle = resolve;
+            });
+        });
         const worker = createWorker({ adminToken: ADMIN, schedulerDO: sched.namespace, shardDO: heldShard });
         const renewals = () => sched.calls.filter((call) => call.path === "/pool/renew");
         const running = dispatch(worker, { args: {}, attempt: "attempt-1", dedupKey: "job-1-first", functionPath: "jobs:sweep", id: "job-1", pool: "stripe" });
@@ -144,42 +139,24 @@ describe("createWorker — workpool slot renewal", () => {
 
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         let renewals = 0;
-        const scheduler: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async (request: Request) => {
-                        if (new URL(request.url).pathname !== "/pool/renew") {
-                            return Response.json({ released: true }, { status: 200 });
-                        }
+        const scheduler = shardWith(async (request: Request) => {
+            if (new URL(request.url).pathname !== "/pool/renew") {
+                return Response.json({ released: true }, { status: 200 });
+            }
 
-                        renewals += 1;
+            renewals += 1;
 
-                        return Response.json({ error: { code: "NOT_FOUND", message: "no such route" } }, { status: 404 });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+            return Response.json({ error: { code: "NOT_FOUND", message: "no such route" } }, { status: 404 });
+        });
         let settle: (response: Response) => void = () => {};
         const reached = Promise.withResolvers<undefined>();
-        const heldShard: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async () => {
-                        reached.resolve(undefined);
+        const heldShard = shardWith(async () => {
+            reached.resolve(undefined);
 
-                        return new Promise<Response>((resolve) => {
-                            settle = resolve;
-                        });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+            return new Promise<Response>((resolve) => {
+                settle = resolve;
+            });
+        });
         const worker = createWorker({ adminToken: ADMIN, schedulerDO: scheduler, shardDO: heldShard });
         const running = dispatch(worker, { args: {}, attempt: "attempt-1", dedupKey: "job-1-first", functionPath: "jobs:sweep", id: "job-1", pool: "stripe" });
 
@@ -230,14 +207,7 @@ describe("createWorker — workpool slot release", () => {
             // A handler that threw the same code itself: a real failure, so the slot is freed.
             Response.json({ error: { code: "DISPATCH_IN_PROGRESS", message: "nested" } }, { status: 409 }),
         ];
-        const shardDO: ShardNamespaceLike = {
-            get: () => {
-                return { fetch: async () => answers.shift() ?? Response.json({ result: null }) };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+        const shardDO = shardWith(async () => answers.shift() ?? Response.json({ result: null }));
         const sched = schedulerSpy();
         const worker = createWorker({ adminToken: ADMIN, schedulerDO: sched.namespace, shardDO });
 
@@ -263,18 +233,6 @@ describe("createWorker — workpool slot release", () => {
         expect(sched.calls.some((call) => call.path === "/complete")).toBe(false);
     });
 });
-
-/** POST a dispatch body with a custom `env` (for the workflow-binding path). */
-const dispatchWithEnv = (worker: ReturnType<typeof createWorker>, body: Record<string, unknown>, env: unknown): Promise<Response> =>
-    worker.fetch(
-        new Request("https://app.example/_lunora/scheduler/dispatch", {
-            body: JSON.stringify(body),
-            headers: { authorization: `Bearer ${ADMIN}`, "content-type": "application/json" },
-            method: "POST",
-        }),
-        env,
-        fakeContext,
-    );
 
 describe("createWorker — scheduled workflow/agent dispatch", () => {
     it("starts an instance of the workflow binding with the job args as params", async () => {
@@ -600,20 +558,11 @@ describe("createWorker — scheduled dispatch idempotency key", () => {
         expect.assertions(4);
 
         const seen: Headers[] = [];
-        const shardDO: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async (request: Request) => {
-                        seen.push(new Headers(request.headers));
+        const shardDO = shardWith(async (request: Request) => {
+            seen.push(new Headers(request.headers));
 
-                        return Response.json({ result: null }, { status: 200 });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+            return Response.json({ result: null }, { status: 200 });
+        });
         const sched = schedulerSpy();
         const worker = createWorker({ adminToken: ADMIN, schedulerDO: sched.namespace, shardDO });
 
@@ -641,20 +590,11 @@ describe("createWorker — scheduled dispatch per-record dedup key", () => {
         expect.assertions(2);
 
         const seen: Headers[] = [];
-        const shardDO: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async (request: Request) => {
-                        seen.push(new Headers(request.headers));
+        const shardDO = shardWith(async (request: Request) => {
+            seen.push(new Headers(request.headers));
 
-                        return Response.json({ result: null }, { status: 200 });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+            return Response.json({ result: null }, { status: 200 });
+        });
         const sched = schedulerSpy();
         const worker = createWorker({ adminToken: ADMIN, schedulerDO: sched.namespace, shardDO });
 
@@ -680,20 +620,11 @@ describe("createWorker — scheduled dispatch per-record dedup key", () => {
         expect.assertions(4);
 
         const seen: (string | null)[] = [];
-        const shardDO: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async (request: Request) => {
-                        seen.push(request.headers.get("x-lunora-mutation-id"));
+        const shardDO = shardWith(async (request: Request) => {
+            seen.push(request.headers.get("x-lunora-mutation-id"));
 
-                        return Response.json({ result: null }, { status: 200 });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+            return Response.json({ result: null }, { status: 200 });
+        });
         const worker = createWorker({ adminToken: ADMIN, schedulerDO: schedulerSpy().namespace, shardDO });
         const job = { args: {}, dedupKey: "daily-digest", id: "job-1" };
 
@@ -714,20 +645,11 @@ describe("createWorker — scheduled dispatch per-record dedup key", () => {
         expect.assertions(1);
 
         const seen: (string | null)[] = [];
-        const shardDO: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async (request: Request) => {
-                        seen.push(request.headers.get("x-lunora-mutation-id"));
+        const shardDO = shardWith(async (request: Request) => {
+            seen.push(request.headers.get("x-lunora-mutation-id"));
 
-                        return Response.json({ result: null }, { status: 200 });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+            return Response.json({ result: null }, { status: 200 });
+        });
         const worker = createWorker({ adminToken: ADMIN, schedulerDO: schedulerSpy().namespace, shardDO });
 
         await dispatch(worker, { args: {}, dedupKey: "sync-user-1700000000000", dedupScope: USER_1_SCOPE, functionPath: "notes:add", id: "sync-user" });
@@ -740,20 +662,11 @@ describe("createWorker — scheduled dispatch per-record dedup key", () => {
         expect.assertions(3);
 
         let shardCalls = 0;
-        const shardDO: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async () => {
-                        shardCalls += 1;
+        const shardDO = shardWith(async () => {
+            shardCalls += 1;
 
-                        return Response.json({ result: null }, { status: 200 });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+            return Response.json({ result: null }, { status: 200 });
+        });
         const worker = createWorker({ adminToken: ADMIN, schedulerDO: schedulerSpy().namespace, shardDO });
         const response = await dispatch(worker, { args: {}, dedupKey: "k", dedupScope: "user-1", functionPath: "jobs:sync", id: "sync-user" });
         const body: { error: { code: string } } = await response.json();
@@ -767,20 +680,11 @@ describe("createWorker — scheduled dispatch per-record dedup key", () => {
         expect.assertions(3);
 
         let shardCalls = 0;
-        const shardDO: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async () => {
-                        shardCalls += 1;
+        const shardDO = shardWith(async () => {
+            shardCalls += 1;
 
-                        return Response.json({ result: null }, { status: 200 });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+            return Response.json({ result: null }, { status: 200 });
+        });
         const worker = createWorker({ adminToken: ADMIN, schedulerDO: schedulerSpy().namespace, shardDO });
 
         // A newline is header-illegal: spent as the mutation id it made the shard forward's `new Request` throw a 500.
@@ -820,20 +724,11 @@ describe("createWorker — scheduled dispatch due time", () => {
         expect.assertions(1);
 
         const seen: Headers[] = [];
-        const shardDO: ShardNamespaceLike = {
-            get: () => {
-                return {
-                    fetch: async (request: Request) => {
-                        seen.push(new Headers(request.headers));
+        const shardDO = shardWith(async (request: Request) => {
+            seen.push(new Headers(request.headers));
 
-                        return Response.json({ result: null }, { status: 200 });
-                    },
-                };
-            },
-            idFromName: (name) => {
-                return { __name: name };
-            },
-        };
+            return Response.json({ result: null }, { status: 200 });
+        });
         const worker = createWorker({ adminToken: ADMIN, schedulerDO: schedulerSpy().namespace, shardDO });
 
         await dispatch(worker, { args: {}, functionPath: "jobs:sweep", id: "job-lag", scheduledFor: 1_700_000_000_000 });

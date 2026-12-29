@@ -101,28 +101,17 @@ describe("localTools", () => {
         expect(names).toContain("lunora_list_functions");
     });
 
-    /**
-     * `lunora_explain_error` answers from the compiled-in `ERROR_CATALOG`. It
-     * used to be registered inside the deployment-bound list, which `localTools`
-     * only builds when `deployment` is set — so a server started with no
-     * deployment never advertised the one tool that needs none, and "what does
-     * SHARD_TIMEOUT mean" is exactly the question you ask when nothing is up.
-     */
     it("advertises the error tool with no deployment configured at all", () => {
         expect.assertions(3);
 
         const names = namesOf(localTools({ docs: false }));
 
         expect(names).toContain("lunora_explain_error");
-        // …and it is registered exactly once, not shadowed by a second entry
-        // riding the deployment list.
         expect(
             namesOf(localTools({ deployment: { token: "admin-token", url: "https://worker.example" }, docs: false })).filter(
                 (name) => name === "lunora_explain_error",
             ),
         ).toHaveLength(1);
-        // The deployment tools really are absent here — this is not a server
-        // that happened to get the whole surface.
         expect(names).not.toContain("lunora_run_query");
     });
 
@@ -329,12 +318,7 @@ describe("shared client cache", () => {
     it("shares one client across the tool and resource surfaces for the same deployment", async () => {
         expect.assertions(1);
 
-        // A fresh `LunoraClient` per surface (the pre-fix duplication —
-        // `lazyDeploymentTools` and `deploymentSpecResources` each built their
-        // own `createClientCache`) would set the auth token twice: once for
-        // the tool-side client, once for the resource-side client. Sharing one
-        // cache across both means the token is set exactly once, on first
-        // construction.
+        // One shared cache sets the token once; a cache per surface would construct two clients and set it twice.
         const { asFetch } = stubFetch();
         const setAuthTokenSpy = vi.spyOn(LunoraClient.prototype, "setAuthToken");
 
@@ -348,16 +332,15 @@ describe("shared client cache", () => {
         setAuthTokenSpy.mockRestore();
     });
 
-    it("keeps working after the client cache evicts the oldest entry past its bound", async () => {
+    it("rebuilds the oldest client once the cache evicts it past its bound", async () => {
         expect.assertions(1);
 
-        // No assertion on map internals — the FIFO bound (`shared/evict-oldest.ts`,
-        // capacity 8) just means the first deployment's client gets silently
-        // replaced once 9 distinct deployments have been seen. Re-requesting it
-        // must still work (a fresh client minted transparently), not error.
+        // Nine deployments against a capacity of 8: the first is evicted, so asking
+        // for it again constructs (and authenticates) a tenth client.
         const { asFetch } = stubFetch();
+        const setAuthTokenSpy = vi.spyOn(LunoraClient.prototype, "setAuthToken");
         const deployments = Array.from({ length: 9 }, (_, index): LocalDeployment => {
-            return { url: `https://worker-${String(index)}.example` };
+            return { token: "admin-token", url: `https://worker-${String(index)}.example` };
         });
         let current = 0;
 
@@ -369,11 +352,11 @@ describe("shared client cache", () => {
             await listFunctions?.handle({});
         }
 
-        // Re-request the first (now-evicted) deployment.
         current = 0;
+        await listFunctions?.handle({});
 
-        const result = await listFunctions?.handle({});
+        expect(setAuthTokenSpy).toHaveBeenCalledTimes(10);
 
-        expect(result?.isError).not.toBe(true);
+        setAuthTokenSpy.mockRestore();
     });
 });

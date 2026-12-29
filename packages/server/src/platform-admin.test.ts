@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import defineIdentityGuard from "./identity-guard";
 import { platformAdmin } from "./platform-admin";
 
 const next = (): Promise<string> => Promise.resolve("ran");
@@ -28,19 +27,5 @@ describe("platformAdmin", () => {
         const gate = platformAdmin<{ id: string }>(async (context) => context.id === "admin");
 
         await expect(gate({ ctx: { id: "guest" }, next: next as never })).rejects.toMatchObject({ code: "FORBIDDEN" });
-    });
-});
-
-describe("defineIdentityGuard", () => {
-    it("returns the guard it is given, so the declaration has no runtime effect", () => {
-        expect.assertions(1);
-
-        const guard = (user: string, value: string): void => {
-            if (value !== user) {
-                throw new Error("not the caller");
-            }
-        };
-
-        expect(defineIdentityGuard(guard)).toBe(guard);
     });
 });

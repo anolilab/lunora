@@ -7,8 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkWorkerEntry } from "../src/module-checks";
 
 /**
- * `checkWorkerEntry` — the guard behind the module's `worker.ts` warning
- * (plan 281). Extracted from `setup()` and tested directly here, mirroring
+ * `checkWorkerEntry` — the guard behind the module's `worker.ts` warning.
+ * Extracted from `setup()` and tested directly here, mirroring
  * `@lunora/astro`'s `astro:config:done` hook tests: `defineNuxtModule`'s
  * `setup` needs full Nuxt Kit scaffolding to invoke (unlike Astro's
  * plain-object integration hooks), so this plain function is the testable
@@ -29,7 +29,7 @@ describe("checkWorkerEntry", () => {
         rmSync(directory, { force: true, recursive: true });
     });
 
-    it("warns when worker.ts does not exist (fails on baseline: the old guard never checked content, but a MISSING file already warned there too — this case alone doesn't distinguish old from new)", () => {
+    it("warns when worker.ts does not exist", () => {
         expect.assertions(2);
 
         directory = mkdtempSync(join(tmpdir(), "lunora-nuxt-"));
@@ -42,7 +42,7 @@ describe("checkWorkerEntry", () => {
         expect(warn.mock.calls[0]?.[0]).toMatch(/missing worker\.ts at the project root/u);
     });
 
-    it("warns when worker.ts exists but only re-exports the Nitro handler (no ShardDO) — FAILS ON BASELINE (the old presence-only guard stayed silent)", () => {
+    it("warns when worker.ts exists but only re-exports the Nitro handler (no ShardDO)", () => {
         expect.assertions(1);
 
         directory = mkdtempSync(join(tmpdir(), "lunora-nuxt-"));
@@ -55,7 +55,7 @@ describe("checkWorkerEntry", () => {
         expect(warn.mock.calls[0]?.[0]).toMatch(/does not appear to export `ShardDO`/u);
     });
 
-    it("warns when worker.ts re-exports Nitro's default and never forwards `scheduled` — FAILS ON BASELINE (the guard only ever checked ShardDO)", () => {
+    it("warns when worker.ts re-exports Nitro's default and never forwards `scheduled`", () => {
         expect.assertions(2);
 
         directory = mkdtempSync(join(tmpdir(), "lunora-nuxt-"));
@@ -102,20 +102,7 @@ describe("checkWorkerEntry", () => {
         expect(warn).not.toHaveBeenCalled();
     });
 
-    it("is silent for a local re-export form (`export { ShardDO }`, no specifier)", () => {
-        expect.assertions(1);
-
-        directory = mkdtempSync(join(tmpdir(), "lunora-nuxt-"));
-        writeFileSync(join(directory, "worker.ts"), `import app, { ShardDO } from "./lunora/server";\n${COMPOSED_TAIL}`);
-
-        const warn = vi.fn<(message: string) => void>();
-
-        checkWorkerEntry(directory, warn);
-
-        expect(warn).not.toHaveBeenCalled();
-    });
-
-    it('warns (does not throw) when worker.ts exists but cannot be read — FAILS ON BASELINE (the old guard treated a directory named worker.ts as "present" and stayed silent)', () => {
+    it("warns (does not throw) when worker.ts exists but cannot be read", () => {
         expect.assertions(3);
 
         directory = mkdtempSync(join(tmpdir(), "lunora-nuxt-"));

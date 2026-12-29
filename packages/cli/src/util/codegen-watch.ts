@@ -18,14 +18,9 @@
  * policy edit runs codegen in its own request. The watcher's event for that
  * write therefore runs only the hook, not codegen again.
  *
- * The Vite and framework-worker flavors don't reach here — their ongoing
- * regeneration is owned by `@lunora/vite`'s codegen plugin, which runs the same
- * hook from its own `buildStart` and watcher, with the same self-retrigger
- * guard. `runPostCodegenHook` moved to `@lunora/config` so both can call it;
- * `./post-codegen-hook` is now a re-export of that. So this file is the second
- * caller of one shared hook, not the only place it runs — running it again on
- * a Vite project's behalf would execute an arbitrary project script twice per
- * regeneration.
+ * The Vite and framework-worker flavors regenerate through `@lunora/vite`'s
+ * codegen plugin, which runs the same hook: running it here for them would
+ * execute the project's script twice per regeneration.
  */
 import { createHash } from "node:crypto";
 import type { FSWatcher } from "node:fs";
@@ -42,6 +37,7 @@ import {
     refreshCodegenProject,
     runCodegen,
 } from "@lunora/codegen";
+import { runPostCodegenHook } from "@lunora/config";
 import { resolveLazyFunctions } from "@lunora/config/cli";
 import { reconcileStudioAssets, WRANGLER_FILES, wranglerCodegenInputs } from "@lunora/config/cloudflare";
 import { consumeStudioWrite, STUDIO_WRITE_TEMP_SUFFIX } from "@lunora/config/studio-host";
@@ -52,7 +48,6 @@ import { ts } from "ts-morph";
 import { renderCodegenFailure } from "./codegen-error";
 import type { Logger } from "./logger";
 import reportPlatformDiagnostics from "./platform-diagnostics";
-import { runPostCodegenHook } from "./post-codegen-hook";
 import type { Spawner } from "./spawn";
 
 const DEFAULT_DEBOUNCE_MS = 100;
@@ -200,12 +195,6 @@ const createReusableProject = (projectRoot: string, absoluteLunoraDirectory: str
 /**
  * Run codegen once, logging success or surfacing a parse/emit error without
  * throwing.
- *
- * Takes an options object rather than positionals: four of its fields are
- * already `CodegenWatcherOptions` fields, and the positional form existed only
- * to feed `setTimeout`'s trailing-argument passing — which a closure does just
- * as well, without leaving an argument order for the next parameter to get
- * wrong.
  *
  * A run that throws drops the reused Project: it may be left half-mutated, so
  * the next run starts clean.
@@ -357,8 +346,7 @@ export const startCodegenWatch = (options: CodegenWatcherOptions): CodegenWatche
     // regenerations that each recompute state the next one supersedes, and keeps
     // spawning subprocesses long after typing stops. A later run subsumes every
     // earlier queued one, so collapsing to a single pending reason is both
-    // correct and bounded. The synchronous `runOnce` this replaced got that
-    // coalescing for free from the event loop.
+    // correct and bounded.
     let closed = false;
     let running = false;
     let hookRunning = false;
@@ -493,9 +481,7 @@ export const startCodegenWatch = (options: CodegenWatcherOptions): CodegenWatche
                 }
             } catch (error: unknown) {
                 // `runOnce` reports rather than throws, so this is the
-                // unforeseen path — logged, not swallowed. An empty catch here
-                // would be the same silent-skip defect this change set exists to
-                // remove from `warnAboutExportGaps`.
+                // unforeseen path — logged, not swallowed.
                 options.logger.error(`codegen watch: ${error instanceof Error ? error.message : String(error)}`);
             } finally {
                 running = false;

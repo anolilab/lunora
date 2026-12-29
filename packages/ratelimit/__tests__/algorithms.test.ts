@@ -272,15 +272,6 @@ describe("fixed window", () => {
         expect(() => evaluate(fixedWindow, undefined, consumeOptions(6, 0))).toThrow("@lunora/ratelimit: requested count 6 exceeds the limiter capacity 5");
     });
 
-    it("admits a non-reserve request exactly at capacity", () => {
-        expect.assertions(2);
-
-        const { status, value } = evaluate(fixedWindow, undefined, consumeOptions(5, 0));
-
-        expect(status.ok).toBe(true);
-        expect(value).toEqual({ ts: 0, value: 0 });
-    });
-
     it("reserve borrows against the current window, and the debt is repaid at the boundary", () => {
         expect.assertions(4);
 

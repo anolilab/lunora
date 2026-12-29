@@ -47,8 +47,6 @@
  * Config is read from `cloudflare:workers`' `env` — the one canonical source
  * every Lunora registry item uses for bindings, vars, and secrets.
  */
-import type { SendOptions } from "@lunora/mail";
-
 import { internalAction, v } from "#lunora/_generated/server.js";
 
 import { mailer } from "./transport";
@@ -77,39 +75,12 @@ const emailArguments = {
 } as const;
 
 /**
- * Project the validated args onto the `SendOptions` shape `@lunora/mail` expects.
- * Optional fields are passed through as-is (`undefined` is meaningful — it means
- * "use the mailer default", e.g. the configured `from`).
- */
-const toSendOptions = (args: {
-    from?: string;
-    headers?: Record<string, string>;
-    html?: string;
-    idempotencyKey?: string;
-    replyTo?: string;
-    subject: string;
-    text?: string;
-    to: string;
-}): SendOptions => {
-    return {
-        from: args.from,
-        idempotencyKey: args.idempotencyKey,
-        headers: args.headers,
-        html: args.html,
-        replyTo: args.replyTo,
-        subject: args.subject,
-        text: args.text,
-        to: args.to,
-    };
-};
-
-/**
  * Render (if needed) and deliver an email synchronously. Returns the message
  * `id` on success; throws a generic `@lunora/mail: send failed` if the transport
  * rejects (the raw provider error is logged server-side only). In dev the send
  * is captured into the studio Mail inbox instead of delivered.
  */
-export const sendEmail = internalAction.input(emailArguments).action(async ({ args }): Promise<{ id: string }> => mailer().send(toSendOptions(args)));
+export const sendEmail = internalAction.input(emailArguments).action(async ({ args }): Promise<{ id: string }> => mailer().send(args));
 
 /**
  * Enqueue an email onto a Cloudflare Queue and return immediately, so the caller
@@ -119,4 +90,4 @@ export const sendEmail = internalAction.input(emailArguments).action(async ({ ar
  * Your queue consumer Worker should call `consumeQueuedSend(mailer, message.body)`
  * (from `@lunora/mail`) for each message — see the README.
  */
-export const queueEmail = internalAction.input(emailArguments).action(async ({ args }): Promise<{ queued: true }> => mailer().queue(toSendOptions(args)));
+export const queueEmail = internalAction.input(emailArguments).action(async ({ args }): Promise<{ queued: true }> => mailer().queue(args));

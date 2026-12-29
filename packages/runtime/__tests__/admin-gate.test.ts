@@ -2,21 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ExecutionContextLike, FunctionRegistryLike } from "../src/create-worker";
 import { createWorker } from "../src/create-worker";
-import type { ShardNamespaceLike } from "../src/resolve-shard";
-
-const fakeContext: ExecutionContextLike = {
-    passThroughOnException: () => undefined,
-    waitUntil: () => undefined,
-};
-
-const noopNamespace: ShardNamespaceLike = {
-    get: () => {
-        return { fetch: async () => new Response("not used", { status: 200 }) };
-    },
-    idFromName: (name) => {
-        return { __name: name };
-    },
-};
+import { fakeContext, noopNamespace } from "./helpers/admin-fixtures";
 
 const REGISTRY: FunctionRegistryLike = { "messages:list": { kind: "query" } };
 const ADMIN_TOKEN = "static-bearer";

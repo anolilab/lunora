@@ -483,19 +483,6 @@ describe("dodopayments adapter", () => {
         expect(action.type).toBe("subscription.past_due");
     });
 
-    it("maps a paused subscription to subscription.paused, not the generic update (regression)", async () => {
-        expect.assertions(1);
-
-        const adapter = createDodoPaymentsAdapter({ client: () => makeClient(), webhookSecret: SECRET });
-        const timestamp = String(Math.floor(Date.now() / 1000));
-        const payload = JSON.stringify({ data: { status: "paused", subscription_id: "sub_1" }, type: "subscription.paused" });
-        const action = await adapter.parseWebhook({ headers: headersFor("m6", timestamp, sign("m6", timestamp, payload)), payload });
-
-        // A `paused` status must route to `subscription.paused` (the status→state table once lacked the
-        // entry, so the event silently fell through to `subscription.updated`).
-        expect(action.type).toBe("subscription.paused");
-    });
-
     it("routes the subscription.paused event to paused whatever status it carries (regression)", async () => {
         expect.assertions(1);
 

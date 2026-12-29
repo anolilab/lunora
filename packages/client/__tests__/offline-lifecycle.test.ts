@@ -2,22 +2,17 @@ import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_BATCH_ENTRIES } from "../../../shared/batch-wire";
-import type { AsyncStorageLike } from "../src/async-storage-persistence";
 import { createAsyncStoragePersistence } from "../src/async-storage-persistence";
 import { isConflictError } from "../src/errors";
 import type { MutationSettledEvent } from "../src/lunora-client";
 import { LunoraClient } from "../src/lunora-client";
 import { createIndexedDbQueryCache, queryCacheKey } from "../src/query-cache";
-import type { FunctionReference } from "../src/types";
+import { createFakeAsyncStorage } from "./lib/fake-async-storage";
+import { fnRef, jsonResponse } from "./lib/harness";
 
 /**
- * End-to-end offline lifecycle tests — the named gap from the local-first plan
- * (Pillar 4). Each test drives the *real* durable adapters (a fake AsyncStorage
- * / `fake-indexeddb`) through a full reload boundary against a mock socket,
- * exercising the seams the per-module suites mock out: outbox durability across
- * a relaunch (Pillar 1a), read hydration from disk (Pillar 2), resume-from-cursor
- * on reconnect (Pillar 1b), optimistic rollback on a coded conflict, and the
- * identity trust boundary between sessions.
+ * End-to-end offline lifecycle: real durable adapters carried across a reload boundary against a
+ * mock socket, covering the seams the per-module suites mock out.
  */
 
 const flushMicrotasks = (): Promise<void> =>
@@ -133,35 +128,15 @@ const latestSocket = (): MockSocket => {
  */
 const firstSub = (socket: MockSocket) => socket.sent.map((raw) => JSON.parse(raw)).find((frame) => frame.type === "subscribe");
 
-const fnRef = (ref: string): FunctionReference => {
-    return { __lunoraRef: ref };
-};
-
-const jsonResponse = (body: unknown, init: ResponseInit = {}): Response =>
-    Response.json(body, {
-        headers: { "content-type": "application/json" },
-        status: 200,
-        ...init,
+/** A client with no durable outbox and a fast reconnect, for the flush and settlement cases. */
+const offlineClient = (fetchMock: typeof fetch): LunoraClient =>
+    new LunoraClient({
+        fetch: fetchMock,
+        heartbeatIntervalMs: 0,
+        reconnect: { initialDelayMs: 10, jitter: false, maxDelayMs: 10 },
+        url: "https://app.example",
+        WebSocket: createMockWebSocket(),
     });
-
-/** A `Map`-backed stand-in for React Native's async key/value store. */
-const createFakeAsyncStorage = (): AsyncStorageLike => {
-    const store = new Map<string, string>();
-
-    return {
-        getItem: (key) => Promise.resolve(store.get(key) ?? null),
-        removeItem: (key) => {
-            store.delete(key);
-
-            return Promise.resolve();
-        },
-        setItem: (key, value) => {
-            store.set(key, value);
-
-            return Promise.resolve();
-        },
-    };
-};
 
 /** Read the headers map passed to a recorded `fetch` call. */
 const headersOf = (call: Parameters<typeof fetch>): Record<string, string> => (call[1]?.headers ?? {}) as Record<string, string>;
@@ -722,10 +697,8 @@ describe("offline lifecycle (e2e)", () => {
 
         vi.useFakeTimers();
 
-        // Slot 0 has a null body and slot 2 has an empty object. Neither is an
-        // envelope, so the server never answered those writes and they must stay
-        // queued. Slot 1 is a real result and must settle committed. Before the
-        // fix, the null body threw out of the batch settlement and no slot settled.
+        // Slot 0 (null body) and slot 2 (empty object) are not envelopes, so those writes stay queued.
+        // Slot 1 is a real result and settles committed.
         const fetchMock = vi.fn<typeof fetch>(async (input) => {
             const url = input as string;
 
@@ -742,13 +715,7 @@ describe("offline lifecycle (e2e)", () => {
             throw new Error(`unexpected single-call fetch to ${url}`);
         });
 
-        const client = new LunoraClient({
-            fetch: fetchMock,
-            heartbeatIntervalMs: 0,
-            reconnect: { initialDelayMs: 10, jitter: false, maxDelayMs: 10 },
-            url: "https://app.example",
-            WebSocket: createMockWebSocket(),
-        });
+        const client = offlineClient(fetchMock);
 
         const settled: { functionPath: string; status: string }[] = [];
 
@@ -801,13 +768,7 @@ describe("offline lifecycle (e2e)", () => {
             throw new Error(`unexpected single-call fetch to ${url}`);
         });
 
-        const client = new LunoraClient({
-            fetch: fetchMock,
-            heartbeatIntervalMs: 0,
-            reconnect: { initialDelayMs: 10, jitter: false, maxDelayMs: 10 },
-            url: "https://app.example",
-            WebSocket: createMockWebSocket(),
-        });
+        const client = offlineClient(fetchMock);
 
         // Connect once (so writes queue rather than throw), then drop offline.
         client.subscribe(fnRef("posts:list"), {}, () => undefined);
@@ -872,13 +833,7 @@ describe("offline lifecycle (e2e)", () => {
             throw new Error(`unexpected single-call fetch to ${url}`);
         });
 
-        const client = new LunoraClient({
-            fetch: fetchMock,
-            heartbeatIntervalMs: 0,
-            reconnect: { initialDelayMs: 10, jitter: false, maxDelayMs: 10 },
-            url: "https://app.example",
-            WebSocket: createMockWebSocket(),
-        });
+        const client = offlineClient(fetchMock);
 
         client.subscribe(fnRef("posts:list"), {}, () => undefined);
         latestSocket().open();
@@ -927,13 +882,7 @@ describe("offline lifecycle (e2e)", () => {
             });
         });
 
-        const client = new LunoraClient({
-            fetch: fetchMock,
-            heartbeatIntervalMs: 0,
-            reconnect: { initialDelayMs: 10, jitter: false, maxDelayMs: 10 },
-            url: "https://app.example",
-            WebSocket: createMockWebSocket(),
-        });
+        const client = offlineClient(fetchMock);
 
         client.subscribe(fnRef("posts:list"), {}, () => undefined);
         latestSocket().open();
@@ -965,13 +914,7 @@ describe("offline lifecycle (e2e)", () => {
         vi.useFakeTimers();
 
         const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ result: { ok: true } }));
-        const client = new LunoraClient({
-            fetch: fetchMock,
-            heartbeatIntervalMs: 0,
-            reconnect: { initialDelayMs: 10, jitter: false, maxDelayMs: 10 },
-            url: "https://app.example",
-            WebSocket: createMockWebSocket(),
-        });
+        const client = offlineClient(fetchMock);
 
         client.subscribe(fnRef("posts:list"), {}, () => undefined);
         latestSocket().open();
@@ -1007,13 +950,7 @@ describe("offline lifecycle (e2e)", () => {
         vi.useFakeTimers();
 
         const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ result: { ok: true } }));
-        const client = new LunoraClient({
-            fetch: fetchMock,
-            heartbeatIntervalMs: 0,
-            reconnect: { initialDelayMs: 10, jitter: false, maxDelayMs: 10 },
-            url: "https://app.example",
-            WebSocket: createMockWebSocket(),
-        });
+        const client = offlineClient(fetchMock);
 
         client.subscribe(fnRef("posts:list"), {}, () => undefined);
         latestSocket().open();
@@ -1240,13 +1177,7 @@ describe("offline lifecycle (e2e)", () => {
             });
         });
 
-        const client = new LunoraClient({
-            fetch: fetchMock,
-            heartbeatIntervalMs: 0,
-            reconnect: { initialDelayMs: 10, jitter: false, maxDelayMs: 10 },
-            url: "https://app.example",
-            WebSocket: createMockWebSocket(),
-        });
+        const client = offlineClient(fetchMock);
 
         client.subscribe(fnRef("posts:list"), {}, () => undefined);
         latestSocket().open();
@@ -1304,13 +1235,7 @@ describe("offline lifecycle (e2e)", () => {
             });
         });
 
-        const client = new LunoraClient({
-            fetch: fetchMock,
-            heartbeatIntervalMs: 0,
-            reconnect: { initialDelayMs: 10, jitter: false, maxDelayMs: 10 },
-            url: "https://app.example",
-            WebSocket: createMockWebSocket(),
-        });
+        const client = offlineClient(fetchMock);
 
         client.subscribe(fnRef("posts:list"), {}, () => undefined);
         latestSocket().open();
@@ -1356,13 +1281,7 @@ describe("offline lifecycle (e2e)", () => {
             return jsonResponse({ result: { id: "recovered" } });
         });
 
-        const client = new LunoraClient({
-            fetch: fetchMock,
-            heartbeatIntervalMs: 0,
-            reconnect: { initialDelayMs: 10, jitter: false, maxDelayMs: 10 },
-            url: "https://app.example",
-            WebSocket: createMockWebSocket(),
-        });
+        const client = offlineClient(fetchMock);
 
         const settled: { status: string }[] = [];
 
@@ -1438,13 +1357,7 @@ describe("offline lifecycle (e2e)", () => {
             return jsonResponse({ result: { id: "accepted" } });
         });
 
-        const client = new LunoraClient({
-            fetch: fetchMock,
-            heartbeatIntervalMs: 0,
-            reconnect: { initialDelayMs: 10, jitter: false, maxDelayMs: 10 },
-            url: "https://app.example",
-            WebSocket: createMockWebSocket(),
-        });
+        const client = offlineClient(fetchMock);
 
         const settled: { status: string }[] = [];
 
@@ -1501,15 +1414,6 @@ describe("outbox replay backoff", () => {
         vi.useRealTimers();
         vi.restoreAllMocks();
     });
-
-    const offlineClient = (fetchMock: typeof fetch): LunoraClient =>
-        new LunoraClient({
-            fetch: fetchMock,
-            heartbeatIntervalMs: 0,
-            reconnect: { initialDelayMs: 10, jitter: false, maxDelayMs: 10 },
-            url: "https://app.example",
-            WebSocket: createMockWebSocket(),
-        });
 
     it("backs off a rate-limit refusal that carried no hint at all", async () => {
         expect.assertions(4);
@@ -1714,12 +1618,8 @@ describe("outbox replay backoff", () => {
 
         vi.useFakeTimers();
 
-        // A proxy's own JSON error page: the `error` key is there, but it holds a
-        // STRING, so there is no envelope to read a verdict out of. Read unchecked
-        // it produced an `Error` with no `code`, and `settleWholeBatchError`
-        // requires a code before it will keep a write — so every durable write in
-        // the chunk was DROPPED over a gateway blip, silently, while the same
-        // reply classified by its 502 re-queues them.
+        // A proxy's JSON error page whose `error` is a STRING carries no verdict. Without a `code`,
+        // `settleWholeBatchError` would drop every durable write; the 502 must re-queue them.
         let attempt = 0;
         const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
             attempt += 1;
@@ -1779,9 +1679,8 @@ describe("outbox replay backoff", () => {
 
         vi.useFakeTimers();
 
-        // Per-slot version of the same shape: the slot body has an `error` key
-        // holding `null`. Read unchecked it threw a `TypeError` out of the flush,
-        // which nothing catches — and the writes had already left the queue.
+        // Per-slot version of the same shape (`error: null`): an unchecked read throws out of the
+        // flush after the writes have already left the queue.
         let attempt = 0;
         const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
             attempt += 1;
@@ -1842,8 +1741,7 @@ describe("outbox replay backoff", () => {
         latestSocket().open();
         latestSocket().triggerClose();
 
-        // Two writes take the batch path, where the same unreadable reply used
-        // to re-queue the whole chunk unconditionally.
+        // Two writes take the batch path, which must classify an unreadable reply the same way.
         const first = client.mutation(fnRef("posts:create"), { title: "one" }).catch((error: unknown) => error);
         const second = client.mutation(fnRef("posts:create"), { title: "two" }).catch((error: unknown) => error);
 

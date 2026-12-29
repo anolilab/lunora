@@ -6,7 +6,6 @@ import type {
     CallExpression,
     FunctionDeclaration,
     FunctionExpression,
-    Identifier,
     MethodDeclaration,
     Node as TsNode,
     ObjectLiteralExpression,
@@ -23,6 +22,7 @@ import type { MutatorIR } from "../ir";
 import { isServerSurfaceModule } from "../module-specifiers";
 import { findObjectProperty, isConstDeclaration, unwrapExpression, unwrapToCallExpression } from "./ast";
 import { declarationOf, exportedNameOf, exportNamesOfDeclaration, isAddressableExportName } from "./attribution";
+import { isFactoryCallee } from "./callee";
 import { argsFromCall } from "./functions/internal/expose";
 import { unwrapHandlerReturn } from "./functions/unwrap-handler-return";
 
@@ -30,85 +30,10 @@ import { unwrapHandlerReturn } from "./functions/unwrap-handler-return";
 const MUTATORS_FILENAME = "mutators.ts";
 
 /**
- * True for any module specifier `defineMutator` may come from. Includes the
- * generated `_generated/server` re-export, which binds `ctx` to this project's
- * typed `MutationCtx` and is therefore the form mutators SHOULD be authored with.
+ * Whether a call's callee is `defineMutator`, bare or through a namespace import. The accepted modules include the
+ * generated `_generated/server` re-export, which types `ctx` as this project's `MutationCtx`.
  */
-const isMutatorSurfaceModule = isServerSurfaceModule;
-
-/**
- * Decide whether a callee identifier refers to `defineMutator` from
- * `@lunora/server` (its `lunorash/server` umbrella subpath, or the generated
- * `_generated/server` re-export). Mirrors `isDefineQueue`: trust the import
- * declaration when the checker has a symbol (so aliasing survives), and fall back
- * to the surface text when no symbol is available.
- */
-const isDefineMutator = (identifier: Identifier): boolean => {
-    const symbol = identifier.getSymbol();
-
-    if (!symbol) {
-        return identifier.getText() === "defineMutator";
-    }
-
-    for (const declaration of symbol.getDeclarations()) {
-        if (!Node.isImportSpecifier(declaration)) {
-            continue;
-        }
-
-        if (!isMutatorSurfaceModule(declaration.getImportDeclaration().getModuleSpecifierValue())) {
-            return false;
-        }
-
-        return declaration.getNameNode().getText() === "defineMutator";
-    }
-
-    return false;
-};
-
-/**
- * Decide whether `identifier` is a namespace binding of an allowed mutator
- * module — the `server` in `import * as server from "@lunora/server"`. Used to
- * recognize the member-access callee form `server.defineMutator(...)`.
- */
-const isMutatorNamespaceImport = (identifier: Identifier): boolean => {
-    const symbol = identifier.getSymbol();
-
-    if (!symbol) {
-        return false;
-    }
-
-    for (const declaration of symbol.getDeclarations()) {
-        if (!Node.isNamespaceImport(declaration)) {
-            continue;
-        }
-
-        const importDeclaration = declaration.getFirstAncestorByKind(SyntaxKind.ImportDeclaration);
-
-        return importDeclaration !== undefined && isMutatorSurfaceModule(importDeclaration.getModuleSpecifierValue());
-    }
-
-    return false;
-};
-
-/**
- * Decide whether a call's callee is `defineMutator` — either the bare imported
- * identifier (`defineMutator(...)`) or a namespace member access
- * (`server.defineMutator(...)`). Both are valid ES module syntax, so discovery
- * must see mutators declared either way.
- */
-const isDefineMutatorCallee = (callee: TsNode): boolean => {
-    if (Node.isIdentifier(callee)) {
-        return isDefineMutator(callee);
-    }
-
-    if (Node.isPropertyAccessExpression(callee)) {
-        const object = callee.getExpression();
-
-        return callee.getName() === "defineMutator" && Node.isIdentifier(object) && isMutatorNamespaceImport(object);
-    }
-
-    return false;
-};
+const isDefineMutatorCallee = (callee: TsNode): boolean => isFactoryCallee(callee, "defineMutator", isServerSurfaceModule);
 
 /**
  * The `{ args, client, server }` object literal a `defineMutator` call was given,

@@ -19,10 +19,7 @@
  * container and reason right beside ordinary Worker errors.
  */
 import { sha256Hex } from "./sha256";
-import { messageBucketFor, stripNullBytes } from "./superlog";
-
-/** Hex length of the grouping hash — kept at 16 to match the vendored core. */
-const HASH_LEN = 16;
+import { HASH_LEN, messageBucketFor, stripNullBytes } from "./superlog";
 
 /** Cap for the display title so a runaway message can't blow out the UI. */
 const TITLE_MAX = 120;
@@ -88,21 +85,12 @@ export interface ErrorFingerprint {
  * of whether the error came from a live sink event or a persisted history row.
  */
 export const fingerprintError = (input: FingerprintErrorInput): ErrorFingerprint => {
-    // Strip NUL bytes from the raw inputs up front — before bucketing/hashing —
-    // so neither the grouping hash nor any returned display field (title/bucket/
-    // culprit) can carry one downstream into a Postgres/SQLite upsert (the exact
-    // poisoning `stripNullBytes` documents defending against, applied everywhere
-    // else in this package but missed here). This only changes the hash for a
-    // message or functionPath that itself contains a NUL byte — already-broken
-    // input that couldn't be persisted anyway — so every existing non-NUL hash
-    // is unaffected.
+    // Strip NUL before bucketing and hashing: Postgres/SQLite upserts reject it in the hash inputs
+    // and the display fields.
     const message = stripNullBytes(input.message);
-    // Same NUL-stripping applies to `code`: it feeds `buildTitle`'s fallback
-    // (when `message` is empty) and is returned verbatim as display metadata, so
-    // an unsanitized NUL-bearing code could still poison persistence downstream.
+    // `code` is persisted too, and is the title fallback when `message` is empty.
     const code = stripNullBytes(input.code) ?? undefined;
-    // `||` not `??` on purpose — matches the pre-existing empty-string fallthrough.
-
+    // `||` not `??`: an empty function path falls through to "unknown".
     const culprit = stripNullBytes(input.functionPath) || "unknown";
     const bucket = messageBucketFor(message);
     const canonical = `lunora::${culprit}::${bucket}`;

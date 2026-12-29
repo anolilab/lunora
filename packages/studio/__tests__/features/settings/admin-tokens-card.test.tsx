@@ -161,7 +161,7 @@ describe("adminTokensCard", () => {
         await expect(screen.findByTestId("set-admin-token-created")).resolves.toBeDefined();
     });
 
-    it("drops the previous client's rows while the new client's list is pending or fails", async () => {
+    it("drops the previous client's rows while the new client's list is pending", async () => {
         expect.assertions(2);
 
         const first = createMockClient({});

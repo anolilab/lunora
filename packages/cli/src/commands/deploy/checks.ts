@@ -13,7 +13,7 @@ import { isTestPath, PROJECT_CONFIG_FILENAMES } from "@lunora/codegen";
 import type { DiscoveryCache } from "@lunora/config";
 import { COMPOSED_WORKER_ENTRY, discoverContainerInfo, isD1ReconcilePlaceholderId, resolveSchemaDirectory } from "@lunora/config";
 import type { WranglerConfig } from "@lunora/config/cloudflare";
-import { findWranglerFile, mergeWranglerEnvironment, readWranglerJsonc } from "@lunora/config/cloudflare";
+import { findWranglerFile, isLocalImagePath, mergeWranglerEnvironment, readWranglerJsonc } from "@lunora/config/cloudflare";
 import { dirname, join, relative } from "@visulima/path";
 import type { BinaryExpression, CallExpression, ElementAccessExpression, ImportEqualsDeclaration } from "ts-morph";
 import { Node, Project, SyntaxKind } from "ts-morph";
@@ -40,30 +40,18 @@ interface WranglerD1Shape {
 }
 
 /**
- * Normalise a raw binding array read out of hand-written JSONC: `undefined`
- * when it is not an array at all, otherwise the array with its nullish entries
- * dropped.
- *
- * `"d1_databases": [null]` passes an `Array.isArray` check, and the placeholder
- * gate below then dereferenced `entry.database_id` and threw a TypeError out of
- * a preflight — before `validateWrangler` got to report the malformed config
- * the user can actually act on. A malformed shape is the validator's error to
- * report, never a stack trace out of a gate, so the entries are dropped once
- * here rather than guarded at each reader.
+ * A raw binding array from hand-written JSONC with nullish entries dropped, `undefined` when not an array. A `[null]`
+ * entry must not throw a TypeError out of a preflight: the validator reports the malformed config.
  */
 const bindingEntries = (value: unknown): unknown[] | undefined =>
     Array.isArray(value) ? (value as unknown[]).filter((entry) => entry !== null && entry !== undefined) : undefined;
 
 /**
- * Find and parse the project's wrangler.jsonc **in the `--env` view wrangler
- * will deploy**; `undefined` when absent or unparseable.
+ * Find and parse the project's wrangler.jsonc in the `--env` view wrangler will deploy; `undefined` when absent or
+ * unparseable.
  *
- * `vars`, `d1_databases` and `containers` are all non-inheritable in wrangler,
- * so `deploy --env staging` uses `env.staging`'s values and ignores the top
- * level entirely. Reading the top level here shipped an env-scoped placeholder
- * database_id / loopback origin silently, and falsely blocked the reverse
- * layout (dev values at the top, real ones in the env block). Shares
- * `mergeWranglerEnvironment` with the validator so both agree with wrangler.
+ * `vars`, `d1_databases` and `containers` are non-inheritable in wrangler, so `deploy --env staging` ignores the top
+ * level. `mergeWranglerEnvironment` is shared with the validator so both agree with wrangler.
  */
 const readWranglerShape = (cwd: string, environment?: string, wranglerPath: string | undefined = findWranglerFile(cwd)): WranglerD1Shape | undefined => {
     if (!wranglerPath) {
@@ -80,11 +68,8 @@ const readWranglerShape = (cwd: string, environment?: string, wranglerPath: stri
     // the wrangler spawn), so fall back to the unmerged view rather than
     // duplicating that message from a preflight.
     const { error, merged } = mergeWranglerEnvironment(parsed, environment);
-    // Read back as `unknown`: `WranglerConfig` describes a WELL-FORMED config,
-    // but this is hand-written JSONC where `"d1_databases": {}` type-checks as
-    // an array and then throws `.filter is not a function` inside a preflight.
-    // Normalised once here rather than at each gate — a malformed shape is the
-    // validator's error to report, never a stack trace out of a gate.
+    // Read back as `unknown`: `WranglerConfig` describes a well-formed config, but in hand-written JSONC
+    // `"d1_databases": {}` type-checks as an array.
     const view = (error === undefined ? merged : parsed) as Record<string, unknown>;
     const { containers, d1_databases: databases, vars } = view;
 
@@ -112,14 +97,11 @@ const isLocalhostUrl = (value: string): boolean => {
     try {
         const { hostname } = new URL(value);
 
-        return hostname === "localhost" || IPV4_LOOPBACK.test(hostname) || hostname === "::1" || hostname === "[::1]";
+        return hostname === "localhost" || IPV4_LOOPBACK.test(hostname) || hostname === "[::1]";
     } catch {
         return false;
     }
 };
-
-/** Mirrors the validator's heuristic: a container image that is a local path (vs a registry reference). */
-const isLocalImagePath = (image: string): boolean => image.startsWith("./") || image.startsWith("../") || image.startsWith("/") || image.includes("Dockerfile");
 
 /**
  * `wrangler deploy` builds and pushes a container image with the local Docker
@@ -374,13 +356,8 @@ const checkLocalhostOriginVariables = (cwd: string, logger: Logger, command: Pre
         return undefined;
     }
 
-    // Every `var` whose value is a loopback URL, not a list of known names: the
-    // invariant is a property of the VALUE (a deployed Worker cannot reach
-    // loopback, whatever the var is called), and the allowlist this replaces had
-    // already gone stale — it covered `LUNORA_ORIGIN_URL` and `AUTH_URL` while
-    // `APP_BASE_URL` and `PUBLIC_STORAGE_BASE_URL` shipped localhost defaults
-    // past it. A name list has to be extended by whoever adds the next origin
-    // var, which is exactly the person who doesn't know this gate exists.
+    // Matched on the value, not on a list of var names: a deployed Worker cannot reach loopback whatever the var is
+    // called, and whoever adds the next origin var will not know to extend a list.
     const offenders = Object.entries(variables)
         .filter(([, value]) => typeof value === "string" && isLocalhostUrl(value))
         .map(([name]) => name)
@@ -402,18 +379,8 @@ const checkLocalhostOriginVariables = (cwd: string, logger: Logger, command: Pre
 };
 
 /**
- * The commands that run the pre-deploy pipeline, as the OPERATOR typed them.
- *
- * These checks are reached from `lunora deploy`, `lunora prepare` and
- * `lunora build`, and a blocked run naming a command the operator never ran
- * reads as a bug in the tool rather than a problem in the project.
- *
- * `build` is one of them: it delegates to `runDeployCommand({ dryRun: true })`.
- * The name is threaded through rather than assumed, because the drift gate uses
- * it for two operator-facing decisions — which override flags to offer, and what
- * to call the thing that was blocked. Hardcoding `"deploy"` here meant `lunora
- * build` reported "deploy blocked" for a deploy nobody attempted and recommended
- * a flag `build` rejects with a raw stack trace.
+ * The commands that run the pre-deploy pipeline (`build` delegates to a dry-run deploy). The name is the one the operator
+ * typed: messages quote it, and the drift gate picks which override flags to offer from it.
  */
 type PreDeployCommand = "build" | "deploy" | "prepare";
 
@@ -778,7 +745,6 @@ const findOpenShardAccess = (
     const sites = files.flatMap((file) => {
         const text = readSource(file, unreadable);
 
-        // Every scanned file is parsed. A raw-text prefilter would miss an escaped spelling of the option name.
         if (text === undefined) {
             return [];
         }

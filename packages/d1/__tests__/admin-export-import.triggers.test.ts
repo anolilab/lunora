@@ -101,16 +101,18 @@ describe("d1 import against its own triggers", () => {
     });
 
     it("counts a row whose id an earlier row's trigger created as a conflict, or replaces it", async () => {
-        expect.assertions(4);
+        expect.assertions(5);
 
         const schema = schemaWith({ trigger: spawn });
         const rows = [
             { doc: { _id: "first", label: "a" }, table: "alpha" },
             { doc: { _id: "spawned", label: "b" }, table: "alpha" },
         ];
-        const skipped = await importGlobalRows(writerFor(schema), schema, { exec: observeProbes().exec, rows });
+        const skipWriter = writerFor(schema);
+        const skipped = await importGlobalRows(skipWriter, schema, { exec: observeProbes().exec, rows });
 
         expect(skipped).toMatchObject({ conflicts: 1, errors: [], inserted: { alpha: 1 } });
+        await expect(skipWriter.get("alpha", "spawned")).resolves.toMatchObject({ label: "trigger" });
 
         harness.close();
         harness = createD1Exec();
@@ -177,7 +179,7 @@ describe("d1 import when a write fails after the base row committed", () => {
     const AGGREGATE_WRITE = /^\s*INSERT INTO "alpha__agg_c"/u;
 
     it("reports a companion failure as an error, writes nothing again, and still counts the id as present", async () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
         const schema = schemaWith({ aggregate: true });
         const failing = observeProbes(AGGREGATE_WRITE);
@@ -193,7 +195,6 @@ describe("d1 import when a write fails after the base row committed", () => {
         expect(replace).not.toHaveBeenCalled();
         // The base row did commit; only its companion write failed.
         await expect(writer.get("alpha", "c1")).resolves.toMatchObject({ label: "boom" });
-        expect(result.errors).toHaveLength(1);
     });
 
     it("reports a delete whose companion write failed as a delete that did land", async () => {

@@ -18,7 +18,7 @@
  *
  * This module is the one home of those rules: the alias grammar
  * (`isReleaseAlias`), the resource names (`releaseResourceName`) and the binding
- * types celld runs (`CELLD_RELEASE_BINDINGS`), all re-exported from `../celld-names`. `apps/cloud`
+ * types celld runs (`CELLD_RELEASE_BINDINGS`), all defined in `../celld-names`. `apps/cloud`
  * builds its `celld-vps` binding row and its `tenantResourceName` from them, so
  * the control plane and the box cannot disagree.
  *
@@ -234,16 +234,3 @@ const celldConfigFromRelease = (manifest: CelldReleaseManifest, options: CelldRe
 
 export type { CelldReleaseAssetsConfig, CelldReleaseManifest, CelldReleaseOptions };
 export { CELLD_RELEASE_ASSETS_DIRECTORY, CELLD_RELEASE_MAIN, celldConfigFromRelease };
-export type { CelldReleaseBindings, CelldReleaseRefusal } from "../celld-names";
-export {
-    CELLD_RELEASE_BINDING_TYPES,
-    CELLD_RELEASE_BINDINGS,
-    CelldReleaseConfigError,
-    isReleaseAlias,
-    isReservedReleaseAlias,
-    MAX_RELEASE_ALIAS_LENGTH,
-    MAX_RESOURCE_NAME,
-    RELEASE_ALIAS_PATTERN,
-    releaseResourceName,
-    RESERVED_RELEASE_ALIASES,
-} from "../celld-names";

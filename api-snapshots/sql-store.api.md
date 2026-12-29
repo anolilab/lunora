@@ -48,22 +48,16 @@ interface FacetGlobalColumnOptions {
 }
 ```
 
-### `GlobalFacetResult` (interface)
+### `GlobalFacetResult` (type)
 
 ```ts
-interface GlobalFacetResult {
-    truncated: boolean;
-    values: GlobalFacetValue[];
-}
+type GlobalFacetResult = FacetColumnResult;
 ```
 
-### `GlobalFacetValue` (interface)
+### `GlobalFacetValue` (type)
 
 ```ts
-interface GlobalFacetValue {
-    count: number;
-    value: unknown;
-}
+type GlobalFacetValue = FacetValue;
 ```
 
 ### `GlobalFilterClause` (interface)

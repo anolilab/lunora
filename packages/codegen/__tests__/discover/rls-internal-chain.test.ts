@@ -13,11 +13,11 @@ import type { Node as TsNode } from "ts-morph";
 import { Project, SyntaxKind } from "ts-morph";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { isRlsCall, rlsCallsInChain } from "../../src/discover/rls-procedures/internal/chain";
+import { rlsCallsInChain } from "../../src/discover/rls-procedures/internal/chain";
 
 let project: Project;
 
-/** The node for a standalone expression, for feeding {@link isRlsCall} directly. */
+/** The node for a standalone expression. */
 const expressionOf = (text: string, preamble = ""): TsNode => {
     const source = project.createSourceFile("expression.ts", `${preamble}\nconst value = ${text};`, { overwrite: true });
 
@@ -37,72 +37,38 @@ describe("rls internal chain", () => {
         project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: true });
     });
 
-    describe("isRlsCall", () => {
-        it("accepts an invoked `rls`, including through type arguments", () => {
-            expect.assertions(2);
-
-            expect(isRlsCall(expressionOf(`rls([{ table: "documents", on: "read", when: () => true }])`))).toBe(true);
-            expect(isRlsCall(expressionOf(`rls<Doc>(policies)`))).toBe(true);
-        });
-
-        it("accepts a property-access callee named `rls` regardless of what it hangs off", () => {
-            expect.assertions(2);
-
-            // Matched by name, not by import origin — so a namespace import works…
-            expect(isRlsCall(expressionOf(`rlsModule.rls(policies)`))).toBe(true);
-            // …and so does a same-named method on an unrelated object (a known
-            // false positive the name-based match trades for robustness).
-            expect(isRlsCall(expressionOf(`database.rls(policies)`))).toBe(true);
-        });
-
-        it("rejects a bare `rls` reference that is never called", () => {
-            expect.assertions(2);
-
-            // `.use(rls)` passes the factory itself, not a policy set.
-            expect(isRlsCall(expressionOf(`rls`))).toBe(false);
-            expect(isRlsCall(expressionOf(`rlsModule.rls`))).toBe(false);
-        });
-
-        it("rejects callee shapes that are not a plain identifier or property access", () => {
+    describe("rlsCallsInChain", () => {
+        it("matches the callee by name, through a property access or an import alias", () => {
             expect.assertions(3);
 
-            expect(isRlsCall(expressionOf(`new rls(policies)`))).toBe(false);
-            expect(isRlsCall(expressionOf(`rlsModule["rls"](policies)`))).toBe(false);
-            expect(isRlsCall(expressionOf(`makeRls()(policies)`))).toBe(false);
-        });
-
-        it("rejects names that merely contain `rls`", () => {
-            expect.assertions(2);
-
-            expect(isRlsCall(expressionOf(`withRls(policies)`))).toBe(false);
-            expect(isRlsCall(expressionOf(`rlsGuard(policies)`))).toBe(false);
-        });
-
-        it("resolves an aliased `rls` import back to its exported name", () => {
-            expect.assertions(2);
-
-            // The textual match alone read a renamed import as unrelated
-            // middleware, leaving the procedure unprotected to every RLS advisor
-            // — while `classifyProcedureCall`, which does resolve aliases,
-            // classified the very same declaration correctly.
-            expect(isRlsCall(expressionOf(`rowLevel(policies)`, `import { rls as rowLevel } from "@lunora/server";`))).toBe(true);
-
+            expect(rlsCallsInChain(receiverOf(`c.query.use(rlsModule.rls<Doc>(policies)).query(handler)`))).toHaveLength(1);
+            expect(
+                rlsCallsInChain(receiverOf(`c.query.use(rowLevel(policies)).query(handler)`, `import { rls as rowLevel } from "@lunora/server";`)),
+            ).toHaveLength(1);
             // Without an import there is nothing tying the name to `rls`.
-            expect(isRlsCall(expressionOf(`rowLevel(policies)`, ``))).toBe(false);
+            expect(rlsCallsInChain(receiverOf(`c.query.use(rowLevel(policies)).query(handler)`))).toStrictEqual([]);
         });
-    });
 
-    it("does not trust an alias imported from outside the Lunora surface", () => {
-        expect.assertions(1);
+        it("rejects callees that only look like `rls`", () => {
+            expect.assertions(3);
 
-        // `usesRls` SUPPRESSES `rls-uncovered-table` and
-        // `normalize-id-used-as-authorization`, so widening the match is not a
-        // free "find more policies" — an unrelated library's `rls` would
-        // silence a real finding.
-        expect(isRlsCall(expressionOf(`rowLevel(policies)`, `import { rls as rowLevel } from "some-other-lib";`))).toBe(false);
-    });
+            expect(rlsCallsInChain(receiverOf(`c.query.use(withRls(policies)).query(handler)`))).toStrictEqual([]);
+            expect(rlsCallsInChain(receiverOf(`c.query.use(rlsModule["rls"](policies)).query(handler)`))).toStrictEqual([]);
+            expect(rlsCallsInChain(receiverOf(`c.query.use(makeRls()(policies)).query(handler)`))).toStrictEqual([]);
+        });
 
-    describe("rlsCallsInChain", () => {
+        it("does not trust an alias imported from outside the Lunora surface", () => {
+            expect.assertions(1);
+
+            // `usesRls` SUPPRESSES `rls-uncovered-table` and
+            // `normalize-id-used-as-authorization`, so widening the match is not a
+            // free "find more policies": an unrelated library's `rls` would
+            // silence a real finding.
+            expect(
+                rlsCallsInChain(receiverOf(`c.query.use(rowLevel(policies)).query(handler)`, `import { rls as rowLevel } from "some-other-lib";`)),
+            ).toStrictEqual([]);
+        });
+
         it("finds `.use(rls(...))` sitting directly on the builder root", () => {
             expect.assertions(2);
 

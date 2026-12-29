@@ -5,7 +5,6 @@ export type { AuthorizeCheck } from "./authorize";
 export { authorize } from "./authorize";
 export type {
     ActionBuilder,
-    CreateOptions,
     DataModelInit,
     EmptyArgs,
     InternalActionBuilder,

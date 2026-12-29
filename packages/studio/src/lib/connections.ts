@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "../../../../shared/trim-trailing-slashes";
 import { loadJsonArray, removeJson, saveJson } from "./browser-storage";
 import { resolveOrigin } from "./internal";
 
@@ -57,18 +58,8 @@ const WEB_SCHEME = /^https?:\/\//iu;
 /** The hosts plain `http://` is allowed for: the token never leaves this machine. */
 const LOOPBACK_HOST = /^(?:(?:.+\.)?localhost|127(?:\.\d+){3}|\[::1\])$/u;
 
-const trimSlashes = (url: string): string => {
-    let trimmed = url;
-
-    while (trimmed.endsWith("/")) {
-        trimmed = trimmed.slice(0, -1);
-    }
-
-    return trimmed;
-};
-
 /** A host's `baseUrl` as an absolute URL. The client needs one for its socket, and a path means this page's origin. */
-const hostUrl = (baseUrl: string | undefined): string => trimSlashes(new URL(resolveOrigin(baseUrl), resolveOrigin()).href);
+const hostUrl = (baseUrl: string | undefined): string => trimTrailingSlashes(new URL(resolveOrigin(baseUrl), resolveOrigin()).href);
 
 /**
  * The worker URL an operator typed, or `undefined` when it is not one. A missing scheme is refused rather
@@ -86,14 +77,14 @@ const parseWorkerUrl = (input: string): string | undefined => {
         return undefined;
     }
 
-    return trimSlashes(`${origin}${pathname}`);
+    return trimTrailingSlashes(`${origin}${pathname}`);
 };
 
 /** The part of a URL that tells deployments apart: its host, plus the path a proxy routes by. */
 const urlLabel = (url: string): string => {
     const { host, pathname } = new URL(url);
 
-    return trimSlashes(`${host}${pathname}`);
+    return trimTrailingSlashes(`${host}${pathname}`);
 };
 
 const makeConnection = (connection: Omit<Connection, "id">): Connection => {

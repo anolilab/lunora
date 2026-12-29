@@ -78,12 +78,6 @@ const retryAfterData = (error: { data?: unknown }, header: null | string): Recor
 };
 
 /**
- * The envelope's `why`, as an own property to spread onto a thrown error. Absent unless the
- * envelope carries a string, so an error never has a `why` key whose value is undefined.
- */
-const whyProperty = (envelope: { why?: string }): { why?: string } => (envelope.why === undefined ? {} : { why: envelope.why });
-
-/**
  * The `{ code, message, data?, … }` envelope a response carries, or `undefined`
  * when it carries none.
  *
@@ -366,13 +360,11 @@ export {
     parseErrorFrame,
     reconstructError,
     reconstructErrorWithRetryAfter,
-    responseHeadersRecord,
     retryAfterData,
     retryAfterHeaderMs,
     slotError,
     undecodableResultError,
     unreadableSlotError,
-    whyProperty,
     withResponseHeaders,
 };
 export type { ErrorFrame, LunoraClientError, RpcEnvelopeBody };

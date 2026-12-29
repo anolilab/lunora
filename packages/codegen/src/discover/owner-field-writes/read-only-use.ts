@@ -89,7 +89,7 @@ const isReadOnlyCallArgument = (node: TsNode, context: ParameterDeclaration | un
     const position = call.getArguments().indexOf(value);
     const callee = unwrapExpression(call.getExpression());
 
-    if (position === -1 || callee === undefined) {
+    if (position === -1) {
         return false;
     }
 

@@ -30,8 +30,15 @@ import createSqliteExec from "./_helpers/node-sqlite";
  * the reshaped statement still returns the same rows on a real SQLite build.
  */
 
-/** The widest compound (count of `UNION ALL`-joined terms) at any single paren depth in `text`. */
-const widestCompound = (text: string): number => {
+/**
+ * The longest run of `connector`-joined terms at any ONE paren depth in `text` —
+ * the quantity that becomes expression-tree depth.
+ *
+ * Total paren nesting says nothing useful here: a FLAT `(a) AND (b) AND (c)` chain
+ * nests only one deep while being exactly the shape that blows the depth cap. What
+ * matters is how many terms share a level.
+ */
+const widestChain = (text: string, connector: "AND" | "OR" | "UNION"): number => {
     const termsAtDepth = new Map<number, number>();
     let depth = 0;
     let widest = 1;
@@ -46,7 +53,7 @@ const widestCompound = (text: string): number => {
             }
         }
 
-        if (token === "UNION") {
+        if (token === connector) {
             const terms = (termsAtDepth.get(depth) ?? 1) + 1;
 
             termsAtDepth.set(depth, terms);
@@ -70,9 +77,9 @@ describe("compound SELECT term cap", () => {
     it("counts compound terms per nesting depth", () => {
         expect.assertions(3);
 
-        expect(widestCompound("SELECT 1")).toBe(1);
-        expect(widestCompound("SELECT 1 UNION ALL SELECT 2")).toBe(2);
-        expect(widestCompound("SELECT * FROM (SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3) x UNION ALL SELECT 4")).toBe(3);
+        expect(widestChain("SELECT 1", "UNION")).toBe(1);
+        expect(widestChain("SELECT 1 UNION ALL SELECT 2", "UNION")).toBe(2);
+        expect(widestChain("SELECT * FROM (SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3) x UNION ALL SELECT 4", "UNION")).toBe(3);
     });
 
     it.each([1, 2, 5, 6, 13, 26, 126])("nests %i branches so no compound exceeds five terms", (branchCount) => {
@@ -80,7 +87,7 @@ describe("compound SELECT term cap", () => {
 
         const branches = Array.from({ length: branchCount }, (_, index) => dsql`SELECT ${index} AS ${dsql.identifier("x")}`);
 
-        expect(widestCompound(renderSql("sqlite", unionAll(branches)).sql)).toBeLessThanOrEqual(5);
+        expect(widestChain(renderSql("sqlite", unionAll(branches)).sql, "UNION")).toBeLessThanOrEqual(5);
     });
 
     it("rejects an empty branch list", () => {
@@ -349,41 +356,6 @@ describe("bound-parameter cap", () => {
         }
     });
 });
-
-/**
- * The longest run of `connector`-joined terms at any ONE paren depth in `text` —
- * the quantity that becomes expression-tree depth.
- *
- * Mirrors {@link widestCompound}, and for the same reason: total paren nesting
- * says nothing useful here, because a FLAT `(a) AND (b) AND (c)` chain nests
- * only one deep while being exactly the shape that blows the depth cap. What
- * matters is how many terms share a level.
- */
-const widestChain = (text: string, connector: "AND" | "OR"): number => {
-    const termsAtDepth = new Map<number, number>();
-    let depth = 0;
-    let widest = 1;
-
-    for (const token of text.split(/\s+/u)) {
-        for (const character of token) {
-            if (character === "(") {
-                depth += 1;
-                termsAtDepth.set(depth, 1);
-            } else if (character === ")") {
-                depth -= 1;
-            }
-        }
-
-        if (token === connector) {
-            const terms = (termsAtDepth.get(depth) ?? 1) + 1;
-
-            termsAtDepth.set(depth, terms);
-            widest = Math.max(widest, terms);
-        }
-    }
-
-    return widest;
-};
 
 describe("the statement backstop", () => {
     // Every builder sizes its own statement, so these fire only when one

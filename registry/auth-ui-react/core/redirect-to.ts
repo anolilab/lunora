@@ -136,4 +136,4 @@ const withRedirectTo = (path: string): string => {
     return mergeQuery(path, { redirectTo: target });
 };
 
-export { isSafeRedirect, mergeQuery, postAuthDestination, readRedirectTo, withRedirectTo };
+export { CONTROL_CHARACTERS, isSafeRedirect, mergeQuery, postAuthDestination, readRedirectTo, withRedirectTo };

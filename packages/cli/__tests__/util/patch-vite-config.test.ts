@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { patchViteConfig } from "../../src/util/patch-vite-config";
 
-// ── Fixtures ─────────────────────────────────────────────────────────────────
-
 const WITH_PLUGINS_REACT = `\
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
@@ -61,8 +59,6 @@ export default defineConfig({
 });
 `;
 
-// ── Tests ─────────────────────────────────────────────────────────────────────
-
 describe("patchViteConfig", () => {
     describe("idempotency", () => {
         it("returns changed:false when lunora() is already present", () => {
@@ -79,8 +75,6 @@ describe("patchViteConfig", () => {
             expect.assertions(3);
 
             // A commented-out plugin line, or a note about it, is not a call.
-            // Matching one made this report the config already wired and leave
-            // the project's dev server with no Lunora plugin in it at all.
             const source = `import react from "@vitejs/plugin-react";
 
 // TODO: put lunora() back once the upgrade lands.
@@ -163,14 +157,6 @@ export default defineConfig({
             // lunora() must appear before react()
             expect(result.code.indexOf("lunora()")).toBeLessThan(result.code.indexOf("react()"));
         });
-
-        it("preserves the existing plugin entries", () => {
-            expect.assertions(1);
-
-            const result = patchViteConfig(WITH_PLUGINS_REACT);
-
-            expect(result.code).toContain("react()");
-        });
     });
 
     describe("defineConfig({ plugins: [] }) — empty array", () => {
@@ -236,11 +222,7 @@ export default defineConfig({
         it("reports changed: false with a reason when `plugins` is not an array literal", () => {
             expect.assertions(3);
 
-            // A shared plugin list — the shape the splice cannot handle. It bailed
-            // with a bare `return` and the caller still got `changed: true` over
-            // untouched `code`, so `init` wrote the file back and reported the Vite
-            // config patched while the project got no `lunora()` at all. The
-            // docblock has always promised `changed: false` for ANY no-op path.
+            // A shared plugin list is the shape the splice cannot handle.
             const source = `import { defineConfig } from "vite";
 import plugins from "./vite-plugins";
 

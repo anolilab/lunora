@@ -43,26 +43,6 @@ const truthAdapter = (): PaymentAdapter =>
     }) as unknown as PaymentAdapter;
 
 describe("reconcile", () => {
-    it("counts a sweep's refused row as a changed row and reports it as drift", async () => {
-        expect.assertions(2);
-
-        const store = new MemoryPaymentStore();
-        await store.upsertSubscription({ ...subscription("active"), id: "sub_live" });
-        await store.upsertSubscription({ ...subscription("past_due"), id: "sub_2" });
-
-        const observer = vi.fn<PaymentObserver>();
-        const adapter = {
-            ...truthAdapter(),
-            getSubscriptionStatus: async () => {
-                return { ...subscription("active"), id: "sub_2" };
-            },
-        } as PaymentAdapter;
-        const result = await reconcile({ adapter, observability: observer, singleSubscriptionPerReference: true, store, subscriptionIds: ["sub_2"] });
-
-        expect(result.updatedSubscriptions).toBe(1);
-        expect(observer).toHaveBeenCalledWith(expect.objectContaining({ id: "sub_2", type: "reconcile.drift" }));
-    });
-
     it("records a refused revival as paused, so the customer can still cancel it", async () => {
         expect.assertions(1);
 
@@ -82,7 +62,7 @@ describe("reconcile", () => {
     });
 
     it("does not reactivate a refused subscription when the provider still reports it active", async () => {
-        expect.assertions(2);
+        expect.assertions(4);
 
         const store = new MemoryPaymentStore();
         // The reference already holds a live subscription, so the past-due row must not be activated by reconciliation.
@@ -96,8 +76,11 @@ describe("reconcile", () => {
                 return { ...subscription("active"), id: "sub_2" };
             },
         } as PaymentAdapter;
-        await reconcile({ adapter, observability: observer, singleSubscriptionPerReference: true, store, subscriptionIds: ["sub_2"] });
+        const result = await reconcile({ adapter, observability: observer, singleSubscriptionPerReference: true, store, subscriptionIds: ["sub_2"] });
 
+        // The refused row still counts as changed and is reported as drift.
+        expect(result.updatedSubscriptions).toBe(1);
+        expect(observer).toHaveBeenCalledWith(expect.objectContaining({ id: "sub_2", type: "reconcile.drift" }));
         await expect(store.getSubscription("stripe", "sub_2")).resolves.toMatchObject({ state: "past_due" });
         expect(observer).toHaveBeenCalledWith({ provider: "stripe", subscriptionId: "sub_2", type: "subscription.duplicate" });
     });

@@ -19,42 +19,17 @@ import {
     unwrapExpression,
     unwrapToCallExpression,
 } from "./ast";
+import { isImportedFrom } from "./callee";
 
 /** All builder method names — the structured schedules plus the raw `.cron`. */
 const CRON_METHODS = new Set<string>([...CRON_SCHEDULE_KINDS, "cron"]);
 
 /**
- * Decide whether a callee identifier refers to the framework's `cronJobs` —
- * imported from `@lunora/scheduler` (its home), `@lunora/server` (which
- * re-exports it), or `lunorash/server` (the same through the umbrella). An
- * unrecognized specifier drops every cron silently: `_generated/crons.ts` is not
- * emitted at all, so the schedule never fires.
- *
- * Mirrors `isDefineMigration`: trust the import declaration when the checker has
- * a symbol (so aliasing survives), and fall back to the surface text when no
- * symbol is available (no tsconfig wired up).
+ * Whether `identifier` is the framework's `cronJobs`, imported from `@lunora/scheduler` (its home), `@lunora/server`
+ * (which re-exports it), or `lunorash/server` (the same through the umbrella). An unrecognized specifier drops every
+ * cron silently: `_generated/crons.ts` is not emitted at all, so the schedule never fires.
  */
-const isCronJobsFactory = (identifier: Identifier): boolean => {
-    const symbol = identifier.getSymbol();
-
-    if (!symbol) {
-        return identifier.getText() === "cronJobs";
-    }
-
-    for (const declaration of symbol.getDeclarations()) {
-        if (!Node.isImportSpecifier(declaration)) {
-            continue;
-        }
-
-        if (!isCronSourceModule(declaration.getImportDeclaration().getModuleSpecifierValue())) {
-            return false;
-        }
-
-        return declaration.getNameNode().getText() === "cronJobs";
-    }
-
-    return false;
-};
+const isCronJobsFactory = (identifier: Identifier): boolean => isImportedFrom(identifier, "cronJobs", isCronSourceModule);
 
 /** Collect the set of local identifiers bound to a `cronJobs()` call in this file. */
 const collectCronBuilderNames = (source: SourceFile): Set<string> => {
@@ -189,21 +164,9 @@ const functionPathFromArgument = (call: CallExpression, index: number, jobName: 
     return key;
 };
 
-/** Build a workflow target IR from a resolved {@link WorkflowIR}. */
-const workflowTarget = (workflow: WorkflowIR): Pick<CronJobIR, "workflow"> => {
-    return { workflow: { className: workflow.className, exportName: workflow.exportName } };
-};
-
-/**
- * Build a workflow target IR from a resolved {@link AgentIR}. An agent compiles
- * onto a Cloudflare Workflow (its `ctx.exports` entry IS a Workflow binding), so a
- * cron that targets it rides the exact same durable-workflow start path as a
- * `workflows.NAME` target — the runtime cron dispatcher calls `.create()` on the
- * binding per fire, and the agent's flat `AgentRunInput` args become the run
- * params.
- */
-const agentTarget = (agent: AgentIR): Pick<CronJobIR, "workflow"> => {
-    return { workflow: { className: agent.className, exportName: agent.exportName } };
+/** Build the workflow-start target for a workflow, or for an agent (an agent run is a workflow instance). */
+const workflowTarget = ({ className, exportName }: Pick<AgentIR | WorkflowIR, "className" | "exportName">): Pick<CronJobIR, "workflow"> => {
+    return { workflow: { className, exportName } };
 };
 
 /**
@@ -213,13 +176,12 @@ const agentTarget = (agent: AgentIR): Pick<CronJobIR, "workflow"> => {
  * can try the next receiver, then fall through to function dispatch); throws a
  * located diagnostic when the receiver matches but names no declared definition.
  */
-const resolveReferenceAccess = <Definition>(
+const resolveReferenceAccess = (
     argument: PropertyAccessExpression,
     receiverName: string,
-    byName: ReadonlyMap<string, Definition>,
+    byName: ReadonlyMap<string, AgentIR | WorkflowIR>,
     jobName: string,
     kind: "agent" | "workflow",
-    build: (definition: Definition) => Pick<CronJobIR, "workflow">,
 ): Pick<CronJobIR, "workflow"> | undefined => {
     const receiver = argument.getExpression();
 
@@ -230,7 +192,7 @@ const resolveReferenceAccess = <Definition>(
     const definition = byName.get(argument.getName());
 
     if (definition) {
-        return build(definition);
+        return workflowTarget(definition);
     }
 
     throw diagnosticAt(
@@ -273,13 +235,13 @@ const resolveTarget = (
     // property access), which distinguishes it from a `internal.file.fn` function
     // ref (a double access whose receiver is itself a property access).
     if (argument && Node.isPropertyAccessExpression(argument)) {
-        const workflowReference = resolveReferenceAccess(argument, "workflows", workflowsByName, jobName, "workflow", workflowTarget);
+        const workflowReference = resolveReferenceAccess(argument, "workflows", workflowsByName, jobName, "workflow");
 
         if (workflowReference) {
             return workflowReference;
         }
 
-        const agentReference = resolveReferenceAccess(argument, "agents", agentsByName, jobName, "agent", agentTarget);
+        const agentReference = resolveReferenceAccess(argument, "agents", agentsByName, jobName, "agent");
 
         if (agentReference) {
             return agentReference;
@@ -317,7 +279,7 @@ const resolveTarget = (
         }
 
         if (agent) {
-            return agentTarget(agent);
+            return workflowTarget(agent);
         }
 
         throw diagnosticAt(

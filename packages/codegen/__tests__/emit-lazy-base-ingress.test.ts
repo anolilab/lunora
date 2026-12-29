@@ -10,14 +10,21 @@ import { afterEach, describe, expect, it } from "vitest";
 import { emitFunctions, emitLazyFunctionModules, emitShard } from "../src/emit";
 import type { FunctionIR } from "../src/ir";
 
+interface Frame {
+    chunk?: unknown;
+    data?: unknown;
+    id?: string;
+    type?: string;
+}
+
 interface FakeSocket {
     attachment: unknown;
     close: () => void;
     deserializeAttachment: () => unknown;
-    frames: { chunk?: unknown; data?: unknown; id?: string; type?: string }[];
+    frames: Frame[];
     send: (data: string) => void;
     serializeAttachment: (attachment: unknown) => void;
-    waitForFrame: (id: string, type: string) => Promise<{ chunk?: unknown; data?: unknown; id?: string; type?: string }>;
+    waitForFrame: (id: string, type: string) => Promise<Frame>;
 }
 
 interface GeneratedShard {
@@ -60,8 +67,8 @@ const writeGeneratedShard = (functions: ReadonlyArray<FunctionIR>): { entry: str
 };
 
 const fakeSocket = (): FakeSocket => {
-    const frames: { chunk?: unknown; data?: unknown; id?: string; type?: string }[] = [];
-    const waiters = new Map<string, ((frame: { chunk?: unknown; data?: unknown; id?: string; type?: string }) => void)[]>();
+    const frames: Frame[] = [];
+    const waiters = new Map<string, ((frame: Frame) => void)[]>();
     const key = (id: string, type: string): string => `${id}:${type}`;
 
     return {
@@ -72,7 +79,7 @@ const fakeSocket = (): FakeSocket => {
         },
         frames,
         send(data) {
-            const frame = JSON.parse(data) as { chunk?: unknown; data?: unknown; id?: string; type?: string };
+            const frame = JSON.parse(data) as Frame;
             frames.push(frame);
 
             for (const resolve of waiters.get(key(frame.id ?? "", frame.type ?? "")) ?? []) {

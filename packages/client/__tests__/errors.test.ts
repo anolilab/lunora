@@ -1,18 +1,12 @@
 import { LunoraError } from "@lunora/errors";
 import { describe, expect, it } from "vitest";
 
-import { CONFLICT_ERROR_CODE, getErrorCode, getRetryAfterMs, isConflictError, isForbiddenError, isRateLimitedError, isUnauthorizedError } from "../src/errors";
+import { getErrorCode, getRetryAfterMs, isConflictError, isForbiddenError, isRateLimitedError, isUnauthorizedError } from "../src/errors";
 
 /** Build an `Error` carrying the machine-readable `code` the client attaches when decoding the worker envelope. */
 const errorWithCode = (code: string): LunoraError => new LunoraError(code, "boom");
 
 describe("isConflictError", () => {
-    it("exposes CONFLICT_ERROR_CODE as the server's 409 code", () => {
-        expect.assertions(1);
-
-        expect(CONFLICT_ERROR_CODE).toBe("CONFLICT");
-    });
-
     it("a coded Error with code CONFLICT is a conflict", () => {
         expect.assertions(1);
 

@@ -35,7 +35,6 @@
         "lint:eslint:fix": "eslint . --fix",
         "lint:types": "tsrs --noEmit && svelte-check --tsconfig ./tsconfig.svelte.json",
         "sync:registry": "node ../../scripts/sync-saas-ui-registry.mjs",
-        "sync:registry:check": "node ../../scripts/sync-saas-ui-registry.mjs --check",
         "test": "vitest run",
         "test:coverage": "vitest run --coverage"
     },

@@ -6,11 +6,6 @@ import AdminUsers from "../../src/svelte/AdminUsers.svelte";
 import ImpersonationBanner from "../../src/svelte/ImpersonationBanner.svelte";
 import { adminClient, adminSubscription, adminUser, NOW, organization, PLANS } from "../cards.fixtures";
 
-/**
- * The same behaviours `__tests__/react/admin.test.tsx` asserts, against the
- * same core and fixtures — the port differs only in how it mounts.
- */
-
 describe("adminUsers", () => {
     it("lists users once loaded, offering nothing on the viewer's own row", async () => {
         const client = adminClient([adminUser("me", { role: "admin" }), adminUser("ada")]);

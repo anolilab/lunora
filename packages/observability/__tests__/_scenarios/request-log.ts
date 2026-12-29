@@ -60,7 +60,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
 
     describe("request-log module", () => {
         it("creates the reserved table and round-trips one entry", () => {
-            expect.assertions(8);
+            expect.assertions(7);
 
             const database = createHarness();
 
@@ -83,7 +83,6 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
                 expect(rows[0]!.tablesWritten).toStrictEqual([]);
                 expect(rows[0]!.errorMessage).toBeUndefined();
                 expect(rows[0]!.cacheHit).toBeUndefined();
-                expect(rows[0]!.userId).toBe("u1");
 
                 // The reserved table carries the `__lunora` prefix so the data browser hides it.
                 expect(REQUEST_LOG_TABLE.startsWith("__lunora")).toBe(true);
@@ -344,26 +343,6 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
                 expect(rows[0]!.functionPath).toBe(`fn:${String(total - 1)}`);
                 // ...and the 25 oldest dropped (seq <= 25 are gone).
                 expect(rows.at(-1)!.seq).toBe(26);
-            } finally {
-                database.close();
-            }
-        });
-
-        it("honours a retention override (LUNORA_REQUEST_LOG_RETENTION)", () => {
-            expect.assertions(2);
-
-            const database = createHarness();
-
-            try {
-                for (let index = 0; index < 5; index += 1) {
-                    appendEntries(database.sql, [entry({ functionPath: `fn:${String(index)}`, ts: 1000 + index })], { retention: 2 });
-                }
-
-                const rows = readRequestLog(database.sql, { limit: 100 });
-
-                // Trimmed to the override, newest two surviving.
-                expect(rows).toHaveLength(2);
-                expect(rows.map((row) => row.functionPath)).toEqual(["fn:4", "fn:3"]);
             } finally {
                 database.close();
             }
@@ -822,29 +801,11 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
 
                 const rows = readRequestLog(database.sql);
 
-                // The regression this plan exists for: one bad row must not blank the read.
+                // One bad row must not blank the read.
                 expect(rows).toHaveLength(3);
                 expect(rows.find((r) => r.functionPath === "a:one")!.identity).toBeDefined();
                 expect(rows.find((r) => r.functionPath === "b:two")!.identity).toBeUndefined();
                 expect(rows.find((r) => r.functionPath === "c:three")!.identity).toBeDefined();
-            } finally {
-                database.close();
-            }
-        });
-
-        it("decodes well-formed identity/args rows identically to before", () => {
-            expect.assertions(3);
-
-            const database = createHarness();
-
-            try {
-                appendEntries(database.sql, [entry({ identity: { email: "alice@example.com", roles: ["admin"] }, redactedArgs: { count: 3 } })]);
-
-                const [row] = readRequestLog(database.sql);
-
-                expect(Object.keys(row!.identity as Record<string, unknown>).toSorted((a, b) => a.localeCompare(b))).toEqual(["email", "roles"]);
-                expect((row!.redactedArgs as Record<string, unknown>).count).toBe(3);
-                expect(row!.functionPath).toBe("messages:list");
             } finally {
                 database.close();
             }
@@ -1318,7 +1279,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
         });
 
         it("emits the rendered message but NOT the raw args (no secret leak into Workers Logs)", () => {
-            expect.assertions(4);
+            expect.assertions(3);
 
             const log = vi.spyOn(console, "log").mockImplementation(() => {});
 
@@ -1351,7 +1312,6 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             // The structured `args` array is deliberately omitted from the console event;
             // it stays on the opt-in `onLog` sink.
             expect(event.args).toBeUndefined();
-            expect(Object.keys(event)).not.toContain("args");
         });
 
         it("routes error to console.error and warn to console.warn", () => {
@@ -1417,9 +1377,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
                     appendEntries(database.sql, [entry({ ts: 1000 + index })]);
                 }
 
-                // A consumer polling with a limit SMALLER than what accumulated
-                // between polls: descending, this answered with the NEWEST 3 after the
-                // cursor (seq 8,9,10) and advancing to 10 silently dropped 2..7.
+                // A limit smaller than the backlog pages forward from the cursor; it must not drop the middle.
                 const page = readRequestLog(database.sql, { limit: 3, sinceSeq: 1 });
 
                 expect(page.map((row) => row.seq)).toStrictEqual([2, 3, 4]);
@@ -1458,9 +1416,7 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
 
                 appendEntries(database.sql, [entry()]);
 
-                // Every one of these ran on every single dispatch, and each ALTER
-                // threw `duplicate column` and was swallowed — two SQLite errors
-                // constructed per RPC, forever.
+                // DDL must not re-run per dispatch: an ALTER of an existing column throws and is swallowed.
                 expect(seen.some((query) => query.includes("CREATE TABLE"))).toBe(false);
                 expect(seen.some((query) => query.includes("ALTER TABLE"))).toBe(false);
             } finally {

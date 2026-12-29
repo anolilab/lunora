@@ -22,27 +22,11 @@ import {
     validateTtlSeconds,
     verifyCanonical,
 } from "../../../../shared/hmac-url";
+import { trimTrailingSlashes } from "../../../../shared/trim-trailing-slashes";
+import { encodeKey } from "./delivery-url";
 import type { TransformOptions } from "./types";
 
-// Hoisted to module scope so the literals aren't recompiled on every call. The
-// base64url codec, bounded key cache, host extraction, sign/verify, and the
-// base-path predicate live in `shared/hmac-url.ts` (shared byte-for-byte with
-// `@lunora/storage`).
 const LEADING_SLASH_RE = /^\//;
-
-// Strip every trailing slash from the base URL — a linear scan (no regex
-// backtracking), mirroring `@lunora/storage`'s `trimTrailingSlashes` so an
-// accepted only-slashes base like `https://cdn.test//` joins to a single-slash
-// pathname the verifier's key reconstruction agrees with.
-const trimTrailingSlashes = (value: string): string => {
-    let end = value.length;
-
-    while (end > 0 && value[end - 1] === "/") {
-        end -= 1;
-    }
-
-    return value.slice(0, end);
-};
 
 /**
  * Percent-escape the two characters that are structural in the serialized
@@ -146,12 +130,6 @@ const coerceTransformValue = (key: string, kind: TransformValueKind, raw: string
 // requested transform (e.g. ask for a larger render) under the same signature.
 const canonicalize = (host: string, key: string, exp: number, transform: string): string => `${host.toLowerCase()}\n${key}\n${String(exp)}\n${transform}`;
 
-const encodeKey = (key: string): string =>
-    key
-        .split("/")
-        .map((segment) => encodeURIComponent(segment))
-        .join("/");
-
 /**
  * Parse a verified transform string (the `t` query value handed back by
  * {@link verifySignedImageUrl}) back into the {@link TransformOptions} it was
@@ -175,10 +153,7 @@ export const parseSignedTransform = (t: string): TransformOptions => {
 
     // A plain `split("&")` is exact: `serializeTransform` escapes both
     // separators inside every value, so each `&` here really does start a new
-    // entry and each entry holds exactly one `=`. The read side used to guess
-    // instead — treating an `&` as a separator only when a known key followed —
-    // which split a JSON value carrying an escaped `&` straight down the middle
-    // and could never have told an injected key from a legitimate one anyway.
+    // entry and each entry holds exactly one `=`.
     for (const part of t.split("&")) {
         const eq = part.indexOf("=");
 

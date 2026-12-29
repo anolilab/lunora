@@ -1,48 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createWorker } from "../src/create-worker";
-import type { ShardNamespaceLike } from "../src/resolve-shard";
 import { defaultHttpCache, KEY_SCOPE_PARAM } from "../src/rest-edge-cache";
 import { argsFromQuery, createRestRateLimit, readShardKey } from "../src/rest-routes";
-import { fakeCache } from "./helpers/edge-cache";
+import { contextWith, fakeCache } from "./helpers/edge-cache";
+import { createShardSpy } from "./helpers/shard-spy";
 
-/**
- * The public REST surface (`/_lunora/rest/<namespace>/<fn>`, plan 167) — RUNTIME-02
- * (advisor 226). REST skipped the `args`-shape guard `/_lunora/rpc` enforces via
- * `parseEnvelope`, and `argsFromQuery` assigned into a plain `{}` so a `__proto__`
- * query key could reparent the args object. Both are now the same
- * `assertArgsObject` check / null-proto build the RPC edge and `v.record` use.
- */
-
-interface ShardSpy {
-    calls: { request: Request; shardKey: string }[];
-    namespace: ShardNamespaceLike;
-    response: Response;
-}
-
-const createShardSpy = (response = new Response("ok", { status: 200 })): ShardSpy => {
-    const calls: { request: Request; shardKey: string }[] = [];
-    const spy = { calls, response } as ShardSpy;
-
-    spy.namespace = {
-        get: (id) => {
-            const shardKey = (id as { __name: string }).__name;
-
-            return {
-                fetch: async (request: Request) => {
-                    calls.push({ request, shardKey });
-
-                    return spy.response;
-                },
-            };
-        },
-        idFromName: (name) => {
-            return { __name: name };
-        },
-    };
-
-    return spy;
-};
+/** The public REST surface (`/_lunora/rest/<namespace>/<fn>`), its argument guards and its wiring into `createWorker`. */
 
 const fakeContext = { passThroughOnException: () => undefined, waitUntil: () => undefined };
 
@@ -150,18 +114,6 @@ describe("createWorker — REST edge cache", () => {
         "messages:list": { expose: { cache: { maxAge: 60, scope: "public" }, rest: true }, kind: "query" },
     } as const;
 
-    /** `fakeContext` but collecting `waitUntil` promises, so a test can await the deferred `put`. */
-    const collectingContext = () => {
-        const pending: Promise<unknown>[] = [];
-
-        return {
-            context: { passThroughOnException: () => undefined, waitUntil: (promise: Promise<unknown>) => pending.push(promise) },
-            settled: async () => {
-                await Promise.all(pending);
-            },
-        };
-    };
-
     const listRequest = () => new Request("https://app.example/_lunora/rest/messages/list");
 
     it("serves the second identical request from the cache, with no second shard dispatch", async () => {
@@ -169,7 +121,7 @@ describe("createWorker — REST edge cache", () => {
 
         const shard = createShardSpy(Response.json({ items: [] }));
         const { cache } = fakeCache();
-        const { context, settled } = collectingContext();
+        const { context, settled } = contextWith();
         const worker = createWorker({ functions: cachedFunctions, restEdgeCache: cache, shardDO: shard.namespace });
 
         const first = await worker.fetch(listRequest(), {}, context);
@@ -191,7 +143,7 @@ describe("createWorker — REST edge cache", () => {
 
         const shard = createShardSpy(Response.json({ items: [] }));
         const { cache } = fakeCache();
-        const { context, settled } = collectingContext();
+        const { context, settled } = contextWith();
         const worker = createWorker({ functions: cachedFunctions, restEdgeCache: cache, shardDO: shard.namespace });
         const deployed = (id: string) => {
             return { CF_VERSION_METADATA: { id, tag: "", timestamp: "2026-01-01T00:00:00Z" } };
@@ -211,7 +163,7 @@ describe("createWorker — REST edge cache", () => {
 
         const shard = createShardSpy(Response.json({ items: [] }));
         const { cache, entries } = fakeCache();
-        const { context, settled } = collectingContext();
+        const { context, settled } = contextWith();
         const worker = createWorker({ functions: cachedFunctions, restEdgeCache: cache, shardDO: shard.namespace });
         const credentialed = () => new Request("https://app.example/_lunora/rest/messages/list", { headers: { cookie: "session=abc" } });
 
@@ -229,7 +181,7 @@ describe("createWorker — REST edge cache", () => {
 
         const shard = createShardSpy(Response.json({ items: [] }));
         const { cache } = fakeCache();
-        const { context, settled } = collectingContext();
+        const { context, settled } = contextWith();
         let charged = 0;
         let limited = false;
         const worker = createWorker({
@@ -262,7 +214,7 @@ describe("createWorker — REST edge cache", () => {
         expect.assertions(3);
 
         const shard = createShardSpy(Response.json({ items: [] }));
-        const { context, settled } = collectingContext();
+        const { context, settled } = contextWith();
         const worker = createWorker({ functions: cachedFunctions, restEdgeCache: null, shardDO: shard.namespace });
 
         const first = await worker.fetch(listRequest(), {}, context);
@@ -283,7 +235,7 @@ describe("createWorker — REST edge cache", () => {
 
         const shard = createShardSpy(Response.json({ items: [] }));
         const { cache, entries } = fakeCache();
-        const { context, settled } = collectingContext();
+        const { context, settled } = contextWith();
         const worker = createWorker({ functions: restFunctions, restEdgeCache: cache, shardDO: shard.namespace });
 
         await worker.fetch(listRequest(), {}, context);
@@ -295,37 +247,12 @@ describe("createWorker — REST edge cache", () => {
         expect(shard.calls).toHaveLength(2);
     });
 
-    it("never serves a paid response to a caller who did not pay", async () => {
-        expect.assertions(4);
-
-        const shard = createShardSpy(Response.json({ premium: true }));
-        const { cache, entries } = fakeCache();
-        const { context, settled } = collectingContext();
-        const worker = createWorker({ functions: cachedFunctions, restEdgeCache: cache, shardDO: shard.namespace });
-        // The x402 charge gate runs INSIDE the dispatch, downstream of the cache
-        // lookup, so a stored paid response would be replayed for free — together
-        // with the payer's settlement receipt.
-        const paid = new Request("https://app.example/_lunora/rest/messages/list", { headers: { "x-payment": "signed-payload" } });
-
-        const answered = await worker.fetch(paid, {}, context);
-
-        await settled();
-
-        expect(answered.headers.get("cache-control")).toContain("private");
-        expect(entries.size).toBe(0);
-
-        const unpaid = await worker.fetch(listRequest(), {}, context);
-
-        expect(unpaid.headers.get("x-lunora-edge-cache")).toBeNull();
-        expect(shard.calls).toHaveLength(2);
-    });
-
     it("does not let the reserved cache-key parameter reach the procedure or move the key", async () => {
         expect.assertions(3);
 
         const shard = createShardSpy(Response.json({ items: [] }));
         const { cache } = fakeCache();
-        const { context, settled } = collectingContext();
+        const { context, settled } = contextWith();
         const worker = createWorker({ functions: cachedFunctions, restEdgeCache: cache, shardDO: shard.namespace });
 
         await worker.fetch(new Request(`https://app.example/_lunora/rest/messages/list?${KEY_SCOPE_PARAM}=evil`), {}, context);

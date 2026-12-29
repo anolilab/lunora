@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryPersistence } from "../src/persistence";
-import { createSocketHarness, fnRef, jsonResponse, settle } from "./lib/harness";
+import { createQueueingClient, fnRef, jsonResponse, settle } from "./lib/harness";
 
 describe("batched replay of a body that is not an envelope", () => {
     afterEach(() => {
@@ -39,17 +38,7 @@ describe("batched replay of a body that is not an envelope", () => {
                 }),
             });
         });
-        const { sockets, WebSocket } = createSocketHarness();
-        const client = new LunoraClient({
-            fetch: fetchImpl,
-            heartbeatIntervalMs: 0,
-            offlineQueue: { queueBeforeFirstConnect: true },
-            persistence: createInMemoryPersistence(),
-            url: "http://app.test",
-            WebSocket,
-        });
-
-        client.subscribe(fnRef("todos.list"), {}, () => undefined);
+        const { client, sockets } = createQueueingClient(createInMemoryPersistence(), undefined, fetchImpl);
 
         const writes = [client.mutation(fnRef("todos.set"), { text: "w0" }), client.mutation(fnRef("todos.set"), { text: "w1" })];
 

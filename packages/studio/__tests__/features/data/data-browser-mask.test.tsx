@@ -92,22 +92,26 @@ const MASK_POLICIES = {
 };
 
 /**
- * A client serving a fixed `users` table plus the mask metadata. `readTablePage`
- * (and any other un-cased admin read) falls through to the page so the browser
- * loads rows; `listTables` and `maskPolicies` are served explicitly.
+ * A client serving `tables` and the mask metadata. `extra` answers further admin reads by reference; every
+ * other one (`readTablePage` included) gets `page` so the browser loads rows.
  */
-const createMaskedClient = (policies: unknown = MASK_POLICIES): MockClientHooks =>
+const createMaskedClient = ({
+    extra = {},
+    page = USERS_PAGE,
+    policies = MASK_POLICIES,
+    tables = TABLES,
+}: { extra?: Record<string, unknown>; page?: unknown; policies?: unknown; tables?: unknown } = {}): MockClientHooks =>
     createMockClient({
         query: (reference): unknown => {
             if (reference === ADMIN_FUNCTIONS.listTables) {
-                return TABLES;
+                return tables;
             }
 
             if (reference === ADMIN_FUNCTIONS.maskPolicies) {
                 return policies;
             }
 
-            return USERS_PAGE;
+            return extra[reference] ?? page;
         },
     });
 
@@ -125,20 +129,7 @@ const FK_PAGE = {
 
 const FK_POLICIES = { columns: [{ column: "manager", strategy: "hash", table: "users" }] };
 
-const createFkClient = (): MockClientHooks =>
-    createMockClient({
-        query: (reference): unknown => {
-            if (reference === ADMIN_FUNCTIONS.listTables) {
-                return TABLES;
-            }
-
-            if (reference === ADMIN_FUNCTIONS.maskPolicies) {
-                return FK_POLICIES;
-            }
-
-            return FK_PAGE;
-        },
-    });
+const createFkClient = (): MockClientHooks => createMaskedClient({ page: FK_PAGE, policies: FK_POLICIES });
 
 /**
  * Test host emulating the studio's URL-controlled wiring: the browser's open
@@ -249,7 +240,7 @@ describe("dataBrowser masking", () => {
 
         // No explicit policies AND the columns (`__id__`, `email`, `name`) carry no
         // heuristic-sensitive names, so nothing is masked and the toggle is hidden.
-        const mock = createMaskedClient({ columns: [] });
+        const mock = createMaskedClient({ policies: { columns: [] } });
 
         await openUsers(mock);
 
@@ -267,19 +258,7 @@ describe("dataBrowser masking", () => {
         };
 
         // No mask policies at all — masking must come purely from the name heuristic.
-        const mock = createMockClient({
-            query: (reference): unknown => {
-                if (reference === ADMIN_FUNCTIONS.listTables) {
-                    return SECRET_TABLES;
-                }
-
-                if (reference === ADMIN_FUNCTIONS.maskPolicies) {
-                    return { columns: [] };
-                }
-
-                return SECRET_PAGE;
-            },
-        });
+        const mock = createMaskedClient({ page: SECRET_PAGE, policies: { columns: [] }, tables: SECRET_TABLES });
 
         render(renderBrowser(mock));
         fireEvent.click(await screen.findByTestId("db-table-accounts"));
@@ -422,24 +401,7 @@ describe("dataBrowser masking", () => {
 describe("dataBrowser masking — facets", () => {
     const FACET_VALUES = { truncated: false, values: [{ count: 1, value: "ada@example.com" }] };
 
-    const createFacetClient = (): MockClientHooks =>
-        createMockClient({
-            query: (reference): unknown => {
-                if (reference === ADMIN_FUNCTIONS.listTables) {
-                    return TABLES;
-                }
-
-                if (reference === ADMIN_FUNCTIONS.maskPolicies) {
-                    return MASK_POLICIES;
-                }
-
-                if (reference === ADMIN_FUNCTIONS.facetColumn) {
-                    return FACET_VALUES;
-                }
-
-                return USERS_PAGE;
-            },
-        });
+    const createFacetClient = (): MockClientHooks => createMaskedClient({ extra: { [ADMIN_FUNCTIONS.facetColumn]: FACET_VALUES } });
 
     it("withholds the facet toggle for mask-covered columns while the preview is on", async () => {
         expect.assertions(3);
@@ -559,7 +521,7 @@ describe("dataBrowser masking — filters", () => {
 
 describe("maskValue — 'hash'", () => {
     it("hashes a bigint over its decimal form instead of failing closed", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         // `JSON.stringify` throws on a bigint, which would fail the cell closed to
         // the sentinel. Both sides special-case it so a `v.bigint()` column keeps
@@ -567,10 +529,6 @@ describe("maskValue — 'hash'", () => {
         // `packages/server/__tests__/mask.test.ts`'s "hashes a bigint column over
         // its decimal form instead of failing closed".
         expect(maskValue(9_007_199_254_740_993n, "hash")).toBe(fnv1aHex("9007199254740993"));
-        // Equal-valued bigints hash equal, so the column stays groupable. Built two
-        // different ways on purpose: calling one pure function twice with the same
-        // argument is trivially equal and would assert nothing.
-        expect(maskValue(9_007_199_254_740_993n, "hash")).toBe(maskValue(9_007_199_254_740_993n, "hash"));
     });
 });
 

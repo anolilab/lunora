@@ -28,6 +28,60 @@ const recordDevServer = (state: Record<string, unknown> = {}): void => {
 
 const textOf = (result: { content: { text: string }[] }): string => result.content.map((part) => part.text).join("");
 
+/** Serve `--functions` against `workdir`, exposing the ready line, the first tool-list change and the server's close. */
+const startWatchedFunctionsServer = () => {
+    let markReady: () => void = () => undefined;
+    const ready = new Promise<void>((resolve) => {
+        markReady = resolve;
+    });
+    let announce: () => void = () => undefined;
+    const announced = new Promise<void>((resolve) => {
+        announce = resolve;
+    });
+    let close: () => void = () => undefined;
+    const connect = vi.fn<(options: FunctionMcpServerOptions) => Promise<ClosableServer>>(async () => {
+        const server: ClosableServer = {
+            sendToolListChanged: async () => {
+                announce();
+            },
+        };
+
+        Object.defineProperty(server, "onclose", {
+            set(handler: () => void) {
+                close = handler;
+            },
+        });
+
+        return server;
+    });
+
+    const serving = runMcpServe(
+        {
+            cwd: workdir,
+            functions: true,
+            url: "http://localhost:8787",
+            version: "1.0.0",
+            writeError: (message) => {
+                if (message.includes("ready")) {
+                    markReady();
+                }
+            },
+        },
+        undefined,
+        connect,
+    );
+
+    return {
+        announced,
+        closeServer: () => {
+            close();
+        },
+        connect,
+        ready,
+        serving,
+    };
+};
+
 /**
  * A connected server that closes as soon as the command starts serving, so a
  * test asserting startup behaviour doesn't block on the (real) wait-for-close.
@@ -282,46 +336,7 @@ describe("lunora mcp serve", () => {
             mkdirSync(join(workdir, "lunora", "_generated"), { recursive: true });
             writeFileSync(specPath, JSON.stringify({ methods: [] }), "utf8");
 
-            let markReady: () => void = () => undefined;
-            const ready = new Promise<void>((resolve) => {
-                markReady = resolve;
-            });
-            let announce: () => void = () => undefined;
-            const announced = new Promise<void>((resolve) => {
-                announce = resolve;
-            });
-            let closeServer: () => void = () => undefined;
-            const connect = vi.fn<(options: FunctionMcpServerOptions) => Promise<ClosableServer>>(async () => {
-                const server: ClosableServer = {
-                    sendToolListChanged: async () => {
-                        announce();
-                    },
-                };
-
-                Object.defineProperty(server, "onclose", {
-                    set(handler: () => void) {
-                        closeServer = handler;
-                    },
-                });
-
-                return server;
-            });
-
-            const serving = runMcpServe(
-                {
-                    cwd: workdir,
-                    functions: true,
-                    url: "http://localhost:8787",
-                    version: "1.0.0",
-                    writeError: (message) => {
-                        if (message.includes("ready")) {
-                            markReady();
-                        }
-                    },
-                },
-                undefined,
-                connect,
-            );
+            const { announced, closeServer, connect, ready, serving } = startWatchedFunctionsServer();
 
             // The watcher is set up right after the ready line, so a rewrite past it is seen.
             await ready;
@@ -342,46 +357,7 @@ describe("lunora mcp serve", () => {
 
             const specPath = join(workdir, "lunora", "_generated", "openrpc.json");
 
-            let markReady: () => void = () => undefined;
-            const ready = new Promise<void>((resolve) => {
-                markReady = resolve;
-            });
-            let announce: () => void = () => undefined;
-            const announced = new Promise<void>((resolve) => {
-                announce = resolve;
-            });
-            let closeServer: () => void = () => undefined;
-            const connect = vi.fn<(options: FunctionMcpServerOptions) => Promise<ClosableServer>>(async () => {
-                const server: ClosableServer = {
-                    sendToolListChanged: async () => {
-                        announce();
-                    },
-                };
-
-                Object.defineProperty(server, "onclose", {
-                    set(handler: () => void) {
-                        closeServer = handler;
-                    },
-                });
-
-                return server;
-            });
-
-            const serving = runMcpServe(
-                {
-                    cwd: workdir,
-                    functions: true,
-                    url: "http://localhost:8787",
-                    version: "1.0.0",
-                    writeError: (message) => {
-                        if (message.includes("ready")) {
-                            markReady();
-                        }
-                    },
-                },
-                undefined,
-                connect,
-            );
+            const { announced, closeServer, connect, ready, serving } = startWatchedFunctionsServer();
 
             await ready;
             await editUntil(announced, () => {
@@ -403,46 +379,7 @@ describe("lunora mcp serve", () => {
             mkdirSync(join(workdir, "lunora", "_generated"), { recursive: true });
             writeFileSync(specPath, JSON.stringify({ methods: [{ name: "notes:list" }] }), "utf8");
 
-            let markReady: () => void = () => undefined;
-            const ready = new Promise<void>((resolve) => {
-                markReady = resolve;
-            });
-            let announce: () => void = () => undefined;
-            const announced = new Promise<void>((resolve) => {
-                announce = resolve;
-            });
-            let closeServer: () => void = () => undefined;
-            const connect = vi.fn<(options: FunctionMcpServerOptions) => Promise<ClosableServer>>(async () => {
-                const server: ClosableServer = {
-                    sendToolListChanged: async () => {
-                        announce();
-                    },
-                };
-
-                Object.defineProperty(server, "onclose", {
-                    set(handler: () => void) {
-                        closeServer = handler;
-                    },
-                });
-
-                return server;
-            });
-
-            const serving = runMcpServe(
-                {
-                    cwd: workdir,
-                    functions: true,
-                    url: "http://localhost:8787",
-                    version: "1.0.0",
-                    writeError: (message) => {
-                        if (message.includes("ready")) {
-                            markReady();
-                        }
-                    },
-                },
-                undefined,
-                connect,
-            );
+            const { announced, closeServer, connect, ready, serving } = startWatchedFunctionsServer();
 
             await ready;
             rmSync(specPath);

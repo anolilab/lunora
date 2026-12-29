@@ -303,13 +303,6 @@ const { internalMutation, mutation, query } = initLunora.dataModel().create();
  * / sweep functions — wired to a single TTL. Re-export `component.functions`
  * from your `lunora/` module so codegen exposes them, and `.extend(component.
  * extension)` to merge the table.
- *
- * Deviations from the brief: `sweep` is shipped as an **internal** mutation
- * (callable only server-side, e.g. from a cron) since hard-deletes shouldn't be
- * client triggered. `listPresent` stays a plain public query so the client can
- * subscribe to it.
- * @param options presence configuration (TTL, tenant policy).
- * @returns a component bundling the extension and the presence functions.
  */
 const definePresence = (options: DefinePresenceOptions = {}): PresenceComponent => {
     const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
@@ -372,11 +365,9 @@ const definePresence = (options: DefinePresenceOptions = {}): PresenceComponent 
 
             // Self-reaping: each heartbeat reclaims a few of its room's aged-out
             // rows so the table stays bounded without the app scheduling `sweep`.
-            // The reap cutoff sits a full max(grace, ttl) window behind the
-            // visibility cutoff (`now - ttlMs`), so a row the read-time filter
-            // could still show — or that a grace-window reconnect could revive —
-            // is never deleted.
-            const reapCutoff = lastSeen - ttlMs - Math.max(disconnectGraceMs, ttlMs);
+            // The reap sits a full TTL behind the visibility cutoff (`now - ttlMs`), so a row still
+            // visible, or revivable within the grace window (at most `ttlMs`), is never deleted.
+            const reapCutoff = lastSeen - 2 * ttlMs;
             const oldest = await context.db
                 .query(PRESENCE_TABLE)
                 .withIndex("byTenantRoomLastSeen", (q) => q.eq("tenantId", tenantId).eq("roomId", args.roomId))

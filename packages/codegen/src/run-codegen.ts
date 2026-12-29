@@ -116,13 +116,6 @@ const isTimingEnabled = (): boolean => {
 };
 
 /**
- * Normalise a path to POSIX (forward-slash) separators. ts-morph's
- * `SourceFile.getFilePath()` always returns forward slashes regardless of
- * platform, so any path compared against it must be normalised first or the
- * comparison silently fails on Windows.
- */
-
-/**
  * Fail closed (plan 208, Phase 1) when a `defineShape` replicates a table any
  * `.use(mask(...))` chain masks a column on. A shape runs no procedure, so
  * `.use(mask(...))` never executes for its membership reads — without this
@@ -675,14 +668,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     // A webhook export sink filtering on a table the schema lacks acknowledges every batch and moves its cursor past unsent rows.
     assertExportFilterTablesExist(schema, discoverWebhookFilterTables(project, lunoraDirectory));
 
-    // Fail closed (plan 208, Phase 1): a `defineShape` runs no procedure, so
-    // masking never applies to its replicated rows — reject the combination
-    // before it ships rather than replicate a masked column raw. Unconditional
-    // (not gated behind `lint`), unlike the advisories below. Also covers the
-    // two cases codegen can't prove safe rather than prove unsafe — a shape's
-    // non-literal `table` and a mask() call's non-literal `policies` — see
-    // eslint-disable-next-line no-secrets/no-secrets -- false positive: this is a function name referenced in a comment, not a secret.
-    // `discoverMaskHasNonLiteralPolicy` and `assertNoMaskedShapeTable`'s docblock.
+    // Unconditional, not gated on `lint`: see `assertNoMaskedShapeTable`.
     assertNoMaskedShapeTable(shapes, maskMetadata, discoverMaskHasNonLiteralPolicy(project, lunoraDirectory));
 
     // Statically-discovered `ctx.flags.<type>("key")` reads — the generated
@@ -699,10 +685,11 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     const vectorStoreSupported = platformGate.signals.vectorStore !== false;
     // Judged on the matrix, not the usage: the builder method is emitted whether
     // or not the app calls it, so a host that cannot back it withholds it anyway.
-    const deliveryAuthorizationSupported = platformFeatureAvailable(resolveCodegenTarget(options.projectRoot, options.target), "deliveryAuthorization");
-    const schedulerInstancesSupported = platformFeatureAvailable(resolveCodegenTarget(options.projectRoot, options.target), "schedulerInstances");
+    const target = resolveCodegenTarget(options.projectRoot, options.target);
+    const deliveryAuthorizationSupported = platformFeatureAvailable(target, "deliveryAuthorization");
+    const schedulerInstancesSupported = platformFeatureAvailable(target, "schedulerInstances");
     // Workers Static Assets exist on Cloudflare only; Node and celld keep the documents as modules.
-    const studioAssets = resolveCodegenTarget(options.projectRoot, options.target) === "cloudflare" ? options.studioAssets : undefined;
+    const studioAssets = target === "cloudflare" ? options.studioAssets : undefined;
 
     // Which optional features the studio should show a nav page for.
     // `buildStudioFeatures` OR's the code-usage flags with the schema/project
@@ -730,7 +717,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         storageColumnCount: Object.keys(buildStorageColumns(schema)).length,
         storageRuleCount: storageRulesMetadata.rules.length,
         vectorIndexCount: schema.vectorIndexes.length,
-        target: resolveCodegenTarget(options.projectRoot, options.target),
+        target,
         vectorStoreSupported,
         workflowCount: workflows.length,
     });
@@ -755,10 +742,6 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         schema,
         migrations.map((migration) => migration.id),
     );
-    // The SAME snapshot is threaded into the emitted shard so the DO records it
-    // in its `__lunora_schema_history` ledger on cold start (plan 200). One
-    // builder feeds both the deploy gate and the Studio's schema history, so the
-    // two can never describe different shapes.
     // The literal-only read of each exported `defineLiveStream`. Not gated on the platform verdict: the typed references are
     // client-side data with no host dependency, so a user module importing `_generated/live.ts` keeps resolving. Only the shard's
     // publish check and `ctx.live` follow the verdict (`liveStreams` below).
@@ -811,6 +794,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         queues,
         rlsMetadata,
         schema,
+        // The same snapshot the deploy gate diffs, so the shard's ledger and the gate never describe different shapes.
         schemaSnapshot,
         shapes,
         serviceIdentity,
@@ -834,7 +818,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     const liveContent = emitLive(liveStreams, useUmbrella);
     const cronsContent = emitCrons(crons);
     const schedulerContent = emitScheduler(studioFeatures.scheduler);
-    const adminRevocationGate = gateAdminTokenRevocation(resolveCodegenTarget(options.projectRoot, options.target));
+    const adminRevocationGate = gateAdminTokenRevocation(target);
     const adminRevocationsContent = adminRevocationGate.supported ? emitAdminRevocations(useUmbrella) : "";
     const shardRegistryContent = emitShardRegistry(schema.tables, useUmbrella, schema.jurisdiction);
     const durableObjectsContent = readMergeDurableObjects(options.projectRoot) ? emitDurableObjects(useUmbrella) : "";
@@ -863,10 +847,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     // `createWorker` options. Lives in generated code (not the dependency-free
     // `@lunora/runtime`) so it can import the add-on packages the app installed.
     const hasD1Global = schema.tables.some((table) => isD1GlobalTable(table));
-    const authModuleContent = emitAuthModule(
-        dependencies.has("@lunora/auth"),
-        schema.tables.some((table) => isD1GlobalTable(table)),
-    );
+    const authModuleContent = emitAuthModule(dependencies.has("@lunora/auth"), hasD1Global);
     const appContent = emitApp({
         agentWorkflows: agents.map((agent) => agent.className),
         // Forwarded to the object route and the D1 resolver, which pick the same
@@ -925,10 +906,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         // it writes to are emitted together or not at all.
         hasSourcedTables: schema.tables.some((table) => table.externalSource !== undefined),
         hasStorage: studioFeatures.storage,
-        // The gate's verdict, on the same convention `emitServer`/`emitShard`
-        // take it: the emitter AND's it with the declaration itself. This call
-        // site used to pass the CONJUNCTION under the same prop name, so the one
-        // flag meant two different things depending on which emitter read it.
+        // The gate's verdict alone, as `emitServer`/`emitShard` take it: the emitter AND's it with the declaration.
         hasDeliveryAuthorization: deliveryAuthorizationSupported,
         hasSchedulerInstances: schedulerInstancesSupported,
         hasVectors: vectorStoreSupported,
@@ -1002,11 +980,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     const schemaSnapshotPath = join(lunoraDirectory, SCHEMA_SNAPSHOT_FILENAME);
     const schemaSnapshotExists = existsSync(schemaSnapshotPath);
 
-    // The `_generated/` files this run emits, in write order. Which files those
-    // are depends on the project (conditional features, `apiSpec`), so it is
-    // recorded here rather than restated by each caller — the CLI used to print
-    // a hardcoded three-file list that had been wrong since the fourth file was
-    // added, and nothing could have caught it.
+    // The `_generated/` files this run emits, in write order. Which ones depends on the project, so callers read this list.
     const writtenFiles = options.dryRun
         ? []
         : writeGeneratedFiles(outputDirectory, [

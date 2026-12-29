@@ -16,15 +16,11 @@
  * Durable Object, and every non-`fetch` entrypoint — in one deploy. Same shape
  * as the Nuxt template's root `worker.ts`.
  *
- * Why it composes rather than re-exporting Nitro's `default`: Nitro's handler
- * DOES export `scheduled` / `queue` / `email`, but each only fires the matching
- * `cloudflare:*` Nitro hook, and nothing registers a listener for one. Lunora's
- * `scheduled` (crons), `queue` (`defineQueue` consumers) and `email` (inbound
- * mail) therefore never ran — while `lunora deploy` provisions the matching
- * `triggers.crons` / queue consumer from the same codegen discovery, so the
- * trigger existed and fired into an empty hook: no error, no invocation, a cron
- * that silently never runs. Both sides are chained here so a Nitro plugin
- * listening on those hooks keeps working.
+ * Why it composes rather than re-exporting Nitro's `default`: Nitro's
+ * `scheduled` / `queue` / `email` only fire `cloudflare:*` hooks that nothing
+ * registers, so Lunora's crons, queue consumers and inbound mail would silently
+ * never run. Both sides are chained here so a Nitro plugin listening on those
+ * hooks keeps working.
  *
  * The `.mjs` extension on the Nitro import is required: it's a real emitted file
  * (not TS source), and wrangler/esbuild — not the bundler-resolution TS config —

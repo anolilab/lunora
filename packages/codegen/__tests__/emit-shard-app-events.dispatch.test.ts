@@ -14,6 +14,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it } from "vitest";
 
+import { sqliteExec, sqliteTransaction } from "./_helpers/sqlite-host";
 import { createShardDO } from "./fixtures/app-events/lunora/_generated/shard";
 
 interface ScheduledJob {
@@ -38,11 +39,7 @@ const buildContextOf = (shard: Shard): BuildContext => {
 
 const createHarness = (): { scheduled: ScheduledJob[]; shard: Shard } => {
     const database = new DatabaseSync(":memory:");
-    const run = (query: string, ...parameters: unknown[]): unknown => {
-        const rows = database.prepare(query).all(...(parameters as never[])) as unknown[];
-
-        return { one: () => rows[0], toArray: () => rows, [Symbol.iterator]: () => rows[Symbol.iterator]() };
-    };
+    const run = sqliteExec(database);
     const scheduled: ScheduledJob[] = [];
     const accept = async (target: unknown, args: Record<string, unknown>, options?: { id?: string }): Promise<string> => {
         scheduled.push({ args, target });
@@ -68,21 +65,7 @@ const createHarness = (): { scheduled: ScheduledJob[]; shard: Shard } => {
         storage: {
             setAlarm: async (): Promise<void> => undefined,
             sql: { exec: run },
-            transaction: async <R>(closure: () => Promise<R>): Promise<R> => {
-                run("BEGIN");
-
-                try {
-                    const result = await closure();
-
-                    run("COMMIT");
-
-                    return result;
-                } catch (error) {
-                    run("ROLLBACK");
-
-                    throw error;
-                }
-            },
+            transaction: sqliteTransaction(run),
         },
     };
     const shard = new (ShardClass as unknown as new (state: unknown, env: unknown) => Shard)(state, {});

@@ -262,22 +262,7 @@ describe("backfillVectorIndexes", () => {
         expect(vectors.store.size).toBe(PRE_EXISTING - VECTOR_BACKFILL_PAGE_ROWS);
     });
 
-    it("holds the cursor on a 5xx for as many calls as it takes, never skipping the page", async () => {
-        expect.assertions(2);
-
-        const { run } = await deploy(PRE_EXISTING, { bodyOf: (index) => (index < VECTOR_BACKFILL_PAGE_ROWS ? "http 503" : `body ${String(index)}`) });
-        const outcomes = [];
-
-        for (let call = 0; call < 5; call += 1) {
-            // eslint-disable-next-line no-await-in-loop -- consecutive calls, as an operator retries
-            outcomes.push(await run({ maxPages: 10 }));
-        }
-
-        expect(outcomes.filter((outcome) => outcome.error !== undefined)).toHaveLength(5);
-        expect(outcomes.reduce((total, outcome) => total + outcome.rows, 0)).toBe(0);
-    });
-
-    it.each([401, 403])("holds the cursor on a %i, which is the shared credential failing, not the rows", async (status) => {
+    it.each([503, 401, 403])("holds the cursor on a %i, which is the service or shared credential failing, not the rows", async (status) => {
         expect.assertions(2);
 
         const { run } = await deploy(PRE_EXISTING, {
@@ -285,13 +270,13 @@ describe("backfillVectorIndexes", () => {
         });
         const outcomes = [];
 
-        for (let call = 0; call < 4; call += 1) {
+        for (let call = 0; call < 5; call += 1) {
             // eslint-disable-next-line no-await-in-loop -- consecutive calls, as an operator retries
             outcomes.push(await run({ maxPages: 10 }));
         }
 
-        // Never written off: four calls, four errors, nothing recorded as failed or walked.
-        expect(outcomes.filter((outcome) => outcome.error !== undefined)).toHaveLength(4);
+        // Never written off: five calls, five errors, nothing recorded as failed or walked.
+        expect(outcomes.filter((outcome) => outcome.error !== undefined)).toHaveLength(5);
         expect(outcomes.reduce((total, outcome) => total + outcome.failed + outcome.rows, 0)).toBe(0);
     });
 

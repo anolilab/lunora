@@ -1,7 +1,9 @@
 import { decodeWire } from "@lunora/wire";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
+import type { HarnessSocket } from "./lib/harness";
+import { createSocketHarness } from "./lib/harness";
 
 /**
  * Phase 6 — the client half of the poke protocol. `subscribeShape` sends a
@@ -11,77 +13,9 @@ import { LunoraClient } from "../src/lunora-client";
  * a live membership diff, and a reconnect-resume.
  */
 
-interface MockSocket {
-    addEventListener: (type: string, listener: (event?: unknown) => void) => void;
-    close: () => void;
-    open: () => void;
-    readyState: number;
-    receive: (payload: unknown) => void;
-    send: (data: string) => void;
-    sent: string[];
-    triggerClose: () => void;
-    url: string;
-}
+const { sockets, WebSocket } = createSocketHarness({ emitCloseOnClose: true });
 
-const sockets: MockSocket[] = [];
-
-const createMockWebSocket = (): typeof WebSocket => {
-    class WS {
-        public readonly url: string;
-
-        public readyState = 0;
-
-        public sent: string[] = [];
-
-        private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-        public constructor(url: string) {
-            this.url = url;
-            sockets.push(this);
-        }
-
-        public addEventListener(type: string, listener: (event?: unknown) => void): void {
-            const existing = this.listeners.get(type) ?? [];
-
-            existing.push(listener);
-            this.listeners.set(type, existing);
-        }
-
-        public open(): void {
-            this.readyState = 1;
-            this.dispatch("open");
-        }
-
-        public receive(payload: unknown): void {
-            const data = typeof payload === "string" ? payload : JSON.stringify(payload);
-
-            this.dispatch("message", { data });
-        }
-
-        public triggerClose(): void {
-            this.readyState = 3;
-            this.dispatch("close");
-        }
-
-        public send(data: string): void {
-            this.sent.push(data);
-        }
-
-        public close(): void {
-            this.triggerClose();
-        }
-
-        private dispatch(type: string, event?: unknown): void {
-            for (const listener of this.listeners.get(type) ?? []) {
-                listener(event);
-            }
-        }
-    }
-
-    return WS as unknown as typeof WebSocket;
-};
-
-const latestSocket = (): MockSocket => {
+const latestSocket = (): HarnessSocket => {
     const last = sockets.at(-1);
 
     if (!last) {
@@ -91,24 +25,13 @@ const latestSocket = (): MockSocket => {
     return last;
 };
 
-/** Parsed control frames a socket sent, excluding the `connect` envelope + keepalive pings. */
-const frames = (socket: MockSocket): { [key: string]: unknown; type: string }[] =>
-    socket.sent
-        .filter((raw) => raw !== "lunora-ping")
-        .map((raw) => JSON.parse(raw) as { type: string })
-        .filter((frame) => frame.type !== "connect");
-
 const makeClient = (): LunoraClient =>
     new LunoraClient({
         url: "https://app.example",
-        WebSocket: createMockWebSocket(),
+        WebSocket,
     });
 
 describe("lunoraClient subscribeShape", () => {
-    beforeEach(() => {
-        vi.useRealTimers();
-    });
-
     afterEach(() => {
         vi.useRealTimers();
         sockets.length = 0;
@@ -127,7 +50,7 @@ describe("lunoraClient subscribeShape", () => {
         socket.open();
 
         // The shape_subscribe envelope went out on open (cold — no resume cursor).
-        const subscribe = frames(socket).find((frame) => frame.type === "shape_subscribe");
+        const subscribe = socket.frames().find((frame) => frame.type === "shape_subscribe");
 
         expect(subscribe).toMatchObject({ shape: { args: { channelId: "c1" }, name: "messagesByChannel" }, type: "shape_subscribe" });
 
@@ -174,7 +97,7 @@ describe("lunoraClient subscribeShape", () => {
         const socket = latestSocket();
 
         socket.open();
-        const shapeId = frames(socket).find((frame) => frame.type === "shape_subscribe")?.id as string;
+        const shapeId = socket.frames().find((frame) => frame.type === "shape_subscribe")?.id as string;
 
         // A poke whose part carries this client's echoed `lastMutationId`,
         // committed at op-log checkpoint 5.
@@ -203,7 +126,7 @@ describe("lunoraClient subscribeShape", () => {
         const socket = latestSocket();
 
         socket.open();
-        const shapeId = frames(socket).find((frame) => frame.type === "shape_subscribe")?.id as string;
+        const shapeId = socket.frames().find((frame) => frame.type === "shape_subscribe")?.id as string;
 
         // A pokePart/pokeEnd with no opening pokeStart must be ignored.
         socket.receive({ pokeId: "orphan", rowsPatch: [{ key: "x", op: "insert", table: "t", value: { _id: "x" } }], shapeId, type: "pokePart" });
@@ -225,7 +148,7 @@ describe("lunoraClient subscribeShape", () => {
         const socket = latestSocket();
 
         socket.open();
-        const shapeId = frames(socket).find((frame) => frame.type === "shape_subscribe")?.id as string;
+        const shapeId = socket.frames().find((frame) => frame.type === "shape_subscribe")?.id as string;
 
         // Seed a valid row at checkpoint 5.
         socket.receive({ epoch: "e1", pokeId: "seed", type: "pokeStart" });
@@ -255,7 +178,7 @@ describe("lunoraClient subscribeShape", () => {
 
         resumed.open();
 
-        expect(frames(resumed).find((frame) => frame.type === "shape_subscribe")).toMatchObject({ sinceCheckpoint: 5, sinceEpoch: "e1" });
+        expect(resumed.frames().find((frame) => frame.type === "shape_subscribe")).toMatchObject({ sinceCheckpoint: 5, sinceEpoch: "e1" });
     });
 
     it("echoes the signature the shard sent with the checkpoint, and only that one", () => {
@@ -270,7 +193,7 @@ describe("lunoraClient subscribeShape", () => {
         const first = latestSocket();
 
         first.open();
-        const shapeId = frames(first).find((frame) => frame.type === "shape_subscribe")?.id as string;
+        const shapeId = first.frames().find((frame) => frame.type === "shape_subscribe")?.id as string;
 
         first.receive({ epoch: "e1", pokeId: "p1", type: "pokeStart" });
         first.receive({ checkpointSig: "sig-7", pokeId: "p1", rowsPatch: [], shapeId, type: "pokePart" });
@@ -283,7 +206,7 @@ describe("lunoraClient subscribeShape", () => {
 
         second.open();
 
-        expect(frames(second).find((frame) => frame.type === "shape_subscribe")).toMatchObject({
+        expect(second.frames().find((frame) => frame.type === "shape_subscribe")).toMatchObject({
             sinceCheckpoint: 7,
             sinceCheckpointSig: "sig-7",
             sinceEpoch: "e1",
@@ -302,7 +225,7 @@ describe("lunoraClient subscribeShape", () => {
 
         third.open();
 
-        const resume = frames(third).find((frame) => frame.type === "shape_subscribe");
+        const resume = third.frames().find((frame) => frame.type === "shape_subscribe");
 
         expect(resume).toMatchObject({ sinceCheckpoint: 9, sinceEpoch: "e1" });
         expect(resume).not.toHaveProperty("sinceCheckpointSig");
@@ -322,7 +245,7 @@ describe("lunoraClient subscribeShape", () => {
         const first = latestSocket();
 
         first.open();
-        const shapeId = frames(first).find((frame) => frame.type === "shape_subscribe")?.id as string;
+        const shapeId = first.frames().find((frame) => frame.type === "shape_subscribe")?.id as string;
 
         first.receive({ epoch: "e1", pokeId: "p1", type: "pokeStart" });
         first.receive({ pokeId: "p1", rowsPatch: [{ key: "m1", op: "insert", table: "messages", value: { _id: "m1" } }], shapeId, type: "pokePart" });
@@ -338,7 +261,7 @@ describe("lunoraClient subscribeShape", () => {
         second.open();
 
         // The resumed subscribe carries the checkpoint + epoch we last applied.
-        const resume = frames(second).find((frame) => frame.type === "shape_subscribe");
+        const resume = second.frames().find((frame) => frame.type === "shape_subscribe");
 
         expect(resume).toMatchObject({ sinceCheckpoint: 7, sinceEpoch: "e1" });
     });
@@ -350,15 +273,14 @@ describe("lunoraClient subscribeShape", () => {
 
         const client = makeClient();
 
-        // Pre-change the frame's JSON.stringify threw on the bigint. Now the
-        // args ride in tagged wire form; the shard decodes them at entry.
+        // The args ride in tagged wire form; the shard decodes them at entry.
         client.subscribeShape({ args: { at: new Date(5000), since: 123n }, name: "messagesSince" }, () => undefined);
 
         const socket = latestSocket();
 
         socket.open();
 
-        const subscribe = frames(socket).find((frame) => frame.type === "shape_subscribe");
+        const subscribe = socket.frames().find((frame) => frame.type === "shape_subscribe");
 
         expect(decodeWire((subscribe?.shape as { args: unknown }).args)).toStrictEqual({ at: new Date(5000), since: 123n });
 
@@ -370,7 +292,7 @@ describe("lunoraClient subscribeShape", () => {
 
         second.open();
 
-        const resent = frames(second).find((frame) => frame.type === "shape_subscribe");
+        const resent = second.frames().find((frame) => frame.type === "shape_subscribe");
 
         expect(decodeWire((resent?.shape as { args: unknown }).args)).toStrictEqual({ at: new Date(5000), since: 123n });
 

@@ -2,11 +2,6 @@
  * Serving a stored R2 object over HTTP: `Range`/206, `ETag`, digest headers, and
  * the response hardening that keeps an uploaded byte stream from executing on
  * the serving origin.
- *
- * Split out of `http.ts`, which owns the typed route builder and the SSE
- * handler — this half shares nothing with those beyond
- * {@link isSafeHeaderValue}. `serveStorageObject` and its public types are
- * re-exported from the package barrel, so the public surface is unchanged.
  */
 import { isSafeHeaderValue } from "./http";
 

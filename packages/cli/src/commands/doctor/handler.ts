@@ -40,13 +40,12 @@ import { checkDurableObjectBudget } from "../../util/durable-object-budget";
 import effectiveEnvironment from "../../util/effective-environment";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
-import type { OutputFormat } from "../../util/output-format";
 import isInsideDirectory from "../../util/path-containment";
 import { createMetadataIndexArgs, metadataTypeFor } from "../../util/vectorize-metadata";
 import checkAi from "./ai-checks";
 import checkCimdFetchFlag from "./cimd-checks";
 import { checkCloudflareToken } from "./cloudflare-token-checks";
-import { applyDoctorFixes, d1IdVariable, isD1PlaceholderId, isUnfinishedD1Id, suppliedD1Id } from "./fix";
+import { applyDoctorFixes, d1IdVariable, isUnfinishedD1Id, suppliedD1Id } from "./fix";
 import type { DoctorOptions } from "./index";
 import checkObservabilitySampling from "./observability-checks";
 import checkQueryStringRedaction from "./observability-redaction-checks";
@@ -223,12 +222,8 @@ const checkWrangler = (
         return;
     }
 
-    // The FS-AWARE validator, not `validateWranglerConfig`. Doctor read the pure
-    // one, which cannot see the worker entry — so the check that cross-checks
-    // every declared Durable Object / Workflow `class_name` against the entry's
-    // exports never ran here, and `doctor` gave a clean bill of health to a tree
-    // `wrangler` refuses to bundle. Its own `declared-export-missing` check
-    // covers containers/workflows/agents off inference, and stopped there.
+    // The FS-aware validator: unlike `validateWranglerConfig`, it cross-checks every declared Durable Object / Workflow
+    // `class_name` against the worker entry's exports.
     const { report } = validateWranglerProject({ cache, projectRoot: cwd, schemaDir: schemaDirectory });
 
     // Its OWN code, not `declared-export-missing`. That one is emitted from
@@ -460,7 +455,7 @@ const d1Label = (database: D1Declaration): string => (typeof database.binding ==
 const isBlockingPlaceholder = (database: D1Declaration, celld: boolean): boolean => {
     const databaseId = typeof database.database_id === "string" ? database.database_id : "";
 
-    return celld ? isUnfinishedD1Id(databaseId) && !isD1ReconcilePlaceholderId(databaseId) : isD1PlaceholderId(databaseId);
+    return celld ? isUnfinishedD1Id(databaseId) && !isD1ReconcilePlaceholderId(databaseId) : isUnfinishedD1Id(databaseId);
 };
 
 /**
@@ -1176,7 +1171,7 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
     checkStaleProjectConfig(cwd, findings);
     checkCliShadow(cwd, options.executablePath ?? process.argv[1], findings);
     checkServices(cwd, options.env, findings);
-    checkPaidProducts(cwd, findings);
+    checkPaidProducts(cwd, parsed, findings);
 
     const inferred = await inferBindings(cwd, schemaDirectory, findings, cache);
 
@@ -1251,19 +1246,8 @@ interface DoctorData {
     summary: Record<FindingLevel, number>;
 }
 
-interface DoctorCommandOptions extends RunDoctorOptions {
-    /** Output format: `pretty` (default) or `json`. */
-    format?: OutputFormat;
-}
-
-/**
- * Run the preflight and emit it in the requested format. `pretty` prints the
- * human report exactly as before; `json` routes that same report to stderr (the
- * logger `defineHandler` hands in is already stderr there) and puts a single
- * {@link DoctorResult} document on stdout, so `lunora doctor --format json | …`
- * stays pipeable. The exit code is the same in both formats.
- */
-const runDoctorCommand = async (options: DoctorCommandOptions): Promise<DoctorResult> => {
+/** Run the preflight and print the human report on the caller's logger. */
+const runDoctorCommand = async (options: RunDoctorOptions): Promise<DoctorResult> => {
     const { logger } = options;
     const result = await runDoctor({ ...options, logger });
 
@@ -1273,7 +1257,7 @@ const runDoctorCommand = async (options: DoctorCommandOptions): Promise<DoctorRe
 };
 
 /** `lunora doctor` handler (lazy-loaded via the command's `loader`). */
-const execute: CommandHandler<DoctorOptions> = defineHandler<DoctorOptions, DoctorData>(async ({ cwd, format, logger, options }) => {
+const execute: CommandHandler<DoctorOptions> = defineHandler<DoctorOptions, DoctorData>(async ({ cwd, logger, options }) => {
     const environment = effectiveEnvironment(options.env, cwd);
 
     // A name `lunora env` refuses (`example`, or one that is not a file name) has no `.dev.vars.<name>`, so the check would silently look at nothing.
@@ -1305,7 +1289,7 @@ const execute: CommandHandler<DoctorOptions> = defineHandler<DoctorOptions, Doct
         }
     }
 
-    const result = await runDoctorCommand({ cwd, env: environment, format, logger, strict: options.strict });
+    const result = await runDoctorCommand({ cwd, env: environment, logger, strict: options.strict });
 
     // `ok` is not in the document: the envelope's `code` already says whether
     // the preflight passed, and two fields answering that can disagree.
@@ -1313,4 +1297,4 @@ const execute: CommandHandler<DoctorOptions> = defineHandler<DoctorOptions, Doct
 });
 
 export { DOCTOR_CODES, execute, runDoctor, runDoctorCommand };
-export type { DoctorCode, DoctorCommandOptions, DoctorData, DoctorResult, Finding, FindingLevel, RunDoctorOptions };
+export type { DoctorCode, DoctorData, DoctorResult, Finding, FindingLevel, RunDoctorOptions };

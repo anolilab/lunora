@@ -9,12 +9,12 @@
  * Every other entry is hand-written and never touched; one that claims a mirrored binding wins.
  */
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 import { parse as parseJsonc } from "jsonc-parser";
 
 import { compareCodeUnits } from "../../../../shared/compare-code-units";
 import { applyModify } from "../jsonc-edit";
-import join from "../path";
 import bindingNameOwner from "./binding-name-owner";
 import type { Manifest } from "./lunora-manifest";
 import { canonical, recordManifestKey } from "./lunora-manifest";

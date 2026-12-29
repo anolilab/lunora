@@ -21,11 +21,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { parseManifest, runAddCommand, runBuildIndexCommand } from "../../src/commands/registry/index";
 import type { Logger } from "../../src/util/logger";
+import silentLogger from "../helpers/silent-logger";
 
-const silentLogger = (): Logger => {
-    const noop = (): void => {};
+const capturingLogger = (): { lines: string[]; logger: Logger } => {
+    const lines: string[] = [];
+    const push = (message: string): void => {
+        lines.push(message);
+    };
 
-    return { error: noop, info: noop, success: noop, warn: noop };
+    return { lines, logger: { error: push, info: push, success: push, warn: push } };
 };
 
 const testDirectory = dirname(fileURLToPath(import.meta.url));
@@ -458,15 +462,6 @@ describe("shipped registry items", () => {
         expect(itemNames).toContain("presence");
     });
 
-    it("index.json catalog matches the item directories (no drift)", () => {
-        expect.assertions(1);
-
-        const index = JSON.parse(readFileSync(join(registryRoot, "index.json"), "utf8")) as { items: { name: string }[] };
-        const indexed = index.items.map((entry) => entry.name).toSorted((a, b) => a.localeCompare(b));
-
-        expect(indexed).toStrictEqual(itemNames.toSorted((a, b) => a.localeCompare(b)));
-    });
-
     it("the committed index.json is current (registry build --check passes)", async () => {
         expect.assertions(1);
 
@@ -506,14 +501,7 @@ describe("shipped registry items", () => {
 
         writeFileSync(wranglerPath, seeded);
 
-        const { logger, messages } = ((): { logger: Logger; messages: string[] } => {
-            const captured: string[] = [];
-            const record = (message: string): void => {
-                captured.push(message);
-            };
-
-            return { logger: { error: record, info: record, success: record, warn: record }, messages: captured };
-        })();
+        const { lines, logger } = capturingLogger();
 
         await runAddCommand({ cwd: workdir, from: registryRoot, logger, names: ["auth"], yes: true });
 
@@ -523,7 +511,7 @@ describe("shipped registry items", () => {
         expect(databases[0]?.database_id).toBe("real-id-0001");
         expect(JSON.stringify(databases)).not.toContain("replace-me-db");
         // Silently keeping it would be its own trap — the skip is reported.
-        expect(messages.some((message) => message.includes("binding DB already exists"))).toBe(true);
+        expect(lines.some((message) => message.includes("binding DB already exists"))).toBe(true);
     });
 
     it("object-shaped bindings (ai/browser/images/vars) are single objects, not arrays", () => {
@@ -554,23 +542,14 @@ describe("shipped registry items", () => {
     it("every scaffolded binding carries the fields wrangler requires", () => {
         expect.assertions(1);
 
-        // `lunora registry add hyperdrive` left a `wrangler.jsonc` that failed
-        // validation for the whole Worker: the hyperdrive entry was the one
-        // shipped without a placeholder for its required `id`, while `auth`,
-        // `mail` and `storage` all had one for theirs.
+        // A binding shipped without a placeholder for a required field fails wrangler validation for the whole Worker.
         expect(bindingsMissingRequiredFields()).toStrictEqual([]);
     });
 
     it("every package an item imports is declared in its `deps`", () => {
         expect.assertions(2);
 
-        // `deps` is written verbatim into a USER's package.json by `lunora add`,
-        // so a package an item imports but does not declare is simply absent from
-        // the scaffolded project. `storage`, `payment` and `presence` each reached
-        // for `@lunora/errors` without declaring it while their `ai`/`browser`
-        // siblings did, and the Solid 2 port used `@solidjs/web` — its JSX import
-        // source, a package that exists only on the 2.x line — in 15 files without
-        // naming it anywhere.
+        // `deps` is written verbatim into the user's package.json, so an imported but undeclared package is absent from the project.
         const { scanned, undeclared } = itemImports();
 
         expect(undeclared).toStrictEqual([]);
@@ -584,11 +563,7 @@ describe("shipped registry items", () => {
     it("every package an item's GENERATED code needs is declared in its `deps`", () => {
         expect.assertions(2);
 
-        // The dependency no import scan can see. `crons` declared `@lunora/server`
-        // and stopped there, so `lunora add crons` succeeded ("2 written") and the
-        // project's next `lunora codegen` exited 1 on `@lunora/scheduler` — a
-        // package the item never imports and `_generated/app.ts` does. `backup`,
-        // whose docs instruct the same cron registration, carried the same gap.
+        // No import scan sees what `_generated/` needs: the project's next `lunora codegen` fails on a missing package.
         const { needed, undeclared } = emittedDependencies();
 
         expect(undeclared).toStrictEqual([]);
@@ -602,10 +577,7 @@ describe("shipped registry items", () => {
     it("authorization guards throw a coded error, not a bare `Error`", () => {
         expect.assertions(1);
 
-        // `toErrorBody` maps a non-`LunoraError` to a redacted `INTERNAL` 500, so
-        // an uncoded throw tells the caller "server fault" where it meant "sign in
-        // first" / "not yours". Item authors keep rediscovering this — `ai` and
-        // `browser` carry a comment about it — so it is checked here.
+        // `toErrorBody` redacts a non-`LunoraError` to `INTERNAL` 500, telling the caller "server fault" instead of "not allowed".
         expect(uncodedAuthorizationThrows()).toStrictEqual([]);
     });
 
@@ -665,9 +637,8 @@ describe("shipped registry items", () => {
                 "utf8",
             );
 
-            const lines: string[] = [];
-            const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
-            const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: [name], yes: true });
+            const { lines, logger } = capturingLogger();
+            const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger, names: [name], yes: true });
 
             expect(result.code).toBe(1);
             expect(lines.join("\n")).toContain("Install a @lunora/mail version in that range first");
@@ -677,32 +648,17 @@ describe("shipped registry items", () => {
     it.each([
         [">=1.0.0-alpha.144 <1.0.0-alpha.145", 1],
         ["^1.0.0-alpha.144", 0],
+        ["workspace:1.0.0-alpha.144", 1],
+        ["workspace:>=1.0.0-alpha.144 <1.0.0-alpha.145", 1],
+        ["workspace:^1.0.0-alpha.145", 0],
+        ["workspace:*", 0],
     ])("checks a declared mail range %s against the localized templates' minimum", async (range, code) => {
         expect.assertions(2);
 
         writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/mail": range }, name: "demo" }, undefined, 4), "utf8");
 
-        const lines: string[] = [];
-        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
-        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
-
-        expect(result.code).toBe(code);
-        expect(lines.join("\n").includes("Install a @lunora/mail version in that range first")).toBe(code === 1);
-    });
-
-    it.each([
-        ["workspace:1.0.0-alpha.144", 1],
-        ["workspace:>=1.0.0-alpha.144 <1.0.0-alpha.145", 1],
-        ["workspace:^1.0.0-alpha.145", 0],
-        ["workspace:*", 0],
-    ])("checks the version a declared %s carries against the localized templates' minimum", async (range, code) => {
-        expect.assertions(2);
-
-        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/mail": range }, name: "demo" }, undefined, 4), "utf8");
-
-        const lines: string[] = [];
-        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
-        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
+        const { lines, logger } = capturingLogger();
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger, names: ["mail"], yes: true });
 
         expect(result.code).toBe(code);
         expect(lines.join("\n").includes("Install a @lunora/mail version in that range first")).toBe(code === 1);
@@ -719,9 +675,8 @@ describe("shipped registry items", () => {
 
         writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { stripe: range }, name: "demo" }, undefined, 4), "utf8");
 
-        const lines: string[] = [];
-        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
-        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["payment"], yes: true });
+        const { lines, logger } = capturingLogger();
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger, names: ["payment"], yes: true });
 
         expect(result.code).toBe(code);
         expect(lines.join("\n").includes("Install a stripe version in that range first")).toBe(code === 1);
@@ -745,9 +700,8 @@ describe("shipped registry items", () => {
         mkdirSync(join(workdir, "node_modules", "@lunora", "mail"), { recursive: true });
         writeFileSync(join(workdir, "node_modules", "@lunora", "mail", "package.json"), JSON.stringify({ name: "@lunora/mail", version: installed }), "utf8");
 
-        const lines: string[] = [];
-        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
-        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
+        const { lines, logger } = capturingLogger();
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger, names: ["mail"], yes: true });
 
         expect(result.code).toBe(code);
         expect(lines.join("\n").includes(`which keeps the installed ${installed}`)).toBe(code === 1);
@@ -765,9 +719,8 @@ describe("shipped registry items", () => {
         writeFileSync(join(workdir, "pnpm-workspace.yaml"), 'catalogs:\n    lunora:\n        "@lunora/mail": 1.0.0-alpha.143\n', "utf8");
 
         const before = readdirSync(workdir, { recursive: true });
-        const lines: string[] = [];
-        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
-        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
+        const { lines, logger } = capturingLogger();
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger, names: ["mail"], yes: true });
 
         expect(result.code).toBe(1);
         expect(lines.join("\n")).toContain('the "lunora" catalog pins @lunora/mail to 1.0.0-alpha.143');
@@ -778,10 +731,9 @@ describe("shipped registry items", () => {
         // eslint-disable-next-line vitest/prefer-expect-assertions -- one assertion per discovered item; data-driven, so not a literal
         expect.assertions(itemNames.length);
 
-        const lines: string[] = [];
-        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+        const { lines, logger } = capturingLogger();
 
-        await runAddCommand({ cwd: workdir, from: registryRoot, list: true, logger: capturing, names: [] });
+        await runAddCommand({ cwd: workdir, from: registryRoot, list: true, logger, names: [] });
 
         const output = lines.join("\n");
 
@@ -824,19 +776,8 @@ describe("shipped registry items", () => {
         it.each(advisorSweepItems)("`%s` scaffolds with no ERROR-level advisory", async (name) => {
             expect.assertions(1);
 
-            // Registry items are copy-in code that `lunora registry add` writes
-            // into a user's project VERBATIM, so an ERROR-level advisory in one
-            // ships to every consumer — a wider blast radius than an example. Yet
-            // `registry/` is not a vis project and `scripts/check-generated-files.mjs`
-            // reads `examples/` only, so until this ran, `tsc -p registry/tsconfig.json`
-            // was the directory's entire CI coverage and an item could carry an
-            // `owner_field_from_args_not_auth` (ERROR, act-as-any-user IDOR) with
-            // nothing to notice.
-            //
-            // Scaffolded and then read exactly as a consumer's project is: `add`
-            // writes the item's files and merges its schema extension, then the
-            // real `runCodegen` discovery feeds the real advisor. `dryRun`, so
-            // nothing is emitted.
+            // Items are copied verbatim into user projects, and `registry/` is not a vis project, so this is its only advisor
+            // coverage. Read as a consumer's project is (`add`, then real `runCodegen` discovery); `dryRun` emits nothing.
             await runAddCommand({ cwd: workdir, from: registryRoot, logger: silentLogger(), names: [name], yes: true });
             applyPackageSchemaExtension(name);
 
@@ -929,21 +870,12 @@ describe("shipped registry items", () => {
             expect(existsSync(join(registryRoot, name, "README.md"))).toBe(true);
         });
 
-        it("every declared source file exists in the item directory", () => {
-            // eslint-disable-next-line vitest/prefer-expect-assertions -- count is one-per-file plus the non-empty guard; data-driven, so not a literal
-            expect.assertions(manifest.files.length + 1);
-
-            // An item with no files would be degenerate — guard so the assertion count holds.
-            expect(manifest.files.length).toBeGreaterThan(0);
-
-            for (const file of manifest.files) {
-                expect(existsSync(join(registryRoot, name, file.from))).toBe(true);
-            }
-        });
-
         it("add writes every destination file and merges any schema extension", async () => {
-            // eslint-disable-next-line vitest/prefer-expect-assertions -- count is exit-code + schema-merge + one-per-file; data-driven, so not a literal
-            expect.assertions(2 + manifest.files.length);
+            // eslint-disable-next-line vitest/prefer-expect-assertions -- count is non-empty + exit-code + schema-merge + one-per-file; data-driven, so not a literal
+            expect.assertions(3 + manifest.files.length);
+
+            // An item with no files would be degenerate.
+            expect(manifest.files.length).toBeGreaterThan(0);
 
             const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: silentLogger(), names: [name], yes: true });
 

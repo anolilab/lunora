@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { isPushSupported, READY_WAIT_TIMEOUT_MS, subscribeToPush, unsubscribeFromPush } from "../src/web";
 
 /**
- * Encode bytes as base64url — the inverse of `web.ts`'s `urlBase64ToUint8Array`,
+ * Encode bytes as base64url — the inverse of `shared/base64.ts`'s `fromBase64Url`,
  * so a VAPID key we build here round-trips to the exact bytes the helper compares
  * against an existing subscription's `applicationServerKey`.
  */

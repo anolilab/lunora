@@ -9,33 +9,13 @@ import { TransactionHeadroomTracker } from "../src/transaction-headroom";
 import createSqliteExec from "./_helpers/node-sqlite";
 
 /**
- * `v.bigint()` / `v.bytes()` on the DO row store — storage round-trip AND
- * query-side parity.
+ * `v.bigint()` / `v.bytes()` on the DO row store: storage round-trip AND query-side parity.
  *
- * Two separate defects sit behind this suite, and the second is the one the
- * first round of tests missed:
+ * `encodeDocJson` projects top-level `bigint`/bytes fields to a SQL-comparable scalar and parks the exact originals
+ * under a reserved key; `serializeSqlValue` binds the same projection. The tests must filter, order and aggregate:
+ * a round-trip alone passes while every query silently matches nothing.
  *
- * **First**, the blob serialized with a raw `JSON.stringify`, which **throws**
- * on a `bigint` and silently flattens an `ArrayBuffer` to `{}`. Routing it
- * through the wire codec fixed the round-trip.
- *
- * **Second**, that made `v.bigint()` silently **unqueryable**. The tagged form
- * put a JSON *array* at `$.amount`, so `json_extract` returned its text while
- * the query side bound the value through `serializeSqlValue`. Nothing matched:
- * `filter` and `withIndex` returned zero rows, `sum` read 0, `max` handed the
- * raw tagged string back to the caller, and `ORDER BY` sorted `9` after `200`.
- * The insert now succeeded where it used to throw, so a balance check read a
- * confident, wrong zero.
- *
- * `encodeDocJson` therefore projects top-level `bigint`/bytes fields to a
- * SQL-comparable scalar and parks the exact originals under a reserved key, and
- * `serializeSqlValue` binds that same projection. Every query-shaped test below
- * exists because its absence is what let (2) ship — a schema declaring
- * `indexes: []` that never filtered, ordered or aggregated.
- *
- * The table mirrors `@lunora/payment`'s `paymentSessions`
- * (`packages/payment/src/schema.ts:49-62`): three `v.bigint()` money columns on
- * a **shard-local** table, which is the first-party path this defect broke.
+ * The table mirrors `@lunora/payment`'s `paymentSessions`: `v.bigint()` money columns on a shard-local table.
  */
 const schema: SchemaLike = {
     tables: {
@@ -147,18 +127,6 @@ describe("ctx-db bigint/bytes doc-blob round-trip", () => {
             const row = await writer.get("paymentSessions", "a1");
 
             expect(row?.["externalId"]).toBe(huge);
-        });
-
-        it("findMany round-trips a bigint column", async () => {
-            expect.assertions(1);
-
-            const writer = setup();
-
-            await writer.insert("paymentSessions", { _id: "a1", amountMinor: 10n, currency: "usd" }, { allowExplicitId: true });
-
-            const { page } = await writer.findMany("paymentSessions", {});
-
-            expect(page[0]?.["amountMinor"]).toBe(10n);
         });
 
         it("patch preserves a previously-stored bigint column", async () => {

@@ -2,11 +2,8 @@
  * Boots the real schema and procedures against the in-memory harness, then plays
  * an actual game over the real mutations.
  *
- * `chess.test.ts` covers the move generator in isolation. This file covers the
- * thing that generator cannot: whether the *server* enforces it. Both bugs found
- * while building this example — an illegal move accepted, and a pawn promoted to
- * nothing — were invisible to a pure-logic test and to a browser that always
- * sends well-formed input.
+ * `chess.test.ts` covers the move generator in isolation. This file checks that
+ * the *server* enforces it, which a browser sending well-formed input never shows.
  */
 import { lunoraTest } from "@lunora/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -134,10 +131,6 @@ describe("game lifecycle", () => {
         await expect(t.withIdentity({ userId: "u-onlooker" }).mutation(makeMove, { from: "e2", gameId, to: "e4" })).rejects.toThrow(REJECTED_RE);
     });
 
-    /**
-     * The regression that mattered: the server accepted a knight teleporting across
-     * the board because it wrote the move without ever asking the generator.
-     */
     it("rejects an illegal move", async () => {
         expect.assertions(2);
 

@@ -1,6 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
-
-import type { SchemaLike, SqlExec } from "@lunora/shard-engine";
+import type { SchemaLike } from "@lunora/shard-engine";
 import { createShardCtxDb, runShardMigrations } from "@lunora/shard-engine";
 import type { Validator } from "@lunora/values";
 import { v } from "@lunora/values";
@@ -11,6 +9,7 @@ import { bindTableFacade } from "../src/facade";
 import { createInProcessRuntime, resolveInProcessIdentity } from "../src/in-process";
 import { defineSchema, defineTable } from "../src/schema";
 import type { TableDefinition } from "../src/types";
+import nodeSqlExec from "./_helpers/node-sqlite";
 
 /**
  * Many-to-many relations (`r.many(target, { through })`) over the real shard engine on `node:sqlite`: the schema
@@ -69,18 +68,6 @@ const buildSchema = () =>
         }),
         tags: defineTable({ label: v.string() }),
     });
-
-const nodeSqlExec = (): SqlExec => {
-    const database = new DatabaseSync(":memory:");
-
-    return {
-        exec: <Row>(query: string, ...params: unknown[]) => {
-            const rows = database.prepare(query).all(...(params as never[])) as Row[];
-
-            return { one: () => rows[0] as Row, [Symbol.iterator]: () => rows[Symbol.iterator](), toArray: () => rows };
-        },
-    };
-};
 
 let runtime: ReturnType<typeof createInProcessRuntime>;
 let writer: ReturnType<ReturnType<typeof createInProcessRuntime>["createWriters"]>["database"];

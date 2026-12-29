@@ -33,7 +33,7 @@ import { LunoraError } from "@lunora/errors";
 
 import { compareCodeUnits } from "../../../shared/compare-code-units";
 import type { DriftChange, FieldSnapshot, IndexSnapshot, RelationSnapshot, SchemaSnapshot, TableSnapshot } from "../../../shared/schema-snapshot";
-import { diffSchemaSnapshots, parseSnapshotJson, SCHEMA_SNAPSHOT_VERSION, sortKeys } from "../../../shared/schema-snapshot";
+import { byForm, diffSchemaSnapshots, parseSnapshotJson, SCHEMA_SNAPSHOT_VERSION, sortKeys } from "../../../shared/schema-snapshot";
 import comparableTypeText from "./comparable-type-text";
 import { isHyperdriveGlobalTable } from "./global-backend";
 import type { MigrationIR, QueryReadIR, SchemaIR, TableIR, ValidatorIR } from "./ir";
@@ -55,8 +55,7 @@ const encodeShardMode = (table: TableIR): string => {
     const mode = table.shardMode;
 
     if (mode === "global") {
-        // The default database encodes as it always did; a named one adds its name, so moving a table between
-        // databases reads as the data-moving change it is.
+        // A named database adds its name, so moving a table between databases reads as the data-moving change it is.
         return `global:${isHyperdriveGlobalTable(table) ? "hyperdrive" : "d1"}${table.globalDatabase === undefined ? "" : `:${table.globalDatabase}`}`;
     }
 
@@ -65,24 +64,6 @@ const encodeShardMode = (table: TableIR): string => {
     }
 
     return `shardBy:${mode.field}`;
-};
-
-/**
- * Canonical order for `v.union(...)` members. A union is a SET, so
- * `v.union(a, b)` and `v.union(b, a)` describe the same column and must produce
- * the same bytes — otherwise reordering the arguments reports drift, changes the
- * content hash, and burns a `SCHEMA_HISTORY_MAX_VERSIONS` slot for an edit that
- * changed nothing. Compared by code unit for the same reason `sortKeys` is.
- */
-const byCanonicalForm = (a: FieldSnapshot, b: FieldSnapshot): number => {
-    const left = JSON.stringify(a);
-    const right = JSON.stringify(b);
-
-    if (left === right) {
-        return 0;
-    }
-
-    return left < right ? -1 : 1;
 };
 
 /**
@@ -144,8 +125,7 @@ const MACHINE_LOCAL_IMPORT = /import\(\s*["'`](?:[A-Za-z]:)?[\\/]/u;
 
 /**
  * How to read the interior of each validator kind that has one. A kind with no
- * entry contributes nothing beyond its name — which is exactly what the whole
- * snapshot used to be.
+ * entry contributes nothing beyond its name.
  */
 const STRUCTURAL_DETAIL: Record<string, (validator: ValidatorIR) => Partial<FieldSnapshot>> = {
     array: (validator) => (validator.inner ? { of: fieldSnapshotOf(validator.inner) } : {}),
@@ -164,19 +144,15 @@ const STRUCTURAL_DETAIL: Record<string, (validator: ValidatorIR) => Partial<Fiel
             ...(validator.valueType ? { of: fieldSnapshotOf(validator.valueType) } : {}),
         };
     },
-    union: (validator) => (validator.members ? { members: validator.members.map((member) => fieldSnapshotOf(member)).toSorted(byCanonicalForm) } : {}),
+    union: (validator) => (validator.members ? { members: validator.members.map((member) => fieldSnapshotOf(member)).toSorted(byForm) } : {}),
 };
 
 /**
  * Build a deterministic structural snapshot of one table.
  *
- * Field / index / relation keys are `sortKeys`-ordered, like the table keys
- * above them. They used to be emitted in declaration order "so the snapshot
- * reads next to the schema it mirrors", but the snapshot is HASHED: declaration
- * order made moving a field up a line report drift, mint a new content hash, and
- * consume one of the ledger's `SCHEMA_HISTORY_MAX_VERSIONS` slots for an edit
- * that changed nothing on disk. Readability was the only argument for it, and a
- * sorted list is not less readable than an arbitrary one.
+ * Field / index / relation keys are `sortKeys`-ordered because the snapshot is
+ * hashed: in declaration order, moving a field would report drift and consume one
+ * of the ledger's `SCHEMA_HISTORY_MAX_VERSIONS` slots.
  */
 const tableSnapshotOf = (table: TableIR): TableSnapshot => {
     const fields: Record<string, FieldSnapshot> = {};
@@ -367,9 +343,7 @@ interface SchemaDriftDecision {
  * cannot show (every command that reaches the gate accepts it, `build` and `verify` included).
  */
 const ALLOW_DRIFT_LINE =
-    "  • For a change you know is safe: pass `--allow-schema-drift` to skip the block for this run. It checks nothing and leaves the baseline unchanged, so the next run drifts again.";
-
-const remediationFlagLines = (): string => `${ALLOW_DRIFT_LINE}\n`;
+    "  • For a change you know is safe: pass `--allow-schema-drift` to skip the block for this run. It checks nothing and leaves the baseline unchanged, so the next run drifts again.\n";
 
 /** Render one `  - <summary>` line per change, the shape every branch of the message uses. */
 const summarize = (changes: ReadonlyArray<DriftChange>): string => changes.map((change) => `  - ${change.summary}`).join("\n");
@@ -465,9 +439,9 @@ const scaffoldLine = (table: string): string => `      lunora migrate create bac
 /**
  * The lines naming a new migration that does no work, when one of them is what leaves a change uncovered.
  *
- * The scaffold's placeholder used to clear the gate the moment it existed, so a forgotten `up` shipped the change with no
- * backfill behind it. A migration returning nothing is skipped row by row, so it cannot stamp the commit sequence that
- * a `.commitOrdered()` table is owed either, which is the one change a returned document does settle.
+ * The scaffold's identity placeholder must not clear the gate, or a forgotten `up` ships the change with no backfill. A
+ * migration returning nothing is skipped row by row, so it cannot stamp the commit sequence a `.commitOrdered()` table is
+ * owed either, which is the one change a returned document does settle.
  */
 const noOpMigrationLines = (uncovered: ReadonlyArray<DriftChange>, identityIds: ReadonlyArray<string>, skippingIds: ReadonlyArray<string>): string[] => {
     const lines: string[] = [];
@@ -497,9 +471,6 @@ const noOpMigrationLines = (uncovered: ReadonlyArray<DriftChange>, identityIds: 
  * it, and the one-run override.
  *
  * Every "to fix" line is conditional on there being something that line can fix.
- * The bullet naming `defineMigration` used to be unconditional, so a
- * jurisdiction-only block said "no in-place migration" and "add a migration" two
- * lines apart.
  */
 const blockedReason = (
     uncovered: ReadonlyArray<DriftChange>,
@@ -583,16 +554,13 @@ const blockedReason = (
         );
     }
 
-    fixLines.push(remediationFlagLines());
+    fixLines.push(ALLOW_DRIFT_LINE);
 
     return [
         // NOT "…not covered by a new migration": only a `"backfill"` change ever
         // could be, so that phrasing would misdescribe why a dropped index or a
         // shard-mode flip is in this list. Each summary states its own fix.
-        // Name the command the operator actually ran. Hardcoding "deploy" meant
-        // `lunora prepare` and `lunora build` both reported a deploy being
-        // blocked when no deploy had been attempted — sending the reader to look
-        // for a deployment that does not exist.
+        // Name the command the operator ran: `prepare` and `build` attempt no deploy.
         `${command ?? "deploy"} blocked: ${String(uncovered.length)} unresolved breaking schema change(s) since the last blessed schema baseline:`,
         summarize(uncovered),
         "",
@@ -663,16 +631,14 @@ const evaluateSchemaDrift = (options: {
     migrations: ReadonlyArray<Pick<MigrationIR, "covers" | "id" | "identity" | "skipsRows" | "table">>;
 }): SchemaDriftDecision => {
     const { allowDrift = false, baseline, command, current, indexReferences = [], migrations } = options;
-    const drift = {
-        changes: diffSchemaSnapshots(baseline && comparableSnapshot(baseline), comparableSnapshot(current)).changes.map((change) =>
-            promoteReferencedRemoval(change, indexReferences),
-        ),
-    };
-    const breaking = drift.changes.filter((change) => change.severity === "breaking");
+    const changes = diffSchemaSnapshots(baseline && comparableSnapshot(baseline), comparableSnapshot(current)).changes.map((change) =>
+        promoteReferencedRemoval(change, indexReferences),
+    );
+    const breaking = changes.filter((change) => change.severity === "breaking");
     const newMigrationIds = current.migrationIds.filter((id) => !(baseline?.migrationIds ?? []).includes(id));
     const newMigrations = migrations.filter((migration) => newMigrationIds.includes(migration.id));
     const decide = (blocked: boolean, reason: string, uncovered: ReadonlyArray<DriftChange> = []): SchemaDriftDecision => {
-        return { blocked, changes: drift.changes, newMigrationIds, reason, uncovered };
+        return { blocked, changes, newMigrationIds, reason, uncovered };
     };
 
     // Tables a NEW migration iterates. A migration whose `table` is `""` — not a
@@ -691,21 +657,14 @@ const evaluateSchemaDrift = (options: {
 
     // No drift at all, or a first-ever capture (no baseline to compare against) —
     // never block.
-    if (drift.changes.length === 0 || baseline === undefined) {
+    if (changes.length === 0 || baseline === undefined) {
         return decide(false, "");
     }
 
     if (breaking.length === 0) {
-        return decide(false, `schema drift detected (all additive/safe):\n${summarize(drift.changes)}`);
+        return decide(false, `schema drift detected (all additive/safe):\n${summarize(changes)}`);
     }
 
-    // Only a `"backfill"` change is coverable, and only by a migration on its own
-    // table. `"rehome"` rows move to another Durable Object or region, which no
-    // per-shard transform reaches; a `"code"` change breaks a CALL SITE (a query
-    // that named a dropped index or relation), which rewriting rows cannot repair
-    // either — letting a same-table migration excuse one would ship a deploy whose
-    // callers still fail at runtime. Both are resolved by fixing the code or
-    // accepting the shape, which is what the message says.
     // A backfill is covered by a new migration on its table. A change that moves or empties data is covered only by a new migration
     // whose `covers` names exactly that change; every other breaking change is not coverable at all.
     const isCovered = (change: DriftChange): boolean => {

@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { createRowTransformer } from "../../src/commands/data-transfer/import-rows";
+import createRowTransformer from "../../src/commands/data-transfer/import-rows";
 import type { StorageRemapReport } from "../../src/commands/data-transfer/storage-remap";
 
 const emptyReport = (): StorageRemapReport => {
@@ -42,9 +42,7 @@ describe("import row transform — envelope validation without a remap", () => {
 
         const transform = createRowTransformer({ report: emptyReport() });
 
-        // `JSON.parse("null")` is a successful parse, so a `null` line used to
-        // reach a property read and throw an uncaught TypeError with no line
-        // number — the exact failure this validation exists to remove.
+        // `JSON.parse("null")` succeeds, so a `null` line reaches the validation rather than the parse error.
         expect(() => transform(line, 4)).toThrow("line 4: import envelope is missing a string `table`");
     });
 

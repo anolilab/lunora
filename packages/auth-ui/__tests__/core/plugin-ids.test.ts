@@ -13,7 +13,7 @@ import { twoFactor } from "better-auth/plugins/two-factor";
 import { username } from "better-auth/plugins/username";
 import { describe, expect, it } from "vitest";
 
-import { PLUGIN_ID_TO_FLOW } from "../../src/core";
+import { FLOW_NAMES, PLUGIN_ID_TO_FLOW } from "../../src/core";
 
 /**
  * `PLUGIN_ID_TO_FLOW` maps a better-auth plugin's `id` to the flow our cards
@@ -53,10 +53,9 @@ describe("plugin id map", () => {
         expect(PLUGIN_ID_TO_FLOW[id]).toBeDefined();
     });
 
-    it("maps every id to a flow the gate actually knows", async () => {
+    it("maps every id to a flow the gate actually knows", () => {
         expect.assertions(1);
 
-        const { FLOW_NAMES } = await import("../../src/core");
         const unknown = Object.values(PLUGIN_ID_TO_FLOW).filter((flow) => !(FLOW_NAMES as ReadonlyArray<string>).includes(flow));
 
         expect(unknown).toStrictEqual([]);

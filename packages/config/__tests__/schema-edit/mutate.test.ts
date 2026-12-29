@@ -114,7 +114,6 @@ describe("applyAdditiveEdit", () => {
         const text = textOf(applyAdditiveEdit(SCHEMA, { global: { backend: "hyperdrive" }, kind: "addTable", table: "invoices" }));
 
         expect(text).toContain('.global({ backend: "hyperdrive" })');
-        // And the parser reads it back — `.global({ … })` used to look non-global.
         expect(parseSchema(text)).toMatchObject({ tables: expect.arrayContaining([expect.objectContaining({ global: true, name: "invoices" })]) });
     });
 

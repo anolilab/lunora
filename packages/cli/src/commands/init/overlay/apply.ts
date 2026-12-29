@@ -11,6 +11,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
+import { ensureGitignoreEntries } from "@lunora/config/cli";
 import { CLOUDFLARE_TOOLCHAIN_VERSIONS, DEFAULT_OBSERVABILITY } from "@lunora/config/cloudflare";
 import { readJsonSync } from "@visulima/fs";
 import { dirname, join } from "@visulima/path";
@@ -301,33 +302,6 @@ const writeFile = (target: string, relativePath: string, contents: string, writt
     written.push(destination);
 };
 
-/** Matches a line break (CR/CRLF/LF) — hoisted so it isn't recompiled per call. */
-const NEWLINE = /\r?\n/;
-
-/** Append any missing {@link GITIGNORE_ADDITIONS} to the base's `.gitignore` (create-vite always ships one). */
-const ensureGitignore = (target: string): void => {
-    const path = join(target, ".gitignore");
-    const existing = existsSync(path) ? readFileSync(path, "utf8") : "";
-    const existingLines = new Set(existing.split(NEWLINE));
-    const missing = GITIGNORE_ADDITIONS.filter((entry) => !existingLines.has(entry));
-
-    if (missing.length === 0) {
-        return;
-    }
-
-    // Appending `.env.*` under a base `.gitignore` that already carried
-    // `!.env.example` re-ignores it — git takes the LAST match. Re-state the
-    // negations after the additions rather than reasoning about where the
-    // existing ones sit; a repeated negation line is inert, a stranded one is not.
-    const additions = missing.some((entry) => !entry.startsWith("!"))
-        ? [...missing.filter((entry) => !entry.startsWith("!")), ...GITIGNORE_ADDITIONS.filter((entry) => entry.startsWith("!"))]
-        : missing;
-
-    const prefix = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";
-
-    writeFileSync(path, `${existing}${prefix}\n# Lunora\n${additions.join("\n")}\n`, "utf8");
-};
-
 /** True for the unscoped umbrella or any `@lunora/*` package. */
 const isLunoraDep = (name: string): boolean => name === "lunorash" || name.startsWith("@lunora/");
 
@@ -373,10 +347,6 @@ const patchPackageJson = async (target: string, name: string, adapter: Framework
     // umbrella) — no separate adapter package to install.
     if (adapter.adapter.startsWith("@lunora/")) {
         dependencies = withDependency(dependencies, adapter.adapter, distTag);
-    }
-
-    for (const [depName, range] of Object.entries(adapter.extraDependencies ?? {})) {
-        dependencies = withDependency(dependencies, depName, range);
     }
 
     let devDependencies = withDependency(parsed.devDependencies ?? {}, "@lunora/vite", distTag);
@@ -465,7 +435,7 @@ const applyLunoraOverlay = async (options: ApplyOverlayOptions): Promise<Readonl
 
     patchBaseViteConfig(target, logger);
     await patchPackageJson(target, name, adapter, distTag);
-    ensureGitignore(target);
+    ensureGitignoreEntries(target, GITIGNORE_ADDITIONS);
 
     return written;
 };

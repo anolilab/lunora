@@ -1,4 +1,4 @@
-import { concurrentMap } from "./concurrent";
+import { concurrentMap } from "../../../../shared/concurrent";
 import type { RagReranker, RetrievedChunk } from "./types";
 
 /** Upper bound on concurrent scorer calls, mirroring `INDEX_CONCURRENCY`'s rationale. */

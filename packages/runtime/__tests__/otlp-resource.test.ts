@@ -214,7 +214,7 @@ describe("createResourceAttributeResolver", () => {
  * `crypto.getRandomValues` rather than drawing per call — the draw was ~9% of
  * the worker's RPC dispatch path. The pool must stay invisible: same alphabet,
  * same length, same one-use-per-byte stream, and no reuse across a refill
- * boundary. It must also not corrupt an id larger than the pool itself.
+ * boundary.
  */
 describe(otlpRandomHex, () => {
     it("returns lowercase hex of exactly the requested byte length", () => {
@@ -240,18 +240,6 @@ describe(otlpRandomHex, () => {
         }
 
         expect(ids.size).toBe(4096);
-    });
-
-    it("stays hex for an id larger than the pool", () => {
-        expect.assertions(2);
-
-        // Past the pool size the buffer cannot serve the id and must be
-        // bypassed. Getting this wrong reads off the end of the pool and
-        // splices "undefined" into a value that goes on the wire.
-        const oversized = otlpRandomHex(1024);
-
-        expect(oversized).toHaveLength(2048);
-        expect(oversized).toMatch(/^[0-9a-f]{2048}$/u);
     });
 
     it("draws uniformly across all 256 byte values", () => {

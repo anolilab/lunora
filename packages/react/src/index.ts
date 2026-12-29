@@ -13,10 +13,6 @@
 // one part that is not: it renders a DOM `<button>` and navigates via
 // `globalThis.location`, so it lives behind the `@lunora/react/payment` subpath
 // rather than in this barrel. Keep DOM-only surfaces out of here.
-//
-// The framework-neutral
-// error discriminators re-exported from `@lunora/client` at the bottom are pure
-// helpers (no hooks) surfaced here so a React-only user gets them in one import.
 export { Authenticated, AuthLoading, Unauthenticated } from "./auth-gates";
 export type { AuthState } from "./auth-state";
 export { useAuthState } from "./auth-state";
@@ -149,13 +145,9 @@ export { default as useSubscription } from "./use-subscription";
 export { default as useSuspenseQuery } from "./use-suspense-query";
 export type { UseVoiceAgentOptions, UseVoiceAgentResult, VoiceAudioFormat, VoiceReference, VoiceStatus } from "./use-voice-agent";
 export { useVoiceAgent } from "./use-voice-agent";
-// Framework-neutral error discriminators re-exported from `@lunora/client` so a
-// React-only user gets them without a second import (see the header note).
 export type { LunoraErrorCode } from "@lunora/client";
-export { getErrorCode, getRetryAfterMs, isConflictError, isForbiddenError, isRateLimitedError, isUnauthorizedError } from "@lunora/client";
-// Local client-query refs — the createClientQuery factory + the ref type are
-// re-exported so a React-only user imports everything from one package.
 export type { ClientQueryRef } from "@lunora/client";
+export { getErrorCode, getRetryAfterMs, isConflictError, isForbiddenError, isRateLimitedError, isUnauthorizedError } from "@lunora/client";
 export { createClientQuery } from "@lunora/client";
 export type { InitialAuth } from "@lunora/client/auth";
 

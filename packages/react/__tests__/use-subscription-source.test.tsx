@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { LunoraProvider } from "../src/lunora-provider";
 import useSubscription from "../src/use-subscription";
-import { createReplicaMock } from "./mock-replica-client";
+import { createReplicaMock, mirrorShards, mirrorWindows } from "./mock-replica-client";
 
 const LIST: FunctionReference = { __lunoraRef: "todos:list" };
 const NO_ARGS: Record<string, unknown> = {};
@@ -263,20 +263,6 @@ describe("useSubscription source", () => {
     });
 
     describe("the window a reader attached with", () => {
-        // Every window the replica was given, in order: a first-match lookup would pass for the wrong attachment.
-        const mirrorWindows = (mock: ReturnType<typeof createReplicaMock>): (number | undefined)[] =>
-            mock.subscribe.mock.calls
-                .map((call) => call[3] as { keepWarmMs?: number; mirror?: boolean } | undefined)
-                .filter((options) => options?.mirror === true)
-                .map((options) => options?.keepWarmMs);
-
-        // The shard of every mirror attachment, in order.
-        const mirrorShards = (mock: ReturnType<typeof createReplicaMock>): (string | undefined)[] =>
-            mock.subscribe.mock.calls
-                .map((call) => call[3] as { mirror?: boolean; shardKey?: string } | undefined)
-                .filter((options) => options?.mirror === true)
-                .map((options) => options?.shardKey);
-
         interface Props {
             args?: Record<string, unknown> | "skip";
             keepWarmMs?: number;

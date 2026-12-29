@@ -28,6 +28,13 @@ const schema: SchemaLike = {
     },
 };
 
+const schemaWithMany: SchemaLike = {
+    tables: {
+        ...schema.tables,
+        users: { ...schema.tables["users"]!, relationMap: { trails: { field: "userId", kind: "many", references: "_id", table: "audit_log" } } },
+    },
+};
+
 type Harness = ReturnType<typeof createD1Exec>;
 
 let primary: Harness;
@@ -153,22 +160,6 @@ describe("a d1 writer over one of several global databases", () => {
         expect(page[0]).toMatchObject({ _id: "u1", trail: { _id: "t1", note: "from the audit database" } });
     });
 
-    it("refuses a relation count across databases, which one SQL statement cannot make", async () => {
-        expect.assertions(1);
-
-        const schemaWithMany: SchemaLike = {
-            tables: {
-                ...schema.tables,
-                users: { ...schema.tables["users"]!, relationMap: { trails: { field: "userId", kind: "many", references: "_id", table: "audit_log" } } },
-            },
-        };
-        const writer = createD1ContextDatabase({ exec: primary.exec, schema: schemaWithMany });
-
-        await writer.insert("users", { _id: "u1", name: "ada" }, { allowExplicitId: true });
-
-        await expect(writer.findMany("users", { with: { _count: { trails: true } } })).rejects.toMatchObject({ code: "CROSS_DATABASE_UNSUPPORTED" });
-    });
-
     it("refuses to load a relation into a sibling database when no reader is wired", async () => {
         expect.assertions(1);
 
@@ -239,29 +230,20 @@ describe("a d1 writer over one of several global databases", () => {
     it("refuses a relation count into a sibling database before it queries this connection", async () => {
         expect.assertions(2);
 
-        const schemaWithMany: SchemaLike = {
-            tables: {
-                ...schema.tables,
-                users: { ...schema.tables["users"]!, relationMap: { trails: { field: "userId", kind: "many", references: "_id", table: "audit_log" } } },
-            },
-        };
         const writer = createD1ContextDatabase({ exec: primary.exec, schema: schemaWithMany });
 
         await writer.insert("users", { _id: "u1", name: "ada" }, { allowExplicitId: true });
 
-        await expect(writer.findMany("users", { with: { _count: { trails: true } } })).rejects.toThrow(/another database/u);
+        await expect(writer.findMany("users", { with: { _count: { trails: true } } })).rejects.toMatchObject({
+            code: "CROSS_DATABASE_UNSUPPORTED",
+            message: expect.stringMatching(/another database/u),
+        });
         await expect(tablesOf(primary)).resolves.not.toContain("audit_log");
     });
 
     it("refuses that count the same way when the parent page is empty", async () => {
         expect.assertions(1);
 
-        const schemaWithMany: SchemaLike = {
-            tables: {
-                ...schema.tables,
-                users: { ...schema.tables["users"]!, relationMap: { trails: { field: "userId", kind: "many", references: "_id", table: "audit_log" } } },
-            },
-        };
         const writer = createD1ContextDatabase({ exec: primary.exec, schema: schemaWithMany });
 
         // No user row exists, so nothing would have reached the grouped counter without the up-front check.
@@ -316,12 +298,6 @@ describe("a d1 writer over one of several global databases", () => {
     it("hands a sibling-database relation read its page bounds", async () => {
         expect.assertions(1);
 
-        const schemaWithMany: SchemaLike = {
-            tables: {
-                ...schema.tables,
-                users: { ...schema.tables["users"]!, relationMap: { trails: { field: "userId", kind: "many", references: "_id", table: "audit_log" } } },
-            },
-        };
         const limits: (number | undefined)[] = [];
         const writer = createD1ContextDatabase({
             crossDatabaseReader: async (_table, args) => {

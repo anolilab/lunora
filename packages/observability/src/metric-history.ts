@@ -39,16 +39,8 @@ const METRIC_HISTORY_BUCKET_MS = 60_000;
 const METRIC_HISTORY_BUCKET_RETENTION = 1440;
 
 /**
- * Maximum distinct series tracked. A series' identity includes its
- * caller-supplied `name` and `attributes`, and an id-valued attribute mints a new
- * series per id — so without a cap a high-cardinality dimension would grow the
- * table without bound and eventually crowd the app's own data out of the shard's
- * SQLite. Mirrors `function-metrics.ts`'s `FUNCTION_METRICS_MAX_PATHS`: at the
- * cap, a brand-new series is refused (see `readMetricHistory`'s `capped` flag,
- * the write-side signal this used to lack) while already-tracked series keep
- * accumulating past the cap — protecting the incumbent leaderboard from a
- * flood of one-off series is the point of the cap, so admission is refused
- * rather than evicting an existing series to make room for the flood.
+ * Maximum distinct series tracked: `name` and `attributes` are caller-supplied, so an id-valued
+ * attribute would otherwise grow the table without bound.
  */
 const METRIC_HISTORY_MAX_SERIES = 1000;
 
@@ -190,14 +182,7 @@ const knownBucketsFor = (sql: SqlExec): Set<string> => {
  * omitted field keeps the historical behaviour.
  */
 interface MetricHistoryOptions {
-    /**
-     * Distinct series tracked before a brand-new one is REFUSED admission
-     * (default {@link METRIC_HISTORY_MAX_SERIES}). Nothing is evicted: an
-     * already-tracked series keeps accumulating past the cap, and a flood of
-     * one-off series cannot displace the app's real ones — see
-     * {@link admitNewSeries}. `readMetricHistory`'s `capped` flag is the
-     * read-side signal that admission is being refused.
-     */
+    /** Distinct series tracked before a new one is refused (default {@link METRIC_HISTORY_MAX_SERIES}); see {@link admitNewSeries}. */
     maxSeries?: number;
     /** Minute-buckets kept per series before older rows are trimmed (default {@link METRIC_HISTORY_BUCKET_RETENTION}). */
     retentionBuckets?: number;
@@ -293,7 +278,7 @@ const recordMetricHistory = (sql: SqlExec, event: MetricEvent, exemplarTraceId?:
             max = MAX(max, excluded.max),
             last = excluded.last,
             last_ts = excluded.last_ts,
-            exemplar_trace = CASE WHEN excluded.exemplar_trace IS NULL THEN exemplar_trace ELSE excluded.exemplar_trace END`,
+            exemplar_trace = COALESCE(excluded.exemplar_trace, exemplar_trace)`,
         key,
         bucket,
         event.name,

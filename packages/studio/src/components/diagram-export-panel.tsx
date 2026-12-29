@@ -38,35 +38,18 @@ const DiagramExportPanel = ({ containerRef, filenameBase, testIdPrefix }: Diagra
         setExportError(t("Export failed: {message}", { message: errorMessage(error) }));
     };
 
-    const handlePng = async (): Promise<void> => {
+    const exportImage = async (kind: "png" | "svg"): Promise<void> => {
         const viewport = containerRef.current?.querySelector<HTMLElement>(".react-flow__viewport");
 
         if (!viewport) {
             return;
         }
 
-        setExporting("png");
+        setExporting(kind);
 
         // react-doctor-disable-next-line react-hooks-js/todo -- React Compiler cannot lower `try` without `catch`; the export must clear its in-flight marker on the throw path, and adding a catch just to satisfy the compiler would swallow the failure
         try {
-            await exportDiagramAsPng(viewport, nodes, `${filenameBase}.png`);
-        } finally {
-            setExporting(null);
-        }
-    };
-
-    const handleSvg = async (): Promise<void> => {
-        const viewport = containerRef.current?.querySelector<HTMLElement>(".react-flow__viewport");
-
-        if (!viewport) {
-            return;
-        }
-
-        setExporting("svg");
-
-        // react-doctor-disable-next-line react-hooks-js/todo -- React Compiler cannot lower `try` without `catch`; the export must clear its in-flight marker on the throw path, and adding a catch just to satisfy the compiler would swallow the failure
-        try {
-            await exportDiagramAsSvg(viewport, nodes, `${filenameBase}.svg`);
+            await (kind === "png" ? exportDiagramAsPng : exportDiagramAsSvg)(viewport, nodes, `${filenameBase}.${kind}`);
         } finally {
             setExporting(null);
         }
@@ -83,14 +66,9 @@ const DiagramExportPanel = ({ containerRef, filenameBase, testIdPrefix }: Diagra
         }
     };
 
-    const onClickPng = (): void => {
+    const onClickImage = (kind: "png" | "svg"): void => {
         setExportError(null);
-        fireAndForget(handlePng(), onExportError);
-    };
-
-    const onClickSvg = (): void => {
-        setExportError(null);
-        fireAndForget(handleSvg(), onExportError);
+        fireAndForget(exportImage(kind), onExportError);
     };
 
     const onClickJson = (): void => {
@@ -115,10 +93,22 @@ const DiagramExportPanel = ({ containerRef, filenameBase, testIdPrefix }: Diagra
                     {t("Export")}
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                    <DropdownMenuItem data-testid={`${testIdPrefix}-export-png`} disabled={exporting !== null} onClick={onClickPng}>
+                    <DropdownMenuItem
+                        data-testid={`${testIdPrefix}-export-png`}
+                        disabled={exporting !== null}
+                        onClick={() => {
+                            onClickImage("png");
+                        }}
+                    >
                         {t("PNG")}
                     </DropdownMenuItem>
-                    <DropdownMenuItem data-testid={`${testIdPrefix}-export-svg`} disabled={exporting !== null} onClick={onClickSvg}>
+                    <DropdownMenuItem
+                        data-testid={`${testIdPrefix}-export-svg`}
+                        disabled={exporting !== null}
+                        onClick={() => {
+                            onClickImage("svg");
+                        }}
+                    >
                         {t("SVG")}
                     </DropdownMenuItem>
                     <DropdownMenuItem data-testid={`${testIdPrefix}-export-json`} disabled={exporting !== null} onClick={onClickJson}>

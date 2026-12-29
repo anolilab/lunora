@@ -24,17 +24,19 @@ const OPTIONS = [
     { label: "Clerk", value: "clerk" },
 ] as const;
 
+const originalIsTty = process.stdin.isTTY;
+
+const setTty = (value: boolean): void => {
+    Object.defineProperty(process.stdin, "isTTY", { configurable: true, value });
+};
+
+/** Restore the real TTY flag the test runner started with. */
+const restoreTty = (): void => {
+    setTty(originalIsTty);
+};
+
 describe("promptSelect (non-interactive)", () => {
-    const originalIsTty = process.stdin.isTTY;
-
-    afterEach(() => {
-        // Restore the real TTY flag the test runner started with.
-        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: originalIsTty });
-    });
-
-    const setTty = (value: boolean): void => {
-        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value });
-    };
+    afterEach(restoreTty);
 
     it("returns the default without reading stdin when not a TTY", async () => {
         expect.assertions(1);
@@ -62,14 +64,10 @@ describe("promptSelect (non-interactive)", () => {
 });
 
 describe("promptSelect (interactive)", () => {
-    const originalIsTty = process.stdin.isTTY;
-
-    afterEach(() => {
-        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: originalIsTty });
-    });
+    afterEach(restoreTty);
 
     const answerWith = async (answer: string): Promise<string | undefined> => {
-        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: true });
+        setTty(true);
         answers.next = answer;
 
         return promptSelect("Pick one", [
@@ -93,15 +91,7 @@ describe("promptSelect (interactive)", () => {
 });
 
 describe("promptMultiSelect (non-interactive)", () => {
-    const originalIsTty = process.stdin.isTTY;
-
-    afterEach(() => {
-        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: originalIsTty });
-    });
-
-    const setTty = (value: boolean): void => {
-        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value });
-    };
+    afterEach(restoreTty);
 
     it("returns the defaults without reading stdin when not a TTY", async () => {
         expect.assertions(1);
@@ -129,15 +119,7 @@ describe("promptMultiSelect (non-interactive)", () => {
 });
 
 describe("promptText (non-interactive)", () => {
-    const originalIsTty = process.stdin.isTTY;
-
-    afterEach(() => {
-        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: originalIsTty });
-    });
-
-    const setTty = (value: boolean): void => {
-        Object.defineProperty(process.stdin, "isTTY", { configurable: true, value });
-    };
+    afterEach(restoreTty);
 
     it("returns the default without reading stdin when not a TTY", async () => {
         expect.assertions(1);

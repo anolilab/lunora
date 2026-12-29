@@ -33,15 +33,7 @@
  * auto-provision.
  */
 import type { FieldSnapshot } from "@lunora/codegen";
-import {
-    columnRef,
-    frameworkColumnDdl,
-    MAX_D1_TABLE_COLUMNS,
-    OCC_VERSION_COLUMN,
-    physicalIndexName,
-    quoteIdentifier,
-    sqlAffinityForKind,
-} from "@lunora/d1/dialect";
+import { columnRef, frameworkColumnDdl, MAX_D1_TABLE_COLUMNS, OCC_VERSION_COLUMN, physicalIndexName, quoteIdentifier } from "@lunora/d1/dialect";
 import { LunoraError } from "@lunora/errors";
 
 import { ALLOW_DESTRUCTIVE_MARKER } from "../../../../shared/allow-destructive-marker";
@@ -110,13 +102,6 @@ interface SchemaDiff {
     entries: ReadonlyArray<DiffEntry>;
     unsupported: ReadonlyArray<UnsupportedEntry>;
 }
-
-/**
- * Map a Lunora validator kind to a SQLite type affinity — the canonical
- * `@lunora/d1/dialect` mapping. Re-exported under this name because
- * `schema-snapshot.ts` builds the persisted snapshot from it.
- */
-const validatorKindToSqlType = (kind: string): ColumnSnapshot["sqlType"] => sqlAffinityForKind(kind);
 
 const renderColumnDefinition = (name: string, column: ColumnSnapshot): string => {
     const parts = [quoteIdentifier(name), column.sqlType];
@@ -547,15 +532,4 @@ const renderMigrationFile = (name: string, diff: SchemaDiff, generatedAt: string
 };
 
 export type { ColumnSnapshot, DiffEntry, IndexSnapshot, SchemaDiff, SchemaSnapshot, TableSnapshot, UnsupportedEntry };
-export {
-    diffSnapshots,
-    renderAddColumn,
-    renderCreateIndex,
-    renderCreateTable,
-    renderDropIndex,
-    renderDropTable,
-    renderMigrationFile,
-    renderRenameColumn,
-    renderRenameTable,
-    validatorKindToSqlType,
-};
+export { diffSnapshots, renderAddColumn, renderCreateIndex, renderCreateTable, renderDropIndex, renderDropTable, renderMigrationFile };

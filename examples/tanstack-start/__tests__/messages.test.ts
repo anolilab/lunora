@@ -3,7 +3,7 @@
  * code the deployed worker runs, with no Durable Object and no wrangler.
  */
 import { lunoraTest } from "@lunora/testing";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { board, send } from "../lunora/messages";
 import schema from "../lunora/schema";
@@ -16,24 +16,17 @@ beforeEach(() => {
 
 afterEach(() => {
     t.close();
+    vi.useRealTimers();
 });
-
-/** Advance past the current millisecond so two sends get distinct `postedAt` values. */
-const nextMillisecond = async (): Promise<void> => {
-    await new Promise((resolve) => {
-        setTimeout(resolve, 2);
-    });
-};
 
 it("returns the newest message first, which is what the SSR loader renders", async () => {
     expect.assertions(1);
     // `send` stamps `postedAt: Date.now()` and `by_posted` indexes that alone, so
-    // two sends inside one millisecond tie and the order within the tie is
-    // unspecified — this test failed roughly one run in four without the gap.
-    // The gap is the test being honest about what it asserts: "newest first"
-    // only means anything for messages posted at distinguishable times.
+    // two sends inside one millisecond have no defined order.
+    vi.useFakeTimers({ toFake: ["Date"] });
+
     await t.mutation(send, { author: "ada", body: "first" });
-    await nextMillisecond();
+    vi.advanceTimersByTime(1);
     await t.mutation(send, { author: "grace", body: "second" });
 
     const { messages } = await t.query(board, {});

@@ -66,10 +66,6 @@ const createTestAdapter = (): SqliteAdapter => {
                     }
                     row["id"] ??= String((lastId += 1));
                     t.set(String(row["id"]), row);
-                } else {
-                    // Inline VALUES — parse from the SQL text
-                    // This handles `VALUES ('1', 'alice', 30)` style.
-                    // For simplicity we skip — use parameterised INSERTs in test setup.
                 }
             } else if (upper.startsWith("UPDATE")) {
                 const name = tableName(sql);
@@ -156,14 +152,9 @@ const createTestAdapter = (): SqliteAdapter => {
 };
 
 // ─── normalizeBindValue ──────────────────────────────────────────────────
-//
-// Every adapter's `exec`/`query` accepts numbers, bigints, strings,
-// buffers, and null. `normalizeBindValue` maps a diff row's arbitrary JS
-// value onto that set so nothing reaches the adapter and aborts the whole
-// `applyDiff` transaction — `better-sqlite3` in particular throws
-// `TypeError: can only bind numbers, strings, bigints, buffers, and null`
-// on anything else (see the real-engine coverage in `adapters.test.ts`'s
-// "column affinity" describe block for the end-to-end, no-throw proof).
+
+// `better-sqlite3` throws on unsupported bind types, aborting the whole `applyDiff` transaction. The "column affinity"
+// block in `adapters.test.ts` covers that on the real engine.
 
 describe(normalizeBindValue, () => {
     it("passes numbers, bigints, and strings through unchanged", () => {

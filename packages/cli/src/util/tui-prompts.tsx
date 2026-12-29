@@ -135,8 +135,7 @@ const bodyIndent = (badge: BadgeSpec | undefined): number => (badge === undefine
  * Borderless prompt shell — create-astro/clack style: the badge + question on
  * one line, the interactive body (input or option list) indented beneath it.
  * The body indent matches {@link AnsweredLine}'s, so the value stays put when the
- * prompt collapses on submit (no left-to-right jump). Replaces the old full-width
- * rounded box, which dominated the terminal.
+ * prompt collapses on submit (no left-to-right jump).
  */
 const PromptShell = ({
     badge,
@@ -692,7 +691,6 @@ const MoonriseHeader = (): ReactElement => (
                 {"      lunora init "}
             </Text>
             <Text dimColor>· moonrise sequence</Text>
-            <Text color={MOON_LIGHT} />
         </Box>
     </Box>
 );
@@ -816,6 +814,14 @@ interface NextStep {
     tail?: string;
 }
 
+const StepLine = ({ step: { code, lead, tail } }: { step: NextStep }): ReactElement => (
+    <Text>
+        {`${PROSE_INDENT}${lead} `}
+        <Text color={ACCENT}>{code}</Text>
+        {tail ?? ""}
+    </Text>
+);
+
 /**
  * The closing "next steps" block (create-astro layout): the `next` badge + a bold
  * headline, then prose lines indented beneath it with their commands accented,
@@ -831,20 +837,12 @@ const tuiNextSteps = async (badge: BadgeSpec, header: string, steps: ReadonlyArr
             <PromptHeader badge={badge} message={header} />
             <Box flexDirection="column" marginTop={1}>
                 {steps.map((step) => (
-                    <Text key={step.lead}>
-                        {`${PROSE_INDENT}${step.lead} `}
-                        <Text color={ACCENT}>{step.code}</Text>
-                        {step.tail ?? ""}
-                    </Text>
+                    <StepLine key={step.lead} step={step} />
                 ))}
             </Box>
             <Box flexDirection="column" marginTop={1}>
                 {help.map((line) => (
-                    <Text key={line.lead}>
-                        {`${PROSE_INDENT}${line.lead} `}
-                        <Text color={ACCENT}>{line.code}</Text>
-                        {line.tail ?? ""}
-                    </Text>
+                    <StepLine key={line.lead} step={line} />
                 ))}
             </Box>
         </Box>,

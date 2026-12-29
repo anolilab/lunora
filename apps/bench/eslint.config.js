@@ -114,36 +114,6 @@ export default createConfig(
             "unicorn/number-literal-case": "off",
         },
     },
-    // Test files: relax rules that are noisy or inappropriate in test code (loose
-    // mocks/typing, inline regex, null fixtures, async helpers without await, toEqual,
-    // describe titles). Source files still enforce all of these.
-    {
-        files: ["**/__tests__/**/*.{ts,tsx}", "**/__bench__/**/*.{ts,tsx}", "**/*.test.{ts,tsx}", "**/*.spec.{ts,tsx}", "**/*.bench.{ts,tsx}"],
-        rules: {
-            "@typescript-eslint/naming-convention": "off",
-            "@typescript-eslint/no-empty-object-type": "off",
-            "@typescript-eslint/no-explicit-any": "off",
-            "@typescript-eslint/no-non-null-assertion": "off",
-            "@typescript-eslint/no-unnecessary-condition": "off",
-            "@typescript-eslint/no-unsafe-argument": "off",
-            "@typescript-eslint/no-unsafe-assignment": "off",
-            "@typescript-eslint/no-unsafe-call": "off",
-            "@typescript-eslint/no-unsafe-member-access": "off",
-            "@typescript-eslint/no-unsafe-return": "off",
-            "@typescript-eslint/require-await": "off",
-            "e18e/prefer-static-regex": "off",
-            "import/no-extraneous-dependencies": "off",
-            "max-classes-per-file": "off",
-            "n/no-unsupported-features/node-builtins": "off",
-            "sonarjs/deprecation": "off",
-            "sonarjs/no-control-regex": "off",
-            "unicorn/no-null": "off",
-            "unicorn/prevent-abbreviations": "off",
-            "unused-imports/no-unused-vars": "off",
-            "vitest/prefer-describe-function-title": "off",
-            "vitest/prefer-strict-equal": "off",
-        },
-    },
     // Markdown code blocks: don't enforce language tags.
     // The `n` Node-builtins rules reach into the scope manager, which a markdown
     // document has none of — under ESLint 10 they throw "Cannot read properties
@@ -159,15 +129,12 @@ export default createConfig(
             "n/no-unsupported-features/node-builtins": "off",
         },
     },
-    // Behavior-breaking autofixers — kept off (not style). sort-objects reorders the
+    // Behavior-breaking autofixer, kept off (not style). sort-objects reorders the
     // keys of JSON.stringify'd wire payloads / canonical objects, changing the bytes on
-    // the wire and breaking order-sensitive tests; prefer-expect-type-of rewrites a
-    // runtime `expect(typeof x)` into a compile-time `expectTypeOf`, silently dropping
-    // the assertion from the runtime count.
+    // the wire and breaking order-sensitive tests.
     {
         rules: {
             "perfectionist/sort-objects": "off",
-            "vitest/prefer-expect-type-of": "off",
         },
     },
     // ── App-scoped allowances (example app; not blanket rule-off) ──────────────
@@ -217,7 +184,7 @@ export default createConfig(
             ],
         },
     },
-    // Worker server code: `null` is the contract for `Response.json(...)` error
+    // Worker entry: `null` is the contract for `Response.json(...)` error
     // payloads, `resolveIdentity` (runtime returns null = anonymous), and
     // better-auth's session shape — coercing to `undefined` would change the wire
     // bytes / the runtime's null-vs-undefined identity check. The two
@@ -225,7 +192,7 @@ export default createConfig(
     // TS sees as non-null but are runtime-optional; the lone-type-parameter `T` is
     // a generic-ergonomics helper that infers the row shape at the call site.
     {
-        files: ["src/server/**/*.ts", "lunora/server.ts"],
+        files: ["lunora/server.ts"],
         rules: {
             "@typescript-eslint/no-unnecessary-condition": "off",
             "@typescript-eslint/no-unnecessary-type-parameters": "off",

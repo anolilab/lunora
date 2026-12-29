@@ -252,22 +252,7 @@ describe("celld conformance run", () => {
             expect(response.headers.get("content-type")).toMatch(/^text\/event-stream/u);
             expect(response.body).not.toBeNull();
 
-            const reader = (response.body ?? new ReadableStream<Uint8Array>()).getReader();
-            const decoder = new TextDecoder();
-            let received = "";
-
-            // Drain the body in the background; a closed body ends the pump.
-            const pump = (): Promise<void> =>
-                reader.read().then(({ done, value }) => {
-                    if (done) {
-                        return undefined;
-                    }
-
-                    received += decoder.decode(value, { stream: true });
-
-                    return pump();
-                });
-            const draining = pump();
+            const stream = followSse(response.body);
 
             const publish = async (payload: string): Promise<{ delivered: number }> => {
                 const reply = await fetch(`${fleet.origin}/live/publish`, { body: payload, method: "POST" });
@@ -275,24 +260,22 @@ describe("celld conformance run", () => {
                 return reply.json<{ delivered: number }>();
             };
 
-            const waitForFrame = async (marker: string): Promise<string> =>
-                pollUntil(
-                    async () => received,
-                    (text) => text.includes(marker),
-                    { deadlineMs: 5000, intervalMs: 25 },
-                );
-
             try {
                 await expect(publish("first")).resolves.toStrictEqual({ delivered: 1 });
-                await expect(waitForFrame("data: first\n\n")).resolves.toContain("event: live\ndata: first\n\n");
+
+                await stream.frameArrived("data: first\n\n");
+
+                expect(stream.received()).toContain("event: live\ndata: first\n\n");
 
                 await pause(1500);
 
                 await expect(publish("second")).resolves.toStrictEqual({ delivered: 1 });
-                await expect(waitForFrame("data: second\n\n")).resolves.toContain("event: live\ndata: second\n\n");
+
+                await stream.frameArrived("data: second\n\n");
+
+                expect(stream.received()).toContain("event: live\ndata: second\n\n");
             } finally {
-                await reader.cancel();
-                await draining;
+                await stream.close();
             }
         });
 

@@ -24,6 +24,13 @@ interface AuthUISvelteContext {
     Link?: AuthUILinkComponent;
 }
 
+/** `style` attribute for the configured theme; `undefined` (not "") so an unthemed element renders none. */
+const themeStyleString = (themeVariables: ControllerContext["themeVariables"]): string | undefined => {
+    const entries = Object.entries(themeVariables);
+
+    return entries.length === 0 ? undefined : entries.map(([property, value]) => `${property}:${value}`).join(";");
+};
+
 const AUTH_UI_CONTEXT_KEY = Symbol("lunora.auth-ui");
 
 /**
@@ -63,4 +70,4 @@ const useOptionalAuthUI = (): AuthUISvelteContext | undefined => getContext<Auth
 const useAuthUILink = (): AuthUILinkComponent | undefined => getContext<AuthUISvelteContext | undefined>(AUTH_UI_CONTEXT_KEY)?.Link;
 
 export type { AuthUILinkComponent, AuthUISvelteContext };
-export { setAuthUIContext, useAuthUI, useAuthUILink, useOptionalAuthUI };
+export { setAuthUIContext, themeStyleString, useAuthUI, useAuthUILink, useOptionalAuthUI };

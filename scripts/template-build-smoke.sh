@@ -91,7 +91,7 @@ SCRATCH="$(mktemp -d -t lunora-tmpl-XXXXXX)"
 # Archive the per-template logs next to the repo before deleting the scratch dir,
 # so a CI run can upload them. Without this the trap wins the race and a failed
 # matrix leaves nothing to read but the truncated tail this script prints.
-LOG_ARCHIVE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.template-smoke-logs"
+LOG_ARCHIVE="$REPO_ROOT/.template-smoke-logs"
 archive_logs() {
     if [[ -d "$SCRATCH/results" ]]; then
         rm -rf "$LOG_ARCHIVE"
@@ -140,20 +140,9 @@ XFAIL_BUILD=()
 # ---------------------------------------------------------------------------
 # Templates excluded from this worker-toolchain smoke matrix.
 #
-# EMPTY, deliberately. `expo` used to sit here, and the note explaining why
-# ended "NOTHING ELSE COVERS IT": the template declares `lint:types`
-# (`lunora codegen && tsc --noEmit`) and no workflow invoked it, so a breaking
-# `@lunora/*` change reached the scaffold `lunora init` serves with every gate
-# green. It shipped two defects that way.
-#
-# The fear was its toolchain, but the cost never applied: the matrix only
-# TYPECHECKS a template with no `build` script (see the no-build path below,
-# which runs `pnpm run codegen` then the per-template checker) and typechecking
-# needs no native toolchain — no Xcode, no Android SDK, just the JS graph. The
-# react-native/expo postinstalls it does pull are named in `allowBuilds` below.
-#
-# So a template is excluded only if it cannot be scaffolded or installed at all.
-# Add one here with a reason, never as a way to dodge a failure.
+# EMPTY, deliberately. A template is excluded only if it cannot be scaffolded or
+# installed at all: one with no `build` script is still typechecked, which needs
+# no native toolchain. Add one with a reason, never to dodge a failure.
 #
 # `SMOKE_SKIP_TEMPLATES` (space- or comma-separated) adds to this list for one
 # run. That is a SCHEDULING knob, not an exemption: CI uses it to split the
@@ -861,43 +850,6 @@ assert_no_registry_lunora() {
 }
 
 # ---------------------------------------------------------------------------
-# Helper: a hand-built worker entry must forward every handler build() composes.
-# ---------------------------------------------------------------------------
-# `defineApp().build()` composes `fetch` AND `scheduled`, plus `queue` when the
-# project declares a `defineQueue` and `email` when it declares `.onEmail(...)`.
-# An entry that re-wraps the composed app in its own `export default { fetch }`
-# silently drops the rest — and `lunora deploy`/`prepare` write the discovered
-# crons into `wrangler.jsonc` regardless, so a user who adds `lunora/crons.ts`
-# gets a provisioned trigger and a Worker with no `scheduled()` export.
-# Cloudflare fires it into nothing: no error, no invocation.
-#
-# Nothing else in this repo can see that. It compiles, it deploys, the binding
-# table is right, and only a wall-clock wait proves the cron never ran. Every
-# entry that exports the composed worker wholesale (`export default app`) is
-# fine by construction; this only checks the ones that hand-build the object.
-#
-# The delegate is matched by SHAPE, not by name: an entry may bind the composed
-# worker to any identifier (`app`, `worker`, …) and may build it lazily inside
-# `fetch`, so keying on a literal `app.fetch(` saw 2 of the 14 hand-built
-# entries in this repo and skipped the rest. An offence is scoped to the
-# handlers the app ACTUALLY declares — a `lunora/crons.ts`, a `defineQueue`, an
-# `.onEmail(` — because that is the failure the gate exists to catch: the
-# trigger gets provisioned from the same discovery and then fires into nothing.
-# An entry that drops a handler its app never composes is not yet broken, and
-# this trips the moment that declaration appears.
-#
-# Ceiling: the forward has to name the binding (`worker.scheduled(...)`), so an
-# entry that forwards through an expression — `(await ensureWorker(env)).scheduled(...)`
-# — is reported as dropping it. That errs toward refusal, which is the right
-# direction for a gate whose false negative is a cron that fires into nothing;
-# bind the worker to a name in that handler to satisfy it.
-assert_entry_forwards_handlers() {
-    local scaffold_dir="$1"
-
-    node "${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}/scripts/assert-entry-forwards-handlers.mjs" "$scaffold_dir" 2>&1
-}
-
-# ---------------------------------------------------------------------------
 # Helper: inject @lunora/* overrides into a scaffold directory.
 # ---------------------------------------------------------------------------
 inject_overrides() {
@@ -987,13 +939,8 @@ for tname in "${TEMPLATES[@]}"; do
     find "$scaffold_dir" -type f \( -name "*.json" -o -name "*.jsonc" -o -name "*.ts" -o -name "*.tsx" -o -name "*.js" -o -name "*.mjs" -o -name "*.html" -o -name "*.md" -o -name "*.vue" -o -name "*.svelte" \) \
         -exec "${SED_INPLACE[@]}" 's/{{name}}/'"$tname"'-app/g' {} +
 
-    # Fail loudly if any placeholder survived. This used to be
-    # `sed -i '' ... 2>/dev/null || true`, which is BSD-only: GNU sed reads the
-    # `''` as the backup suffix and the script as a FILENAME, so on Linux it
-    # errored out and changed nothing — and the redirect swallowed the error.
-    # The scaffolds then built with a literal `{{name}}` in wrangler.jsonc, which
-    # only some templates validate, so the matrix was green on macOS and failed
-    # in CI for four templates with an error that pointed at wrangler.
+    # Fail loudly if any placeholder survived: only some templates validate it,
+    # so a failed substitution would otherwise pass for the rest.
     if grep -rlF '{{name}}' "$scaffold_dir" --exclude-dir=node_modules > /dev/null 2>&1; then
         echo "  FAIL: {{name}} placeholder survived scaffolding in $tname"
         grep -rlF '{{name}}' "$scaffold_dir" --exclude-dir=node_modules | sed "s|$scaffold_dir/|    |"
@@ -1004,7 +951,7 @@ for tname in "${TEMPLATES[@]}"; do
     # A hand-built `export default { fetch }` compiles and deploys while every
     # other handler the builder composed is unreachable — checked on the source,
     # before the install, because nothing downstream can observe it.
-    if ! entry_gaps="$(assert_entry_forwards_handlers "$scaffold_dir")"; then
+    if ! entry_gaps="$(node "$REPO_ROOT/scripts/assert-entry-forwards-handlers.mjs" "$scaffold_dir" 2>&1)"; then
         echo "  FAIL: $tname's worker entry re-wraps the composed app but forwards only some handlers:"
         echo "$entry_gaps" | sed 's/^/    /'
         echo "        \`.build()\` composes scheduled (always), queue (with a defineQueue) and email (with"
@@ -1280,13 +1227,8 @@ fs.writeFileSync(file, text.replace('\\noverrides:\\n', '\\noverrides:\\n' + pro
     # the framework's own route types, and without those `tsc` drowns in
     # `Cannot find module '#lunora/_generated/server.js'`.
     #
-    # EVERY diagnostic fails the run, not just ones under `lunora/auth-ui/`. This
-    # used to gate the payload only and merely count the templates' own errors,
-    # on the reasoning that they were somebody else's problem — which let nine of
-    # them accumulate, two of which were real defects (a `LunoraProvider url=`
-    # prop that does not exist, so the provider mounted without a client). They
-    # are all fixed now, so the cheapest way to keep them fixed is to stop
-    # distinguishing.
+    # EVERY diagnostic fails the run, not just ones under `lunora/auth-ui/`: the
+    # templates' own errors are real defects too.
     #
     # Which checker runs, and what a diagnostic line looks like, is per-template —
     # see set_typecheck.
@@ -1460,24 +1402,11 @@ fs.writeFileSync(file, text.replace('\\noverrides:\\n', '\\noverrides:\\n' + pro
 
         echo "  ==> typecheck OK"
     else
-        # Fail closed. Reaching here means the detector resolved no view (every
-        # other path out of that block `continue`s), so this template got NO
-        # compiler over its source at all: the block above is the run's only
-        # `tsc`, and `pnpm run build` compiles only what a build entry reaches —
-        # every file under `lunora/` is tree-shaken away before a compiler sees
-        # it. The build-LESS path above typechecks such a template; this one used
-        # to record PASS on the bundler alone.
-        #
-        # Failing here rather than widening the AUTHUI_RESOLVED floor to "all
-        # templates": that floor is a whole-run tripwire, so widening it makes
-        # every verdict depend on the full matrix, while this fires per template
-        # exactly where the coverage is lost. It is unreachable for the templates
-        # on disk — `standalone` and `expo` are the only two in this matrix that
-        # resolve no view, and NEITHER ships a `build` script, so both take the
-        # codegen + typecheck path above. That is what makes this a guard and not
-        # a behaviour change. (It is the reachability of that path, not the old
-        # `SKIP_TEMPLATES` entry, that keeps expo out of here — un-skipping it
-        # changed nothing for this branch.)
+        # Fail closed. No auth-ui view resolved, so nothing typechecked this source:
+        # `pnpm run build` compiles only what a build entry reaches. Only the
+        # build-less path typechecks such a template. Checked per template rather
+        # than by widening the whole-run AUTHUI_RESOLVED floor, which would make
+        # every verdict depend on the full matrix.
         echo "  FAIL: $tname resolved no auth-ui view, so nothing typechecked its source"
         echo "        \`pnpm run build\` bundles only what a build entry reaches, and this run's only"
         echo "        typechecker is gated on that view — so $tname would have recorded PASS with no"

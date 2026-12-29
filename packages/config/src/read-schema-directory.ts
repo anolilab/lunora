@@ -1,10 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 
 import type { SourceFile } from "ts-morph";
 import { Node, Project, SyntaxKind } from "ts-morph";
-
-import join from "./path";
 
 /** The directory every Lunora tool assumes when the project names none. */
 const DEFAULT_SCHEMA_DIRECTORY = "lunora";

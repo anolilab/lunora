@@ -4,11 +4,6 @@ import { describe, expect, it } from "vitest";
 import { auth, authGate } from "../src/auth";
 import { createFakeClient, createFakeDestroyRef } from "./fake-client";
 
-const flushAsync = (): Promise<void> =>
-    new Promise((resolve) => {
-        setTimeout(resolve, 0);
-    });
-
 describe(auth, () => {
     it("seeds token from the client and null user until resolved", () => {
         const fake = createFakeClient();
@@ -45,7 +40,7 @@ describe(auth, () => {
 
         expect(token()).toBe("jwt-abc");
 
-        await flushAsync();
+        await fake.flush();
 
         expect(user()).toStrictEqual(testUser);
     });
@@ -61,13 +56,13 @@ describe(auth, () => {
 
         setToken("jwt-abc", "jwt-abc");
         fake.emitAuthTokenChange();
-        await flushAsync();
+        await fake.flush();
 
         expect(user()).toStrictEqual(testUser);
 
         setToken(null, null);
         fake.emitAuthTokenChange();
-        await flushAsync();
+        await fake.flush();
 
         expect(token()).toBeNull();
         expect(user()).toBeNull();
@@ -101,7 +96,7 @@ describe(authGate, () => {
         expect(isLoading()).toBe(true);
         expect(isAuthenticated()).toBe(false);
 
-        await flushAsync();
+        await fake.flush();
 
         expect(isLoading()).toBe(false);
         expect(isAuthenticated()).toBe(false);
@@ -131,7 +126,7 @@ describe(authGate, () => {
 
         fake.asClient.setAuthToken("jwt-abc", "jwt-abc");
         fake.emitAuthTokenChange();
-        await flushAsync();
+        await fake.flush();
 
         expect(isAuthenticated()).toBe(true);
         expect(isLoading()).toBe(false);
@@ -148,13 +143,13 @@ describe(authGate, () => {
 
         fake.asClient.setAuthToken("jwt-abc", "jwt-abc");
         fake.emitAuthTokenChange();
-        await flushAsync();
+        await fake.flush();
 
         expect(isAuthenticated()).toBe(true);
 
         fake.asClient.setAuthToken(null, null);
         fake.emitAuthTokenChange();
-        await flushAsync();
+        await fake.flush();
 
         expect(isAuthenticated()).toBe(false);
         expect(isLoading()).toBe(false);

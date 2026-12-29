@@ -27,12 +27,10 @@
  */
 
 import type { SchemaPath, SdkMethod, SdkNamespace } from "../spec";
-import { allMethods, argsChoice, assertDistinctMembers, commentText, generatedHeaderLines, stringLiteral, toPascalCase, toSnakeCase } from "../spec";
+import { argsChoice, assertDistinctMembers, closeOverMentions, commentedHeader, commentText, stringLiteral, toPascalCase, toSnakeCase } from "../spec";
 import type { SdkRenderInput, SdkTarget } from "../target";
 
-const GENERATED_HEADER = `${generatedHeaderLines("ruby")
-    .map((line) => `# ${line}`)
-    .join("\n")}\n\n`;
+const GENERATED_HEADER = commentedHeader("ruby", "#");
 
 /** Ruby keywords a function name could collide with. */
 const RUBY_KEYWORDS = new Set([
@@ -87,49 +85,21 @@ const memberName = (raw: string): string => {
     return RUBY_KEYWORDS.has(snake) ? `${snake}_` : snake;
 };
 
-/**
- * The generated shim over `Lunora.wire_args`.
- *
- * quicktype's Ruby backend writes an UNSET optional as an explicit null, which
- * `v.optional(x)` rejects — so `to_dynamic` passed straight through fails
- * validation on every call that leaves one unset. Dropping every nil instead was
- * wrong the other way: a required `v.nullable()` has to reach the wire AS null,
- * and quicktype declares both `Types::X.optional`, so the model itself cannot
- * say which is which.
- *
- * So the projection takes the paths the SCHEMA says are optional, and lives in
- * the transport where it can be unit-tested (`sdks/ruby/test/test_wire_args.rb`)
- * rather than only through a generated SDK. See `ModelNullPaths` in `spec.ts`.
- */
-const WIRE_ARGS_HELPER = `  # Delegates to the transport, which owns the projection and its tests — see
-  # \`Lunora.wire_args\`. The path list is generated per model because only the
-  # schema knows which nils may be dropped.
-  def self.wire_args(model, optional_paths = [])
-    Lunora.wire_args(model, optional_paths)
-  end
-
-`;
-
 /** `[["limit"], ["rows", "*", "tag"]]` — the paths `wire_args` prunes at. */
 const rubyPaths = (paths: ReadonlyArray<SchemaPath>): string =>
     `[${paths.map((path) => `[${path.map((segment) => `"${rubyLiteral(segment)}"`).join(", ")}]`).join(", ")}]`;
 
-// A function whose args no model can express (a `v.bigint()`/`v.bytes()` schema, or
-// a shape this backend could not name) still TAKES arguments — wire-shaped ones.
-// Dropping the parameter made those functions uncallable with arguments, which is
-// what the JVM targets already got right.
-//
 // `wire_args` calls `to_dynamic`, which only a generated model has, so an untyped
 // argument is passed through — it is already the wire-shaped hash.
 //
-// The path list rides the call site because the model cannot carry it: quicktype
-// declares an optional field and a required nullable one identically
-// (`Types::X.optional`), so which nils may be dropped is knowable only from the
-// schema. See `ModelNullPaths`.
+// quicktype writes an unset optional as an explicit null, which `v.optional` rejects,
+// while a required `v.nullable` must reach the wire AS null. It declares both as
+// `Types::X.optional`, so the paths that may be dropped are knowable only from the
+// schema and ride the call site. See `ModelNullPaths`.
 const rubyPayload = (method: SdkMethod): string =>
     argsChoice(method, {
         none: "{}",
-        typed: () => `LunoraApi.wire_args(args, ${rubyPaths(method.argsNullPaths.optional)})`,
+        typed: () => `Lunora.wire_args(args, ${rubyPaths(method.argsNullPaths.optional)})`,
         untyped: "args",
     });
 
@@ -225,19 +195,8 @@ const structsOnly = (namespaces: ReadonlyArray<SdkNamespace>, models: string): R
     const isObjectStruct = (body: string): boolean => OBJECT_STRUCT.test(body);
 
     // Seeded with the union structs, then closed over "names a broken model".
-    const broken = new Set([...classes].filter(([, body]) => body.includes("< Dry::Struct") && !isObjectStruct(body)).map(([name]) => name));
-    let grew = true;
-
-    while (grew) {
-        grew = false;
-
-        for (const [name, body] of classes) {
-            if (!broken.has(name) && [...broken].some((other) => new RegExp(String.raw`\b${other}\b`, "u").test(body))) {
-                broken.add(name);
-                grew = true;
-            }
-        }
-    }
+    const unions = [...classes].filter(([, body]) => body.includes("< Dry::Struct") && !isObjectStruct(body)).map(([name]) => name);
+    const broken = closeOverMentions(classes, unions);
 
     const struct = (name: string | undefined): string | undefined => {
         const body = name === undefined ? undefined : classes.get(name);
@@ -271,9 +230,6 @@ const render = ({ models, namespaces: declared }: SdkRenderInput): Record<string
         `require_relative "models"\n`,
         `\n`,
         `module LunoraApi\n`,
-        // Only when something calls it: a deployment whose every function takes no
-        // typed args would otherwise carry two unreferenced methods.
-        allMethods(namespaces).some((method) => method.argsType !== undefined) ? WIRE_ARGS_HELPER : ``,
         namespaces.map((namespace) => renderNamespaceClass(namespace)).join("\n\n"),
         `\n\n`,
         `  # Typed entry point: \`Api.new(client).<namespace>.<function>(args)\`.\n`,

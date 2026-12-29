@@ -57,7 +57,7 @@ const buildAuthJurisdictionMoveRpc =
         const result = functionPath === COPY_AUTH_TO_JURISDICTION_OP ? await move.copy({ force: args["force"] === true }) : await move.purge();
 
         // Same envelope as `getAuthAuditLog`: `client.query()` reads `decodeWire(body.result)`.
-        return Response.json({ result: encodeWire(result) }, { headers: { "content-type": "application/json" }, status: 200 });
+        return Response.json({ result: encodeWire(result) });
     };
 
 export { buildAuthJurisdictionMoveRpc, COPY_AUTH_TO_JURISDICTION_OP, PURGE_UNPINNED_AUTH_OP };

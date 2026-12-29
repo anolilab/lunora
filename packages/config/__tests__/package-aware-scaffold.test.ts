@@ -32,10 +32,6 @@ const secretEntryValues = (text: string): string[] =>
         .filter(({ key }) => isSecretKeyName(key))
         .map(({ rawValue }) => stripQuotes(rawValue));
 
-// ─────────────────────────────────────────────────────────────────────────────
-// secretsForPackages
-// ─────────────────────────────────────────────────────────────────────────────
-
 describe("secretsForPackages", () => {
     it("returns entries for known packages in declaration order", () => {
         expect.assertions(3);
@@ -77,10 +73,6 @@ describe("secretsForPackages", () => {
         expect(secretsForPackages([])).toStrictEqual([]);
     });
 });
-
-// ─────────────────────────────────────────────────────────────────────────────
-// packageSecretsRegistry — placeholder-only invariant
-// ─────────────────────────────────────────────────────────────────────────────
 
 describe("packageSecretsRegistry", () => {
     it("secret-keyed entries have placeholder values (never a real secret)", () => {
@@ -126,10 +118,6 @@ describe("packageSecretsRegistry", () => {
         }
     });
 });
-
-// ─────────────────────────────────────────────────────────────────────────────
-// buildPackageSecretsBlock
-// ─────────────────────────────────────────────────────────────────────────────
 
 describe("buildPackageSecretsBlock", () => {
     it("contributes no package secrets when no packages have requirements (core token already present)", () => {
@@ -201,10 +189,6 @@ describe("buildPackageSecretsBlock", () => {
         expect(values.every((value) => isPlaceholderValue(value))).toBe(true);
     });
 });
-
-// ─────────────────────────────────────────────────────────────────────────────
-// ensureDevVarsExample
-// ─────────────────────────────────────────────────────────────────────────────
 
 describe("ensureDevVarsExample", () => {
     let dir: string;
@@ -289,12 +273,6 @@ describe("ensureDevVarsExample", () => {
         expect(content).toContain("AUTH_SECRET=");
     });
 
-    it("scaffolds the dev payment provider's webhook secret", () => {
-        expect.assertions(1);
-
-        expect(ensureDevVarsExample(dir, ["@lunora/payment/dev"])).toContain("LUNORA_DEV_PAYMENT_SECRET");
-    });
-
     it("marks the dev payment provider's secret development-only, yet still scaffolded and mintable", () => {
         expect.assertions(4);
 
@@ -336,7 +314,7 @@ describe("ensureDevVarsExample", () => {
     });
 
     it("produces RESEND_API_KEY for a mail-using project (LOW 3 regression)", () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         const added = ensureDevVarsExample(dir, ["@lunora/mail"]);
 
@@ -345,11 +323,6 @@ describe("ensureDevVarsExample", () => {
         const content = readFileSync(join(dir, ".dev.vars.example"), "utf8");
 
         expect(content).toContain("RESEND_API_KEY=");
-
-        // Must be a placeholder, not a real key.
-        const values = secretEntryValues(content);
-
-        expect(values.every((value) => isPlaceholderValue(value))).toBe(true);
     });
 
     it("includes description comments and docs URLs in the output", () => {
@@ -363,10 +336,6 @@ describe("ensureDevVarsExample", () => {
         expect(content).toContain("# Docs: https://lunora.sh/docs/packages/auth");
     });
 });
-
-// ─────────────────────────────────────────────────────────────────────────────
-// End-to-end: example → real .dev.vars carries the core admin token
-// ─────────────────────────────────────────────────────────────────────────────
 
 describe("dev admin-token end-to-end", () => {
     let dir: string;

@@ -89,15 +89,15 @@ const asMetadataObject = (metadata: unknown): Record<string, unknown> | undefine
     return metadata !== null && typeof metadata === "object" ? (metadata as Record<string, unknown>) : undefined;
 };
 
-/** Pull a display name out of Supabase's free-form user metadata. */
-const nameFromMetadata = (metadata: unknown): string | undefined => {
+/** The first of `keys` holding a non-empty string in Supabase's free-form user metadata. */
+const firstMetadataString = (metadata: unknown, keys: ReadonlyArray<string>): string | undefined => {
     const record = asMetadataObject(metadata);
 
     if (record === undefined) {
         return undefined;
     }
 
-    for (const key of ["name", "full_name", "user_name", "preferred_username"]) {
+    for (const key of keys) {
         if (typeof record[key] === "string" && record[key].length > 0) {
             return record[key];
         }
@@ -106,20 +106,16 @@ const nameFromMetadata = (metadata: unknown): string | undefined => {
     return undefined;
 };
 
-const imageFromMetadata = (metadata: unknown): string | undefined => {
-    const record = asMetadataObject(metadata);
+/**
+ * The account row linking `userId` to one provider identity.
+ *
+ * The provider account id is part of the key: a user can hold two identities at one provider, and `user:provider` alone
+ * makes the second collide with the first.
+ */
+const accountRow = (userId: string, provider: string, providerAccountId: string): Record<string, unknown> => {
+    const accountKey = `${userId}:${provider}:${providerAccountId}`;
 
-    if (record === undefined) {
-        return undefined;
-    }
-
-    for (const key of ["avatar_url", "picture"]) {
-        if (typeof record[key] === "string" && record[key].length > 0) {
-            return record[key];
-        }
-    }
-
-    return undefined;
+    return { _id: accountKey, accountId: providerAccountId, id: accountKey, providerId: provider, userId };
 };
 
 /**
@@ -144,8 +140,8 @@ const fromSupabaseUser = (row: SupabaseAuthUser, identities: ReadonlyArray<Recor
         id,
     };
 
-    const name = nameFromMetadata(metadata);
-    const image = imageFromMetadata(metadata);
+    const name = firstMetadataString(metadata, ["name", "full_name", "user_name", "preferred_username"]);
+    const image = firstMetadataString(metadata, ["avatar_url", "picture"]);
     const createdAt = toEpochMs(row.created_at);
     const updatedAt = toEpochMs(row.updated_at);
 
@@ -169,19 +165,7 @@ const fromSupabaseUser = (row: SupabaseAuthUser, identities: ReadonlyArray<Recor
         const provider = typeof identity["provider"] === "string" ? identity["provider"] : "unknown";
         const providerAccountId = typeof identity["provider_id"] === "string" ? identity["provider_id"] : id;
 
-        // The provider account id is part of the key: a user CAN hold two
-        // identities at the same provider, and keying on `user:provider` alone
-        // makes the second collide with the first — one silently replacing the
-        // other, or the import failing on a duplicate id.
-        const accountKey = `${id}:${provider}:${providerAccountId}`;
-
-        return {
-            _id: accountKey,
-            accountId: providerAccountId,
-            id: accountKey,
-            providerId: provider,
-            userId: id,
-        };
+        return accountRow(id, provider, providerAccountId);
     });
 
     return { accounts, user };
@@ -221,21 +205,7 @@ const fromFirebaseUser = (row: FirebaseAuthUser): AuthRows => {
     // are deliberately not read: see the module comment.
     const accounts = (row.providerUserInfo ?? [])
         .filter((info) => typeof info.providerId === "string" && info.providerId !== "password")
-        .map((info) => {
-            const provider = info.providerId as string;
-            const providerAccountId = info.rawId ?? info.federatedId ?? id;
-            // Same reason as the Supabase mapper: `user:provider` alone is not
-            // unique across two identities at one provider.
-            const accountKey = `${id}:${provider}:${providerAccountId}`;
-
-            return {
-                _id: accountKey,
-                accountId: providerAccountId,
-                id: accountKey,
-                providerId: provider,
-                userId: id,
-            };
-        });
+        .map((info) => accountRow(id, info.providerId as string, info.rawId ?? info.federatedId ?? id));
 
     return { accounts, user };
 };
@@ -385,5 +355,4 @@ const readAuthDump = async function* (
     }
 };
 
-export type { AuthRows, FirebaseAuthUser, SupabaseAuthUser };
-export { readAuthDump };
+export default readAuthDump;

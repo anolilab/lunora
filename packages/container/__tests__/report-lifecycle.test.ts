@@ -23,7 +23,7 @@ const fakeNamespace = (fetch: (request: Request) => Promise<Response>): ShardNam
 
 describe(reportContainerLifecycle, () => {
     it("posts the recordContainerEvent admin op to the root shard with the admin bearer", async () => {
-        expect.assertions(6);
+        expect.assertions(5);
 
         let captured: Request | undefined;
 
@@ -38,7 +38,6 @@ describe(reportContainerLifecycle, () => {
         await reportContainerLifecycle({ LUNORA_ADMIN_TOKEN: "s3cret", SHARD: namespace }, envelope);
 
         expect(namespace.getByNameCalls).toStrictEqual([ROOT_SHARD_NAME]);
-        expect(captured).toBeDefined();
         expect(captured!.method).toBe("POST");
         expect(captured!.headers.get("authorization")).toBe("Bearer s3cret");
 

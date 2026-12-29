@@ -86,13 +86,11 @@ const runIdOf = (id: string): string => {
     return id;
 };
 
-/** Delete the files one export run wrote under the request. Returns how many. */
-const deleteRunFiles = async (files: StorePort, requestId: string, runId: string): Promise<number> => {
-    const keys = await files.list(runPrefixOf(requestId, runId));
+/** Delete every file under a key prefix. */
+const deleteUnderPrefix = async (files: StorePort, prefix: string): Promise<void> => {
+    const keys = await files.list(prefix);
 
     await Promise.all(keys.map(async (key) => files.delete(key)));
-
-    return keys.length;
 };
 
 /** The subject's key prefix for a dataset's files. An empty prefix would match every subject's files, so it is refused. */
@@ -140,13 +138,7 @@ const eraseSubjectFiles = async (ports: PrivacyPorts, datasets: ReadonlyArray<Da
 
     const prefixes = datasets.map((dataset) => filesPrefixOf(dataset, subjectId)).filter((prefix): prefix is string => prefix !== undefined);
 
-    await Promise.all(
-        prefixes.map(async (prefix) => {
-            const keys = await ports.files.list(prefix);
-
-            await Promise.all(keys.map(async (key) => ports.files.delete(key)));
-        }),
-    );
+    await Promise.all(prefixes.map(async (prefix) => deleteUnderPrefix(ports.files, prefix)));
 };
 
 /**
@@ -338,18 +330,16 @@ const whileProcessing = async <T>(
         return value === undefined ? { status: request.status } : { status: request.status, value };
     });
 
-type FailPatch = Partial<Omit<RequestRecord, "id" | "status">>;
-
 /**
- * Mark the run failed and keep why on the event. A request already terminal, or failed, is left as it is. A patch
- * given as a function reads the stored request inside the step, so its read is covered by the step's retry policy.
+ * Mark the run failed and keep why on the event. A request already terminal, or failed, is left as it is. `patch`
+ * reads the stored request inside the step, so its read is covered by the step's retry policy.
  */
 const failStep = async (
     scope: RunScope,
     steps: StepRunner,
     requestId: string,
     detail: string,
-    patch?: FailPatch | ((request: RequestRecord) => FailPatch),
+    patch?: (request: RequestRecord) => Partial<Omit<RequestRecord, "id" | "status">>,
 ): Promise<RequestStatus> =>
     steps.do("fail", async () => {
         const request = await requireRequest(scope.ports.store, requestId);
@@ -362,7 +352,7 @@ const failStep = async (
         const failed = await setStatus(scope.ports, requestId, {
             detail,
             from: status,
-            patch: typeof patch === "function" ? patch(request) : patch,
+            patch: patch?.(request),
             to: "failed",
         });
 
@@ -386,6 +376,12 @@ const blocksExports = (request: RequestRecord): boolean =>
     request.type === "erasure" && ERASURE_BLOCKING.has(request.status) && !(request.status === "failed" && request.nothingErased === true);
 
 /**
+ * Whether an export's archive may still be served, given its subject's requests. An erasure that is open, or that failed after
+ * deleting, holds the archive back until it finishes; a completed erasure has already expired it.
+ */
+const archiveBlocked = (requests: ReadonlyArray<RequestRecord>): boolean => requests.some((request) => blocksExports(request));
+
+/**
  * Whether an erasure blocks requests that carry this subject id, read from the request records under that id. An erasure that is
  * processing or failed may have deleted some of the data, and it still carries the raw id, so its own record finds it. A failed
  * erasure can also have failed before it deleted anything (the tombstone step runs first); it blocks until an operator retries
@@ -396,17 +392,7 @@ const blocksExports = (request: RequestRecord): boolean =>
  * a subject who came back under the same id, and an export collects what is held for them now: what they created since, and
  * rows a retention rule kept.
  */
-const subjectErasureBlocks = async (store: RequestStore, subjectId: string): Promise<boolean> => {
-    const requests = await store.listForSubject(subjectId);
-
-    return requests.some((request) => blocksExports(request));
-};
-
-/**
- * Whether an export's archive may still be served, given its subject's requests. An erasure that is open, or that failed after
- * deleting, holds the archive back until it finishes; a completed erasure has already expired it.
- */
-const archiveBlocked = (requests: ReadonlyArray<RequestRecord>): boolean => requests.some((request) => blocksExports(request));
+const subjectErasureBlocks = async (store: RequestStore, subjectId: string): Promise<boolean> => archiveBlocked(await store.listForSubject(subjectId));
 
 /**
  * Whether the tombstone store says the request's subject was erased at or after the request was received. A request an erasure
@@ -455,7 +441,7 @@ const exportRun = async (scope: RunScope, steps: StepRunner, requestId: string, 
                 return { status };
             }
 
-            await deleteRunFiles(scope.ports.files, requestId, id);
+            await deleteUnderPrefix(scope.ports.files, runPrefixOf(requestId, id));
 
             return live === undefined ? { status } : { archiveKey: live, status };
         });
@@ -548,7 +534,7 @@ const exportRun = async (scope: RunScope, steps: StepRunner, requestId: string, 
             const live = current.status === "ready" ? current.storageKey : undefined;
 
             if (live?.startsWith(runPrefixOf(requestId, ownId)) !== true) {
-                await deleteRunFiles(scope.ports.files, requestId, ownId);
+                await deleteUnderPrefix(scope.ports.files, runPrefixOf(requestId, ownId));
             }
 
             return live === undefined ? { status: current.status } : { archiveKey: live, status: current.status };
@@ -867,7 +853,6 @@ export {
     requireTombstones,
     retireSubjectRequests,
     type RunScope,
-    setStatus,
     type StepRunner,
     subjectErasureBlocks,
 };

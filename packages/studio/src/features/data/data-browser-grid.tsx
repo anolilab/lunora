@@ -5,6 +5,7 @@ import type { CSSProperties, ReactElement } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Checkbox } from "../../components/ui/checkbox";
+import { Icon } from "../../components/ui/icon";
 import { useT } from "../../i18n/i18n-context";
 import type { ColumnMeta, TablePage } from "../../lib/admin";
 import { fireAndForget, formatCell } from "../../lib/internal";
@@ -85,10 +86,7 @@ const sizedCellStyle = (width: number): CSSProperties => {
  * at a cumulative left offset, so several pinned columns stack correctly instead
  * of overlapping.
  *
- * `offsetPx` is the summed width of the pinned columns BEFORE this one. The
- * earlier single-column version hard-coded `left: PINNED_DATA_LEFT`, which was
- * correct only while exactly one column could be pinned — every column past the
- * first would have stacked on top of it.
+ * `offsetPx` is the summed width of the pinned columns BEFORE this one.
  */
 const pinnedDataCellStyle = (width: number, offsetPx: number): CSSProperties => {
     return { ...sizedCellStyle(width), left: `calc(${PINNED_DATA_LEFT} + ${offsetPx.toString()}px)`, position: "sticky", zIndex: 2 };
@@ -532,18 +530,7 @@ const CellExpandButton = ({
 
     return (
         <button aria-label="Expand cell" className={EXPAND_BTN} data-testid={`db-expand-${column}`} onClick={onClick} type="button">
-            <svg
-                aria-hidden="true"
-                className="size-3"
-                fill="none"
-                stroke="currentColor"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={1.8}
-                viewBox="0 0 24 24"
-            >
-                <path d="M9 21H5a2 2 0 0 1-2-2v-4m18 0v4a2 2 0 0 1-2 2h-4M3 9V5a2 2 0 0 1 2-2h4m6 0h4a2 2 0 0 1 2 2v4" />
-            </svg>
+            <Icon className="size-3" d="M9 21H5a2 2 0 0 1-2-2v-4m18 0v4a2 2 0 0 1-2 2h-4M3 9V5a2 2 0 0 1 2-2h4m6 0h4a2 2 0 0 1 2 2v4" strokeWidth={1.8} />
         </button>
     );
 };
@@ -1132,12 +1119,7 @@ const DataBrowserTableView = ({
 
     // Derived from the VISIBLE column order each render, so reordering or hiding a
     // pinned column re-flows the rest instead of leaving a gap.
-    const pinOffsets = pinnedOffsets(
-        table.getVisibleLeafColumns().map((column) => {
-            return { getSize: () => column.getSize(), id: column.id };
-        }),
-        pinnedColumns,
-    );
+    const pinOffsets = pinnedOffsets(visibleColumns, pinnedColumns);
 
     const renderRow = (virtualRow: { index: number; size: number; start: number }): ReactElement => {
         const tableRow = tableRows[virtualRow.index] as Row<GridTableFeatures, TableRow>;
@@ -1394,7 +1376,7 @@ const useDataBrowserTable = (
         // `gridTableFeatures`; v8's `getCoreRowModel()` / `getSortedRowModel()`
         // table options are gone.
         features: gridTableFeatures,
-        getRowId: (row, index) => rowId(row) ?? `row-${index.toString()}`,
+        getRowId: rowKey,
         // Sorting is server-side: the page arrives already ordered, so the table
         // must not re-sort it. The header still toggles `sorting`, which the data
         // browser forwards to `readTablePage` as `orderBy`.

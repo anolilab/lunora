@@ -90,7 +90,7 @@ const flushAsync = (): Promise<void> =>
 
 describe(upload, () => {
     it("mounts with idle status, zero progress, and no result/error", () => {
-        expect.assertions(6);
+        expect.assertions(5);
 
         fakeAdapter = createFakeAdapter();
         const destroy = createFakeDestroyRef();
@@ -102,7 +102,6 @@ describe(upload, () => {
         expect(handle.result()).toBeUndefined();
         expect(handle.error()).toBeUndefined();
         expect(handle.isPaused()).toBe(false);
-        expect(handle.start).toBeTypeOf("function");
     });
 
     it("wires the adapter's start/progress/finish callbacks into the status/progress/result signals", () => {
@@ -162,9 +161,7 @@ describe(upload, () => {
 
         const handle = upload({ destroyRef: destroy.asDestroyRef, endpoint: "https://test.local/upload" });
 
-        // `pause()` is a no-op unless an upload is in flight — drive the
-        // adapter's start callback first so `status() === "uploading"` before
-        // pausing (see the `pause()`/`resume()` in-flight guard added below).
+        // `pause()` is a no-op unless uploading.
         fakeAdapter.onStart?.();
 
         handle.pause();

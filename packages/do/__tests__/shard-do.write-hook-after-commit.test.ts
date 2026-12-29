@@ -305,11 +305,8 @@ describe("shardDO.runInTransaction — external write hooks", () => {
 
         const stalled = shard.run(async () => db.patch("notes", id, { body: "v1" }));
 
-        // This transaction queued no hooks at all, so it has nothing to order
-        // against the stalled one and must not inherit its wait. Before the wait
-        // was bounded, every later transaction linked behind the stuck hook and
-        // awaited its own link — one stuck remote call hung every subsequent
-        // mutation response on the shard, hooks or no hooks.
+        // This transaction queued no hooks, so it has nothing to order against the
+        // stalled one and must not inherit its wait.
         await expect(shard.run(async () => "done")).resolves.toBe("done");
 
         // And the stalled one genuinely is still stalled, rather than having been
@@ -318,7 +315,7 @@ describe("shardDO.runInTransaction — external write hooks", () => {
     });
 
     it("answers later transactions past the wait deadline, and still lands their hooks in commit order", async () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         vi.useFakeTimers();
 
@@ -359,7 +356,6 @@ describe("shardDO.runInTransaction — external write hooks", () => {
             // leave the row at "v2" with its vector at "v1" — the reordering the
             // chain exists to prevent.
             expect(shard.events.map((event) => (event.doc as { body: string }).body)).toStrictEqual(["v1", "v2"]);
-            expect(shard.events).toHaveLength(2);
         } finally {
             vi.useRealTimers();
         }

@@ -175,9 +175,6 @@ const inspectMcpEntry = (options: { key: string; name: string; path: string }): 
     return existingEntry(value, options.key, options.name) === undefined ? "absent" : "present";
 };
 
-/** True when `path` already holds an entry at `[key][name]`. */
-const hasMcpEntry = (options: { key: string; name: string; path: string }): boolean => inspectMcpEntry(options) === "present";
-
 /** Splice `[key][name] = value` (jsonc-parser delete when `undefined`) into `text` and write it. Returns the error message on failure. */
 const spliceEntry = (text: string, path: string, key: string, name: string, value: unknown): string | undefined => {
     try {
@@ -204,7 +201,6 @@ const upsertMcpEntry = (options: UpsertMcpEntryOptions): UpsertMcpEntryResult =>
     // A missing file — or an empty/whitespace-only one, which parses to
     // `undefined` with no errors — is a fresh file, not unrecoverable.
     if (text.trim().length === 0) {
-        mkdirSync(dirname(path), { recursive: true });
         writeAtomic(path, `${JSON.stringify({ [key]: { [name]: entry } }, undefined, 4)}\n`);
 
         return { action: "created", path };
@@ -299,4 +295,4 @@ const removeMcpEntry = (options: { key: string; name: string; path: string }): R
 };
 
 export type { RemoveAction, UpsertAction };
-export { hasMcpEntry, inspectMcpEntry, removeMcpEntry, upsertMcpEntry, writeAtomic };
+export { inspectMcpEntry, removeMcpEntry, upsertMcpEntry, writeAtomic };

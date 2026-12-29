@@ -15,11 +15,10 @@ import type { AvailabilityStatus } from "../core/username-availability";
 import { injectAuthUI, injectAuthUILink } from "./provider";
 
 /** `{ "--border": "red" }` → `--border:red`, or undefined when unthemed. */
-const serializeThemeVariables = (variables: Readonly<Record<string, string>>): string | null => {
+const serializeThemeVariables = (variables: Readonly<Record<string, string>>): string | undefined => {
     const entries = Object.entries(variables);
 
-    // eslint-disable-next-line unicorn/no-null -- Angular removes an attribute binding on `null`; `undefined` leaves it in place.
-    return entries.length === 0 ? null : entries.map(([property, value]) => `${property}:${value}`).join(";");
+    return entries.length === 0 ? undefined : entries.map(([property, value]) => `${property}:${value}`).join(";");
 };
 
 /** Card shell: heading, optional description, projected body, optional footer. */
@@ -58,7 +57,7 @@ const serializeThemeVariables = (variables: Readonly<Record<string, string>>): s
 })
 class AuthCardComponent {
     /**
-     * The provider's resolved `theme` tokens, serialized. Null unless the app
+     * The provider's resolved `theme` tokens, serialized. Undefined unless the app
      * configured `theme` — otherwise the app's own design tokens keep flowing
      * through untouched.
      */
@@ -76,13 +75,13 @@ class AuthCardComponent {
     readonly title = input.required<string>();
 }
 
-let fieldIdCounter = 0;
+let idCounter = 0;
 
 /** A DOM id per instance. Hoisted out of the template literal so the increment is a statement, not an expression buried in a string. */
 const nextId = (prefix: string): string => {
-    fieldIdCounter += 1;
+    idCounter += 1;
 
-    return `${prefix}${String(fieldIdCounter)}`;
+    return `${prefix}${String(idCounter)}`;
 };
 
 /** A labelled text input wired to a core {@link FieldState}. */
@@ -98,9 +97,9 @@ const nextId = (prefix: string): string => {
                 [id]="id"
                 [attr.name]="name()"
                 [type]="type()"
-                [attr.autocomplete]="autoComplete() ?? null"
-                [attr.inputmode]="inputMode() ?? null"
-                [attr.placeholder]="placeholder() ?? null"
+                [attr.autocomplete]="autoComplete()"
+                [attr.inputmode]="inputMode()"
+                [attr.placeholder]="placeholder()"
                 [attr.aria-invalid]="showError()"
                 [attr.aria-describedby]="showError() ? errorId : null"
                 [value]="field().value"
@@ -379,6 +378,7 @@ export {
     AuthFieldComponent,
     AuthLinkComponent,
     FormBannerComponent,
+    nextId,
     PasswordStrengthComponent,
     serializeThemeVariables,
     SkeletonComponent,

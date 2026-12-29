@@ -279,21 +279,16 @@ describe("discoverArgumentValidators", () => {
         expect(discoverArgumentValidators(project, join(workdir, "lunora"))).toHaveLength(0);
     });
 
-    it("flags a v.any() reached through an aliased namespace import", () => {
+    it.each([
+        ["reached through an aliased namespace import", ALIASED_ANY],
+        ["reached through a destructured any", DESTRUCTURED_ANY],
+        ["returned by a same-file helper", HELPER_ANY],
+        ["reached through a namespace import", NAMESPACE_ANY],
+        ["on a real namespace import named ns", NAMESPACE_IMPORT_ANY],
+    ])("flags a v.any() %s", (_label, source) => {
         expect.assertions(2);
 
-        writeFileSync(join(workdir, "lunora", "update.ts"), ALIASED_ANY, "utf8");
-
-        const found = discoverArgumentValidators(project, join(workdir, "lunora"));
-
-        expect(found).toHaveLength(1);
-        expect(found[0]?.anyArgs).toStrictEqual(["payload"]);
-    });
-
-    it("flags a v.any() reached through a destructured any", () => {
-        expect.assertions(2);
-
-        writeFileSync(join(workdir, "lunora", "update.ts"), DESTRUCTURED_ANY, "utf8");
+        writeFileSync(join(workdir, "lunora", "update.ts"), source, "utf8");
 
         const found = discoverArgumentValidators(project, join(workdir, "lunora"));
 
@@ -307,28 +302,6 @@ describe("discoverArgumentValidators", () => {
         writeFileSync(join(workdir, "lunora", "update.ts"), NESTED_DESTRUCTURE, "utf8");
 
         expect(discoverArgumentValidators(project, join(workdir, "lunora"))).toHaveLength(0);
-    });
-
-    it("flags a v.any() returned by a same-file helper", () => {
-        expect.assertions(2);
-
-        writeFileSync(join(workdir, "lunora", "update.ts"), HELPER_ANY, "utf8");
-
-        const found = discoverArgumentValidators(project, join(workdir, "lunora"));
-
-        expect(found).toHaveLength(1);
-        expect(found[0]?.anyArgs).toStrictEqual(["payload"]);
-    });
-
-    it("flags a v.any() reached through a namespace import", () => {
-        expect.assertions(2);
-
-        writeFileSync(join(workdir, "lunora", "update.ts"), NAMESPACE_ANY, "utf8");
-
-        const found = discoverArgumentValidators(project, join(workdir, "lunora"));
-
-        expect(found).toHaveLength(1);
-        expect(found[0]?.anyArgs).toStrictEqual(["payload"]);
     });
 
     it("does NOT flag a helper's string that the call site bounds", () => {
@@ -364,17 +337,6 @@ describe("discoverArgumentValidators", () => {
         writeFileSync(join(workdir, "lunora", "update.ts"), SHADOWED_NAMESPACE_IN_HELPER, "utf8");
 
         expect(discoverArgumentValidators(project, join(workdir, "lunora"))).toHaveLength(0);
-    });
-
-    it("flags a v.any() on a real namespace import named ns", () => {
-        expect.assertions(2);
-
-        writeFileSync(join(workdir, "lunora", "update.ts"), NAMESPACE_IMPORT_ANY, "utf8");
-
-        const found = discoverArgumentValidators(project, join(workdir, "lunora"));
-
-        expect(found).toHaveLength(1);
-        expect(found[0]?.anyArgs).toStrictEqual(["payload"]);
     });
 
     it("does NOT flag a non-validator call named any", () => {

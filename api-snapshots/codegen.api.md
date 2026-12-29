@@ -823,18 +823,6 @@ interface ProjectConfigLiterals {
 }
 ```
 
-### `ProjectIR` (interface)
-
-```ts
-interface ProjectIR {
-    crons: ReadonlyArray<CronJobIR>;
-    functions: ReadonlyArray<FunctionIR>;
-    httpRoutes: ReadonlyArray<HttpRouteIR>;
-    migrations: ReadonlyArray<MigrationIR>;
-    schema: SchemaIR;
-}
-```
-
 ### `QUEUES_FILENAME` (const)
 
 ```ts

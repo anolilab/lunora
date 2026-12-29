@@ -2,12 +2,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { mergeQuery, withRedirectTo } from "../../src/core/redirect-to";
 
-/**
- * `mergeQuery` is the parse-and-merge extracted out of `withRedirectTo` so the
- * invitation bounce (`invitations.ts`) can share it instead of re-appending a
- * blind `?redirectTo=…`, which mangled any `redirects.signIn` that already
- * carried a query (plan 278).
- */
 describe("mergeQuery", () => {
     it("adds a query to a path with none", () => {
         expect.assertions(1);
@@ -25,13 +19,12 @@ describe("mergeQuery", () => {
     });
 
     it("overwrites an existing key rather than duplicating it — the new value wins", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const merged = mergeQuery("/two-factor?redirectTo=/stale", { redirectTo: "/fresh" });
         const params = new URL(merged, "https://x").searchParams;
 
         expect(params.getAll("redirectTo")).toStrictEqual(["/fresh"]);
-        expect(params.get("redirectTo")).toBe("/fresh");
     });
 
     it("merges several parameters at once", () => {
@@ -44,7 +37,7 @@ describe("mergeQuery", () => {
     });
 });
 
-describe("withRedirectTo (refactored onto mergeQuery — behaviour unchanged)", () => {
+describe("withRedirectTo", () => {
     afterEach(() => {
         globalThis.history.pushState({}, "", "/");
     });

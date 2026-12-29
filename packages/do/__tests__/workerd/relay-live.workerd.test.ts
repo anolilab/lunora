@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import { LIVE_CONTROL_PATH, LIVE_PUBLISH_PATH, LIVE_REVOKE_PATH } from "../../../../shared/live-stream";
-import signLiveControl from "./live-signing";
+import { signedControl } from "../_helpers/live-signing";
 
 /**
  * A live topic on a promoted shard (plan 075). The WebSocket lives on a relay DO, while the live
@@ -74,11 +74,10 @@ describe("relay live topics (workerd e2e)", () => {
         const control = async (body: Record<string, unknown>): Promise<Response> => {
             const subscribe = { action: "subscribe", connectionId, retention: null, stream: STREAM, subscriptionId: "sub-1", topic: TOPIC, ...body };
 
-            return owner.fetch(`https://room-live.internal${LIVE_CONTROL_PATH}`, {
-                body: JSON.stringify(subscribe),
-                headers: { "content-type": "application/json", "x-lunora-shard-binding": BINDING, ...(await signLiveControl(subscribe)) },
-                method: "POST",
-            });
+            return owner.fetch(
+                `https://room-live.internal${LIVE_CONTROL_PATH}`,
+                await signedControl(subscribe, { "content-type": "application/json", "x-lunora-shard-binding": BINDING }, env.LUNORA_RELAY_SECRET),
+            );
         };
 
         // The first grant must land: a 404 here is the reported failure, so no retry.
@@ -132,11 +131,14 @@ describe("relay live topics (workerd e2e)", () => {
         }
 
         const post = async (path: string, body: Record<string, unknown>): Promise<Response> =>
-            owner.fetch(`https://room-revoke.internal${path}`, {
-                body: JSON.stringify(body),
-                headers: { "content-type": "application/json", "x-lunora-shard-binding": BINDING, "x-lunora-userid": "u1", ...(await signLiveControl(body)) },
-                method: "POST",
-            });
+            owner.fetch(
+                `https://room-revoke.internal${path}`,
+                await signedControl(
+                    body,
+                    { "content-type": "application/json", "x-lunora-shard-binding": BINDING, "x-lunora-userid": "u1" },
+                    env.LUNORA_RELAY_SECRET,
+                ),
+            );
 
         const granted = await post(LIVE_CONTROL_PATH, {
             action: "subscribe",

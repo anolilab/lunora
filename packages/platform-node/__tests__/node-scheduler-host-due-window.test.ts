@@ -12,6 +12,30 @@ const NOW = new Date("2026-11-01T12:00:00Z");
 const WINDOW_SQL_PREFIX = "SELECT id, scheduled_for, claimed_at FROM _lunora_scheduler_jobs WHERE state = 'pending'";
 const CLAIM_SQL_PREFIX = "UPDATE _lunora_scheduler_jobs SET claimed_at = ? WHERE id = ? AND state = 'pending' AND scheduled_for";
 
+type Call = (...values: unknown[]) => unknown;
+
+/** `target` with its `name` method replaced; every other method stays bound to `target`. */
+const overriding = <T extends object>(target: T, name: string, replacement: Call): T =>
+    new Proxy(target, {
+        get(inner, member) {
+            if (member === name) {
+                return replacement;
+            }
+
+            const value: unknown = Reflect.get(inner, member, inner);
+
+            return typeof value === "function" ? (value as Call).bind(inner) : value;
+        },
+    });
+
+/** `database` with `method` wrapped on every statement whose SQL starts with `prefix`. */
+const wrapStatement = (database: Database.Database, prefix: string, method: "all" | "get", wrap: (run: Call) => Call): Database.Database =>
+    overriding(database, "prepare", (source) => {
+        const statement = database.prepare(source as string);
+
+        return (source as string).startsWith(prefix) ? overriding(statement, method, wrap(statement[method].bind(statement))) : statement;
+    });
+
 /** Create the scheduler tables on `database` without leaving a host behind. */
 const createSchema = (database: Database.Database): void => {
     createNodeSchedulerHost(database).dispose();
@@ -276,42 +300,14 @@ describe("createNodeSchedulerHost due window", () => {
         seedJobs(database, 1, NOW.getTime() - 1000);
 
         let failures = 1;
-        const failing = new Proxy(database, {
-            get(target, name) {
-                if (name === "prepare") {
-                    return (source: string): Database.Statement => {
-                        const statement = target.prepare(source);
+        const failing = wrapStatement(database, WINDOW_SQL_PREFIX, "all", (run) => (...values) => {
+            if (failures > 0) {
+                failures -= 1;
 
-                        if (!source.startsWith(WINDOW_SQL_PREFIX)) {
-                            return statement;
-                        }
+                throw new Error("SQLITE_BUSY: database is locked");
+            }
 
-                        return new Proxy(statement, {
-                            get(inner, member) {
-                                if (member === "all") {
-                                    return (...values: unknown[]): unknown => {
-                                        if (failures > 0) {
-                                            failures -= 1;
-
-                                            throw new Error("SQLITE_BUSY: database is locked");
-                                        }
-
-                                        return inner.all(...values);
-                                    };
-                                }
-
-                                const value: unknown = Reflect.get(inner, member, inner);
-
-                                return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(inner) : value;
-                            },
-                        });
-                    };
-                }
-
-                const value: unknown = Reflect.get(target, name, target);
-
-                return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-            },
+            return run(...values);
         });
         const error = vi.spyOn(console, "error").mockImplementation(() => {});
         const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
@@ -437,38 +433,10 @@ describe("createNodeSchedulerHost due window", () => {
         seedJobs(database, 1, NOW.getTime() - 20_000, NOW.getTime() - 10_000);
 
         let claimAttempts = 0;
-        const counted = new Proxy(database, {
-            get(target, name) {
-                if (name === "prepare") {
-                    return (source: string): Database.Statement => {
-                        const statement = target.prepare(source);
+        const counted = wrapStatement(database, CLAIM_SQL_PREFIX, "get", (run) => (...values) => {
+            claimAttempts += 1;
 
-                        if (!source.startsWith(CLAIM_SQL_PREFIX)) {
-                            return statement;
-                        }
-
-                        return new Proxy(statement, {
-                            get(inner, member) {
-                                if (member === "get") {
-                                    return (...values: unknown[]): unknown => {
-                                        claimAttempts += 1;
-
-                                        return inner.get(...values);
-                                    };
-                                }
-
-                                const value: unknown = Reflect.get(inner, member, inner);
-
-                                return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(inner) : value;
-                            },
-                        });
-                    };
-                }
-
-                const value: unknown = Reflect.get(target, name, target);
-
-                return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-            },
+            return run(...values);
         });
         const delivered: string[] = [];
         const host = createNodeSchedulerHost(counted, {
@@ -636,38 +604,10 @@ describe("createNodeSchedulerHost bounded deliveries", () => {
         seedJobs(database, 3000, NOW.getTime() - 1000);
 
         let windowReads = 0;
-        const counted = new Proxy(database, {
-            get(target, name) {
-                if (name === "prepare") {
-                    return (source: string): Database.Statement => {
-                        const statement = target.prepare(source);
+        const counted = wrapStatement(database, WINDOW_SQL_PREFIX, "all", (run) => (...values) => {
+            windowReads += 1;
 
-                        if (!source.startsWith(WINDOW_SQL_PREFIX)) {
-                            return statement;
-                        }
-
-                        return new Proxy(statement, {
-                            get(inner, member) {
-                                if (member === "all") {
-                                    return (...values: unknown[]): unknown => {
-                                        windowReads += 1;
-
-                                        return inner.all(...values);
-                                    };
-                                }
-
-                                const value: unknown = Reflect.get(inner, member, inner);
-
-                                return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(inner) : value;
-                            },
-                        });
-                    };
-                }
-
-                const value: unknown = Reflect.get(target, name, target);
-
-                return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-            },
+            return run(...values);
         });
         const delivered: string[] = [];
         const host = createNodeSchedulerHost(counted, {

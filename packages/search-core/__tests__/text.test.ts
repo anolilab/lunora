@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { resolveDocumentPath } from "../../../shared/document-path";
 import { createSearchAnalyzer } from "../src/analyzer";
 import {
     analyzedSearchText,
@@ -10,9 +11,7 @@ import {
     FTS_TOKEN_COLUMN,
     ftsTableName,
     MAX_INDEXED_TOKENS,
-    resolveSearchField,
     searchTextUnchanged,
-    splitSearchTokens,
     stringifySearchText,
 } from "../src/text";
 
@@ -41,35 +40,35 @@ describe("companion column names", () => {
     });
 });
 
-describe(resolveSearchField, () => {
+describe(resolveDocumentPath, () => {
     it("reads a top-level field directly", () => {
         expect.assertions(1);
 
-        expect(resolveSearchField({ title: "hello" }, "title")).toBe("hello");
+        expect(resolveDocumentPath({ title: "hello" }, "title")).toBe("hello");
     });
 
     it("resolves a dot-separated nested path", () => {
         expect.assertions(1);
 
-        expect(resolveSearchField({ properties: { name: "Ada" } }, "properties.name")).toBe("Ada");
+        expect(resolveDocumentPath({ properties: { name: "Ada" } }, "properties.name")).toBe("Ada");
     });
 
     it("returns undefined for a missing segment", () => {
         expect.assertions(1);
 
-        expect(resolveSearchField({ properties: {} }, "properties.name")).toBeUndefined();
+        expect(resolveDocumentPath({ properties: {} }, "properties.name")).toBeUndefined();
     });
 
     it("returns undefined when a path segment is not an object", () => {
         expect.assertions(1);
 
-        expect(resolveSearchField({ properties: "not an object" }, "properties.name")).toBeUndefined();
+        expect(resolveDocumentPath({ properties: "not an object" }, "properties.name")).toBeUndefined();
     });
 
     it("returns undefined when a path segment is an array", () => {
         expect.assertions(1);
 
-        expect(resolveSearchField({ properties: ["a", "b"] }, "properties.name")).toBeUndefined();
+        expect(resolveDocumentPath({ properties: ["a", "b"] }, "properties.name")).toBeUndefined();
     });
 });
 
@@ -149,14 +148,6 @@ describe(searchTextUnchanged, () => {
         const objectFieldIndex = { field: "properties" };
 
         expect(searchTextUnchanged({ properties: { name: "Ada" } }, { properties: { name: "Ada" } }, objectFieldIndex)).toBe(false);
-    });
-});
-
-describe(splitSearchTokens, () => {
-    it("delegates to the analyzer's document-side tokenizer, keeping repeats", () => {
-        expect.assertions(1);
-
-        expect(splitSearchTokens("cat cat dog", createSearchAnalyzer(undefined))).toStrictEqual(["cat", "cat", "dog"]);
     });
 });
 

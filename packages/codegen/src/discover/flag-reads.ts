@@ -2,7 +2,7 @@ import type { Node as TsNode, Project, PropertyAccessExpression, SourceFile, Var
 import { Node } from "ts-morph";
 
 import type { FlagReadIR } from "../ir";
-import { handlerOf, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
+import { flatMapLunoraSources, handlerOf } from "./ast";
 import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
 import { contextSurfaceNodesIn } from "./context-root";
 import { classifyProcedureCall } from "./functions/classify-procedure-call";
@@ -133,16 +133,6 @@ const readsInSourceFile = (sourceFile: SourceFile, relativePath: string): FlagRe
  * handler is not attributed to the query. One {@link FlagReadIR} is produced per
  * read site.
  */
-const discoverFlagReads = (project: Project, lunoraDirectory: string): FlagReadIR[] => {
-    const reads: FlagReadIR[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-
-        reads.push(...readsInSourceFile(sourceFile, lunoraRelativePath(lunoraDirectory, filePath)));
-    }
-
-    return reads;
-};
+const discoverFlagReads = (project: Project, lunoraDirectory: string): FlagReadIR[] => flatMapLunoraSources(project, lunoraDirectory, readsInSourceFile);
 
 export default discoverFlagReads;

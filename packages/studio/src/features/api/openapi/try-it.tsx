@@ -15,8 +15,7 @@ import { useOperationRun } from "./run-context";
  * chip · endpoint · Send) over a JSON arguments editor pre-seeded from the
  * schema, plus an optional shard target for RPC operations. It reads and drives
  * the shared {@link useOperationRun} state; the result renders in the right-rail
- * response panel. Pure in-panel form — no portal or overlay, so it can never
- * intercept clicks or freeze the studio the way Scalar's embedded client did.
+ * response panel. Pure in-panel form, no portal or overlay.
  */
 const TryIt = (): ReactElement => {
     const t = useT();
@@ -38,7 +37,6 @@ const TryIt = (): ReactElement => {
 
     return (
         <div className="overflow-hidden rounded-xl border border-border bg-card" data-testid="api-try-it">
-            {/* Request bar — endpoint + Send, mirroring the target's "Server URL … Send" header. */}
             <div className="flex items-center gap-2 border-b border-border bg-muted px-3 py-2">
                 <MethodBadge kind={operation.kind} method={operation.method} testId="api-try-method" />
                 <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">{operation.functionPath ?? operation.httpPath}</code>

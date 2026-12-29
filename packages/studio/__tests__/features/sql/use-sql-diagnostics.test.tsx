@@ -3,7 +3,7 @@ import { act, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useSqlDiagnostics } from "../../../src/features/sql/hooks/use-sql-diagnostics";
+import useSqlDiagnostics from "../../../src/features/sql/hooks/use-sql-diagnostics";
 import type { SqlSchema } from "../../../src/features/sql/sql-autocomplete";
 import { createMockClient } from "../../mock-client";
 

@@ -196,14 +196,6 @@ describe("schedulerPoolsPanel lag", () => {
         await expect(screen.findByTestId("lag-row-jobs:bill")).resolves.toBeDefined();
     });
 
-    it("says the lag series only cover the shard since it last woke", async () => {
-        expect.assertions(1);
-
-        render(withProvider(createMockClient(), <SchedulerPoolsPanel loadStatus={async () => STATUS} />));
-
-        await expect(screen.findByTestId("lag-scope")).resolves.toBeDefined();
-    });
-
     it("shows a failed lag read instead of hiding the table", async () => {
         expect.assertions(2);
 

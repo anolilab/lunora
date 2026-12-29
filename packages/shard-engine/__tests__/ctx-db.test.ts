@@ -18,6 +18,17 @@ const indexIsUnique = (sql: SqlExec, name: string): boolean => {
 
 const fixedTime = 1_700_000_000_000;
 
+/** A clock that returns 1, 2, 3, … so creation order is deterministic. */
+const counterClock = (): (() => number) => {
+    let now = 0;
+
+    return () => {
+        now += 1;
+
+        return now;
+    };
+};
+
 const setupWriter = (
     overrides: {
         broadcast?: BroadcastDelta;
@@ -278,16 +289,7 @@ describe("createShardCtxDb — query()", () => {
     it("collect() returns every row ordered by _creationTime", async () => {
         expect.assertions(1);
 
-        let now = 1;
-        const { writer } = setupWriter({
-            clock: () => {
-                const value = now;
-
-                now += 1;
-
-                return value;
-            },
-        });
+        const { writer } = setupWriter({ clock: counterClock() });
 
         await writer.insert("messages", { _id: "a", authorId: "u1", channelId: "c1", text: "first" }, { allowExplicitId: true });
         await writer.insert("messages", { _id: "b", authorId: "u1", channelId: "c1", text: "second" }, { allowExplicitId: true });
@@ -300,16 +302,7 @@ describe("createShardCtxDb — query()", () => {
     it("take(n) limits the result size", async () => {
         expect.assertions(1);
 
-        let now = 1;
-        const { writer } = setupWriter({
-            clock: () => {
-                const value = now;
-
-                now += 1;
-
-                return value;
-            },
-        });
+        const { writer } = setupWriter({ clock: counterClock() });
 
         await writer.insert("messages", { _id: "a", authorId: "u1", channelId: "c1", text: "first" }, { allowExplicitId: true });
         await writer.insert("messages", { _id: "b", authorId: "u1", channelId: "c1", text: "second" }, { allowExplicitId: true });
@@ -323,16 +316,7 @@ describe("createShardCtxDb — query()", () => {
     it("first() returns the earliest row, or null when empty", async () => {
         expect.assertions(2);
 
-        let now = 1;
-        const { writer } = setupWriter({
-            clock: () => {
-                const value = now;
-
-                now += 1;
-
-                return value;
-            },
-        });
+        const { writer } = setupWriter({ clock: counterClock() });
 
         await expect(writer.query("messages").first()).resolves.toBeNull();
 
@@ -381,16 +365,7 @@ describe("createShardCtxDb — query()", () => {
     it("withIndex().gte() handles range filtering", async () => {
         expect.assertions(1);
 
-        let now = 1;
-        const { writer } = setupWriter({
-            clock: () => {
-                const value = now;
-
-                now += 1;
-
-                return value;
-            },
-        });
+        const { writer } = setupWriter({ clock: counterClock() });
 
         await writer.insert("messages", { _id: "a", authorId: "u1", channelId: "c1", text: "first" }, { allowExplicitId: true });
         await writer.insert("messages", { _id: "b", authorId: "u1", channelId: "c1", text: "second" }, { allowExplicitId: true });
@@ -423,16 +398,7 @@ describe("createShardCtxDb — query()", () => {
     it("take() with both filter and index runs the filter in JS", async () => {
         expect.assertions(1);
 
-        let now = 1;
-        const { writer } = setupWriter({
-            clock: () => {
-                const value = now;
-
-                now += 1;
-
-                return value;
-            },
-        });
+        const { writer } = setupWriter({ clock: counterClock() });
 
         // `text` is a UNIQUE index, so the JS-filter dimension is `authorId` (which repeats); each row keeps a distinct text.
         await writer.insert("messages", { _id: "a", authorId: "keep", channelId: "c1", text: "t-a" }, { allowExplicitId: true });

@@ -13,51 +13,11 @@ import {
     renderDropIndex,
     renderDropTable,
     renderMigrationFile,
-    validatorKindToSqlType,
 } from "../../src/util/migration-diff";
 
 const snapshot = (tables: SchemaSnapshot["tables"]): SchemaSnapshot => {
     return { tables, version: 1 };
 };
-
-describe("validatorKindToSqlType", () => {
-    it("maps boolean to INTEGER", () => {
-        expect.assertions(1);
-
-        expect(validatorKindToSqlType("boolean")).toBe("INTEGER");
-    });
-
-    it("maps number/timestamp/date to REAL (matching the @lunora/d1 dialect)", () => {
-        expect.assertions(3);
-
-        expect(validatorKindToSqlType("number")).toBe("REAL");
-        expect(validatorKindToSqlType("timestamp")).toBe("REAL");
-        expect(validatorKindToSqlType("date")).toBe("REAL");
-    });
-
-    it("maps bytes to BLOB", () => {
-        expect.assertions(1);
-
-        expect(validatorKindToSqlType("bytes")).toBe("BLOB");
-    });
-
-    it("maps string/id/literal/bigint to TEXT (bigint is serialized as a decimal string)", () => {
-        expect.assertions(4);
-
-        expect(validatorKindToSqlType("string")).toBe("TEXT");
-        expect(validatorKindToSqlType("id")).toBe("TEXT");
-        expect(validatorKindToSqlType("literal")).toBe("TEXT");
-        expect(validatorKindToSqlType("bigint")).toBe("TEXT");
-    });
-
-    it("falls back to TEXT for compound kinds", () => {
-        expect.assertions(3);
-
-        expect(validatorKindToSqlType("object")).toBe("TEXT");
-        expect(validatorKindToSqlType("array")).toBe("TEXT");
-        expect(validatorKindToSqlType("union")).toBe("TEXT");
-    });
-});
 
 describe("sQL renderers", () => {
     it("renderCreateTable emits the `id` + `_creationTime` framework columns + fields", () => {

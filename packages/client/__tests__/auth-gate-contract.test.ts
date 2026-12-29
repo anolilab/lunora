@@ -2,17 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import { getIdentityStore, isAuthenticatedStatus, isLoadingStatus } from "../src/auth";
 import { LunoraClient } from "../src/lunora-client";
+import { jsonResponse } from "./lib/harness";
 
 /**
- * The auth-gate contract, at the one place all five UI adapters read it.
- *
- * `getCurrentUser()` used to fold a failed fetch into `null`, which is also how
- * it reports "the server says you have no session". Every adapter then derived
- * its gate from that single sentinel and they disagreed about the result: the
- * `token && user` adapters spun their loading fallback for the whole offline
- * period, while the token-only one rendered the app with `user === null`, so any
- * `user`-branching UI read signed out. These pin the third state that separates
- * the two and the mapping every adapter now shares.
+ * The auth-gate contract all five UI adapters read: an unreachable identity
+ * endpoint is a third state, distinct from "the server says there is no session".
  */
 
 const flush = async (): Promise<void> => {
@@ -23,9 +17,6 @@ const flush = async (): Promise<void> => {
         });
     }
 };
-
-const jsonResponse = (body: unknown, init?: ResponseInit): Response =>
-    Response.json(body, { headers: { "content-type": "application/json" }, status: 200, ...init });
 
 /** A socket that never connects — these tests never need a live shard. */
 const createDeadSocket = (): typeof WebSocket => {

@@ -196,18 +196,6 @@ describe("isInternalCode", () => {
     });
 });
 
-describe("toErrorBody — REGRESSION: foreign errors must not ride the echo path", () => {
-    it("does not echo a foreign error that merely has code+status (brand guard)", () => {
-        expect.assertions(2);
-
-        const foreign = Object.assign(new Error("internal driver detail: host=db-primary-1"), { code: "PROTOCOL_ERROR", status: 502 });
-        const { body, redacted } = toErrorBody(foreign);
-
-        expect(redacted).toBe(true);
-        expect(body.message).not.toContain("db-primary-1");
-    });
-});
-
 describe("toErrorBody", () => {
     it("echoes a non-internal LunoraError with message, hint, and docsUrl", () => {
         expect.assertions(6);

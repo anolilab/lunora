@@ -38,15 +38,12 @@
  * dropped would otherwise be wedged on a gap, so the push path adopts its
  * sequence when it is exactly one past the watermark the client says it last saw
  * confirmed (see `classifyClientMutation` in the DO).
- *
- * Extracted as a cohesive unit (it touches the store only through `SqlExec`);
- * `ctx-db.ts` re-exports these so existing import sites resolve unchanged.
  */
 
 import { sql as dsql } from "drizzle-orm";
 
 import type { SqlExec } from "./ctx-db";
-import { runDrizzle } from "./do-exec";
+import { addMissingColumns, runDrizzle } from "./do-exec";
 
 const CLIENT_WATERMARK_TABLE = "__client_watermark";
 
@@ -77,19 +74,10 @@ const migrateClientWatermark = (sql: SqlExec): void => {
         )`,
     );
 
-    const columns = runDrizzle<{ name: string }>(sql, dsql`PRAGMA table_info(${dsql.identifier(CLIENT_WATERMARK_TABLE)})`).toArray();
-
-    if (!columns.some((column) => column.name === "last_seen_at")) {
-        // A shard created before the column existed. Its rows are stamped with the
-        // upgrade time, not 0: a 0 would make the first sweep drop every live
-        // client at once. One statement, so no crash can leave the column added
-        // and the stamp missing. DDL takes no bound parameters, hence the inlined
-        // integer.
-        runDrizzle(
-            sql,
-            dsql`ALTER TABLE ${dsql.identifier(CLIENT_WATERMARK_TABLE)} ADD COLUMN last_seen_at REAL NOT NULL DEFAULT ${dsql.raw(String(Date.now()))}`,
-        );
-    }
+    // A shard created before the column existed has its rows stamped with the upgrade time, not 0: a 0 would make
+    // the first sweep drop every live client at once. One statement, so no crash can leave the column added and the
+    // stamp missing. DDL takes no bound parameters, hence the inlined integer.
+    addMissingColumns(sql, CLIENT_WATERMARK_TABLE, { last_seen_at: `REAL NOT NULL DEFAULT ${String(Date.now())}` });
 
     // Isolated like `__idempotency`'s index: a failed first build must not brick
     // cold starts; the sweep falls back to a table scan until the next wake retries.

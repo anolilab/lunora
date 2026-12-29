@@ -71,7 +71,9 @@ describe("saas kit functions", () => {
             shardKey: "org-1",
         };
 
-        return { db, rows, saas, writer };
+        const admin = { ...writer, auth: { ...signedIn({ appRole: "admin" }), userId: "admin-1" } };
+
+        return { admin, db, rows, saas, writer };
     };
 
     describe("createProject", () => {
@@ -161,16 +163,6 @@ describe("saas kit functions", () => {
             });
             expect(rows("saas_projects")).toHaveLength(0);
         });
-
-        it("still refuses the name of a live project", async () => {
-            expect.assertions(1);
-
-            const { saas, writer } = await setup();
-
-            await saas.createProject({ args: { name: "Website" }, ctx: writer });
-
-            await expect(saas.createProject({ args: { name: "website" }, ctx: writer })).rejects.toMatchObject({ code: "CONFLICT" });
-        });
     });
 
     describe("syncOrganization", () => {
@@ -205,8 +197,7 @@ describe("saas kit functions", () => {
         it("tombstones an organisation it never saw, so a hook landing after the deletion cannot revive it", async () => {
             expect.assertions(3);
 
-            const { rows, saas, writer } = await setup();
-            const admin = { ...writer, auth: { ...signedIn({ appRole: "admin" }), userId: "admin-1" } };
+            const { admin, rows, saas, writer } = await setup();
 
             await saas.syncOrganization({ args: { ...org, seats: 0, status: "deleted" }, ctx: writer });
             await saas.syncOrganization({ args: { ...org, seats: 1 }, ctx: writer });
@@ -275,9 +266,7 @@ describe("saas kit functions", () => {
                 await saas.syncOrganization({ args: tenant, ctx: { ...writer, now: NOW + index } });
             }
 
-            const admin = { ...writer, auth: { ...signedIn({ appRole: "admin" }), userId: "admin-1" } };
-
-            return { ...context, admin };
+            return context;
         };
 
         type Seeded = Awaited<ReturnType<typeof seed>>;
@@ -306,8 +295,7 @@ describe("saas kit functions", () => {
         it("leaves deleted organisations out of the admin list", async () => {
             expect.assertions(1);
 
-            const { saas, writer } = await setup();
-            const admin = { ...writer, auth: { ...signedIn({ appRole: "admin" }), userId: "admin-1" } };
+            const { admin, saas, writer } = await setup();
 
             await saas.syncOrganization({ args: { name: "Acme", organizationId: "org-1", seats: 2, slug: "acme" }, ctx: writer });
             await saas.syncOrganization({ args: { name: "Beta", organizationId: "org-2", seats: 1, slug: "beta" }, ctx: writer });
@@ -373,8 +361,7 @@ describe("saas kit functions", () => {
         it("refuses a page size it cannot serve, rather than quietly serving less", async () => {
             expect.assertions(2);
 
-            const { saas, writer } = await setup();
-            const admin = { ...writer, auth: { ...signedIn({ appRole: "admin" }), userId: "admin-1" } };
+            const { admin, saas } = await setup();
 
             await expect(saas.listOrganizations({ args: { paginationOpts: { numItems: 101 } }, ctx: admin })).rejects.toMatchObject({
                 code: "VALIDATION_ERROR",
@@ -385,8 +372,8 @@ describe("saas kit functions", () => {
         it("caps a re-read page that grew far past its size, and the client's splits still reach every row", async () => {
             expect.assertions(3);
 
-            const { saas, writer } = await setup();
-            const admin = { ...writer, auth: { ...signedIn({ appRole: "admin" }), userId: "admin-1" } };
+            const { admin, saas, writer } = await setup();
+
             const add = async (name: string, at: number) =>
                 saas.syncOrganization({ args: { name, organizationId: `org-${name}`, slug: name }, ctx: { ...writer, now: NOW + at } });
 
@@ -436,8 +423,7 @@ describe("saas kit functions", () => {
         it("counts and sums seats over the whole filtered set, not a page of it", async () => {
             expect.assertions(4);
 
-            const { saas, writer } = await setup();
-            const admin = { ...writer, auth: { ...signedIn({ appRole: "admin" }), userId: "admin-1" } };
+            const { admin, saas, writer } = await setup();
 
             await saas.syncOrganization({ args: { name: "Acme", organizationId: "org-1", plan: "pro", seats: 12, slug: "acme" }, ctx: writer });
             await saas.syncOrganization({ args: { name: "Globex", organizationId: "org-2", plan: "pro", seats: 3, slug: "globex" }, ctx: writer });

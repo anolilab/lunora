@@ -25,12 +25,6 @@ const STAMP_FILE = "lunora-transport.json";
  */
 const STAMP_FORMAT = 3;
 
-/**
- * Format 2 listed files without hashes. Its entries are still read so a stale file
- * is reported, but none can be verified, so none is deleted.
- */
-const UNVERIFIED_STAMP_FORMAT = 2;
-
 /** What a completed vendoring recorded. */
 interface VendorResult {
     /** The ref the transport actually came from. */
@@ -53,7 +47,7 @@ interface StampFiles {
 
 /** A previous run's lists, plus the content hash recorded for each file it wrote. */
 interface RecordedStamp extends StampFiles {
-    /** Path as listed → sha256 hex of what was written. Empty for a format-2 stamp. */
+    /** Path as listed → sha256 hex of what was written. */
     hashes: ReadonlyMap<string, string>;
 }
 
@@ -105,10 +99,6 @@ const readStamp = (outputDirectory: string): RecordedStamp | undefined => {
 
     if (!isStringArray(generatedFiles) || !isStringArray(transportFiles)) {
         return undefined;
-    }
-
-    if (format === UNVERIFIED_STAMP_FORMAT) {
-        return { generatedFiles, hashes: new Map(), transportFiles };
     }
 
     const recorded = format === STAMP_FORMAT ? readHashes(hashes) : undefined;

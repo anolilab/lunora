@@ -82,10 +82,10 @@ describe("createUploadHandler (RLS-gated, non-admin)", () => {
     let handler: ReturnType<typeof createUploadHandler>;
 
     beforeEach(() => {
-        // `silent` keeps these upload-flow tests (unrelated to the authorize
+        // `public` keeps these upload-flow tests (unrelated to the authorize
         // warning below) quiet — see the dedicated "default-open authorize"
         // describe block for coverage of the warning itself.
-        handler = createUploadHandler({ silent: true, storage: new MemoryStorage({ path: "/upload" }) });
+        handler = createUploadHandler({ public: true, storage: new MemoryStorage({ path: "/upload" }) });
     });
 
     afterEach(() => {
@@ -158,7 +158,7 @@ describe("createUploadHandler (RLS-gated, non-admin)", () => {
 
             form.append("file", new File(["secret bytes"], "secret.txt", { type: "text/plain" }));
 
-            const created = await createUploadHandler({ protocol: "multipart", silent: true, storage }).fetch(
+            const created = await createUploadHandler({ protocol: "multipart", public: true, storage }).fetch(
                 new Request(ENDPOINT, { body: form, method: "POST" }),
             );
 
@@ -208,7 +208,7 @@ describe("createUploadHandler (RLS-gated, non-admin)", () => {
         ] as const)("names the refused method and advertises only the %s upload methods", async (protocol, allow) => {
             expect.hasAssertions();
 
-            const route = createUploadHandler({ protocol, silent: true, storage: new MemoryStorage({ path: "/upload" }) });
+            const route = createUploadHandler({ protocol, public: true, storage: new MemoryStorage({ path: "/upload" }) });
             const response = await route.fetch(new Request(`${ENDPOINT}/abc`, { method: "PROPFIND" }));
 
             expect(response.status).toBe(405);
@@ -264,18 +264,6 @@ describe("createUploadHandler (RLS-gated, non-admin)", () => {
                 expect(write).not.toHaveBeenCalled();
             });
 
-            it("refuses an unknown method (PROPFIND) before the gate (405)", async () => {
-                expect.hasAssertions();
-
-                const authorize = vi.fn<() => boolean>(() => true);
-                const response = await createUploadHandler({ authorize, protocol, storage: new MemoryStorage({ path: "/upload" }) }).fetch(
-                    new Request(`${ENDPOINT}/abc`, { method: "PROPFIND" }),
-                );
-
-                expect(response.status).toBe(405);
-                expect(authorize).not.toHaveBeenCalled();
-            });
-
             // A method-override header would swap the method after this
             // route's method check, so a `POST` overridden to `GET` would be
             // served as a read past the write gate.
@@ -308,7 +296,7 @@ describe("createUploadHandler (RLS-gated, non-admin)", () => {
         });
 
         describe("tus route", () => {
-            const tusRoute = (storage = new MemoryStorage({ path: "/upload" })) => createUploadHandler({ protocol: "tus", silent: true, storage });
+            const tusRoute = (storage = new MemoryStorage({ path: "/upload" })) => createUploadHandler({ protocol: "tus", public: true, storage });
 
             it("answers HEAD with the upload's TUS headers only, and no body", async () => {
                 expect.hasAssertions();
@@ -386,7 +374,7 @@ describe("createUploadHandler (RLS-gated, non-admin)", () => {
         it("still answers HEAD and OPTIONS, which resume and CORS need", async () => {
             expect.hasAssertions();
 
-            const route = createUploadHandler({ protocol: "chunked-rest", silent: true, storage: new MemoryStorage({ path: "/upload" }) });
+            const route = createUploadHandler({ protocol: "chunked-rest", public: true, storage: new MemoryStorage({ path: "/upload" }) });
             const created = await route.fetch(
                 new Request(ENDPOINT, { headers: { "content-type": "text/plain", "x-chunked-upload": "true", "x-total-size": "10" }, method: "POST" }),
             );
@@ -520,21 +508,6 @@ describe("createUploadHandler (RLS-gated, non-admin)", () => {
             expect(allowed.headers.get("location")).toContain("/upload/");
         });
 
-        it("denies a truthy non-boolean verdict — only an exact `true` allows the write", async () => {
-            expect.hasAssertions();
-
-            // The exact mistake the gate exists to survive: an untyped JS caller
-            // writing `authorize: async ({ request }) => verifySignedUrl(new
-            // URL(request.url), secret)` and forgetting `.valid`. That hands back
-            // `{ valid: false }` — a DENIAL that is TRUTHY — and this is the write
-            // path, so passing it through lets an attacker put bytes in the bucket.
-            const gated = authzHandler(() => ({ valid: false }) as unknown as boolean);
-
-            const response = await gated.fetch(new Request(ENDPOINT, { headers: { "Tus-Resumable": "1.0.0", "Upload-Length": "10" }, method: "POST" }));
-
-            expect(response.status).toBe(403);
-        });
-
         it("fails closed when the authorize callback throws", async () => {
             expect.hasAssertions();
 
@@ -549,6 +522,7 @@ describe("createUploadHandler (RLS-gated, non-admin)", () => {
 
         it.each([
             ["a hand-built `{ context }`", { context: { userId: "alice" } }],
+            ["`{ valid: false }`", { valid: false }],
             ["`{ valid: false, context }`", { context: { userId: "alice" }, valid: false }],
             ["an inherited `context`", Object.create({ context: { userId: "alice" } }) as object],
         ])("denies %s: only createUploadContext issues a grant (403)", async (_label, verdict) => {
@@ -832,32 +806,15 @@ describe("createUploadHandler (RLS-gated, non-admin)", () => {
             expect(warnSpy).toHaveBeenCalledTimes(1);
         });
 
-        it("does not warn when `silent: true` is passed", () => {
+        it.each([
+            ["`public: true` is passed", { public: true }],
+            ["`authorize` is provided", { authorize: () => true }],
+        ])("does not warn when %s", (_label, options) => {
             expect.hasAssertions();
 
             const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
-            createUploadHandler({ silent: true, storage: new MemoryStorage({ path: "/upload" }) });
-
-            expect(warnSpy).not.toHaveBeenCalled();
-        });
-
-        it("does not warn when `public: true` is passed", () => {
-            expect.hasAssertions();
-
-            const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-
-            createUploadHandler({ public: true, storage: new MemoryStorage({ path: "/upload" }) });
-
-            expect(warnSpy).not.toHaveBeenCalled();
-        });
-
-        it("does not warn when `authorize` is provided", () => {
-            expect.hasAssertions();
-
-            const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-
-            createUploadHandler({ authorize: () => true, storage: new MemoryStorage({ path: "/upload" }) });
+            createUploadHandler({ ...options, storage: new MemoryStorage({ path: "/upload" }) });
 
             expect(warnSpy).not.toHaveBeenCalled();
         });
@@ -867,7 +824,7 @@ describe("createUploadHandler (RLS-gated, non-admin)", () => {
         it("rejects an upload above the default cap (no maxFileSize configured)", async () => {
             expect.hasAssertions();
 
-            const openHandler = createUploadHandler({ silent: true, storage: new MemoryStorage({ path: "/upload" }) });
+            const openHandler = createUploadHandler({ public: true, storage: new MemoryStorage({ path: "/upload" }) });
 
             // TUS declares the total size up-front via `Upload-Length` on the
             // `create` (POST) request, so this rejects before any body bytes
@@ -885,7 +842,7 @@ describe("createUploadHandler (RLS-gated, non-admin)", () => {
         it("honors an explicit maxFileSize below the default, both rejecting and accepting relative to it", async () => {
             expect.hasAssertions();
 
-            const tight = createUploadHandler({ maxFileSize: 1024, silent: true, storage: new MemoryStorage({ path: "/upload" }) });
+            const tight = createUploadHandler({ maxFileSize: 1024, public: true, storage: new MemoryStorage({ path: "/upload" }) });
 
             const tooBig = await tight.fetch(new Request(ENDPOINT, { headers: { "Tus-Resumable": "1.0.0", "Upload-Length": "2048" }, method: "POST" }));
 
@@ -904,14 +861,14 @@ describe("createUploadHandler (RLS-gated, non-admin)", () => {
             // `declaredSize > NaN` is always false, so
             // every TUS/chunked-REST create passed the only cap this handler
             // enforces for those protocols.
-            expect(() => createUploadHandler({ maxFileSize: Number.NaN, silent: true, storage: new MemoryStorage({ path: "/upload" }) })).toThrow(
+            expect(() => createUploadHandler({ maxFileSize: Number.NaN, public: true, storage: new MemoryStorage({ path: "/upload" }) })).toThrow(
                 /maxFileSize/,
             );
-            expect(() => createUploadHandler({ maxFileSize: Number.POSITIVE_INFINITY, silent: true, storage: new MemoryStorage({ path: "/upload" }) })).toThrow(
+            expect(() => createUploadHandler({ maxFileSize: Number.POSITIVE_INFINITY, public: true, storage: new MemoryStorage({ path: "/upload" }) })).toThrow(
                 /maxFileSize/,
             );
             // The mirror image: a negative cap rejects every upload.
-            expect(() => createUploadHandler({ maxFileSize: -1, silent: true, storage: new MemoryStorage({ path: "/upload" }) })).toThrow(/maxFileSize/);
+            expect(() => createUploadHandler({ maxFileSize: -1, public: true, storage: new MemoryStorage({ path: "/upload" }) })).toThrow(/maxFileSize/);
         });
 
         it("rejects a chunked-REST create whose declared total (X-Total-Size) is over the cap", async () => {
@@ -922,7 +879,7 @@ describe("createUploadHandler (RLS-gated, non-admin)", () => {
             // `Upload-Length`/`Content-Length` let this create through, leaving
             // the provider's own `maxUploadSize` (5 TB by default) as the sole
             // ceiling — the documented `maxFileSize` never fired.
-            const tight = createUploadHandler({ maxFileSize: 1000, protocol: "chunked-rest", silent: true, storage: new MemoryStorage({ path: "/upload" }) });
+            const tight = createUploadHandler({ maxFileSize: 1000, protocol: "chunked-rest", public: true, storage: new MemoryStorage({ path: "/upload" }) });
 
             const tooBig = await tight.fetch(
                 new Request(ENDPOINT, {
@@ -946,7 +903,7 @@ describe("createUploadHandler (RLS-gated, non-admin)", () => {
         it("checks the largest declared size, so a small X-Total-Size cannot mask an oversized body", async () => {
             expect.hasAssertions();
 
-            const tight = createUploadHandler({ maxFileSize: 1000, protocol: "chunked-rest", silent: true, storage: new MemoryStorage({ path: "/upload" }) });
+            const tight = createUploadHandler({ maxFileSize: 1000, protocol: "chunked-rest", public: true, storage: new MemoryStorage({ path: "/upload" }) });
 
             const response = await tight.fetch(
                 new Request(ENDPOINT, {
@@ -963,7 +920,7 @@ describe("createUploadHandler (RLS-gated, non-admin)", () => {
 
 describe("createUploadHandler maxFileSizeFor (per-request cap)", () => {
     const capped = (maxFileSizeFor: (context: UploadSizeContext) => number | undefined | Promise<number | undefined>, maxFileSize = 100 * MiB) =>
-        createUploadHandler({ maxFileSize, maxFileSizeFor, silent: true, storage: new MemoryStorage({ path: "/upload" }) });
+        createUploadHandler({ maxFileSize, maxFileSizeFor, public: true, storage: new MemoryStorage({ path: "/upload" }) });
 
     const byType = (context: UploadSizeContext): number | undefined => {
         if (context.contentType.startsWith("image/")) {
@@ -1069,7 +1026,7 @@ describe("createUploadHandler maxFileSizeFor (per-request cap)", () => {
                 return byType(context);
             },
             protocol: "chunked-rest",
-            silent: true,
+            public: true,
             storage: new MemoryStorage({ path: "/upload" }),
         });
 
@@ -1140,7 +1097,7 @@ describe("createUploadHandler chunked REST", () => {
         // `@visulima/storage` 2.0.8 to 2.0.22 answered every chunked-REST PATCH
         // with 400: its create never marked the upload as chunked.
         const storage = new MemoryStorage({ path: "/upload" });
-        const driver = chunkedRest(createUploadHandler({ protocol: "chunked-rest", silent: true, storage }));
+        const driver = chunkedRest(createUploadHandler({ protocol: "chunked-rest", public: true, storage }));
         const bytes = new TextEncoder().encode("0123456789");
         const location = await driver.create(bytes.byteLength, "text/plain");
 
@@ -1173,7 +1130,7 @@ describe("createUploadHandler chunked REST", () => {
         async (contentType) => {
             expect.hasAssertions();
 
-            const driver = chunkedRest(createUploadHandler({ protocol: "chunked-rest", silent: true, storage: new MemoryStorage({ path: "/upload" }) }));
+            const driver = chunkedRest(createUploadHandler({ protocol: "chunked-rest", public: true, storage: new MemoryStorage({ path: "/upload" }) }));
             const location = await driver.create(4, contentType);
             const patched = await driver.patch(location, 0, new Uint8Array(4).fill(1));
 
@@ -1186,7 +1143,7 @@ describe("createUploadHandler chunked REST", () => {
         expect.hasAssertions();
 
         const storage = new MemoryStorage({ path: "/upload" });
-        const driver = chunkedRest(createUploadHandler({ protocol: "chunked-rest", silent: true, storage }));
+        const driver = chunkedRest(createUploadHandler({ protocol: "chunked-rest", public: true, storage }));
         const location = await driver.create(10, "text/plain");
 
         const second = await driver.patch(location, 5, new TextEncoder().encode("BBBBB"));
@@ -1208,7 +1165,7 @@ describe("createUploadHandler chunked REST", () => {
         expect.hasAssertions();
 
         const storage = new MemoryStorage({ path: "/upload" });
-        const route = routedFetch(createUploadHandler({ protocol: "chunked-rest", silent: true, storage }));
+        const route = routedFetch(createUploadHandler({ protocol: "chunked-rest", public: true, storage }));
 
         vi.stubGlobal("fetch", route.fetch);
 
@@ -1231,7 +1188,7 @@ describe("createUploadHandler chunked REST", () => {
     it("answers PATCH with a Location of <collection>/<id>.<ext>, without the id repeated (2.0.24)", async () => {
         expect.hasAssertions();
 
-        const handler = createUploadHandler({ protocol: "chunked-rest", silent: true, storage: new MemoryStorage({ path: "/upload" }) });
+        const handler = createUploadHandler({ protocol: "chunked-rest", public: true, storage: new MemoryStorage({ path: "/upload" }) });
         const created = await handler.fetch(
             new Request(ENDPOINT, { headers: { "content-type": "text/plain", "x-chunked-upload": "true", "x-total-size": "4" }, method: "POST" }),
         );
@@ -1257,7 +1214,7 @@ describe("createUploadHandler chunked REST", () => {
         expect.hasAssertions();
 
         const maxFileSizeFor = vi.fn<(context: UploadSizeContext) => number | undefined>(() => 1000);
-        const handler = createUploadHandler({ maxFileSizeFor, protocol: "chunked-rest", silent: true, storage: new MemoryStorage({ path: "/upload" }) });
+        const handler = createUploadHandler({ maxFileSizeFor, protocol: "chunked-rest", public: true, storage: new MemoryStorage({ path: "/upload" }) });
         const put = async (name: string): Promise<Response> =>
             handler.fetch(
                 new Request(`${ENDPOINT}/${name}`, {

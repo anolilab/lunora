@@ -22,12 +22,7 @@ import type { OtlpAttribute } from "../../../shared/otlp";
 import { encodeAttribute, encodeAttributes, LUNORA_ATTR, OTLP_SEVERITY, OTLP_SPAN_KIND, otlpRandomHex, otlpUnixNano } from "../../../shared/otlp";
 import type { KeepAlive } from "../../../shared/otlp-batch";
 import type { LogEvent, MetricEvent, ObservabilityEvent, ObservabilitySinkContext, SpanEvent } from "./observability";
-
-/** W3C `sampled` bit — the value OTLP's per-span `flags` field carries when the trace was kept by the head decision. */
-const SAMPLED_TRACE_FLAG = 1;
-
-/** Trace flags with `sampled` clear — a trace the head decision dropped, exported anyway by the tail bias. */
-const UNSAMPLED_TRACE_FLAG = 0;
+import { SAMPLED_FLAG, UNSAMPLED_FLAG } from "./otel-trace";
 
 /**
  * Span attribute keys the RPC encoder can emit, including the ones it only emits when the event
@@ -213,8 +208,7 @@ const otlpTraceBody = (event: ObservabilityEvent, endMs: number): unknown => {
  * Keyed by name so a caller key that collides with a reserved one never emits a
  * duplicate `KeyValue` (which a collector resolves ambiguously). The reserved value
  * wins: a caller key cannot replace `functionPath`, `shardKey` and the other built-in
- * fields. That precedence is a wire contract, and it was previously re-implemented in
- * the span, log, and metric encoders, three copies of one rule. One implementation.
+ * fields. That precedence is a wire contract.
  *
  * A caller key is also dropped when it names a field the signal declares, even if this event
  * leaves that field unset, so an enricher cannot fill the gap. A field the signal does not
@@ -277,7 +271,7 @@ const otlpSpanBody = (event: SpanEvent): unknown => {
         // collector reading `flags` sees 0 (UNSAMPLED) on every `ctx.trace`,
         // `ctx.fetch` and db span we ship, including the ones it is meant to
         // keep. Absent verdict reads as keep, like every other tier.
-        flags: event.sampled === false ? UNSAMPLED_TRACE_FLAG : SAMPLED_TRACE_FLAG,
+        flags: event.sampled === false ? UNSAMPLED_FLAG : SAMPLED_FLAG,
         // Defaults to SPAN_KIND_INTERNAL — right for the vast majority of
         // `ctx.trace` spans — but honours an explicit kind so a call OUT to another
         // service can be CLIENT and a queue hop PRODUCER/CONSUMER. That is what a

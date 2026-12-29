@@ -18,7 +18,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Middleware, Policy } from "../src/index";
-import { definePolicies, definePolicy, initLunora, LunoraError, rls } from "../src/index";
+import { definePolicies, definePolicy, initLunora, rls } from "../src/index";
 
 const rlsForTest = <Context>(policies: ReadonlyArray<Policy<Context>>): Middleware<any, any> =>
     (rls as unknown as (p: ReadonlyArray<Policy<Context>>) => Middleware<any, any>)(policies);
@@ -375,25 +375,14 @@ describe("rls — secure-by-default routing over a guarded writer", () => {
         // The insert is authorized by its policy and routed to the unwrapped writer.
         expect(log).toContain("raw.insert:secrets");
     });
-
-    it("keeps LunoraError importable for downstream policy-denial assertions", () => {
-        expect.assertions(1);
-
-        expect(LunoraError).toBeTypeOf("function");
-    });
 });
 
 /**
- * Several `.use(rls(...))` steps in one chain must COMPOSE.
+ * Several `.use(rls(...))` steps in one chain must COMPOSE (`protectPublic({ use })`, `composePluginMiddleware`
+ * and chained `.use()` all ship that shape).
  *
- * The guarded writer publishes the unwrapped one under `RLS_UNWRAP_SYMBOL`, and
- * the RLS wrapper is built with `{ ...ctx.db }`. While that property was
- * enumerable the wrapper re-published it, so a SECOND `rls()` step recovered the
- * raw writer and wrapped THAT — routing around step one entirely, which turned
- * `rls([tenantScope])` followed by any other `rls(...)` into a full-table read.
- * Multiple steps are a shipped shape (`protectPublic({ use })`,
- * `composePluginMiddleware`, plain chained `.use()`), so the fix is composition,
- * not merely hiding the symbol.
+ * `RLS_UNWRAP_SYMBOL` must stay non-enumerable: the wrapper is built with `{ ...ctx.db }`, so an enumerable
+ * property is re-published and a second `rls()` step wraps the raw writer, routing around the first.
  */
 describe("rls — chained rls() steps compose", () => {
     const protectedTables = new Set(["posts", "secrets"]);

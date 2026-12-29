@@ -1,7 +1,7 @@
 import type { Symbol as TsSymbol, Type } from "ts-morph";
 import { Node, SyntaxKind, ts } from "ts-morph";
 
-import { compareCodeUnits } from "./canonical-type-text";
+import { compareCodeUnits } from "../../../../../../shared/compare-code-units";
 import { annotationRendering, classifyType, isGloballyDeclared, mentionsBareName } from "./name-rendering";
 
 /** JS identifier allowlist — mirrors `emit/shared.ts`'s `IDENTIFIER_RE`, gating raw splice of a property name. */
@@ -337,12 +337,8 @@ const expandUnionType = (type: Type, node: Node, handlerFilePath: string, depth:
  * Expand an intersection type; returns `undefined` when any member can't be reproduced.
  * Receives `expand` as a parameter to avoid a forward-reference cycle.
  *
- * Without this branch an intersection fell through to {@link expandObjectType},
- * whose `isObject()` guard an intersection does not satisfy — so it declined and
- * the caller erased the whole type to `unknown`. That is not an exotic shape: a
- * mapped type split into optional and required halves is how `v.object(...)`
- * infers, so every `Infer<v.object(…)>` that reached expansion landed on it
- * (issue #810).
+ * An intersection is not `isObject()`, so {@link expandObjectType} declines it and it needs its
+ * own branch.
  */
 const expandIntersectionType = (
     type: Type,
@@ -487,53 +483,22 @@ const isClassInstance = (type: Type): boolean =>
  * exists to avoid.
  */
 const containsUnencodableMember = (type: Type, node: Node, depth: number, seen: Set<Type>, encodable: Set<Type> = new Set<Type>()): boolean => {
-    // Already on the stack: a cycle proves nothing either way, and the frame
-    // that put it there is still deciding. Answering "not unencodable" here is
-    // correct — it defers, it doesn't clear.
+    // Already on the stack: defer to the frame that put it there.
     if (seen.has(type)) {
         return false;
     }
 
-    // Memo of types already walked to completion and cleared. `seen` is
-    // per-PATH (it has to be — it answers "is this type on the current stack?"),
-    // so without this a shared subtype is re-walked once per path that reaches
-    // it, which is exponential in paths rather than linear in types. A 10-level
-    // type with 4 properties each took 1.7s; 12 levels with 6 did not finish.
-    // That went unnoticed while the ceiling was 8, because the ceiling was
-    // capping the blowup rather than the depth.
-    //
-    // Only NEGATIVE results are memoised, which makes this sound by
-    // construction: the depth bail below returns `true`, so a cached `false`
-    // can never be a ceiling-derived answer being reused at a shallower depth.
-    // A `true` short-circuits its `.some()` immediately anyway, so caching it
-    // would buy little.
+    // Memo of types already walked and cleared: `seen` is per path, so a shared subtype would
+    // otherwise be re-walked once per path, exponentially. Only negative results are memoised,
+    // so a `true` from the depth bail is never reused at a shallower depth.
     if (encodable.has(type)) {
         return false;
     }
 
-    // Out of depth is a refusal. This is a "can it round-trip?" check, so an
-    // unexamined subtree has to count against the type: answering "encodable"
-    // cleared everything below the ceiling, and a class nested deeper than it
-    // reached `api.ts` verbatim — publishing its methods to clients for a value
-    // `encodeWire` then throws on.
-    //
-    // Deliberately NOT `MAX_EXPANSION_DEPTH`. That ceiling bounds how much TEXT
-    // the expansion path emits, so 8 is generous there. Here it bounded a walk
-    // that spends two units per nesting level — one for the property, one for
-    // the `T | undefined` union or the array element — which put the real budget
-    // at four. Refusing at that depth erased ordinary return types: a five-level
-    // optional settings blob came back `unknown`, with no diagnostic, which is
-    // the same silent failure this check exists to prevent.
-    //
-    // `seen` terminates ORDINARY recursion (`interface Root { kids: Root[] }`,
-    // mutual references, recursive generics) because the checker hands back the
-    // same `Type` object each time. It does NOT terminate a recursive
-    // conditional or mapped type — `type Deep<D = []> = D["length"] extends 40
-    // ? string : { n: Deep<[...D, 0]> }` instantiates a distinct `Type` per
-    // level, so `seen` never matches and this ceiling is the only thing that
-    // stops it. So this is not purely stack insurance: it still carries
-    // correctness weight, and raising it further widens the window in which such
-    // a type collapses to `unknown` rather than closing it.
+    // Out of depth is a refusal: an unexamined subtree could hold a class that `encodeWire` throws
+    // on. Deliberately not `MAX_EXPANSION_DEPTH`, which bounds emitted text; this walk spends two
+    // units per nesting level. `seen` does not stop recursive conditional or mapped types (a
+    // distinct `Type` per level), so this ceiling is also what terminates those.
     if (depth > ENCODABILITY_WALK_LIMIT) {
         return true;
     }
@@ -574,11 +539,7 @@ const containsUnencodableMember = (type: Type, node: Node, depth: number, seen: 
         return true;
     }
 
-    const isUserLandClass = [type.getSymbol(), type.getAliasSymbol()]
-        .flatMap((candidate) => candidate?.getDeclarations() ?? [])
-        .some((declaration) => Node.isClassDeclaration(declaration) || Node.isClassExpression(declaration));
-
-    if (isUserLandClass) {
+    if (isClassInstance(type)) {
         return true;
     }
 

@@ -89,19 +89,18 @@ const canonicalHost = (hostname: string): string => {
 
 /** Whether `host` can only be a dev worker, never a deployed one. */
 const isPrivateHost = (host: string): boolean => {
-    const lower = host.toLowerCase();
-    const mapped = mappedIpv4(lower);
+    const mapped = mappedIpv4(host);
 
     if (mapped !== undefined) {
         return isPrivateIpv4(mapped);
     }
 
     return (
-        PRIVATE_NAMES.has(lower) ||
-        PRIVATE_SUFFIXES.some((suffix) => lower.endsWith(suffix)) ||
-        PRIVATE_IPV6_PREFIXES.some((prefix) => lower.startsWith(prefix)) ||
-        IPV6_LINK_LOCAL.test(lower) ||
-        isPrivateIpv4(lower)
+        PRIVATE_NAMES.has(host) ||
+        PRIVATE_SUFFIXES.some((suffix) => host.endsWith(suffix)) ||
+        PRIVATE_IPV6_PREFIXES.some((prefix) => host.startsWith(prefix)) ||
+        IPV6_LINK_LOCAL.test(host) ||
+        isPrivateIpv4(host)
     );
 };
 

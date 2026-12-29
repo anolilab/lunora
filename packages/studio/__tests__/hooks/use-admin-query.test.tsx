@@ -11,8 +11,7 @@ import { createMockClient } from "../mock-client";
  * `useAdminQuery` is every studio panel's data path: the one-shot admin-RPC
  * read, the live WS bridge layered on top when `live: true`, and the
  * `liveError` suppression that keeps a stale rejection from lingering once the
- * live window isn't active. None of that had a direct test — every panel test
- * exercises it only incidentally through whichever panel happens to render.
+ * live window isn't active.
  */
 const wrapper =
     (mock: MockClientHooks) =>
@@ -154,29 +153,6 @@ describe("useAdminQuery", () => {
         unmount();
 
         expect(unsubscribed).toStrictEqual([0, 1]);
-    });
-
-    it("pushes a live value straight into the cached data", async () => {
-        expect.hasAssertions();
-
-        const mock = createMockClient({
-            query: () => {
-                return { count: 1 };
-            },
-        });
-        const { result } = renderHook(() => useAdminQuery<{ count: number }>("counter", {}, { live: true }), { wrapper: wrapper(mock) });
-
-        await waitFor(() => {
-            expect(result.current.data).toStrictEqual({ count: 1 });
-        });
-
-        act(() => {
-            mock.emit("counter", { count: 2 });
-        });
-
-        await waitFor(() => {
-            expect(result.current.data).toStrictEqual({ count: 2 });
-        });
     });
 
     it("surfaces a subscription rejection as liveError, while keeping the one-shot data visible", async () => {

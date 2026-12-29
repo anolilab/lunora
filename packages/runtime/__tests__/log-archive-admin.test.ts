@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { ExecutionContextLike } from "../src/create-worker";
-import { createWorker } from "../src/create-worker";
+import { createWorker, NOOP_EXECUTION_CONTEXT as fakeContext } from "../src/create-worker";
 import { LunoraError } from "../src/errors";
 import type { LogArchiveAdminRouteDeps } from "../src/log-archive-admin-routes";
 import { buildLogArchiveAdminRoutes, LOG_ARCHIVE_NOT_CONFIGURED, LOG_ARCHIVE_PATH, resolveLogArchiveFromEnv } from "../src/log-archive-admin-routes";
@@ -13,11 +12,6 @@ type ReaderQuery = (query?: PipelineLogQuery) => Promise<PipelineLogPage>;
 
 /** The reader factory, typed loosely on `client` so a fake needs no real `R2SqlClient`. */
 type ReaderFactory = (client: unknown, options: PipelineLogReaderOptions) => PipelineLogReader;
-
-const fakeContext: ExecutionContextLike = {
-    passThroughOnException: () => undefined,
-    waitUntil: () => undefined,
-};
 
 const noopNamespace: ShardNamespaceLike = {
     get: () => {
@@ -107,10 +101,8 @@ describe("log-archive admin route", () => {
     it("forwards `cursor.seen` so the reader can drop the boundary rows it already emitted", async () => {
         expect.assertions(1);
 
-        // The reader resumes INCLUSIVELY (`ts <= cursorTs`) and needs the hash set
-        // to drop already-returned boundary rows. This route rebuilt the cursor as
-        // `{ ts }` and dropped `seen`, so a page whose rows share one `ts` —
-        // routine at the 500-row default — re-emitted the same page forever.
+        // The reader resumes INCLUSIVELY (`ts <= cursorTs`) and needs `seen` to drop the boundary rows, otherwise a page of
+        // rows sharing one `ts` repeats forever.
         const query = stubQuery();
         const createReader: ReaderFactory = () => {
             return { query };

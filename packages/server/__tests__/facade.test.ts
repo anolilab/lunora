@@ -11,15 +11,18 @@ import { bindTableFacade } from "../src/facade";
  * forward the bound table, and that `patchMany` maps the facade's `values` payload
  * onto the writer's `{ id, patch }` shape.
  */
-const makeWriter = () => {
+const makeWriter = (tableName = "messages", softDeleteFields?: FacadeWriterLike["softDeleteFields"]) => {
     const deleteMany = vi.fn<NonNullable<FacadeWriterLike["deleteMany"]>>();
     const deleteWhere = vi.fn<NonNullable<FacadeWriterLike["deleteWhere"]>>();
     const patchMany = vi.fn<NonNullable<FacadeWriterLike["patchMany"]>>();
     const patchWhere = vi.fn<NonNullable<FacadeWriterLike["patchWhere"]>>();
     const insertMany = vi.fn<NonNullable<FacadeWriterLike["insertMany"]>>();
     const deleteOne = vi.fn<FacadeWriterLike["delete"]>();
-    const patchOne = vi.fn<FacadeWriterLike["patch"]>();
+    const patch = vi.fn<FacadeWriterLike["patch"]>();
     const findMany = vi.fn<FacadeWriterLike["findMany"]>();
+    const findFirst = vi.fn<FacadeWriterLike["findFirst"]>();
+    const insert = vi.fn<FacadeWriterLike["insert"]>();
+    const restore = vi.fn<NonNullable<FacadeWriterLike["restore"]>>();
 
     const writer = {
         aggregate: vi.fn<FacadeWriterLike["aggregate"]>(),
@@ -27,32 +30,37 @@ const makeWriter = () => {
         delete: deleteOne,
         deleteMany,
         deleteWhere,
-        findFirst: vi.fn<FacadeWriterLike["findFirst"]>(),
+        findFirst,
         findFirstOrThrow: vi.fn<FacadeWriterLike["findFirstOrThrow"]>(),
         findMany,
         get: vi.fn<FacadeWriterLike["get"]>(),
         groupBy: vi.fn<FacadeWriterLike["groupBy"]>(),
-        insert: vi.fn<FacadeWriterLike["insert"]>(),
+        insert,
         insertMany,
-        patch: patchOne,
+        patch,
         patchMany,
         patchWhere,
         query: vi.fn<FacadeWriterLike["query"]>(),
         rank: vi.fn<FacadeWriterLike["rank"]>(),
         rankPage: vi.fn<FacadeWriterLike["rankPage"]>(),
         replace: vi.fn<FacadeWriterLike["replace"]>(),
+        restore,
+        softDeleteFields,
     } as unknown as FacadeWriterLike;
 
     return {
         deleteMany,
         deleteOne,
         deleteWhere,
-        entry: bindTableFacade(writer, "messages"),
+        entry: bindTableFacade(writer, tableName),
+        findFirst,
         findMany,
+        insert,
         insertMany,
+        patch,
         patchMany,
-        patchOne,
         patchWhere,
+        restore,
     };
 };
 
@@ -110,13 +118,13 @@ describe("bindTableFacade — per-table batch forms", () => {
     it("single delete/patch still forward the bound table (IDOR guard unchanged)", async () => {
         expect.assertions(2);
 
-        const { deleteOne, entry, patchOne } = makeWriter();
+        const { deleteOne, entry, patch } = makeWriter();
 
         await entry.delete("a");
         await entry.patch("a", { body: "x" });
 
         expect(deleteOne).toHaveBeenCalledWith("messages", "a");
-        expect(patchOne).toHaveBeenCalledWith("messages", "a", { body: "x" });
+        expect(patch).toHaveBeenCalledWith("messages", "a", { body: "x" });
     });
 });
 
@@ -128,43 +136,11 @@ const uniqueConflict = (): LunoraError & { kind: string } => {
     return err;
 };
 
-/** A writer with individually-controllable findFirst/insert/patch, bound to the `users` table. */
-const makeComposingWriter = (softDeleteFields?: FacadeWriterLike["softDeleteFields"]) => {
-    const findFirst = vi.fn<FacadeWriterLike["findFirst"]>();
-    const insert = vi.fn<FacadeWriterLike["insert"]>();
-    const patch = vi.fn<FacadeWriterLike["patch"]>();
-    const restore = vi.fn<NonNullable<FacadeWriterLike["restore"]>>();
-
-    const writer = {
-        aggregate: vi.fn<FacadeWriterLike["aggregate"]>(),
-        count: vi.fn<FacadeWriterLike["count"]>(),
-        delete: vi.fn<FacadeWriterLike["delete"]>(),
-        deleteMany: vi.fn<NonNullable<FacadeWriterLike["deleteMany"]>>(),
-        findFirst,
-        findFirstOrThrow: vi.fn<FacadeWriterLike["findFirstOrThrow"]>(),
-        findMany: vi.fn<FacadeWriterLike["findMany"]>(),
-        get: vi.fn<FacadeWriterLike["get"]>(),
-        groupBy: vi.fn<FacadeWriterLike["groupBy"]>(),
-        insert,
-        insertMany: vi.fn<NonNullable<FacadeWriterLike["insertMany"]>>(),
-        patch,
-        patchMany: vi.fn<NonNullable<FacadeWriterLike["patchMany"]>>(),
-        query: vi.fn<FacadeWriterLike["query"]>(),
-        rank: vi.fn<FacadeWriterLike["rank"]>(),
-        rankPage: vi.fn<FacadeWriterLike["rankPage"]>(),
-        replace: vi.fn<FacadeWriterLike["replace"]>(),
-        restore,
-        softDeleteFields,
-    } as unknown as FacadeWriterLike;
-
-    return { entry: bindTableFacade(writer, "users"), findFirst, insert, patch, restore };
-};
-
 describe("bindTableFacade — exists", () => {
     it("returns true when findFirst matches and forwards the where", async () => {
         expect.assertions(2);
 
-        const { entry, findFirst } = makeComposingWriter();
+        const { entry, findFirst } = makeWriter("users");
 
         findFirst.mockResolvedValue({ _id: "u1", email: "a@b.c" });
 
@@ -175,7 +151,7 @@ describe("bindTableFacade — exists", () => {
     it("returns false when findFirst finds nothing, and probes for any row when no where is given", async () => {
         expect.assertions(2);
 
-        const { entry, findFirst } = makeComposingWriter();
+        const { entry, findFirst } = makeWriter("users");
 
         findFirst.mockResolvedValue(null);
 
@@ -188,7 +164,7 @@ describe("bindTableFacade — insert skipDuplicates", () => {
     it("returns the id on a successful insert", async () => {
         expect.assertions(1);
 
-        const { entry, insert } = makeComposingWriter();
+        const { entry, insert } = makeWriter("users");
 
         insert.mockResolvedValue("u1");
 
@@ -198,7 +174,7 @@ describe("bindTableFacade — insert skipDuplicates", () => {
     it("resolves to null when the insert hits a unique conflict", async () => {
         expect.assertions(1);
 
-        const { entry, insert } = makeComposingWriter();
+        const { entry, insert } = makeWriter("users");
 
         insert.mockRejectedValue(uniqueConflict());
 
@@ -208,7 +184,7 @@ describe("bindTableFacade — insert skipDuplicates", () => {
     it("rethrows a non-unique error even with skipDuplicates", async () => {
         expect.assertions(1);
 
-        const { entry, insert } = makeComposingWriter();
+        const { entry, insert } = makeWriter("users");
 
         insert.mockRejectedValue(new Error("disk full"));
 
@@ -218,7 +194,7 @@ describe("bindTableFacade — insert skipDuplicates", () => {
     it("propagates a unique conflict when skipDuplicates is not set", async () => {
         expect.assertions(1);
 
-        const { entry, insert } = makeComposingWriter();
+        const { entry, insert } = makeWriter("users");
 
         insert.mockRejectedValue(uniqueConflict());
 
@@ -230,7 +206,7 @@ describe("bindTableFacade — upsert / upsertMany", () => {
     it("patches the matched row (update defaults to create) and reports created:false", async () => {
         expect.assertions(4);
 
-        const { entry, findFirst, insert, patch } = makeComposingWriter();
+        const { entry, findFirst, insert, patch } = makeWriter("users");
 
         findFirst.mockResolvedValue({ _id: "u1", email: "a@b.c", name: "old" });
 
@@ -244,7 +220,7 @@ describe("bindTableFacade — upsert / upsertMany", () => {
     it("applies an explicit update payload when the row exists", async () => {
         expect.assertions(1);
 
-        const { entry, findFirst, patch } = makeComposingWriter();
+        const { entry, findFirst, patch } = makeWriter("users");
 
         findFirst.mockResolvedValue({ _id: "u1", email: "a@b.c" });
 
@@ -256,7 +232,7 @@ describe("bindTableFacade — upsert / upsertMany", () => {
     it("inserts and reports created:true when no row matches", async () => {
         expect.assertions(3);
 
-        const { entry, findFirst, insert, patch } = makeComposingWriter();
+        const { entry, findFirst, insert, patch } = makeWriter("users");
 
         findFirst.mockResolvedValue(null);
         insert.mockResolvedValue("u2");
@@ -269,7 +245,7 @@ describe("bindTableFacade — upsert / upsertMany", () => {
     it("builds a composite where for a multi-field target", async () => {
         expect.assertions(1);
 
-        const { entry, findFirst } = makeComposingWriter();
+        const { entry, findFirst } = makeWriter("users");
 
         findFirst.mockResolvedValue(null);
 
@@ -281,7 +257,7 @@ describe("bindTableFacade — upsert / upsertMany", () => {
     it("throws when a target field is missing from the create document", async () => {
         expect.assertions(1);
 
-        const { entry } = makeComposingWriter();
+        const { entry } = makeWriter("users");
 
         await expect(entry.upsert({ create: { name: "n" }, target: "email" })).rejects.toThrow('target field "email" is missing');
     });
@@ -289,7 +265,7 @@ describe("bindTableFacade — upsert / upsertMany", () => {
     it("upsertMany applies one upsert per row, in order", async () => {
         expect.assertions(2);
 
-        const { entry, findFirst, insert } = makeComposingWriter();
+        const { entry, findFirst, insert } = makeWriter("users");
 
         // First row is new (insert), second already exists (patch).
         findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ _id: "u9", email: "b@b.c" });
@@ -310,7 +286,7 @@ describe("bindTableFacade — upsert / upsertMany", () => {
     it("propagates a write denial from the underlying writer (RLS gating on the insert path)", async () => {
         expect.assertions(1);
 
-        const { entry, findFirst, insert } = makeComposingWriter();
+        const { entry, findFirst, insert } = makeWriter("users");
 
         // No existing row → insert path. When this facade is bound over the
         // RLS-wrapped writer, an insert policy denial surfaces here as a throw;
@@ -324,7 +300,7 @@ describe("bindTableFacade — upsert / upsertMany", () => {
     it("propagates a write denial on the update path (patch gated)", async () => {
         expect.assertions(1);
 
-        const { entry, findFirst, patch } = makeComposingWriter();
+        const { entry, findFirst, patch } = makeWriter("users");
 
         // Existing row → patch path; an update-policy denial must propagate.
         findFirst.mockResolvedValue({ _id: "u1", email: "a@b.c" });
@@ -341,7 +317,7 @@ describe("bindTableFacade — upsert and soft-deleted rows", () => {
     it("reads again only after the insert breaks a unique constraint", async () => {
         expect.assertions(3);
 
-        const { entry, findFirst, insert } = makeComposingWriter(softDeleteFields);
+        const { entry, findFirst, insert } = makeWriter("users", softDeleteFields);
 
         findFirst.mockResolvedValue(null);
         insert.mockResolvedValueOnce("u1").mockRejectedValueOnce(new LunoraError("FORBIDDEN"));
@@ -355,7 +331,7 @@ describe("bindTableFacade — upsert and soft-deleted rows", () => {
     it("rethrows the conflict without a second read on a table that is not soft-deletable", async () => {
         expect.assertions(2);
 
-        const { entry, findFirst, insert } = makeComposingWriter(new Map([["posts", "deletedAt"]]));
+        const { entry, findFirst, insert } = makeWriter("users", new Map([["posts", "deletedAt"]]));
         const conflict = uniqueConflict();
 
         findFirst.mockResolvedValue(null);
@@ -368,7 +344,7 @@ describe("bindTableFacade — upsert and soft-deleted rows", () => {
     it("rethrows the conflict when the second read finds a live row, as after a concurrent insert", async () => {
         expect.assertions(1);
 
-        const { entry, findFirst, insert } = makeComposingWriter(softDeleteFields);
+        const { entry, findFirst, insert } = makeWriter("users", softDeleteFields);
         const conflict = uniqueConflict();
 
         findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ _id: "u1", deletedAt: null, email: "a@b.c" });
@@ -380,7 +356,7 @@ describe("bindTableFacade — upsert and soft-deleted rows", () => {
     it("sends the client the soft-delete fix, not the advice to retry that CONFLICT falls back to", async () => {
         expect.assertions(2);
 
-        const { entry, findFirst, insert } = makeComposingWriter(softDeleteFields);
+        const { entry, findFirst, insert } = makeWriter("users", softDeleteFields);
 
         findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ _id: "u1", deletedAt: 1 });
         insert.mockRejectedValue(uniqueConflict());
@@ -395,7 +371,7 @@ describe("bindTableFacade — upsert and soft-deleted rows", () => {
     it('refuses onDeleted: "restore" on a table that is not soft-deletable before it reads anything', async () => {
         expect.assertions(3);
 
-        const { entry, findFirst } = makeComposingWriter(new Map([["posts", "deletedAt"]]));
+        const { entry, findFirst } = makeWriter("users", new Map([["posts", "deletedAt"]]));
 
         await expect(entry.upsert({ ...args, onDeleted: "restore" })).rejects.toThrow("needs a .softDelete() table");
         // An empty batch too: the option is wrong whatever the rows are.
@@ -406,7 +382,7 @@ describe("bindTableFacade — upsert and soft-deleted rows", () => {
     it("names every column of a compound target", async () => {
         expect.assertions(1);
 
-        const { entry, findFirst, insert } = makeComposingWriter(softDeleteFields);
+        const { entry, findFirst, insert } = makeWriter("users", softDeleteFields);
 
         findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ _id: "u1", deletedAt: 1 });
         insert.mockRejectedValue(uniqueConflict());
@@ -421,7 +397,7 @@ describe("bindTableFacade — upsert with onDeleted: restore", () => {
     it("restores through restore(), then updates, and never tries the insert, so no insert trigger runs", async () => {
         expect.assertions(5);
 
-        const { entry, findFirst, insert, patch, restore } = makeComposingWriter(new Map([["users", "deletedAt"]]));
+        const { entry, findFirst, insert, patch, restore } = makeWriter("users", new Map([["users", "deletedAt"]]));
 
         findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ _id: "u1", deletedAt: 1 }).mockResolvedValueOnce({ _id: "u1" });
 
@@ -438,7 +414,7 @@ describe("bindTableFacade — upsert with onDeleted: restore", () => {
     it("updates nothing when the row is not live under the key after the restore", async () => {
         expect.assertions(2);
 
-        const { entry, findFirst, patch } = makeComposingWriter(new Map([["users", "deletedAt"]]));
+        const { entry, findFirst, patch } = makeWriter("users", new Map([["users", "deletedAt"]]));
 
         findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ _id: "u1", deletedAt: 1 }).mockResolvedValueOnce(null);
 

@@ -12,6 +12,7 @@ import { env, evictDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import type { TestSyncDO } from "./test-worker";
+import waitFor from "./wait-for";
 
 interface Frame {
     data?: unknown;
@@ -28,23 +29,6 @@ const SOCKETS = 20;
 const CHANNELS = ["ch0", "ch1", "ch2", "ch3", "ch4"];
 
 const newStub = (name: string): DurableObjectStub<TestSyncDO> => env.SYNC.get(env.SYNC.idFromName(name));
-
-const waitFor = async (predicate: () => boolean, timeoutMs = 5000): Promise<void> => {
-    const deadline = Date.now() + timeoutMs;
-
-    while (Date.now() < deadline) {
-        if (predicate()) {
-            return;
-        }
-
-        // eslint-disable-next-line no-await-in-loop -- polling loop must wait between predicate checks
-        await new Promise((resolve) => {
-            setTimeout(resolve, 10);
-        });
-    }
-
-    throw new Error("waitFor timed out");
-};
 
 const send = async (stub: DurableObjectStub<TestSyncDO>, args: Record<string, unknown>): Promise<void> => {
     const response = await stub.fetch("https://sync.internal/rpc", {
@@ -106,7 +90,7 @@ const subscribeAllAndEvict = async (name: string): Promise<{ clients: Client[]; 
         clients.push(client);
     }
 
-    await waitFor(() => count(clients, ["data"]) === SOCKETS * CHANNELS.length);
+    await waitFor(() => count(clients, ["data"]) === SOCKETS * CHANNELS.length, { timeoutMs: 5000 });
 
     for (const client of clients) {
         client.received.length = 0;
@@ -124,7 +108,7 @@ describe("result digests across an eviction (workerd)", () => {
         const { clients, stub } = await subscribeAllAndEvict("digest-unchanged");
 
         await send(stub, { _id: "outside", channelId: "elsewhere", text: "digest-unchanged-outside" });
-        await waitFor(() => count(clients, ["settled"]) === SOCKETS * CHANNELS.length);
+        await waitFor(() => count(clients, ["settled"]) === SOCKETS * CHANNELS.length, { timeoutMs: 5000 });
 
         expect(count(clients, ["data", "delta"])).toBe(0);
         expect(count(clients, ["settled"])).toBe(SOCKETS * CHANNELS.length);
@@ -141,7 +125,7 @@ describe("result digests across an eviction (workerd)", () => {
         const { clients, stub } = await subscribeAllAndEvict("digest-changed");
 
         await send(stub, { _id: "inside", channelId: "ch2", text: "digest-changed-inside" });
-        await waitFor(() => count(clients, ["data", "delta", "settled"]) === SOCKETS * CHANNELS.length);
+        await waitFor(() => count(clients, ["data", "delta", "settled"]) === SOCKETS * CHANNELS.length, { timeoutMs: 5000 });
 
         expect(count(clients, ["data", "delta"])).toBe(SOCKETS);
         expect(count(clients, ["data", "delta"], "sub-ch2")).toBe(SOCKETS);

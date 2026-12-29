@@ -48,22 +48,21 @@ const useSqlSchema = (shardKey: string): { probe: (table: string) => void; schem
         const token = { cancelled: false };
 
         const load = async (): Promise<void> => {
+            let names: string[] = [];
+
             try {
                 const result = (await client.query(LIST_TABLES, {}, callOptions(shardKey))) as TableInfo[];
 
-                if (!token.cancelled) {
-                    setTables(result.map((table) => table.name));
-                    setColumns({});
-                    setDocumentFields({});
-                    probed.current = new Set();
-                }
+                names = result.map((table) => table.name);
             } catch {
-                if (!token.cancelled) {
-                    setTables([]);
-                    setColumns({});
-                    setDocumentFields({});
-                    probed.current = new Set();
-                }
+                // A failed listing empties the schema: a stale one would complete another shard's tables.
+            }
+
+            if (!token.cancelled) {
+                setTables(names);
+                setColumns({});
+                setDocumentFields({});
+                probed.current = new Set();
             }
         };
 

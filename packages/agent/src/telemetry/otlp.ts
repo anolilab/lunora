@@ -4,7 +4,7 @@ import type { Telemetry } from "ai";
 import type { OtlpAttribute, OtlpAttributeValue } from "../../../../shared/otlp";
 import { encodeAttribute, mergeHeaders, otlpRandomHex, otlpUnixNano, wrapResourceSpans } from "../../../../shared/otlp";
 import type { CommonOptions } from "./common";
-import { contentText, failedTurnEvent, readField, summarizeGatewayTelemetry, summarizeUsage, toolInputOf, toolNameOf } from "./common";
+import { contentText, readField, summarizeGatewayTelemetry, summarizeUsage, toolInputOf, toolNameOf } from "./common";
 import { createInFlightCalls } from "./in-flight-calls";
 
 /** Spans per OTLP export before an early flush. */
@@ -141,15 +141,12 @@ export interface OtlpTelemetryOptions extends CommonOptions {
  *
  * **A model-call span closes when the CALL ends, not when `execute()` resolves.**
  * On a streamed turn `execute()` resolves the instant `doStream` hands back the
- * stream — before a single token, before any usage, and before any mid-stream
- * failure. Closing the span there reported every voice and workflow-streamed turn
- * as a ~1 ms, zero-token, always-OK call. So the span opens in
- * `executeLanguageModelCall` (which also owns the failure path, since a rejected
- * provider call produces no end event) and closes on `onLanguageModelCallEnd`,
- * which the SDK fires once the response is normalized — after the stream's
- * `finish` part, where the duration and the token usage actually live.
- * `onError` / `onAbort` close whatever is still open, so a stream that dies or is
- * barged in on reports a failure instead of a phantom success.
+ * stream — before a token, any usage, or any mid-stream failure. So the span
+ * opens in `executeLanguageModelCall` (which also owns the failure path, since a
+ * rejected provider call produces no end event) and closes on
+ * `onLanguageModelCallEnd`, fired once the response is normalized and the
+ * duration and token usage are known. `onError` / `onAbort` close whatever is
+ * still open as a failure.
  *
  * **Tool spans come from the agent loop.** Lunora exposes tools to the model
  * schema-only, so `ai` never runs one and never fires its tool telemetry; the
@@ -365,33 +362,6 @@ export const otlpTelemetry = (options: OtlpTelemetryOptions): FlushableTelemetry
         emitSpan(typeof modelId === "string" ? `chat ${modelId}` : "language_model_call", startTs, ok, message, attributes);
     });
 
-    /**
-     * Close the call an `onAbort` / `onError` event names, as a failure described
-     * by `raw`. Both events carry the model call's `callId` in ai@7; one that does
-     * not closes nothing, and the entry is swept by age instead of being charged
-     * to an unrelated run.
-     */
-    const closeByCallId = (event: unknown, raw: unknown, fallbackMessage: string): void => {
-        const callId = readField(event, "callId");
-
-        if (typeof callId !== "string") {
-            return;
-        }
-
-        // Only a real message is preferred over the fallback: `String(unknown)`
-        // renders an event object as "[object Object]", which is worse than
-        // saying nothing. A DOMException abort reason IS an Error here.
-        let message = fallbackMessage;
-
-        if (raw instanceof Error) {
-            message = raw.message;
-        } else if (typeof raw === "string" && raw.length > 0) {
-            message = raw;
-        }
-
-        calls.close(callId, false, message, failedTurnEvent(raw));
-    };
-
     /** The entry one model call opens with — its start time and request metadata. */
     const openCall = (source: unknown): InFlightCall => {
         return {
@@ -424,9 +394,7 @@ export const otlpTelemetry = (options: OtlpTelemetryOptions): FlushableTelemetry
 
                 return result;
             } catch (error) {
-                // The provider call itself failed, so this IS the end of the span and
-                // no end event will follow.
-                calls.close(callId, false, error instanceof Error ? error.message : String(error), failedTurnEvent(error));
+                calls.closeThrown(callId, error);
 
                 throw error;
             }
@@ -438,7 +406,7 @@ export const otlpTelemetry = (options: OtlpTelemetryOptions): FlushableTelemetry
             // concurrent run when the app wires it at module scope, so closing
             // every open call here would report a sibling run's live generation
             // as this one's abort.
-            closeByCallId(event, readField(event, "reason"), "aborted");
+            calls.closeFailed(event, readField(event, "reason"), "aborted");
         },
         onEnd: (event: unknown) => {
             calls.fromLifecycle(event);
@@ -447,20 +415,9 @@ export const otlpTelemetry = (options: OtlpTelemetryOptions): FlushableTelemetry
             // An unrecoverable failure AFTER `execute()` resolved (ai@7 dispatches
             // `{ callId, error }`). Without this the call would be reported as the
             // ~1 ms success `execute()`'s early resolution implied.
-            closeByCallId(event, readField(event, "error"), "the model call failed");
+            calls.closeFailed(event, readField(event, "error"), "the model call failed");
         },
         onLanguageModelCallEnd: (event: unknown) => {
-            const callId = readField(event, "callId");
-
-            if (typeof callId !== "string") {
-                return;
-            }
-
-            // Fired after the response has been normalized and parsed — for a stream
-            // that is after its `finish` part, so this is the first moment the call's
-            // real duration AND its token usage are both known.
-            // The registry grades the end event by its `finishReason`, so an error finish that
-            // reaches the end event (the turn guard forwards it) closes as a failure, not a success.
             calls.fromLifecycle(event);
         },
         onLanguageModelCallStart: (event: unknown) => {

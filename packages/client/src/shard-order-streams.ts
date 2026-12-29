@@ -20,6 +20,16 @@ const streamOf = (stream: Stream): Stream => (stream.forwardedTo === undefined ?
 /** Whether the call joins the stream of the calls that name no shard: it names none, or names the shard those reach. */
 const joinsOmitted = (request: ShardOrderRequest): boolean => request.shardKey === undefined || request.shardKey === request.omittedShard;
 
+/**
+ * The stream's place among this client's streams. Omitted calls and calls that name the shard those reach share one stream.
+ * It is keyed apart from a named shard, so an empty name is not mistaken for it.
+ */
+const shardOrderKey = (request: ShardOrderRequest): string => {
+    const target = joinsOmitted(request) ? "omitted" : `named\u0000${String(request.shardKey)}`;
+
+    return `${request.clientId}\u0000${request.incarnation}\u0000${target}`;
+};
+
 /** A position taken in a stream: the position itself, the lowest one still open, and the call that finishes it. */
 export interface ShardOrderPosition {
     base: number;
@@ -48,16 +58,6 @@ export interface ShardOrderRequest {
  * same position. Such a call is sent without a position until the name is learned.
  */
 export const isOrdered = (shardKey: string | undefined, defaultShard: string | undefined): boolean => shardKey === undefined || defaultShard !== undefined;
-
-/**
- * The stream's place among this client's streams. Omitted calls and calls that name the shard those reach share one stream.
- * It is keyed apart from a named shard, so an empty name is not mistaken for it.
- */
-export const shardOrderKey = (request: ShardOrderRequest): string => {
-    const target = joinsOmitted(request) ? "omitted" : `named\u0000${String(request.shardKey)}`;
-
-    return `${request.clientId}\u0000${request.incarnation}\u0000${target}`;
-};
 
 export class ShardOrderStreams {
     /** The streams by place, then by identity. */

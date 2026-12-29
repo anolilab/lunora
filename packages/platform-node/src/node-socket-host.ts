@@ -47,7 +47,6 @@ import { toArrayBuffer } from "./to-array-buffer";
 /** Internal record for one accepted (or restored) socket. */
 interface NodeSocket {
     attachment: unknown;
-    closed: boolean;
     handle: SocketHandle;
     id: string;
     /** The raw object passed to `accept`, for `handleFor` lookups. */
@@ -71,15 +70,8 @@ interface SocketRow {
 }
 
 /**
- * Whether a value can key a `WeakMap`. `SocketHost.accept` takes `unknown`, so
- * a conformant caller may hand this host a primitive — indexing one throws
- * `TypeError: Invalid value used as weak map key`.
- *
- * A primitive raw is therefore accepted and tracked, but not resolvable
- * through `handleFor` (which answers `undefined` for it, the same as for a
- * socket this host never accepted). Every real transport hands over an object;
- * if a primitive-keyed transport ever appears, pair the WeakMap with a plain
- * `Map` for primitives, cleaned on the same close path.
+ * `WeakMap` keys must be objects and `SocketHost.accept` takes `unknown`, so a
+ * primitive raw is tracked but not resolvable through `handleFor`.
  */
 const isWeakKey = (value: unknown): value is object => (typeof value === "object" && value !== null) || typeof value === "function";
 
@@ -239,17 +231,14 @@ export const createNodeSocketHost = (database: Database.Database): NodeSocketHos
      * adopted transport's `close` may be called more than once.
      */
     const deregister = (socketState: NodeSocket): void => {
-        const state = socketState;
+        unregister(socketState.id);
 
-        state.closed = true;
-        unregister(state.id);
-
-        if (isWeakKey(state.raw)) {
-            byRaw.delete(state.raw);
+        if (isWeakKey(socketState.raw)) {
+            byRaw.delete(socketState.raw);
         }
 
         if (database.open) {
-            deleteRow.run(state.id);
+            deleteRow.run(socketState.id);
         }
     };
 
@@ -270,10 +259,6 @@ export const createNodeSocketHost = (database: Database.Database): NodeSocketHos
      * return its own transport socket here, unchanged", because the engine keys
      * per-socket memos on whatever `accept` / `handleFor` / `getSockets` hand
      * back, and a host that mints a second object makes those three disagree.
-     * This host used to mint one, so every fan-out frame written through
-     * `getSockets()` landed in an in-process array instead of on the wire while
-     * `handleFor` answered a different object for the same connection.
-     *
      * The two attachment methods and the deregistering `close` are stamped onto
      * the transport — the same thing the DO runtime does for Cloudflare's
      * hosts, where the runtime owns hibernation and here this host is the
@@ -428,7 +413,6 @@ export const createNodeSocketHost = (database: Database.Database): NodeSocketHos
 
             const state: NodeSocket = {
                 attachment,
-                closed: false,
                 handle: undefined as unknown as SocketHandle,
                 id,
                 raw,
@@ -520,7 +504,6 @@ export const createNodeSocketHost = (database: Database.Database): NodeSocketHos
             const persisted = row?.attachment === null ? undefined : row?.attachment;
             const state: NodeSocket = {
                 attachment: persisted === undefined ? attachment : deserialize(persisted),
-                closed: false,
                 handle: undefined as unknown as SocketHandle,
                 id,
                 raw: undefined,

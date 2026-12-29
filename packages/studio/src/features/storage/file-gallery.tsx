@@ -2,6 +2,7 @@ import type { StorageObject } from "@lunora/client";
 import type { CSSProperties, ReactElement } from "react";
 import { useEffect, useState } from "react";
 
+import { Icon } from "../../components/ui/icon";
 import type { TFunction } from "../../i18n/i18n-context";
 import type { StorageReference } from "../../lib/admin";
 import { fireAndForget, formatBytes } from "../../lib/internal";
@@ -16,18 +17,7 @@ const isImage = (object: StorageObject): boolean => (object.httpMetadata?.conten
 
 /** A generic file glyph for non-image tiles (and the image loading/error placeholder). */
 const FileGlyph = (): ReactElement => (
-    <svg
-        aria-hidden="true"
-        className="size-8 text-muted-foreground/60"
-        fill="none"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={1.4}
-        viewBox="0 0 24 24"
-    >
-        <path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Zm7 0v5h5" />
-    </svg>
+    <Icon className="size-8 text-muted-foreground/60" d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Zm7 0v5h5" strokeWidth={1.4} />
 );
 
 interface ThumbnailProps {
@@ -160,18 +150,11 @@ const FolderTile = ({ name, onEnter }: { readonly name: string; readonly onEnter
     return (
         <button className="flex flex-col gap-1.5 text-left outline-none" data-testid="fb-folder" onClick={enter} type="button">
             <span className="flex aspect-square w-full items-center justify-center rounded-md border border-border bg-muted/30 transition-colors hover:bg-accent">
-                <svg
-                    aria-hidden="true"
+                <Icon
                     className="size-10 text-muted-foreground"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
+                    d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"
                     strokeWidth={1.4}
-                    viewBox="0 0 24 24"
-                >
-                    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
-                </svg>
+                />
             </span>
             <span className="truncate font-mono text-xs" title={name}>
                 {name}

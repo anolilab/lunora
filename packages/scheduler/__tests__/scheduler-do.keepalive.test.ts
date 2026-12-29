@@ -28,6 +28,8 @@ const baseState = (setWebSocketAutoResponse?: (pair: unknown) => void): Schedule
     };
 };
 
+const construct = (state: SchedulerDOState): SchedulerDO => new SchedulerDO(state, {});
+
 describe("schedulerDO websocket keepalive auto-response", () => {
     const globalScope = globalThis as GlobalWithPair;
     const original = globalScope.WebSocketRequestResponsePair;
@@ -36,27 +38,21 @@ describe("schedulerDO websocket keepalive auto-response", () => {
         globalScope.WebSocketRequestResponsePair = original;
     });
 
-    // The regression this pins: the client's `openManagedSocket` heartbeat
-    // sends `lunora-ping` on every scheduled `/ws` subscription too, exactly
-    // like the shard socket. ShardDO answers it via a hibernation-safe
-    // `setWebSocketAutoResponse` pair; before this fix SchedulerDO never
-    // registered one, so an idle scheduled socket's ping went unanswered and
-    // the client's own watchdog force-closed it every ~90s — a reconnect
-    // storm that also defeated hibernation (each unanswered ping woke the DO).
+    // The client's `openManagedSocket` heartbeats `lunora-ping` on scheduled `/ws` sockets too. Without a
+    // hibernation-safe auto-response its watchdog force-closes an idle socket about every 90s, and every
+    // unanswered ping wakes the DO, defeating hibernation.
     it("registers a lunora-ping/lunora-pong auto-response at construction, mirroring ShardDO", () => {
-        expect.assertions(3);
+        expect.assertions(2);
 
         globalScope.WebSocketRequestResponsePair = FakePair;
 
         let captured: unknown;
-        const scheduler = new SchedulerDO(
+        construct(
             baseState((pair) => {
                 captured = pair;
             }),
-            {},
         );
 
-        expect(scheduler).toBeInstanceOf(SchedulerDO);
         expect(captured).toBeInstanceOf(FakePair);
 
         const pair = captured as FakePair;
@@ -69,23 +65,21 @@ describe("schedulerDO websocket keepalive auto-response", () => {
 
         globalScope.WebSocketRequestResponsePair = FakePair;
 
-        expect(() => new SchedulerDO(baseState(), {})).not.toThrow();
+        expect(() => construct(baseState())).not.toThrow();
     });
 
     it("degrades to a no-op when the WebSocketRequestResponsePair global is absent", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         globalScope.WebSocketRequestResponsePair = undefined;
 
         let called = false;
-        const scheduler = new SchedulerDO(
+        construct(
             baseState(() => {
                 called = true;
             }),
-            {},
         );
 
-        expect(scheduler).toBeInstanceOf(SchedulerDO);
         expect(called).toBe(false);
     });
 });

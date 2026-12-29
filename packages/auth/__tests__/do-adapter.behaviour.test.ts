@@ -1,30 +1,19 @@
 import { DatabaseSync } from "node:sqlite";
 
-import { getAuthTables } from "better-auth/db";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { lunoraD1Adapter, lunoraDoAdapter } from "../src/adapter";
-import { createAuth, resolveAuthOptions } from "../src/create-auth";
-import type { DoStorageLike } from "../src/do-store";
+import { createAuth } from "../src/create-auth";
 import { handleAuthRequest } from "../src/handler";
 import { admin } from "../src/plugins";
 import { scim } from "../src/plugins-scim";
+import createDoStorage from "./helpers/do-storage";
+import { materialiseAuthSchema } from "./helpers/sqlite-auth-db";
 
 /**
- * The prototype Durable-Object-backed adapter, and the claim it exists to test:
- * **SCIM runs on a Durable Object's SQLite, where it cannot run on D1.**
- *
- * D1 has no interactive transactions, so `@better-auth/scim` rejects every D1-backed
- * adapter — the documented workaround is Postgres/MySQL via Hyperdrive. A Durable
- * Object's storage does have them (`state.storage.transaction`), so backing better-auth
- * with DO storage should satisfy the same plugin without leaving Cloudflare's
- * first-party stack. This suite checks that end to end, and contrasts it with the D1
- * adapter still being refused.
- *
- * The storage double below is `node:sqlite` with real `BEGIN`/`COMMIT`, which gives the
- * semantics that matter here: statements inside the closure join one transaction, and a
- * throw rolls all of them back. What it cannot model is workerd's dispatch isolation,
- * so this proves the adapter contract, not concurrency behaviour under load.
+ * The Durable-Object-backed adapter: **SCIM runs on a Durable Object's SQLite**, while the D1
+ * adapter is still refused, because D1 has no interactive transactions. The `node:sqlite` storage
+ * double proves the adapter contract, not workerd's dispatch isolation or concurrency.
  */
 
 const SECRET = "lunora-do-adapter-secret-lunora-do-adapter-xx";
@@ -36,69 +25,6 @@ const scimOptions = {
 };
 
 let database: DatabaseSync;
-
-/** SQLite affinity for a better-auth field type. */
-const affinity = (type: ReadonlyArray<string> | string): string => {
-    if (type === "number") {
-        return "REAL";
-    }
-
-    return type === "boolean" ? "INTEGER" : "TEXT";
-};
-
-/** Create the better-auth tables for `options`, so the store reads and writes real rows. */
-const materialiseSchema = (options: Parameters<typeof getAuthTables>[0]): void => {
-    for (const table of Object.values(getAuthTables(resolveAuthOptions(options)))) {
-        const columns = [
-            `"id" TEXT PRIMARY KEY`,
-            ...Object.entries(table.fields).map(([field, attribute]) => `"${attribute.fieldName ?? field}" ${affinity(attribute.type)}`),
-        ];
-
-        database.exec(`CREATE TABLE IF NOT EXISTS "${table.modelName}" (${columns.join(", ")})`);
-    }
-
-    // better-auth's limiter writes through the same store but is not in `authTables`.
-    database.exec('CREATE TABLE IF NOT EXISTS "rateLimit" ("id" TEXT PRIMARY KEY, "key" TEXT, "count" REAL, "lastRequest" REAL)');
-};
-
-/**
- * A `DurableObjectStorage` double over `node:sqlite`.
- *
- * `transaction` issues real `BEGIN`/`COMMIT`/`ROLLBACK` — which workerd forbids inside a
- * DO, hence the platform primitive there — so the *observable* contract matches: atomic,
- * and rolled back when the closure throws.
- */
-const doStorage = (): DoStorageLike => {
-    let depth = 0;
-
-    return {
-        sql: {
-            exec: (query: string, ...bindings: unknown[]) => database.prepare(query).all(...(bindings as never[])) as Record<string, unknown>[],
-        },
-        transaction: async <R>(closure: () => Promise<R>): Promise<R> => {
-            if (depth > 0) {
-                throw new Error("nested transactions are not supported");
-            }
-
-            depth = 1;
-            database.exec("BEGIN");
-
-            try {
-                const result = await closure();
-
-                database.exec("COMMIT");
-
-                return result;
-            } catch (error) {
-                database.exec("ROLLBACK");
-
-                throw error;
-            } finally {
-                depth = 0;
-            }
-        },
-    };
-};
 
 const scimRequest = (path: string, method: string, body?: unknown): Request =>
     new Request(`http://localhost/api/auth/scim/v2${path}`, {
@@ -117,9 +43,9 @@ describe("lunoraDoAdapter", () => {
 
         const options = { plugins: [scim(scimOptions), admin()], secret: SECRET };
 
-        materialiseSchema(options);
+        materialiseAuthSchema(database, options);
 
-        const auth = createAuth({ ...options, database: lunoraDoAdapter(doStorage()) });
+        const auth = createAuth({ ...options, database: lunoraDoAdapter(createDoStorage(database)) });
         const response = await handleAuthRequest(auth, scimRequest("/Users", "GET"));
 
         // The contrast with D1 is the whole point: the plugin serves rather than
@@ -133,9 +59,9 @@ describe("lunoraDoAdapter", () => {
 
         const options = { plugins: [scim(scimOptions), admin()], secret: SECRET };
 
-        materialiseSchema(options);
+        materialiseAuthSchema(database, options);
 
-        const auth = createAuth({ ...options, database: lunoraDoAdapter(doStorage()) });
+        const auth = createAuth({ ...options, database: lunoraDoAdapter(createDoStorage(database)) });
         const created = await handleAuthRequest(
             auth,
             scimRequest("/Users", "POST", {
@@ -154,9 +80,9 @@ describe("lunoraDoAdapter", () => {
     it("rolls the whole transaction back when the closure throws", async () => {
         expect.assertions(2);
 
-        materialiseSchema({ secret: SECRET });
+        materialiseAuthSchema(database, { secret: SECRET });
 
-        const storage = doStorage();
+        const storage = createDoStorage(database);
 
         await expect(
             storage.transaction(async () => {
@@ -174,7 +100,7 @@ describe("lunoraDoAdapter", () => {
     it("keeps the D1 adapter transaction-free, so SCIM still refuses it", async () => {
         expect.assertions(1);
 
-        // The prototype must not have quietly changed the D1 path: SCIM's rejection there
+        // The DO adapter must not change the D1 path: SCIM's rejection there
         // is the documented behaviour the Hyperdrive guidance rests on.
         const d1Backed = createAuth({
             database: lunoraD1Adapter({ prepare: () => undefined } as never),

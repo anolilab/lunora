@@ -97,17 +97,10 @@ const memberName = (raw: string): string => {
  */
 const argsPayload = (method: SdkMethod): string => argsChoice(method, { none: "{}", typed: () => "args.to_dict()", untyped: "args" });
 
-const argsParameter = (method: SdkMethod, none: string, typed: (type: string) => string, untyped: string): string =>
-    argsChoice(method, { none, typed, untyped });
-
 /** One function as an `async def` posting the RPC envelope. */
 const renderCall = (method: SdkMethod): string => {
     const returns = method.resultType ?? "Any";
-    // A function whose args no model can express (a `v.bigint()`/`v.bytes()` schema,
-    // or a shape this backend could not name) still TAKES arguments — it just takes
-    // them wire-shaped. Dropping the parameter made those functions uncallable with
-    // arguments, which is what the JVM targets already got right.
-    const parameters = argsParameter(method, "self", (type) => `self, args: ${type}`, "self, args: Any");
+    const parameters = argsChoice(method, { none: "self", typed: (type) => `self, args: ${type}`, untyped: "self, args: Any" });
     const payload = argsPayload(method);
     const call = `await self._client.${method.verb}("${stringLiteral(method.functionPath)}", ${payload}, shard_key)`;
 
@@ -214,13 +207,12 @@ const render = ({ models, namespaces }: SdkRenderInput): Record<string, string> 
     // unconditionally leaves an unused import (ruff F401) in a deployment where
     // every function declares `.output()`. Gated like the subscription aliases.
     const needsAny = allMethods(namespaces).some((method) => method.resultType === undefined);
-    const needsStream = allMethods(namespaces).some((method) => method.verb === "query");
 
     const rootAttributes = namespaces.map((namespace) => `        self.${memberName(namespace.name)} = ${toPascalCase(namespace.name)}Api(client)`).join("\n");
 
     const api = [
         GENERATED_HEADER,
-        `from typing import ${[...(needsAny ? ["Any"] : []), ...(needsStream ? ["AsyncIterator"] : []), "Optional"].join(", ")}\n`,
+        `from typing import ${[...(needsAny ? ["Any"] : []), ...(hasSubscriptions ? ["AsyncIterator"] : []), "Optional"].join(", ")}\n`,
         `\n`,
         `from lunora.client import ${runtimeImports}\n`,
         modelImport,

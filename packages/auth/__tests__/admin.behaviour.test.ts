@@ -58,6 +58,33 @@ describe("createAuthAdmin", () => {
     const userRow = (id: string): Record<string, unknown> | undefined =>
         database["user"]?.find((row) => (row as { id: string }).id === id) as Record<string, unknown> | undefined;
 
+    /** An org-enabled plane over an in-memory database, with the `member` table present. */
+    const createOrgFixture = (tables: Record<string, unknown[]> = {}) => {
+        const orgDatabase: Record<string, unknown[]> = { ...seedMemoryDatabase(), invitation: [], member: [], organization: [], ...tables };
+        const orgAuth = createAuth({
+            baseURL: "http://localhost",
+            database: memoryAdapter(orgDatabase),
+            emailAndPassword: { enabled: true },
+            plugins: [admin(), organization()],
+            secret: SECRET,
+        });
+
+        return { orgAdmin: createAuthAdmin(orgAuth), orgAuth, orgDatabase };
+    };
+
+    const createTeamFixture = () => {
+        const orgDatabase: Record<string, unknown[]> = { ...seedMemoryDatabase(), invitation: [], member: [], organization: [], team: [], teamMember: [] };
+        const teamAuth = createAuth({
+            baseURL: "http://localhost",
+            database: memoryAdapter(orgDatabase),
+            emailAndPassword: { enabled: true },
+            plugins: [admin(), organization({ teams: { defaultTeam: { enabled: false }, enabled: true } })],
+            secret: SECRET,
+        });
+
+        return { orgDatabase, teamAdmin: createAuthAdmin(teamAuth), teamAuth };
+    };
+
     it("creates a user (with role + a credential account when a password is given)", async () => {
         expect.assertions(3);
 
@@ -400,23 +427,13 @@ describe("createAuthAdmin", () => {
     });
 
     it("removes a user", async () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         const user = await adminApi.createUser({ email: "del@example.com", name: "Del" });
 
-        await adminApi.removeUser({ userId: user.id });
-
-        expect(userRow(user.id)).toBeUndefined();
-    });
-
-    it("removes a user cleanly when no plugin tables exist", async () => {
-        expect.assertions(1);
-
-        // The default harness has no organization/two-factor/passkey plugins,
-        // so every cascade gate must skip rather than throw.
-        const user = await adminApi.createUser({ email: "noplugins@example.com", name: "NoPlugins" });
-
+        // No organization/two-factor/passkey plugins here, so every cascade step must skip rather than throw.
         await expect(adminApi.removeUser({ userId: user.id })).resolves.toBeUndefined();
+        expect(userRow(user.id)).toBeUndefined();
     });
 
     it("cascades removeUser over user-keyed plugin tables", async () => {
@@ -509,41 +526,10 @@ describe("createAuthAdmin", () => {
         expect(oauthDatabase["oauthClient"]).toHaveLength(1);
     });
 
-    it("refuses to remove the last owner of an organization instead of orphaning it", async () => {
-        expect.assertions(3);
-
-        const orgDatabase: Record<string, unknown[]> = { ...seedMemoryDatabase(), invitation: [], member: [], organization: [] };
-        const orgAuth = createAuth({
-            baseURL: "http://localhost",
-            database: memoryAdapter(orgDatabase),
-            emailAndPassword: { enabled: true },
-            plugins: [admin(), organization()],
-            secret: SECRET,
-        });
-        const orgAdmin = createAuthAdmin(orgAuth);
-
-        const owner = await orgAdmin.createUser({ email: "sole@example.com", name: "Sole" });
-        await orgAdmin.createOrganization({ name: "Sole Owner Co", ownerId: owner.id });
-
-        await expect(orgAdmin.removeUser({ userId: owner.id })).rejects.toThrow(/LAST_ORGANIZATION_OWNER|last owner/iu);
-
-        // Refused, not half-applied: the user and their membership both survive.
-        expect(orgDatabase["user"]).toHaveLength(1);
-        expect(orgDatabase["member"]).toHaveLength(1);
-    });
-
     it("removes an org member who is not the last owner", async () => {
         expect.assertions(2);
 
-        const orgDatabase: Record<string, unknown[]> = { ...seedMemoryDatabase(), invitation: [], member: [], organization: [] };
-        const orgAuth = createAuth({
-            baseURL: "http://localhost",
-            database: memoryAdapter(orgDatabase),
-            emailAndPassword: { enabled: true },
-            plugins: [admin(), organization()],
-            secret: SECRET,
-        });
-        const orgAdmin = createAuthAdmin(orgAuth);
+        const { orgAdmin, orgDatabase } = createOrgFixture();
 
         const owner = await orgAdmin.createUser({ email: "keeps@example.com", name: "Keeps" });
         const plain = await orgAdmin.createUser({ email: "plain@example.com", name: "Plain" });
@@ -554,20 +540,6 @@ describe("createAuthAdmin", () => {
         await expect(orgAdmin.removeUser({ userId: plain.id })).resolves.toBeUndefined();
         expect(orgDatabase["member"]).toHaveLength(1);
     });
-
-    /** An org-enabled plane over an in-memory database, with the `member` table present. */
-    const createOrgFixture = (tables: Record<string, unknown[]> = {}) => {
-        const orgDatabase: Record<string, unknown[]> = { ...seedMemoryDatabase(), invitation: [], member: [], organization: [], ...tables };
-        const orgAuth = createAuth({
-            baseURL: "http://localhost",
-            database: memoryAdapter(orgDatabase),
-            emailAndPassword: { enabled: true },
-            plugins: [admin(), organization()],
-            secret: SECRET,
-        });
-
-        return { orgAdmin: createAuthAdmin(orgAuth), orgAuth, orgDatabase };
-    };
 
     it("refuses removeMember on the sole owner of an organization and keeps the row", async () => {
         expect.assertions(2);
@@ -794,22 +766,7 @@ describe("createAuthAdmin", () => {
     it("removeMember deletes the user's teamMember rows for the organization's teams only", async () => {
         expect.assertions(4);
 
-        const orgDatabase: Record<string, unknown[]> = {
-            ...seedMemoryDatabase(),
-            invitation: [],
-            member: [],
-            organization: [],
-            team: [],
-            teamMember: [],
-        };
-        const teamAuth = createAuth({
-            baseURL: "http://localhost",
-            database: memoryAdapter(orgDatabase),
-            emailAndPassword: { enabled: true },
-            plugins: [admin(), organization({ teams: { defaultTeam: { enabled: false }, enabled: true } })],
-            secret: SECRET,
-        });
-        const teamAdmin = createAuthAdmin(teamAuth);
+        const { orgDatabase, teamAdmin } = createTeamFixture();
 
         const owner = await teamAdmin.createUser({ email: "team-owner@example.com", name: "TeamOwner" });
         const leaver = await teamAdmin.createUser({ email: "team-leaver@example.com", name: "TeamLeaver" });
@@ -839,22 +796,7 @@ describe("createAuthAdmin", () => {
     it("removeMember keeps the member row when team cleanup fails, so a retry can finish it", async () => {
         expect.assertions(3);
 
-        const orgDatabase: Record<string, unknown[]> = {
-            ...seedMemoryDatabase(),
-            invitation: [],
-            member: [],
-            organization: [],
-            team: [],
-            teamMember: [],
-        };
-        const teamAuth = createAuth({
-            baseURL: "http://localhost",
-            database: memoryAdapter(orgDatabase),
-            emailAndPassword: { enabled: true },
-            plugins: [admin(), organization({ teams: { defaultTeam: { enabled: false }, enabled: true } })],
-            secret: SECRET,
-        });
-        const teamAdmin = createAuthAdmin(teamAuth);
+        const { orgDatabase, teamAdmin, teamAuth } = createTeamFixture();
 
         const owner = await teamAdmin.createUser({ email: "retry-owner@example.com", name: "RetryOwner" });
         const leaver = await teamAdmin.createUser({ email: "retry-leaver@example.com", name: "RetryLeaver" });

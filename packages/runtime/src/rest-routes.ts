@@ -308,7 +308,7 @@ const unresolvedCallerKeyRefusal = (): Response =>
                     "REST rate limit: no caller key could be resolved. Declare `trustedClientIpHeader` (a header your proxy stamps and callers cannot write), or pass `key` to identify callers by something unforgeable.",
             },
         },
-        { headers: { "content-type": "application/json" }, status: 500 },
+        { status: 500 },
     );
 
 /**
@@ -372,7 +372,7 @@ const createRestRateLimit =
         }
 
         if (status.reason === "deny") {
-            return Response.json({ error: { code: "FORBIDDEN", message: "Request denied" } }, { headers: { "content-type": "application/json" }, status: 403 });
+            return Response.json({ error: { code: "FORBIDDEN", message: "Request denied" } }, { status: 403 });
         }
 
         const retryAfterSeconds = Math.max(1, Math.ceil(status.retryAfter / 1000));
@@ -380,7 +380,7 @@ const createRestRateLimit =
         return Response.json(
             { error: { code: "TOO_MANY_REQUESTS", message: "Rate limit exceeded" } },
             {
-                headers: { "content-type": "application/json", "retry-after": String(retryAfterSeconds) },
+                headers: { "retry-after": String(retryAfterSeconds) },
                 status: 429,
             },
         );

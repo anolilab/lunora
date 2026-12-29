@@ -3,21 +3,8 @@ import { Node } from "ts-morph";
 
 import type { ExposeCacheIR, ValidatorIR } from "../../../ir";
 import { parseObjectShape, resolveObjectLiteral } from "../../../parse-validator";
-import { findObjectProperty, memberValueOf } from "../../ast";
+import { findObjectProperty, memberValueOf, stringPropertyOf } from "../../ast";
 import { builderChainSteps } from "../../builder-chain";
-
-/** Read a property off an object literal as a string literal, or `undefined` when absent / not statically readable. */
-const stringProperty = (literal: ObjectLiteralExpression, name: string): string | undefined => {
-    const property = findObjectProperty(literal, name);
-
-    if (property === undefined || !Node.isPropertyAssignment(property)) {
-        return undefined;
-    }
-
-    const initializer = property.getInitializer();
-
-    return initializer !== undefined && Node.isStringLiteral(initializer) ? initializer.getLiteralValue() : undefined;
-};
 
 /** Read a property off an object literal as a numeric literal, or `undefined` when absent / not statically readable. */
 const numberProperty = (literal: ObjectLiteralExpression, name: string): number | undefined => {
@@ -52,11 +39,11 @@ const cacheFromExposeLiteral = (literal: ObjectLiteralExpression): ExposeCacheIR
         return undefined;
     }
 
-    const scope = stringProperty(initializer, "scope");
+    const scope = stringPropertyOf(initializer, "scope");
     const maxAge = numberProperty(initializer, "maxAge");
     const staleWhileRevalidate = numberProperty(initializer, "staleWhileRevalidate");
-    const tag = stringProperty(initializer, "tag");
-    const vary = stringProperty(initializer, "vary");
+    const tag = stringPropertyOf(initializer, "tag");
+    const vary = stringPropertyOf(initializer, "vary");
 
     const read: ExposeCacheIR = {
         ...(maxAge === undefined ? {} : { maxAge }),
@@ -132,11 +119,7 @@ const x402FromBuilderChain = (receiver: Node): { price?: number | string } | und
         return {};
     }
 
-    if (Node.isStringLiteral(initializer)) {
-        return { price: initializer.getLiteralValue() };
-    }
-
-    if (Node.isNumericLiteral(initializer)) {
+    if (Node.isStringLiteral(initializer) || Node.isNumericLiteral(initializer)) {
         return { price: initializer.getLiteralValue() };
     }
 
@@ -155,11 +138,7 @@ const argsFromCall = (call: CallExpression): Record<string, ValidatorIR> => {
     }
 
     const initializer = memberValueOf(findObjectProperty(first, "args"));
-    // `args: sharedArgs` resolves the same as an inline literal — one argument
-    // record shared by two procedures is ordinary, and it used to contribute
-    // nothing while the runtime still enforced every field. Anything that does
-    // NOT resolve keeps the `{}` this form has always reported: unlike
-    // `.input(…)`, `args:` is optional here, so an unreadable one is not
+    // An unresolved `args:` stays `{}`: unlike `.input(…)` it is optional here, so it is not
     // necessarily a dropped validator.
     const shape = initializer === undefined ? undefined : resolveObjectLiteral(initializer);
 

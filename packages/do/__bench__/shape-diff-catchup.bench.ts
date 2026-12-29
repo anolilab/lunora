@@ -1,20 +1,17 @@
-import type { DatabaseWriterLike, ResolvedShape, SchemaLike } from "@lunora/shard-engine";
+import type { DatabaseWriterLike, ResolvedShape } from "@lunora/shard-engine";
 import { buildShapeDiff, createShapeDiffCache, readCdcCursor, selectShapeMembers } from "@lunora/shard-engine";
 import { describe, test } from "vitest";
 
 import type { BenchSql } from "./shared";
-import { makeCdcShardFixture } from "./shared";
+import { makeCdcShardFixture, messagesBenchSchema } from "./shared";
 
 /**
  * The shape catch-up diff: given a client's checkpoint and the current head,
  * work out which rows of its shape moved and what to send it.
  *
  * The cost that matters is not the number of rows the client gets back — it is
- * how much the shard reads to decide that. A one-stage diff drained the whole
- * op range WITH post-images and filtered afterwards, so a client catching up
- * over a large range paid for every document written in it, including every
- * document belonging to a channel it cannot see. The two-stage pipeline reads
- * keys first and hydrates only what survives the predicate.
+ * how much the shard reads to decide that. The two-stage pipeline reads keys
+ * first and hydrates only what survives the predicate.
  *
  * Three axes are varied independently so the cost model is legible:
  *
@@ -22,24 +19,14 @@ import { makeCdcShardFixture } from "./shared";
  * this is the case where nothing can be collapsed and cost necessarily grows.
  * - **range size, constant key set** — 200 rows re-written until the range is
  * 20× longer. Cost grows sublinearly (a 20× range costs ~5×), because what is
- * left to pay is the index range scan; the post-images that used to dominate
- * it are never read.
+ * left to pay is the index range scan; post-images are never read for it.
  * - **selectivity** — 1% vs 100% of a fixed range inside the shape, isolating
  * the hydration half. This is the axis that SHOULD cost more, because it is
  * the one that decides how much is actually shipped.
  *
  * Read together they say: you pay for the range you scan and the rows you ship,
- * and no longer for the documents in between.
+ * not for the documents in between.
  */
-
-const benchSchema = {
-    tables: {
-        messages: {
-            indexes: [{ fields: ["channelId"], name: "by_channel" }],
-            shape: { authorId: { kind: "string" }, channelId: { kind: "string" }, text: { kind: "string" } },
-        },
-    },
-} as unknown as SchemaLike;
 
 const WATCHED: ResolvedShape = { effectiveWhere: { channelId: "watched" }, table: "messages" };
 
@@ -59,7 +46,7 @@ const insert = async (writer: DatabaseWriterLike, index: number, channelId: stri
  * exists for.
  */
 const buildRepeatedWriteShard = async (changes: number, distinctRows: number): Promise<BenchSql> => {
-    const { sql, writer } = makeCdcShardFixture(benchSchema);
+    const { sql, writer } = makeCdcShardFixture(messagesBenchSchema);
 
     for (let index = 0; index < distinctRows; index += 1) {
         // eslint-disable-next-line no-await-in-loop -- the row set has to exist before it can be re-written
@@ -76,7 +63,7 @@ const buildRepeatedWriteShard = async (changes: number, distinctRows: number): P
 
 /** A shard whose `messages` table holds `changes` rows, `inShapePercent` of them in the watched channel. */
 const buildShard = async (changes: number, inShapePercent: number): Promise<BenchSql> => {
-    const { sql, writer } = makeCdcShardFixture(benchSchema);
+    const { sql, writer } = makeCdcShardFixture(messagesBenchSchema);
 
     for (let index = 0; index < changes; index += 1) {
         const inShape = index % 100 < inShapePercent;
@@ -141,8 +128,7 @@ describe("shape catch-up diff — cost vs range size with a CONSTANT key set (20
     const longRange = await buildRepeatedWriteShard(20_000, 200);
 
     // Both diffs ship the same 200 rows. The only difference is how many ops the
-    // range holds — which is what the collapse is for, and what the drain this
-    // replaced paid for in full (every op, every post-image).
+    // range holds, which is what the collapse is for.
     test("1 000 ops over 200 rows", async ({ bench }) => {
         await bench("1 000 ops over 200 rows", () => {
             diff(shortRange);

@@ -98,12 +98,8 @@ const call = async <T>(operation: string, run: () => Promise<T>): Promise<T> => 
     }
 };
 
-/** Release a repo handle. Tolerates a runtime or double without `Symbol.dispose`. */
+/** Release a repo handle. Tolerates a handle or double without a dispose method. */
 const disposeRepo = (repo: ArtifactsRepoLike): void => {
-    if (typeof Symbol.dispose !== "symbol") {
-        return;
-    }
-
     repo[Symbol.dispose]?.();
 };
 

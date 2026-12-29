@@ -53,3 +53,48 @@ export const d1Exec: SqlCtxExec = {
             .run();
     },
 };
+
+/** The {@link d1Exec} exec plus `batch` over `env.DB.batch`, counting each kind of call; `before` runs ahead of each batch. */
+export const countingD1Exec = (
+    before: () => Promise<void> = async () => undefined,
+    onFailure: (error: unknown) => Promise<void> = async () => undefined,
+): { calls: { all: number; batch: number; run: number }; exec: SqlCtxExec } => {
+    const calls = { all: 0, batch: 0, run: 0 };
+
+    return {
+        calls,
+        exec: {
+            all: async (query, parameters) => {
+                calls.all += 1;
+
+                return d1Exec.all(query, parameters);
+            },
+            batch: async (statements) => {
+                calls.batch += 1;
+                await before();
+
+                try {
+                    await env.DB.batch(statements.map((statement) => env.DB.prepare(statement.sql).bind(...statement.params)));
+                } catch (error) {
+                    await onFailure(error);
+
+                    throw error;
+                }
+            },
+            run: async (query, parameters) => {
+                calls.run += 1;
+
+                return d1Exec.run(query, parameters);
+            },
+        },
+    };
+};
+
+/** The `count` column of a single-row query, or -1 when it returns no row. */
+export const countOf = async (query: string, ...parameters: unknown[]): Promise<number> => {
+    const row = await env.DB.prepare(query)
+        .bind(...parameters)
+        .first<{ count: number }>();
+
+    return row?.count ?? -1;
+};

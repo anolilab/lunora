@@ -1,6 +1,6 @@
 /**
- * The indexing side of `.searchIndex()`: what a token is, what text a companion
- * stores, and how far a backfill has progressed.
+ * The indexing side of `.searchIndex()`: what a token is and what text a
+ * companion stores.
  *
  * Everything here is *frozen into stored indexes* — the same analysis must run
  * over a document when it is indexed and over a query when it is searched, on
@@ -19,7 +19,6 @@
  */
 
 import { resolveDocumentPath } from "../../../shared/document-path";
-import type { SearchAnalyzer } from "./analyzer";
 import { createSearchAnalyzer } from "./analyzer";
 
 /**
@@ -54,27 +53,6 @@ export const FTS_COUNT_COLUMN = "__n__";
  * over Hyperdrive. Text past the cap is not indexed.
  */
 export const MAX_INDEXED_TOKENS = 1000;
-
-/**
- * The document side of tokenization: folded, alphanumeric tokens in order, with
- * repeats intact (occurrence counts are the relevance score). The `\p{L}\p{N}`
- * token shape guarantees no SQL/FTS metacharacters survive, so tokens need no
- * escaping beyond the literal-phrase quoting `buildFtsMatch` adds — and no
- * `LIKE` escaping in the inverted index's prefix predicate.
- *
- * Analysis (folding, stopwords) belongs to the index's `language`; see
- * {@link SearchAnalyzer}.
- */
-export const splitSearchTokens = (text: string, analyzer: SearchAnalyzer): string[] => analyzer.document(text);
-
-/**
- * Read the value a search index covers out of a document. `field` is a
- * dot-separated path (`properties.name`), matching what `.searchIndex({ field })`
- * accepts and what the `.eq()` filter refs resolve — a missing or non-object
- * segment yields `undefined`, which {@link stringifySearchText} coerces to the
- * empty string (an unindexable document, not an error).
- */
-export const resolveSearchField = (document: Record<string, unknown>, field: string): unknown => resolveDocumentPath(document, field);
 
 /** Coerce a search/filter field value to the text FTS indexes and the scorer scans. */
 export const stringifySearchText = (value: unknown): string => {
@@ -112,7 +90,7 @@ export const searchTextUnchanged = (
     previous: Record<string, unknown> | undefined,
     next: Record<string, unknown> | undefined,
     index: { field: string },
-): boolean => previous !== undefined && next !== undefined && resolveSearchField(previous, index.field) === resolveSearchField(next, index.field);
+): boolean => previous !== undefined && next !== undefined && resolveDocumentPath(previous, index.field) === resolveDocumentPath(next, index.field);
 
 /**
  * A document's analyzed token stream, capped — what every companion layout
@@ -120,13 +98,12 @@ export const searchTextUnchanged = (
  *
  * The scoring scan wants these tokens as they are; the FTS5 shadow row wants
  * them space-joined ({@link analyzedSearchText}); the portable inverted table
- * wants them tallied ({@link countSearchTokens}). Exposing the array is what
- * lets the scan avoid joining a string only to tokenize it straight back — the
- * round trip re-ran the whole fold + match + filter pipeline per candidate
- * document and was about half the cost of a fallback search.
+ * wants them tallied ({@link countSearchTokens}). An array, so no caller joins a
+ * string only to tokenize it straight back. Tokens are `\p{L}\p{N}` runs, so
+ * they carry no SQL, FTS or `LIKE` metacharacters.
  */
 export const analyzedSearchTokens = (document: Record<string, unknown>, index: { field: string; language?: string }): string[] =>
-    createSearchAnalyzer(index.language).head(stringifySearchText(resolveSearchField(document, index.field)), MAX_INDEXED_TOKENS);
+    createSearchAnalyzer(index.language).head(stringifySearchText(resolveDocumentPath(document, index.field)), MAX_INDEXED_TOKENS);
 
 /**
  * The text an FTS5 shadow row stores: the document's analyzed token stream,
@@ -154,10 +131,7 @@ export const analyzedSearchText = (document: Record<string, unknown>, index: { f
  * Empty text yields an empty map (nothing to index, and nothing to delete beyond
  * the unconditional by-id purge the write path already issues).
  *
- * Takes the document rather than text for the reason {@link analyzedSearchTokens}
- * exposes an array: tallying the space-joined {@link analyzedSearchText} meant
- * re-running the whole analysis over tokens that were already analyzed, which
- * was half the cost of every inverted-index write.
+ * Takes the document, not the space-joined text, so analysis runs once.
  */
 export const countSearchTokens = (document: Record<string, unknown>, index: { field: string; language?: string }): Map<string, number> => {
     const counts = new Map<string, number>();

@@ -6,6 +6,7 @@ import { Node } from "ts-morph";
 
 import type { FlagsIR } from "../ir";
 import { defaultExportExpression, findObjectProperty, propertyInitializer } from "./ast";
+import { isImportedFrom } from "./callee";
 
 /** The only file a feature-flag provider may be declared in — mirrors `lunora/queues.ts`. */
 const FLAGS_FILENAME = "flags.ts";
@@ -14,42 +15,13 @@ const FLAGS_FILENAME = "flags.ts";
  * Every specifier that exports the first-class Flagship provider factory: the
  * granular `@lunora/flags` subpath and the umbrella's re-export of it.
  *
- * Both are required. Templates depend on `lunorash`, never `@lunora/flags`, so
- * matching only the granular specifier meant an umbrella project's
- * `flagshipProvider({ binding: "FLAGS" })` degraded to `{ provider: "custom" }`
- * — no `flagshipBinding`, no reconcile hint, and an app deployed with
- * `ctx.flags` wired to nothing.
+ * Both are required: templates depend on `lunorash`, never `@lunora/flags`.
  */
 const FLAGSHIP_PROVIDER_MODULES = new Set(["@lunora/flags/providers/flagship", "lunorash/flags/flagship"]);
 
-/**
- * Decide whether a callee identifier refers to `flagshipProvider` from one of
- * {@link FLAGSHIP_PROVIDER_MODULES}. Mirrors `isDefineQueue`: trust the import
- * declaration when the checker has a symbol (so aliasing survives), and fall
- * back to the surface text when no symbol is available (a bare in-memory
- * ts-morph project can't always resolve the workspace package).
- */
-const isFlagshipProvider = (identifier: Identifier): boolean => {
-    const symbol = identifier.getSymbol();
-
-    if (!symbol) {
-        return identifier.getText() === "flagshipProvider";
-    }
-
-    for (const declaration of symbol.getDeclarations()) {
-        if (!Node.isImportSpecifier(declaration)) {
-            continue;
-        }
-
-        if (!FLAGSHIP_PROVIDER_MODULES.has(declaration.getImportDeclaration().getModuleSpecifierValue())) {
-            return false;
-        }
-
-        return declaration.getNameNode().getText() === "flagshipProvider";
-    }
-
-    return false;
-};
+/** Whether `identifier` is `flagshipProvider` imported from one of {@link FLAGSHIP_PROVIDER_MODULES}. */
+const isFlagshipProvider = (identifier: Identifier): boolean =>
+    isImportedFrom(identifier, "flagshipProvider", (specifier) => FLAGSHIP_PROVIDER_MODULES.has(specifier));
 
 /** Read a static string-literal property off an object literal, or `undefined` when absent / non-literal. */
 const stringPropertyOrUndefined = (argument: ObjectLiteralExpression, property: string): string | undefined => {

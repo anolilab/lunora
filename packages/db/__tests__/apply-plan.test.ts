@@ -119,13 +119,11 @@ describe(applyPlanToCollections, () => {
     it("skips a table with no wired collection rather than throwing", () => {
         expect.assertions(1);
 
-        const log: string[] = [];
-
         // An app legitimately syncs a subset of the tables its mutators write (a
         // server-only audit row has no client collection).
-        applyPlanToCollections({}, plan);
-
-        expect(log).toStrictEqual([]);
+        expect(() => {
+            applyPlanToCollections({}, plan);
+        }).not.toThrow();
     });
 
     it("requires a client-minted _id on an insert", () => {

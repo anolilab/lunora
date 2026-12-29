@@ -344,28 +344,12 @@ describe("createKv", () => {
         expect(lists[0]?.options?.limit).toBe(1000);
     });
 
-    it("rejects a list limit of 0", async () => {
+    it.each([0, -5, 2.5])("rejects a list limit of %s", async (limit) => {
         expect.assertions(1);
 
         const kv = createKv({ namespace: fakeNamespace() });
 
-        await expect(kv.list({ limit: 0 })).rejects.toThrow(/positive integer/);
-    });
-
-    it("rejects a negative list limit", async () => {
-        expect.assertions(1);
-
-        const kv = createKv({ namespace: fakeNamespace() });
-
-        await expect(kv.list({ limit: -5 })).rejects.toThrow(/positive integer/);
-    });
-
-    it("rejects a non-integer list limit", async () => {
-        expect.assertions(1);
-
-        const kv = createKv({ namespace: fakeNamespace() });
-
-        await expect(kv.list({ limit: 2.5 })).rejects.toThrow(/positive integer/);
+        await expect(kv.list({ limit })).rejects.toThrow(/positive integer/);
     });
 
     it("raw mode writes the value verbatim (no JSON.stringify)", async () => {

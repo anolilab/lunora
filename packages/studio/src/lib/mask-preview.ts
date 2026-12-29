@@ -1,4 +1,4 @@
-import { fnv1aHex } from "../../../../shared/fnv1a";
+import { hashMaskedValue } from "../../../../shared/fnv1a";
 import type { MaskColumnMetadata, MaskStrategy } from "./admin";
 
 /**
@@ -97,8 +97,9 @@ export const CUSTOM_MASK_SENTINEL = "•••";
  * - `"redact"` → `null` (the server's redaction sentinel).
  * - `"hash"` → FNV-1a token (`null`/`undefined` pass through, matching the server).
  * A `bigint` is hashed over its decimal form (`123n` → `fnv1aHex("123")`), which
- * the server does too — `JSON.stringify` throws on a bigint, so both sides
- * special-case it rather than let the `catch` fail the cell closed.
+ * the server does too (`packages/server/src/mask/middleware.ts`) —
+ * `JSON.stringify` throws on a bigint, so both sides special-case it rather than
+ * let the `catch` fail the cell closed.
  * - `"custom"` → {@link CUSTOM_MASK_SENTINEL} (closure not available client-side).
  */
 export const maskValue = (value: unknown, strategy: MaskStrategy): unknown => {
@@ -109,19 +110,7 @@ export const maskValue = (value: unknown, strategy: MaskStrategy): unknown => {
         }
 
         if (strategy === "hash") {
-            if (value === null || value === undefined) {
-                return value;
-            }
-
-            // `JSON.stringify` throws on a decoded `v.bigint()`, which would fail
-            // the mask closed to the sentinel instead of hashing. Only bigint is
-            // special-cased, so every other value's hash is unchanged. The server
-            // carries the same case (`packages/server/src/mask/middleware.ts`).
-            if (typeof value === "bigint") {
-                return fnv1aHex(value.toString());
-            }
-
-            return fnv1aHex(typeof value === "string" ? value : JSON.stringify(value));
+            return hashMaskedValue(value);
         }
 
         return CUSTOM_MASK_SENTINEL;

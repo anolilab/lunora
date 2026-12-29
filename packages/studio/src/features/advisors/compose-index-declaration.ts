@@ -42,15 +42,11 @@ const hasIndexMetadata = (metadata: Record<string, unknown>): metadata is IndexF
 
     const { fields, name } = suggestedIndex as Record<string, unknown>;
 
-    // The ELEMENTS matter as much as the array: `fields: [null]` is non-empty, so
-    // it passed the length check and reached `quoteIdentifier`.
+    // Elements too: `fields: [null]` passes a length check, and every field must be a non-empty string.
     if (!Array.isArray(fields) || fields.length === 0 || fields.some((field) => typeof field !== "string" || field.length === 0)) {
         return false;
     }
 
-    // `name` was asserted by the type predicate but never checked. `metadata` is
-    // server-supplied `Record<string, unknown>`, so a finding carrying a
-    // non-string name would otherwise reach the composer below.
     return typeof name === "string" && name.length > 0;
 };
 
@@ -65,5 +61,4 @@ const hasIndexMetadata = (metadata: Record<string, unknown>): metadata is IndexF
 const composeIndexDeclaration = (indexName: string, fields: ReadonlyArray<string>): string =>
     `.index(${JSON.stringify(indexName)}, [${fields.map((field) => JSON.stringify(field)).join(", ")}])`;
 
-export type { IndexFindingMetadata };
 export { composeIndexDeclaration, hasIndexMetadata };

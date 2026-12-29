@@ -71,6 +71,25 @@ export class RetentionSseReader extends SseReader<Block["data"]> {
     }
 }
 
+/** A hibernated socket for the WebSocket grant path: it holds an attachment and nothing else. */
+export class GrantSocket {
+    public attachment: unknown = { connectionId: "ws-a", subs: {}, userId: "user-a" };
+
+    // eslint-disable-next-line class-methods-use-this -- stub socket: the grant path never closes it
+    public close(): void {}
+
+    public deserializeAttachment(): unknown {
+        return this.attachment;
+    }
+
+    // eslint-disable-next-line class-methods-use-this -- stub socket: a control call sends it nothing
+    public send(): void {}
+
+    public serializeAttachment(value: unknown): void {
+        this.attachment = value;
+    }
+}
+
 export const KEEP: ResolvedLiveRetention = { maxAgeMs: 60 * 60_000, maxMessages: 3 };
 
 export class RetainingShard extends ShardDO {
@@ -99,9 +118,9 @@ export class LazyRetainingShard extends RetainingShard {
 
         this.loads += 1;
 
-        return (async () => {
-            this.loaded = true;
-        })();
+        this.loaded = true;
+
+        return Promise.resolve();
     }
 
     protected override liveStreams(): Readonly<Record<string, ReturnType<typeof declaration>>> {

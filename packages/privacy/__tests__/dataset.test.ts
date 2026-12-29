@@ -1,4 +1,3 @@
-import { LunoraError } from "@lunora/errors";
 import { describe, expect, it } from "vitest";
 
 import { defineDataset, erasureOrder, PortTableMissingError, requireTables, retainedTables } from "../src/dataset";
@@ -11,16 +10,6 @@ const base = {
     tables: { goals: {}, tasks: { omit: ["activeCycle"] } },
 };
 
-const codeOf = (run: () => unknown): string => {
-    try {
-        run();
-    } catch (error) {
-        return error instanceof LunoraError ? error.code : "not-lunora";
-    }
-
-    return "no-error";
-};
-
 describe(defineDataset, () => {
     it("fills the defaults: erase phase, no recipients", () => {
         const dataset = defineDataset("tasks", base);
@@ -30,15 +19,15 @@ describe(defineDataset, () => {
     });
 
     it("refuses an id that is not a lowercase identifier", () => {
-        expect(codeOf(() => defineDataset("Tasks-Module", base))).toBe("BAD_REQUEST");
+        expect(() => defineDataset("Tasks-Module", base)).toThrow(expect.objectContaining({ code: "BAD_REQUEST" }));
     });
 
     it("refuses an empty purpose", () => {
-        expect(codeOf(() => defineDataset("tasks", { ...base, purpose: "   " }))).toBe("BAD_REQUEST");
+        expect(() => defineDataset("tasks", { ...base, purpose: "   " })).toThrow(expect.objectContaining({ code: "BAD_REQUEST" }));
     });
 
     it("refuses a dataset with no tables", () => {
-        expect(codeOf(() => defineDataset("tasks", { ...base, tables: {} }))).toBe("BAD_REQUEST");
+        expect(() => defineDataset("tasks", { ...base, tables: {} })).toThrow(expect.objectContaining({ code: "BAD_REQUEST" }));
     });
 });
 

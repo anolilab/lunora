@@ -176,7 +176,6 @@ const buildWorker = (env: Env): ReturnType<typeof createWorker> =>
 
             return session?.user.id ? { userId: session.user.id } : null;
         },
-        routes: {},
         adminRevocations: env.ADMIN_REVOCATIONS,
         shardDO: env.SHARD,
     });

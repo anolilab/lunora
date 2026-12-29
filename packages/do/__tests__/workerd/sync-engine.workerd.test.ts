@@ -24,27 +24,11 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import type { TestSyncDO } from "./test-worker";
+import waitFor from "./wait-for";
 
 // `env` is typed via the `Cloudflare.Env` augmentation in `./env.d.ts`.
 
 const newStub = (name: string): DurableObjectStub<TestSyncDO> => env.SYNC.get(env.SYNC.idFromName(name));
-
-const waitFor = async (predicate: () => boolean, { intervalMs = 10, timeoutMs = 2000 }: { intervalMs?: number; timeoutMs?: number } = {}): Promise<void> => {
-    const deadline = Date.now() + timeoutMs;
-
-    while (Date.now() < deadline) {
-        if (predicate()) {
-            return;
-        }
-
-        // eslint-disable-next-line no-await-in-loop -- polling loop must wait between predicate checks
-        await new Promise((resolve) => {
-            setTimeout(resolve, intervalMs);
-        });
-    }
-
-    throw new Error(`waitFor: predicate never became true within ${String(timeoutMs)}ms`);
-};
 
 interface OpenedSocket {
     client: WebSocket;

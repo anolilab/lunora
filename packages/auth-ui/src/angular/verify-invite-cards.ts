@@ -226,7 +226,6 @@ class UserInvitationsCardComponent {
     /** Delegates to the shared helper — Angular templates can only call members. */
     protected readonly firstLabel = firstLabel;
 
-    /** Delegates to the shared helper — Angular templates can only call members. */
     protected readonly rowActionLabel = rowActionLabel;
     private readonly context = injectAuthUIContext();
     protected readonly t = this.context().localization;

@@ -19,6 +19,16 @@ import renderJsonData from "../json-data";
 import { renderThrowingStub } from "./shard-bindings";
 import { assertIdentifier, GENERATED_HEADER, IMPORT_PATH_RE, jurisdictionLiteral } from "./shared";
 
+/** What one declaration-driven `ctx.*` record contributes to `shard.ts`. */
+interface ContextFragments {
+    build: string;
+    contextField: string;
+    importLines: string[];
+    specs: string;
+}
+
+const EMPTY_FRAGMENTS: ContextFragments = { build: "", contextField: "", importLines: [], specs: "" };
+
 /**
  * Emit `_generated/containers.ts` — one container-enabled Durable Object class
  * per `defineContainer` export, each a thin subclass of `LunoraContainer`
@@ -99,12 +109,9 @@ ${classes}`;
  * Durable Object bindings off `env` lazily (a missing binding only throws when
  * the handle is used).
  */
-const emitContainerFragments = (
-    containers: ReadonlyArray<ContainerIR>,
-    jurisdiction?: JurisdictionIR,
-): { build: string; contextField: string; importLines: string[]; specs: string } => {
+const emitContainerFragments = (containers: ReadonlyArray<ContainerIR>, jurisdiction?: JurisdictionIR): ContextFragments => {
     if (containers.length === 0) {
-        return { build: "", contextField: "", importLines: [], specs: "" };
+        return EMPTY_FRAGMENTS;
     }
 
     for (const container of containers) {
@@ -441,9 +448,9 @@ ${entries}
  * DO's `ctx.exports`, which resolves each workflow by its class name lazily (a
  * missing one only throws when the handle is used).
  */
-const emitWorkflowFragments = (workflows: ReadonlyArray<WorkflowIR>): { build: string; contextField: string; importLines: string[]; specs: string } => {
+const emitWorkflowFragments = (workflows: ReadonlyArray<WorkflowIR>): ContextFragments => {
     if (workflows.length === 0) {
-        return { build: "", contextField: "", importLines: [], specs: "" };
+        return EMPTY_FRAGMENTS;
     }
 
     for (const workflow of workflows) {
@@ -495,9 +502,9 @@ const schemaLoaderField = (entry: { exportName: string; filePath: string; hasSch
  * Action contexts (enqueue is a side effect — the type omits it from QueryCtx),
  * but at runtime it is woven onto the shared ctx literal exactly like `ctx.workflows`.
  */
-const emitQueueFragments = (queues: ReadonlyArray<QueueIR>): { build: string; contextField: string; importLines: string[]; specs: string } => {
+const emitQueueFragments = (queues: ReadonlyArray<QueueIR>): ContextFragments => {
     if (queues.length === 0) {
-        return { build: "", contextField: "", importLines: [], specs: "" };
+        return EMPTY_FRAGMENTS;
     }
 
     for (const queue of queues) {
@@ -533,12 +540,9 @@ ${specEntries}
  * `LUNORA_TOPICS` spec per topic, listing the binding of every subscription queue
  * a publish fans out to. Same contexts as `ctx.queues`.
  */
-const emitTopicFragments = (
-    topics: ReadonlyArray<TopicIR>,
-    queues: ReadonlyArray<QueueIR>,
-): { build: string; contextField: string; importLines: string[]; specs: string } => {
+const emitTopicFragments = (topics: ReadonlyArray<TopicIR>, queues: ReadonlyArray<QueueIR>): ContextFragments => {
     if (topics.length === 0) {
-        return { build: "", contextField: "", importLines: [], specs: "" };
+        return EMPTY_FRAGMENTS;
     }
 
     const specEntries = topics
@@ -626,12 +630,9 @@ ${specEntries}
  * run is a side effect — the type omits it from QueryCtx), but at runtime it is
  * woven onto the shared ctx literal exactly like `ctx.workflows` / `ctx.queues`.
  */
-const emitAgentFragments = (
-    agents: ReadonlyArray<AgentIR>,
-    hasSecretValues: boolean,
-): { build: string; contextField: string; importLines: string[]; specs: string } => {
+const emitAgentFragments = (agents: ReadonlyArray<AgentIR>, hasSecretValues: boolean): ContextFragments => {
     if (agents.length === 0) {
-        return { build: "", contextField: "", importLines: [], specs: "" };
+        return EMPTY_FRAGMENTS;
     }
 
     for (const agent of agents) {

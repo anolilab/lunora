@@ -41,17 +41,8 @@ interface ListResult {
 }
 
 const dropUsers = async (): Promise<void> => {
-    try {
-        await env.DB.prepare("DROP TABLE IF EXISTS users").run();
-    } catch {
-        /* table may not exist */
-    }
-
-    try {
-        await env.DB.prepare("DROP TABLE IF EXISTS __drizzle_migrations").run();
-    } catch {
-        /* table may not exist */
-    }
+    await env.DB.prepare("DROP TABLE IF EXISTS users").run();
+    await env.DB.prepare("DROP TABLE IF EXISTS __drizzle_migrations").run();
 };
 
 describe("d1 (workerd)", () => {
@@ -95,13 +86,10 @@ describe("d1 (workerd)", () => {
 
     it("migrationRunner applies separate single-statement migrations in order", async () => {
         // 3 assertions: applied versions + the two sqlite_master presence checks.
-        // (Was 5 from a pre-security-audit draft that split one multi-statement
-        // migration and asserted per-statement — stale after the rewrite below.)
         expect.assertions(3);
 
-        // Each migration must be a single SQL statement (multi-statement
-        // migrations were rejected after the security audit — semicolon-split
-        // mishandles literals + comments). Two `CREATE TABLE`s become two
+        // Each migration must be a single SQL statement (splitting on semicolons
+        // mishandles literals and comments), so two `CREATE TABLE`s are two
         // migrations; the runner applies them in version order.
         const migrations = [
             { name: "users", sql: "CREATE TABLE users (id TEXT PRIMARY KEY)", version: 1 },
@@ -170,16 +158,5 @@ describe("d1 (workerd)", () => {
         }).then((r) => r.json<ListResult>());
 
         expect(list.rows).toEqual([{ id: "u1", name: "Ada" }]);
-    });
-
-    it("d1Client.prepare() works against the real binding for raw SQL", async () => {
-        expect.assertions(1);
-
-        await env.DB.prepare("CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT NOT NULL)").run();
-        await env.DB.prepare("INSERT INTO users (id, name) VALUES (?, ?)").bind("u2", "Linus").run();
-
-        const result = await env.DB.prepare("SELECT name FROM users WHERE id = ?").bind("u2").first<{ name: string }>();
-
-        expect(result?.name).toBe("Linus");
     });
 });

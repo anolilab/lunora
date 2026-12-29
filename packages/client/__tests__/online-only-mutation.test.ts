@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
 import { createInMemoryPersistence } from "../src/persistence";
-import type { FunctionReference, PersistenceAdapter } from "../src/types";
+import type { PersistenceAdapter } from "../src/types";
+import { createSocketHarness, fnRef } from "./lib/harness";
 
 /**
  * `mutation(…, { onlineOnly: true })`: a write that is never queued, persisted or
@@ -10,10 +11,6 @@ import type { FunctionReference, PersistenceAdapter } from "../src/types";
  * `OFFLINE_NOT_QUEUED`, and its args never reach the persistence adapter. A normal
  * write in the same state still queues — the guard against an over-broad gate.
  */
-
-const fnRef = (reference: string): FunctionReference => {
-    return { __lunoraRef: reference };
-};
 
 /**
  * Spies the adapter's `append` and returns a promise that settles once `count` writes are
@@ -37,62 +34,6 @@ const spyAppend = (persistence: PersistenceAdapter, count: number) => {
     });
 
     return { append, persisted };
-};
-
-interface MockSocket {
-    open: () => void;
-    triggerClose: () => void;
-}
-
-const createMockWebSocket = (sockets: MockSocket[]): typeof WebSocket => {
-    class WS {
-        public readyState = 0;
-
-        public readonly sent: string[] = [];
-
-        private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-        public constructor() {
-            sockets.push({
-                open: () => {
-                    this.readyState = 1;
-                    this.emit("open");
-                },
-                triggerClose: () => {
-                    this.readyState = 3;
-                    this.emit("close");
-                },
-            });
-        }
-
-        public addEventListener(type: string, listener: (event?: unknown) => void): void {
-            const existing = this.listeners.get(type) ?? [];
-
-            existing.push(listener);
-            this.listeners.set(type, existing);
-        }
-
-        public close(): void {
-            this.readyState = 3;
-        }
-
-        public removeEventListener(type: string): void {
-            this.listeners.delete(type);
-        }
-
-        public send(raw: string): void {
-            // Writes under test ride HTTP; recorded only so a stray frame is visible.
-            this.sent.push(raw);
-        }
-
-        private emit(type: string): void {
-            for (const listener of this.listeners.get(type) ?? []) {
-                listener();
-            }
-        }
-    }
-
-    return WS as unknown as typeof WebSocket;
 };
 
 /** Every write marker the server saw, in the order the requests reached it. */
@@ -135,7 +76,6 @@ describe("online-only mutation", () => {
     it("refuses with OFFLINE_NOT_QUEUED when a never-connected client's request fails on the wire", async () => {
         expect.hasAssertions();
 
-        const sockets: MockSocket[] = [];
         const persistence = createInMemoryPersistence();
         const append = vi.spyOn(persistence, "append");
         const client = new LunoraClient({
@@ -143,7 +83,7 @@ describe("online-only mutation", () => {
             heartbeatIntervalMs: 0,
             persistence,
             url: "http://app.test",
-            WebSocket: createMockWebSocket(sockets),
+            WebSocket: createSocketHarness().WebSocket,
         });
 
         await expect(client.mutation(fnRef("todos.set"), { text: "LIVE" }, { onlineOnly: true })).rejects.toMatchObject({
@@ -161,7 +101,7 @@ describe("online-only mutation", () => {
     it("refuses with OFFLINE_NOT_QUEUED when the socket drops while the write's request is in flight", async () => {
         expect.hasAssertions();
 
-        const sockets: MockSocket[] = [];
+        const { sockets, WebSocket } = createSocketHarness();
         let failRequest: (error: Error) => void = () => {};
         let markSent: () => void = () => {};
         const requestSent = new Promise<void>((resolve) => {
@@ -178,7 +118,7 @@ describe("online-only mutation", () => {
             fetch: fetchImpl as unknown as typeof fetch,
             heartbeatIntervalMs: 0,
             url: "http://app.test",
-            WebSocket: createMockWebSocket(sockets),
+            WebSocket,
         });
 
         client.subscribe(fnRef("todos.list"), {}, () => {});
@@ -199,7 +139,6 @@ describe("online-only mutation", () => {
     it("leaves a normal write's transport error unchanged before the first connect", async () => {
         expect.hasAssertions();
 
-        const sockets: MockSocket[] = [];
         const persistence = createInMemoryPersistence();
         const append = vi.spyOn(persistence, "append");
         const client = new LunoraClient({
@@ -207,7 +146,7 @@ describe("online-only mutation", () => {
             heartbeatIntervalMs: 0,
             persistence,
             url: "http://app.test",
-            WebSocket: createMockWebSocket(sockets),
+            WebSocket: createSocketHarness().WebSocket,
         });
 
         await expect(client.mutation(fnRef("todos.set"), { text: "NEWER" })).rejects.toBeInstanceOf(TypeError);
@@ -221,12 +160,12 @@ describe("online-only mutation", () => {
     it("keeps the transport error of an online-only write on a live connection", async () => {
         expect.hasAssertions();
 
-        const sockets: MockSocket[] = [];
+        const { sockets, WebSocket } = createSocketHarness();
         const client = new LunoraClient({
             fetch: unreachable(),
             heartbeatIntervalMs: 0,
             url: "http://app.test",
-            WebSocket: createMockWebSocket(sockets),
+            WebSocket,
         });
 
         client.subscribe(fnRef("todos.list"), {}, () => {});
@@ -246,7 +185,7 @@ describe("online-only mutation", () => {
             fetch: async () => Response.json({ error: { code: "INVALID_ARGUMENT", message: "bad" } }, { status: 400 }),
             heartbeatIntervalMs: 0,
             url: "http://app.test",
-            WebSocket: createMockWebSocket([]),
+            WebSocket: createSocketHarness().WebSocket,
         });
 
         await expect(client.mutation(fnRef("todos.set"), { text: "LIVE" }, { onlineOnly: true })).rejects.toMatchObject({
@@ -259,7 +198,7 @@ describe("online-only mutation", () => {
     it("sends normally while the connection is live", async () => {
         expect.hasAssertions();
 
-        const sockets: MockSocket[] = [];
+        const { sockets, WebSocket } = createSocketHarness();
         const server = createServer();
         const persistence = createInMemoryPersistence();
         const append = vi.spyOn(persistence, "append");
@@ -268,7 +207,7 @@ describe("online-only mutation", () => {
             heartbeatIntervalMs: 0,
             persistence,
             url: "http://app.test",
-            WebSocket: createMockWebSocket(sockets),
+            WebSocket,
         });
 
         client.subscribe(fnRef("todos.list"), {}, () => {});
@@ -286,7 +225,7 @@ describe("online-only mutation", () => {
     it("refuses at once while disconnected, and never hands its args to the queue or the adapter", async () => {
         expect.hasAssertions();
 
-        const sockets: MockSocket[] = [];
+        const { sockets, WebSocket } = createSocketHarness();
         const server = createServer();
         const persistence = createInMemoryPersistence();
         const append = vi.spyOn(persistence, "append");
@@ -295,7 +234,7 @@ describe("online-only mutation", () => {
             heartbeatIntervalMs: 0,
             persistence,
             url: "http://app.test",
-            WebSocket: createMockWebSocket(sockets),
+            WebSocket,
         });
 
         client.subscribe(fnRef("todos.list"), {}, () => {});
@@ -317,7 +256,7 @@ describe("online-only mutation", () => {
     it("still queues a normal write while disconnected", async () => {
         expect.hasAssertions();
 
-        const sockets: MockSocket[] = [];
+        const { sockets, WebSocket } = createSocketHarness();
         const server = createServer();
         const persistence = createInMemoryPersistence();
         const { append, persisted } = spyAppend(persistence, 1);
@@ -326,7 +265,7 @@ describe("online-only mutation", () => {
             heartbeatIntervalMs: 0,
             persistence,
             url: "http://app.test",
-            WebSocket: createMockWebSocket(sockets),
+            WebSocket,
         });
 
         client.subscribe(fnRef("todos.list"), {}, () => {});
@@ -353,7 +292,7 @@ describe("online-only mutation", () => {
          * `queued` settles when the write reaches whichever sink is wired.
          */
         const createDropRig = (withOutbox: boolean) => {
-            const sockets: MockSocket[] = [];
+            const { sockets, WebSocket } = createSocketHarness();
             const server = createServer();
             const persistence = createInMemoryPersistence();
             const { append, persisted } = spyAppend(persistence, 1);
@@ -370,7 +309,7 @@ describe("online-only mutation", () => {
                 outbox: withOutbox ? { enqueue: outboxEnqueue } : undefined,
                 persistence,
                 url: "http://app.test",
-                WebSocket: createMockWebSocket(sockets),
+                WebSocket,
             });
             const seen: unknown[] = [];
 

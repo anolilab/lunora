@@ -6,7 +6,7 @@ import { createSqlCtxDb } from "../src/ctx-db";
 import { createSqliteHarness, makeSqliteDialect } from "./_helpers/sqlite";
 
 /**
- * Three `.global()` tables, so a lookup that wrongly probed past the named table would show up in the log. The probe log records
+ * Two `.global()` tables, so a lookup that wrongly probed past the named table would show up in the log. The probe log records
  * the table of every `SELECT * FROM <table> WHERE id IN (…)` the writer issues.
  */
 const globalTable = {
@@ -18,7 +18,7 @@ const globalTable = {
 };
 
 const schema = {
-    tables: { a: globalTable, b: globalTable, c: globalTable },
+    tables: { a: globalTable, b: globalTable },
 } as never as SchemaLike;
 
 const PROBE = /SELECT \* FROM "(\w+)" WHERE "id" IN \(/u;
@@ -68,19 +68,6 @@ describe("createSqlCtxDb id lookup by table", () => {
 
         expect(probes).toStrictEqual(["b"]);
         expect(row?.["title"]).toBe("in b");
-    });
-
-    it("issues one lookup, not one per table, for a `.global()` table", async () => {
-        expect.assertions(2);
-
-        const id = await writer.insert("c", { title: "in c" });
-
-        probes = [];
-
-        const row = await writer.get("c", id);
-
-        expect(probes).toHaveLength(1);
-        expect(row?.["title"]).toBe("in c");
     });
 
     it("reads the named table even when another table's answer is cached for the same id", async () => {

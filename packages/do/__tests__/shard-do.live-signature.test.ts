@@ -6,6 +6,7 @@ import { LIVE_RETENTION_SIGNATURE_HEADER, signLiveRetention } from "../../../sha
 import type { ResolvedLiveRetention } from "../../../shared/live-stream";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
+import { GrantSocket } from "./_helpers/live-retention";
 import { LIVE_ENV, LIVE_SECRET, signedControl } from "./_helpers/live-signing";
 import createSqliteExec from "./_helpers/node-sqlite";
 
@@ -181,24 +182,6 @@ describe("a live subscribe's retention is signed by the Worker", () => {
     });
 
     describe("on a WebSocket grant a relay holds", () => {
-        class Socket {
-            public attachment: unknown = { connectionId: "ws-a", subs: {}, userId: "user-a" };
-
-            // eslint-disable-next-line class-methods-use-this -- stub socket: the grant path never closes it
-            public close(): void {}
-
-            public deserializeAttachment(): unknown {
-                return this.attachment;
-            }
-
-            // eslint-disable-next-line class-methods-use-this -- stub socket: a control call sends it nothing
-            public send(): void {}
-
-            public serializeAttachment(value: unknown): void {
-                this.attachment = value;
-            }
-        }
-
         const relayCall = async (shard: ShardDO, retentionSignature: string | undefined, retention: ResolvedLiveRetention | null = null): Promise<Response> =>
             (shard as unknown as { handleLiveSocketControl: (control: unknown) => Promise<Response> }).handleLiveSocketControl({
                 action: "subscribe",
@@ -217,7 +200,7 @@ describe("a live subscribe's retention is signed by the Worker", () => {
         it("grants a call that carries the Worker's signature", async () => {
             expect.assertions(1);
 
-            const shard = makeShard(LIVE_ENV, [new Socket()]);
+            const shard = makeShard(LIVE_ENV, [new GrantSocket()]);
 
             await expect(relayCall(shard, await signLiveRetention(LIVE_SECRET, claim(null))).then(({ status }) => status)).resolves.toBe(200);
         });
@@ -225,7 +208,7 @@ describe("a live subscribe's retention is signed by the Worker", () => {
         it("refuses a call with no signature, and one signed for another topic", async () => {
             expect.assertions(2);
 
-            const shard = makeShard(LIVE_ENV, [new Socket()]);
+            const shard = makeShard(LIVE_ENV, [new GrantSocket()]);
 
             await expect(relayCall(shard, undefined).then(({ status }) => status)).resolves.toBe(400);
             await expect(relayCall(shard, await signLiveRetention(LIVE_SECRET, claim(null, "feed"))).then(({ status }) => status)).resolves.toBe(400);

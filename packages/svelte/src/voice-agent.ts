@@ -2,33 +2,12 @@ import type { FunctionReference, LunoraClient } from "@lunora/client";
 import type { Readable } from "svelte/store";
 import { get, writable } from "svelte/store";
 
+import type { CreateMicrophone, CreateSpeaker, VoiceAudioFormat, VoiceMicrophone, VoiceSpeaker } from "../../../shared/voice-audio";
+import { createBrowserMicrophone, createBrowserSpeaker } from "../../../shared/voice-audio";
+import type { VoiceClientFrame, VoiceServerFrame } from "../../../shared/voice-socket";
 import { agentNameFromReference, voiceCloseError, voiceSocketUrl, watchVoiceIdentity } from "../../../shared/voice-socket";
 import { isClient } from "./agent";
 import { getLunoraClient } from "./context";
-import type { CreateMicrophone, CreateSpeaker, VoiceAudioFormat, VoiceMicrophone, VoiceSpeaker } from "./voice-audio";
-import { createBrowserMicrophone, createBrowserSpeaker } from "./voice-audio";
-
-/**
- * A server-to-client control frame (JSON). Client-safe mirror of
- * `@lunora/agent`'s `VoiceServerFrame`. Audio never rides these frames — it
- * arrives as separate binary WebSocket messages.
- */
-type VoiceServerFrame =
-    | { audioFormat: VoiceAudioFormat; type: "ready" }
-    | { message: string; type: "error" }
-    | { text: string; type: "assistant_delta" }
-    | { text: string; type: "assistant_done" }
-    | { text: string; type: "user_transcript" }
-    | { type: "assistant_discarded" }
-    | { type: "interrupted" };
-
-/**
- * A client-to-server control frame (JSON). Client-safe mirror of
- * `@lunora/agent`'s `VoiceClientFrame`. `text` submits a typed turn (no audio);
- * `commit` closes the current spoken utterance; `interrupt` barges in on an
- * in-flight assistant turn.
- */
-type VoiceClientFrame = { text: string; type: "text" } | { type: "commit" } | { type: "interrupt" };
 
 /**
  * The `agents.<name>Voice` reference codegen emits for a voice-enabled agent — a
@@ -569,4 +548,4 @@ export function voiceAgent(clientOrOptions: VoiceAgentOptions | LunoraClient, ma
 }
 
 export type { VoiceAgentHandle, VoiceAgentOptions, VoiceReference, VoiceStatus };
-export type { VoiceAudioFormat } from "./voice-audio";
+export type { VoiceAudioFormat } from "../../../shared/voice-audio";

@@ -1,7 +1,4 @@
 import { LunoraError } from "@lunora/errors";
-// Repo-root inlined helper (see packages/wire/src/stable-key.ts) — the canonical
-// code-point-stable, recursively-sorted cache-key encoder, so the flags memo
-// keys match the client/react/do dedup semantics.
 import { stableStringify } from "@lunora/wire";
 import type { Client, EvaluationContext, EvaluationDetails, FlagValue, JsonValue, Logger, Provider } from "@openfeature/server-sdk";
 import { ErrorCode, OpenFeature } from "@openfeature/server-sdk";
@@ -18,13 +15,8 @@ import type { FlagObjectOptions, FlagsDefinition, LunoraFlags } from "./types";
  * Additional pairs (a second definition, or a second env in tests) get
  * `lunora-2`, `lunora-3`, … — see {@link bindClient}.
  *
- * Which pair wins the unsuffixed name is therefore ALLOCATION-ORDER dependent:
- * if a test seam or a second env binds first, the app's own definition lands on
- * `lunora-2` and an external reader of `"lunora"` reads the wrong provider.
- * Nothing in this repo reads the domain by name, and "first *definition* wins"
- * would be just as order-dependent, so the order-dependence is documented
- * rather than papered over. Code that must address a specific client should be
- * handed the client, not look it up by domain.
+ * Which pair wins the unsuffixed name depends on bind order (a test seam or second env binding first pushes the app's
+ * definition to `lunora-2`), so code that needs a specific client should be handed it, not look it up by domain.
  */
 const DEFAULT_DOMAIN = "lunora";
 
@@ -96,11 +88,7 @@ const isThenable = (value: unknown): value is Promise<unknown> => typeof (value 
 const report = (logger: Logger | undefined, message: string): void => {
     if (logger) {
         try {
-            // `Logger.error` is typed `void`, but nothing stops an implementation
-            // being `async` — and an ignored rejected promise is an unhandled
-            // rejection, which is the failure mode this whole function exists to
-            // avoid. Swallow both halves: the synchronous throw via `catch`, and a
-            // returned thenable via its own handler.
+            // An `async` logger's rejected promise would otherwise go unhandled.
             // eslint-disable-next-line @typescript-eslint/no-confusing-void-expression -- `Logger` is `@openfeature/server-sdk`'s and declares `error` as `void`, which under-describes what an implementation may return; reading it is the whole defence
             const reported: unknown = logger.error(message);
 
@@ -335,8 +323,7 @@ type FlagType = "boolean" | "number" | "object" | "string";
  * logically identical contexts that differ only in (possibly nested) key order
  * — `{ org: { id, plan } }` vs `{ org: { plan, id } }` — collapse to one key, so
  * repeated reads of the same flag hit the provider once and stay internally
- * consistent. The common empty-context case short-circuits to a constant `{}`
- * suffix (equal to `stableStringify({})`) instead of recursing.
+ * consistent.
  *
  * `stableStringify` throws on a value it can't faithfully encode (a `bigint`, a
  * circular reference, or a non-plain object such as a `Date` — all of which
@@ -345,10 +332,6 @@ type FlagType = "boolean" | "number" | "object" | "string";
  */
 const memoKey = (type: FlagType, flagKey: string, defaultValue: FlagValue, context: EvaluationContext): string => {
     const prefix = stableStringify([type, flagKey, defaultValue]);
-
-    if (Object.keys(context).length === 0) {
-        return `${prefix}:{}`;
-    }
 
     return `${prefix}:${stableStringify(context)}`;
 };
@@ -386,9 +369,7 @@ const resolveDetails = (
  * (`definition`, `env`) pair — both stable object identities for the isolate's
  * lifetime — and each pair owns its own OpenFeature domain, so a pair always
  * evaluates against the provider it was configured with instead of whichever
- * bind happened first. The bind is additionally attempted at most ONCE per
- * request, so a broken deployment costs one `initialize` and one log line
- * rather than one per flag read. Evaluations resolve through the
+ * bind happened first. Evaluations resolve through the
  * OpenFeature client (the SDK applies hooks and never throws — provider errors
  * surface as the default value with an `errorCode`). The default `targetingKey`
  * is merged under any per-call context, and identical evaluations within the
@@ -425,21 +406,8 @@ const createFlags = (definition: FlagsDefinition, env: Record<string, unknown>, 
     const memo = new Map<string, Promise<EvaluationDetails<FlagValue>>>();
 
     /**
-     * The bind this request uses, attempted at most ONCE.
-     *
-     * {@link bindClient}'s own memo drops the client promise on rejection so the
-     * next request re-attempts — which is right across requests and wrong within
-     * one. When a handler reads flags one after another (`await` per key), the
-     * first read's rejection clears that entry before the second read asks for
-     * it, so with only that memo every distinct flag in the request
-     * starts its own bind, hits the same broken config, and logs again. A
-     * hundred-flag app turns one misconfiguration into a hundred provider
-     * `initialize` attempts and a hundred log lines per request.
-     *
-     * Holding the (possibly rejected) promise for the life of the request
-     * collapses that back to one attempt and one report, which is what
-     * `reportBindFailure` documents. Retry scope is unchanged: `createFlags`
-     * runs per request, so the next one binds afresh.
+     * The bind is held for the whole request, even when rejected: {@link bindClient} drops a rejected promise, so
+     * sequential reads would otherwise each start their own bind and log again.
      */
     let requestBind: Promise<Client> | undefined;
 

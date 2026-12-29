@@ -108,7 +108,7 @@ describe("agent-loop tool telemetry", () => {
     it("does not re-emit a tool span for a memoized (replayed) step", async () => {
         const journal = new DurableStepJournal();
 
-        const build = (names: string[]) =>
+        const build = () =>
             defineAgent({
                 instructions: "You are a weather agent.",
                 model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
@@ -116,11 +116,7 @@ describe("agent-loop tool telemetry", () => {
                 tools: {
                     getWeather: defineAgentTool({
                         description: "Look up the weather.",
-                        execute: () => {
-                            names.push("ran");
-
-                            return "sunny";
-                        },
+                        execute: () => "sunny",
                         inputSchema: { jsonSchema: { type: "object" } } as never,
                     }),
                 },
@@ -131,7 +127,7 @@ describe("agent-loop tool telemetry", () => {
             const runtime = memoryRuntime();
 
             await runAgentLoop({
-                agent: build([]),
+                agent: build(),
                 env: { LUNORA_TEST: true },
                 exportName: "weather",
                 generate: scriptedGenerate([

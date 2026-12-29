@@ -200,9 +200,7 @@ describe("lunora init --here", () => {
 
         const installLine = logger.lines.find((line) => line.includes("install the adapter"));
 
-        // The patch writes `import { lunora } from "@lunora/vite"` into the config,
-        // and only the create-vite overlay ever added the dependency — so following
-        // step 1 verbatim left the very config this run just wrote unresolvable.
+        // The patched config imports `@lunora/vite`, so the install step must list it.
         expect(readFileSync(join(workdir, "vite.config.ts"), "utf8")).toContain("@lunora/vite");
         expect(installLine).toContain("@lunora/vite");
     });
@@ -237,9 +235,7 @@ describe("lunora init --here", () => {
         const schema = readFileSync(join(workdir, "lunora", "schema.ts"), "utf8");
         const functions = readFileSync(join(workdir, "lunora", "messages.ts"), "utf8");
 
-        // `v.id("channels")` named a table the one-table sample schema never
-        // declares, so codegen emitted no `Id<"channels">` and every scaffolded
-        // project failed `tsc` with TS2345 on the sample function's first argument.
+        // `v.id(...)` must name a declared table, or codegen emits no `Id<...>` and the scaffold fails `tsc`.
         expect(schema).not.toContain('v.id("channels")');
         expect(functions).not.toContain('v.id("channels")');
         expect(schema).toContain("channelId: v.string()");
@@ -268,9 +264,7 @@ describe("lunora init --here", () => {
     it("class B (sveltekit) leaves the vite.config every SvelteKit project actually has alone", async () => {
         expect.assertions(3);
 
-        // The fixture above deliberately omits `vite.config.ts` — but SvelteKit
-        // cannot build without one, so in a real project the class-B skip sat
-        // behind a condition that never held and `lunora()` was patched in.
+        // A real SvelteKit project always has a vite.config, so the class-B skip must hold with one present.
         writePackageJson(workdir, { "@sveltejs/kit": "^2.0.0" });
 
         const viteConfig =

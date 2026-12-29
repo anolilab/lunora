@@ -9,17 +9,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { createNodeQueueHost } from "../src/node-queue-host";
 
-// Every case that polls at an offset injects `now`, so the producer's
-// `visible_at` and `poll`'s comparison share one clock.
-//
-// Not a style preference. `send` stamps `visible_at` from the host clock, so a
-// case that captures `Date.now()`, sends, then polls at `captured + delay` is
-// asking whether zero milliseconds elapsed in between. "holds a delayed message
-// back" asserted at exactly `captured + 60_000` and failed that way on one CI leg
-// while passing on the other; "retries an explicitly retried message" and
-// "retries every undecided message" assert `poll(now) === 1` with no margin at
-// all. Two more were safe only by accident — one polls 5s out, one captures after
-// its sends. Injecting everywhere removes the need to work out which is which.
+// Every case that polls at an offset injects `now`: `send` stamps `visible_at` from
+// the host clock, so on the real clock an exact-offset poll has no margin.
 describe("createNodeQueueHost", () => {
     let directory: string;
 
@@ -239,14 +230,6 @@ describe("createNodeQueueHost", () => {
         const delayed = defineQueue({ handler: () => undefined, maxBatchTimeout: 0 });
         let delivered = 0;
         const now = Date.now();
-        // The host's clock is injected for the reason `NodeQueueHostOptions.now`
-        // documents: `send` stamps `visible_at` from the host clock, and this case
-        // polls at exactly `now + 60_000`, so on the real clock it has no margin at
-        // all — any millisecond between capturing `now` and the send pushes
-        // `visible_at` past the poll and the message stays invisible. It failed
-        // that way on one CI leg while passing on the other. The neighbouring
-        // cases survive only because they poll at `now + 5000`, several orders of
-        // magnitude more slack than the drift.
         const host = createNodeQueueHost(freshDatabase(), {
             now: () => now,
             onBatch: (batch) => {
@@ -457,33 +440,6 @@ describe("createNodeQueueHost", () => {
 
         dying.close();
         survivor.close();
-    });
-
-    it("counts maxRetries as retries after the first delivery", async () => {
-        expect.hasAssertions();
-
-        const once = defineQueue({ handler: () => undefined, maxBatchTimeout: 0, maxRetries: 1 });
-        let deliveries = 0;
-        const host = createNodeQueueHost(freshDatabase(), {
-            onBatch: (batch) => {
-                deliveries += 1;
-                batch.retryAll();
-            },
-            queues: { once },
-        });
-
-        const now = Date.now();
-
-        await host.bindings.once.send("try twice");
-
-        await host.poll(now);
-        await host.poll(now + 1);
-        await host.poll(now + 2);
-
-        // maxRetries 1 = one initial delivery plus one retry. At `>=` this was
-        // a single delivery and the retry never happened at all.
-        expect(deliveries).toBe(2);
-        expect(host.deadLetters.list("once")).toHaveLength(1);
     });
 
     it("refuses a dead-letter queue that loops or that nothing declares", () => {

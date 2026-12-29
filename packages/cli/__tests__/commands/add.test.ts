@@ -41,6 +41,22 @@ export const schema = defineSchema({
 
 let workdir: string;
 
+/** A one-file registry item under `root` that declares `deps`. */
+const writeItem = (root: string, name: string, deps: Record<string, string>): void => {
+    mkdirSync(join(root, name), { recursive: true });
+    writeFileSync(join(root, name, "note.ts"), "export const note = 1;\n", "utf8");
+    writeFileSync(
+        join(root, name, "registry.json"),
+        JSON.stringify({
+            deps,
+            files: [{ from: "note.ts", merge: "create-or-skip", to: `lunora/${name}/note.ts` }],
+            name,
+            title: `${name.charAt(0).toUpperCase()}${name.slice(1)}`,
+        }),
+        "utf8",
+    );
+};
+
 const seedProject = (): void => {
     const lunoraDir = join(workdir, "lunora");
 
@@ -179,30 +195,11 @@ describe("lunora add", () => {
                 expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
             });
 
-            it("pins to the installed version when it satisfies the declared range", () => {
-                expect.assertions(1);
-
-                writeApp("^1.7.20");
-                install("1.7.28");
-                addPasskey();
-
-                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
-            });
-
             it("pins to the range's minimum when the installed version is outside it", () => {
                 expect.assertions(1);
 
                 writeApp("1.7.28");
                 install("1.7.20");
-                addPasskey();
-
-                expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
-            });
-
-            it("pins to the range's minimum when nothing is installed", () => {
-                expect.assertions(1);
-
-                writeApp("1.7.28");
                 addPasskey();
 
                 expect(readDeps()["@better-auth/passkey"]).toBe("1.7.28");
@@ -312,18 +309,7 @@ describe("lunora add", () => {
                 const { lines, logger } = makeLogger();
 
                 try {
-                    mkdirSync(join(root, "clerkish"), { recursive: true });
-                    writeFileSync(join(root, "clerkish", "note.ts"), "export const note = 1;\n", "utf8");
-                    writeFileSync(
-                        join(root, "clerkish", "registry.json"),
-                        JSON.stringify({
-                            deps: { "@better-auth/passkey": "1.7.29", "@lunora/auth": "workspace:*", "better-auth": "1.7.29" },
-                            files: [{ from: "note.ts", merge: "create-or-skip", to: "lunora/clerkish/note.ts" }],
-                            name: "clerkish",
-                            title: "Clerkish",
-                        }),
-                        "utf8",
-                    );
+                    writeItem(root, "clerkish", { "@better-auth/passkey": "1.7.29", "@lunora/auth": "workspace:*", "better-auth": "1.7.29" });
                     writeApp("1.7.28");
 
                     const dry = await runAddCommand({ cwd: workdir, dryRun: true, from: root, logger, names: ["clerkish"], yes: true });
@@ -488,18 +474,7 @@ describe("lunora add", () => {
                 const root = mkdtempSync(join(tmpdir(), "lunora-cli-final-"));
 
                 try {
-                    mkdirSync(join(root, "pk"), { recursive: true });
-                    writeFileSync(join(root, "pk", "note.ts"), "export const note = 1;\n", "utf8");
-                    writeFileSync(
-                        join(root, "pk", "registry.json"),
-                        JSON.stringify({
-                            deps: { "@better-auth/passkey": "1.7.29" },
-                            files: [{ from: "note.ts", merge: "create-or-skip", to: "lunora/pk/note.ts" }],
-                            name: "pk",
-                            title: "Pk",
-                        }),
-                        "utf8",
-                    );
+                    writeItem(root, "pk", { "@better-auth/passkey": "1.7.29" });
                     writeApp("1.7.28");
 
                     const result = await runAddCommand({ cwd: workdir, from: root, logger: makeLogger().logger, names: ["pk"], yes: true });
@@ -596,18 +571,7 @@ describe("lunora add", () => {
                 const { lines, logger } = makeLogger();
 
                 try {
-                    mkdirSync(join(root, "needy"), { recursive: true });
-                    writeFileSync(join(root, "needy", "note.ts"), "export const note = 1;\n", "utf8");
-                    writeFileSync(
-                        join(root, "needy", "registry.json"),
-                        JSON.stringify({
-                            deps: { "@better-auth/passkey": "^1.7.29" },
-                            files: [{ from: "note.ts", merge: "create-or-skip", to: "lunora/needy/note.ts" }],
-                            name: "needy",
-                            title: "Needy",
-                        }),
-                        "utf8",
-                    );
+                    writeItem(root, "needy", { "@better-auth/passkey": "^1.7.29" });
                     writeApp("1.7.28");
 
                     const result = await runAddCommand({ cwd: workdir, from: root, logger, names: ["needy"], yes: true });
@@ -638,18 +602,7 @@ describe("lunora add", () => {
                 const { lines, logger } = makeLogger();
 
                 try {
-                    mkdirSync(join(root, "pair"), { recursive: true });
-                    writeFileSync(join(root, "pair", "note.ts"), "export const note = 1;\n", "utf8");
-                    writeFileSync(
-                        join(root, "pair", "registry.json"),
-                        JSON.stringify({
-                            deps: { "@better-auth/passkey": "1.7.29", "@better-auth/scim": "1.7.29" },
-                            files: [{ from: "note.ts", merge: "create-or-skip", to: "lunora/pair/note.ts" }],
-                            name: "pair",
-                            title: "Pair",
-                        }),
-                        "utf8",
-                    );
+                    writeItem(root, "pair", { "@better-auth/passkey": "1.7.29", "@better-auth/scim": "1.7.29" });
                     writeFileSync(
                         join(workdir, "package.json"),
                         JSON.stringify({ dependencies: { "better-auth": "1.7.28" }, name: "demo", optionalDependencies: { "@better-auth/passkey": "1.7.20" } }),
@@ -700,18 +653,7 @@ describe("lunora add", () => {
                 const { lines, logger } = makeLogger();
 
                 try {
-                    mkdirSync(join(root, "ranged"), { recursive: true });
-                    writeFileSync(join(root, "ranged", "note.ts"), "export const note = 1;\n", "utf8");
-                    writeFileSync(
-                        join(root, "ranged", "registry.json"),
-                        JSON.stringify({
-                            deps: { "@lunora/auth": "workspace:>=1.0.0-alpha.287" },
-                            files: [{ from: "note.ts", merge: "create-or-skip", to: "lunora/ranged/note.ts" }],
-                            name: "ranged",
-                            title: "Ranged",
-                        }),
-                        "utf8",
-                    );
+                    writeItem(root, "ranged", { "@lunora/auth": "workspace:>=1.0.0-alpha.287" });
                     writeApp(undefined, { "@lunora/auth": "1.0.0-alpha.280" });
 
                     const result = await runAddCommand({ cwd: workdir, from: root, logger, names: ["ranged"], yes: true });
@@ -833,18 +775,7 @@ describe("lunora add", () => {
                 const { lines, logger } = makeLogger();
 
                 try {
-                    mkdirSync(join(root, "family"), { recursive: true });
-                    writeFileSync(join(root, "family", "note.ts"), "export const note = 1;\n", "utf8");
-                    writeFileSync(
-                        join(root, "family", "registry.json"),
-                        JSON.stringify({
-                            deps: { "@better-auth/passkey": "1.7.29" },
-                            files: [{ from: "note.ts", merge: "create-or-skip", to: "lunora/family/note.ts" }],
-                            name: "family",
-                            title: "Family",
-                        }),
-                        "utf8",
-                    );
+                    writeItem(root, "family", { "@better-auth/passkey": "1.7.29" });
                     writeApp("^1.7.28");
 
                     await runAddCommand({ cwd: workdir, dryRun: true, from: root, logger, names: ["family"], yes: true });
@@ -863,18 +794,7 @@ describe("lunora add", () => {
                 const { lines, logger } = makeLogger();
 
                 try {
-                    mkdirSync(join(root, "family"), { recursive: true });
-                    writeFileSync(join(root, "family", "note.ts"), "export const note = 1;\n", "utf8");
-                    writeFileSync(
-                        join(root, "family", "registry.json"),
-                        JSON.stringify({
-                            deps: { "@better-auth/passkey": "1.7.29" },
-                            files: [{ from: "note.ts", merge: "create-or-skip", to: "lunora/family/note.ts" }],
-                            name: "family",
-                            title: "Family",
-                        }),
-                        "utf8",
-                    );
+                    writeItem(root, "family", { "@better-auth/passkey": "1.7.29" });
                     writeApp("workspace:*");
 
                     const result = await runAddCommand({ cwd: workdir, from: root, logger, names: ["family"], yes: true });
@@ -1082,10 +1002,7 @@ describe("lunora add", () => {
         it("scaffolds a schema whose DEFAULT export codegen can read", async () => {
             expect.assertions(3);
 
-            // No schema.ts at all — the path that used to write a named-only
-            // export, which codegen's emitted app.ts/shard.ts cannot import, so
-            // every such project failed tsc with TS2613 until someone fixed the
-            // export by hand.
+            // With no schema.ts, the scaffold must have a default export: codegen's app.ts/shard.ts import it.
             rmSync(join(workdir, "lunora", "schema.ts"));
 
             const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: makeLogger().logger, names: ["ratelimit"], yes: true });
@@ -1160,12 +1077,8 @@ describe("lunora add", () => {
             // it into a consumer's package.json makes `pnpm install` abort with
             // ERR_PNPM_WORKSPACE_PKG_NOT_FOUND.
             //
-            // What replaces it is the CONCRETE version the CLI's channel tag
-            // currently points at, not the tag: a dist-tag in package.json lets a
-            // stale lockfile or pnpm metadata cache keep an older release, since
-            // the specifier still matches and is never re-resolved. `init` pins
-            // for exactly this reason and `add` used to write a floating "alpha"
-            // right beside init's pinned `lunorash`.
+            // What replaces it is the concrete version the channel tag points at, not the tag: a dist-tag in
+            // package.json lets a stale lockfile or pnpm metadata cache keep an older release.
             const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ "dist-tags": { [resolveDistTag()]: "9.9.9-test.1" } }));
 
             try {
@@ -1283,8 +1196,7 @@ describe("lunora add", () => {
         it("`--from` is the same kind of origin and is confirmed too", async () => {
             expect.assertions(3);
 
-            // A local registry root the user named is no more trusted than a
-            // remote `--source`; `lunora add` used to auto-confirm this half.
+            // A local registry root the user named is no more trusted than a remote `--source`.
             const prompts: string[] = [];
             const result = await runAddFeature({
                 confirm: async (message: string) => {

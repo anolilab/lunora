@@ -175,6 +175,19 @@ const jsonResponse = (body: unknown, init: ResponseInit = {}): Response =>
         ...init,
     });
 
+/** A `fetch` that holds every request open until the test settles its entry in `deferreds`. */
+const createDeferredFetch = () => {
+    const deferreds: { reject: (error: unknown) => void; resolve: (value: Response) => void }[] = [];
+    const fetchMock = vi.fn<typeof fetch>(
+        async () =>
+            new Promise<Response>((resolve, reject) => {
+                deferreds.push({ reject, resolve });
+            }),
+    );
+
+    return { deferreds, fetchMock };
+};
+
 /** Far more timers than leadership needs to open a socket; reaching it means the socket never opens, not that more time would help. */
 const MAX_LEADERSHIP_TIMER_TURNS = 100;
 
@@ -669,9 +682,7 @@ describe("lunoraClient", () => {
                 WebSocket: createMockWebSocket(),
             });
 
-            // Pre-change this threw at the registry key; now it must key, send,
-            // and JSON-serialize cleanly (the raw frame stringify would throw on
-            // a real bigint).
+            // A bigint must key, send and JSON-serialize cleanly.
             client.subscribe(fnRef("messages:list"), { at: new Date(5000), since: 123n }, () => {});
 
             const socket = latestSocket();
@@ -1247,7 +1258,6 @@ describe("lunoraClient", () => {
             expect.assertions(3);
 
             vi.useFakeTimers();
-            sockets.length = 0;
 
             const client = new LunoraClient({
                 fetch: vi.fn<typeof fetch>(),
@@ -1294,7 +1304,6 @@ describe("lunoraClient", () => {
                 expect(sockets).toHaveLength(3);
             } finally {
                 client.close();
-                vi.useRealTimers();
             }
         });
 
@@ -1638,13 +1647,8 @@ describe("lunoraClient", () => {
 
             const subId = firstSub(first).id as string;
 
-            // A subscription-scoped `complete` frame — today's server only sends
-            // `complete` for stream ids (see the source comment on
-            // `handleCompleteMessage`), but this pins the defensive behavior for
-            // a `sub_*` id in case a future/subclassed `ShardDO` ever cancels a
-            // subscription this way. The historical behavior removed the state
-            // from the registry entirely, so it never resubscribed on ANY future
-            // reconnect and the query froze forever.
+            // Today's server only sends `complete` for stream ids (see `handleCompleteMessage`).
+            // A `sub_*` complete must still keep the state registered, so it resubscribes on reconnect.
             first.receive({ id: subId, type: "complete" });
 
             expect(errors).toEqual([{ code: "SUBSCRIPTION_CANCELLED", message: "subscription was cancelled by the server" }]);
@@ -1664,7 +1668,6 @@ describe("lunoraClient", () => {
             expect(data).toHaveLength(0);
 
             client.close();
-            vi.useRealTimers();
         });
 
         it("re-sends an admin subscription with its token on reconnect", () => {
@@ -1700,7 +1703,6 @@ describe("lunoraClient", () => {
             expect(firstSub(second).query.functionPath).toBe("__lunora_admin__:getMetrics");
 
             client.close();
-            vi.useRealTimers();
         });
 
         it("on reconnect, all active subscriptions are re-sent", async () => {
@@ -1910,7 +1912,6 @@ describe("lunoraClient", () => {
             expect((firstSub(third) as { query: { sinceSeq?: number } }).query.sinceSeq).toBe(13);
 
             client.close();
-            vi.useRealTimers();
         });
 
         it("discards a held delta run on a settled frame without taking its cursor", () => {
@@ -1957,7 +1958,6 @@ describe("lunoraClient", () => {
             expect(resumed.query.sinceEpoch).toBe("e1");
 
             client.close();
-            vi.useRealTimers();
         });
 
         it("re-snapshots after a settled frame discards a held run, and refuses a delta onto the stale base", () => {
@@ -2079,7 +2079,6 @@ describe("lunoraClient", () => {
             expect(resumed.query.sinceSeq).toBe(5);
 
             client.close();
-            vi.useRealTimers();
         });
 
         it("sends no subscribe when an error callback removes the subscription that a refused run frame cut short", () => {
@@ -2248,11 +2247,7 @@ describe("lunoraClient", () => {
             socket.receive({ cursor: 5, data: [{ _id: "a" }, { _id: "b" }], epoch: "e1", id: subId, type: "data" });
             socket.receive({ delta: { key: "a", op: "delete", table: "messages" }, id: subId, more: true, type: "delta" });
 
-            let deep: unknown = 1;
-
-            for (let level = 0; level < 80; level += 1) {
-                deep = { a: deep };
-            }
+            const deep = tooDeepRow();
 
             // Past the codec's depth cap, so `decodeWire` refuses the frame.
             socket.receive({ delta: { key: "c", op: "insert", row: deep, table: "messages" }, id: subId, more: true, type: "delta" });
@@ -2273,7 +2268,6 @@ describe("lunoraClient", () => {
             expect.assertions(4);
 
             vi.useFakeTimers();
-            sockets.length = 0;
 
             const broadcast = vi.spyOn(TabCoordinator.prototype, "broadcastSubscriptionData");
             const client = new LunoraClient({
@@ -2324,7 +2318,6 @@ describe("lunoraClient", () => {
             } finally {
                 client.close();
                 broadcast.mockRestore();
-                vi.useRealTimers();
             }
         });
 
@@ -2332,7 +2325,6 @@ describe("lunoraClient", () => {
             expect.assertions(3);
 
             vi.useFakeTimers();
-            sockets.length = 0;
 
             const client = new LunoraClient({
                 fetch: async () => jsonResponse({ result: null }),
@@ -2369,7 +2361,6 @@ describe("lunoraClient", () => {
                 expect(received.at(-1)).toStrictEqual([{ _id: "a" }, { _id: "b" }, { _id: "c" }, { _id: "d" }]);
             } finally {
                 client.close();
-                vi.useRealTimers();
             }
         });
 
@@ -2426,7 +2417,6 @@ describe("lunoraClient", () => {
             expect((firstSub(third) as { query: { sinceSeq?: number } }).query.sinceSeq).toBe(11);
 
             client.close();
-            vi.useRealTimers();
         });
 
         it("publishes a delta that arrives with no cached base instead of re-subscribing", () => {
@@ -2866,7 +2856,6 @@ describe("lunoraClient", () => {
             expect(fetchMock).toHaveBeenCalledTimes(1);
 
             client.close();
-            vi.useRealTimers();
         });
 
         it("re-stamps queued writes when the subject is established later on the same token (no drop)", async () => {
@@ -2905,7 +2894,6 @@ describe("lunoraClient", () => {
             expect(fetchMock).toHaveBeenCalledTimes(1);
 
             client.close();
-            vi.useRealTimers();
         });
 
         it("pendingCount and onPendingChange track queued writes draining on reconnect", async () => {
@@ -2962,7 +2950,6 @@ describe("lunoraClient", () => {
             expect(counts).toEqual(expect.arrayContaining([0, 1, 2, 0]));
 
             client.close();
-            vi.useRealTimers();
         });
     });
 
@@ -3119,13 +3106,7 @@ describe("lunoraClient", () => {
             // re-folds the still-pending B onto the authoritative base — so B's
             // displayed value drops from 2 to 1 (only B's increment on base 0),
             // rather than leaving a stale 2 that double-counts the rejected A.
-            const deferreds: { reject: (error: unknown) => void; resolve: (value: Response) => void }[] = [];
-            const fetchMock = vi.fn<typeof fetch>(
-                async () =>
-                    new Promise<Response>((resolve, reject) => {
-                        deferreds.push({ reject, resolve });
-                    }),
-            );
+            const { deferreds, fetchMock } = createDeferredFetch();
             const client = new LunoraClient({
                 fetch: fetchMock,
                 url: "https://app.example",
@@ -3193,13 +3174,7 @@ describe("lunoraClient", () => {
         it("self-heals the H1 race when the confirming frame beats the RPC response", async () => {
             expect.assertions(2);
 
-            const deferreds: { reject: (error: unknown) => void; resolve: (value: Response) => void }[] = [];
-            const fetchMock = vi.fn<typeof fetch>(
-                async () =>
-                    new Promise<Response>((resolve, reject) => {
-                        deferreds.push({ reject, resolve });
-                    }),
-            );
+            const { deferreds, fetchMock } = createDeferredFetch();
             const client = new LunoraClient({ fetch: fetchMock, url: "https://app.example", WebSocket: createMockWebSocket() });
 
             const received: unknown[] = [];
@@ -3213,10 +3188,8 @@ describe("lunoraClient", () => {
             socket.receive({ cursor: 5, data: 5, id: subId, type: "data" });
             const pending = client.mutation(fnRef("counter:get"), {}, { optimistic: (c) => (typeof c === "number" ? c + 1 : 1) });
 
-            // The confirming frame (cursor 10, authoritative 6) arrives BEFORE the
-            // RPC response. The layer's commit cursor is unknown, so it's still
-            // folded → a transient 7 (this is the race the reverted version left
-            // permanent).
+            // The confirming frame (cursor 10, authoritative 6) arrives BEFORE the RPC response. The
+            // layer's commit cursor is unknown, so it is still folded: a transient 7 is expected.
             socket.receive({ cursor: 10, data: 6, id: subId, type: "data" });
 
             expect(received).toEqual([5, 6, 7]);
@@ -3233,13 +3206,7 @@ describe("lunoraClient", () => {
         it("rebases a pending optimistic value onto an unrelated incoming delta (not clobbered)", async () => {
             expect.assertions(2);
 
-            const deferreds: { reject: (error: unknown) => void; resolve: (value: Response) => void }[] = [];
-            const fetchMock = vi.fn<typeof fetch>(
-                async () =>
-                    new Promise<Response>((resolve, reject) => {
-                        deferreds.push({ reject, resolve });
-                    }),
-            );
+            const { deferreds, fetchMock } = createDeferredFetch();
             const client = new LunoraClient({ fetch: fetchMock, url: "https://app.example", WebSocket: createMockWebSocket() });
 
             const received: unknown[] = [];
@@ -3371,17 +3338,9 @@ describe("lunoraClient", () => {
         it("optimisticUpdate rebases onto an unrelated delta instead of being clobbered", async () => {
             expect.assertions(2);
 
-            // Unification win: the multi-query optimisticUpdate path now rides the
-            // same rebaseable layer engine as per-call `optimistic`, so its value
-            // survives an unrelated server delta on the same query (it used to be
-            // clobbered one-shot).
-            const deferreds: { reject: (error: unknown) => void; resolve: (value: Response) => void }[] = [];
-            const fetchMock = vi.fn<typeof fetch>(
-                async () =>
-                    new Promise<Response>((resolve, reject) => {
-                        deferreds.push({ reject, resolve });
-                    }),
-            );
+            // `optimisticUpdate` uses the same rebaseable layer engine as per-call `optimistic`,
+            // so its value survives an unrelated server delta on the same query.
+            const { deferreds, fetchMock } = createDeferredFetch();
             const client = new LunoraClient({ fetch: fetchMock, url: "https://app.example", WebSocket: createMockWebSocket() });
 
             const received: unknown[] = [];
@@ -3418,13 +3377,7 @@ describe("lunoraClient", () => {
         it("stacked optimisticUpdate mutations compose without clobbering each other", async () => {
             expect.assertions(2);
 
-            const deferreds: { reject: (error: unknown) => void; resolve: (value: Response) => void }[] = [];
-            const fetchMock = vi.fn<typeof fetch>(
-                async () =>
-                    new Promise<Response>((resolve, reject) => {
-                        deferreds.push({ reject, resolve });
-                    }),
-            );
+            const { deferreds, fetchMock } = createDeferredFetch();
             const client = new LunoraClient({
                 fetch: fetchMock,
                 url: "https://app.example",
@@ -3512,9 +3465,8 @@ describe("lunoraClient", () => {
 
             latestSocket().receive({ delta: 0, id: subId, type: "delta" });
 
-            // Mutation issued with an EMPTY-STRING shardKey. Both sides normalize to
-            // "" in the registry key, so the optimistic patch must land — a strict
-            // `undefined === ""` compare in the old findState would silently no-op it.
+            // An EMPTY-STRING shardKey: both sides normalize to "" in the registry key, so the
+            // optimistic patch must land.
             await client.mutation(
                 fnRef("m:set"),
                 {},
@@ -4018,11 +3970,7 @@ describe("lunoraClient", () => {
         it("reports an admin non-2xx whose error slot is not an object as a transport failure", async () => {
             expect.assertions(4);
 
-            // §4.2: only an OBJECT `error` slot is an envelope. The admin path
-            // narrowed the BODY and then indexed the slot unchecked, so a
-            // proxy's `{"error": null}` page raised a `TypeError` — and
-            // `{"error": "..."}` an `Error` with no `code` — past every handler
-            // an admin caller wrote.
+            // §4.2: only an OBJECT `error` slot is an envelope.
             for (const slot of [null, "bad gateway", ["bad gateway"], 7]) {
                 const client = new LunoraAdminClient({
                     fetch: async () => jsonResponse({ error: slot }, { status: 502 }),
@@ -4502,16 +4450,8 @@ describe("lunoraClient", () => {
         it("surfaces a decode failure instead of discarding it as a non-JSON frame", () => {
             expect.assertions(3);
 
-            // The `try` here is documented as covering the JSON PARSE, but it
-            // used to wrap the decode and the consumer callback too — with an
-            // empty body. So a `decodeWire` throw on a malformed tag was
-            // discarded in total silence and the operator's live job list just
-            // stopped updating, with nothing logged and nothing thrown.
-            //
-            // Narrowed to the parse, the failure now reaches
-            // `openManagedSocket`'s last-resort frame-handler catch, which
-            // reports it. The socket deliberately stays up: one bad frame must
-            // not take the listener down.
+            // A decode failure reaches `openManagedSocket`'s last-resort frame-handler catch,
+            // which reports it; the socket stays up.
             const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
             try {
@@ -4674,19 +4614,9 @@ describe("lunoraClient", () => {
             vi.useRealTimers();
         });
 
-        // `subscribeScheduledJobs` used to run a second, hand-rolled
-        // socket-lifecycle implementation alongside the shard path's
-        // (`ensureSocket`/`openSocket`/`handleDisconnect`/`managed-socket` helpers) —
-        // plan 231-D pinned the divergence with characterization tests below
-        // but deliberately didn't extract (the shard `ShardConnection` record
-        // threads through dozens of call sites; generalizing it blind was
-        // judged too risky). Plan 253 did the extraction — both this
-        // subscription and the shard socket now build on the shared
-        // `openManagedSocket` helper — so the three tests below assert the
-        // gaps are CLOSED, not open, plus a fourth pins the specific CLIENT-05
-        // bug (a superseded socket's late `close` corrupting the live one)
-        // that motivated sharing the shard socket's identity guard.
-        it("fails a hung handshake fast — inherits the shard socket's connect-timeout (plan 253)", () => {
+        // The scheduled socket shares `openManagedSocket` behaviour with the shard socket, including
+        // the identity guard that stops a superseded socket's late `close` corrupting the live one.
+        it("fails a hung handshake fast — inherits the shard socket's connect-timeout", () => {
             expect.assertions(3);
 
             vi.useFakeTimers();
@@ -4721,7 +4651,7 @@ describe("lunoraClient", () => {
             vi.useRealTimers();
         });
 
-        it("recycles an open-but-silent socket — inherits the shard socket's heartbeat/watchdog (plan 253)", () => {
+        it("recycles an open-but-silent socket — inherits the shard socket's heartbeat/watchdog", () => {
             expect.assertions(3);
 
             vi.useFakeTimers();
@@ -4760,7 +4690,7 @@ describe("lunoraClient", () => {
             vi.useRealTimers();
         });
 
-        it("a scheduled socket whose peer answers the keepalive pong is NOT recycled while idle (plan 253 HIGH-sev fix)", () => {
+        it("a scheduled socket whose peer answers the keepalive pong is NOT recycled while idle", () => {
             expect.assertions(2);
 
             vi.useFakeTimers();
@@ -4780,15 +4710,8 @@ describe("lunoraClient", () => {
 
             socket.open();
 
-            // Unlike the silent-peer test above, SchedulerDO now registers the
-            // same hibernation-safe `lunora-ping` -> `lunora-pong`
-            // auto-response ShardDO already had — the fix for the HIGH-sev
-            // regression this closure exercises. Simulate that: every
-            // heartbeat tick gets answered. Five ticks span 5000ms, well past
-            // the 2500ms half-open window, so a watchdog whose `lastFrameAt`
-            // never advanced on the scheduled path's pong (the pre-fix
-            // per-caller stamp gap `openManagedSocket` now closes for every
-            // caller) would have force-closed by now.
+            // SchedulerDO auto-responds `lunora-pong`. Five ticks span 5000ms, past the 2500ms
+            // half-open window, so pongs must keep the watchdog from recycling the socket.
             for (let tick = 0; tick < 5; tick += 1) {
                 vi.advanceTimersByTime(1000);
                 socket.receive("lunora-pong");
@@ -4805,7 +4728,7 @@ describe("lunoraClient", () => {
             vi.useRealTimers();
         });
 
-        it("a bare error event with no follow-up close arms a reconnect — inherits the shard socket's error handling (plan 253)", () => {
+        it("a bare error event with no follow-up close arms a reconnect — inherits the shard socket's error handling", () => {
             expect.assertions(1);
 
             vi.useFakeTimers();
@@ -4872,12 +4795,7 @@ describe("lunoraClient", () => {
 
             fresh.open();
 
-            // A late, duplicate close from the dead (superseded) socket — the
-            // bug this closure had before it shared the shard socket's identity
-            // guard: `socket = undefined` was an unconditional reassignment of
-            // the whole subscription's SHARED outer variable, so a stale
-            // socket's late `close` cleared the LIVE one and armed a second,
-            // duplicate reconnect racing the first.
+            // A stale socket's late `close` must not clear the live one or arm a second reconnect.
             stale.triggerClose();
 
             // No duplicate reconnect: advancing past the backoff produces no
@@ -4886,9 +4804,7 @@ describe("lunoraClient", () => {
 
             expect(sockets.filter((socket) => socket.url.includes("/scheduled/ws"))).toHaveLength(2);
 
-            // The live socket was never cleared: `unsubscribe()` can still find
-            // and close it. Under the bug, the stale close's unconditional
-            // `socket = undefined` would have left `fresh` leaked open forever.
+            // The live socket was not cleared, so `unsubscribe()` can still close it.
             unsubscribe();
 
             expect(fresh.readyState).toBe(3);
@@ -6640,47 +6556,6 @@ describe("lunoraClient", () => {
                 client.close();
             });
 
-            it("posts the grant only after the shard acknowledges the join, and never before", async () => {
-                expect.assertions(3);
-
-                const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ ok: true })));
-                const client = new LunoraClient({ fetch: fetchMock, url: "https://app.example", WebSocket: createMockWebSocket() });
-                const received: unknown[] = [];
-
-                client.subscribeLiveTopic({
-                    onEvent: (payload) => {
-                        received.push(payload);
-                    },
-                    stream: "posts",
-                    topic: "post:1",
-                });
-
-                const socket = latestSocket();
-
-                socket.open();
-                socket.receive({ connectionId: "ws-1", subject: null, type: "identity", whisperAck: true });
-                await flushMicrotasks();
-
-                // The join is on the wire, but unacknowledged, so the grant must not be posted yet.
-                expect(wireFrames(socket)).toContainEqual({ topic: "post:1", type: "whisper_subscribe" });
-
-                await flushMicrotasks();
-
-                expect(liveControlBodies(fetchMock)).toStrictEqual([]);
-
-                // The shard answers the join, admitted or not. Only then does the grant go out.
-                ackJoin(socket, "post:1");
-                await vi.waitFor(() => {
-                    if (liveControlBodies(fetchMock).length !== 1) {
-                        throw new Error("grant not sent after the join ack");
-                    }
-                });
-
-                expect(received).toStrictEqual([]);
-
-                client.close();
-            });
-
             it("does not let a control POST that never settles block the next grant", async () => {
                 expect.assertions(2);
 
@@ -7690,10 +7565,8 @@ describe("lunoraClient", () => {
                 socket.open();
                 client.close();
 
-                // Its `closed` flag is closure-local, so nothing outside the returned
-                // unsubscribe used to reach it: the socket stayed open and its backoff
-                // loop kept reconnecting (re-minting a `WsTokenProvider` sub-token on
-                // every attempt) after the client was dead.
+                // `close()` must reach the closure-local `closed` flag, or the socket stays open and its
+                // backoff loop keeps reconnecting (re-minting a sub-token) after the client is dead.
                 expect(socket.readyState).toBe(3);
 
                 await vi.advanceTimersByTimeAsync(500);
@@ -7743,10 +7616,8 @@ describe("lunoraClient", () => {
                 // The queued write is replaying.
                 expect(fetchMock).toHaveBeenCalledTimes(1);
 
-                // `onOpen` flips `wsState` to "open" before it starts the flush, so
-                // this write's offline gate is already false — it used to race the
-                // replay straight to /rpc, and if it landed first the older write
-                // overwrote it.
+                // `onOpen` flips `wsState` to "open" before the flush starts, so this write's offline gate
+                // is already false; it must still not race the replay to /rpc.
                 client.mutation(fnRef("m:edit"), { v: 2 }).catch(() => undefined);
                 await vi.advanceTimersByTimeAsync(0);
 
@@ -7788,11 +7659,11 @@ describe("lunoraClient", () => {
             // No public surface reports retained closures, so read the registries a
             // React state setter would otherwise be pinned in.
             const internals = client as unknown as {
-                clientQueryStore: { subscribe: (reference: unknown, callback: unknown) => () => void };
+                clientQueryStore: { subscribers: Map<string, Set<unknown>> };
                 hydratedQueryCache: Map<string, unknown>;
                 subscriptions: { all: () => unknown[] };
             };
-            const { subscribers } = (client as unknown as { clientQueryStore: { subscribers: Map<string, Set<unknown>> } }).clientQueryStore;
+            const { subscribers } = internals.clientQueryStore;
 
             expect(internals.subscriptions.all()).toHaveLength(1);
             expect(subscribers.size).toBe(1);

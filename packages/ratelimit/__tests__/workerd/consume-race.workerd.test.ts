@@ -56,9 +56,6 @@ describe(`${String(CONCURRENT)} concurrent consumes on workerd, limit 1 per wind
             rowsPerRound.push(kind === "sql" ? 1 : await stub.rowCount(kind, key));
         }
 
-        // eslint-disable-next-line no-console -- the counts are the evidence of the reproduction
-        console.log(`[consume-race] ${kind}: admitted per round=${admittedPerRound.join(",")} rows per round=${rowsPerRound.join(",")}`);
-
         expect({ admitted: admittedPerRound, rows: rowsPerRound }).toEqual({
             admitted: Array.from<number>({ length: ROUNDS }).fill(1),
             rows: Array.from<number>({ length: ROUNDS }).fill(1),

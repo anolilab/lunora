@@ -247,12 +247,6 @@ type ComponentWithExtension<TExtension extends Record<string, TableDefinition>, 
 };
 ```
 
-### `CreateOptions` (type)
-
-```ts
-type CreateOptions = Record<never, never>;
-```
-
 ### `CronJob` (interface)
 
 Re-exported from `@lunora/scheduler` — signature tracked at its source.
@@ -298,7 +292,7 @@ Re-exported from `@lunora/scheduler` — signature tracked at its source.
 ```ts
 interface DataModelInit<DataModel> {
     readonly __dataModel?: DataModel;
-    create: (options?: CreateOptions) => LunoraBuilders;
+    create: () => LunoraBuilders;
 }
 ```
 
@@ -6991,18 +6985,6 @@ public API and is gated as one. Listed once per package, sorted by name.
 const ACTION_CACHE_KEY = "actionCache";
 ```
 
-### `ActionCacheIndexRange` (interface)
-
-```ts
-interface ActionCacheIndexRange {
-    eq: (field: string, value: unknown) => ActionCacheIndexRange;
-    gt: (field: string, value: unknown) => ActionCacheIndexRange;
-    gte: (field: string, value: unknown) => ActionCacheIndexRange;
-    lt: (field: string, value: unknown) => ActionCacheIndexRange;
-    lte: (field: string, value: unknown) => ActionCacheIndexRange;
-}
-```
-
 ### `ActionCacheQuery` (interface)
 
 ```ts
@@ -7010,7 +6992,7 @@ interface ActionCacheQuery {
     first: () => Promise<Record<string, unknown> | null>;
     order: (direction: "asc" | "desc") => ActionCacheQuery;
     take: (limit: number) => Promise<Record<string, unknown>[]>;
-    withIndex: (indexName: string, range?: (q: ActionCacheIndexRange) => ActionCacheIndexRange) => ActionCacheQuery;
+    withIndex: (indexName: string, range?: (q: IndexRangeBuilder) => IndexRangeBuilder) => ActionCacheQuery;
 }
 ```
 
@@ -7582,25 +7564,13 @@ type LoadedRelations<DM, REL extends Record<keyof DM, object>, T extends keyof D
 };
 ```
 
-### `LockIndexRange` (interface)
-
-```ts
-interface LockIndexRange {
-    eq: (field: string, value: unknown) => LockIndexRange;
-    gt: (field: string, value: unknown) => LockIndexRange;
-    gte: (field: string, value: unknown) => LockIndexRange;
-    lt: (field: string, value: unknown) => LockIndexRange;
-    lte: (field: string, value: unknown) => LockIndexRange;
-}
-```
-
 ### `LockQuery` (interface)
 
 ```ts
 interface LockQuery {
     first: () => Promise<Record<string, unknown> | null>;
     take: (limit: number) => Promise<Record<string, unknown>[]>;
-    withIndex: (indexName: string, range?: (q: LockIndexRange) => LockIndexRange) => LockQuery;
+    withIndex: (indexName: string, range?: (q: IndexRangeBuilder) => IndexRangeBuilder) => LockQuery;
 }
 ```
 

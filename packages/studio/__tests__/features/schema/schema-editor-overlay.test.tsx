@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SchemaEditorOverlay } from "../../../src/features/schema/schema-editor-overlay";
 import type { SchemaEditTable } from "../../../src/lib/schema-edit";
@@ -38,10 +38,6 @@ const stubFetch = (status: number, body: unknown): ReturnType<typeof vi.fn> => {
 };
 
 describe("schemaEditorOverlay", () => {
-    beforeEach(() => {
-        vi.unstubAllGlobals();
-    });
-
     afterEach(() => {
         vi.unstubAllGlobals();
     });

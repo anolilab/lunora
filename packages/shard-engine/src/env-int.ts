@@ -18,8 +18,14 @@
 /** A whole-string non-negative integer, with no trailing units or fraction. */
 const INTEGER_PATTERN = /^\d+$/;
 
-/** The strictly-parsed positive integer at `key`, or `undefined` when unset, malformed, or not positive. */
-const readPositiveInt = (env: unknown, key: string): number | undefined => {
+/**
+ * Read an OPTIONAL positive integer env var by `key`: `undefined` when unset, malformed or not positive,
+ * with no fallback.
+ *
+ * For a knob whose absence is itself the meaningful state ("this feature is off"), where inventing a default
+ * would turn a typo into an enabled feature rather than a disabled one.
+ */
+const envOptionalPositiveInt = (env: unknown, key: string): number | undefined => {
     const raw = (env as Record<string, unknown> | undefined)?.[key];
     let parsed = Number.NaN;
 
@@ -33,16 +39,6 @@ const readPositiveInt = (env: unknown, key: string): number | undefined => {
 };
 
 /** Read a positive integer env var by `key`, falling back to `fallback` when unset or invalid. */
-const envPositiveInt = (env: unknown, key: string, fallback: number): number => readPositiveInt(env, key) ?? fallback;
-
-/**
- * Read an OPTIONAL positive integer env var by `key` — `undefined` when unset or
- * invalid, with no fallback.
- *
- * For a knob whose absence is itself the meaningful state ("this feature is
- * off"), where inventing a default would turn a typo into an enabled feature
- * rather than a disabled one.
- */
-const envOptionalPositiveInt = (env: unknown, key: string): number | undefined => readPositiveInt(env, key);
+const envPositiveInt = (env: unknown, key: string, fallback: number): number => envOptionalPositiveInt(env, key) ?? fallback;
 
 export { envOptionalPositiveInt, envPositiveInt };

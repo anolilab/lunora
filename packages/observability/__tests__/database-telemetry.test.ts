@@ -376,19 +376,8 @@ describe("client-span error-message redaction (captureRaw)", () => {
 });
 
 describe("describeFailure fallback (a non-Error, non-string failure), exercised through instrumentDatabase", () => {
-    // `describeFailure` is a private module helper (not exported) — reached
-    // here through `instrumentDatabase`'s public surface, the only production
-    // consumer. `JSON.stringify` is typed `=> string` but returns `undefined`
-    // for a function/symbol/undefined value; `SpanEvent["error"].message` is
-    // declared `string`, so the rendered message must still be a string —
-    // never the literal `undefined` value — exactly like `request-log.ts`'s
-    // `renderLogMessage` fallback.
-    //
-    // A bare `throw undefined` isn't exercised here: `buildDatabaseSpan`
-    // treats `failure === undefined` as "no failure" (the same sentinel
-    // `createTracer`'s `let error: SpanEvent["error"]` uses), so a literal
-    // `undefined` rejection never reaches `describeFailure` through this
-    // path — a separate, pre-existing limitation this plan doesn't touch.
+    // `describeFailure` is private, so it is reached through `instrumentDatabase`. `JSON.stringify`
+    // returns `undefined` for a function or symbol, while the error `message` must stay a string.
     it.each([
         { label: "a function", value: () => "nope" },
         { label: "a symbol", value: Symbol("x") },

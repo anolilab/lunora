@@ -41,10 +41,6 @@ interface WranglerSummary {
      * Every binding the config declares, as `type:name`.
      *
      * Derived by the same function `lunora info --bindings` and `--emit-bindings` use.
-     * This used to hand-roll its own read of three sections — d1, durable
-     * objects, vectorize — so a project with R2, KV, queues, AI or any of the
-     * other nine types was told it had none of them. A summary that silently
-     * omits two thirds of the answer is worse than no summary.
      */
     bindings: ReadonlyArray<string>;
     compatibilityDate: string | undefined;
@@ -271,12 +267,7 @@ const logNames = (logger: Logger, noun: string, names: ReadonlyArray<string>): v
 const renderBindings = async (options: { cwd: string; json: boolean; logger: Logger; out?: string }): Promise<InfoCommandResult> => {
     const { cwd, json, logger, out } = options;
 
-    // `--out` goes through the SAME writer `build --emit-bindings` and `lunora dev`
-    // use rather than re-deriving and re-serialising here. The hand-rolled copy
-    // returned before the under-provisioning warning both siblings emit, so the
-    // one caller most likely to be a machine — an IaC program consuming the
-    // manifest — was the only one never told which wrangler sections it does not
-    // model.
+    // `--out` goes through the same writer `build --emit-bindings` and `lunora dev` use.
     if (out !== undefined) {
         const { error } = await writeBindingManifestFile({ destination: out, logger, projectRoot: cwd });
 
@@ -406,5 +397,5 @@ const execute: CommandHandler<InfoOptions> = defineHandler<InfoOptions, InfoComm
 );
 
 export { execute };
-export type { InfoCommandData, InfoCommandOptions, InfoCommandResult, InfoSnapshot };
-export { collectInfo, runInfoCommand };
+export type { InfoCommandResult };
+export { runInfoCommand };

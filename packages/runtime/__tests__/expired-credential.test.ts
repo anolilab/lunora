@@ -9,32 +9,11 @@ import { describe, expect, it } from "vitest";
 import type { ExecutionContextLike, ResolvedIdentity } from "../src/create-worker";
 import { createWorker } from "../src/create-worker";
 import { LunoraError } from "../src/errors";
-import type { ShardNamespaceLike } from "../src/resolve-shard";
+import { createSeenShardSpy } from "./helpers/shard-spy";
 
 const fakeContext: ExecutionContextLike = {
     passThroughOnException: () => undefined,
     waitUntil: () => undefined,
-};
-
-/** A shard double that records every request it is handed. */
-const createShardSpy = (): { namespace: ShardNamespaceLike; seen: Request[] } => {
-    const seen: Request[] = [];
-
-    return {
-        namespace: {
-            get: () => {
-                return {
-                    fetch: (request: Request) => {
-                        seen.push(request);
-
-                        return Promise.resolve(Response.json({ result: { ok: true } }));
-                    },
-                };
-            },
-            idFromName: (name) => name,
-        },
-        seen,
-    };
 };
 
 const rpc = (): Request =>
@@ -45,7 +24,7 @@ const rpc = (): Request =>
     });
 
 const workerResolving = (identity: ResolvedIdentity) => {
-    const shard = createShardSpy();
+    const shard = createSeenShardSpy();
     const worker = createWorker({ resolveIdentity: () => identity, shardDO: shard.namespace });
 
     return { seen: shard.seen, worker };
@@ -134,7 +113,7 @@ describe("lapsed credential over HTTP", () => {
     it("answers a resolver that throws TOKEN_EXPIRED with that code, not an anonymous run", async () => {
         expect.assertions(3);
 
-        const shard = createShardSpy();
+        const shard = createSeenShardSpy();
         const worker = createWorker({
             resolveIdentity: () => {
                 throw new LunoraError("token expired", { code: "TOKEN_EXPIRED", status: 401 });
@@ -152,7 +131,7 @@ describe("lapsed credential over HTTP", () => {
     it("still forwards a WebSocket upgrade under a lapsed identity, for the shard to drop with 4001", async () => {
         expect.assertions(2);
 
-        const shard = createShardSpy();
+        const shard = createSeenShardSpy();
         const worker = createWorker({
             allowUnauthenticatedShardAccess: true,
             resolveIdentity: () => {
@@ -170,7 +149,7 @@ describe("lapsed credential over HTTP", () => {
     it("reads a lapsed identity as anonymous in an `httpRouter` handler rather than refusing the page", async () => {
         expect.assertions(2);
 
-        const shard = createShardSpy();
+        const shard = createSeenShardSpy();
         let seenUserId: null | string | undefined;
         const worker = createWorker({
             httpRouter: {

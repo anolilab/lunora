@@ -272,7 +272,7 @@ describe("ctx-db commit sequence", () => {
     });
 
     it("pages exactly on a composite (_commitSeq, _id) keyset cursor", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         // Three rows sharing ONE sequence, so any page size below three splits the
         // group — the case group-boundary checkpointing has to special-case and a
@@ -316,6 +316,5 @@ describe("ctx-db commit sequence", () => {
 
         // Every row exactly once, despite the page boundary landing mid-group.
         await expect(drain()).resolves.toStrictEqual(["k1", "k2", "k3"]);
-        expect(new Set(await drain())).toStrictEqual(new Set(["k1", "k2", "k3"]));
     });
 });

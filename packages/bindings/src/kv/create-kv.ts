@@ -151,7 +151,7 @@ const assertMetadataWithinLimit = (metadata: unknown): void => {
 
     // A value JSON drops entirely (a function, a symbol) stringifies to
     // `undefined` despite the type saying otherwise; it measures small, passes,
-    // and reaches the binding unchanged — as it did before this guard.
+    // and reaches the binding unchanged.
     if (byteLength(encoded) > MAX_METADATA_LENGTH) {
         throw new LunoraError("BAD_REQUEST", `@lunora/bindings/kv: metadata exceeds ${String(MAX_METADATA_LENGTH)}-byte limit`);
     }
@@ -199,6 +199,9 @@ export const createKv = (options: LunoraKvOptions): Kv => {
         validateKey(keyPrefix);
     }
 
+    // The prefix as a `/`-terminated path, for listing and stripping.
+    const scopePrefix = keyPrefix === undefined || keyPrefix.endsWith("/") ? keyPrefix : `${keyPrefix}/`;
+
     // Compose the instance `keyPrefix` (if any) with a caller key once per call.
     const resolve = (key: string): string => {
         if (keyPrefix === undefined) {
@@ -212,13 +215,11 @@ export const createKv = (options: LunoraKvOptions): Kv => {
 
     // Strip the instance prefix back off a listed key so callers see what they wrote.
     const stripPrefix = (name: string): string => {
-        if (keyPrefix === undefined) {
+        if (scopePrefix === undefined) {
             return name;
         }
 
-        const trimmed = keyPrefix.endsWith("/") ? keyPrefix : `${keyPrefix}/`;
-
-        return name.startsWith(trimmed) ? name.slice(trimmed.length) : name;
+        return name.startsWith(scopePrefix) ? name.slice(scopePrefix.length) : name;
     };
 
     const get = async <T = unknown>(key: string, getOptions: { cacheTtl?: number } = {}): Promise<T | null> => {
@@ -282,8 +283,8 @@ export const createKv = (options: LunoraKvOptions): Kv => {
 
     const list = async <M = unknown>(listOptions: KvListOptions = {}): Promise<KvListResult<M>> => {
         // Reject a non-positive or non-integer limit loudly rather than silently
-        // coercing it (a `limit: 0` previously yielded a 1-row page). The upper
-        // bound is still clamped to KV's per-page ceiling below.
+        // coercing it. The upper bound is still clamped to KV's per-page ceiling
+        // below.
         if (listOptions.limit !== undefined && (!Number.isInteger(listOptions.limit) || listOptions.limit <= 0)) {
             throw new TypeError("@lunora/bindings/kv: `limit` must be a positive integer");
         }
@@ -298,10 +299,8 @@ export const createKv = (options: LunoraKvOptions): Kv => {
             validatePrefix(prefix);
         }
 
-        if (keyPrefix !== undefined) {
-            const base = keyPrefix.endsWith("/") ? keyPrefix : `${keyPrefix}/`;
-
-            prefix = listOptions.prefix === undefined ? base : `${base}${listOptions.prefix}`;
+        if (scopePrefix !== undefined) {
+            prefix = listOptions.prefix === undefined ? scopePrefix : `${scopePrefix}${listOptions.prefix}`;
             validatePrefix(prefix);
         }
 

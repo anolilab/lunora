@@ -554,14 +554,6 @@ describe("discoverKvKeyAccesses", () => {
         expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
     });
 
-    it("ignores a key scoped by a server-trusted ctx value", () => {
-        expect.assertions(1);
-
-        write("scoped.ts", `export const read = query(async ({ ctx, args }) => { return ctx.kv.get(\`\${ctx.auth.userId}:\${args.id}\`); });`);
-
-        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
-    });
-
     it("ignores a ctx-scoped key reached through one local const hop", () => {
         expect.assertions(1);
 

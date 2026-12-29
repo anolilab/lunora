@@ -1,7 +1,7 @@
 import type { Project } from "ts-morph";
 
 import type { StaleMigrationImportIR } from "../ir";
-import { listLunoraSourceFiles, lunoraRelativePath } from "./ast";
+import { flatMapLunoraSources } from "./ast";
 
 /**
  * Module prefixes that mean "this app still talks to the platform it migrated
@@ -41,28 +41,14 @@ const platformFor = (specifier: string): StaleMigrationImportIR["platform"] | un
  * specifier when the AST says so, and a mention inside a comment or a string
  * literal is not an import.
  */
-const discoverStaleMigrationImports = (project: Project, lunoraDirectory: string): StaleMigrationImportIR[] => {
-    const found: StaleMigrationImportIR[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-
-        for (const declaration of sourceFile.getImportDeclarations()) {
+const discoverStaleMigrationImports = (project: Project, lunoraDirectory: string): StaleMigrationImportIR[] =>
+    flatMapLunoraSources(project, lunoraDirectory, (sourceFile, file) =>
+        sourceFile.getImportDeclarations().flatMap((declaration) => {
             const moduleSpecifier = declaration.getModuleSpecifierValue();
             const platform = platformFor(moduleSpecifier);
 
-            if (platform !== undefined) {
-                found.push({
-                    file: lunoraRelativePath(lunoraDirectory, filePath),
-                    line: declaration.getStartLineNumber(),
-                    moduleSpecifier,
-                    platform,
-                });
-            }
-        }
-    }
-
-    return found;
-};
+            return platform === undefined ? [] : [{ file, line: declaration.getStartLineNumber(), moduleSpecifier, platform }];
+        }),
+    );
 
 export default discoverStaleMigrationImports;

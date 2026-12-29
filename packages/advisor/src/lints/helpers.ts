@@ -289,10 +289,6 @@ export const shardKindsByTable = (schema: AdvisorSchema): ReadonlyMap<string, st
 /** The `namespace:export` key of one export, the form call edges and cron targets carry. */
 export const functionKey = (file: string, exportName: string): string => `${sanitizeNamespace(file)}:${exportName}`;
 
-/** `namespace:export` keys of the functions a read or write runs on behalf of, one per export that reaches its site. */
-export const functionKeysOf = (file: string, scope: AdvisorCallSiteScope): string[] =>
-    callSiteCallers(scope).map((exportName) => functionKey(file, exportName));
-
 /**
  * Every function key that runs without a request: a call edge schedules it, or a cron
  * job fires it. A lint uses this to tell a sweep that the server drives from one a caller reaches.
@@ -359,12 +355,6 @@ export const indexFieldsLookup = (schema: AdvisorSchema): ((read: Pick<AdvisorQu
         return name === undefined ? undefined : indexes.get(read.table)?.get(name);
     };
 };
-
-/**
- * True when a function that reads `read` also removes or moves a row it selects. The
- * function is every export that reaches the read's site. Index fields narrow a patch
- * to the writes that can change the range.
- */
 
 /**
  * True when the given callers remove or move a row the read selects. The callers

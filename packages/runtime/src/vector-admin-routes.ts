@@ -1,10 +1,7 @@
 /**
- * The `/_lunora/admin/vector/*` route cluster, extracted from `create-worker.ts`
- * (mirrors `./auth-admin-routes`). Backs the studio's vector browser: list the
- * indexes (static registry + live `describe()` stats) and run a similarity query.
- * Both reach the admin gate + the injected `vectorIntrospector` through
- * {@link VectorAdminRouteDeps}, so this module imports no runtime values from
- * `create-worker`.
+ * The `/_lunora/admin/vector/*` routes behind the studio's vector browser: list the indexes
+ * (static registry + live `describe()` stats) and run a similarity query. Only types are
+ * imported from `create-worker`, so there is no runtime cycle.
  */
 import type { VectorIntrospector } from "./create-worker";
 import { LunoraError } from "./errors";
@@ -12,6 +9,11 @@ import { assertMethod } from "./method-guard";
 
 const VECTOR_INDEXES_PATH = "/_lunora/admin/vector/indexes";
 const VECTOR_QUERY_PATH = "/_lunora/admin/vector/query";
+
+const VECTORS_NOT_CONFIGURED = {
+    code: "VECTORS_NOT_CONFIGURED",
+    message: "vector endpoints require a `vectorIntrospector` on the worker",
+};
 
 /** The worker internals the vector routes reach through injection rather than closure. */
 interface VectorAdminRouteDeps {
@@ -30,21 +32,15 @@ const buildVectorAdminRoutes = (deps: VectorAdminRouteDeps): Record<string, (req
     const handleVectorIndexes = async (request: Request): Promise<Response> => {
         assertMethod(request, "GET", "Vector-indexes");
 
-        const introspector = requireAdminOption(request, deps.vectorIntrospector, {
-            code: "VECTORS_NOT_CONFIGURED",
-            message: "vector endpoints require a `vectorIntrospector` on the worker",
-        });
+        const introspector = requireAdminOption(request, deps.vectorIntrospector, VECTORS_NOT_CONFIGURED);
 
-        return Response.json({ indexes: await introspector.listIndexes() }, { headers: { "content-type": "application/json" }, status: 200 });
+        return Response.json({ indexes: await introspector.listIndexes() });
     };
 
     const handleVectorQuery = async (request: Request): Promise<Response> => {
         assertMethod(request, "POST", "Vector-query");
 
-        const introspector = requireAdminOption(request, deps.vectorIntrospector, {
-            code: "VECTORS_NOT_CONFIGURED",
-            message: "vector endpoints require a `vectorIntrospector` on the worker",
-        });
+        const introspector = requireAdminOption(request, deps.vectorIntrospector, VECTORS_NOT_CONFIGURED);
 
         if (introspector.queryIndex === undefined) {
             throw new LunoraError("vector index querying is not enabled on this worker", { code: "VECTOR_QUERY_UNSUPPORTED", status: 400 });
@@ -67,7 +63,7 @@ const buildVectorAdminRoutes = (deps: VectorAdminRouteDeps): Record<string, (req
 
         const result = await introspector.queryIndex({ name: candidate.name, text: candidate.text, topK: candidate.topK });
 
-        return Response.json(result, { headers: { "content-type": "application/json" }, status: 200 });
+        return Response.json(result);
     };
 
     return {

@@ -125,9 +125,8 @@ interface AssistantRpc {
  * Phase 0) — the browser never sees a model or a key, and generated SQL is
  * validated against the read-only gate before it ever gets here.
  *
- * **Status is per task.** A single `pending`/`reason` pair let a chart inference
- * spin the SQL bar's button and a filter failure print its message under the
- * editor; the three operations are unrelated and now report independently.
+ * **Status is per task**, so one operation's spinner or failure never shows on
+ * another's surface.
  *
  * **`ai-disabled` and `no-ai-binding` are sticky.** An app without an `AI`
  * binding, or one whose operator set the assistant’s data-sharing level to
@@ -142,9 +141,7 @@ const useAssistantRpc = (shardKey: string): AssistantRpc => {
     const [pendingByTask, setPendingByTask] = useState<Partial<Record<AssistantTaskKey, boolean>>>({});
     const [reasonByTask, setReasonByTask] = useState<Partial<Record<AssistantTaskKey, GenerateSqlDegradedReason>>>({});
     // Asked ONCE, on mount, so an app with no `AI` binding never paints a button
-    // that can only fail. Before this the sole signal was a `no-ai-binding` reply
-    // to a real request, so the affordances rendered, did nothing on the first
-    // click, and only then disappeared.
+    // that can only fail.
     const availability = useAdminQuery<AiAvailableResult>(ADMIN_FUNCTIONS.aiAvailable, NO_ARGS, { shardKey });
     const [latched, setLatched] = useState(false);
     const unavailable = latched || availability.data?.available === false;
@@ -176,23 +173,37 @@ const useAssistantRpc = (shardKey: string): AssistantRpc => {
         }
     };
 
-    /** The one `aiGenerateSql` round-trip — draft, repair and rewrite differ only in what they send. */
-    const askForSql = async (args: { editSql?: string; failedError?: string; failedSql?: string; prompt: string }): Promise<string | undefined> => {
-        begin("sql");
+    /**
+     * One task's round-trip: mark it pending, send, and record why it produced
+     * nothing. `client.query` has already unwrapped the `{ result }` envelope.
+     */
+    const run = async <R extends { degraded: boolean; reason?: GenerateSqlDegradedReason }, V>(
+        task: AssistantTaskKey,
+        send: () => Promise<unknown>,
+        pick: (result: Extract<R, { degraded: false }>) => V,
+    ): Promise<V | undefined> => {
+        begin(task);
 
         try {
-            // `client.query` has already unwrapped the `{ result }` envelope.
-            const result = (await client.query(AI_GENERATE_SQL, args, callOptions(shardKey))) as GenerateSqlResult;
+            const result = (await send()) as R;
 
-            finish("sql", result.degraded ? result.reason : undefined);
+            finish(task, result.degraded ? result.reason : undefined);
 
-            return result.degraded ? undefined : result.sql;
+            return result.degraded ? undefined : pick(result as Extract<R, { degraded: false }>);
         } catch {
-            finish("sql", "ai-error");
+            finish(task, "ai-error");
 
             return undefined;
         }
     };
+
+    /** The one `aiGenerateSql` round-trip — draft, repair and rewrite differ only in what they send. */
+    const askForSql = async (args: { editSql?: string; failedError?: string; failedSql?: string; prompt: string }): Promise<string | undefined> =>
+        run<GenerateSqlResult, string>(
+            "sql",
+            () => client.query(AI_GENERATE_SQL, args, callOptions(shardKey)),
+            (result) => result.sql,
+        );
 
     const generate = async (prompt: string, failed?: { error: string; sql: string }): Promise<string | undefined> =>
         askForSql({ failedError: failed?.error, failedSql: failed?.sql, prompt });
@@ -203,34 +214,11 @@ const useAssistantRpc = (shardKey: string): AssistantRpc => {
         begin("chat");
 
         try {
-            /*
-             * `shardKey` travels in the ARGS, not in `callOptions`.
-             *
-             * The op is worker-served, so there is no shard for the call itself to
-             * land on — but its read-only tools reach one, and it has to be the
-             * shard this console has open. Omitting it sent every tool read to the
-             * root shard regardless of what the operator was looking at.
-             *
-             * `schema` likewise: the panel's parent already has it, and without it
-             * the model is told to use only listed tables and given none.
-             */
-            /*
-             * `approval` is the operator's answer to a previous turn's card: the
-             * statement the card showed, beside the server's own signed ticket for
-             * it. The server verifies the pair and resumes that proposal, so this
-             * hook cannot approve anything the server did not propose — a ticket
-             * attached to any other statement verifies against nothing.
-             */
-            /*
-             * `streamRpc`, not `query`: the op answers `text/event-stream`.
-             *
-             * It is the same envelope over the same `/_lunora/rpc` POST with the
-             * same admin bearer — what changes is that the reply arrives in pieces
-             * and this resolves with the terminal one. A body that ends without
-             * that frame REJECTS, so an interrupted turn lands in the catch below
-             * and leaves the transcript untouched rather than committing a
-             * half-answer.
-             */
+            // `shardKey` and `schema` travel in the ARGS: the op is worker-served, but its
+            // read-only tools must hit the open shard and use only listed tables. `approval`
+            // is verified server-side against its signed ticket. `streamRpc` (the op answers
+            // `text/event-stream`) rejects a body without a terminal frame, so an
+            // interrupted turn is never committed.
             const result = (await client.streamRpc(
                 AI_CHAT,
                 { approval, knowledge: await loadKnowledgeExcerpts(prompt), prompt, schema, shardKey, transcript },
@@ -252,70 +240,36 @@ const useAssistantRpc = (shardKey: string): AssistantRpc => {
         }
     };
 
-    const suggestFilter = async (prompt: string, table: string): Promise<FilterClause[] | undefined> => {
-        begin("filter");
+    const suggestFilter = async (prompt: string, table: string): Promise<FilterClause[] | undefined> =>
+        run<GenerateFilterResult, FilterClause[]>(
+            "filter",
+            () => client.query(AI_TABLE_FILTER, { prompt, table }, callOptions(shardKey)),
+            (result) => result.clauses,
+        );
 
-        try {
-            const result = (await client.query(AI_TABLE_FILTER, { prompt, table }, callOptions(shardKey))) as GenerateFilterResult;
+    // `result` is deliberately only the shape — see the hook docblock.
+    const inferChart = async (result: { columns: string[]; rowCount: number; types?: Record<string, string> }): Promise<AssistantChartConfig | undefined> =>
+        run<GenerateChartResult, AssistantChartConfig>(
+            "chart",
+            () => client.query(AI_CHART_CONFIG, result, callOptions(shardKey)),
+            (inferred) => inferred.chart,
+        );
 
-            finish("filter", result.degraded ? result.reason : undefined);
+    const nameQuery: AssistantRpc["nameQuery"] = async (sql) =>
+        run<GenerateQueryNameResult, { description: string; title: string }>(
+            "name",
+            () => client.query(AI_NAME_QUERY, { sql }, callOptions(shardKey)),
+            (result) => {
+                return { description: result.description, title: result.title };
+            },
+        );
 
-            return result.degraded ? undefined : result.clauses;
-        } catch {
-            finish("filter", "ai-error");
-
-            return undefined;
-        }
-    };
-
-    const inferChart = async (result: { columns: string[]; rowCount: number; types?: Record<string, string> }): Promise<AssistantChartConfig | undefined> => {
-        begin("chart");
-
-        try {
-            // Deliberately only the shape — see the hook docblock.
-            const inferred = (await client.query(AI_CHART_CONFIG, result, callOptions(shardKey))) as GenerateChartResult;
-
-            finish("chart", inferred.degraded ? inferred.reason : undefined);
-
-            return inferred.degraded ? undefined : inferred.chart;
-        } catch {
-            finish("chart", "ai-error");
-
-            return undefined;
-        }
-    };
-
-    const nameQuery: AssistantRpc["nameQuery"] = async (sql) => {
-        begin("name");
-
-        try {
-            const result = (await client.query(AI_NAME_QUERY, { sql }, callOptions(shardKey))) as GenerateQueryNameResult;
-
-            finish("name", result.degraded ? result.reason : undefined);
-
-            return result.degraded ? undefined : { description: result.description, title: result.title };
-        } catch {
-            finish("name", "ai-error");
-
-            return undefined;
-        }
-    };
-
-    const suggestCron = async (prompt: string): Promise<string | undefined> => {
-        begin("cron");
-
-        try {
-            const result = (await client.query(AI_CRON_EXPRESSION, { prompt }, callOptions(shardKey))) as GenerateCronResult;
-
-            finish("cron", result.degraded ? result.reason : undefined);
-
-            return result.degraded ? undefined : result.cron;
-        } catch {
-            finish("cron", "ai-error");
-
-            return undefined;
-        }
-    };
+    const suggestCron = async (prompt: string): Promise<string | undefined> =>
+        run<GenerateCronResult, string>(
+            "cron",
+            () => client.query(AI_CRON_EXPRESSION, { prompt }, callOptions(shardKey)),
+            (result) => result.cron,
+        );
 
     const pending = (task: AssistantTaskKey): boolean => pendingByTask[task] === true;
     const reason = (task: AssistantTaskKey): GenerateSqlDegradedReason | undefined => reasonByTask[task];

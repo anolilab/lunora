@@ -58,6 +58,11 @@ const PhoneSignInCard = (): ReactElement | null => {
     );
 };
 
+interface AuthViewProps {
+    /** The URL segment, e.g. `"sign-up"`. Falls back to the sign-in card. */
+    view?: string;
+}
+
 /**
  * One route for every auth screen: mount this at `/auth/:view` and pass the
  * segment, instead of wiring ten routes to ten cards.
@@ -72,20 +77,12 @@ const PhoneSignInCard = (): ReactElement | null => {
  * defaults to `""` — screens on root-level routes — so leaving it unset on a
  * nested mount sends a user with two-factor enabled to a route that isn't there.
  */
-interface AuthViewProps {
-    /** The URL segment, e.g. `"sign-up"`. Falls back to the sign-in card. */
-    view?: string;
-}
-
 const AuthView = ({ view }: AuthViewProps = {}): ReactElement => {
     const { forgotPasswordMethod, plugins, signUp, viewPaths } = useAuthUI();
 
     /*
-     * A lookup keyed by the resolved segment, not a `switch` over
-     * `viewPaths.*`. Both express the same mapping, but React Compiler cannot
-     * reorder member expressions in case labels, so the switch form opted this
-     * whole component out of automatic memoization (nine `react-hooks-js/todo`
-     * errors, one per case).
+     * A lookup, not a `switch` over `viewPaths.*`: React Compiler cannot reorder member
+     * expressions in case labels and would skip memoizing this whole component.
      *
      * Plugin-gated views are resolved here rather than left to the card's own
      * gate: a card that returns null leaves a blank page, which on a *route* is

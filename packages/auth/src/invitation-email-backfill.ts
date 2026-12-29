@@ -7,6 +7,7 @@
 import type { BetterAuthOptions } from "better-auth";
 import { getAuthTables } from "better-auth/db";
 
+import { quoteIdentifier } from "../../../shared/quote-identifier";
 import type { BackfillAdapter, BackfillExecutor, BackfillSteps } from "./canonical-email";
 import {
     aliasBeside,
@@ -14,7 +15,6 @@ import {
     BACKFILL_MAX_PAGES_SYNC,
     BACKFILL_PAGE_ROWS,
     canonicalEmail,
-    quote,
     readBackfillState,
     runBackfill,
     runBackfillSync,
@@ -49,9 +49,9 @@ const invitationEmailColumns = (options: BetterAuthOptions): InvitationEmailColu
 
 /** The rewrite's statements over the physical names. */
 const invitationStatements = (columns: InvitationEmailColumns): { holders: string; read: (after: boolean) => string; rows: string; update: string } => {
-    const table = quote(columns.table);
-    const email = quote(columns.email);
-    const createdAt = quote(columns.createdAt);
+    const table = quoteIdentifier(columns.table);
+    const email = quoteIdentifier(columns.email);
+    const createdAt = quoteIdentifier(columns.createdAt);
     const values = aliasBeside(columns.table, "v");
     const held = aliasBeside(columns.table, "held");
 
@@ -249,11 +249,15 @@ const backfillInvitationEmailsSync = (
 
 /** Rewrite one invitation unless another holds its folded address; guarded like the SQL, on the address read. */
 const rewriteThroughAdapter = async (adapter: BackfillAdapter, row: { email?: unknown; id: string }, unchanged: string[]): Promise<void> => {
-    if (typeof row.email !== "string" || canonicalEmail(row.email) === row.email) {
+    if (typeof row.email !== "string") {
         return;
     }
 
     const folded = canonicalEmail(row.email);
+
+    if (folded === row.email) {
+        return;
+    }
 
     if ((await adapter.findOne({ model: INVITATION_MODEL, where: [{ field: "email", value: folded }] })) === null) {
         await adapter.update({

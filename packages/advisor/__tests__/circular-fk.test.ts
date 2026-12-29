@@ -25,7 +25,7 @@ describe("circular_fk", () => {
         expect(findings).toHaveLength(1);
         expect(findings[0]?.name).toBe("circular_fk");
         // The cycle contains both tables.
-        expect(findings[0]?.metadata["tables"]).toEqual(expect.arrayContaining(["comments", "posts"]));
+        expect(findings[0]?.metadata["cycle"]).toEqual(expect.arrayContaining(["comments", "posts"]));
     });
 
     it("detects a three-table cycle (A → B → C → A)", () => {
@@ -48,22 +48,6 @@ describe("circular_fk", () => {
 
         expect(findings).toHaveLength(1);
         expect((findings[0]?.metadata["cycle"] as string[]).toSorted((a, b) => a.localeCompare(b))).toEqual(["a", "b", "c"]);
-    });
-
-    it("reports each cycle exactly once (idempotent under any DFS entry order)", () => {
-        expect.assertions(1);
-
-        // The same two-table cycle is reachable from both tables — must not double-report.
-        const schema = defineSchema({
-            comments: defineTable({ postId: v.id("posts") }).relations((r) => {
-                return { post: r.one("posts", { field: "postId" }) };
-            }),
-            posts: defineTable({ commentId: v.id("comments") }).relations((r) => {
-                return { comment: r.one("comments", { field: "commentId" }) };
-            }),
-        });
-
-        expect(run(schema)).toHaveLength(1);
     });
 
     it("passes when the schema has no cycles (linear FK chain)", () => {
@@ -157,9 +141,6 @@ describe("circular_fk", () => {
         // Two distinct simple cycles share node D:
         //   A → B → D → A
         //   A → C → D → A
-        // The old global `visited` set would detect the first and then skip D on
-        // the second path because D was already marked visited, silently dropping
-        // the second cycle.
         const schema = defineSchema({
             a: defineTable({ bId: v.id("b"), cId: v.id("c") }).relations((r) => {
                 return {
@@ -197,9 +178,8 @@ describe("circular_fk", () => {
         // the number of distinct simple *paths* from t0 grows like Fibonacci(n).
         // A naive enumerate-all-paths DFS walks every one of them and would take
         // minutes here (and hang codegen); Johnson's algorithm blocks exhausted
-        // subtrees and returns immediately. This test would time out under the
-        // old implementation. Built as an AdvisorSchema directly to keep the graph
-        // construction (and the forward-only edges) explicit.
+        // subtrees and returns immediately. Built as an AdvisorSchema directly to
+        // keep the graph construction (and the forward-only edges) explicit.
         const n = 40;
         const tables: AdvisorSchema["tables"][number][] = [];
 

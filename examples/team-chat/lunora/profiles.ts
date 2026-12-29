@@ -2,14 +2,8 @@ import { LunoraError } from "@lunora/errors";
 import { rateLimit } from "lunorash/ratelimit";
 
 import type { Doc as Document_, Id } from "./_generated/dataModel";
-import type { ActionCtx, MutationCtx } from "./_generated/server";
 import { action, mutation, query, v } from "./_generated/server";
-import { makeRateLimiter } from "./ratelimit/schema";
-
-/** Signed-in app, so limits key on the user rather than the IP. */
-const actionLimiter = (ctx: ActionCtx) => makeRateLimiter(ctx);
-const mutationLimiter = (ctx: MutationCtx) => makeRateLimiter(ctx);
-const byUser = { key: (ctx: { auth: { userId?: string | null }; ip?: string }): string => ctx.auth.userId ?? ctx.ip ?? "anon" };
+import { actionLimiter, byUser, mutationLimiter } from "./limits";
 
 const AVATAR_TTL_SECONDS = 3600;
 const ALLOWED_AVATAR_TYPES = new Set(["image/avif", "image/jpeg", "image/png", "image/webp"]);

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
-import type { FunctionReference } from "../src/types";
+import type { HarnessSocket } from "./lib/harness";
+import { createSocketHarness, fnRef } from "./lib/harness";
 
 /**
  * Pacing of the bulk resubscribe (issue #796).
@@ -14,74 +15,9 @@ import type { FunctionReference } from "../src/types";
  * re-subscribing loses live data, which is worse than the burst.
  */
 
-interface MockSocket {
-    open: () => void;
-    readyState: number;
-    receive: (payload: unknown) => void;
-    sent: string[];
-    triggerClose: () => void;
-    url: string;
-}
+const { sockets, WebSocket } = createSocketHarness({ emitCloseOnClose: true });
 
-const sockets: MockSocket[] = [];
-
-const createMockWebSocket = (): typeof WebSocket => {
-    class WS {
-        public readonly url: string;
-
-        public readyState = 0;
-
-        public sent: string[] = [];
-
-        private readonly listeners = new Map<string, ((event?: unknown) => void)[]>();
-
-        public constructor(url: string) {
-            this.url = url;
-            sockets.push(this);
-        }
-
-        public addEventListener(type: string, listener: (event?: unknown) => void): void {
-            const existing = this.listeners.get(type) ?? [];
-
-            existing.push(listener);
-            this.listeners.set(type, existing);
-        }
-
-        public open(): void {
-            this.readyState = 1;
-            this.dispatch("open");
-        }
-
-        public receive(payload: unknown): void {
-            const data = typeof payload === "string" ? payload : JSON.stringify(payload);
-
-            this.dispatch("message", { data });
-        }
-
-        public triggerClose(): void {
-            this.readyState = 3;
-            this.dispatch("close");
-        }
-
-        public send(data: string): void {
-            this.sent.push(data);
-        }
-
-        public close(): void {
-            this.triggerClose();
-        }
-
-        private dispatch(type: string, event?: unknown): void {
-            for (const listener of this.listeners.get(type) ?? []) {
-                listener(event);
-            }
-        }
-    }
-
-    return WS as unknown as typeof WebSocket;
-};
-
-const latestSocket = (): MockSocket => {
+const latestSocket = (): HarnessSocket => {
     const last = sockets.at(-1);
 
     if (!last) {
@@ -92,15 +28,14 @@ const latestSocket = (): MockSocket => {
 };
 
 /** Ids of the `subscribe` frames this socket has put on the wire, in order. */
-const subscribeIds = (socket: MockSocket): string[] =>
-    socket.sent
-        .filter((raw) => raw !== "lunora-ping")
-        .map((raw) => JSON.parse(raw) as { id?: string; type: string })
+const subscribeIds = (socket: HarnessSocket): string[] =>
+    socket
+        .frames()
         .filter((frame) => frame.type === "subscribe")
         .map((frame) => frame.id as string);
 
 /** Ack every frame the socket has sent, and everything the drain releases in response. Returns each batch, in order. */
-const ackEveryFrame = (socket: MockSocket, alreadyAnswered: string[] = []): string[][] => {
+const ackEveryFrame = (socket: HarnessSocket, alreadyAnswered: string[] = []): string[][] => {
     const acked = new Set<string>(alreadyAnswered);
     const batches: string[][] = [];
 
@@ -122,18 +57,14 @@ const ackEveryFrame = (socket: MockSocket, alreadyAnswered: string[] = []): stri
     throw new Error("drain did not settle");
 };
 
-const fnRef = (reference: string): FunctionReference => {
-    return { __lunoraRef: reference };
-};
-
 const makeClient = (): LunoraClient =>
     new LunoraClient({
         url: "https://app.example",
-        WebSocket: createMockWebSocket(),
+        WebSocket,
     });
 
 /** Open N subscriptions on the default shard and return the (not yet opened) socket they share. */
-const subscribeMany = (client: LunoraClient, count: number): MockSocket => {
+const subscribeMany = (client: LunoraClient, count: number): HarnessSocket => {
     for (let index = 0; index < count; index += 1) {
         client.subscribe(fnRef(`queries:q${String(index)}`), {}, () => undefined);
     }
@@ -142,7 +73,7 @@ const subscribeMany = (client: LunoraClient, count: number): MockSocket => {
 };
 
 /** Reconnect the shard's socket: close the live one and let the backoff timer build its replacement. */
-const reconnect = (socket: MockSocket): MockSocket => {
+const reconnect = (socket: HarnessSocket): HarnessSocket => {
     socket.triggerClose();
     vi.runOnlyPendingTimers();
 
@@ -276,7 +207,7 @@ describe("resubscribe pacing", () => {
         const client = new LunoraClient({
             crossTabSync: true,
             url: "https://app.example",
-            WebSocket: createMockWebSocket(),
+            WebSocket,
         });
 
         for (let index = 0; index < 8; index += 1) {

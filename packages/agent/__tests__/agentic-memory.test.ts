@@ -68,40 +68,18 @@ describe(toSearchResults, () => {
 });
 
 describe(collectAgenticMemoryTools, () => {
-    it("clamps a model-supplied topK above the ceiling to MAX_SEARCH_TOPK", async () => {
+    it.each([
+        ["clamps a model-supplied value above the ceiling to MAX_SEARCH_TOPK", { topK: 9999 }, undefined, 50],
+        ["floors a zero/negative model-supplied value to 1", { topK: 0 }, undefined, 1],
+        ["falls back to the author-configured value when the model sends none", {}, 7, 7],
+        ["ignores a non-finite model value, deferring to the configured one", { topK: Number.NaN }, 3, 3],
+    ])("topK: %s", async (_label, modelInput, configuredTopK, expected) => {
         const calls: { args: Record<string, unknown> | undefined }[] = [];
-        const tool = mintSearchTool({ mode: "agentic", source: "rag:searchDocs" });
+        const tool = mintSearchTool({ mode: "agentic", source: "rag:searchDocs", topK: configuredTopK });
 
-        await tool?.execute?.({ query: "q", topK: 9999 }, captureContext(calls, { chunks: [], sources: [] }));
+        await tool?.execute?.({ query: "q", ...modelInput }, captureContext(calls, { chunks: [], sources: [] }));
 
-        expect(calls[0]?.args?.["topK"]).toBe(50);
-    });
-
-    it("floors a zero/negative model-supplied topK to 1", async () => {
-        const calls: { args: Record<string, unknown> | undefined }[] = [];
-        const tool = mintSearchTool({ mode: "agentic", source: "rag:searchDocs" });
-
-        await tool?.execute?.({ query: "q", topK: 0 }, captureContext(calls, { chunks: [], sources: [] }));
-
-        expect(calls[0]?.args?.["topK"]).toBe(1);
-    });
-
-    it("falls back to the author-configured topK for an absent model topK", async () => {
-        const calls: { args: Record<string, unknown> | undefined }[] = [];
-        const tool = mintSearchTool({ mode: "agentic", source: "rag:searchDocs", topK: 7 });
-
-        await tool?.execute?.({ query: "q" }, captureContext(calls, { chunks: [], sources: [] }));
-
-        expect(calls[0]?.args?.["topK"]).toBe(7);
-    });
-
-    it("ignores a non-finite model topK, deferring to the configured topK", async () => {
-        const calls: { args: Record<string, unknown> | undefined }[] = [];
-        const tool = mintSearchTool({ mode: "agentic", source: "rag:searchDocs", topK: 3 });
-
-        await tool?.execute?.({ query: "q", topK: Number.NaN }, captureContext(calls, { chunks: [], sources: [] }));
-
-        expect(calls[0]?.args?.["topK"]).toBe(3);
+        expect(calls[0]?.args?.["topK"]).toBe(expected);
     });
 
     it("searches and reads the source on the run's shard", async () => {

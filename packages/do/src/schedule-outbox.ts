@@ -29,14 +29,7 @@ import {
 import { decodeWire, isPlainObject } from "@lunora/wire";
 
 import { heldCallKind, heldCancelId } from "../../../shared/held-call-id";
-
-/**
- * The trace a log line is stamped with. Structurally `ShardDO`'s `TraceRefLike`,
- * restated because this module cannot import `shard-do.ts` without a cycle.
- */
-interface TraceRef {
-    traceId: string;
-}
+import type { TraceRefLike as TraceRef } from "./shard-do";
 
 /**
  * How many deferred-schedule outbox entries one alarm tick may attempt. The

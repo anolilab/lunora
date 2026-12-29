@@ -14,8 +14,9 @@ import type {
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { PrivilegedDispatchIR } from "../ir";
-import { descendantsOfKind, findObjectProperty, functionReferenceSegments, listLunoraSourceFiles, lunoraRelativePath, RUN_METHODS } from "./ast";
+import { descendantsOfKind, findObjectProperty, flatMapLunoraSources, functionReferenceSegments, RUN_METHODS } from "./ast";
 import { callSiteScopeOf } from "./attribution";
+import { bareCalleeName } from "./callee";
 import { memberFunctionOf } from "./context-root";
 
 /**
@@ -34,20 +35,6 @@ const HANDLER_FACTORIES = new Map([
 
 /** A function a `handler:` member can name — the shapes {@link memberFunctionOf} resolves. */
 type HandlerFunction = ArrowFunction | FunctionDeclaration | FunctionExpression | MethodDeclaration;
-
-/**
- * The name of a call whose callee is a BARE IDENTIFIER, or `undefined`.
- *
- * Deliberately not the shared `calleeName`, which also answers for a property
- * access (`queues.defineQueue(...)` → `"defineQueue"`). The handler factories
- * this gates on are only ever called bare, and accepting a member name would
- * let an unrelated `x.defineQueue(...)` register a privileged dispatch.
- */
-const bareCalleeName = (call: CallExpression): string | undefined => {
-    const expression = call.getExpression();
-
-    return Node.isIdentifier(expression) ? expression.getText() : undefined;
-};
 
 /** The function the `handler` property on a handler factory's config literal (argument `configIndex`) denotes, or `undefined`. */
 const handlerFunctionOf = (call: CallExpression, configIndex: number): HandlerFunction | undefined => {
@@ -413,16 +400,7 @@ const dispatchesInSourceFile = (sourceFile: SourceFile, relativePath: string): P
  * resolved target so the lint can filter to RLS-gated targets; a target that
  * isn't a static `api`/`internal` member chain is skipped fail-closed.
  */
-const discoverPrivilegedDispatches = (project: Project, lunoraDirectory: string): PrivilegedDispatchIR[] => {
-    const rows: PrivilegedDispatchIR[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-
-        rows.push(...dispatchesInSourceFile(sourceFile, lunoraRelativePath(lunoraDirectory, filePath)));
-    }
-
-    return rows;
-};
+const discoverPrivilegedDispatches = (project: Project, lunoraDirectory: string): PrivilegedDispatchIR[] =>
+    flatMapLunoraSources(project, lunoraDirectory, dispatchesInSourceFile);
 
 export default discoverPrivilegedDispatches;

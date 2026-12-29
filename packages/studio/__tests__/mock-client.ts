@@ -143,6 +143,12 @@ const makeMethod = (impl?: Impl): ReturnType<typeof vi.fn> =>
         async (function_: FunctionReference, args: unknown, options: unknown) => (impl ? impl(function_.__lunoraRef, args, options) : undefined),
     );
 
+/** A paged auth-admin read with no rows. */
+const emptyPage = () =>
+    vi.fn<() => Promise<{ rows: Record<string, unknown>[]; total: number }>>(async () => {
+        return { rows: [], total: 0 };
+    });
+
 interface MockClientImpls {
     action?: Impl;
     cancelScheduledJob?: (id: string) => { cancelled: boolean };
@@ -345,22 +351,12 @@ export const createMockClient = (impls: MockClientImpls = {}): MockClientHooks =
     const deleteAuthApiKey = vi.fn<() => Promise<undefined>>(async () => undefined);
     const deleteAuthPasskey = vi.fn<() => Promise<undefined>>(async () => undefined);
     const disableAuthTwoFactor = vi.fn<() => Promise<undefined>>(async () => undefined);
-    const listAuthOrganizations = vi.fn<() => Promise<{ rows: Record<string, unknown>[]; total: number }>>(async () => {
-        return { rows: [] as Record<string, unknown>[], total: 0 };
-    });
-    const listAuthOrgMembers = vi.fn<() => Promise<{ rows: Record<string, unknown>[]; total: number }>>(async () => {
-        return { rows: [] as Record<string, unknown>[], total: 0 };
-    });
-    const listAuthOrgInvitations = vi.fn<() => Promise<{ rows: Record<string, unknown>[]; total: number }>>(async () => {
-        return { rows: [] as Record<string, unknown>[], total: 0 };
-    });
-    const listAuthOAuthConsents = vi.fn<() => Promise<{ rows: Record<string, unknown>[]; total: number }>>(async () => {
-        return { rows: [] as Record<string, unknown>[], total: 0 };
-    });
+    const listAuthOrganizations = emptyPage();
+    const listAuthOrgMembers = emptyPage();
+    const listAuthOrgInvitations = emptyPage();
+    const listAuthOAuthConsents = emptyPage();
     const revokeAuthOAuthConsent = vi.fn<() => Promise<undefined>>(async () => undefined);
-    const listAuthSignUpInvitations = vi.fn<() => Promise<{ rows: Record<string, unknown>[]; total: number }>>(async () => {
-        return { rows: [] as Record<string, unknown>[], total: 0 };
-    });
+    const listAuthSignUpInvitations = emptyPage();
     const createAuthSignUpInvitation = vi.fn<() => Promise<Record<string, unknown>>>(async () => {
         return {};
     });
@@ -407,9 +403,7 @@ export const createMockClient = (impls: MockClientImpls = {}): MockClientHooks =
             role: input.role,
         };
     });
-    const listAuthOrgTeams = vi.fn<() => Promise<{ rows: Record<string, unknown>[]; total: number }>>(async () => {
-        return { rows: [] as Record<string, unknown>[], total: 0 };
-    });
+    const listAuthOrgTeams = emptyPage();
     const createAuthOrgTeam = vi.fn<(input: { name: string }) => Promise<Record<string, unknown>>>(async (input) => {
         return { id: "team_new", name: input.name };
     });
@@ -420,9 +414,7 @@ export const createMockClient = (impls: MockClientImpls = {}): MockClientHooks =
         };
     });
     const removeAuthOrgTeam = vi.fn<() => Promise<undefined>>(async () => undefined);
-    const listAuthOrgTeamMembers = vi.fn<() => Promise<{ rows: Record<string, unknown>[]; total: number }>>(async () => {
-        return { rows: [] as Record<string, unknown>[], total: 0 };
-    });
+    const listAuthOrgTeamMembers = emptyPage();
     const addAuthOrgTeamMember = vi.fn<(input: { teamId: string; userId: string }) => Promise<Record<string, unknown>>>(async (input) => {
         return {
             id: "tm_new",
@@ -431,9 +423,7 @@ export const createMockClient = (impls: MockClientImpls = {}): MockClientHooks =
         };
     });
     const removeAuthOrgTeamMember = vi.fn<() => Promise<undefined>>(async () => undefined);
-    const listAuthOrgRoles = vi.fn<() => Promise<{ rows: Record<string, unknown>[]; total: number }>>(async () => {
-        return { rows: [] as Record<string, unknown>[], total: 0 };
-    });
+    const listAuthOrgRoles = emptyPage();
     const createAuthOrgRole = vi.fn<(input: { role: string }) => Promise<Record<string, unknown>>>(async (input) => {
         return { id: "role_new", role: input.role };
     });
@@ -494,7 +484,47 @@ export const createMockClient = (impls: MockClientImpls = {}): MockClientHooks =
         }
     };
 
-    const authAdminMethods = {
+    const hooks = {
+        action,
+        createAdminToken,
+        listAdminTokens,
+        revokeAdminToken,
+        cancelScheduledJob,
+        deleteKvKey,
+        deleteStorageObject,
+        facetGlobalColumn,
+        fetchArchitecture,
+        fetchOpenApi,
+        fetchOpenRpc,
+        getCronJobs,
+        getDeploymentPause,
+        getKvValue,
+        listCronRuns,
+        listAuthSessions,
+        listAuthUsers,
+        listFunctions,
+        listGlobalTables,
+        listKvKeys,
+        listKvNamespaces,
+        listDeadJobs,
+        listScheduledJobs,
+        listStorageBuckets,
+        listStorageObjects,
+        listVectorIndexes,
+        mutation,
+        putKvValue,
+        query,
+        queryLogArchive,
+        queryVectorIndex,
+        readGlobalTablePage,
+        runCronJob,
+        setDeploymentPause,
+        shardTraffic,
+        signedStorageUrl,
+        streamRpc,
+        subscribe,
+        subscribeScheduledJobs,
+        uploadStorageObject,
         addAuthOrgMember,
         addAuthOrgTeamMember,
         banAuthUser,
@@ -544,8 +574,7 @@ export const createMockClient = (impls: MockClientImpls = {}): MockClientHooks =
     };
 
     const asClient = {
-        action,
-        cancelScheduledJob,
+        ...hooks,
         // The header's ConnectionBadge reads live socket status via these; the
         // mock has no socket, so it reports a stable "idle" and never notifies.
         connectionStatus: () => "idle" as const,
@@ -555,104 +584,18 @@ export const createMockClient = (impls: MockClientImpls = {}): MockClientHooks =
         // the previous client's cached result; a mock is one instance per test, so
         // a constant keeps that key stable across renders.
         clientIdentifier: () => "mock-client",
-        deleteKvKey,
         // The API try-it console reads both when it dispatches a plain REST
         // route: `url` is the worker origin the request is resolved against, and
         // `getAuthToken` supplies the admin bearer. Stable, non-empty values so a
         // test asserts on what the console actually forwards.
         getAuthToken: () => "mock-admin-token",
-        createAdminToken,
-        listAdminTokens,
-        revokeAdminToken,
-        deleteStorageObject,
-        facetGlobalColumn,
-        fetchArchitecture,
-        fetchOpenApi,
-        fetchOpenRpc,
-        getCronJobs,
-        getDeploymentPause,
-        getKvValue,
-        listCronRuns,
-        listAuthSessions,
-        listAuthUsers,
-        listFunctions,
-        listGlobalTables,
-        listKvKeys,
-        listKvNamespaces,
-        listDeadJobs,
-        listScheduledJobs,
-        listSchedulerInstances,
-        listStorageBuckets,
-        listStorageObjects,
-        listVectorIndexes,
-        canQueueOffline: () => true,
-        mutation,
-        onIdentityChange: () => () => undefined,
-        putKvValue,
-        query,
-        queryLogArchive,
-        queryVectorIndex,
-        readGlobalTablePage,
-        runCronJob,
-        setDeploymentPause,
-        shardTraffic,
-        signedStorageUrl,
-        streamRpc,
-        subscribe,
-        subscribeScheduledJobs,
-        uploadStorageObject,
-        /** The worker origin a REST try-it request is resolved against. */
         url: "http://127.0.0.1:8787",
-        ...authAdminMethods,
+        canQueueOffline: () => true,
+        onIdentityChange: () => () => undefined,
+        listSchedulerInstances,
     } as unknown as LunoraAdminClient;
 
-    return {
-        action,
-        asClient,
-        createAdminToken,
-        listAdminTokens,
-        revokeAdminToken,
-        cancelScheduledJob,
-        deleteKvKey,
-        deleteStorageObject,
-        emit,
-        emitError,
-        emitJobs,
-        facetGlobalColumn,
-        fetchArchitecture,
-        fetchOpenApi,
-        fetchOpenRpc,
-        getCronJobs,
-        getDeploymentPause,
-        getKvValue,
-        listCronRuns,
-        listAuthSessions,
-        listAuthUsers,
-        listFunctions,
-        listGlobalTables,
-        listKvKeys,
-        listKvNamespaces,
-        listDeadJobs,
-        listScheduledJobs,
-        listStorageBuckets,
-        listStorageObjects,
-        listVectorIndexes,
-        mutation,
-        putKvValue,
-        query,
-        queryLogArchive,
-        queryVectorIndex,
-        readGlobalTablePage,
-        runCronJob,
-        setDeploymentPause,
-        shardTraffic,
-        signedStorageUrl,
-        streamRpc,
-        subscribe,
-        subscribeScheduledJobs,
-        uploadStorageObject,
-        ...authAdminMethods,
-    };
+    return { ...hooks, asClient, emit, emitError, emitJobs };
 };
 
 export type { MockClientHooks, MockClientImpls };

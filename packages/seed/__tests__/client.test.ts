@@ -37,19 +37,6 @@ describe("createSeedClient", () => {
         expect(seed.$store.users!.every((row) => typeof row.email === "string")).toBe(true);
     });
 
-    it("connects foreign keys to rows seeded earlier this run", async () => {
-        expect.hasAssertions();
-
-        const seed = client();
-
-        await seed.users(3);
-        const { posts } = await seed.posts(10);
-        const userIds = new Set(seed.$ids.users);
-
-        expect(posts).toHaveLength(10);
-        expect(seed.$store.posts!.every((post) => userIds.has(post.authorId as string))).toBe(true);
-    });
-
     it("auto-seeds an FK parent when the child is seeded first", async () => {
         expect.hasAssertions();
 

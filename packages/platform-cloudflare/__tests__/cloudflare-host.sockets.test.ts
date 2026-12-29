@@ -5,53 +5,21 @@ import { createSocketHost } from "../src/cloudflare-host";
 /**
  * The Cloudflare socket host's identity and ownership rules.
  *
- * The load-bearing property is that **the runtime socket IS the `SocketHandle`**.
- * This host used to return a `CloudflareSocketHandle` wrapper, which cost two
- * extra call frames per socket on every fan-out (+11-13% on whisper delivery at
- * 128 and 1024 subscribers) and created two objects for one socket — enumeration
- * handed out wrappers while `webSocketMessage`/`webSocketClose` hand back the
- * transport socket, so any per-socket `WeakMap` memo could key on either and
- * diverge.
- *
- * These tests pin the property that replaced it, because it is invisible in
- * ordinary use: everything still works if a wrapper creeps back, just slower and
- * with the identity split silently restored.
- *
- * The `getSockets` handle memo these tests used to cover is gone with the
- * wrapper. It existed only to avoid re-mapping N sockets to N wrappers per
- * broadcast; with nothing to map, `getSockets` reads through to the runtime,
- * which is both cheaper and impossible to serve stale.
+ * **The runtime socket IS the `SocketHandle`.** A wrapper would still work, but it splits identity:
+ * `webSocketMessage`/`webSocketClose` hand back the transport socket, so a per-socket `WeakMap` memo keyed
+ * on the wrapper would diverge from one keyed on the socket.
  */
 
-/** A hibernatable-socket double: the surface the host adapter touches. */
-class FakeSocket {
-    private attachment: unknown;
-
-    // eslint-disable-next-line class-methods-use-this -- socket double: the adapter only needs the method to exist
-    public close(): void {}
-
-    public deserializeAttachment(): unknown {
-        return this.attachment;
-    }
-
-    // eslint-disable-next-line class-methods-use-this -- socket double: the adapter only needs the method to exist
-    public send(): void {}
-
-    public serializeAttachment(value: unknown): void {
-        this.attachment = value;
-    }
-}
-
 /** A `DurableObjectState` double whose live socket set the test controls. */
-const stateWith = (live: FakeSocket[]) => {
-    const tags = new Map<FakeSocket, string[]>();
+const stateWith = (live: object[]) => {
+    const tags = new Map<object, string[]>();
 
     return {
-        acceptWebSocket(socket: FakeSocket, socketTags?: string[]) {
+        acceptWebSocket(socket: object, socketTags?: string[]) {
             tags.set(socket, socketTags ?? []);
             live.push(socket);
         },
-        getTags: (socket: FakeSocket) => tags.get(socket) ?? [],
+        getTags: (socket: object) => tags.get(socket) ?? [],
         // A FRESH array each call, the way workerd behaves.
         getWebSockets: (tag?: string) => (tag === undefined ? [...live] : live.filter((s) => (tags.get(s) ?? []).includes(tag))),
     };
@@ -61,9 +29,9 @@ describe("createSocketHost socket identity", () => {
     it("hands back the transport socket itself, not a wrapper", () => {
         expect.assertions(3);
 
-        const live: FakeSocket[] = [];
+        const live: object[] = [];
         const host = createSocketHost(stateWith(live) as never);
-        const socket = new FakeSocket();
+        const socket = {};
 
         const handle = host.accept(socket);
 
@@ -75,31 +43,13 @@ describe("createSocketHost socket identity", () => {
         expect(host.handleFor(socket)).toBe(socket);
     });
 
-    it("gives enumeration and the runtime's own callbacks one identity", () => {
-        expect.assertions(1);
-
-        const live: FakeSocket[] = [];
-        const host = createSocketHost(stateWith(live) as never);
-        const socket = new FakeSocket();
-
-        host.accept(socket);
-
-        const resolved = host.handleFor(socket);
-
-        // `webSocketMessage` receives the transport socket; fan-out iterates
-        // `getSockets()`. When those were different objects, a per-socket memo
-        // keyed on one could not see writes made through the other — the bug
-        // `handleFor` existed to paper over.
-        expect(resolved !== undefined && host.getSockets().includes(resolved)).toBe(true);
-    });
-
     it("keeps a socket's id stable across calls and across a wake", () => {
         expect.assertions(2);
 
-        const live: FakeSocket[] = [];
+        const live: object[] = [];
         const state = stateWith(live);
         const host = createSocketHost(state as never);
-        const socket = new FakeSocket();
+        const socket = {};
 
         const handle = host.accept(socket);
         const id = host.idFor(handle);
@@ -117,11 +67,11 @@ describe("createSocketHost getSockets", () => {
     it("reads through to the runtime's live set", () => {
         expect.assertions(3);
 
-        const live: FakeSocket[] = [];
+        const live: object[] = [];
         const host = createSocketHost(stateWith(live) as never);
 
-        host.accept(new FakeSocket());
-        host.accept(new FakeSocket());
+        host.accept({});
+        host.accept({});
 
         expect(host.getSockets()).toHaveLength(2);
 
@@ -132,7 +82,7 @@ describe("createSocketHost getSockets", () => {
 
         expect(host.getSockets()).toHaveLength(1);
 
-        host.accept(new FakeSocket());
+        host.accept({});
 
         expect(host.getSockets()).toHaveLength(2);
     });
@@ -140,11 +90,11 @@ describe("createSocketHost getSockets", () => {
     it("returns exactly the sockets carrying a tag", () => {
         expect.assertions(3);
 
-        const live: FakeSocket[] = [];
+        const live: object[] = [];
         const host = createSocketHost(stateWith(live) as never);
 
-        const a = host.accept(new FakeSocket(), undefined, ["room-a"]);
-        const b = host.accept(new FakeSocket(), undefined, ["room-b"]);
+        const a = host.accept({}, undefined, ["room-a"]);
+        const b = host.accept({}, undefined, ["room-b"]);
 
         // Asserted by IDENTITY, not by count: both tags hold exactly one socket,
         // so a host that crossed them returns the right LENGTH and the wrong
@@ -159,7 +109,7 @@ describe("createSocketHost handleFor ownership", () => {
     it("resolves a socket accepted before this wake without scanning the socket set", () => {
         expect.assertions(3);
 
-        const live: FakeSocket[] = [];
+        const live: object[] = [];
         const base = stateWith(live);
         let scans = 0;
         const state = {
@@ -171,7 +121,7 @@ describe("createSocketHost handleFor ownership", () => {
             },
         };
 
-        const accepted = new FakeSocket();
+        const accepted = {};
 
         // Accept through one host, then resolve through a FRESH one. That is the
         // hibernation wake: a new isolate and a socket the runtime hands straight
@@ -190,13 +140,13 @@ describe("createSocketHost handleFor ownership", () => {
         // A socket this host never accepted is still refused. Now that the handle
         // and the socket are one object, refusing is the only thing standing
         // between a foreign socket and being treated as a subscriber.
-        expect(afterWake.handleFor(new FakeSocket())).toBeUndefined();
+        expect(afterWake.handleFor({})).toBeUndefined();
     });
 
     it("scans at most once for a socket that is not ours", () => {
         expect.assertions(3);
 
-        const live: FakeSocket[] = [];
+        const live: object[] = [];
         const base = stateWith(live);
         let scans = 0;
         const state = {
@@ -209,9 +159,9 @@ describe("createSocketHost handleFor ownership", () => {
         };
         const host = createSocketHost(state as never);
 
-        host.accept(new FakeSocket());
+        host.accept({});
 
-        const stranger = new FakeSocket();
+        const stranger = {};
 
         scans = 0;
 
@@ -226,9 +176,9 @@ describe("createSocketHost handleFor ownership", () => {
     it("lets a later accept win over a cached negative", () => {
         expect.assertions(2);
 
-        const live: FakeSocket[] = [];
+        const live: object[] = [];
         const host = createSocketHost(stateWith(live) as never);
-        const socket = new FakeSocket();
+        const socket = {};
 
         expect(host.handleFor(socket)).toBeUndefined();
 
@@ -242,9 +192,9 @@ describe("createSocketHost handleFor ownership", () => {
     it("does not let an id lookup launder a foreign socket into ownership", () => {
         expect.assertions(3);
 
-        const live: FakeSocket[] = [];
+        const live: object[] = [];
         const host = createSocketHost(stateWith(live) as never);
-        const stranger = new FakeSocket();
+        const stranger = {};
 
         expect(host.handleFor(stranger)).toBeUndefined();
 
@@ -265,22 +215,22 @@ describe("createSocketHost handleFor ownership", () => {
         // case (no id tag, no fallbackIds entry), so two callers holding the
         // same unowned socket disagreed about its identity — three behaviours
         // for one call, per the SocketHost.idFor contract this now honours.
-        const live: FakeSocket[] = [];
+        const live: object[] = [];
         const host = createSocketHost(stateWith(live) as never);
-        const stranger = new FakeSocket();
+        const stranger = {};
 
-        const first = host.idFor(stranger);
-        const second = host.idFor(stranger);
+        const first = host.idFor(stranger as never);
+        const second = host.idFor(stranger as never);
 
         expect(second).toBe(first);
         // A DIFFERENT unowned socket must not collide with the first one's id.
-        expect(host.idFor(new FakeSocket())).not.toBe(first);
+        expect(host.idFor({} as never)).not.toBe(first);
     });
 
     it("answers ownership for a stream of unknown sockets without re-walking per call", () => {
         expect.assertions(23);
 
-        const live: FakeSocket[] = [];
+        const live: object[] = [];
         let iterations = 0;
         // The runtime's array, instrumented: building the membership set iterates
         // it, so a count of 1 across many lookups is the memo doing its job.
@@ -297,7 +247,7 @@ describe("createSocketHost handleFor ownership", () => {
 
         // Seeded directly, never through `accept` — the case this fallback exists
         // for, and the only one that reaches it.
-        const seeded = new FakeSocket();
+        const seeded = {};
 
         live.push(seeded);
 
@@ -309,14 +259,14 @@ describe("createSocketHost handleFor ownership", () => {
         // the socket array here turned a question about ONE socket into
         // O(live sockets) per message.
         for (let index = 0; index < 20; index += 1) {
-            expect(host.handleFor(new FakeSocket())).toBeUndefined();
+            expect(host.handleFor({})).toBeUndefined();
         }
 
         expect(iterations).toBe(1);
 
         // A socket that joins later still resolves: the length change invalidates
         // the membership memo.
-        const joined = new FakeSocket();
+        const joined = {};
 
         live.push(joined);
 

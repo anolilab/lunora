@@ -13,7 +13,7 @@ import {
     SIGNING_KEY_VARIABLE,
 } from "../../../../../shared/service-call-token";
 import type { CommandHandler } from "../../util/command";
-import { defineHandler } from "../../util/command";
+import { defineHandler, failure } from "../../util/command";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
@@ -37,8 +37,6 @@ interface ServicesCommandOptions {
     logger: Logger;
     now?: () => Date;
     output?: string;
-    /** Makes the key id unique within a day. Injectable so a test does not depend on chance. */
-    randomSuffix?: () => string;
     subcommand: string | undefined;
 }
 
@@ -56,12 +54,6 @@ interface ServicesCommandResult {
     error?: string;
     result?: ServiceKeyPairResult;
 }
-
-const failure = (logger: Logger, error: string, code: number): ServicesCommandResult => {
-    logger.error(error);
-
-    return { code, error };
-};
 
 /**
  * The default key id: the day it was made and four random hex digits. Not the month alone: a callee holding two keys under one
@@ -134,7 +126,7 @@ const runServicesCommand = async (options: ServicesCommandOptions): Promise<Serv
         );
     }
 
-    const kid = options.kid ?? defaultKeyId((options.now ?? ((): Date => new Date()))(), (options.randomSuffix ?? randomHex)());
+    const kid = options.kid ?? defaultKeyId((options.now ?? ((): Date => new Date()))(), randomHex());
 
     if (!KEY_ID_PATTERN.test(kid)) {
         return failure(logger, `--kid must be 1 to 64 letters, digits, dots, dashes or underscores (got ${kid})`, EXIT_CODE.USAGE);

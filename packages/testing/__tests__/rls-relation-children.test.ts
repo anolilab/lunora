@@ -6,18 +6,15 @@
  * resolver against the unwrapped writer, so neither the guard nor a fake writer
  * sees it — this runs the real engine.
  */
-import type { Middleware, Policy } from "@lunora/server";
-import { definePolicies, definePolicy, defineSchema, defineTable, initLunora, mask, rls, v } from "@lunora/server";
+import type { Middleware } from "@lunora/server";
+import { definePolicies, definePolicy, defineSchema, defineTable, initLunora, mask, v } from "@lunora/server";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { lunoraTest } from "../src/index";
 import trackHarnesses from "./harness-tracker";
+import rlsForTest from "./rls-for-test";
 
 const { mutation, query } = initLunora.dataModel().create();
-
-/** See `rls-enforcement.test.ts`: the raw builder types `ctx.db` nominally, so the middleware is cast once here. */
-const rlsForTest = <Context>(policies: ReadonlyArray<Policy<Context>>): Middleware<any, any> =>
-    (rls as unknown as (p: ReadonlyArray<Policy<Context>>) => Middleware<any, any>)(policies);
 
 const schema = defineSchema({
     audit: defineTable({ note: v.string(), postId: v.string() })

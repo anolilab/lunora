@@ -79,14 +79,6 @@ describe("discoverMaskMetadata", () => {
         expect(columns).toContainEqual({ column: "phone", strategy: "custom", table: "users" });
     });
 
-    it("maps a function strategy to `custom` (the closure is never read)", () => {
-        expect.assertions(1);
-
-        const { columns } = discoverMaskMetadata(project, join(workdir, "lunora"));
-
-        expect(columns.find((column) => column.column === "phone")?.strategy).toBe("custom");
-    });
-
     it("dedupes by (table, column) with the first declaration's strategy winning", () => {
         expect.assertions(2);
 
@@ -230,17 +222,10 @@ describe("discoverMaskHasNonLiteralPolicy", () => {
         expect(discoverMaskHasNonLiteralPolicy(project, join(workdir, "lunora"))).toBe(false);
     });
 
-    it("is false for a nested custom-strategy object at the column value (NOT a fail-open — a spread there is inside the strategy value, not a table/column key)", () => {
+    it("is false for a spread inside a custom-strategy value", () => {
         expect.assertions(1);
 
-        // Regression: `objectLiteralHasUnnameableMember` originally recursed
-        // unboundedly into every nested object literal, so a THIRD level here
-        // (the strategy value itself, e.g. `{ kind: "custom", ...opts }`) was
-        // wrongly treated the same as an unnameable table/column key. Every
-        // table and column key in this call is a fully literal, fully
-        // enumerable string — `strategyOf` labels the "ssn" column "custom"
-        // without ever needing to look inside its value — so this must stay
-        // `false`, matching `extractMaskColumns`'s exact two-level walk.
+        // A spread inside a strategy value is not a table or column key, so nothing is unnameable.
         writeFileSync(
             join(workdir, "lunora", "users.ts"),
             `${PREAMBLE}

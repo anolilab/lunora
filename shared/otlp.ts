@@ -114,18 +114,6 @@ const hexSlice = (buffer: Uint8Array, start: number, bytes: number): string => {
  * no work, and it is per-isolate like every other module-level value here.
  */
 const otlpRandomHex = (bytes: number): string => {
-    // An id larger than the pool can never be served from it — refilling would
-    // still leave the read running off the end and splice "undefined" into the
-    // hex. No caller asks for more than 16, but that failure would be silent and
-    // on the wire, so draw an oversized id directly instead of trusting callers.
-    if (bytes > POOL_BYTES) {
-        const buffer = new Uint8Array(bytes);
-
-        crypto.getRandomValues(buffer);
-
-        return hexSlice(buffer, 0, bytes);
-    }
-
     if (poolOffset + bytes > POOL_BYTES) {
         crypto.getRandomValues(randomPool);
         poolOffset = 0;
@@ -358,11 +346,7 @@ const LUNORA_ATTR: Readonly<{
  * callers don't duplicate the merge logic.
  */
 const buildResourceAttributes = (serviceName: string, extra?: Record<string, OtlpAttributeValue>): OtlpAttribute[] => {
-    const merged: Record<string, OtlpAttributeValue> = { "service.name": serviceName };
-
-    for (const [key, value] of Object.entries(extra ?? {})) {
-        merged[key] = value;
-    }
+    const merged: Record<string, OtlpAttributeValue> = Object.assign({ "service.name": serviceName }, extra);
 
     return Object.entries(merged).map(([key, value]) => encodeAttribute(key, value));
 };

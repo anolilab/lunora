@@ -510,7 +510,7 @@ describe("hyperdrive on deploy", () => {
         });
 
         it("names the config after the environment's Worker, so staging and production never share one", async () => {
-            expect.assertions(2);
+            expect.assertions(1);
 
             writeWrangler({
                 env: {
@@ -538,7 +538,6 @@ describe("hyperdrive on deploy", () => {
             }
 
             expect(names).toStrictEqual(["app-staging-hyperdrive", "app-prod-hyperdrive"]);
-            expect(new Set(names).size).toBe(2);
         });
 
         it("refuses to reuse a config of the same name that reaches another database", async () => {
@@ -1046,9 +1045,6 @@ describe("hyperdrive on deploy", () => {
             expect(result).toContain("deploy blocked");
             expect(errors.join(" ")).toContain("LUNORA_HYPERDRIVE_URL");
             expect(fetchStub).not.toHaveBeenCalled();
-
-            vi.unstubAllGlobals();
-            vi.unstubAllEnvs();
         });
 
         it("creates nothing in the check phase even when everything is in place", async () => {
@@ -1068,9 +1064,6 @@ describe("hyperdrive on deploy", () => {
             expect(result).toBeUndefined();
             expect(fetchStub).not.toHaveBeenCalled();
             expect(readWrangler().hyperdrive[0]?.id).toBe(HYPERDRIVE_PLACEHOLDER_ID);
-
-            vi.unstubAllGlobals();
-            vi.unstubAllEnvs();
         });
 
         it("has a dry run warn about a missing connection string, so a build needs no production secrets, without any API call", async () => {
@@ -1090,9 +1083,6 @@ describe("hyperdrive on deploy", () => {
             expect(errors).toStrictEqual([]);
             expect(fetchStub).not.toHaveBeenCalled();
             expect(messages.join(" ")).toContain("LUNORA_HYPERDRIVE_URL");
-
-            vi.unstubAllGlobals();
-            vi.unstubAllEnvs();
         });
 
         it("makes no API call or file change on a dry run that has everything a real deploy needs", async () => {
@@ -1111,28 +1101,6 @@ describe("hyperdrive on deploy", () => {
 
             expect(result).toBeUndefined();
             expect(fetchStub).not.toHaveBeenCalled();
-            expect(readWrangler().hyperdrive[0]?.id).toBe(HYPERDRIVE_PLACEHOLDER_ID);
-
-            vi.unstubAllGlobals();
-            vi.unstubAllEnvs();
-        });
-
-        it("lets a dry run through, creating nothing, once the connection string and credentials are there", async () => {
-            expect.assertions(3);
-
-            writeWrangler({ hyperdrive: [{ binding: "HYPERDRIVE", id: HYPERDRIVE_PLACEHOLDER_ID }] });
-
-            const api = hyperdriveApi([]);
-            const result = await provisionHyperdrive({
-                cwd: root,
-                dryRun: true,
-                environment: { ...CREDENTIALS, [URL_VARIABLE]: "postgres://u:p@h/db" },
-                fetch: api,
-                logger: recordingLogger().logger,
-            });
-
-            expect(result).toBeUndefined();
-            expect(api).not.toHaveBeenCalled();
             expect(readWrangler().hyperdrive[0]?.id).toBe(HYPERDRIVE_PLACEHOLDER_ID);
         });
 
@@ -1186,8 +1154,6 @@ describe("hyperdrive on deploy", () => {
             await expect(provisionDeployHyperdrive(root, { logger: recordingLogger().logger }, "deploy", "cloudflare")).resolves.toContain(
                 "LUNORA_HYPERDRIVE_URL",
             );
-
-            vi.unstubAllEnvs();
         });
     });
 });

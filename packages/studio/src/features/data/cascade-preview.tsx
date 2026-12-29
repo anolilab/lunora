@@ -177,11 +177,8 @@ const fetchRelatedRows = async (
 ): Promise<{ capNote: string | undefined; countFailed: boolean; rowCount: number; rowIds: string[] }> => {
     try {
         const page = await readPage(table, column, rowId);
-        // One pass: `.map().filter(Boolean)` walked the page twice and, worse, did
-        // not narrow away the empty ids — `flatMap` does both.
         const rowIds = page.rows.flatMap((r) => extractRowId(r) || []).slice(0, MAX_ROWS_PER_TABLE);
-        // This read runs the COUNT (no `skipCount`), so `total` is present; the
-        // `?? 0` only satisfies the now-optional `TablePage.total` type.
+        // This read runs the COUNT, so `total` is present; `?? 0` only satisfies its optional type.
         const total = page.total ?? 0;
         const capNote = total > MAX_ROWS_PER_TABLE ? `showing first ${MAX_ROWS_PER_TABLE.toString()} of ${total.toString()}` : undefined;
 
@@ -281,26 +278,6 @@ const CascadePreviewDialog = ({ onClose, onConfirm, readPage, rowId, schema, tab
                 setError(null);
 
                 const cascadeMap = buildCascadeMap(schema);
-                const hasRelations = (cascadeMap.get(table) ?? []).length > 0;
-
-                if (!hasRelations) {
-                    if (!cancelled) {
-                        setRootNode({
-                            capNote: undefined,
-                            children: [],
-                            countFailed: false,
-                            isRestrict: false,
-                            relation: undefined,
-                            rowCount: 1,
-                            rowIds: [rowId],
-                            table,
-                        });
-                        setLoading(false);
-                    }
-
-                    return;
-                }
-
                 const node = await resolveCascadeNode(table, rowId, undefined, cascadeMap, new Set<string>(), 0, readPage);
 
                 if (!cancelled) {

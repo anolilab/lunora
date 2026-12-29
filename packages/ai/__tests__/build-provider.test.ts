@@ -75,16 +75,6 @@ describe("provider construction from a binding", () => {
         expect(createAI.mock.calls[0]?.[0]).toStrictEqual({ binding: expect.anything(), gateway: undefined });
     });
 
-    it("hands a model without binding.run options the real binding object", async () => {
-        expect.assertions(1);
-
-        const binding = fakeBinding();
-
-        await build({ binding });
-
-        expect(createAI.mock.calls[0]?.[0]?.binding).toBe(binding);
-    });
-
     it("builds a rejectIfBusy model's provider once across calls", async () => {
         expect.assertions(1);
 

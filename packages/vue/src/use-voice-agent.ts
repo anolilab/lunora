@@ -2,32 +2,11 @@ import type { FunctionReference } from "@lunora/client";
 import type { MaybeRefOrGetter, Ref } from "vue";
 import { onScopeDispose, ref, toValue } from "vue";
 
+import type { CreateMicrophone, CreateSpeaker, VoiceAudioFormat, VoiceMicrophone, VoiceSpeaker } from "../../../shared/voice-audio";
+import { createBrowserMicrophone, createBrowserSpeaker } from "../../../shared/voice-audio";
+import type { VoiceClientFrame, VoiceServerFrame } from "../../../shared/voice-socket";
 import { agentNameFromReference, voiceCloseError, voiceSocketUrl, watchVoiceIdentity } from "../../../shared/voice-socket";
 import { useLunora } from "./lunora-provider";
-import type { CreateMicrophone, CreateSpeaker, VoiceAudioFormat, VoiceMicrophone, VoiceSpeaker } from "./voice-audio";
-import { createBrowserMicrophone, createBrowserSpeaker } from "./voice-audio";
-
-/**
- * A server-to-client control frame (JSON). Client-safe mirror of
- * `@lunora/agent`'s `VoiceServerFrame`. Audio never rides these frames — it
- * arrives as separate binary WebSocket messages.
- */
-type VoiceServerFrame =
-    | { audioFormat: VoiceAudioFormat; type: "ready" }
-    | { message: string; type: "error" }
-    | { text: string; type: "assistant_delta" }
-    | { text: string; type: "assistant_done" }
-    | { text: string; type: "user_transcript" }
-    | { type: "assistant_discarded" }
-    | { type: "interrupted" };
-
-/**
- * A client-to-server control frame (JSON). Client-safe mirror of
- * `@lunora/agent`'s `VoiceClientFrame`. `text` submits a typed turn (no audio);
- * `commit` closes the current spoken utterance; `interrupt` barges in on an
- * in-flight assistant turn.
- */
-type VoiceClientFrame = { text: string; type: "text" } | { type: "commit" } | { type: "interrupt" };
 
 /**
  * The `agents.<name>Voice` reference codegen emits for a voice-enabled agent — a
@@ -156,9 +135,7 @@ interface VoiceConnection {
  * and mirrors the call lifecycle (`status`, `transcript`, `interimTranscript`,
  * `audioLevel`) to Vue refs. Pass the generated `api.agents.<name>Voice`
  * reference (never a string), matching `useAgentChat`'s reference-passing style.
- * The Vue counterpart to React's `useVoiceAgent`, re-expressed with refs; the
- * per-call connection lives in a closure variable (a composable runs once per
- * component, so no `ref`-of-ref indirection is needed).
+ * The Vue counterpart to React's `useVoiceAgent`, re-expressed with refs.
  *
  * v1 transport is plain binary WebSocket frames with push-to-talk / silence-timer
  * turn detection and client-side RMS barge-in. The heavy Web Audio capture and
@@ -188,8 +165,7 @@ const useVoiceAgent = (options: UseVoiceAgentOptions): UseVoiceAgentResult => {
     const isMuted = ref(false);
     const error = ref<Error | undefined>(undefined);
 
-    // The live per-call connection (React's `connectionRef.current`) and the
-    // "start in flight" guard (React's `startingRef.current`) — plain closure
+    // The live per-call connection and the "start in flight" guard are plain closure
     // variables, since a composable body runs once per component instance.
     let current: VoiceConnection | undefined;
     let starting = false;
@@ -548,5 +524,5 @@ const useVoiceAgent = (options: UseVoiceAgentOptions): UseVoiceAgentResult => {
 };
 
 export type { UseVoiceAgentOptions, UseVoiceAgentResult, VoiceReference, VoiceStatus };
-export type { VoiceAudioFormat } from "./voice-audio";
+export type { VoiceAudioFormat } from "../../../shared/voice-audio";
 export { useVoiceAgent };

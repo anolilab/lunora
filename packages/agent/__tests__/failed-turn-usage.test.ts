@@ -24,18 +24,18 @@ const failingModel = (): MockLanguageModelV4 =>
 
 const billedUsage = { inputTokens: 2, outputTokens: 1, status: "complete", totalTokens: 3 };
 
+const failureOf = (promise: Promise<unknown>): Promise<unknown> =>
+    promise.then(
+        () => undefined,
+        (error: unknown) => error,
+    );
+
 describe("the usage a failed model turn carries", () => {
     it("is attached to the error a non-streamed turn fails with", async () => {
         expect.assertions(2);
 
         const agent = defineAgent({ model: failingModel() });
-        const failure: unknown = await createAgentGenerate(
-            agent,
-            {},
-        )({ messages: [{ content: "hi", role: "user" }] }).then(
-            () => undefined,
-            (error: unknown) => error,
-        );
+        const failure: unknown = await failureOf(createAgentGenerate(agent, {})({ messages: [{ content: "hi", role: "user" }] }));
 
         expect(failure).toBeInstanceOf(Error);
         expect(usageOfFailedTurn(failure)).toStrictEqual(billedUsage);
@@ -44,14 +44,13 @@ describe("the usage a failed model turn carries", () => {
     it("is attached to the error a maintenance call fails with, so a failed compaction is counted too", async () => {
         expect.assertions(1);
 
-        const failure: unknown = await createCompact()({
-            env: {},
-            messages: [{ content: "older", role: "user" }],
-            model: failingModel(),
-            previousSummary: undefined,
-        }).then(
-            () => undefined,
-            (error: unknown) => error,
+        const failure: unknown = await failureOf(
+            createCompact()({
+                env: {},
+                messages: [{ content: "older", role: "user" }],
+                model: failingModel(),
+                previousSummary: undefined,
+            }),
         );
 
         expect(usageOfFailedTurn(failure)).toStrictEqual(billedUsage);
@@ -60,14 +59,8 @@ describe("the usage a failed model turn carries", () => {
     it("is attached to the error the episode and graph extractions fail with", async () => {
         expect.assertions(2);
 
-        const episode: unknown = await createEpisodeExtract()({ assistantText: "a", env: {}, model: failingModel(), userInput: "q" }).then(
-            () => undefined,
-            (error: unknown) => error,
-        );
-        const graph: unknown = await createGraphExtract()({ assistantText: "a", env: {}, model: failingModel(), userInput: "q" }).then(
-            () => undefined,
-            (error: unknown) => error,
-        );
+        const episode: unknown = await failureOf(createEpisodeExtract()({ assistantText: "a", env: {}, model: failingModel(), userInput: "q" }));
+        const graph: unknown = await failureOf(createGraphExtract()({ assistantText: "a", env: {}, model: failingModel(), userInput: "q" }));
 
         expect(usageOfFailedTurn(episode)).toStrictEqual(billedUsage);
         expect(usageOfFailedTurn(graph)).toStrictEqual(billedUsage);
@@ -83,12 +76,6 @@ describe("a provider error finish that reports only part of its usage", () => {
     const inputOnly = { inputTokens: { cacheRead: undefined, cacheWrite: undefined, noCache: 2, total: 2 } };
     const outputOnly = { outputTokens: { reasoning: undefined, text: 1, total: 1 } };
     const finish = { raw: "length", unified: "error" } as const;
-
-    const failureOf = (promise: Promise<unknown>): Promise<unknown> =>
-        promise.then(
-            () => undefined,
-            (error: unknown) => error,
-        );
 
     const expectProviderFailure = (failure: unknown): void => {
         expect(failure).toBeInstanceOf(Error);

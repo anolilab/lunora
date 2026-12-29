@@ -1,13 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { ExecutionContextLike, KvIntrospector } from "../src/create-worker";
-import { createWorker } from "../src/create-worker";
+import type { KvIntrospector } from "../src/create-worker";
+import { createWorker, NOOP_EXECUTION_CONTEXT as fakeContext } from "../src/create-worker";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
-
-const fakeContext: ExecutionContextLike = {
-    passThroughOnException: () => undefined,
-    waitUntil: () => undefined,
-};
 
 const noopNamespace: ShardNamespaceLike = {
     get: () => {

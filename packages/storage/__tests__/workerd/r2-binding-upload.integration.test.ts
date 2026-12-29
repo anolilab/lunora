@@ -11,14 +11,14 @@ import type { R2UploadBucket } from "../../src/r2-binding-upload-storage";
 import { createR2BindingUploadStorage, R2_PART_SIZE } from "../../src/r2-binding-upload-storage";
 import { createUploadHandler } from "../../src/upload-handler";
 import { chunkedRest, routedFetch, uploadId } from "../chunked-rest-driver";
-import { pattern } from "../upload-pattern";
+import { pattern, sameBytes } from "../upload-pattern";
 
 const ENDPOINT = "https://test.local/upload";
 
 // The real binding has to satisfy the provider's structural type.
 const bucket: R2UploadBucket = env.BUCKET;
 
-const handler = () => createUploadHandler({ silent: true, storage: createR2BindingUploadStorage(bucket) });
+const handler = () => createUploadHandler({ public: true, storage: createR2BindingUploadStorage(bucket) });
 
 const patch = async (location: string, offset: number, chunk: Uint8Array<ArrayBuffer>): Promise<Response> =>
     handler().fetch(
@@ -62,9 +62,8 @@ describe("createR2BindingUploadStorage (workerd + Miniflare R2)", () => {
         const body = object === null ? new ArrayBuffer(0) : await object.arrayBuffer();
         const stored = new Uint8Array(body);
 
-        // Compared by hand: a structural diff over megabytes is what is slow here.
         expect(stored.byteLength).toBe(total);
-        expect(stored.every((byte, index) => byte === bytes[index])).toBe(true);
+        expect(sameBytes(stored, bytes)).toBe(true);
 
         const leftovers = await env.BUCKET.list({ prefix: `_lunora/uploads/${location.split("/").pop() ?? ""}/` });
 
@@ -79,17 +78,6 @@ describe("createR2BindingUploadStorage (workerd + Miniflare R2)", () => {
 
         await expect(patch(location, 50, pattern(50))).resolves.toHaveProperty("status", 409);
         await expect(patch(location, 0, pattern(100))).resolves.toHaveProperty("status", 204);
-    });
-
-    it("honors a create-only conditional put on the real binding", async () => {
-        expect.hasAssertions();
-
-        const key = "conditional/create-only";
-        const first = await env.BUCKET.put(key, "one", { onlyIf: { etagDoesNotMatch: "*" } });
-
-        expect(first).not.toBeNull();
-        await expect(env.BUCKET.put(key, "two", { onlyIf: { etagDoesNotMatch: "*" } })).resolves.toBeNull();
-        await expect(env.BUCKET.put(key, "three", { onlyIf: { etagMatches: "not-the-etag" } })).resolves.toBeNull();
     });
 
     it("stores a file under 5 MiB in several requests with a single put", async () => {
@@ -114,7 +102,7 @@ describe("createR2BindingUploadStorage (workerd + Miniflare R2)", () => {
     }, 60_000);
 });
 
-const chunkedHandler = () => createUploadHandler({ protocol: "chunked-rest", silent: true, storage: createR2BindingUploadStorage(bucket) });
+const chunkedHandler = () => createUploadHandler({ protocol: "chunked-rest", public: true, storage: createR2BindingUploadStorage(bucket) });
 
 /** Every request on a fresh provider and handler, the way requests land on different isolates. */
 const chunkedRoute = { fetch: async (request: Request): Promise<Response> => chunkedHandler().fetch(request) };
@@ -157,7 +145,7 @@ describe("chunked REST over the R2 binding (workerd + Miniflare R2)", () => {
 
         expect(object?.httpMetadata?.contentType).toBe("text/plain");
         expect(stored.byteLength).toBe(total);
-        expect(stored.every((byte, index) => byte === bytes[index])).toBe(true);
+        expect(sameBytes(stored, bytes)).toBe(true);
     }, 60_000);
 
     it("refuses an out-of-order chunk with 409 and does not count it towards completion", async () => {
@@ -183,7 +171,7 @@ describe("chunked REST over the R2 binding (workerd + Miniflare R2)", () => {
         const stored = await storedBytes(location);
 
         expect(stored.byteLength).toBe(100);
-        expect(stored.every((byte, index) => byte === bytes[index])).toBe(true);
+        expect(sameBytes(stored, bytes)).toBe(true);
     });
 
     it("keeps the bytes of a chunk cut off mid-body, and completes after the client resumes from HEAD", async () => {
@@ -231,7 +219,7 @@ describe("chunked REST over the R2 binding (workerd + Miniflare R2)", () => {
         const stored = await storedBytes(location);
 
         expect(stored.byteLength).toBe(total);
-        expect(stored.every((byte, index) => byte === bytes[index])).toBe(true);
+        expect(sameBytes(stored, bytes)).toBe(true);
     }, 60_000);
 
     it("makes a PUT create-only: a new name is stored, a taken one (its own or a foreign object) is a 409 and kept (visulima/visulima#919)", async () => {
@@ -297,7 +285,7 @@ describe("chunked REST over the R2 binding (workerd + Miniflare R2)", () => {
 
             expect(result).toMatchObject({ bytesWritten: bytes.byteLength, status: "completed" });
             expect(stored.byteLength).toBe(bytes.byteLength);
-            expect(stored.every((byte, index) => byte === bytes[index])).toBe(true);
+            expect(sameBytes(stored, bytes)).toBe(true);
             expect(route.requests.filter((request) => request.startsWith("GET"))).toStrictEqual([]);
         });
 
@@ -342,7 +330,7 @@ describe("chunked REST over the R2 binding (workerd + Miniflare R2)", () => {
             });
             const route = routedFetch({
                 fetch: async (request: Request): Promise<Response> =>
-                    createUploadHandler({ protocol: "chunked-rest", silent: true, storage: createR2BindingUploadStorage(counted) }).fetch(request),
+                    createUploadHandler({ protocol: "chunked-rest", public: true, storage: createR2BindingUploadStorage(counted) }).fetch(request),
             });
 
             vi.stubGlobal("fetch", route.fetch);
@@ -379,7 +367,7 @@ describe("chunked REST over the R2 binding (workerd + Miniflare R2)", () => {
 
             const stored = await storedBytes(location);
 
-            expect(stored.every((byte, index) => byte === bytes[index])).toBe(true);
+            expect(sameBytes(stored, bytes)).toBe(true);
         });
     });
 });

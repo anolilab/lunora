@@ -294,21 +294,18 @@ describe(createEmailOtpController, () => {
         const { context, nav, onSessionChange } = makeContext(client);
         const controller = createEmailOtpController(context);
 
-        // Step 1: bad email is rejected before sending.
         controller.actions.setEmail("nope");
         await controller.actions.sendCode();
 
         expect(controller.getState().step).toBe("request");
         expect(controller.getState().email.error).toBeDefined();
 
-        // Step 1: valid email advances to verify.
         controller.actions.setEmail("a@b.co");
         await controller.actions.sendCode();
 
         expect(controller.getState().step).toBe("verify");
         expect(client.emailOtp.sendVerificationOtp as ReturnType<typeof vi.fn>).toHaveBeenCalledWith({ email: "a@b.co", type: "sign-in" });
 
-        // Step 2: verify signs in.
         controller.actions.setCode("123456");
         await controller.actions.verify();
 
@@ -458,8 +455,7 @@ describe("callbackURL carries ?redirectTo=", () => {
 
 /**
  * better-auth resolves HTTP failures as `{ data: null, error }` rather than
- * throwing, so a 5xx from `/get-session` used to be indistinguishable from
- * "signed out" everywhere the response wasn't `assertOk`-guarded.
+ * throwing, so a 5xx from `/get-session` must not read as "signed out".
  */
 describe("errored getSession is an error, not signed-out", () => {
     const erroredSession = (): ReturnType<typeof vi.fn> => vi.fn(() => fail("boom"));
@@ -540,8 +536,7 @@ describe("errored getSession is an error, not signed-out", () => {
             }
         });
 
-        // The errored read reaches the form engine's error path (it used to be
-        // swallowed into `{ email: "" }`), and no field is marked seeded.
+        // The errored read reaches the form engine's error path, and no field is marked seeded.
         expect(onError).toHaveBeenCalledTimes(1);
         expect(controller.getState().fields.email.value).toBe("");
     });

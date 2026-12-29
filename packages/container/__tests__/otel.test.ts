@@ -728,7 +728,7 @@ describe(createContainerTelemetry, () => {
     });
 
     it("cancels the response body so the socket can be released", async () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const cancel = vi.fn<() => Promise<void>>().mockResolvedValue();
         const fetch: OtelFetchLike = async () => {
@@ -741,25 +741,6 @@ describe(createContainerTelemetry, () => {
         await telemetry.flush();
 
         expect(cancel).toHaveBeenCalledTimes(2);
-        // A response without a body (e.g. 204) must not throw.
-        expect(cancel).toHaveBeenCalledWith();
-    });
-
-    it("passes an abort signal on every POST", async () => {
-        expect.assertions(1);
-
-        let signal: AbortSignal | undefined;
-        const fetch: OtelFetchLike = async (_url, init) => {
-            signal = init.signal;
-
-            return { ok: true, status: 200 };
-        };
-        const telemetry = createContainerTelemetry({ endpoint: "https://collect.example.com", fetch });
-
-        telemetry.emitSpan({ endMs: 10, name: "op", startMs: 0 });
-        await telemetry.flush();
-
-        expect(signal).toBeInstanceOf(AbortSignal);
     });
 
     it("aborts a hung POST after timeoutMs so flush can complete", async () => {

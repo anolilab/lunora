@@ -19,7 +19,7 @@ import { v } from "../../../values/src/v";
  * `rls-search-cases`.
  */
 interface BackendParityTarget {
-    /** `"mysql"` gets the case-folding-collation case. */
+    /** Picks the engine-specific cases. */
     engine: "mysql" | "postgres";
     /** Run raw SQL on the engine, e.g. to recreate a table the way an older build provisioned it. */
     query: (statement: string) => Promise<Record<string, unknown>[]>;
@@ -68,12 +68,6 @@ const nullCase = (target: BackendParityTarget) => async (): Promise<void> => {
 };
 
 const relaxCase = (target: BackendParityTarget) => async (): Promise<void> => {
-    if (target.engine === "mysql") {
-        expect(target.engine).toBe("mysql");
-
-        return;
-    }
-
     // Provisioned while `note` was a plain required string: its column is NOT NULL.
     await target.setup(nullablesSchema(v.string()));
 
@@ -93,12 +87,6 @@ const noteColumn = async (target: BackendParityTarget): Promise<Record<string, u
 };
 
 const mysqlNoRelaxCase = (target: BackendParityTarget) => async (): Promise<void> => {
-    if (target.engine !== "mysql") {
-        expect(target.engine).toBe("postgres");
-
-        return;
-    }
-
     // A legacy column: case-folding collation, and LONGTEXT where the current
     // DDL would declare something else. Rewriting it at startup would change how
     // it compares and rebuild the table under live traffic.
@@ -169,12 +157,6 @@ const severalWideListsCase = (target: BackendParityTarget) => async (): Promise<
 };
 
 const legacyCollationCase = (target: BackendParityTarget) => async (): Promise<void> => {
-    if (target.engine !== "mysql") {
-        expect(target.engine).toBe("postgres");
-
-        return;
-    }
-
     // Provisioned the way a table created before text columns were pinned to a
     // binary collation is: case-folding. The store compares such a column exactly,
     // so the literal `IN` and the wide one must agree with each other.
@@ -324,15 +306,23 @@ const extremesCase = (target: BackendParityTarget) => async (): Promise<void> =>
     await expect(extremes()).resolves.toStrictEqual([1, 7]);
 };
 
-const backendParityCases = (target: BackendParityTarget): [string, () => Promise<void>][] => [
+type Case = [string, () => Promise<void>];
+
+const engineCases = (target: BackendParityTarget): Case[] =>
+    target.engine === "mysql"
+        ? [
+              ["leaves such a legacy MySQL column untouched and names the ALTER to run", mysqlNoRelaxCase(target)],
+              ["matches a wide string list under the column's own collation", legacyCollationCase(target)],
+          ]
+        : [["drops NOT NULL from such a column on a table provisioned before (Postgres)", relaxCase(target)]];
+
+const backendParityCases = (target: BackendParityTarget): Case[] => [
     ["rebuilds aggregate and rank companions from more rows than one INSERT carries", backfillCase(target)],
     ["keeps min and max aggregate indexes through inserts and a patch", extremesCase(target)],
     ["stores null in a required column whose validator accepts it", nullCase(target)],
-    ["drops NOT NULL from such a column on a table provisioned before (Postgres)", relaxCase(target)],
-    ["leaves such a legacy MySQL column untouched and names the ALTER to run", mysqlNoRelaxCase(target)],
+    ...engineCases(target),
     [`runs an in / notIn list of ${String(WIDE)} values`, wideListCase(target)],
     ["keeps several wide lists in one where under the parameter cap together", severalWideListsCase(target)],
-    ["matches a wide string list under the column's own collation", legacyCollationCase(target)],
     ["refuses U+0000 only where the engine cannot store it, and never on an existing row", nulCase(target)],
 ];
 export default backendParityCases;

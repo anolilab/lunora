@@ -239,13 +239,7 @@ describe("--format pretty|json is the one machine-readable flag", () => {
         expect(calls).toHaveLength(1);
     });
 
-    /**
-     * `containers build --format json` is unsatisfiable on every machine, so it
-     * must refuse the same way on every machine. The Docker preflight used to
-     * run first, which made the SAME invocation answer exit 2 on a laptop with
-     * Docker up and exit "start Docker" in a CI runner without it — automation
-     * could not tell "fix the flag" from "provision the runner".
-     */
+    // `--format json` on a write subcommand is unsatisfiable on every machine, so it refuses the same way everywhere, before the Docker probe.
     it("containers refuses --format json on a write subcommand before probing Docker", async () => {
         expect.assertions(3);
 
@@ -287,7 +281,6 @@ describe("--format pretty|json is the one machine-readable flag", () => {
                         status: 200,
                         text: () => Promise.resolve(JSON.stringify({ result: 42 })),
                     }),
-                format: "json",
                 functionPath: "notes:list",
                 logger,
                 url: "http://localhost:8787",

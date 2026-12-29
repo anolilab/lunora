@@ -1,7 +1,16 @@
 import type { ArgsOf, FunctionReference, ReturnOf, SubscriptionError, SubscriptionErrorCallback, Unsubscribe } from "@lunora/client";
 import type { Page, PaginationResult, PaginationStatus } from "@lunora/client/pagination";
-import { applyLoadMore, classifyPageFailure, derivePaginationStatus, headPage, initialPages, isHeadPage, rebalance } from "@lunora/client/pagination";
-import { stableWireKey } from "@lunora/wire";
+import {
+    applyLoadMore,
+    buildPageArgs,
+    buildPageKey,
+    classifyPageFailure,
+    derivePaginationStatus,
+    headPage,
+    initialPages,
+    isHeadPage,
+    rebalance,
+} from "@lunora/client/pagination";
 import type { Accessor } from "solid-js";
 import { createMemo, createSignal } from "solid-js";
 
@@ -40,13 +49,8 @@ interface CreatePaginatedQueryResult<T> {
     status: Accessor<PaginationStatus>;
 }
 
-interface CreateInfiniteQueryOptions {
-    /** Page size for the first page (and the default for `fetchNextPage`). */
-    initialNumItems: number;
-    /** Called when a page subscription reports an error (also surfaced on the `error` accessor). */
-    onError?: SubscriptionErrorCallback;
-    shardKey?: string;
-}
+/** `initialNumItems` is also the default for `fetchNextPage`. */
+type CreateInfiniteQueryOptions = CreatePaginatedQueryOptions;
 
 interface CreateInfiniteQueryResult<T> {
     /** The last page subscription error, or `undefined` — see `CreatePaginatedQueryResult.error`. */
@@ -63,20 +67,6 @@ interface CreateInfiniteQueryResult<T> {
     pages: Accessor<T[][]>;
     status: Accessor<PaginationStatus>;
 }
-
-const buildPageArgs = (page: Page, baseArgs: Record<string, unknown>): Record<string, unknown> => {
-    return {
-        ...baseArgs,
-        paginationOpts: { cursor: page.lower, endCursor: page.upper, numItems: page.numItems },
-    };
-};
-
-// Key pages with the repo's canonical `stableWireKey` (keys sorted at every
-// depth, wire-typed args tokenized) rather than raw `JSON.stringify`, so two
-// structurally-equal arg records built with a different key order collapse to
-// one key instead of opening a duplicate subscription — matching the client's
-// own `SubscriptionRegistry.key`.
-const buildPageKey = (functionPath: string, pageArgs: Record<string, unknown>): string => `${functionPath}::${stableWireKey(pageArgs)}`;
 
 /**
  * SolidJS-native pagination engine shared by `createPaginatedQuery` and

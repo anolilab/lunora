@@ -1,11 +1,10 @@
 /**
- * What a call's callee is called. Three questions, kept together because they
- * were three helpers in three files with no cross references, and the discovery
- * feeders picked between them by accident:
+ * What a call's callee is called:
  *
  * - {@link calleeName} — how is it spelled? Makes no claim about origin.
  * - {@link resolvesToImportedName} — does it name X, allowing an import alias?
  * - {@link resolveCalleeKind} — which surface export is it, by import?
+ * - {@link isImportedFrom} / {@link isFactoryCallee} — is it `X` from an accepted module?
  * - {@link isServerImport} — is it that export, by import, with no fallback?
  *
  * They are not interchangeable (the signatures differ), so the question picks
@@ -71,20 +70,13 @@ const importAliases = (sourceFile: SourceFile, exportedName: string, accepts: (m
 
 /**
  * True when a callee names `expectedName` — literally, or through an import
- * alias. The middleware detectors (`isRlsCall`, `isMaskCall`) match with this.
+ * alias. The middleware detectors (RLS, mask) match with this.
  *
  * A deliberate RELAXATION of {@link resolveCalleeKind}: it matches by name
  * rather than by import origin so it keeps working when ts-morph has degraded
  * type info, where an origin check resolves to nothing and would drop every
  * policy. The cost is that `rls(...)` from anywhere counts — a pre-existing
  * trade, left alone.
- *
- * The plain text comparison alone missed `import { rls as rowLevel }`, so an
- * aliased import read as unrelated middleware: `usesRls: false`, no policies in
- * the inspector, and the dispatch lint suppressed for that target. The
- * asymmetry made it worse — `resolveCalleeKind` DOES resolve aliases, so the
- * same file's procedure classified correctly while its policy evidence
- * vanished.
  *
  * Only the ALIAS branch is gated on the module specifier; a plainly-imported
  * `rls` from any module still matches on text, as it always did. The gate is
@@ -105,6 +97,20 @@ const resolvesToImportedName = (callee: Node, expectedName: string): boolean => 
     const text = callee.getText();
 
     return text === expectedName || importAliases(callee.getSourceFile(), expectedName).has(text);
+};
+
+/**
+ * The name of a call whose callee is a BARE IDENTIFIER, or `undefined`.
+ *
+ * Unlike {@link calleeName} it does not answer for a property access
+ * (`queues.defineQueue(...)`): the handler factories that gate on it are only
+ * ever called bare, and accepting a member name would let an unrelated
+ * `x.defineQueue(...)` register as one.
+ */
+const bareCalleeName = (call: CallExpression): string | undefined => {
+    const expression = call.getExpression();
+
+    return TsNode.isIdentifier(expression) ? expression.getText() : undefined;
 };
 
 /**
@@ -160,6 +166,22 @@ const resolveCalleeKind = (identifier: Identifier): string | undefined => {
  * is reported rather than trusted. That is the safe direction.
  */
 const isServerImport = (callee: Node, exportName: string): boolean => TsNode.isIdentifier(callee) && surfaceImportNameOf(callee) === exportName;
+
+/**
+ * Whether `identifier` is `exportName` imported from a module `accepts` names. Trusts the import declaration when the
+ * checker has a symbol, so an alias counts; with no symbol (no tsconfig wired up) it falls back to the text.
+ */
+const isImportedFrom = (identifier: Identifier, exportName: string, accepts: (moduleSpecifier: string) => boolean): boolean => {
+    const symbol = identifier.getSymbol();
+
+    if (!symbol) {
+        return identifier.getText() === exportName;
+    }
+
+    const specifier = symbol.getDeclarations().find((declaration) => TsNode.isImportSpecifier(declaration));
+
+    return specifier !== undefined && accepts(specifier.getImportDeclaration().getModuleSpecifierValue()) && specifier.getNameNode().getText() === exportName;
+};
 
 /** How far a chain of re-exports through the project's own modules is followed. */
 const MAX_REEXPORT_HOPS = 4;
@@ -334,6 +356,13 @@ const namespaceMemberOf = (callee: Node, accepts: (moduleSpecifier: string) => b
 };
 
 /**
+ * Whether `callee` is the factory `exportName` of a module `accepts` names: a bare identifier ({@link isImportedFrom})
+ * or a member of a namespace import (`server.defineEnv(...)`).
+ */
+const isFactoryCallee = (callee: Node, exportName: string, accepts: (moduleSpecifier: string) => boolean): boolean =>
+    TsNode.isIdentifier(callee) ? isImportedFrom(callee, exportName, accepts) : namespaceMemberOf(callee, accepts) === exportName;
+
+/**
  * Whether `call` invokes the `@lunora/server` factory `exportName`, by its own imports only: a named import of it (an alias
  * counts) or a member of a namespace import. A re-export through the project's own module is not followed, so a wrapper a
  * project builds around the factory is not taken for it.
@@ -341,4 +370,16 @@ const namespaceMemberOf = (callee: Node, accepts: (moduleSpecifier: string) => b
 const callsServerFactory = (call: CallExpression, exportName: string): boolean =>
     callsPackageFactory(call, exportName, isServerPackageModule, { followReexports: false });
 
-export { calleeName, callsPackageFactory, callsServerFactory, importAliases, isServerImport, namespaceMemberOf, resolveCalleeKind, resolvesToImportedName };
+export {
+    bareCalleeName,
+    calleeName,
+    callsPackageFactory,
+    callsServerFactory,
+    importAliases,
+    isFactoryCallee,
+    isImportedFrom,
+    isServerImport,
+    namespaceMemberOf,
+    resolveCalleeKind,
+    resolvesToImportedName,
+};

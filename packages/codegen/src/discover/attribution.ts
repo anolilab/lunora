@@ -12,6 +12,7 @@
 import { byCodepoint, callSiteCallers } from "@lunora/advisor";
 import type {
     BindingElement,
+    CallExpression,
     FunctionDeclaration,
     Identifier,
     Node as TsNode,
@@ -24,9 +25,10 @@ import type {
 import { Node, SyntaxKind, ts, VariableDeclarationKind } from "ts-morph";
 
 import { compareCodeUnits } from "../../../../shared/compare-code-units";
+import { diagnosticAt } from "../diagnostics";
 import type { CallSiteScope, FunctionIR } from "../ir";
 import { isBindingName } from "../reserved-words";
-import { descendantsOfKind, isWriteTarget, outermostValueWrapper, unwrapExpression } from "./ast";
+import { descendantsOfKind, isWriteTarget, outermostValueWrapper, unwrapExpression, unwrapToCallExpression } from "./ast";
 
 type TopLevelDeclaration = FunctionDeclaration | VariableDeclaration;
 
@@ -765,6 +767,42 @@ const addressableExportNameOf = (declaration: VariableDeclaration, use: "binding
 };
 
 /**
+ * The exported `const x = factory(...)` declarations of `source` whose callee `isFactory` accepts, each under its
+ * {@link addressableExportNameOf} name. Throws on an exported destructuring of such a call.
+ */
+const exportedFactoryCalls = function* (
+    source: SourceFile,
+    factory: string,
+    isFactory: (callee: TsNode) => boolean,
+    use: "binding" | "member",
+): Generator<{ call: CallExpression; declaration: VariableDeclaration; exportName: string; nameNode: TsNode }> {
+    for (const declaration of source.getVariableDeclarations()) {
+        const call = unwrapToCallExpression(declaration.getInitializer());
+
+        if (!call || !isFactory(call.getExpression())) {
+            continue;
+        }
+
+        const nameNode = declaration.getNameNode();
+
+        // Only the `export` keyword can export a destructuring; an unexported one is a local.
+        if (!Node.isIdentifier(nameNode)) {
+            if (declaration.getVariableStatement()?.hasExportKeyword() !== true) {
+                continue;
+            }
+
+            throw diagnosticAt(nameNode, `${factory} exports must be plain named exports (no destructuring)`);
+        }
+
+        const exportName = addressableExportNameOf(declaration, use);
+
+        if (exportName !== undefined) {
+            yield { call, declaration, exportName, nameNode };
+        }
+    }
+};
+
+/**
  * Export-name order: identifier names first (the ones registrations and lint
  * rows can address), then code-point order, so the first name is stable and
  * never a string-literal alias while an identifier one exists.
@@ -778,6 +816,7 @@ export {
     callSiteScopeOf,
     completeCallersOf,
     declarationOf,
+    exportedFactoryCalls,
     exportedNameOf,
     exportedVariableDeclarationsOf,
     exportNamesByLocalOf,

@@ -1,10 +1,10 @@
-import type { BindingName, CallExpression, NewExpression, Node as TsNode, Project, SourceFile, VariableDeclaration } from "ts-morph";
+import type { BindingName, CallExpression, NewExpression, Node as TsNode, Project, SourceFile } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import type { NondeterministicCallIR } from "../ir";
-import { descendantsOfKind, handlerOf, listLunoraSourceFiles, lunoraRelativePath } from "./ast";
-import { exportedNameOf, exportedVariableDeclarationsOf } from "./attribution";
-import { classifyProcedureCall } from "./functions/classify-procedure-call";
+import { descendantsOfKind, flatMapLunoraSources } from "./ast";
+import type { ExportedProcedureHandler } from "./functions/exported-procedure-handlers";
+import exportedProcedureHandlers from "./functions/exported-procedure-handlers";
 
 /**
  * The non-deterministic global APIs disallowed inside `query`/`mutation`
@@ -117,40 +117,6 @@ const nondeterministicNewOf = (expression: NewExpression): string | undefined =>
     return argumentNodes.length > 0 && allLiteral ? undefined : "new Date";
 };
 
-/** One resolved procedure handler with its attribution. */
-interface ResolvedProcedure {
-    exportName: string;
-    handler: TsNode;
-    kind: "mutation" | "query";
-}
-
-/**
- * The query/mutation handler of an exported variable declaration, with its
- * attribution (export name + procedure kind), or `undefined` when the
- * declaration isn't an exported `query(...)`/`mutation(...)` with a statically
- * recognisable handler. `action(...)`/`stream(...)` and non-procedure
- * initializers return `undefined` — actions run once and may use ambient APIs.
- */
-const exportedProcedureHandler = (declaration: VariableDeclaration): ResolvedProcedure | undefined => {
-    const initializer = declaration.getInitializer();
-
-    if (!initializer || !Node.isCallExpression(initializer)) {
-        return undefined;
-    }
-
-    // Shared classification (kind + builder receiver) — single source of truth
-    // with function discovery and the RLS feeder.
-    const classified = classifyProcedureCall(initializer);
-
-    if (!classified || (classified.kind !== "query" && classified.kind !== "mutation")) {
-        return undefined;
-    }
-
-    const handler = handlerOf(initializer, classified.receiver);
-
-    return handler ? { exportName: exportedNameOf(declaration) ?? declaration.getName(), handler, kind: classified.kind } : undefined;
-};
-
 /**
  * The names a handler may bind its context to, so `context.random()` is read like `ctx.random()`: `ctx` itself, a first
  * parameter that is the context (`(ctx, args)`), a `ctx` taken out of a destructured parameter (`({ ctx: context })`), and a
@@ -223,7 +189,7 @@ const isContextRandom = (call: CallExpression, contextNames: ReadonlySet<string>
 };
 
 /** Non-deterministic call IRs lexically inside one resolved procedure handler. */
-const callsInHandler = (procedure: ResolvedProcedure, file: string): NondeterministicCallIR[] => {
+const callsInHandler = (procedure: ExportedProcedureHandler & { kind: "mutation" | "query" }, file: string): NondeterministicCallIR[] => {
     const found: NondeterministicCallIR[] = [];
 
     const contextNames = contextNamesOf(procedure.handler);
@@ -252,19 +218,11 @@ const callsInHandler = (procedure: ResolvedProcedure, file: string): Nondetermin
 };
 
 /** Non-deterministic call IRs across every exported query/mutation in one file. */
-const callsInSourceFile = (sourceFile: SourceFile, relativePath: string): NondeterministicCallIR[] => {
-    const found: NondeterministicCallIR[] = [];
-
-    for (const declaration of exportedVariableDeclarationsOf(sourceFile)) {
-        const procedure = exportedProcedureHandler(declaration);
-
-        if (procedure) {
-            found.push(...callsInHandler(procedure, relativePath));
-        }
-    }
-
-    return found;
-};
+const callsInSourceFile = (sourceFile: SourceFile, relativePath: string): NondeterministicCallIR[] =>
+    exportedProcedureHandlers(sourceFile).flatMap(({ exportName, handler, kind }) =>
+        // `action(...)` / `stream(...)` run once and may use ambient APIs.
+        kind === "query" || kind === "mutation" ? callsInHandler({ exportName, handler, kind }, relativePath) : [],
+    );
 
 /**
  * Discover non-deterministic API calls (`Date.now`, `new Date()`, `Date()`,
@@ -281,16 +239,7 @@ const callsInSourceFile = (sourceFile: SourceFile, relativePath: string): Nondet
  * not attributed to the query/mutation. One {@link NondeterministicCallIR} is
  * produced per call site.
  */
-const discoverNondeterministicCalls = (project: Project, lunoraDirectory: string): NondeterministicCallIR[] => {
-    const calls: NondeterministicCallIR[] = [];
-
-    for (const filePath of listLunoraSourceFiles(lunoraDirectory)) {
-        const sourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
-
-        calls.push(...callsInSourceFile(sourceFile, lunoraRelativePath(lunoraDirectory, filePath)));
-    }
-
-    return calls;
-};
+const discoverNondeterministicCalls = (project: Project, lunoraDirectory: string): NondeterministicCallIR[] =>
+    flatMapLunoraSources(project, lunoraDirectory, callsInSourceFile);
 
 export default discoverNondeterministicCalls;

@@ -1,6 +1,7 @@
 import type { ChangeEvent, MouseEvent, ReactElement, RefObject } from "react";
 import { useState } from "react";
 
+import { Icon } from "../../components/ui/icon";
 import type { AssistantRpc } from "../../hooks/use-assistant-rpc";
 import { useT } from "../../i18n/i18n-context";
 import { cn } from "../../lib/utils";
@@ -72,18 +73,7 @@ const QueryRow = ({ active, onDelete, onRename, onSelect, query }: QueryRowProps
                 title={query.description}
                 type="button"
             >
-                <svg
-                    aria-hidden="true"
-                    className="size-3.5 shrink-0 opacity-70"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={1.6}
-                    viewBox="0 0 24 24"
-                >
-                    <path d="M4 6h16M4 12h10M4 18h7" />
-                </svg>
+                <Icon className="size-3.5 shrink-0 opacity-70" d="M4 6h16M4 12h10M4 18h7" />
                 <span className="truncate">{query.name}</span>
             </button>
             <button
@@ -94,18 +84,7 @@ const QueryRow = ({ active, onDelete, onRename, onSelect, query }: QueryRowProps
                 title={t("Rename query")}
                 type="button"
             >
-                <svg
-                    aria-hidden="true"
-                    className="size-3.5"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={1.6}
-                    viewBox="0 0 24 24"
-                >
-                    <path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" />
-                </svg>
+                <Icon className="size-3.5" d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" />
             </button>
             <button
                 aria-label={t("Delete query")}
@@ -114,18 +93,7 @@ const QueryRow = ({ active, onDelete, onRename, onSelect, query }: QueryRowProps
                 title={t("Delete query")}
                 type="button"
             >
-                <svg
-                    aria-hidden="true"
-                    className="size-3.5"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={1.6}
-                    viewBox="0 0 24 24"
-                >
-                    <path d="M5 7h14M9 7V5h6v2m-1 0v12H10V7M7 7v13h10V7" />
-                </svg>
+                <Icon className="size-3.5" d="M5 7h14M9 7V5h6v2m-1 0v12H10V7M7 7v13h10V7" />
             </button>
         </li>
     );
@@ -153,8 +121,8 @@ interface SqlQuerySidebarProps {
     readonly queries: ReadonlyArray<SavedQuery>;
     /** True when the history is written to disk rather than kept to this tab. */
     readonly rememberHistory: boolean;
-    /** The shared assistant RPCs, so the rename form can offer a drafted name. Absent when the sidebar is composed without them. */
-    readonly rpc?: AssistantRpc;
+    /** The shared assistant RPCs, so the rename form can offer a drafted name. */
+    readonly rpc: AssistantRpc;
     readonly search: string;
 }
 
@@ -225,18 +193,7 @@ const SqlQuerySidebar = ({
                     title={t("New query")}
                     type="button"
                 >
-                    <svg
-                        aria-hidden="true"
-                        className="size-4"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={1.7}
-                        viewBox="0 0 24 24"
-                    >
-                        <path d="M12 5v14M5 12h14" />
-                    </svg>
+                    <Icon className="size-4" d="M12 5v14M5 12h14" strokeWidth={1.7} />
                 </button>
             </div>
 
@@ -288,18 +245,7 @@ const SqlQuerySidebar = ({
                                     onClick={onLoadTemplate}
                                     type="button"
                                 >
-                                    <svg
-                                        aria-hidden="true"
-                                        className="size-3.5 shrink-0 opacity-70"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                        strokeWidth={1.6}
-                                        viewBox="0 0 24 24"
-                                    >
-                                        <path d="M7 4h7l4 4v12H7zM14 4v4h4" />
-                                    </svg>
+                                    <Icon className="size-3.5 shrink-0 opacity-70" d="M7 4h7l4 4v12H7zM14 4v4h4" />
                                     {template.label}
                                 </button>
                             </li>
@@ -337,18 +283,7 @@ const SqlQuerySidebar = ({
                                         title={entry.sql}
                                         type="button"
                                     >
-                                        <svg
-                                            aria-hidden="true"
-                                            className="size-3.5 shrink-0 opacity-70"
-                                            fill="none"
-                                            stroke="currentColor"
-                                            strokeLinecap="round"
-                                            strokeLinejoin="round"
-                                            strokeWidth={1.6}
-                                            viewBox="0 0 24 24"
-                                        >
-                                            <path d="M12 8v4l3 2M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Z" />
-                                        </svg>
+                                        <Icon className="size-3.5 shrink-0 opacity-70" d="M12 8v4l3 2M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Z" />
                                         <span className="truncate font-mono">{entry.sql}</span>
                                     </button>
                                 </li>

@@ -94,11 +94,10 @@ describe("needsWireEncoding", () => {
         expect(isIdentity(sentinel)).toBe(false);
     });
 
-    it("routes an accessor field to the encoder, which reads it once", () => {
+    it("routes an accessor field to the encoder without invoking it", () => {
         expect.assertions(2);
 
-        // A getter runs once here and again when the caller stringifies the
-        // original, so a value that changes between reads would encode differently.
+        // `needsWireEncoding` must not invoke the getter: the value can change between reads, so only the encoder reads it.
         let reads = 0;
         const withGetter = {
             get live() {

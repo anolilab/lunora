@@ -82,6 +82,4 @@ const canonicalTypeText = (rendered: string): string => {
     return canonicalNodeText(statement.type, source);
 };
 
-export { canonicalTypeText };
-
-export { compareCodeUnits } from "../../../../../../shared/compare-code-units";
+export default canonicalTypeText;

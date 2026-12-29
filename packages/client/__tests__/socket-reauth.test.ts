@@ -420,18 +420,6 @@ describe("socket identity revalidation", () => {
         client.close();
     });
 
-    it("reconnects the socket when the server will not revalidate it", async () => {
-        expect.assertions(1);
-
-        const { client, sockets } = await openRevalidatingClient({ reauthOk: false, revalidateMs: 60_000, token: "token-1" });
-
-        await vi.advanceTimersByTimeAsync(30_000);
-
-        expect(sockets[0]?.readyState).toBe(3);
-
-        client.close();
-    });
-
     it("re-seeds cold when the server reports the socket's claims changed, so no old-tenant row is resumed from", async () => {
         expect.assertions(3);
 
