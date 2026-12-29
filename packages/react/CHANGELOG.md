@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.332](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.331...@lunora/react@1.0.0-alpha.332) (2026-12-29)
+
+- fix(concurrency): make duplicate writes safe across requests and jobs (#2354)
+
 ## @lunora/react [1.0.0-alpha.331](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.330...@lunora/react@1.0.0-alpha.331) (2026-12-26)
 
 - fix(runtime,client): carry every error field over each transport that rebuilds an error (#2322)

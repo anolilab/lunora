@@ -1,3 +1,7 @@
+## @lunora/auth [1.0.0-alpha.309](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.308...@lunora/auth@1.0.0-alpha.309) (2026-12-29)
+
+- fix(concurrency): make duplicate writes safe across requests and jobs (#2354)
+
 ## @lunora/auth [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.307...@lunora/auth@1.0.0-alpha.308) (2026-12-27)
 
 - feat(studio): list the apps people have connected and disconnect one (#2347)

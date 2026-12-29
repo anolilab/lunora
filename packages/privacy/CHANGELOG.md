@@ -1,3 +1,7 @@
+## @lunora/privacy [0.1.0-alpha.5](https://github.com/anolilab/lunora/compare/@lunora/privacy@0.1.0-alpha.4...@lunora/privacy@0.1.0-alpha.5) (2026-12-29)
+
+- fix(concurrency): make duplicate writes safe across requests and jobs (#2354)
+
 ## @lunora/privacy [0.1.0-alpha.4](https://github.com/anolilab/lunora/compare/@lunora/privacy@0.1.0-alpha.3...@lunora/privacy@0.1.0-alpha.4) (2026-12-25)
 
 - fix(agent,privacy,server): stop reading a public request body at its byte cap (#2276)

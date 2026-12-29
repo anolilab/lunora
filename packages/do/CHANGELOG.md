@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.364](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.363...@lunora/do@1.0.0-alpha.364) (2026-12-29)
+
+- fix(concurrency): make duplicate writes safe across requests and jobs (#2354)
+
 ## @lunora/do [1.0.0-alpha.363](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.362...@lunora/do@1.0.0-alpha.363) (2026-12-27)
 
 - feat(studio): show how an app's MCP tools are used (#2346)

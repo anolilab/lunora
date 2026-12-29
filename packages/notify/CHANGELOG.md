@@ -1,3 +1,7 @@
+## @lunora/notify [1.0.0-alpha.131](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.130...@lunora/notify@1.0.0-alpha.131) (2026-12-29)
+
+- fix(concurrency): make duplicate writes safe across requests and jobs (#2354)
+
 ## @lunora/notify [1.0.0-alpha.130](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.129...@lunora/notify@1.0.0-alpha.130) (2026-12-26)
 
 - fix(codegen,config): sort generated names by code unit, not by the machine's locale (#2297)

@@ -1,3 +1,7 @@
+## @lunora/mail [1.0.0-alpha.150](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.149...@lunora/mail@1.0.0-alpha.150) (2026-12-29)
+
+- fix(concurrency): make duplicate writes safe across requests and jobs (#2354)
+
 ## @lunora/mail [1.0.0-alpha.149](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.148...@lunora/mail@1.0.0-alpha.149) (2026-12-24)
 
 - fix(mail)!: render templates with React directly (#2208)

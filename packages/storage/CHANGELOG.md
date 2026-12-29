@@ -1,3 +1,7 @@
+## @lunora/storage [1.0.0-alpha.182](https://github.com/anolilab/lunora/compare/@lunora/storage@1.0.0-alpha.181...@lunora/storage@1.0.0-alpha.182) (2026-12-29)
+
+- fix(concurrency): make duplicate writes safe across requests and jobs (#2354)
+
 ## @lunora/storage [1.0.0-alpha.181](https://github.com/anolilab/lunora/compare/@lunora/storage@1.0.0-alpha.180...@lunora/storage@1.0.0-alpha.181) (2026-12-24)
 
 - fix(storage): reject a `.` key segment so signed URLs verify (#2193)
