@@ -11,8 +11,9 @@ import { compileWhereSql } from "../src/where-sql";
 import type { WhereInput } from "../src/where-types";
 
 /**
- * Both `compileWhereSql` builders must emit identical text and bound parameters, in order: a transposed
- * parameter still binds cleanly and answers the wrong question.
+ * Both `compileWhereSql` builders must emit the same text and bound parameters, in order: a transposed
+ * parameter still binds cleanly and answers the wrong question. The text builder writes a compared parameter as
+ * `+?` (see `where-fragments.ts`), which is the one difference and is taken out here.
  */
 
 const drizzleStrategy: WhereSqlStrategy = { rangeTypeGuard: () => sql`1 = 1`, fieldRef: jsonPathSql, serialize: serializeSqlValue };
@@ -29,7 +30,7 @@ const bothWays = (where: WhereInput): { drizzle: { params: unknown[]; sql: strin
 
     return {
         drizzle: asDrizzle === undefined ? { params: [], sql: "" } : renderSql("sqlite", asDrizzle),
-        text: asText === undefined ? { params: [], sql: "" } : { params: asText.params, sql: asText.text },
+        text: asText === undefined ? { params: [], sql: "" } : { params: asText.params, sql: asText.text.replaceAll("+?", "?") },
     };
 };
 

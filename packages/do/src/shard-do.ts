@@ -1630,6 +1630,9 @@ const REQUEST_LOG_FLUSH_DELAY_MS = 1000;
  */
 const REQUEST_LOG_MAX_BATCH = 64;
 
+/** Dispatches between two reads of the root shard's size; the first dispatch of an instance always reads it. */
+const ROOT_SIZE_CHECK_EVERY = 256;
+
 /** A buffered request-log row; `retried` once the host refused it and it was put back. */
 interface PendingRequestLogRow {
     isError: boolean;
@@ -3676,8 +3679,14 @@ abstract class ShardDO {
      */
     private readonly pendingRequestLog: PendingRequestLogRow[] = [];
 
-    /** Armed when the first entry enters an empty {@link ShardDO.pendingRequestLog}; any write of the buffer clears it. */
+    /**
+     * Armed when the first entry enters an empty {@link ShardDO.pendingRequestLog}, which any write of the buffer clears,
+     * and while enough metric counters wait, which happens without a log row when successes are sampled out.
+     */
     private requestLogTimer: ReturnType<typeof setTimeout> | undefined;
+
+    /** Successful dispatches seen by {@link ShardDO.maybeWarnRootSize}. */
+    private rootSizeChecks = 0;
 
     /**
      * Per-function counters and the coalesced durable delta. Built from thunks,
@@ -3685,6 +3694,9 @@ abstract class ShardDO {
      * and `shardHost`.
      */
     private readonly functionMetrics = new FunctionMetrics({
+        armBurstFlush: () => {
+            this.armRequestLogTimer();
+        },
         env: () => this.env,
         onFlush: () => {
             this.alertsRunner.markActive();
@@ -11571,6 +11583,15 @@ abstract class ShardDO {
             return;
         }
 
+        // The size is two PRAGMA statements on the Node host, and a file does not reach 1 GiB between two samples.
+        const sampled = this.rootSizeChecks % ROOT_SIZE_CHECK_EVERY === 0;
+
+        this.rootSizeChecks += 1;
+
+        if (!sampled) {
+            return;
+        }
+
         const size = this.shardHost.sql.databaseSize;
 
         if (typeof size !== "number" || size < ROOT_DO_SIZE_WARN_BYTES) {
@@ -14652,13 +14673,14 @@ abstract class ShardDO {
      * @returns whether refused rows were put back; the newest row is then among them
      */
     private writePendingRequestLog(retention: number | undefined): boolean {
+        // Before the timer is cleared: with no rows to write, it is armed for the metric counters.
+        if (this.pendingRequestLog.length === 0) {
+            return false;
+        }
+
         if (this.requestLogTimer !== undefined) {
             clearTimeout(this.requestLogTimer);
             this.requestLogTimer = undefined;
-        }
-
-        if (this.pendingRequestLog.length === 0) {
-            return false;
         }
 
         const batch = this.pendingRequestLog.splice(0);
@@ -14685,6 +14707,9 @@ abstract class ShardDO {
 
             return true;
         }
+
+        // Only now: a metric delta the host refuses is dropped, and it has just accepted these rows.
+        this.functionMetrics.flushAfterBurst();
 
         return false;
     }
@@ -14733,6 +14758,28 @@ abstract class ShardDO {
     }
 
     /**
+     * Write the metric counters of a finished burst that no log batch carried. A delta the host refuses is dropped, so
+     * the host is asked first: a refusal waits for the next timer, and an accepted statement holds for this whole turn.
+     */
+    private flushMetricsAfterBurst(): void {
+        if (!this.functionMetrics.burstIsWaiting()) {
+            return;
+        }
+
+        try {
+            this.shardHost.sql.exec("SELECT 1");
+        } catch (error) {
+            if (isLunoraError(error) && error.code === "SHARD_UNAVAILABLE") {
+                this.armRequestLogTimer();
+
+                return;
+            }
+        }
+
+        this.functionMetrics.flushAfterBurst();
+    }
+
+    /**
      * Arm the one-shot {@link REQUEST_LOG_FLUSH_DELAY_MS} write of the buffer, unless
      * one is already pending: a burst arms one timer, never one per dispatch. The
      * write runs outside any request, so it swallows everything rather than throw
@@ -14751,6 +14798,7 @@ abstract class ShardDO {
 
             try {
                 this.flushRequestLog();
+                this.flushMetricsAfterBurst();
             } catch {
                 // Best-effort: a background flush has no caller to fail.
             }
