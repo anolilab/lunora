@@ -14,6 +14,7 @@ import { Action } from "@/kit/action";
 import { GridCell, HairlineGrid } from "@/kit/grid";
 import { Kicker, Section, SectionHeader, Shell } from "@/kit/layout";
 import { LinkRow, LinkRowList } from "@/kit/link-row";
+import Benchmarks from "@/pages/home/sections/benchmarks";
 import Capabilities from "@/pages/home/sections/capabilities";
 import CompareBand from "@/pages/home/sections/compare-band";
 import Examples from "@/pages/home/sections/examples";
@@ -207,6 +208,10 @@ const Home: FC = () => (
         <HatchSpacer tone="light" />
 
         <CompareBand />
+
+        <HatchSpacer />
+
+        <Benchmarks />
 
         <HatchSpacer />
 
