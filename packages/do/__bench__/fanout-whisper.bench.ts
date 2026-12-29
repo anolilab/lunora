@@ -1,5 +1,6 @@
 import { beforeAll, describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 
@@ -103,10 +104,13 @@ const defineFanoutBench = (n: number): void => {
     });
 
     describe(`whisper fan-out — ${String(n)} subscribers`, () => {
-        test(`broadcastWhisper to ${String(n)} members`, async ({ bench }) => {
-            await bench(`broadcastWhisper to ${String(n)} members`, async () => {
-                await rig.shard.webSocketMessage(rig.next(), ENVELOPE);
-            }).run();
+        test(`broadcastWhisper to ${String(n)} members ×100`, async ({ bench }) => {
+            await bench(
+                `broadcastWhisper to ${String(n)} members ×100`,
+                batchedAsync(100, async () => {
+                    await rig.shard.webSocketMessage(rig.next(), ENVELOPE);
+                }),
+            ).run();
         });
     });
 };

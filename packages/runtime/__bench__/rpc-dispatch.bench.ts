@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import type { ExecutionContextLike } from "../src/create-worker";
 import { createLunoraHandler, createWorker, withFrameworkWorker } from "../src/create-worker";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
@@ -67,28 +68,40 @@ const bareEnvelope = { args: { limit: 5 }, functionPath: "messages:list" };
 const shardEnvelope = { args: { limit: 5 }, functionPath: "messages:list", shardKey: "channel-7" };
 
 describe("worker.fetch — RPC dispatch through forwardToShard", () => {
-    test("no auth: bare envelope to __root__", async ({ bench }) => {
-        await bench("no auth: bare envelope to __root__", async () => {
-            await noAuthWorker.fetch(buildRequest(bareEnvelope), {}, fakeContext);
-        }).run();
+    test("no auth: bare envelope to __root__ ×100", async ({ bench }) => {
+        await bench(
+            "no auth: bare envelope to __root__ ×100",
+            batchedAsync(100, async () => {
+                await noAuthWorker.fetch(buildRequest(bareEnvelope), {}, fakeContext);
+            }),
+        ).run();
     });
 
-    test("+ resolveIdentity (userId only)", async ({ bench }) => {
-        await bench("+ resolveIdentity (userId only)", async () => {
-            await useridWorker.fetch(buildRequest(bareEnvelope), {}, fakeContext);
-        }).run();
+    test("+ resolveIdentity (userId only) ×100", async ({ bench }) => {
+        await bench(
+            "+ resolveIdentity (userId only) ×100",
+            batchedAsync(100, async () => {
+                await useridWorker.fetch(buildRequest(bareEnvelope), {}, fakeContext);
+            }),
+        ).run();
     });
 
-    test("+ resolveIdentity (userId + claims → x-lunora-identity)", async ({ bench }) => {
-        await bench("+ resolveIdentity (userId + claims → x-lunora-identity)", async () => {
-            await claimsWorker.fetch(buildRequest(bareEnvelope), {}, fakeContext);
-        }).run();
+    test("+ resolveIdentity (userId + claims → x-lunora-identity) ×100", async ({ bench }) => {
+        await bench(
+            "+ resolveIdentity (userId + claims → x-lunora-identity) ×100",
+            batchedAsync(100, async () => {
+                await claimsWorker.fetch(buildRequest(bareEnvelope), {}, fakeContext);
+            }),
+        ).run();
     });
 
-    test("with shardKey: explicit shard selection", async ({ bench }) => {
-        await bench("with shardKey: explicit shard selection", async () => {
-            await noAuthWorker.fetch(buildRequest(shardEnvelope), {}, fakeContext);
-        }).run();
+    test("with shardKey: explicit shard selection ×100", async ({ bench }) => {
+        await bench(
+            "with shardKey: explicit shard selection ×100",
+            batchedAsync(100, async () => {
+                await noAuthWorker.fetch(buildRequest(shardEnvelope), {}, fakeContext);
+            }),
+        ).run();
     });
 });
 
@@ -99,15 +112,21 @@ const frameworkWorker = withFrameworkWorker({ fetch: async () => new Response("s
 });
 
 describe("composed workers — options derived from env", () => {
-    test("createLunoraHandler()", async ({ bench }) => {
-        await bench("createLunoraHandler()", async () => {
-            await lunoraHandler(buildRequest(bareEnvelope), composedEnv, fakeContext);
-        }).run();
+    test("createLunoraHandler() ×100", async ({ bench }) => {
+        await bench(
+            "createLunoraHandler() ×100",
+            batchedAsync(100, async () => {
+                await lunoraHandler(buildRequest(bareEnvelope), composedEnv, fakeContext);
+            }),
+        ).run();
     });
 
-    test("withFrameworkWorker(host, (env) => options)", async ({ bench }) => {
-        await bench("withFrameworkWorker(host, (env) => options)", async () => {
-            await frameworkWorker.fetch(buildRequest(bareEnvelope), composedEnv, fakeContext);
-        }).run();
+    test("withFrameworkWorker(host, (env) => options) ×100", async ({ bench }) => {
+        await bench(
+            "withFrameworkWorker(host, (env) => options) ×100",
+            batchedAsync(100, async () => {
+                await frameworkWorker.fetch(buildRequest(bareEnvelope), composedEnv, fakeContext);
+            }),
+        ).run();
     });
 });

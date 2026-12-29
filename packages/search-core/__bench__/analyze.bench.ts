@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import { createSearchAnalyzer } from "../src/analyzer";
 import { scoreTokens } from "../src/query";
 import { analyzedSearchText, analyzedSearchTokens, countSearchTokens } from "../src/text";
@@ -38,48 +39,69 @@ const plain = createSearchAnalyzer(undefined);
 const english = createSearchAnalyzer("en");
 
 describe("analyzer.document — folding + tokenizing", () => {
-    test("ascii, 35 B", async ({ bench }) => {
-        await bench("ascii, 35 B", () => {
-            plain.document(asciiShort);
-        }).run();
+    test("ascii, 35 B ×10000", async ({ bench }) => {
+        await bench(
+            "ascii, 35 B ×10000",
+            batched(10_000, () => {
+                plain.document(asciiShort);
+            }),
+        ).run();
     });
 
-    test("ascii, ~540 B (comment body)", async ({ bench }) => {
-        await bench("ascii, ~540 B (comment body)", () => {
-            plain.document(asciiBody);
-        }).run();
+    test("ascii, ~540 B (comment body) ×1000", async ({ bench }) => {
+        await bench(
+            "ascii, ~540 B (comment body) ×1000",
+            batched(1000, () => {
+                plain.document(asciiBody);
+            }),
+        ).run();
     });
 
-    test("ascii, ~4 KiB (long-form)", async ({ bench }) => {
-        await bench("ascii, ~4 KiB (long-form)", () => {
-            plain.document(asciiLong);
-        }).run();
+    test("ascii, ~4 KiB (long-form) ×100", async ({ bench }) => {
+        await bench(
+            "ascii, ~4 KiB (long-form) ×100",
+            batched(100, () => {
+                plain.document(asciiLong);
+            }),
+        ).run();
     });
 
-    test("accented latin, ~530 B", async ({ bench }) => {
-        await bench("accented latin, ~530 B", () => {
-            plain.document(accented);
-        }).run();
+    test("accented latin, ~530 B ×1000", async ({ bench }) => {
+        await bench(
+            "accented latin, ~530 B ×1000",
+            batched(1000, () => {
+                plain.document(accented);
+            }),
+        ).run();
     });
 
-    test("ascii ~540 B + en stopwords", async ({ bench }) => {
-        await bench("ascii ~540 B + en stopwords", () => {
-            english.document(asciiBody);
-        }).run();
+    test("ascii ~540 B + en stopwords ×1000", async ({ bench }) => {
+        await bench(
+            "ascii ~540 B + en stopwords ×1000",
+            batched(1000, () => {
+                english.document(asciiBody);
+            }),
+        ).run();
     });
 });
 
 describe("analyzer.query — folding + tokenizing + de-dup", () => {
-    test("short query", async ({ bench }) => {
-        await bench("short query", () => {
-            english.query("the quick brown fox");
-        }).run();
+    test("short query ×10000", async ({ bench }) => {
+        await bench(
+            "short query ×10000",
+            batched(10_000, () => {
+                english.query("the quick brown fox");
+            }),
+        ).run();
     });
 
-    test("long query (~540 B)", async ({ bench }) => {
-        await bench("long query (~540 B)", () => {
-            english.query(asciiBody);
-        }).run();
+    test("long query (~540 B) ×1000", async ({ bench }) => {
+        await bench(
+            "long query (~540 B) ×1000",
+            batched(1000, () => {
+                english.query(asciiBody);
+            }),
+        ).run();
     });
 
     // Nothing caps a query's length before it is analyzed (the term cap counts
@@ -103,16 +125,22 @@ describe("write-path entry points", () => {
     const document = { body: asciiBody };
     const index = { field: "body", language: "en" };
 
-    test("analyzedSearchText (FTS5 shadow row)", async ({ bench }) => {
-        await bench("analyzedSearchText (FTS5 shadow row)", () => {
-            analyzedSearchText(document, index);
-        }).run();
+    test("analyzedSearchText (FTS5 shadow row) ×1000", async ({ bench }) => {
+        await bench(
+            "analyzedSearchText (FTS5 shadow row) ×1000",
+            batched(1000, () => {
+                analyzedSearchText(document, index);
+            }),
+        ).run();
     });
 
-    test("countSearchTokens (inverted rows)", async ({ bench }) => {
-        await bench("countSearchTokens (inverted rows)", () => {
-            countSearchTokens(document, index);
-        }).run();
+    test("countSearchTokens (inverted rows) ×1000", async ({ bench }) => {
+        await bench(
+            "countSearchTokens (inverted rows) ×1000",
+            batched(1000, () => {
+                countSearchTokens(document, index);
+            }),
+        ).run();
     });
 
     // An indexed write keeps the first 1000 tokens, so a long body must stop being analyzed there. Analyzing the

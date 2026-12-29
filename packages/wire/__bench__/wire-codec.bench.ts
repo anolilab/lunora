@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import { decodeDocument, decodeWire, encodeWire, parseWire, stableWireKey } from "../src";
 
 // A query result shaped like a typical subscription payload: pure JSON, which is
@@ -23,24 +24,33 @@ const idListArgs = { filter: { done: false }, ids: Array.from({ length: 100 }, (
 const encodedRows = structuredClone(encodeWire(rows));
 
 describe("encodeWire", () => {
-    test("200-row query result", async ({ bench }) => {
-        await bench("200-row query result", () => {
-            encodeWire(rows);
-        }).run();
+    test("200-row query result ×100", async ({ bench }) => {
+        await bench(
+            "200-row query result ×100",
+            batched(100, () => {
+                encodeWire(rows);
+            }),
+        ).run();
     });
 
-    test("small args object", async ({ bench }) => {
-        await bench("small args object", () => {
-            encodeWire(args);
-        }).run();
+    test("small args object ×10000", async ({ bench }) => {
+        await bench(
+            "small args object ×10000",
+            batched(10_000, () => {
+                encodeWire(args);
+            }),
+        ).run();
     });
 });
 
 describe("decodeWire", () => {
-    test("200-row query result", async ({ bench }) => {
-        await bench("200-row query result", () => {
-            decodeWire(encodedRows);
-        }).run();
+    test("200-row query result ×100", async ({ bench }) => {
+        await bench(
+            "200-row query result ×100",
+            batched(100, () => {
+                decodeWire(encodedRows);
+            }),
+        ).run();
     });
 });
 
@@ -55,10 +65,13 @@ const taggedRowsText = JSON.stringify(
 const documentText = JSON.stringify(rows[0]);
 
 describe("parseWire", () => {
-    test("200-row query result", async ({ bench }) => {
-        await bench("200-row query result", () => {
-            parseWire(rowsText);
-        }).run();
+    test("200-row query result ×100", async ({ bench }) => {
+        await bench(
+            "200-row query result ×100",
+            batched(100, () => {
+                parseWire(rowsText);
+            }),
+        ).run();
     });
 
     test("200-row query result with a bigint per row", async ({ bench }) => {
@@ -69,23 +82,32 @@ describe("parseWire", () => {
 });
 
 describe("decodeDocument", () => {
-    test("one stored row", async ({ bench }) => {
-        await bench("one stored row", () => {
-            decodeDocument(documentText);
-        }).run();
+    test("one stored row ×10000", async ({ bench }) => {
+        await bench(
+            "one stored row ×10000",
+            batched(10_000, () => {
+                decodeDocument(documentText);
+            }),
+        ).run();
     });
 });
 
 describe("stableWireKey", () => {
-    test("small args object", async ({ bench }) => {
-        await bench("small args object", () => {
-            stableWireKey(args);
-        }).run();
+    test("small args object ×10000", async ({ bench }) => {
+        await bench(
+            "small args object ×10000",
+            batched(10_000, () => {
+                stableWireKey(args);
+            }),
+        ).run();
     });
 
-    test("args with a 100-id array", async ({ bench }) => {
-        await bench("args with a 100-id array", () => {
-            stableWireKey(idListArgs);
-        }).run();
+    test("args with a 100-id array ×1000", async ({ bench }) => {
+        await bench(
+            "args with a 100-id array ×1000",
+            batched(1000, () => {
+                stableWireKey(idListArgs);
+            }),
+        ).run();
     });
 });

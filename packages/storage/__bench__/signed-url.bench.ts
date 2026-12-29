@@ -1,6 +1,7 @@
 import { beforeAll, describe, test } from "vitest";
 
 import { fromBase64Url } from "../../../shared/base64";
+import { batchedAsync } from "../../../tools/bench-batch";
 import { buildSignedUrl, verifySignedUrl } from "../src/signed-url";
 
 /**
@@ -53,17 +54,23 @@ beforeAll(async () => {
 });
 
 describe("verifySignedUrl", () => {
-    test("cached key import (shipped)", async ({ bench }) => {
-        await bench("cached key import (shipped)", async () => {
-            await verifySignedUrl(signedUrl, SECRET);
-        }).run();
+    test("cached key import (shipped) ×100", async ({ bench }) => {
+        await bench(
+            "cached key import (shipped) ×100",
+            batchedAsync(100, async () => {
+                await verifySignedUrl(signedUrl, SECRET);
+            }),
+        ).run();
     });
 
-    test("uncached key import (baseline)", async ({ bench }) => {
-        await bench("uncached key import (baseline)", async () => {
-            const key = await importUncached(SECRET);
+    test("uncached key import (baseline) ×100", async ({ bench }) => {
+        await bench(
+            "uncached key import (baseline) ×100",
+            batchedAsync(100, async () => {
+                const key = await importUncached(SECRET);
 
-            await crypto.subtle.verify("HMAC", key, sigBytes as unknown as BufferSource, textEncoder.encode(canonical));
-        }).run();
+                await crypto.subtle.verify("HMAC", key, sigBytes as unknown as BufferSource, textEncoder.encode(canonical));
+            }),
+        ).run();
     });
 });

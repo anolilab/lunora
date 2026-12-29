@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import { fingerprintError } from "../src/lunora";
 
 /**
@@ -21,31 +22,43 @@ import { fingerprintError } from "../src/lunora";
  * clamp; measures the slice guard plus a full-width bucket.
  */
 describe("fingerprintError — per-row grouping", () => {
-    test("short, clean message", async ({ bench }) => {
-        await bench("short, clean message", () => {
-            fingerprintError({ code: "INTERNAL_SERVER_ERROR", functionPath: "messages:list", message: "Connection reset by peer" });
-        }).run();
+    test("short, clean message ×1000", async ({ bench }) => {
+        await bench(
+            "short, clean message ×1000",
+            batched(1000, () => {
+                fingerprintError({ code: "INTERNAL_SERVER_ERROR", functionPath: "messages:list", message: "Connection reset by peer" });
+            }),
+        ).run();
     });
 
-    test("id-heavy message (every regex fires)", async ({ bench }) => {
-        await bench("id-heavy message (every regex fires)", () => {
-            fingerprintError({
-                code: "NOT_FOUND",
-                functionPath: "messages:list",
-                message: "User 12345 (a1b2c3d4-e5f6-7890-abcd-ef1234567890) not found at 2026-07-24T10:15:30Z from 10.0.0.1",
-            });
-        }).run();
+    test("id-heavy message (every regex fires) ×1000", async ({ bench }) => {
+        await bench(
+            "id-heavy message (every regex fires) ×1000",
+            batched(1000, () => {
+                fingerprintError({
+                    code: "NOT_FOUND",
+                    functionPath: "messages:list",
+                    message: "User 12345 (a1b2c3d4-e5f6-7890-abcd-ef1234567890) not found at 2026-07-24T10:15:30Z from 10.0.0.1",
+                });
+            }),
+        ).run();
     });
 
-    test("route-probe message (path collapse)", async ({ bench }) => {
-        await bench("route-probe message (path collapse)", () => {
-            fingerprintError({ functionPath: "http:router", message: "no route found for GET /wp-admin/install.php" });
-        }).run();
+    test("route-probe message (path collapse) ×1000", async ({ bench }) => {
+        await bench(
+            "route-probe message (path collapse) ×1000",
+            batched(1000, () => {
+                fingerprintError({ functionPath: "http:router", message: "no route found for GET /wp-admin/install.php" });
+            }),
+        ).run();
     });
 
-    test("long message (input clamp)", async ({ bench }) => {
-        await bench("long message (input clamp)", () => {
-            fingerprintError({ functionPath: "messages:list", message: `boom ${"x".repeat(500)} tail` });
-        }).run();
+    test("long message (input clamp) ×1000", async ({ bench }) => {
+        await bench(
+            "long message (input clamp) ×1000",
+            batched(1000, () => {
+                fingerprintError({ functionPath: "messages:list", message: `boom ${"x".repeat(500)} tail` });
+            }),
+        ).run();
     });
 });

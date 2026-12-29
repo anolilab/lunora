@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import type { SyncWriter } from "../src/internals";
 import { makeDiffEmit, toMap } from "../src/internals";
 
@@ -119,16 +120,22 @@ const steadyEmit = makeDiffEmit<Row>(new Map(primedCache), sink);
 const rowList = rows(SNAPSHOT_SIZE);
 
 describe("makeDiffEmit — 500-row snapshot", () => {
-    test("cold start (every row an insert)", async ({ bench }) => {
-        await bench("cold start (every row an insert)", () => {
-            makeDiffEmit<Row>(new Map(emptyCache), sink)(snapshot);
-        }).run();
+    test("cold start (every row an insert) ×100", async ({ bench }) => {
+        await bench(
+            "cold start (every row an insert) ×100",
+            batched(100, () => {
+                makeDiffEmit<Row>(new Map(emptyCache), sink)(snapshot);
+            }),
+        ).run();
     });
 
-    test("steady state (identical snapshot, zero writes)", async ({ bench }) => {
-        await bench("steady state (identical snapshot, zero writes)", () => {
-            steadyEmit(snapshot);
-        }).run();
+    test("steady state (identical snapshot, zero writes) ×100", async ({ bench }) => {
+        await bench(
+            "steady state (identical snapshot, zero writes) ×100",
+            batched(100, () => {
+                steadyEmit(snapshot);
+            }),
+        ).run();
     });
 
     /*
@@ -139,29 +146,41 @@ describe("makeDiffEmit — 500-row snapshot", () => {
      * compare character by character to the end, while a changed row can differ
      * early and bail. 5% changed therefore means 95% full-length compares.
      */
-    test("small delta (5% of rows changed)", async ({ bench }) => {
-        await bench("small delta (5% of rows changed)", () => {
-            primed()(smallDelta);
-        }).run();
+    test("small delta (5% of rows changed) ×100", async ({ bench }) => {
+        await bench(
+            "small delta (5% of rows changed) ×100",
+            batched(100, () => {
+                primed()(smallDelta);
+            }),
+        ).run();
     });
 
-    test("full churn (every row changed)", async ({ bench }) => {
-        await bench("full churn (every row changed)", () => {
-            primed()(fullChurn);
-        }).run();
+    test("full churn (every row changed) ×100", async ({ bench }) => {
+        await bench(
+            "full churn (every row changed) ×100",
+            batched(100, () => {
+                primed()(fullChurn);
+            }),
+        ).run();
     });
 
-    test("half the rows removed", async ({ bench }) => {
-        await bench("half the rows removed", () => {
-            primed()(halfRemoved);
-        }).run();
+    test("half the rows removed ×100", async ({ bench }) => {
+        await bench(
+            "half the rows removed ×100",
+            batched(100, () => {
+                primed()(halfRemoved);
+            }),
+        ).run();
     });
 });
 
 describe("toMap — indexing a row list by key", () => {
-    test("500 rows", async ({ bench }) => {
-        await bench("500 rows", () => {
-            toMap(rowList, byId);
-        }).run();
+    test("500 rows ×100", async ({ bench }) => {
+        await bench(
+            "500 rows ×100",
+            batched(100, () => {
+                toMap(rowList, byId);
+            }),
+        ).run();
     });
 });

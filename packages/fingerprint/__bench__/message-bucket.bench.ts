@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import { messageBucketFor, normalizeMessage } from "../src/superlog";
 
 /**
@@ -18,35 +19,50 @@ const ANTHROPIC =
     '429 {"type":"error","error":{"type":"rate_limit_error","message":"Number of request tokens has exceeded your rate limit"},"request_id":"req_011CabcdEFGH"}';
 
 describe("messageBucketFor — stack-less bucketer", () => {
-    test("clean message", async ({ bench }) => {
-        await bench("clean message", () => {
-            messageBucketFor(CLEAN);
-        }).run();
+    test("clean message ×10000", async ({ bench }) => {
+        await bench(
+            "clean message ×10000",
+            batched(10_000, () => {
+                messageBucketFor(CLEAN);
+            }),
+        ).run();
     });
 
-    test("id-heavy message", async ({ bench }) => {
-        await bench("id-heavy message", () => {
-            messageBucketFor(ID_HEAVY);
-        }).run();
+    test("id-heavy message ×1000", async ({ bench }) => {
+        await bench(
+            "id-heavy message ×1000",
+            batched(1000, () => {
+                messageBucketFor(ID_HEAVY);
+            }),
+        ).run();
     });
 
-    test("anthropic envelope (unwrap + bucket)", async ({ bench }) => {
-        await bench("anthropic envelope (unwrap + bucket)", () => {
-            messageBucketFor(ANTHROPIC);
-        }).run();
+    test("anthropic envelope (unwrap + bucket) ×1000", async ({ bench }) => {
+        await bench(
+            "anthropic envelope (unwrap + bucket) ×1000",
+            batched(1000, () => {
+                messageBucketFor(ANTHROPIC);
+            }),
+        ).run();
     });
 });
 
 describe("normalizeMessage — log-body normalizer", () => {
-    test("clean message", async ({ bench }) => {
-        await bench("clean message", () => {
-            normalizeMessage(CLEAN);
-        }).run();
+    test("clean message ×10000", async ({ bench }) => {
+        await bench(
+            "clean message ×10000",
+            batched(10_000, () => {
+                normalizeMessage(CLEAN);
+            }),
+        ).run();
     });
 
-    test("id-heavy message", async ({ bench }) => {
-        await bench("id-heavy message", () => {
-            normalizeMessage(ID_HEAVY);
-        }).run();
+    test("id-heavy message ×1000", async ({ bench }) => {
+        await bench(
+            "id-heavy message ×1000",
+            batched(1000, () => {
+                normalizeMessage(ID_HEAVY);
+            }),
+        ).run();
     });
 });

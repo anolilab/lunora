@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import { v } from "../src/v";
 import { parseValidatorMap } from "../src/validator-map";
 
@@ -77,104 +78,152 @@ const sampleStringArray = Array.from({ length: 32 }, (_, index) => `item-${Strin
 const sampleRecord = Object.fromEntries(Array.from({ length: 16 }, (_, index) => [`key-${String(index)}`, `value-${String(index)}`]));
 
 describe("primitives", () => {
-    test("v.string()", async ({ bench }) => {
-        await bench("v.string()", () => {
-            stringValidator.parse(sampleString);
-        }).run();
+    test("v.string() ×100000", async ({ bench }) => {
+        await bench(
+            "v.string() ×100000",
+            batched(100_000, () => {
+                stringValidator.parse(sampleString);
+            }),
+        ).run();
     });
 
-    test("v.number()", async ({ bench }) => {
-        await bench("v.number()", () => {
-            numberValidator.parse(sampleNumber);
-        }).run();
+    test("v.number() ×100000", async ({ bench }) => {
+        await bench(
+            "v.number() ×100000",
+            batched(100_000, () => {
+                numberValidator.parse(sampleNumber);
+            }),
+        ).run();
     });
 
-    test("v.boolean()", async ({ bench }) => {
-        await bench("v.boolean()", () => {
-            booleanValidator.parse(sampleBoolean);
-        }).run();
+    test("v.boolean() ×100000", async ({ bench }) => {
+        await bench(
+            "v.boolean() ×100000",
+            batched(100_000, () => {
+                booleanValidator.parse(sampleBoolean);
+            }),
+        ).run();
     });
 
-    test("v.id()", async ({ bench }) => {
-        await bench("v.id()", () => {
-            idValidator.parse(sampleId);
-        }).run();
+    test("v.id() ×100000", async ({ bench }) => {
+        await bench(
+            "v.id() ×100000",
+            batched(100_000, () => {
+                idValidator.parse(sampleId);
+            }),
+        ).run();
     });
 
-    test("v.optional(v.number()) — defined", async ({ bench }) => {
-        await bench("v.optional(v.number()) — defined", () => {
-            optionalNumber.parse(sampleNumber);
-        }).run();
+    test("v.optional(v.number()) — defined ×100000", async ({ bench }) => {
+        await bench(
+            "v.optional(v.number()) — defined ×100000",
+            batched(100_000, () => {
+                optionalNumber.parse(sampleNumber);
+            }),
+        ).run();
     });
 
-    test("v.optional(v.number()) — undefined", async ({ bench }) => {
-        await bench("v.optional(v.number()) — undefined", () => {
-            optionalNumber.parse(undefined);
-        }).run();
+    test("v.optional(v.number()) — undefined ×100000", async ({ bench }) => {
+        await bench(
+            "v.optional(v.number()) — undefined ×100000",
+            batched(100_000, () => {
+                optionalNumber.parse(undefined);
+            }),
+        ).run();
     });
 });
 
 describe("compound validators", () => {
-    test("v.union() — first branch match", async ({ bench }) => {
-        await bench("v.union() — first branch match", () => {
-            literalUnion.parse("admin");
-        }).run();
+    test("v.union() — first branch match ×100000", async ({ bench }) => {
+        await bench(
+            "v.union() — first branch match ×100000",
+            batched(100_000, () => {
+                literalUnion.parse("admin");
+            }),
+        ).run();
     });
 
-    test("v.union() — last branch match", async ({ bench }) => {
-        await bench("v.union() — last branch match", () => {
-            literalUnion.parse("guest");
-        }).run();
+    test("v.union() — last branch match ×100000", async ({ bench }) => {
+        await bench(
+            "v.union() — last branch match ×100000",
+            batched(100_000, () => {
+                literalUnion.parse("guest");
+            }),
+        ).run();
     });
 
-    test("v.object() — 5 fields", async ({ bench }) => {
-        await bench("v.object() — 5 fields", () => {
-            userObject.parse(sampleUser);
-        }).run();
+    test("v.object() — 5 fields ×10000", async ({ bench }) => {
+        await bench(
+            "v.object() — 5 fields ×10000",
+            batched(10_000, () => {
+                userObject.parse(sampleUser);
+            }),
+        ).run();
     });
 
-    test("v.object() — 7 fields with optional + array", async ({ bench }) => {
-        await bench("v.object() — 7 fields with optional + array", () => {
-            messageObject.parse(sampleMessage);
-        }).run();
+    test("v.object() — 7 fields with optional + array ×10000", async ({ bench }) => {
+        await bench(
+            "v.object() — 7 fields with optional + array ×10000",
+            batched(10_000, () => {
+                messageObject.parse(sampleMessage);
+            }),
+        ).run();
     });
 
-    test("v.array(v.string()) — 32 items", async ({ bench }) => {
-        await bench("v.array(v.string()) — 32 items", () => {
-            stringArray.parse(sampleStringArray);
-        }).run();
+    test("v.array(v.string()) — 32 items ×10000", async ({ bench }) => {
+        await bench(
+            "v.array(v.string()) — 32 items ×10000",
+            batched(10_000, () => {
+                stringArray.parse(sampleStringArray);
+            }),
+        ).run();
     });
 
-    test("v.record(v.string(), v.string()) — 16 entries", async ({ bench }) => {
-        await bench("v.record(v.string(), v.string()) — 16 entries", () => {
-            stringRecord.parse(sampleRecord);
-        }).run();
+    test("v.record(v.string(), v.string()) — 16 entries ×10000", async ({ bench }) => {
+        await bench(
+            "v.record(v.string(), v.string()) — 16 entries ×10000",
+            batched(10_000, () => {
+                stringRecord.parse(sampleRecord);
+            }),
+        ).run();
     });
 
-    test("nested object (user + message + record)", async ({ bench }) => {
-        await bench("nested object (user + message + record)", () => {
-            nestedObject.parse(sampleNested);
-        }).run();
+    test("nested object (user + message + record) ×10000", async ({ bench }) => {
+        await bench(
+            "nested object (user + message + record) ×10000",
+            batched(10_000, () => {
+                nestedObject.parse(sampleNested);
+            }),
+        ).run();
     });
 });
 
 describe("safeParse path", () => {
-    test("safeParse — success", async ({ bench }) => {
-        await bench("safeParse — success", () => {
-            userObject.safeParse(sampleUser);
-        }).run();
+    test("safeParse — success ×10000", async ({ bench }) => {
+        await bench(
+            "safeParse — success ×10000",
+            batched(10_000, () => {
+                userObject.safeParse(sampleUser);
+            }),
+        ).run();
     });
 
-    test("safeParse — failure (wrong type at root)", async ({ bench }) => {
-        await bench("safeParse — failure (wrong type at root)", () => {
-            userObject.safeParse(42);
-        }).run();
+    test("safeParse — failure (wrong type at root) ×1000", async ({ bench }) => {
+        await bench(
+            "safeParse — failure (wrong type at root) ×1000",
+            batched(1000, () => {
+                userObject.safeParse(42);
+            }),
+        ).run();
     });
 
-    test("safeParse — failure (wrong type at nested field)", async ({ bench }) => {
-        await bench("safeParse — failure (wrong type at nested field)", () => {
-            userObject.safeParse({ ...sampleUser, age: "thirty" });
-        }).run();
+    test("safeParse — failure (wrong type at nested field) ×1000", async ({ bench }) => {
+        await bench(
+            "safeParse — failure (wrong type at nested field) ×1000",
+            batched(1000, () => {
+                userObject.safeParse({ ...sampleUser, age: "thirty" });
+            }),
+        ).run();
     });
 });
 
@@ -191,21 +240,30 @@ const argsMap = {
 };
 
 describe("server entry points", () => {
-    test("parseValidatorMap — 5 args", async ({ bench }) => {
-        await bench("parseValidatorMap — 5 args", () => {
-            parseValidatorMap(argsMap, sampleUser, "args");
-        }).run();
+    test("parseValidatorMap — 5 args ×10000", async ({ bench }) => {
+        await bench(
+            "parseValidatorMap — 5 args ×10000",
+            batched(10_000, () => {
+                parseValidatorMap(argsMap, sampleUser, "args");
+            }),
+        ).run();
     });
 
-    test("output parse (rejectUnknownKeys) — 5 fields", async ({ bench }) => {
-        await bench("output parse (rejectUnknownKeys) — 5 fields", () => {
-            userObject.parse(sampleUser, { rejectUnknownKeys: true });
-        }).run();
+    test("output parse (rejectUnknownKeys) — 5 fields ×10000", async ({ bench }) => {
+        await bench(
+            "output parse (rejectUnknownKeys) — 5 fields ×10000",
+            batched(10_000, () => {
+                userObject.parse(sampleUser, { rejectUnknownKeys: true });
+            }),
+        ).run();
     });
 
-    test("output parse (rejectUnknownKeys) — nested", async ({ bench }) => {
-        await bench("output parse (rejectUnknownKeys) — nested", () => {
-            nestedObject.parse(sampleNested, { rejectUnknownKeys: true });
-        }).run();
+    test("output parse (rejectUnknownKeys) — nested ×10000", async ({ bench }) => {
+        await bench(
+            "output parse (rejectUnknownKeys) — nested ×10000",
+            batched(10_000, () => {
+                nestedObject.parse(sampleNested, { rejectUnknownKeys: true });
+            }),
+        ).run();
     });
 });

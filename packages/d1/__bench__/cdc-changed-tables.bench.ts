@@ -1,6 +1,7 @@
 import type { DatabaseWriterLike, SchemaLike } from "@lunora/do";
 import { beforeAll, describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import { col, createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
 import { createD1CtxDb as createD1ContextDatabase } from "../src/d1-ctx-db";
 
@@ -45,17 +46,23 @@ const ready = (): Promise<void> => {
 describe("d1 cdcChangedTables over a 50k-entry log", () => {
     beforeAll(ready);
 
-    test(`steady-state poll, ${String(DELTA)}-row delta`, async ({ bench }) => {
-        await bench(`steady-state poll, ${String(DELTA)}-row delta`, async () => {
-            await ready();
-            await writer.cdcChangedTables?.(LOG_ROWS - DELTA);
-        }).run();
+    test(`steady-state poll, ${String(DELTA)}-row delta ×100`, async ({ bench }) => {
+        await bench(
+            `steady-state poll, ${String(DELTA)}-row delta ×100`,
+            batchedAsync(100, async () => {
+                await ready();
+                await writer.cdcChangedTables?.(LOG_ROWS - DELTA);
+            }),
+        ).run();
     });
 
-    test("cold poll from the start of the log", async ({ bench }) => {
-        await bench("cold poll from the start of the log", async () => {
-            await ready();
-            await writer.cdcChangedTables?.(0);
-        }).run();
+    test("cold poll from the start of the log ×100", async ({ bench }) => {
+        await bench(
+            "cold poll from the start of the log ×100",
+            batchedAsync(100, async () => {
+                await ready();
+                await writer.cdcChangedTables?.(0);
+            }),
+        ).run();
     });
 });

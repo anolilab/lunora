@@ -1,6 +1,7 @@
 import type { DatabaseWriterLike, RankIndexDefinitionLike, SchemaLike } from "@lunora/do";
 import { beforeAll, describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import { col, createD1Exec } from "../__tests__/_helpers/node-sqlite-d1";
 import { createD1CtxDb as createD1ContextDatabase, runD1RankMigrations } from "../src/d1-ctx-db";
 
@@ -101,10 +102,13 @@ beforeAll(async () => {
 });
 
 describe("d1 rank() — indexed vs emulated scan", () => {
-    test("indexed: rank() via companion table seek", async ({ bench }) => {
-        await bench("indexed: rank() via companion table seek", async () => {
-            await indexedWriter.rank("messages", "byChannel", { row: TARGET_ID });
-        }).run();
+    test("indexed: rank() via companion table seek ×100", async ({ bench }) => {
+        await bench(
+            "indexed: rank() via companion table seek ×100",
+            batchedAsync(100, async () => {
+                await indexedWriter.rank("messages", "byChannel", { row: TARGET_ID });
+            }),
+        ).run();
     });
 
     test("emulated: findMany(channel) + JS index-of", async ({ bench }) => {

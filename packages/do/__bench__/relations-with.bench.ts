@@ -2,6 +2,7 @@ import type { DatabaseWriterLike, SchemaLike } from "@lunora/shard-engine";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "@lunora/shard-engine";
 import { describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 
 /**
@@ -80,10 +81,13 @@ for (let message = 0; message < MESSAGE_COUNT; message += 1) {
 }
 
 describe("findMany with: — relation loading per page", () => {
-    test("no with: baseline (50 messages, no joins)", async ({ bench }) => {
-        await bench("no with: baseline (50 messages, no joins)", async () => {
-            await writer.findMany("messages", { limit: PAGE_SIZE });
-        }).run();
+    test("no with: baseline (50 messages, no joins) ×100", async ({ bench }) => {
+        await bench(
+            "no with: baseline (50 messages, no joins) ×100",
+            batchedAsync(100, async () => {
+                await writer.findMany("messages", { limit: PAGE_SIZE });
+            }),
+        ).run();
     });
 
     test("one-relation: with { author: true } (50 msgs × 1 user lookup)", async ({ bench }) => {
@@ -98,9 +102,12 @@ describe("findMany with: — relation loading per page", () => {
         }).run();
     });
 
-    test("two relations: with { author: true, reactions: true }", async ({ bench }) => {
-        await bench("two relations: with { author: true, reactions: true }", async () => {
-            await writer.findMany("messages", { limit: PAGE_SIZE, with: { author: true, reactions: true } });
-        }).run();
+    test("two relations: with { author: true, reactions: true } ×100", async ({ bench }) => {
+        await bench(
+            "two relations: with { author: true, reactions: true } ×100",
+            batchedAsync(100, async () => {
+                await writer.findMany("messages", { limit: PAGE_SIZE, with: { author: true, reactions: true } });
+            }),
+        ).run();
     });
 });

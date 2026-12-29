@@ -3,6 +3,7 @@ import { defineSchema, defineTable } from "@lunora/server";
 import { v } from "@lunora/values";
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import type { AdvisorFindRead, AdvisorQueryRead, Lint } from "../src";
 import { ALL_LINTS, fromServerSchema, runAdvisor, STATIC_LINTS } from "../src";
 
@@ -161,16 +162,22 @@ const circularFkLint = lintNamed("circular_fk");
 const duplicateIndexLint = lintNamed("duplicate_index");
 
 describe("runAdvisor — static tier", () => {
-    test(sizeLabel(small), async ({ bench }) => {
-        await bench(sizeLabel(small), () => {
-            runAdvisor(small, { lints: STATIC_LINTS, source: "static" });
-        }).run();
+    test(`${sizeLabel(small)} ×100`, async ({ bench }) => {
+        await bench(
+            `${sizeLabel(small)} ×100`,
+            batched(100, () => {
+                runAdvisor(small, { lints: STATIC_LINTS, source: "static" });
+            }),
+        ).run();
     });
 
-    test(sizeLabel(medium), async ({ bench }) => {
-        await bench(sizeLabel(medium), () => {
-            runAdvisor(medium, { lints: STATIC_LINTS, source: "static" });
-        }).run();
+    test(`${sizeLabel(medium)} ×100`, async ({ bench }) => {
+        await bench(
+            `${sizeLabel(medium)} ×100`,
+            batched(100, () => {
+                runAdvisor(medium, { lints: STATIC_LINTS, source: "static" });
+            }),
+        ).run();
     });
 
     test(sizeLabel(large), async ({ bench }) => {
@@ -184,24 +191,33 @@ describe(`runAdvisor — every lint, ${sizeLabel(medium)}`, () => {
     // Both arms omit `source`, so they differ ONLY in the lint set. Passing
     // `source: "static"` to one of them would add a per-lint filter comparison
     // that the other does not pay, confounding the very overhead being measured.
-    test("ALL_LINTS (runtime lints no-op without evidence)", async ({ bench }) => {
-        await bench("ALL_LINTS (runtime lints no-op without evidence)", () => {
-            runAdvisor(medium, { lints: ALL_LINTS });
-        }).run();
+    test("ALL_LINTS (runtime lints no-op without evidence) ×100", async ({ bench }) => {
+        await bench(
+            "ALL_LINTS (runtime lints no-op without evidence) ×100",
+            batched(100, () => {
+                runAdvisor(medium, { lints: ALL_LINTS });
+            }),
+        ).run();
     });
 
-    test("STATIC_LINTS only", async ({ bench }) => {
-        await bench("STATIC_LINTS only", () => {
-            runAdvisor(medium, { lints: STATIC_LINTS });
-        }).run();
+    test("STATIC_LINTS only ×100", async ({ bench }) => {
+        await bench(
+            "STATIC_LINTS only ×100",
+            batched(100, () => {
+                runAdvisor(medium, { lints: STATIC_LINTS });
+            }),
+        ).run();
     });
 });
 
 describe(`individual lints with super-linear shapes — ${sizeLabel(large)}`, () => {
-    test("circular_fk (relation-graph walk, realistic fan-out)", async ({ bench }) => {
-        await bench("circular_fk (relation-graph walk, realistic fan-out)", () => {
-            circularFkLint.run(large);
-        }).run();
+    test("circular_fk (relation-graph walk, realistic fan-out) ×100", async ({ bench }) => {
+        await bench(
+            "circular_fk (relation-graph walk, realistic fan-out) ×100",
+            batched(100, () => {
+                circularFkLint.run(large);
+            }),
+        ).run();
     });
 
     test("circular_fk (worst case: every table in one FK ring)", async ({ bench }) => {
@@ -210,9 +226,12 @@ describe(`individual lints with super-linear shapes — ${sizeLabel(large)}`, ()
         }).run();
     });
 
-    test("duplicate_index (pairwise index compare)", async ({ bench }) => {
-        await bench("duplicate_index (pairwise index compare)", () => {
-            duplicateIndexLint.run(largeWithReads);
-        }).run();
+    test("duplicate_index (pairwise index compare) ×100", async ({ bench }) => {
+        await bench(
+            "duplicate_index (pairwise index compare) ×100",
+            batched(100, () => {
+                duplicateIndexLint.run(largeWithReads);
+            }),
+        ).run();
     });
 });

@@ -1,3 +1,7 @@
+## @lunora/observability [1.0.0-alpha.226](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.225...@lunora/observability@1.0.0-alpha.226) (2026-12-29)
+
+- perf(server)!: let every ctx.db inherit its tables (#2381)
+
 ## @lunora/observability [1.0.0-alpha.225](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.224...@lunora/observability@1.0.0-alpha.225) (2026-12-29)
 
 - perf(do): cut the repeated work around each request (#2379)

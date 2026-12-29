@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batched, batchedAsync } from "../../../tools/bench-batch";
 import type { BoxKey } from "../__tests__/support/box-session-fakes";
 import { boxRow, fakeSocket, fakeState, TestBoxSession } from "../__tests__/support/box-session-fakes";
 import { memoryStore } from "../__tests__/support/memory-store";
@@ -39,10 +40,13 @@ const ready = (boxId: string, now = NOW): SessionAttachment => {
 const drained: SessionAttachment = { ...ready("box_1"), bucket: { refilledAt: NOW, tokens: 0 } };
 
 describe("box frame decode", () => {
-    test("decodeBoxMessage — progress line", async ({ bench }) => {
-        await bench("decodeBoxMessage — progress line", () => {
-            decodeBoxMessage(progressFrame);
-        }).run();
+    test("decodeBoxMessage — progress line ×10000", async ({ bench }) => {
+        await bench(
+            "decodeBoxMessage — progress line ×10000",
+            batched(10_000, () => {
+                decodeBoxMessage(progressFrame);
+            }),
+        ).run();
     });
 
     test("decodeBoxMessage — report, 500 aliases", async ({ bench }) => {
@@ -56,45 +60,54 @@ describe("box frame decode", () => {
 const progressSocket = { attachment: ready("box_1"), clock: NOW };
 
 describe("box receiveFrame (decode + rate limit + effect)", () => {
-    test("ready socket — progress frame", async ({ bench }) => {
-        await bench("ready socket — progress frame", async () => {
-            // A frame per 250 ms keeps the bucket at its refill rate, so every frame is admitted.
-            progressSocket.clock += 1000 / FRAME_BUCKET.refillPerSecond;
-            const outcome = await receiveFrame(progressSocket.attachment, progressFrame, progressSocket.clock, ports);
+    test("ready socket — progress frame ×10000", async ({ bench }) => {
+        await bench(
+            "ready socket — progress frame ×10000",
+            batchedAsync(10_000, async () => {
+                // A frame per 250 ms keeps the bucket at its refill rate, so every frame is admitted.
+                progressSocket.clock += 1000 / FRAME_BUCKET.refillPerSecond;
+                const outcome = await receiveFrame(progressSocket.attachment, progressFrame, progressSocket.clock, ports);
 
-            progressSocket.attachment = outcome.attachment;
-        }).run();
+                progressSocket.attachment = outcome.attachment;
+            }),
+        ).run();
     });
 
-    test("flooding socket — refused at an empty bucket", async ({ bench }) => {
-        await bench("flooding socket — refused at an empty bucket", async () => {
-            await receiveFrame(drained, progressFrame, NOW, ports);
-        }).run();
+    test("flooding socket — refused at an empty bucket ×10000", async ({ bench }) => {
+        await bench(
+            "flooding socket — refused at an empty bucket ×10000",
+            batchedAsync(10_000, async () => {
+                await receiveFrame(drained, progressFrame, NOW, ports);
+            }),
+        ).run();
     });
 });
 
 describe("box job correlation", () => {
-    test(`${String(MAX_JOBS_IN_FLIGHT)} jobs — start, 8 progress lines each, result`, async ({ bench }) => {
-        await bench(`${String(MAX_JOBS_IN_FLIGHT)} jobs — start, 8 progress lines each, result`, async () => {
-            const registry = new JobRegistry();
-            const outcomes: Promise<unknown>[] = [];
+    test(`${String(MAX_JOBS_IN_FLIGHT)} jobs — start, 8 progress lines each, result ×1000`, async ({ bench }) => {
+        await bench(
+            `${String(MAX_JOBS_IN_FLIGHT)} jobs — start, 8 progress lines each, result ×1000`,
+            batchedAsync(1000, async () => {
+                const registry = new JobRegistry();
+                const outcomes: Promise<unknown>[] = [];
 
-            for (let job = 0; job < MAX_JOBS_IN_FLIGHT; job += 1) {
-                outcomes.push(registry.start(`job-${String(job)}`, { onProgress: () => undefined, timeoutMs: 60_000 }));
-            }
-
-            for (let line = 0; line < 8; line += 1) {
                 for (let job = 0; job < MAX_JOBS_IN_FLIGHT; job += 1) {
-                    registry.progress({ jobId: `job-${String(job)}`, line: "converging", type: "progress" });
+                    outcomes.push(registry.start(`job-${String(job)}`, { onProgress: () => undefined, timeoutMs: 60_000 }));
                 }
-            }
 
-            for (let job = 0; job < MAX_JOBS_IN_FLIGHT; job += 1) {
-                registry.result({ jobId: `job-${String(job)}`, ok: true, type: "result" });
-            }
+                for (let line = 0; line < 8; line += 1) {
+                    for (let job = 0; job < MAX_JOBS_IN_FLIGHT; job += 1) {
+                        registry.progress({ jobId: `job-${String(job)}`, line: "converging", type: "progress" });
+                    }
+                }
 
-            await Promise.all(outcomes);
-        }).run();
+                for (let job = 0; job < MAX_JOBS_IN_FLIGHT; job += 1) {
+                    registry.result({ jobId: `job-${String(job)}`, ok: true, type: "result" });
+                }
+
+                await Promise.all(outcomes);
+            }),
+        ).run();
     });
 });
 

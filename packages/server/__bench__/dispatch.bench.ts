@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import type { Id } from "../src/index";
 import { initLunora, v } from "../src/index";
 
@@ -61,39 +62,54 @@ const heavyArgs = {
 };
 
 describe("query/mutation dispatch", () => {
-    test("empty args", async ({ bench }) => {
-        await bench("empty args", async () => {
-            await emptyArgsQuery.handler(sampleContext, {});
-        }).run();
+    test("empty args ×10000", async ({ bench }) => {
+        await bench(
+            "empty args ×10000",
+            batchedAsync(10_000, async () => {
+                await emptyArgsQuery.handler(sampleContext, {});
+            }),
+        ).run();
     });
 
-    test("single id arg", async ({ bench }) => {
-        await bench("single id arg", async () => {
-            await smallArgsQuery.handler(sampleContext, smallArgs);
-        }).run();
+    test("single id arg ×10000", async ({ bench }) => {
+        await bench(
+            "single id arg ×10000",
+            batchedAsync(10_000, async () => {
+                await smallArgsQuery.handler(sampleContext, smallArgs);
+            }),
+        ).run();
     });
 
-    test("4-field mutation with optional + union", async ({ bench }) => {
-        await bench("4-field mutation with optional + union", async () => {
-            await messageMutation.handler(sampleContext, messageArgs);
-        }).run();
+    test("4-field mutation with optional + union ×10000", async ({ bench }) => {
+        await bench(
+            "4-field mutation with optional + union ×10000",
+            batchedAsync(10_000, async () => {
+                await messageMutation.handler(sampleContext, messageArgs);
+            }),
+        ).run();
     });
 
-    test("nested object + array + record + optional", async ({ bench }) => {
-        await bench("nested object + array + record + optional", async () => {
-            await heavyMutation.handler(sampleContext, heavyArgs);
-        }).run();
+    test("nested object + array + record + optional ×10000", async ({ bench }) => {
+        await bench(
+            "nested object + array + record + optional ×10000",
+            batchedAsync(10_000, async () => {
+                await heavyMutation.handler(sampleContext, heavyArgs);
+            }),
+        ).run();
     });
 });
 
 describe("validation failure path", () => {
-    test("throws ValidationError on bad arg type", async ({ bench }) => {
-        await bench("throws ValidationError on bad arg type", async () => {
-            try {
-                await smallArgsQuery.handler(sampleContext, { id: 123 } as unknown as { id: Id<"users"> });
-            } catch {
-                /* expected — measuring the rejection cost */
-            }
-        }).run();
+    test("throws ValidationError on bad arg type ×1000", async ({ bench }) => {
+        await bench(
+            "throws ValidationError on bad arg type ×1000",
+            batchedAsync(1000, async () => {
+                try {
+                    await smallArgsQuery.handler(sampleContext, { id: 123 } as unknown as { id: Id<"users"> });
+                } catch {
+                    /* expected — measuring the rejection cost */
+                }
+            }),
+        ).run();
     });
 });

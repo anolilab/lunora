@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batchedAsync } from "../../../tools/bench-batch";
 import type { RateLimitConfigMap } from "../src/index";
 import { createMemoryStore, RateLimiter } from "../src/index";
 
@@ -40,31 +41,43 @@ const slidingWindow = new RateLimiter({ config: slidingWindowConfig, now: () => 
 const withDenyList = new RateLimiter({ config: tokenBucketConfig, denyList: ["banned-key"], now: () => clock });
 
 describe("RateLimiter.limit() — algorithm + store-write throughput", () => {
-    test("token bucket", async ({ bench }) => {
-        await bench("token bucket", async () => {
-            clock += 1;
-            await tokenBucket.limit("hits", { key: "user-42" });
-        }).run();
+    test("token bucket ×10000", async ({ bench }) => {
+        await bench(
+            "token bucket ×10000",
+            batchedAsync(10_000, async () => {
+                clock += 1;
+                await tokenBucket.limit("hits", { key: "user-42" });
+            }),
+        ).run();
     });
 
-    test("fixed window", async ({ bench }) => {
-        await bench("fixed window", async () => {
-            clock += 1;
-            await fixedWindow.limit("hits", { key: "user-42" });
-        }).run();
+    test("fixed window ×10000", async ({ bench }) => {
+        await bench(
+            "fixed window ×10000",
+            batchedAsync(10_000, async () => {
+                clock += 1;
+                await fixedWindow.limit("hits", { key: "user-42" });
+            }),
+        ).run();
     });
 
-    test("sliding window (most arithmetic)", async ({ bench }) => {
-        await bench("sliding window (most arithmetic)", async () => {
-            clock += 1;
-            await slidingWindow.limit("hits", { key: "user-42" });
-        }).run();
+    test("sliding window (most arithmetic) ×10000", async ({ bench }) => {
+        await bench(
+            "sliding window (most arithmetic) ×10000",
+            batchedAsync(10_000, async () => {
+                clock += 1;
+                await slidingWindow.limit("hits", { key: "user-42" });
+            }),
+        ).run();
     });
 
-    test("deny-list hit (short-circuit before algorithm)", async ({ bench }) => {
-        await bench("deny-list hit (short-circuit before algorithm)", async () => {
-            await withDenyList.limit("hits", { key: "banned-key" });
-        }).run();
+    test("deny-list hit (short-circuit before algorithm) ×10000", async ({ bench }) => {
+        await bench(
+            "deny-list hit (short-circuit before algorithm) ×10000",
+            batchedAsync(10_000, async () => {
+                await withDenyList.limit("hits", { key: "banned-key" });
+            }),
+        ).run();
     });
 });
 
@@ -73,11 +86,14 @@ const manyKeys = new RateLimiter({ config: tokenBucketConfig, now: () => clock, 
 let keyIndex = 0;
 
 describe("RateLimiter.limit() — memory store with many live keys", () => {
-    test("token bucket, 2000 live keys round-robin", async ({ bench }) => {
-        await bench("token bucket, 2000 live keys round-robin", async () => {
-            clock += 1;
-            keyIndex = (keyIndex + 1) % LIVE_KEYS.length;
-            await manyKeys.limit("hits", { key: LIVE_KEYS[keyIndex] });
-        }).run();
+    test("token bucket, 2000 live keys round-robin ×1000", async ({ bench }) => {
+        await bench(
+            "token bucket, 2000 live keys round-robin ×1000",
+            batchedAsync(1000, async () => {
+                clock += 1;
+                keyIndex = (keyIndex + 1) % LIVE_KEYS.length;
+                await manyKeys.limit("hits", { key: LIVE_KEYS[keyIndex] });
+            }),
+        ).run();
     });
 });

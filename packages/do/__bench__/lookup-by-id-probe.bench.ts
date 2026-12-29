@@ -1,5 +1,6 @@
 import { describe, test } from "vitest";
 
+import { batched } from "../../../tools/bench-batch";
 import createSqliteExec from "../__tests__/_helpers/node-sqlite";
 
 /**
@@ -39,34 +40,40 @@ const unionSql = `${tableNames
 const unionParameters = tableNames.map(() => TARGET_ID);
 
 describe("lookupById probe — sequential per-table SELECT vs single UNION-ALL", () => {
-    test("sequential: one SELECT per table until hit (worst case = last table)", async ({ bench }) => {
-        await bench("sequential: one SELECT per table until hit (worst case = last table)", () => {
-            let found: Record<string, unknown> | undefined;
+    test("sequential: one SELECT per table until hit (worst case = last table) ×100", async ({ bench }) => {
+        await bench(
+            "sequential: one SELECT per table until hit (worst case = last table) ×100",
+            batched(100, () => {
+                let found: Record<string, unknown> | undefined;
 
-            for (const tableName of tableNames) {
-                const [row] = harness.raw(`SELECT id, _creationTime, __doc__ FROM "${tableName}" WHERE id = ?`, TARGET_ID);
+                for (const tableName of tableNames) {
+                    const [row] = harness.raw(`SELECT id, _creationTime, __doc__ FROM "${tableName}" WHERE id = ?`, TARGET_ID);
 
-                if (row) {
-                    found = row;
+                    if (row) {
+                        found = row;
 
-                    break;
+                        break;
+                    }
                 }
-            }
 
-            if (!found) {
-                throw new Error("bench invariant: row not located");
-            }
-        }).run();
+                if (!found) {
+                    throw new Error("bench invariant: row not located");
+                }
+            }),
+        ).run();
     });
 
-    test("union: single UNION-ALL probe across all tables", async ({ bench }) => {
-        await bench("union: single UNION-ALL probe across all tables", () => {
-            const [row] = harness.raw(unionSql, ...unionParameters);
+    test("union: single UNION-ALL probe across all tables ×100", async ({ bench }) => {
+        await bench(
+            "union: single UNION-ALL probe across all tables ×100",
+            batched(100, () => {
+                const [row] = harness.raw(unionSql, ...unionParameters);
 
-            if (!row) {
-                throw new Error("bench invariant: row not located");
-            }
-        }).run();
+                if (!row) {
+                    throw new Error("bench invariant: row not located");
+                }
+            }),
+        ).run();
     });
 });
 
