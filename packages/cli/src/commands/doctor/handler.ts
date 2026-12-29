@@ -43,6 +43,7 @@ import type { Logger } from "../../util/logger";
 import isInsideDirectory from "../../util/path-containment";
 import MINIMUM_BUN_VERSION from "../../util/runtime-support";
 import { createMetadataIndexArgs, metadataTypeFor } from "../../util/vectorize-metadata";
+import missingNodeForWorkerd from "../../util/workerd-node";
 import checkAi from "./ai-checks";
 import checkCimdFetchFlag from "./cimd-checks";
 import { checkCloudflareToken } from "./cloudflare-token-checks";
@@ -110,6 +111,7 @@ const DOCTOR_CODES = [
     "r2-lifecycle-unset",
     "runtime-bun-ok",
     "runtime-bun-unsupported",
+    "runtime-node-missing",
     "scheduler-origin-missing",
     "schema-unreadable",
     "service-identity-caller-key-missing",
@@ -320,6 +322,20 @@ const checkBunVersion = (version: string | undefined, findings: Finding[]): void
     }
 
     findings.push({ code: "runtime-bun-ok", level: "pass", message: `this CLI runs on Bun ${version} (${MINIMUM_BUN_VERSION} or later is supported).` });
+};
+
+/** A Cloudflare app on a machine with Bun and no Node → WARN: it builds and deploys, and `lunora dev` cannot serve it. */
+const checkNodeForWorkerd = (findings: Finding[]): void => {
+    const message = missingNodeForWorkerd();
+
+    if (message !== undefined) {
+        findings.push({
+            code: "runtime-node-missing",
+            fix: "Install Node.js 22.15 or later beside Bun. Everything but local dev and the pre-deploy module check works without it.",
+            level: "warn",
+            message: `${message}.`,
+        });
+    }
 };
 
 /**
@@ -1216,6 +1232,7 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
     await checkCelldToolchain(cwd, options, findings);
     await checkDurableObjectClassBudget(cwd, parsed, options, findings);
     if ((readProjectTarget(cwd) ?? DEFAULT_TARGET) === "cloudflare") {
+        checkNodeForWorkerd(findings);
         await checkCloudflareToken(parsed, options, findings);
         await checkSubdomains(
             parsed,

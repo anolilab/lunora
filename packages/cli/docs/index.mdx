@@ -496,6 +496,7 @@ prose is not. New codes are added over time; treat an unknown one as advisory.
 | `r2-lifecycle-unset`                  | info  | An R2 bucket may lack an abort-incomplete-multipart lifecycle rule.                                                          |
 | `runtime-bun-ok`                      | pass  | The CLI runs on a supported Bun release.                                                                                     |
 | `runtime-bun-unsupported`             | fail  | The CLI runs on a Bun older than the oldest supported release.                                                               |
+| `runtime-node-missing`                | warn  | The CLI runs on Bun and finds no Node.js, which local Cloudflare dev needs.                                                  |
 | `scheduler-origin-missing`            | warn  | A `SchedulerDO` is declared but `LUNORA_ORIGIN_URL` is missing from wrangler.                                                |
 | `schema-unreadable`                   | fail  | `lunora/schema.ts` could not be parsed, so schema-derived checks were skipped.                                               |
 | `service-identity-caller-key-missing` | warn  | `incomingCalls` accepts an app whose public key `LUNORA_SERVICE_CALLER_KEYS` does not hold, so its calls are refused.        |
@@ -700,12 +701,17 @@ origin to 8787 — an `AUTH_URL`/`BETTER_AUTH_URL` (or any other loopback origin
 on that port) would be left pointing at nothing. Free 8787, or pass
 `--worker-port` and update the pinned values to match.
 
+A Cloudflare app needs Node here, even when the rest of your toolchain is Bun:
+wrangler and the Cloudflare Vite plugin cannot forward requests to the Worker
+under Bun. With no Node on the machine `lunora dev` says so and exits 9. The Node
+target below runs on Bun itself. See [Bun](/docs/bun).
+
 #### The Node target: `--target node`
 
 With `"target": "node"` in `lunora.config.*` (or `--target node`), there is no
 `wrangler dev`: the CLI serves the worker entry `wrangler.jsonc` names in `main`
 on [`@lunora/platform-node`](/packages/platform-node/), in its own process, on
-the same worker port. Install `@lunora/platform-node` (its current `0.x` release)
+the same worker port, on whichever of Node and Bun runs the CLI. Install `@lunora/platform-node` (its current `0.x` release)
 as a dev dependency first.
 
 ```bash
@@ -1165,6 +1171,14 @@ context when a Docker engine answers. Without one, or without the flag, the
 command prints the build command and stops. Nothing is pushed to a registry.
 `--dry-run` writes the context and builds no image. `--image` is refused for
 any other target.
+
+**On Bun.** `--runtime bun` builds the same server for Bun, on Bun's own SQLite
+and HTTP server. The context then has no `package-lock.json` and needs no npm:
+`server.mjs` is the whole app, and the `Dockerfile` is one stage on an
+`oven/bun` image pinned by digest that installs and compiles nothing and runs as
+its `bun` user. Node is the default, whichever runtime the CLI itself runs on.
+A data volume stays with the runtime that wrote it: a server on the other one
+refuses to start. See [Bun](/docs/bun).
 
 Refused before codegen writes anything:
 

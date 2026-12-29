@@ -61,6 +61,7 @@ import type { StudioServerHandle } from "../../util/studio-server";
 import { startStudioServer } from "../../util/studio-server";
 import { createTuiConfirm, tuiConfirm } from "../../util/tui-prompts";
 import markWorkerReadyWhenServing from "../../util/worker-ready";
+import missingNodeForWorkerd from "../../util/workerd-node";
 import { answerExistingServer, readLiveReportingExited } from "./existing-server";
 import { recordSessionExternalSql } from "./external-sql";
 import type { DevOptions } from "./index";
@@ -1235,6 +1236,33 @@ const validateStartFlags = (cwd: string, options: Pick<DevOptions, "apiSpec" | "
     return apiSpec;
 };
 
+/**
+ * Why this session cannot start, before anything is written or spawned, or `undefined`.
+ *
+ * The missing Node is asked for only on Cloudflare, whose dev server is wrangler's or the Cloudflare Vite plugin's: under Bun it
+ * would start, report itself ready and answer every request with a 503.
+ */
+const startRefusal = async (cwd: string, options: DevOptions, logger: Logger): Promise<{ code: number; message: string } | undefined> => {
+    const usageError = devFlagConflict(options) ?? remoteDataUsageError(cwd, options) ?? (await remoteDataConsentRefusal(cwd, options, logger));
+
+    if (usageError !== undefined) {
+        return { code: EXIT_CODE.USAGE, message: usageError };
+    }
+
+    if (options.worker === false || resolveDevTargetOrError(cwd, options.target).target !== "cloudflare") {
+        return undefined;
+    }
+
+    const missingNode = missingNodeForWorkerd();
+
+    return missingNode === undefined
+        ? undefined
+        : {
+              code: EXIT_CODE.MISSING_DEPENDENCY,
+              message: `${missingNode}. Install Node.js 22.15 or later, or run \`lunora dev --target node\`, which serves the app on Bun itself.`,
+          };
+};
+
 /** `lunora dev` handler (lazy-loaded via the command's `loader`). */
 const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ argument, cwd, logger, options }) => {
     const json = options.json === true;
@@ -1270,12 +1298,12 @@ const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ a
     // `resolveRemoteEnabled` in @lunora/config.
     // `--local` is the opposite request, so the two flags together are a usage
     // error; on its own it beats a remote default from the env or the config.
-    const usageError = devFlagConflict(options) ?? remoteDataUsageError(cwd, options) ?? (await remoteDataConsentRefusal(cwd, options, logger));
+    const refusal = await startRefusal(cwd, options, logger);
 
-    if (usageError !== undefined) {
-        logger.error(`dev: ${usageError}`);
+    if (refusal !== undefined) {
+        logger.error(`dev: ${refusal.message}`);
 
-        return { code: EXIT_CODE.USAGE };
+        return { code: refusal.code };
     }
 
     const tunnel = tunnelRequest(options);
