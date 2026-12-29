@@ -45,24 +45,19 @@ let authReady: Promise<ReturnType<typeof buildAuth>> | undefined;
 export default {
     async fetch(request: Request, env: Env, ctx: ExecutionContextLike): Promise<Response> {
         authReady ??= (async () => {
-            try {
-                const instance = buildAuth({ AUTH_SECRET: env.AUTH_SECRET, DB: env.DB });
+            const instance = buildAuth({ AUTH_SECRET: env.AUTH_SECRET, DB: env.DB });
 
-                // Create tables via the raw-D1 Kysely migrator (the runtime adapter issues no DDL).
-                await ensureMigrated(buildMigrationAuth({ AUTH_SECRET: env.AUTH_SECRET, DB: env.DB }));
+            // Create tables via the raw-D1 Kysely migrator (the runtime adapter issues no DDL).
+            await ensureMigrated(buildMigrationAuth({ AUTH_SECRET: env.AUTH_SECRET, DB: env.DB }));
 
-                return instance;
-            } catch (error) {
-                // Memoising the PROMISE means a rejection is memoised too: without
-                // this, one failed cold-start migration (a D1 blip) would be
-                // replayed to every later request for the isolate's whole life,
-                // with no path back to a working state. Drop it so the next
-                // request retries.
-                authReady = undefined;
+            return instance;
+        })().catch((error: unknown) => {
+            // A memoised rejection would fail every later request in this isolate. Reset on the
+            // promise: a synchronous throw above would run before `authReady` is assigned.
+            authReady = undefined;
 
-                throw error;
-            }
-        })();
+            throw error;
+        });
 
         const readyAuth = await authReady;
         const authResponse = await handleAuthRequest(readyAuth, request);

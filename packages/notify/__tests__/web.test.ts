@@ -311,9 +311,11 @@ describe("subscribeToPush — serviceWorkerUrl registration still installing", (
             waiting: null,
         };
 
+        const requestPermission = vi.fn<() => Promise<string>>(async () => "granted");
+
         vi.stubGlobal("navigator", { serviceWorker: { register: async () => registration } });
         vi.stubGlobal("PushManager", () => {});
-        vi.stubGlobal("Notification", { requestPermission: async () => "granted" });
+        vi.stubGlobal("Notification", { requestPermission });
 
         const pending = subscribeToPush({ serviceWorkerUrl: "/sw.js", vapidPublicKey: VAPID_PUBLIC_KEY });
 
@@ -323,6 +325,8 @@ describe("subscribeToPush — serviceWorkerUrl registration still installing", (
         });
 
         expect(activeAtSubscribe).toBe("unset");
+        // Asked while the worker still installs: the click that allows the prompt expires.
+        expect(requestPermission).toHaveBeenCalledTimes(1);
 
         worker.state = "activated";
         registration.active = worker;

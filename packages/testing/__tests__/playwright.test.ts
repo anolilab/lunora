@@ -559,6 +559,23 @@ describe("mockLunora — lifecycle", () => {
         expect(socket.frames.find((frame) => frame["type"] === "data")?.["data"]).toStrictEqual([{ id: "n7" }]);
     });
 
+    it("sends a function's null answer as null, and nothing at all as an empty list", async () => {
+        expect.assertions(2);
+
+        const fake = createFakePage();
+
+        await mockLunora(fake.page, { functions: { "users:me": () => null } });
+
+        const socket = fake.openSocket();
+        const dataOf = (id: string) => socket.frames.find((frame) => frame["type"] === "data" && frame["id"] === id)?.["data"];
+
+        socket.send({ id: "q1", query: { args: {}, functionPath: "users:me" }, type: "subscribe" });
+        socket.send({ id: "q2", query: { args: {}, functionPath: "nodes:unknown" }, type: "subscribe" });
+
+        expect(dataOf("q1")).toBeNull();
+        expect(dataOf("q2")).toStrictEqual([]);
+    });
+
     it("answers a malformed body with a 400 instead of leaving the request hanging", async () => {
         expect.assertions(2);
 

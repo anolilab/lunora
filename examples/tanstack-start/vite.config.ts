@@ -16,10 +16,14 @@ import { devPortsFor, shiftedPort } from "../../shared/dev-ports";
  * the moment it runs anywhere but that port — `vite --port 3000`, a second
  * example on the same machine, a preview deploy. Reading Vite's *resolved* port
  * covers all of those, and an explicit `VITE_LUNORA_URL` still wins.
+ *
+ * It runs on `serve` ONLY, so a production build bakes in no dev origin.
  */
 const ssrOrigin = (ports: DevPorts): Plugin => ({
-    config(userConfig) {
-        if (process.env.VITE_LUNORA_URL) {
+    apply: "serve",
+    config(userConfig, { mode }) {
+        // `.env` files are not in `process.env` while the config is evaluated.
+        if (loadEnv(mode, userConfig.envDir ?? userConfig.root ?? process.cwd(), "VITE_")["VITE_LUNORA_URL"]) {
             return undefined;
         }
 
@@ -27,7 +31,9 @@ const ssrOrigin = (ports: DevPorts): Plugin => ({
         // so this is the port the server will actually bind.
         const port = userConfig.server?.port ?? ports.playground;
 
-        return { define: { "import.meta.env.VITE_LUNORA_URL": JSON.stringify(`http://localhost:${port}`) } };
+        // The `ssr` environment only: `localhost` in the client bundle would send a browser on another
+        // machine to itself, and the client falls back to its page origin.
+        return { environments: { ssr: { define: { "import.meta.env.VITE_LUNORA_URL": JSON.stringify(`http://localhost:${port}`) } } } };
     },
     name: "lunora-example-ssr-origin",
 });

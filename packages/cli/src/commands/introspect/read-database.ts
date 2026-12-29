@@ -52,7 +52,8 @@ const POSTGRES_PRIMARY_KEYS = `
 // Read from `pg_constraint`, not `information_schema`: the views join on
 // `constraint_name`, which Postgres only keeps unique per table, so same-named
 // foreign keys on two tables cross-match. `conkey`/`confkey` unnest in step, so a
-// composite key pairs each column with its own referenced column.
+// composite key pairs each column with its own referenced column. A key into another
+// schema is left out: only the table name comes back, and a local table may share it.
 const POSTGRES_FOREIGN_KEYS = `
     SELECT src.relname AS table_name, sa.attname AS column_name, dst.relname AS foreign_table, da.attname AS foreign_column
     FROM pg_constraint con
@@ -62,7 +63,7 @@ const POSTGRES_FOREIGN_KEYS = `
     CROSS JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(src_attnum, dst_attnum, ord)
     JOIN pg_attribute sa ON sa.attrelid = con.conrelid AND sa.attnum = k.src_attnum
     JOIN pg_attribute da ON da.attrelid = con.confrelid AND da.attnum = k.dst_attnum
-    WHERE n.nspname = $1 AND con.contype = 'f'
+    WHERE n.nspname = $1 AND con.contype = 'f' AND dst.relnamespace = src.relnamespace
     ORDER BY src.relname, con.conname, k.ord`;
 
 // `pg_index.indkey` is an ordered attribute-number vector; unnesting it WITH
