@@ -102,7 +102,11 @@ const isGuarded = (path: string, endpoints: ReadonlyArray<string>, basePath: str
 
 /** Options for {@link captchaHeaders}. */
 interface CaptchaHeaderOptions {
-    /** Your auth mount path, so a full URL can be reduced to what better-auth compares. Without it, an endpoint is recognised under any mount path. */
+    /**
+     * Your auth mount path, so a full URL can be reduced to what better-auth compares. Without it, an
+     * endpoint is recognised under any mount path. Pass it when that path itself contains a wildcard
+     * endpoint (`/id/sign-in` with `/sign-in/*`): every auth call would match, and spend the token.
+     */
     basePath?: string;
     /** The list you passed to `captcha({ endpoints })`, if you passed one. */
     endpoints?: ReadonlyArray<string>;

@@ -755,6 +755,17 @@ describe("captcha endpoint filter", () => {
         expect(captchaHeaders(`https://app.test${mount}/sign-in/email`)).toStrictEqual({ [CAPTCHA_HEADER]: "tok" });
     });
 
+    it("needs the basePath to keep a wildcard endpoint from matching the mount path itself", () => {
+        expect.assertions(2);
+
+        const options = { basePath: "/id/sign-in", endpoints: ["/sign-in/*"] };
+
+        setCaptchaToken("tok");
+
+        expect(captchaHeaders("https://app.test/id/sign-in/get-session", options)).toStrictEqual({});
+        expect(captchaHeaders("https://app.test/id/sign-in/sign-in/email", options)).toStrictEqual({ [CAPTCHA_HEADER]: "tok" });
+    });
+
     it("recognises a wildcard endpoint under another mount path", () => {
         expect.assertions(1);
 
