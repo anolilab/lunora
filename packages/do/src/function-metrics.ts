@@ -87,6 +87,11 @@ interface PendingStmtSample extends StmtSample {
  * a field initializer before the DO's constructor assigns `env` and the host.
  */
 interface FunctionMetricsHost {
+    /**
+     * Called on every dispatch that leaves enough counters waiting to be worth a write should traffic stop here: the host
+     * calls {@link FunctionMetrics.flushAfterBurst} within a bounded time. Must not throw.
+     */
+    armBurstFlush: () => void;
     /** The worker `env`, read per flush decision so the flush-cadence variable is seen as bound. */
     env: () => unknown;
     /** Called once a delta was written, so a background tier can learn the shard saw activity. Must not throw. */
@@ -282,16 +287,22 @@ class FunctionMetrics {
 
         if (this.pendingForceFlush || this.dispatchesSinceFlush >= this.metricsFlushEvery() || this.pendingStmtSamples.size >= MAX_STMT_SAMPLES_PER_DISPATCH) {
             this.flushPendingMetrics();
+        } else if (this.burstIsWaiting()) {
+            this.host.armBurstFlush();
         }
     }
 
+    /** Whether {@link FunctionMetrics.flushAfterBurst} has something to write. Never under a configured interval, which is kept exactly. */
+    public burstIsWaiting(): boolean {
+        return this.dispatchesSinceFlush >= QUIET_FLUSH_MIN && this.configuredFlushEvery() === undefined;
+    }
+
     /**
-     * Write the delta early, right after the request log wrote its batch: one second after a burst began at the latest.
-     * It holds the default interval's loss on eviction to {@link QUIET_FLUSH_MIN} - 1 dispatches. A configured interval
-     * is kept exactly.
+     * Write the delta before its interval is full, once a burst is over. It holds the default interval's loss on
+     * eviction to {@link QUIET_FLUSH_MIN} - 1 dispatches.
      */
     public flushAfterBurst(): void {
-        if (this.dispatchesSinceFlush >= QUIET_FLUSH_MIN && this.configuredFlushEvery() === undefined) {
+        if (this.burstIsWaiting()) {
             this.flushPendingMetrics();
         }
     }

@@ -100,6 +100,8 @@ interface Probe {
     failInsert?: (attempt: number) => boolean;
     /** INSERTs into `__lunora_reqlog__` attempted so far, refused ones included. */
     inserts: number;
+    /** Refuse every statement, as the Node host does while another task holds the transaction. */
+    refuseAll?: boolean;
     /** Refuse the Nth attempted INSERT (1-based) as the Node host does while another task holds the transaction. */
     refuseInsert?: (attempt: number) => boolean;
     /** INSERT and DELETE statements issued against `__lunora_reqlog__`. */
@@ -115,6 +117,10 @@ const stateFor = (database: ReturnType<typeof createSqliteExec>, probe: Probe): 
             return 0;
         },
         exec(query: string, ...params: unknown[]) {
+            if (probe.refuseAll === true) {
+                throw new LunoraError("SHARD_UNAVAILABLE", "shard busy: cannot run SQL while another task holds this shard's transaction");
+            }
+
             const statement = query.trimStart();
 
             if (query.includes(REQUEST_LOG_TABLE) && (statement.startsWith("INSERT") || statement.startsWith("DELETE"))) {
@@ -435,16 +441,61 @@ describe("shardDO request-log batching", () => {
 
         await withShard({}, async (shard, database, probe) => {
             // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
-            probe.refuseInsert = (attempt) => attempt === 1;
+            probe.refuseAll = true;
 
             await dispatchMany(shard, 20);
             vi.advanceTimersByTime(1000);
+
+            // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
+            probe.refuseAll = false;
 
             expect(metricRequests(database)).toBe(0);
 
             vi.advanceTimersByTime(1000);
 
             expect(rowCount(database)).toBe(20);
+            expect(metricRequests(database)).toBe(20);
+        });
+    });
+
+    it("writes the counters of a finished burst when successes are sampled out of the log", async () => {
+        expect.assertions(4);
+
+        await withShard({ LUNORA_REQUEST_LOG_SAMPLE: "0" }, async (shard, database) => {
+            await dispatchMany(shard, 7);
+
+            expect(vi.getTimerCount()).toBe(0);
+
+            await dispatchMany(shard, 13);
+            // A read of the empty log must not take the counters' timer with it.
+            shard.flushRequestLog();
+            vi.advanceTimersByTime(1000);
+
+            expect(metricRequests(database)).toBe(20);
+            expect(rowCount(database)).toBe(0);
+            expect(vi.getTimerCount()).toBe(0);
+        });
+    });
+
+    it("keeps the counters of a sampled-out burst while the host refuses SQL, then writes them once", async () => {
+        expect.assertions(3);
+
+        await withShard({ LUNORA_REQUEST_LOG_SAMPLE: "0" }, async (shard, database, probe) => {
+            await dispatchMany(shard, 20);
+
+            // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
+            probe.refuseAll = true;
+            vi.advanceTimersByTime(1000);
+
+            expect(vi.getTimerCount()).toBe(1);
+
+            // eslint-disable-next-line no-param-reassign -- the probe is the harness's own switch
+            probe.refuseAll = false;
+
+            expect(metricRequests(database)).toBe(0);
+
+            vi.advanceTimersByTime(1000);
+
             expect(metricRequests(database)).toBe(20);
         });
     });

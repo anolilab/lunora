@@ -585,7 +585,7 @@ shard from hibernating until it runs, at most one second per burst of requests. 
 development every request is written as it completes.
 
 The per-function counters behind the Studio's Metrics page are written every 64
-dispatches, or with the log batch that ends a burst when at least eight are waiting.
+dispatches, or about a second after at least eight are waiting, whichever comes first.
 A shard that is evicted while quiet loses at most seven counts, and one that stops
 in the middle of a burst at most 63. An error or a write conflict is counted at once.
 

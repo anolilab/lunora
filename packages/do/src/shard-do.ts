@@ -3679,7 +3679,10 @@ abstract class ShardDO {
      */
     private readonly pendingRequestLog: PendingRequestLogRow[] = [];
 
-    /** Armed when the first entry enters an empty {@link ShardDO.pendingRequestLog}; any write of the buffer clears it. */
+    /**
+     * Armed when the first entry enters an empty {@link ShardDO.pendingRequestLog}, which any write of the buffer clears,
+     * and while enough metric counters wait, which happens without a log row when successes are sampled out.
+     */
     private requestLogTimer: ReturnType<typeof setTimeout> | undefined;
 
     /** Successful dispatches seen by {@link ShardDO.maybeWarnRootSize}. */
@@ -3691,6 +3694,9 @@ abstract class ShardDO {
      * and `shardHost`.
      */
     private readonly functionMetrics = new FunctionMetrics({
+        armBurstFlush: () => {
+            this.armRequestLogTimer();
+        },
         env: () => this.env,
         onFlush: () => {
             this.alertsRunner.markActive();
@@ -14667,13 +14673,14 @@ abstract class ShardDO {
      * @returns whether refused rows were put back; the newest row is then among them
      */
     private writePendingRequestLog(retention: number | undefined): boolean {
+        // Before the timer is cleared: with no rows to write, it is armed for the metric counters.
+        if (this.pendingRequestLog.length === 0) {
+            return false;
+        }
+
         if (this.requestLogTimer !== undefined) {
             clearTimeout(this.requestLogTimer);
             this.requestLogTimer = undefined;
-        }
-
-        if (this.pendingRequestLog.length === 0) {
-            return false;
         }
 
         const batch = this.pendingRequestLog.splice(0);
@@ -14751,6 +14758,28 @@ abstract class ShardDO {
     }
 
     /**
+     * Write the metric counters of a finished burst that no log batch carried. A delta the host refuses is dropped, so
+     * the host is asked first: a refusal waits for the next timer, and an accepted statement holds for this whole turn.
+     */
+    private flushMetricsAfterBurst(): void {
+        if (!this.functionMetrics.burstIsWaiting()) {
+            return;
+        }
+
+        try {
+            this.shardHost.sql.exec("SELECT 1");
+        } catch (error) {
+            if (isLunoraError(error) && error.code === "SHARD_UNAVAILABLE") {
+                this.armRequestLogTimer();
+
+                return;
+            }
+        }
+
+        this.functionMetrics.flushAfterBurst();
+    }
+
+    /**
      * Arm the one-shot {@link REQUEST_LOG_FLUSH_DELAY_MS} write of the buffer, unless
      * one is already pending: a burst arms one timer, never one per dispatch. The
      * write runs outside any request, so it swallows everything rather than throw
@@ -14769,6 +14798,7 @@ abstract class ShardDO {
 
             try {
                 this.flushRequestLog();
+                this.flushMetricsAfterBurst();
             } catch {
                 // Best-effort: a background flush has no caller to fail.
             }
