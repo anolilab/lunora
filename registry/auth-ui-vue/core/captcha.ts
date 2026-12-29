@@ -82,21 +82,27 @@ const ORIGIN = /^[a-z]+:\/\/[^/]+/iu;
 const DOUBLE_SLASH = /\/{2,}/gu;
 const TRAILING_SLASH = /\/$/u;
 
-const isGuarded = (path: string, endpoints: ReadonlyArray<string>, basePath: string): boolean => {
+const isGuarded = (path: string, endpoints: ReadonlyArray<string>, basePath: string | undefined): boolean => {
     // Accept a full URL or a bare path; strip the query and the auth basePath,
     // collapse doubled slashes, drop a trailing one — as better-auth does.
     const withoutOrigin = path.replace(ORIGIN, "");
     const withoutQuery = withoutOrigin.split("?")[0] ?? "";
-    const trimmedBase = basePath.endsWith("/") ? basePath.slice(0, -1) : basePath;
+    const trimmedBase = basePath?.endsWith("/") ? basePath.slice(0, -1) : (basePath ?? "");
     const relative = withoutQuery.startsWith(trimmedBase) ? withoutQuery.slice(trimmedBase.length) : withoutQuery;
     const pathname = relative.replaceAll(DOUBLE_SLASH, "/").replace(TRAILING_SLASH, "") || "/";
+
+    if (basePath === undefined) {
+        // The mount path is unknown, so the endpoint may follow any prefix. Assuming the default
+        // one instead would send no token, and refuse every sign-in, wherever the app chose another.
+        return endpoints.some((endpoint) => (endpoint.endsWith("*") ? pathname.includes(endpoint.slice(0, -1)) : pathname.endsWith(endpoint)));
+    }
 
     return endpoints.some((endpoint) => (endpoint.endsWith("*") ? pathname.startsWith(endpoint.slice(0, -1)) : endpoint === pathname));
 };
 
 /** Options for {@link captchaHeaders}. */
 interface CaptchaHeaderOptions {
-    /** Your auth mount path, so a full URL can be reduced to what better-auth compares. Defaults to `/api/auth`. */
+    /** Your auth mount path, so a full URL can be reduced to what better-auth compares. Without it, an endpoint is recognised under any mount path. */
     basePath?: string;
     /** The list you passed to `captcha({ endpoints })`, if you passed one. */
     endpoints?: ReadonlyArray<string>;
@@ -134,7 +140,7 @@ const captchaHeaders = (path?: string, options: CaptchaHeaderOptions = {}): Reco
     // A path the plugin does not guard must not consume the token — see the
     // note on CAPTCHA_ENDPOINTS. Called without a path (a caller attaching it
     // deliberately to one request) it still works.
-    if (path !== undefined && !isGuarded(path, options.endpoints ?? CAPTCHA_ENDPOINTS, options.basePath ?? "/api/auth")) {
+    if (path !== undefined && !isGuarded(path, options.endpoints ?? CAPTCHA_ENDPOINTS, options.basePath)) {
         return {};
     }
 

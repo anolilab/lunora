@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -247,5 +247,17 @@ describe("runAddFeature (auth-ui)", () => {
         });
 
         expect(result.items).toStrictEqual(["auth-ui-react"]);
+    });
+});
+
+describe("auth-ui client templates", () => {
+    const items = readdirSync(registryRoot).filter((name) => name.startsWith("auth-ui-"));
+
+    it.each(items)("%s reads the CAPTCHA token for the request's URL, so another auth call cannot spend it", (item) => {
+        expect.assertions(1);
+
+        const source = readFileSync(join(registryRoot, item, "client.ts"), "utf8");
+
+        expect(source.match(/captchaHeaders\(.*?\)\)/gu)).toStrictEqual(["captchaHeaders(context.url.toString())"]);
     });
 });
