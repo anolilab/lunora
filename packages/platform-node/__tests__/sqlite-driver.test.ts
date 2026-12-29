@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import Database from "#sqlite";
 
+import { createNodeShardHost } from "../src/node-shard-host";
+
 /**
  * What the host relies on from the connection, whichever driver `#sqlite` resolves to. The suite runs on Node and on Bun, so a
  * case here is where the two drivers are held to one behaviour.
@@ -175,6 +177,24 @@ describe("the sqlite driver", () => {
         reader.close();
 
         expect(() => new Database(join(directory, "missing.sqlite3"), { fileMustExist: true })).toThrow("unable to open database file");
+    });
+
+    it("gives a shard file the same durability on every runtime and platform", () => {
+        expect.assertions(2);
+
+        const { database, dispose, host } = createNodeShardHost({ path: join(directory, "shard.sqlite3") });
+
+        try {
+            // Read after a write: better-sqlite3 applies its build's own default only once the schema has loaded.
+            host.sql.exec("CREATE TABLE t (a)");
+            host.sql.exec("INSERT INTO t VALUES (1)");
+
+            expect(database.pragma("journal_mode", { simple: true })).toBe("wal");
+            // 1 is NORMAL.
+            expect(database.pragma("synchronous", { simple: true })).toBe(1);
+        } finally {
+            dispose();
+        }
     });
 
     it("says so when the directory does not exist", () => {

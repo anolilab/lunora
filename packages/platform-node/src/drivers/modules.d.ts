@@ -3,6 +3,12 @@
  * `paths`: esbuild and Bun follow `paths` too, so a bundle or a Bun process in this repository would get the driver named there
  * whatever its runtime.
  */
+declare module "#http" {
+    const startHttpListener: import("./http-types").StartHttpListener;
+
+    export default startHttpListener;
+}
+
 declare module "#sqlite" {
     const Database: import("./sqlite-types").SqliteDatabaseConstructor;
 
@@ -15,6 +21,43 @@ declare module "#sqlite" {
  * Declared here rather than taken from `@types/bun`, which replaces the global `fetch`, `Request` and `WebSocket` types for the
  * whole program and so changes what the shared host code, which also runs on Node, is checked against.
  */
+declare module "bun" {
+    /** An upgraded connection. `send` answers -1 for a frame it queued behind others and 0 for one it dropped. */
+    export interface ServerWebSocket<Data> {
+        close: (code?: number, reason?: string) => void;
+        readonly data: Data;
+        getBufferedAmount: () => number;
+        send: (data: ArrayBufferLike | ArrayBufferView | Blob | string) => number;
+        terminate: () => void;
+    }
+
+    export interface Server<Data> {
+        /** Requests whose response has not reached the socket in full, handlers still running included. WebSockets are not counted. */
+        readonly pendingRequests: number;
+        readonly port: number;
+        /** Stop listening. Resolves once every connection has ended, which `true` does at once. */
+        stop: (closeActiveConnections?: boolean) => Promise<void>;
+        upgrade: (request: Request, options: { data: Data }) => boolean;
+    }
+
+    export const serve: <Data>(options: {
+        development: boolean;
+        fetch: (request: Request, server: Server<Data>) => Promise<Response | undefined> | Response | undefined;
+        hostname: string;
+        idleTimeout: number;
+        maxRequestBodySize: number;
+        port: number;
+        websocket: {
+            backpressureLimit: number;
+            close: (socket: ServerWebSocket<Data>, code: number, reason: string) => void;
+            idleTimeout: number;
+            maxPayloadLength: number;
+            message: (socket: ServerWebSocket<Data>, message: Buffer | string) => void;
+            open: (socket: ServerWebSocket<Data>) => void;
+        };
+    }) => Server<Data>;
+}
+
 declare module "bun:sqlite" {
     export const constants: { readonly SQLITE_FCNTL_PERSIST_WAL: number };
 

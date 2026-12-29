@@ -39,6 +39,7 @@ import type { QueueDefinition } from "@lunora/queue";
 import { isQueueDefinition, queueBindingName, queueDefaultName } from "@lunora/queue";
 
 import type { SqliteDatabase } from "./drivers/sqlite-types";
+import enableWal from "./enable-wal";
 
 /** Cloudflare's defaults for the tuning a queue does not set. */
 const DEFAULTS = {
@@ -305,7 +306,7 @@ export const createNodeQueueHost = <Queues extends Record<string, { isLunoraQueu
     database: SqliteDatabase,
     options: NodeQueueHostOptions<Queues>,
 ): NodeQueueHost<Queues> => {
-    database.pragma("journal_mode = WAL");
+    enableWal(database);
     database.exec(`CREATE TABLE IF NOT EXISTS _lunora_queue_messages (
         id TEXT PRIMARY KEY,
         queue TEXT NOT NULL,

@@ -32,6 +32,10 @@
     "module": "./dist/index.mjs",
     "types": "./dist/index.d.ts",
     "imports": {
+        "#http": {
+            "bun": "./dist/drivers/http.bun.mjs",
+            "default": "./dist/drivers/http.node.mjs"
+        },
         "#sqlite": {
             "bun": "./dist/drivers/sqlite.bun.mjs",
             "default": "./dist/drivers/sqlite.node.mjs"

@@ -462,7 +462,7 @@ describe("node upgrade lifecycle", () => {
 
         await server.close();
 
-        expect(refusal).toMatch(/content-length: 65536/u);
+        expect(refusal).toMatch(/content-length: 65536/iu);
         expect(cancelled).toBe(true);
     });
 

@@ -9,6 +9,7 @@ const runtime = process.versions["bun"] === undefined ? "node" : "bun";
  * would test the last build instead of the source.
  */
 export const driverAliases = {
+    "#http": fileURLToPath(new URL(`src/drivers/http.${runtime}.ts`, import.meta.url)),
     "#sqlite": fileURLToPath(new URL(`src/drivers/sqlite.${runtime}.ts`, import.meta.url)),
 };
 

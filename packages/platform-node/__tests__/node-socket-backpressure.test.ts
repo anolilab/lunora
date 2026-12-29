@@ -1,6 +1,5 @@
 import { awaitWsDrain } from "@lunora/shard-engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { WebSocket } from "ws";
 
 import Database from "#sqlite";
 
@@ -74,7 +73,7 @@ describe("node socket backpressure", () => {
 
         const transport = new StubTransport();
 
-        client.attach(transport as unknown as WebSocket);
+        client.attach(transport);
 
         expect(transport.sent).toHaveLength(2);
 
@@ -108,7 +107,7 @@ describe("node socket backpressure", () => {
 
         const transport = new StubTransport();
 
-        client.attach(transport as unknown as WebSocket);
+        client.attach(transport);
 
         expect(transport.sent).toStrictEqual(frames);
         expect(server.bufferedAmount).toBe(0);
@@ -138,7 +137,7 @@ describe("node socket backpressure", () => {
 
         const transport = new StubTransport();
 
-        client.attach(transport as unknown as WebSocket);
+        client.attach(transport);
 
         expect(transport.sent).toHaveLength(0);
         expect(transport.closes).toStrictEqual([1001]);
@@ -161,7 +160,7 @@ describe("node socket backpressure", () => {
 
         const transport = new StubTransport();
 
-        client.attach(transport as unknown as WebSocket);
+        client.attach(transport);
 
         expect(transport.sent).toHaveLength(1);
         expect(closes).toStrictEqual([]);
@@ -176,7 +175,7 @@ describe("node socket backpressure", () => {
         const handle = host.socket.accept(server, undefined, []);
         const transport = new StubTransport();
 
-        client.attach(transport as unknown as WebSocket);
+        client.attach(transport);
         transport.bufferedAmount = 3_000_000;
 
         expect(handle).toBe(server);
@@ -204,7 +203,7 @@ describe("node socket backpressure", () => {
         const handle = host.socket.accept(server, undefined, []);
         const transport = new StubTransport();
 
-        client.attach(transport as unknown as WebSocket);
+        client.attach(transport);
         // Bytes already waiting plus the frame: these 14 fill the buffer to exactly the ceiling.
         transport.bufferedAmount = 16 * 1024 * 1024 - 14;
         handle.send("at the ceiling");
@@ -243,7 +242,7 @@ describe("node socket backpressure", () => {
         });
         const transport = new StubTransport();
 
-        client.attach(transport as unknown as WebSocket);
+        client.attach(transport);
         transport.bufferedAmount = 1;
         server.send(new ArrayBuffer(16 * 1024 * 1024));
 
@@ -265,7 +264,7 @@ describe("node socket backpressure", () => {
         });
         const transport = new StubTransport();
 
-        client.attach(transport as unknown as WebSocket);
+        client.attach(transport);
         server.send(new ArrayBuffer(20 * 1024 * 1024));
 
         expect(transport.sent).toHaveLength(1);
@@ -284,7 +283,7 @@ describe("node socket backpressure", () => {
         });
         const transport = new StubTransport();
 
-        client.attach(transport as unknown as WebSocket);
+        client.attach(transport);
         transport.receive("lunora-ping");
 
         expect(transport.sent).toStrictEqual(["lunora-pong"]);
@@ -304,7 +303,7 @@ describe("node socket backpressure", () => {
         const { client, server } = createNodeSocketPair(hub);
         const transport = new StubTransport();
 
-        client.attach(transport as unknown as WebSocket);
+        client.attach(transport);
         transport.bufferedAmount = 2 * 1024 * 1024;
 
         let drained = false;

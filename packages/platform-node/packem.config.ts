@@ -6,13 +6,13 @@ import transformer from "@visulima/packem/transformer/esbuild";
 
 // eslint-disable-next-line import/no-unused-modules -- consumed by packem CLI
 export default defineConfig({
-    externals: ["bun:sqlite"],
+    externals: ["bun", "bun:sqlite"],
     hooks: {
         // Added to the entries packem detects from `exports`: the drivers are named only by `imports` in package.json, one per import
-        // condition. Each ships as a file of its own, and the shared chunks keep the `#sqlite` import for the runtime (or the
+        // condition. Each ships as a file of its own, and the shared chunks keep the `#http` and `#sqlite` imports for the runtime (or the
         // app's bundler) to resolve.
         "build:before": (context): void => {
-            for (const name of ["sqlite.bun", "sqlite.node"]) {
+            for (const name of ["http.bun", "http.node", "sqlite.bun", "sqlite.node"]) {
                 context.options.entries.push({
                     declaration: "compatible",
                     declarationExtensions: new Set(["d.mts"] as const),
@@ -35,4 +35,8 @@ export default defineConfig({
         },
     },
     transformer,
+    validation: {
+        // `bun` is the runtime's own module, imported by the Bun drivers alone; it is not a dependency to declare.
+        dependencies: { hoisted: { exclude: ["bun"] } },
+    },
 }) as BuildConfig;
