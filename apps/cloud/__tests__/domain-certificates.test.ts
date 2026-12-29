@@ -18,6 +18,7 @@ import { domainTxtToken } from "../src/domains/verify";
 import { issueCertificate, refreshCertificate, removeCertificate } from "../src/targets/cloudflare-wfp/certificates";
 import { createCloudflareWfpDriver, createCloudflareWfpFleet, UNCONFIGURED_CERTIFICATE } from "../src/targets/cloudflare-wfp/driver";
 import type { CertificateIssuer } from "../src/targets/driver";
+import { FAKE_PAGE_SIZE, fakeControlPlaneDb } from "./_helpers/fake-control-plane-db";
 import { makeCtx, owner } from "./_helpers/fake-ctx";
 import readJson from "./_helpers/read-json";
 import { memoryStore } from "./support/memory-store";
@@ -563,6 +564,35 @@ describe("the domain routes", () => {
         expect(mutations.map(({ reference }) => reference)).toStrictEqual([internal.domains.markVerified]);
     });
 
+    /** An outage of the resolver says nothing about the domain, so the stored verdict stands. */
+    it("records nothing, and issues nothing, when the DNS resolver does not answer", async () => {
+        const { context, mutations } = contextAnswering(
+            new Map<unknown, unknown>([
+                [internal.domains.verifyTarget, { domain: { hostname: "app.example.com", projectId: "proj_1", txtToken: "tok" }, organizationId: "org_1" }],
+                [internal.projects.placement, placement],
+            ]),
+        );
+        const verify = () =>
+            handleDomainVerifyRoute(
+                new Request("https://cloud.test/v1/domains/verify", { body: JSON.stringify({ id: "dom_1", organizationId: "org_1" }), method: "POST" }),
+                environment(context),
+            );
+
+        vi.stubGlobal("fetch", () => Promise.resolve(new Response("slow down", { status: 429 })));
+
+        const unanswered = await verify();
+
+        expect(unanswered.status).toBe(200);
+        await expect(readJson(unanswered)).resolves.toStrictEqual({ pointing: false, txtOk: false, verified: false });
+        expect(mutations).toStrictEqual([]);
+
+        // An answer without the record is still a failed verification, and recorded.
+        vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ Status: 3 })));
+        await verify();
+
+        expect(mutations).toStrictEqual([{ args: { id: "dom_1", organizationId: "org_1", verified: false }, reference: internal.domains.markVerified }]);
+    });
+
     /** The route asks the verified-row gate first; a suspended org gets a 403 and Cloudflare is never called. */
     it("refuses to verify for a suspended organization before any DNS or Cloudflare call", async () => {
         const mutations: unknown[] = [];
@@ -637,6 +667,17 @@ describe("the domain routes", () => {
             const { called, context } = addContext();
 
             publishing("someone-elses-token");
+
+            const response = await post(context);
+
+            expect(response.status).toBe(409);
+            expect(called).toStrictEqual([publicApi.domains.add]);
+        });
+
+        it("answers 409 and displaces nothing when the DNS resolver does not answer", async () => {
+            const { called, context } = addContext();
+
+            vi.stubGlobal("fetch", () => Promise.reject(new TypeError("network connection lost")));
 
             const response = await post(context);
 
@@ -861,6 +902,44 @@ describe(runCertificateSweep, () => {
         });
 
         expect(result).toStrictEqual({ checked: MAX_CERTIFICATES_PER_TICK, failed: MAX_CERTIFICATES_PER_TICK, issued: 0, released: 0, releaseFailed: 0 });
+    });
+
+    it("reaches a pending certificate and a queued release past the store's first page", async () => {
+        const elsewhere = { certificateIssuer: "cloudflare-wfp", certificateScope: "other-zone", hostname: "x.example.com" };
+        const fill = <T>(row: (index: number) => T): T[] => Array.from({ length: FAKE_PAGE_SIZE }, (_, index) => row(index));
+        const called: string[] = [];
+
+        await runCertificateSweep({
+            database: fakeControlPlaneDb({
+                certificateReleases: [
+                    ...fill((index) => {
+                        return { _id: `rel_${String(index)}`, ...elsewhere, customHostnameId: "ch", queuedAt: index };
+                    }),
+                    { _id: "rel_last", ...ISSUED_HERE, customHostnameId: "ch_release", hostname: "a.example.com", queuedAt: 1 },
+                ],
+                domains: [
+                    ...fill((index) => {
+                        return { _id: `dom_${String(index)}`, ...elsewhere, updatedAt: index };
+                    }),
+                    { _id: "dom_last", ...ISSUED_HERE, customHostnameId: "ch_refresh", hostname: "b.example.com", updatedAt: 1, verifiedAt: 1 },
+                ],
+            }),
+            issuerOf: issuerIn({
+                refresh: (id) => {
+                    called.push(id);
+
+                    return Promise.resolve(null);
+                },
+                release: (id) => {
+                    called.push(id);
+
+                    return Promise.resolve();
+                },
+            }),
+            now: 100,
+        });
+
+        expect(called).toStrictEqual(["ch_release", "ch_refresh"]);
     });
 
     it("releases the queued certificates of deleted domains through their issuer, then forgets them", async () => {

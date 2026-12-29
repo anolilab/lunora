@@ -19,6 +19,7 @@
  * release stays queued with its error for the next tick.
  */
 import type { ControlPlaneStore } from "../d1-store";
+import { drainTable } from "../store";
 import type { CertificateIssuer } from "../targets/driver";
 import type { RecordedCertificate } from "./issuers";
 
@@ -75,8 +76,8 @@ export interface CertificateSweepResult {
 const drainReleases = async (ports: CertificateSweepPorts): Promise<Pick<CertificateSweepResult, "released" | "releaseFailed">> => {
     const result = { released: 0, releaseFailed: 0 };
 
-    const { page } = await ports.database.findMany("certificateReleases", {});
-    const due = (page as QueuedRelease[])
+    const queued = await drainTable<QueuedRelease>(ports.database, "certificateReleases");
+    const due = queued
         .flatMap((row) => {
             const issuer = ports.issuerOf(row);
 
@@ -109,8 +110,8 @@ const drainReleases = async (ports: CertificateSweepPorts): Promise<Pick<Certifi
 export const runCertificateSweep = async (ports: CertificateSweepPorts): Promise<CertificateSweepResult> => {
     const result: CertificateSweepResult = { checked: 0, failed: 0, issued: 0, ...(await drainReleases(ports)) };
 
-    const { page } = await ports.database.findMany("domains", {});
-    const due = (page as DomainRow[])
+    const domains = await drainTable<DomainRow>(ports.database, "domains");
+    const due = domains
         .filter((row) => row.verifiedAt != null && row.customHostnameId != null && row.certificateStatus !== ISSUED)
         .flatMap((row) => {
             const issuer = ports.issuerOf(row);
