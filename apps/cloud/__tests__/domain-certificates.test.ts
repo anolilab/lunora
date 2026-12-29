@@ -3,11 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api as publicApi } from "../lunora/_generated/api";
 import { internal } from "../lunora/_generated/internal";
-import { add, recordCertificate, removalTarget, remove, routeForHostname, verifyTarget } from "../lunora/domains";
+import { add, markVerified, recordCertificate, removalTarget, remove, routeForHostname, verifyTarget } from "../lunora/domains";
 import { purgeDeleted } from "../lunora/organizations";
 import { remove as removeProject } from "../lunora/projects";
 import { certificateBadge } from "../src/client/domains";
-import type { CloudflareApi, CustomHostname } from "../src/cloudflare/api";
+import type { CustomHostname } from "../src/cloudflare/api";
 import { createHttpCloudflareApi } from "../src/cloudflare/api";
 import { handleDomainAddRoute, handleDomainRemoveRoute, handleDomainVerifyRoute } from "../src/deploy/routes/domains";
 import type { RouterEnv } from "../src/deploy/routes/shared";
@@ -18,8 +18,10 @@ import { domainTxtToken } from "../src/domains/verify";
 import { issueCertificate, refreshCertificate, removeCertificate } from "../src/targets/cloudflare-wfp/certificates";
 import { createCloudflareWfpDriver, createCloudflareWfpFleet, UNCONFIGURED_CERTIFICATE } from "../src/targets/cloudflare-wfp/driver";
 import type { CertificateIssuer } from "../src/targets/driver";
+import { FAKE_PAGE_SIZE, fakeControlPlaneDb } from "./_helpers/fake-control-plane-db";
 import { makeCtx, owner } from "./_helpers/fake-ctx";
 import readJson from "./_helpers/read-json";
+import memoryHostnameZone from "./support/memory-hostname-zone";
 import { memoryStore } from "./support/memory-store";
 
 /**
@@ -78,33 +80,7 @@ const PURGED_TABLES = [
 /** What a stubbed `fetch` is called with. */
 type FetchInput = Request | string | URL;
 
-/** A SaaS zone in memory, behind the REST port's custom-hostname methods. */
-const memoryZone = (seed: CustomHostname[] = []) => {
-    const hostnames = new Map(seed.map((hostname) => [hostname.id, hostname]));
-    let next = 0;
-    const unused = (): Promise<never> => Promise.reject(new Error("not used by this test"));
-    const api: CloudflareApi = {
-        createCustomHostname: ({ hostname }) => {
-            next += 1;
-
-            const created: CustomHostname = { errors: [], hostname, id: `ch_${String(next)}`, sslStatus: "initializing", status: "pending" };
-
-            hostnames.set(created.id, created);
-
-            return Promise.resolve(created);
-        },
-        createDnsRecord: unused,
-        deleteCustomHostname: ({ id }) => Promise.resolve(hostnames.delete(id)),
-        deleteDnsRecord: unused,
-        exportD1Database: unused,
-        findCustomHostname: ({ hostname }) => Promise.resolve([...hostnames.values()].find((candidate) => candidate.hostname === hostname) ?? null),
-        getCustomHostname: ({ id }) => Promise.resolve(hostnames.get(id) ?? null),
-        listDnsRecords: unused,
-        listDnsRecordsUnder: unused,
-    };
-
-    return { api, hostnames, zone: { api, zoneId: ZONE } };
-};
+const memoryZone = (seed?: CustomHostname[]) => memoryHostnameZone(ZONE, seed);
 
 const hostnameRow = (overrides: Partial<CustomHostname> = {}): CustomHostname => {
     return { errors: [], hostname: "app.example.com", id: "ch_old", sslStatus: "pending_validation", status: "pending", ...overrides };
@@ -115,7 +91,7 @@ describe("issuing a certificate", () => {
         const { hostnames, zone } = memoryZone();
 
         await expect(issueCertificate(zone, { hostname: "app.example.com" })).resolves.toStrictEqual({
-            customHostnameId: "ch_1",
+            customHostnameId: "ch_new_1",
             scope: ZONE,
             sslStatus: "initializing",
         });
@@ -143,15 +119,17 @@ describe("issuing a certificate", () => {
         });
         // A row naming an id the zone holds for ANOTHER hostname is not handed that one either.
         await expect(issueCertificate(zone, { customHostnameId: "ch_other", hostname: "www.example.com" })).resolves.toMatchObject({
-            customHostnameId: "ch_1",
+            customHostnameId: "ch_new_1",
         });
-        expect([...hostnames.keys()]).toStrictEqual(["ch_other", "ch_1"]);
+        expect([...hostnames.keys()]).toStrictEqual(["ch_other", "ch_new_1"]);
     });
 
     it("requests a new one when the hostname the row names was deleted", async () => {
         const { zone } = memoryZone();
 
-        await expect(issueCertificate(zone, { customHostnameId: "ch_gone", hostname: "app.example.com" })).resolves.toMatchObject({ customHostnameId: "ch_1" });
+        await expect(issueCertificate(zone, { customHostnameId: "ch_gone", hostname: "app.example.com" })).resolves.toMatchObject({
+            customHostnameId: "ch_new_1",
+        });
     });
 
     it("carries the issuer's validation errors, capped", async () => {
@@ -190,12 +168,12 @@ describe("the cloudflare-wfp driver's domain hooks", () => {
         const { hostnames, zone } = memoryZone();
 
         await expect(driverWith(zone).domains.issue({ hostname: "app.example.com" })).resolves.toStrictEqual({
-            customHostnameId: "ch_1",
+            customHostnameId: "ch_new_1",
             scope: ZONE,
             sslStatus: "initializing",
         });
 
-        await createCloudflareWfpFleet({ cell: "default", saasZone: zone }).certificates?.release("ch_1");
+        await createCloudflareWfpFleet({ cell: "default", saasZone: zone }).certificates?.release("ch_new_1");
 
         expect(hostnames.size).toBe(0);
     });
@@ -395,6 +373,20 @@ describe("domains.recordCertificate / removalTarget / remove", () => {
             await expect(routeForHostname.handler(ctx, { hostname: "app.example.com" })).resolves.toStrictEqual({ suspended: true });
         });
 
+        it("throws a failed organization read instead of answering that a healthy org is suspended", async () => {
+            const { ctx } = makeCtx(
+                {
+                    domains: [{ _id: "dom_1", hostname: "app.example.com", organizationId: "org_1", projectId: "proj_1", verifiedAt: 1 }],
+                    organizations: [{ _id: "org_1", plan: "free" }],
+                },
+                { now: Date.now() },
+            );
+
+            vi.spyOn(ctx.db, "get").mockRejectedValueOnce(new Error("storage read failed"));
+
+            await expect(routeForHostname.handler(ctx, { hostname: "app.example.com" })).rejects.toThrow("storage read failed");
+        });
+
         it("routes a serving org's domain only to a project of that org", async () => {
             const domains = [{ _id: "dom_1", hostname: "app.example.com", organizationId: "org_1", projectId: "proj_1", verifiedAt: 1 }];
             const route = async (projectOrg: string) =>
@@ -444,6 +436,8 @@ describe("domains.recordCertificate / removalTarget / remove", () => {
         expect(remove.visibility).toBe("internal");
         expect(removalTarget.visibility).toBe("internal");
         expect(recordCertificate.visibility).toBe("internal");
+        // A public one would let a caller assert its own verification without the DNS proof.
+        expect(markVerified.visibility).toBe("internal");
     });
 });
 
@@ -563,6 +557,35 @@ describe("the domain routes", () => {
         expect(mutations.map(({ reference }) => reference)).toStrictEqual([internal.domains.markVerified]);
     });
 
+    /** An outage of the resolver says nothing about the domain, so the stored verdict stands. */
+    it("records nothing, and issues nothing, when the DNS resolver does not answer", async () => {
+        const { context, mutations } = contextAnswering(
+            new Map<unknown, unknown>([
+                [internal.domains.verifyTarget, { domain: { hostname: "app.example.com", projectId: "proj_1", txtToken: "tok" }, organizationId: "org_1" }],
+                [internal.projects.placement, placement],
+            ]),
+        );
+        const verify = () =>
+            handleDomainVerifyRoute(
+                new Request("https://cloud.test/v1/domains/verify", { body: JSON.stringify({ id: "dom_1", organizationId: "org_1" }), method: "POST" }),
+                environment(context),
+            );
+
+        vi.stubGlobal("fetch", () => Promise.resolve(new Response("slow down", { status: 429 })));
+
+        const unanswered = await verify();
+
+        expect(unanswered.status).toBe(200);
+        await expect(readJson(unanswered)).resolves.toStrictEqual({ pointing: false, txtOk: false, verified: false });
+        expect(mutations).toStrictEqual([]);
+
+        // An answer without the record is still a failed verification, and recorded.
+        vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ Status: 3 })));
+        await verify();
+
+        expect(mutations).toStrictEqual([{ args: { id: "dom_1", organizationId: "org_1", verified: false }, reference: internal.domains.markVerified }]);
+    });
+
     /** The route asks the verified-row gate first; a suspended org gets a 403 and Cloudflare is never called. */
     it("refuses to verify for a suspended organization before any DNS or Cloudflare call", async () => {
         const mutations: unknown[] = [];
@@ -637,6 +660,17 @@ describe("the domain routes", () => {
             const { called, context } = addContext();
 
             publishing("someone-elses-token");
+
+            const response = await post(context);
+
+            expect(response.status).toBe(409);
+            expect(called).toStrictEqual([publicApi.domains.add]);
+        });
+
+        it("answers 409 and displaces nothing when the DNS resolver does not answer", async () => {
+            const { called, context } = addContext();
+
+            vi.stubGlobal("fetch", () => Promise.reject(new TypeError("network connection lost")));
 
             const response = await post(context);
 
@@ -861,6 +895,44 @@ describe(runCertificateSweep, () => {
         });
 
         expect(result).toStrictEqual({ checked: MAX_CERTIFICATES_PER_TICK, failed: MAX_CERTIFICATES_PER_TICK, issued: 0, released: 0, releaseFailed: 0 });
+    });
+
+    it("reaches a pending certificate and a queued release past the store's first page", async () => {
+        const elsewhere = { certificateIssuer: "cloudflare-wfp", certificateScope: "other-zone", hostname: "x.example.com" };
+        const fill = <T>(row: (index: number) => T): T[] => Array.from({ length: FAKE_PAGE_SIZE }, (_, index) => row(index));
+        const called: string[] = [];
+
+        await runCertificateSweep({
+            database: fakeControlPlaneDb({
+                certificateReleases: [
+                    ...fill((index) => {
+                        return { _id: `rel_${String(index)}`, ...elsewhere, customHostnameId: "ch", queuedAt: index };
+                    }),
+                    { _id: "rel_last", ...ISSUED_HERE, customHostnameId: "ch_release", hostname: "a.example.com", queuedAt: 1 },
+                ],
+                domains: [
+                    ...fill((index) => {
+                        return { _id: `dom_${String(index)}`, ...elsewhere, updatedAt: index };
+                    }),
+                    { _id: "dom_last", ...ISSUED_HERE, customHostnameId: "ch_refresh", hostname: "b.example.com", updatedAt: 1, verifiedAt: 1 },
+                ],
+            }),
+            issuerOf: issuerIn({
+                refresh: (id) => {
+                    called.push(id);
+
+                    return Promise.resolve(null);
+                },
+                release: (id) => {
+                    called.push(id);
+
+                    return Promise.resolve();
+                },
+            }),
+            now: 100,
+        });
+
+        expect(called).toStrictEqual(["ch_release", "ch_refresh"]);
     });
 
     it("releases the queued certificates of deleted domains through their issuer, then forgets them", async () => {

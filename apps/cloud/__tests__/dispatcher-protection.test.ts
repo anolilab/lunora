@@ -73,18 +73,12 @@ describe("deployment protection", () => {
         const response = await dispatcher.fetch(get(), makeEnv());
 
         expect(response.status).toBe(401);
+        // A crawler or uptime check must not record a protected preview as healthy content.
+        expect(response.headers.get("cache-control")).toBe("no-store");
         await expect(response.text()).resolves.toContain("This preview is protected");
         // The point of gating before dispatch: an unauthenticated probe must not
         // execute the tenant's code, nor bill for it.
         expect(tenantFetch).not.toHaveBeenCalled();
-    });
-
-    /** A crawler or uptime check must not record a protected preview as healthy content. */
-    it("challenges with 401 and no-store rather than a 200 page", async () => {
-        const response = await dispatcher.fetch(get(), makeEnv());
-
-        expect(response.status).toBe(401);
-        expect(response.headers.get("cache-control")).toBe("no-store");
     });
 
     it("lets a request with a valid cookie through to the tenant", async () => {
@@ -138,6 +132,7 @@ describe("deployment protection", () => {
         // 303 so the browser follows with GET — a 302 would replay the POST.
         expect(response.status).toBe(303);
         expect(response.headers.get("set-cookie")).toContain("HttpOnly");
+        // The login POST is dispatcher-owned; forwarding it would hand the tenant a plaintext password.
         expect(tenantFetch).not.toHaveBeenCalled();
     });
 
@@ -150,17 +145,6 @@ describe("deployment protection", () => {
 
         expect(response.status).toBe(401);
         expect(response.headers.get("set-cookie")).toBeNull();
-    });
-
-    /** The login POST is dispatcher-owned; forwarding it would hand the tenant a plaintext password. */
-    it("never forwards the login POST to the tenant", async () => {
-        const form = new FormData();
-
-        form.set("password", PASSWORD);
-
-        await dispatcher.fetch(new Request(`https://${SCRIPT}.lunora.app/__lunora/preview-auth`, { body: form, method: "POST" }), makeEnv());
-
-        expect(tenantFetch).not.toHaveBeenCalled();
     });
 
     /**

@@ -78,6 +78,10 @@ const DNS_PAGE_SIZE = 100;
 /** Pages {@link CloudflareApi.listDnsRecordsUnder} reads at most: 5,000 records, two per address family per box. */
 export const MAX_DNS_LIST_PAGES = 50;
 
+const toDnsRecord = ({ content, id, name, type }: DnsRecord): DnsRecord => {
+    return { content, id, name, type };
+};
+
 export type HttpCloudflareApiOptions = CloudflareAccountAccess;
 
 /** A custom hostname as the API returns it — only the fields the port reads. */
@@ -223,11 +227,11 @@ export const createHttpCloudflareApi = (options: HttpCloudflareApiOptions): Clou
             return result === null ? null : toCustomHostname(result, "");
         },
         listDnsRecords: async ({ name, zoneId }) => {
-            const result = (await callAt(`/zones/${zoneId}/dns_records?name=${encodeURIComponent(name)}&per_page=100`, "GET")) as DnsRecord[] | undefined;
+            const result = (await callAt(`/zones/${zoneId}/dns_records?name=${encodeURIComponent(name)}&per_page=${String(DNS_PAGE_SIZE)}`, "GET")) as
+                | DnsRecord[]
+                | undefined;
 
-            return (result ?? []).map((record) => {
-                return { content: record.content, id: record.id, name: record.name, type: record.type };
-            });
+            return (result ?? []).map((record) => toDnsRecord(record));
         },
         listDnsRecordsUnder: async ({ domain, zoneId }) => {
             const records: DnsRecord[] = [];
@@ -241,7 +245,7 @@ export const createHttpCloudflareApi = (options: HttpCloudflareApiOptions): Clou
                 const totalPages = answer?.totalPages ?? 1;
 
                 for (const record of answer?.result ?? []) {
-                    records.push({ content: record.content, id: record.id, name: record.name, type: record.type });
+                    records.push(toDnsRecord(record));
                 }
 
                 if (page >= totalPages) {

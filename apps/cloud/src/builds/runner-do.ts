@@ -14,13 +14,9 @@
  * 2. `release` — release the stored execution through the deploy core and
  *    complete the build.
  *
- * Why halves: an alarm invocation runs for at most 15 minutes of wall time
- * (https://developers.cloudflare.com/workers/platform/limits/ — "Alarm handler
- * invocations have a maximum wall time of 15 minutes"), the same cap the cron
- * tick has, and a build (up to `BUILD_EXECUTE_BUDGET_MS`, 9 minutes) plus a box
- * release (up to 10 minutes) does not fit one. Each half fits its own. Both stay
- * inside the build's lease (`LEASE_STALE_MS`, 30 minutes), whose `runnerId` they
- * share.
+ * Why halves: a build plus a box release does not fit one alarm invocation's wall
+ * time (see the budgets in `runner.ts`). Both stay inside the build's lease,
+ * whose `runnerId` they share.
  *
  * Alarms are retried when an invocation fails or is cut off
  * (https://developers.cloudflare.com/durable-objects/api/alarms/). A half is

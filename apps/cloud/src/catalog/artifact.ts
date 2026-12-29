@@ -384,12 +384,11 @@ const readHeader = (
  * reason it is invalid; a field the schema does not know is refused too, so a
  * misspelled field fails loudly rather than being silently dropped.
  */
-export const parseManifest = (value: unknown): { manifest: CatalogManifest; ok: true } | Refused => {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+export const parseManifest = (record: unknown): { manifest: CatalogManifest; ok: true } | Refused => {
+    if (!isRecord(record)) {
         return refuse("INVALID_MANIFEST", "the manifest is not a JSON object");
     }
 
-    const record = value as Record<string, unknown>;
     const header = readHeader(record);
 
     if (!header.ok) {

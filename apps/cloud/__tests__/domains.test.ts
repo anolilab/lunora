@@ -8,19 +8,9 @@ import type { Row } from "./_helpers/fake-ctx";
 import { makeCtx, owner } from "./_helpers/fake-ctx";
 
 /**
- * Custom domains — the surface that carried the platform's worst defect.
- *
- * `markVerified` was PUBLIC and took `verified` as a caller-supplied boolean, so
- * the DNS proof performed by the edge route was decorative. Combined with `add`,
- * which validates hostname SYNTAX only, and a globally unique `by_hostname`
- * index, an owner/admin of any entitled organization could claim a hostname it
- * did not own, permanently lock the real owner out of the platform, certify it,
- * and have the dispatcher serve its own script for traffic arriving there.
- *
- * The module had no tests at all. These cover what still guards it: the
- * entitlement, the hostname shape, the redirect target, ownership on removal,
- * and the normalisation `routeForHostname` must share with `add` or a domain
- * added as `Example.com ` resolves to nothing.
+ * Custom domains: the entitlement, the hostname shape, the redirect target and ownership on
+ * removal. `routeForHostname` must lowercase and trim as `add` does, or `Example.com ` resolves
+ * to nothing.
  */
 
 const ORG = "org_1";

@@ -1,32 +1,12 @@
 import type { MutationCtx } from "../../lunora/_generated/server";
+import { assertNoExplicitUndefined } from "./fake-control-plane-db";
 
 /**
- * A `ctx` double for driving control-plane mutations through `.handler(ctx, args)`.
- *
- * Shared, and modelling the store's REFUSALS rather than only its writes. Every
- * suite here had rolled its own, and every one of those recorded a patch and
- * returned — so nineteen calls that set a field to `undefined` were exercised by
- * a green suite while the real store rejects them outright ("use null to clear a
- * nullable field"). A double that accepts what production refuses is not a
- * shortcut, it is a suite asserting the wrong system.
- *
- * What it models:
- *
- * - **`where`** on the per-table `findMany` facades, by equality, plus the
- *   `{ lt }` / `{ gt }` operators the cutoff-filtered reads use.
- * - **Table pinning** on the per-table facades: `get` answers null for an id of
- *   another table, and `patch`/`delete` refuse one, as the real facade does.
- * - **The explicit-`undefined` refusal** on `patch`, with the store's own message.
- * - **The rate-limit store**, because most mutations here carry
- *   `.use(rateLimit(...))` and `.handler` runs the middleware chain — a ctx
- *   without it fails with "rate limiter unavailable" before reaching the code
- *   under test.
- *
- * `ops` records every write in order, which is what lets a test assert ordering
- * (`usage.rollup`'s delete-before-patch is a correctness property, not a detail).
- * Note the limiter writes a `rateLimits` row of its own, so a test looking for a
- * mutation's audit entry should select it by table rather than taking the first
- * insert.
+ * A `ctx` double for driving control-plane mutations through `.handler(ctx, args)`. It
+ * models the store's refusals (table pinning, explicit-`undefined` patches) and serves the
+ * rate-limit store, which `.handler` needs because it runs the middleware chain. `ops`
+ * records writes in order, including the limiter's own `rateLimits` insert, so pick an
+ * audit entry by table rather than by the first insert.
  */
 
 type Row = Record<string, unknown>;
@@ -39,23 +19,27 @@ interface FakeCtx {
     ops: Op[];
 }
 
-/** The store's guard, restated so the double refuses exactly what production refuses. */
-const assertNoExplicitUndefined = (patch: Row): void => {
-    for (const field of Object.keys(patch)) {
-        if (patch[field] === undefined) {
-            throw new Error(`Cannot patch field '${field}' to undefined — use null to clear a nullable field, or omit the key to leave it unchanged.`);
-        }
-    }
-};
-
 /** Whether a `where` value is an `{ lt }` / `{ gt }` operator rather than an equality literal. */
 const isRange = (value: unknown): value is { gt?: number; lt?: number } => typeof value === "object" && value !== null && ("lt" in value || "gt" in value);
 
 const inRange = (actual: unknown, range: { gt?: number; lt?: number }): boolean =>
     typeof actual === "number" && (range.lt === undefined || actual < range.lt) && (range.gt === undefined || actual > range.gt);
 
-const matches = (row: Row, where: Row): boolean =>
-    Object.entries(where).every(([field, value]) => (isRange(value) ? inRange(row[field], value) : row[field] === value));
+const isNot = (value: unknown): value is { ne: unknown } => typeof value === "object" && value !== null && "ne" in value;
+
+const matchesField = (actual: unknown, expected: unknown): boolean => {
+    if (isRange(expected)) {
+        return inRange(actual, expected);
+    }
+
+    if (isNot(expected)) {
+        return actual !== expected.ne;
+    }
+
+    return expected === null ? actual == null : actual === expected;
+};
+
+const matches = (row: Row, where: Row): boolean => Object.entries(where).every(([field, value]) => matchesField(row[field], value));
 
 /** The store's `orderBy`: each key in turn, rows missing it sorting first. */
 const compareBy = (a: Row, b: Row, orderBy: ReadonlyArray<Record<string, "asc" | "desc">>): number => {
@@ -208,4 +192,4 @@ const owner = (organizationId: string, userId = "usr_1"): Row => {
 };
 
 export type { FakeCtx, Op, Row };
-export { makeCtx, owner };
+export { makeCtx, matches, owner };

@@ -475,24 +475,25 @@ describe("handler: one stable Worker per project", () => {
     });
 });
 
-describe(rollbackRelease, () => {
-    const setup = async (target: Partial<ReleaseTarget> = {}) => {
-        const { deployed, provisioner } = capture();
-        const { store } = memoryReleaseStore();
-        const rollbackDeployment = vi.fn<DeployBackend["rollbackDeployment"]>(() => Promise.resolve({ scriptName: "app", version: 1 }));
+/** A rollback fixture whose target row carries `overrides`; `releases` holds `PREVIOUS` under `dep_prev`. */
+const setupRollback = async (overrides: Partial<ReleaseTarget>) => {
+    const { deployed, provisioner } = capture();
+    const { store: releases } = memoryReleaseStore();
+    const rollbackDeployment = vi.fn<DeployBackend["rollbackDeployment"]>(() => Promise.resolve({ scriptName: "app", version: 1 }));
 
-        await store.put("dep_prev", PREVIOUS);
+    await releases.put("dep_prev", PREVIOUS);
 
-        return {
-            deployed,
-            deps: deps(backendWith({ releaseTarget: () => Promise.resolve(releaseTarget(target)), rollbackDeployment }), { provisioner, releases: store }),
-            rollbackDeployment,
-            store,
-        };
+    return {
+        deployed,
+        deps: deps(backendWith({ releaseTarget: () => Promise.resolve(releaseTarget(overrides)), rollbackDeployment }), { provisioner, releases }),
+        releases,
+        rollbackDeployment,
     };
+};
 
+describe(rollbackRelease, () => {
     it("re-provisions the stored bundle onto the stable Worker, then records the rollback", async () => {
-        const { deployed, deps: release, rollbackDeployment } = await setup();
+        const { deployed, deps: release, rollbackDeployment } = await setupRollback({});
 
         await expect(rollbackRelease({ deploymentId: "dep_prev", key: "k", organizationId: "org_1" }, release)).resolves.toStrictEqual({
             scriptName: "app",
@@ -504,7 +505,7 @@ describe(rollbackRelease, () => {
     });
 
     it("refuses a release whose bundle was pruned, touching neither the Worker nor the record", async () => {
-        const { deployed, deps: release, rollbackDeployment } = await setup();
+        const { deployed, deps: release, rollbackDeployment } = await setupRollback({});
 
         await expect(rollbackRelease({ deploymentId: "dep_gone", key: "k", organizationId: "org_1" }, release)).rejects.toMatchObject({ code: "CONFLICT" });
 
@@ -513,7 +514,7 @@ describe(rollbackRelease, () => {
     });
 
     it("refuses a rollback that would delete a Durable Object class the live release binds", async () => {
-        const { deployed, deps: release, store } = await setup({ liveDeploymentId: "dep_live" });
+        const { deployed, deps: release, releases: store } = await setupRollback({ liveDeploymentId: "dep_live" });
 
         await store.put("dep_live", {
             bundle: BUNDLE,
@@ -525,7 +526,7 @@ describe(rollbackRelease, () => {
     });
 
     it("refuses to roll back onto a target the project no longer deploys to", async () => {
-        const { deployed, deps: release, rollbackDeployment } = await setup({ target: "celld-vps" });
+        const { deployed, deps: release, rollbackDeployment } = await setupRollback({ target: "celld-vps" });
 
         await expect(rollbackRelease({ deploymentId: "dep_prev", key: "k", organizationId: "org_1" }, release)).rejects.toThrow(
             /deployed to celld-vps, but the project now deploys to cloudflare-wfp/u,
@@ -535,7 +536,7 @@ describe(rollbackRelease, () => {
     });
 
     it("refuses a rollback the placement refuses (a project placed on another cell)", async () => {
-        const { deployed, deps: release } = await setup();
+        const { deployed, deps: release } = await setupRollback({});
 
         release.backend = { ...release.backend, placement: () => Promise.reject(new Error('placed on cell "eu-1"')) };
 
@@ -593,7 +594,7 @@ describe(rollbackRelease, () => {
     });
 
     it("does not record the rollback when the provision fails", async () => {
-        const { deps: release, rollbackDeployment } = await setup();
+        const { deps: release, rollbackDeployment } = await setupRollback({});
 
         release.driverFor = () => fakeDriver({ deploy: () => Promise.reject(new Error("box failed")) });
 
@@ -601,22 +602,6 @@ describe(rollbackRelease, () => {
         expect(rollbackDeployment).not.toHaveBeenCalled();
     });
 });
-
-/** A rollback fixture whose target row carries `overrides`; `releases` holds `PREVIOUS` under `dep_prev`. */
-const setupRollbackBoundary = async (overrides: Partial<ReleaseTarget>) => {
-    const { deployed, provisioner } = capture();
-    const { store: releases } = memoryReleaseStore();
-    const rollbackDeployment = vi.fn<DeployBackend["rollbackDeployment"]>(() => Promise.resolve({ scriptName: "app", version: 1 }));
-
-    await releases.put("dep_prev", PREVIOUS);
-
-    return {
-        deployed,
-        deps: deps(backendWith({ releaseTarget: () => Promise.resolve(releaseTarget(overrides)), rollbackDeployment }), { provisioner, releases }),
-        releases,
-        rollbackDeployment,
-    };
-};
 
 describe("rollback boundary", () => {
     /**
@@ -630,9 +615,6 @@ describe("rollback boundary", () => {
     const MANIFEST_FIELDS: Record<keyof DeployManifest, true> = { bindings: true, compatibilityDate: true, compatibilityFlags: true, vars: true };
 
     it("keeps the stored release and the manifest to their fixed field sets, with no policy fields", async () => {
-        expect(Object.keys(STORED_RELEASE_FIELDS)).toStrictEqual(["assets", "bundle", "manifest"]);
-        expect(Object.keys(MANIFEST_FIELDS)).toStrictEqual(["bindings", "compatibilityDate", "compatibilityFlags", "vars"]);
-
         const { objects, store } = memoryReleaseStore();
 
         await readLines(
@@ -647,16 +629,17 @@ describe("rollback boundary", () => {
         expect(Object.keys(stored).filter((key) => !(key in STORED_RELEASE_FIELDS))).toStrictEqual([]);
         expect(stored).toHaveProperty("bundle");
         expect(stored).toHaveProperty("manifest");
+        expect(Object.keys(stored["manifest"] as object).filter((key) => !(key in MANIFEST_FIELDS))).toStrictEqual([]);
     });
 
     it("reprovisions with the crons of the target deployment's row, and none when the row has none", async () => {
-        const withCrons = await setupRollbackBoundary({ cronSpecs: ["*/5 * * * *"] });
+        const withCrons = await setupRollback({ cronSpecs: ["*/5 * * * *"] });
 
         await rollbackRelease({ deploymentId: "dep_prev", key: "k", organizationId: "org_1" }, withCrons.deps);
 
         expect(withCrons.deployed.at(-1)?.spec.crons).toStrictEqual(["*/5 * * * *"]);
 
-        const bare = await setupRollbackBoundary({});
+        const bare = await setupRollback({});
 
         await rollbackRelease({ deploymentId: "dep_prev", key: "k", organizationId: "org_1" }, bare.deps);
 
@@ -664,7 +647,7 @@ describe("rollback boundary", () => {
     });
 
     it("takes the crons from the row even when a stored release carries a cron field", async () => {
-        const fixture = await setupRollbackBoundary({});
+        const fixture = await setupRollback({});
 
         // A stored release never holds crons (the type forbids it); a stray one must not win over the row.
         await fixture.releases.put("dep_prev", { ...PREVIOUS, cronSpecs: ["0 0 * * *"] } as unknown as StoredRelease);
@@ -675,7 +658,7 @@ describe("rollback boundary", () => {
     });
 
     it("completes a rollback reading only the backend and dependency keys it uses", async () => {
-        const fixture = await setupRollbackBoundary({});
+        const fixture = await setupRollback({});
 
         // An allowlist, not a denylist of policy names: a future read called `planFor` or `edgeRulesFor` must fail too.
         const BACKEND_KEYS = new Set(["placement", "releaseTarget", "resolveSecrets", "rollbackDeployment"]);

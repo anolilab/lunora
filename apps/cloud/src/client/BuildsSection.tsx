@@ -5,14 +5,13 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 import { api } from "../../lunora/_generated/api";
 import type { Id } from "../../lunora/_generated/dataModel";
 import { AsyncList } from "./AsyncList";
 import { BuildAdvisoriesCard } from "./BuildAdvisoriesCard";
 import { formatDateTime } from "./format";
-import { Field, Row, RowActions, RowList, StatusBadge } from "./section-ui";
+import { ProjectSelect, Row, RowActions, RowList, StatusBadge } from "./section-ui";
 import type { SectionProps } from "./tabs";
 import type { ProjectId } from "./types";
 
@@ -55,26 +54,16 @@ export const BuildsSection = ({ organizationId, preloaded }: SectionProps<Return
                     <CardTitle>Builds</CardTitle>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-6">
-                    <Field htmlFor="build-project" label="Project">
-                        <Select
-                            onValueChange={(value) => {
-                                setProjectId(value ?? "");
-                                setOpenBuildId("");
-                            }}
-                            value={projectId}
-                        >
-                            <SelectTrigger className="w-full sm:w-80" id="build-project">
-                                <SelectValue placeholder="Select a project…" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {(projects ?? []).map((project) => (
-                                    <SelectItem key={project._id} value={project._id}>
-                                        {project.name}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                    </Field>
+                    <ProjectSelect
+                        className="w-full sm:w-80"
+                        id="build-project"
+                        onChange={(value) => {
+                            setProjectId(value ?? "");
+                            setOpenBuildId("");
+                        }}
+                        projects={projects}
+                        value={projectId}
+                    />
 
                     {projectId ? (
                         <AsyncList

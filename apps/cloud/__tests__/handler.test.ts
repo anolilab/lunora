@@ -289,20 +289,7 @@ describe(handleDeployRequest, () => {
     });
 });
 
-/**
- * A deploy key's `type` is a privilege CEILING, not a default.
- *
- * It was only ever used to seed `kind` when the caller omitted it, so
- * `body.kind` overrode it freely: a key issued and displayed in the dashboard as
- * `dev` or `preview` could deploy `production`, which activates the project's
- * stable-URL pointer and supersedes the live release. Operators hand out
- * "preview-only" keys on the reasonable assumption that the scope binds
- * somewhere, and it bound nowhere.
- *
- * `target.type` comes from the STORED key row (`deploy_keys.verify` returns
- * `row.type`), not from the caller-supplied key string, so the ceiling cannot be
- * self-asserted by re-encoding a key.
- */
+/** A key's `type` is a privilege ceiling, read from the stored row (`verify` returns `row.type`), never from the key string. */
 describe("deploy kind is bounded by the key's type", () => {
     const withType = (type: DeployTarget["type"]): DeployBackend => backendWith({ verifyKey: () => Promise.resolve({ ...target, type }) });
 
@@ -326,21 +313,21 @@ describe("deploy kind is bounded by the key's type", () => {
         ["preview", "dev"],
         ["preview", "preview"],
     ])("allows a %s key deploying %s", async (type, kind) => {
+        const createDeployment = vi.fn<DeployBackend["createDeployment"]>(() => Promise.resolve({ deploymentId: "dep_1" }));
         const response = await handleDeployRequest(
             request("k", { bundle: BUNDLE, kind, projectId: "proj_1", scriptName: "s" }),
-            deps(withType(type as DeployTarget["type"]), okProvisioner),
+            deps({ ...withType(type as DeployTarget["type"]), createDeployment }, okProvisioner),
         );
+        const lines = await readLines(response);
 
-        expect(response.status).not.toBe(403);
+        expect(response.status).toBe(200);
+        expect(createDeployment).toHaveBeenCalledWith(expect.objectContaining({ kind }));
+        expect(lines.at(-1)).toMatchObject({ done: true, status: "live" });
     });
 
     /**
-     * The hole the ceiling check alone did not close: `body.kind` is an arbitrary
-     * string, an unknown value ranked below every scope and so passed the ceiling,
-     * and it then became the deployment's `kind`. `activate` supersedes only
-     * SAME-KIND siblings, so a deployment stamped `"prod"` would never supersede
-     * the real `production` release, nor be superseded by it — two live releases,
-     * neither aware of the other.
+     * An unknown `body.kind` would pass the ceiling, and `activate` supersedes only same-kind
+     * siblings, so the release would never be superseded.
      */
     it("refuses a kind that is not one of the three", async () => {
         const response = await handleDeployRequest(
@@ -353,12 +340,16 @@ describe("deploy kind is bounded by the key's type", () => {
     });
 
     it("defaults to the key's own type when the caller names no kind", async () => {
+        const createDeployment = vi.fn<DeployBackend["createDeployment"]>(() => Promise.resolve({ deploymentId: "dep_1" }));
         const response = await handleDeployRequest(
             request("k", { bundle: BUNDLE, projectId: "proj_1", scriptName: "s" }),
-            deps(withType("preview"), okProvisioner),
+            deps({ ...withType("preview"), createDeployment }, okProvisioner),
         );
+        const lines = await readLines(response);
 
-        expect(response.status).not.toBe(403);
+        expect(response.status).toBe(200);
+        expect(createDeployment).toHaveBeenCalledWith(expect.objectContaining({ kind: "preview" }));
+        expect(lines.at(-1)).toMatchObject({ done: true, status: "live" });
     });
 });
 

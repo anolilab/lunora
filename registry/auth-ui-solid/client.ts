@@ -96,10 +96,16 @@ export const authClient = createLunoraAuthClient(createAuthClient, {
      * This is the one place it can happen: better-auth's captcha plugin reads an
      * `x-captcha-response` header, and threading fetch options through every
      * flow instead would touch a dozen call sites. No captcha, no header.
+     *
+     * The URL is what keeps the single-use token for the request that needs it:
+     * without one, any auth call (a background session refetch) would spend it.
+     * If you passed `endpoints` to the server's `captcha()`, pass the same list here:
+     * `captchaHeaders(url, { endpoints })`. Add `basePath` if better-auth's mount path
+     * contains one of its wildcard entries.
      */
     fetchOptions: {
-        onRequest: (context: { headers: Headers }) => {
-            for (const [key, value] of Object.entries(captchaHeaders())) {
+        onRequest: (context: { headers: Headers; url: URL | string }) => {
+            for (const [key, value] of Object.entries(captchaHeaders(context.url.toString()))) {
                 context.headers.set(key, value);
             }
         },

@@ -3,13 +3,6 @@ import * as React from "react";
 
 import { cn } from "../../lib/utils";
 
-/**
- * shadcn/ui Empty — the empty-state block `section-ui`'s `SectionEmpty` wraps.
- *
- * Plain elements rather than a primitive: an empty state is presentational, with no
- * focus management or portal to delegate. Written here because `packages/studio`'s
- * component set predates this block, so there was nothing to copy.
- */
 function Empty({ className, ...props }: React.ComponentProps<"div">): React.ReactElement {
     return (
         <div

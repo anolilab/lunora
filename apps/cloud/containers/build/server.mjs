@@ -350,7 +350,6 @@ const handleBuild = async (request, response) => {
 
         if (installCode !== 0) {
             emit({ error: `dependency install failed with exit code ${installCode}` });
-            response.end();
 
             return;
         }
@@ -483,19 +482,8 @@ const server = createServer((request, response) => {
         return;
     }
 
-    // Three explicit branches, no lookup table.
-    //
-    // This started as an object literal indexed by `route`, which CodeQL
-    // flagged as an unvalidated dynamic method call — rightly: an object lookup
-    // on a user-controlled key walks the prototype chain, so a crafted path
-    // resolves to an inherited member that is then invoked. A `Map` removes
-    // that chain, but the call is still "a function fetched with a
-    // user-controlled key", which is the shape the rule matches and a reader
-    // has to reason about the same way.
-    //
-    // With three routes the table bought nothing anyway. Branching on the route
-    // and naming each handler directly means there is no dynamic dispatch left
-    // to reason about, by a person or a scanner.
+    // Explicit branches, not a lookup table: a handler fetched by a user-controlled
+    // key is a dynamic call, and an object lookup also walks the prototype chain.
     if (route === "POST /__lunora/build") {
         handleBuild(request, response).catch(failed(response));
 

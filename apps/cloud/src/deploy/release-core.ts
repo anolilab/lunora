@@ -389,11 +389,8 @@ const runRelease = async (release: RecordedRelease, deps: DeployHandlerDeps, wri
     let url: string | undefined;
 
     /**
-     * The one terminal-failure path: emit the failed phase + done frames and
-     * best-effort mark the row failed. Extracted because three call sites had to
-     * do every step in order, and a missed one strands the row mid-flight with
-     * the client still hanging. `cause` is what the reason is read from when
-     * `error` is a wrapper around it.
+     * The one terminal-failure path; a skipped step strands the row mid-flight with the client hanging.
+     * `cause` is what the reason is read from when `error` wraps it.
      */
     const fail = async (step: ProvisionStep, error: unknown, fallback: string, cause: unknown = error): Promise<ReleaseOutcome> => {
         const message = error instanceof Error ? error.message : fallback;

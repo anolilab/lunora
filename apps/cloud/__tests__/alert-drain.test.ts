@@ -23,8 +23,6 @@ describe(runAlertDrain, () => {
         // This is the whole reason the grace exists: the ingest and sweep paths
         // insert and send inside one request. Draining a row they are still working
         // on would page the same person twice for one event.
-        // The cutoff lives in the query now, so a fresh row is never returned at
-        // all rather than returned and discarded.
         const { deliveries } = await runAlertDrain(fakeDb([firingRow("a1", now - 1000)]), { now });
 
         expect(deliveries).toStrictEqual([]);

@@ -19,10 +19,6 @@ export class BoundedCache<V> {
         this.#max = max;
     }
 
-    public get size(): number {
-        return this.#entries.size;
-    }
-
     public get(key: string): V | undefined {
         const value = this.#entries.get(key);
 

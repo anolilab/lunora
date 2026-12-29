@@ -83,14 +83,8 @@ interface IncidentDocument extends TriageIncident {
  * The other error groups raised by `container`, most-frequent first, excluding
  * the incident's own mirror row (`selfHash`).
  *
- * Bounded and ordered AT THE READ, which is what the previous version of this
- * comment claimed and the query did not do: it read the default page — up to a
- * thousand rows — dragged every one into the isolate, sorted there and sliced ten
- * off, which is exactly the "wrong layer for the cap" the comment warned against.
- *
- * `MAX_ISSUES + 1` because one of the rows returned may be the incident's own
- * mirror, which is filtered out below; asking for exactly ten could hand back
- * nine.
+ * Bounded and ordered at the read; `MAX_ISSUES + 1` because one row may be the
+ * incident's own mirror, which is filtered out below.
  */
 const relatedIssues = async (context: ActionContext, organizationId: Id<"organizations">, container: string, selfHash: string): Promise<TriageIssue[]> => {
     const { page } = await context.db.issues.findMany({
@@ -267,21 +261,7 @@ export const investigate = action
 
         const now = Date.now();
 
-        await context.db.patch("incidents", id, {
-            investigatedAt: now,
-            investigation: {
-                by: result.by,
-                confidence: result.confidence,
-                evidenceNote: result.evidenceNote,
-                relatedTraceIds: [...result.relatedTraceIds],
-                rootCauseHypothesis: result.rootCauseHypothesis,
-                suggestedRemediation: result.suggestedRemediation,
-                summary: result.summary,
-            },
-            updatedAt: now,
-        });
-
-        return {
+        const view: InvestigationView = {
             by: result.by,
             confidence: result.confidence,
             evidenceNote: result.evidenceNote,
@@ -290,4 +270,8 @@ export const investigate = action
             suggestedRemediation: result.suggestedRemediation,
             summary: result.summary,
         };
+
+        await context.db.patch("incidents", id, { investigatedAt: now, investigation: view, updatedAt: now });
+
+        return view;
     });

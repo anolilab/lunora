@@ -76,11 +76,14 @@ const messagesBenchSchema: SchemaLike = {
 
 /**
  * Dispatches per sample for a bench that goes through `ShardDO.fetch`. A shard writes its
- * function metrics and request-log rows once every 8 dispatches (`DEFAULT_METRICS_FLUSH_EVERY`),
- * so a one-dispatch sample measures that write or skips it depending on where in the cycle it
- * lands; a whole cycle per sample holds exactly one of each.
+ * function metrics and request-log rows once every N dispatches, so a one-dispatch sample
+ * measures that write or skips it depending on where in the cycle it lands; a whole cycle per
+ * sample holds exactly one of each. Shorter than the default cycle, to keep a sample short:
+ * pass {@link FLUSH_CYCLE_ENV} to the shard.
  */
 const FLUSH_CYCLE = 8;
+
+const FLUSH_CYCLE_ENV = { LUNORA_METRICS_FLUSH_EVERY: String(FLUSH_CYCLE) };
 
 /**
  * Freezes `Date` for the calling bench file. A minute boundary also triggers the metrics write,
@@ -95,5 +98,5 @@ const freezeDate = (): void => {
     });
 };
 
-export { FLUSH_CYCLE, freezeDate, makeCdcShardFixture, makeWriter, messagesBenchSchema };
+export { FLUSH_CYCLE, FLUSH_CYCLE_ENV, freezeDate, makeCdcShardFixture, makeWriter, messagesBenchSchema };
 export type { BenchSql };

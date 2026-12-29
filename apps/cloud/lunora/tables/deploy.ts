@@ -13,8 +13,6 @@ const boundClass = v.object({ binding: v.string(), className: v.string(), sqlite
 
 const deploymentKind = v.union(v.literal("production"), v.literal("preview"), v.literal("dev"));
 
-const deployKeyType = v.union(v.literal("production"), v.literal("dev"), v.literal("preview"));
-
 export const deployTables = {
     deployments: defineTable({
         // Tenant admin bearer the platform set on the deployed worker; lets the
@@ -122,13 +120,8 @@ export const deployTables = {
         // A host's deployments: disconnecting an account reads them.
         .index("by_placement", ["placementRef"])
         .index("by_kind", ["kind"])
-        // Every read that scopes deployments to an ORG went unindexed: the Traffic
-        // tab, the onboarding checklist and the org purge all filtered on
-        // `organizationId` with nothing to serve it, so each scanned every
-        // deployment on the platform. Composite with `createdAt` because the
-        // checklist also orders by it — an ordered read over an unindexed filter
-        // sorts every match to return a handful, and that cost grows with the
-        // whole fleet rather than with the org asking.
+        // Org-scoped reads (Traffic tab, onboarding checklist, org purge). Composite
+        // with `createdAt` because the checklist also orders by it.
         .index("by_org_created", ["organizationId", "createdAt"])
         .index("by_project", ["projectId"])
         // Dispatcher resolves a request's script id → org plan via this index.
@@ -246,7 +239,7 @@ export const deployTables = {
         // A preview/dev key may be scoped to a single project, or org-wide.
         projectId: v.optional(v.id("projects")),
         revokedAt: v.optional(v.number()),
-        type: deployKeyType,
+        type: deploymentKind,
     })
         .global()
         .index("by_hash", ["hashedKey"], { unique: true })

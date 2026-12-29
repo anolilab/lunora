@@ -1,4 +1,4 @@
-import type { ErrorBody } from "@lunora/errors";
+import type { ErrorBody } from "../../src/index";
 
 /**
  * One value for every optional field of the client-facing error envelope, shared by the guards that read

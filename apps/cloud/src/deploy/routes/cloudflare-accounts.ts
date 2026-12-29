@@ -114,7 +114,7 @@ export const handleCloudflareAccountConnectRoute = async (request: Request, envi
 export type AdminEmails = (environment: RouterEnv, organizationId: string) => Promise<string[]>;
 
 /** The shared lookup `POST /v1/alerts/test` and the alert drain use: members of the control-plane database, addresses from the auth plane. */
-const defaultAdminEmails: AdminEmails = async (environment, organizationId) => {
+export const defaultAdminEmails: AdminEmails = async (environment, organizationId) => {
     const { DB } = environment;
 
     return DB ? orgAdminEmails(controlPlaneDatabase(DB as D1DatabaseLike), organizationId, authUserEmails(environment as AuthEnv)) : [];

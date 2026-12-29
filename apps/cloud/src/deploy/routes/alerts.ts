@@ -8,15 +8,11 @@
  * address" — is the point: a wrong destination is found now, by the person who
  * typed it, instead of during the incident the rule exists for.
  */
-import type { D1DatabaseLike } from "@lunora/d1";
-
 import { api } from "../../../lunora/_generated/api";
 import type { TestAlert } from "../../../lunora/alerts";
-import type { AuthEnv } from "../../auth";
-import { authUserEmails } from "../../auth";
-import { controlPlaneDatabase } from "../../d1-store";
 import { deliverAlert } from "../../mail/notify";
-import { ORG_ADMINS_DESTINATION, orgAdminEmails } from "../../telemetry/recipients";
+import { ORG_ADMINS_DESTINATION } from "../../telemetry/recipients";
+import { defaultAdminEmails } from "./cloudflare-accounts";
 import type { RouterEnv } from "./shared";
 import { jsonError, readJsonObject, rejected, requireContext } from "./shared";
 
@@ -27,11 +23,7 @@ export interface AlertTestDeps {
 }
 
 const defaultDeps: AlertTestDeps = {
-    adminEmails: async (environment, organizationId) => {
-        const { DB } = environment;
-
-        return DB ? orgAdminEmails(controlPlaneDatabase(DB as D1DatabaseLike), organizationId, authUserEmails(environment as AuthEnv)) : [];
-    },
+    adminEmails: defaultAdminEmails,
     deliver: deliverAlert,
 };
 

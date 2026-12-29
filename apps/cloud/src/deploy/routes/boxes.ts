@@ -29,7 +29,7 @@ import { sha256Hex } from "../keys";
 import { createReleaseStore } from "../release-store";
 import type { RouteParameters } from "../route-path";
 import type { RouterEnv } from "./shared";
-import { jsonError, nonEmptyString, readJsonObject, rejected, requireContext } from "./shared";
+import { isOptionalString, jsonError, readIdTarget, readJsonObject, rejected, requireContext } from "./shared";
 
 /** What the box routes read off the Worker env, beyond the router's own. */
 export type BoxRouteEnvironment = {
@@ -76,8 +76,6 @@ const applyBoxDns = async (
         );
     }
 };
-
-const isOptionalString = (value: unknown): boolean => value === undefined || typeof value === "string";
 
 /** The field of an enrolment body whose type `boxes.enrol` would refuse, or `undefined` when every one fits. */
 const misTypedEnrolField = (body: Record<string, unknown>): string | undefined => {
@@ -183,15 +181,6 @@ export const handleBoxConnectRoute = (request: Request, environment: BoxRouterEn
     return boxSession(namespace, boxId).fetch(new Request(`https://box-session.internal/connect?box=${encodeURIComponent(boxId)}`, request));
 };
 
-/** The `{ id, organizationId }` a box revoke or diagnose names, or `undefined` when either is not a non-empty string. */
-const readBoxTarget = async (request: Request): Promise<undefined | { id: string; organizationId: string }> => {
-    const body = await readJsonObject(request);
-    const id = nonEmptyString(body?.["id"]);
-    const organizationId = nonEmptyString(body?.["organizationId"]);
-
-    return id && organizationId ? { id, organizationId } : undefined;
-};
-
 /**
  * `POST /v1/boxes/revoke` — the one way to revoke a box: under the caller's
  * session (the internal mutation asserts owner/admin and the org), then close
@@ -202,7 +191,7 @@ const readBoxTarget = async (request: Request): Promise<undefined | { id: string
  */
 export const handleBoxRevokeRoute = async (request: Request, environment: BoxRouterEnv): Promise<Response> => {
     const context = requireContext(environment);
-    const body = await readBoxTarget(request);
+    const body = await readIdTarget(request);
 
     if (!body) {
         return jsonError(400, "id and organizationId are required strings");
@@ -243,7 +232,7 @@ export const handleBoxRevokeRoute = async (request: Request, environment: BoxRou
  */
 export const handleBoxDiagnoseRoute = async (request: Request, environment: BoxRouterEnv): Promise<Response> => {
     const context = requireContext(environment);
-    const body = await readBoxTarget(request);
+    const body = await readIdTarget(request);
 
     if (!body) {
         return jsonError(400, "id and organizationId are required strings");

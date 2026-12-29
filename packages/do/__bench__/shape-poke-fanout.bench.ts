@@ -4,7 +4,7 @@ import { describe, test } from "vitest";
 
 import { batchedAsync } from "../../../tools/bench-batch";
 import { ShardDO } from "../src/shard-do";
-import { FLUSH_CYCLE, freezeDate, makeCdcShardFixture, messagesBenchSchema } from "./shared";
+import { FLUSH_CYCLE, FLUSH_CYCLE_ENV, freezeDate, makeCdcShardFixture, messagesBenchSchema } from "./shared";
 
 /**
  * One write's shape-poke fan-out across N subscribed sockets.
@@ -122,7 +122,7 @@ const buildShard = (sockets: number, sharedChannel: boolean): { next: () => Requ
                 method: "POST",
             });
         },
-        shard: new FanoutBenchShard(state, {}),
+        shard: new FanoutBenchShard(state, FLUSH_CYCLE_ENV),
     };
 };
 

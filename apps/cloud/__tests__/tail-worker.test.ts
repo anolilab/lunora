@@ -12,10 +12,10 @@ const environment = { LUNORA_CONTROL_PLANE_URL: "https://cloud.test/", LUNORA_TA
 const events = [{ logs: [{ message: [JSON.stringify({ level: "info", message: "hi", source: "lunora", ts: 1, type: "log" })] }], scriptName: "app-v1" }];
 
 /** Run one tail invocation and wait for the send it handed to `waitUntil`. */
-const flush = async (): Promise<void> => {
+const flush = async (input: Parameters<typeof tailWorker.tail>[0] = events): Promise<void> => {
     const pending: Promise<unknown>[] = [];
 
-    await tailWorker.tail(events, environment, { waitUntil: (promise) => pending.push(promise) });
+    await tailWorker.tail(input, environment, { waitUntil: (promise) => pending.push(promise) });
     await Promise.all(pending);
 };
 
@@ -115,11 +115,8 @@ describe("the tail worker's flush", () => {
             return bodies.length === 1 ? Response.json({ failed: 0, ingested: 2, scripts: 2 }) : new Response("invalid tail secret", { status: 403 });
         });
         const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-        const pending: Promise<unknown>[] = [];
-
         vi.stubGlobal("fetch", fetchMock);
-        await tailWorker.tail(big, environment, { waitUntil: (promise) => pending.push(promise) });
-        await Promise.all(pending);
+        await flush(big);
 
         expect(bodies).toHaveLength(3);
 

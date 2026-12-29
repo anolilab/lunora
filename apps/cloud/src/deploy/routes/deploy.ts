@@ -163,9 +163,9 @@ const releaseDeps = (context: LunoraActionContext, environment: RouterEnv, pacer
         },
         driverFor: (placement) => guardedDriver(context, resolveTargetDriver(placement, environment)),
         releases: createReleaseStore(environment.RELEASES),
+        pacer,
         // Provision (once per org) the scoped ingest key + hand the tenant its
         // OTLP endpoint/token (src/telemetry/ingest-key).
-        pacer,
         resolveTelemetry: (input) => resolveTelemetryConfig(context, environment, input),
     };
 };

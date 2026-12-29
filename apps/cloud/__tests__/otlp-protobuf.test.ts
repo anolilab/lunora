@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { decodeMetricPoints, decodeObservations } from "../src/telemetry/otlp";
-import { decodeMetricsPayloadProto, decodeTracePayloadProto } from "../src/telemetry/otlp-protobuf";
+import { decodeLogRecords, decodeMetricPoints, decodeObservations } from "../src/telemetry/otlp";
+import { decodeLogsPayloadProto, decodeMetricsPayloadProto, decodeTracePayloadProto } from "../src/telemetry/otlp-protobuf";
 
 // ── A minimal protobuf encoder, just enough to build OTLP fixtures ────────────
 
@@ -164,6 +164,19 @@ describe(decodeMetricsPayloadProto, () => {
         const [point] = decodeMetricPoints(decodeMetricsPayloadProto(payload));
 
         expect(point).toMatchObject({ kind: "sum", name: "queue.depth", value: 42.5 });
+    });
+});
+
+describe(decodeLogsPayloadProto, () => {
+    const logEntry = (record: number[]) => decodeLogRecords(decodeLogsPayloadProto(new Uint8Array(lenField(1, lenField(2, lenField(2, record))))))[0];
+
+    it("dates a record that only carries its observed time by it, as the JSON path does", () => {
+        const body = lenField(5, stringField(1, "hello"));
+        const observed = fixed64Field(11, 1_700_000_000_123_000_000n);
+
+        expect(logEntry([...body, ...observed])).toMatchObject({ createdAt: 1_700_000_000_123 });
+        // The event's own time wins when both are there.
+        expect(logEntry([...fixed64Field(1, 1_600_000_000_000_000_000n), ...body, ...observed])).toMatchObject({ createdAt: 1_600_000_000_000 });
     });
 });
 

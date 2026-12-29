@@ -92,11 +92,7 @@ export const snapshot = action
             return EMPTY_VIEW;
         }
 
-        // Newest first, so the cap keeps the releases an operator is actually
-        // looking at. Unordered, an org past the cap got an ARBITRARY subset —
-        // a different one run to run — and the Traffic tab under-reported without
-        // saying so, which bites precisely the large orgs the comment below is
-        // about.
+        // Newest first, so the cap keeps the releases in view.
         const { page } = await context.db.deployments.findMany({
             limit: MAX_TRAFFIC_SCRIPTS,
             orderBy: [{ createdAt: "desc" }],
@@ -139,15 +135,10 @@ export const snapshot = action
         }
 
         try {
-            const result = await reader.readSnapshot({
+            return await reader.readSnapshot({
                 scripts,
                 ...(args.hostname === undefined ? {} : { hostname: args.hostname }),
             });
-
-            // Returned directly: the reader's snapshot and this action's wire view are
-            // the same shape, and the return annotation is what codegen reads — three
-            // field-for-field `map`s in between were indirection, not a boundary.
-            return result;
         } catch {
             // Analytics SQL unreachable / dataset absent — degrade to an empty view.
             return EMPTY_VIEW;
@@ -231,9 +222,7 @@ export const percentile = (ascending: ReadonlyArray<number>, fraction: number): 
  * "live" half needs no polling, no websocket of its own, and no new ingest path.
  * The rows are the same unsampled `observations` the Traces tab reads.
  *
- * Only ROOT spans count as requests. A span with a parent is work inside a
- * request, and counting it would inflate the request rate by the app's internal
- * fan-out and drag the percentiles toward whatever the smallest inner span is.
+ * Only root spans count as requests (see {@link isRequestSpan}).
  */
 export const live = query
     .input({

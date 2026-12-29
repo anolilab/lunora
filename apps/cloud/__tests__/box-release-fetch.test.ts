@@ -95,7 +95,7 @@ describe("box-signed requests", () => {
         const key = await boxKey();
         const { ledger, ports } = portsFor(key);
         const nonce = "u".repeat(22);
-        // The untimed payload the protocol used to allow: an empty timestamp line.
+        // An empty timestamp line.
         const untimed = new TextEncoder().encode(["lunora-hostd-request:v1", "GET", PATH, "box_1", "", nonce].join("\n"));
         const request = new Request(`https://cloud.test${PATH}`, {
             headers: { "x-lunora-box-id": "box_1", "x-lunora-box-nonce": nonce, "x-lunora-box-signature": await key.sign(untimed) },

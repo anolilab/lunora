@@ -1,33 +1,22 @@
 /**
- * Test-only: signs `hostd` release manifests and checks artifacts against them
- * (plan 458 W7, §9 Q2), so the control plane's tests can make releases. Real
- * releases are signed by the Rust release tooling (`hostd-release`).
+ * Test-only: signs `hostd` release manifests (plan 458 W7, §9 Q2), so the control
+ * plane's tests can make releases. Real releases are signed by the Rust release
+ * tooling (`hostd-release`).
  *
- * Node only: it uses `node:crypto` (Ed25519, SHA-256) and `node:fs`, nothing
- * else. Verifying a signed envelope runs on WebCrypto and lives in
- * `src/hostd/release.ts`.
+ * Node only: it uses `node:crypto` (Ed25519, SHA-256), nothing else. Verifying a
+ * signed envelope runs on WebCrypto and lives in `src/hostd/release.ts`.
  */
 import type { KeyObject } from "node:crypto";
 import { createHash, createPrivateKey, createPublicKey, sign } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
 
 import type { HostdReleaseEnvelope, HostdReleaseManifest } from "../../src/hostd/release-manifest";
 import { releaseSigningPayload, validateReleaseManifest } from "../../src/hostd/release-manifest";
 import type { TrustedReleaseKey } from "../../src/hostd/release-signature";
 
-/** Why a downloaded artifact was refused. */
-type ArtifactVerifyErrorCode = "HASH_MISMATCH" | "INVALID_EXPECTATION" | "READ_FAILED" | "SIZE_MISMATCH";
-
-/** Outcome of {@link verifyArtifact}. Never rejects. */
-type ArtifactVerifyResult = { error: { code: ArtifactVerifyErrorCode; message: string }; ok: false } | { ok: true };
-
 /** DER prefix of an Ed25519 SubjectPublicKeyInfo (RFC 8410); the 32 raw key bytes follow it. */
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
 const ED25519_KEY_BYTES = 32;
-
-const SHA256_PATTERN = /^[\da-f]{64}$/u;
 
 /** Parses a trusted key into an Ed25519 public `KeyObject`; throws when it is not one. */
 const toPublicKey = (key: KeyObject | TrustedReleaseKey): KeyObject => {
@@ -92,60 +81,4 @@ const signReleaseManifest = (manifest: HostdReleaseManifest, privateKey: KeyObje
     };
 };
 
-const hashFile = async (filePath: string): Promise<string> => {
-    const hash = createHash("sha256");
-
-    for await (const chunk of createReadStream(filePath)) {
-        hash.update(chunk as Buffer);
-    }
-
-    return hash.digest("hex");
-};
-
-/**
- * Checks a downloaded artifact against the size and SHA-256 its manifest pins.
- * The size is checked first, so a truncated or padded download fails without
- * being hashed.
- * @param source a file path, or the bytes themselves
- */
-const verifyArtifact = async (source: string | Uint8Array, expectedSha256: string, expectedSize: number): Promise<ArtifactVerifyResult> => {
-    if (!SHA256_PATTERN.test(expectedSha256) || !Number.isSafeInteger(expectedSize) || expectedSize < 0) {
-        return { error: { code: "INVALID_EXPECTATION", message: "expected a lowercase hex SHA-256 and a non-negative integer size" }, ok: false };
-    }
-
-    let size: number;
-    let digest: string;
-
-    try {
-        if (typeof source === "string") {
-            const stats = await stat(source);
-
-            size = stats.size;
-
-            if (size !== expectedSize) {
-                return { error: { code: "SIZE_MISMATCH", message: `expected ${String(expectedSize)} bytes, found ${String(size)}` }, ok: false };
-            }
-
-            digest = await hashFile(source);
-        } else {
-            size = source.byteLength;
-
-            if (size !== expectedSize) {
-                return { error: { code: "SIZE_MISMATCH", message: `expected ${String(expectedSize)} bytes, found ${String(size)}` }, ok: false };
-            }
-
-            digest = createHash("sha256").update(source).digest("hex");
-        }
-    } catch (error: unknown) {
-        return { error: { code: "READ_FAILED", message: (error as Error).message }, ok: false };
-    }
-
-    if (digest !== expectedSha256) {
-        return { error: { code: "HASH_MISMATCH", message: `expected sha256 ${expectedSha256}, found ${digest}` }, ok: false };
-    }
-
-    return { ok: true };
-};
-
-export type { ArtifactVerifyErrorCode, ArtifactVerifyResult };
-export { releaseKeyId, signReleaseManifest, verifyArtifact };
+export { releaseKeyId, signReleaseManifest };

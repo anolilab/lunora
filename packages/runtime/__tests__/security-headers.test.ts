@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { createWorker } from "../src/create-worker";
+import type { ShardNamespaceLike } from "../src/resolve-shard";
 import { decorateResponse, enforceOrigin, handleCorsPreflight, resolveSecurity } from "../src/security-headers";
 
-const httpsRequest = (init: { headers?: Record<string, string>; method?: string; url?: string } = {}): Request =>
-    new Request(init.url ?? "https://api.example.com/_lunora/rpc", { method: init.method ?? "GET", headers: init.headers });
+const httpsRequest = (init: { body?: string; headers?: Record<string, string>; method?: string; url?: string } = {}): Request =>
+    new Request(init.url ?? "https://api.example.com/_lunora/rpc", { body: init.body, method: init.method ?? "GET", headers: init.headers });
 
 describe("resolveSecurity", () => {
     it("defaults every layer on", () => {
@@ -668,5 +670,45 @@ describe("enforceOrigin — loopback dev exemption", () => {
         const blocked = enforceOrigin(localRequest({ cookie: "s=1", origin: "http://localhost:3000" }), resolved);
 
         expect(blocked?.status).toBe(403);
+    });
+});
+
+describe("the headers a worker adds to its responses", () => {
+    const ORIGIN = "https://app.example.com";
+    const context = { passThroughOnException: () => undefined, waitUntil: () => undefined };
+    const shardDO: ShardNamespaceLike = {
+        get: () => {
+            return { fetch: async () => Response.json({ result: null }, { headers: { vary: "accept" } }) };
+        },
+        idFromName: (name) => name,
+    };
+
+    it("sets them once on an RPC answer", async () => {
+        expect.assertions(5);
+
+        const worker = createWorker({ security: { cors: { allowedOrigins: [ORIGIN] } }, shardDO });
+        const response = await worker.fetch(
+            httpsRequest({ body: JSON.stringify({ args: {}, functionPath: "users:get" }), headers: { origin: ORIGIN }, method: "POST" }),
+            {},
+            context,
+        );
+
+        expect(response.status).toBe(200);
+        expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+        expect(response.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+        expect(response.headers.get("vary")?.toLowerCase()).toBe("accept, origin");
+        await expect(response.json()).resolves.toStrictEqual({ result: null });
+    });
+
+    it("leaves a response the app holds on to as it was", async () => {
+        expect.assertions(3);
+
+        const shared = new Response(null, { status: 204 });
+        const worker = createWorker({ httpRouter: { fetch: async () => shared }, security: { cors: { allowedOrigins: [ORIGIN] } }, shardDO });
+        const response = await worker.fetch(httpsRequest({ headers: { origin: ORIGIN }, url: "https://api.example.com/ping" }), {}, context);
+
+        expect(response.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+        expect(response).not.toBe(shared);
+        expect([...shared.headers]).toStrictEqual([]);
     });
 });

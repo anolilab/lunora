@@ -9,7 +9,7 @@
  * quantile over the retained rows would over-represent quiet minutes.
  */
 import type { AnalyticsSqlCredentials } from "./ae-sql";
-import { analyticsEngineTable, bucketExpression, createRestAnalyticsSql, isoSeconds } from "./ae-sql";
+import { analyticsEngineTable, asNumber, asString, bucketExpression, createRestAnalyticsSql, isoSeconds } from "./ae-sql";
 import { PLATFORM_METRIC_KINDS } from "./platform-metrics";
 
 /** The dataset `PLATFORM_METRICS` is bound to when a cell names none (`wrangler.jsonc`). */
@@ -71,15 +71,6 @@ export const buildPlatformMetricsQueries = (
         ),
     };
 };
-
-/** Coerce an AE cell (64-bit numbers can come back as strings) to a finite number. */
-const asNumber = (value: unknown): number => {
-    const parsed = typeof value === "number" ? value : Number(value ?? Number.NaN);
-
-    return Number.isFinite(parsed) ? parsed : 0;
-};
-
-const asString = (value: unknown): string => (typeof value === "string" ? value : "");
 
 /** What the endpoint returns. */
 export interface PlatformMetricsSnapshot {

@@ -4,17 +4,8 @@ import type { MutationCtx } from "../lunora/_generated/server";
 import { remove } from "../lunora/projects";
 
 /**
- * Deleting a project.
- *
- * Projects could be created and renamed but never removed — the only way out was
- * deleting the entire organization, which is a far larger action than "I made
- * this by mistake" warrants.
- *
- * The behaviour worth pinning is the teardown contract it shares with org
- * erasure: project-scoped rows are deleted, but deployments are transitioned to
- * `destroyed` rather than deleted, because the sweep needs the row to find the
- * live dispatch script, tenant D1 and R2. Deleting it first orphans all three —
- * a resource leak with a monthly bill attached.
+ * Deleting a project: deployments become `destroyed` rather than deleted, because the sweep needs
+ * the row to find the dispatch script, tenant D1 and R2.
  */
 
 type Row = Record<string, unknown>;
@@ -112,7 +103,7 @@ describe("projects.remove", () => {
         expect(deleted).not.toContain("bld_other");
     });
 
-    it("m2: deletes the project's emergency stops, so none holds whoever claims its aliases next", async () => {
+    it("deletes the project's emergency stops, so none holds whoever claims its aliases next", async () => {
         const { ctx, deleted } = makeCtx({ deployments: [], halts: [{ _id: "halt_1", alias: "shop", projectId: PROJECT }], members });
 
         await remove.handler(ctx, { id: PROJECT as never, organizationId: ORG as never });

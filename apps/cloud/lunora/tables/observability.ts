@@ -45,10 +45,9 @@ export const observabilityTables = {
         // lines with no dispatch attribution.
         functionPath: v.optional(v.string()),
         // Full OpenTelemetry severity ramp — matches the framework's
-        // `ContextLogLevel` so `debug`/`info`/`trace`/`fatal` survive (was
-        // `log`/`warn`/`error` only).
+        // `ContextLogLevel` so `debug`/`info`/`trace`/`fatal` survive.
         level: v.union(v.literal("trace"), v.literal("debug"), v.literal("info"), v.literal("log"), v.literal("warn"), v.literal("error"), v.literal("fatal")),
-        // The rendered display string (was `line`).
+        // The rendered display string.
         message: v.string(),
         organizationId: v.id("organizations"),
         scriptName: v.string(),

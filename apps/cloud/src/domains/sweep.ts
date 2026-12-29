@@ -66,11 +66,6 @@ export interface DomainSweepOptions {
     resolve: DnsResolve;
 }
 
-/**
- * The sweep's `platformTargets` over the control-plane rows: the project's placement, then
- * its driver's targets. A box-hosted domain points at the box, not the cell apex, so
- * checking every domain against the apex failed each one of those.
- */
 type ProjectRowReader = { get: (table: string, id: string) => Promise<unknown> };
 
 type DriverFor = (placement: Placement) => { domains: Pick<DomainOps, "domainsChanged" | "platformTargets"> };
@@ -93,6 +88,11 @@ const projectDomainOps = async (
     return "placement" in placed ? driverFor(placed.placement).domains : undefined;
 };
 
+/**
+ * The sweep's `platformTargets`: the targets of the project's own placement. A
+ * box-hosted domain points at the box, not the cell apex, so checking every domain
+ * against the apex would fail it.
+ */
 export const projectPlatformTargets =
     (database: ProjectRowReader, driverFor: DriverFor) =>
     async (projectId: string): Promise<ReadonlyArray<string> | undefined> => {
@@ -205,6 +205,7 @@ export const runDomainSweep = async (database: ControlPlaneDatabase, options: Do
                 return { domain, verified: undefined };
             }
 
+            // `verified` is `undefined` here too when the resolver did not answer.
             const result = await verifyDomain(domain.hostname, { platformTargets, resolve: options.resolve, txtToken: domain.txtToken });
 
             return { domain, verified: result.verified };
@@ -215,7 +216,7 @@ export const runDomainSweep = async (database: ControlPlaneDatabase, options: Do
 
     for (const { domain, verified } of verdicts) {
         if (verified === undefined) {
-            // Stamped all the same, so an unplaced domain rotates to the back rather than holding the batch.
+            // Stamped all the same, so an unjudged domain rotates to the back rather than holding the batch.
             // eslint-disable-next-line no-await-in-loop -- one write per checked domain; the batch is small
             await database.patch("domains", domain._id, { updatedAt: options.now });
             continue;

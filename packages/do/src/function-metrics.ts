@@ -36,8 +36,14 @@ import { decodeIndexHitKey } from "./admin-rpc-args";
  */
 const MAX_STMT_SAMPLES_PER_DISPATCH = 200;
 
-/** Dispatches per durable metric write by default; an evicted DO loses at most 7 of them. */
-const DEFAULT_METRICS_FLUSH_EVERY = 8;
+/** Dispatches per durable metric write by default, on a shard busy enough to reach it within one request-log batch. */
+const DEFAULT_METRICS_FLUSH_EVERY = 64;
+
+/**
+ * Fewest pending dispatches worth a write once a burst is over (see {@link FunctionMetrics.flushAfterBurst}), so a shard
+ * that goes quiet and is evicted loses at most 7. Lower would make a trickle of requests pay a metric write each.
+ */
+const QUIET_FLUSH_MIN = 8;
 
 /**
  * One distinct statement's folded activity within a dispatch — see
@@ -81,6 +87,11 @@ interface PendingStmtSample extends StmtSample {
  * a field initializer before the DO's constructor assigns `env` and the host.
  */
 interface FunctionMetricsHost {
+    /**
+     * Called on every dispatch that leaves enough counters waiting to be worth a write should traffic stop here: the host
+     * calls {@link FunctionMetrics.flushAfterBurst} within a bounded time. Must not throw.
+     */
+    armBurstFlush: () => void;
     /** The worker `env`, read per flush decision so the flush-cadence variable is seen as bound. */
     env: () => unknown;
     /** Called once a delta was written, so a background tier can learn the shard saw activity. Must not throw. */
@@ -116,7 +127,7 @@ class FunctionMetrics {
     /**
      * Exact per-path metric deltas not yet written to `__lunora_metrics*`. Every
      * dispatch folds in here; {@link FunctionMetrics.maybeFlushMetrics} writes the sum once
-     * every N dispatches ({@link FunctionMetrics.metricsFlushEvery}, default 8), so rates stay exact
+     * every N dispatches ({@link FunctionMetrics.metricsFlushEvery}, default 64), so rates stay exact
      * and only write frequency drops. In memory only: an evicted DO loses at most
      * N-1 dispatches of counters (no alarm flush).
      */
@@ -153,7 +164,7 @@ class FunctionMetrics {
      * so an unredacted message leaks into the Studio.
      *
      * The durable write is coalesced: counts, durations, scans and index hits stay exact and are flushed once every
-     * {@link FunctionMetrics.metricsFlushEvery} dispatches (default 8; 1 = every dispatch). It is best-effort, as a SQL
+     * {@link FunctionMetrics.metricsFlushEvery} dispatches (default 64; 1 = every dispatch). It is best-effort, as a SQL
      * failure must never turn a successful dispatch into a failed one.
      */
     public recordFunctionCall(
@@ -276,6 +287,23 @@ class FunctionMetrics {
 
         if (this.pendingForceFlush || this.dispatchesSinceFlush >= this.metricsFlushEvery() || this.pendingStmtSamples.size >= MAX_STMT_SAMPLES_PER_DISPATCH) {
             this.flushPendingMetrics();
+        } else if (this.burstIsWaiting()) {
+            this.host.armBurstFlush();
+        }
+    }
+
+    /** Whether {@link FunctionMetrics.flushAfterBurst} has something to write. Never under a configured interval, which is kept exactly. */
+    public burstIsWaiting(): boolean {
+        return this.dispatchesSinceFlush >= QUIET_FLUSH_MIN && this.configuredFlushEvery() === undefined;
+    }
+
+    /**
+     * Write the delta before its interval is full, once a burst is over. It holds the default interval's loss on
+     * eviction to {@link QUIET_FLUSH_MIN} - 1 dispatches.
+     */
+    public flushAfterBurst(): void {
+        if (this.burstIsWaiting()) {
+            this.flushPendingMetrics();
         }
     }
 
@@ -322,12 +350,17 @@ class FunctionMetrics {
 
     /**
      * Dispatches per durable metric write (env `LUNORA_METRICS_FLUSH_EVERY`): a positive
-     * integer, default {@link DEFAULT_METRICS_FLUSH_EVERY} (8). Unset, blank, fractional,
+     * integer, default {@link DEFAULT_METRICS_FLUSH_EVERY} (64). Unset, blank, fractional,
      * non-numeric or < 1 values fall back to the default. An evicted DO loses at most N-1
-     * dispatches of un-flushed counters (7 by default); errored or conflicted dispatches
+     * dispatches of un-flushed counters (by default at most 7 once the burst is over); errored or conflicted dispatches
      * and minute-boundary crossings still flush immediately. Set 1 to write every dispatch.
      */
     public metricsFlushEvery(): number {
+        return this.configuredFlushEvery() ?? DEFAULT_METRICS_FLUSH_EVERY;
+    }
+
+    /** The configured interval when it is usable, `undefined` when {@link DEFAULT_METRICS_FLUSH_EVERY} applies. */
+    private configuredFlushEvery(): number | undefined {
         // A bare number in wrangler config arrives as a number, not a string.
         const raw = ((this.host.env() ?? {}) as { LUNORA_METRICS_FLUSH_EVERY?: unknown }).LUNORA_METRICS_FLUSH_EVERY;
         let value = Number.NaN;
@@ -338,7 +371,7 @@ class FunctionMetrics {
             value = Number(raw);
         }
 
-        return Number.isInteger(value) && value >= 1 ? value : DEFAULT_METRICS_FLUSH_EVERY;
+        return Number.isInteger(value) && value >= 1 ? value : undefined;
     }
 
     /** Fold one completed dispatch into {@link FunctionMetrics.pendingFunctionMetrics}. */

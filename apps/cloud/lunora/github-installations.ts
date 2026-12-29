@@ -112,20 +112,8 @@ export const bind = internalMutation
 /**
  * Release a claimed installation back to unclaimed (owner/admin).
  *
- * The inverse of {@link claim}, which had none: an installation claimed by the
- * wrong org — a plausible mistake, since claiming is a one-click action keyed on
- * an id the operator does not choose — could never be released from the
- * dashboard. The only removal was {@link remove}, driven by GitHub's own
- * `installation deleted` webhook, so the recovery was "uninstall the App from
- * GitHub entirely and reinstall it", which also detaches every other org
- * legitimately using it.
- *
- * The row is UNCLAIMED rather than deleted, so the staged installation is still
- * there for the right org to claim. Deleting it would require the App to be
- * reinstalled to re-stage, which is the same trap by a different route.
- *
- * Audited on both sides: `claim` records who linked it, and this records who let
- * it go.
+ * The row is kept and unclaimed, not deleted, so the right org can bind it
+ * without reinstalling the App. Audited via `auditLog`.
  */
 export const unclaim = mutation
     .use(rateLimit("sensitive"))

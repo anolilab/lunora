@@ -226,18 +226,6 @@ const recordUsageOnce = async (context: MutationContext, input: UsageEventInput)
     return id;
 };
 
-/** Record a metered event. SYSTEM only (internalMutation — cron/metering writer). */
-export const record = internalMutation
-    .input({
-        deploymentId: v.optional(v.id("deployments")),
-        idempotencyKey: v.optional(boundedString(LIMITS.id)),
-        kind,
-        organizationId: v.id("organizations"),
-        periodStart: v.number(),
-        quantity: v.number(),
-    })
-    .mutation(({ ctx: context, args: arguments_ }) => recordUsageOnce(context, arguments_));
-
 /**
  * Ingest a metered event from the platform data plane (`POST /v1/usage`).
  * Public, but deploy-key authenticated: a valid, unrevoked key for the org is
@@ -357,15 +345,9 @@ export const rollup = internalMutation.mutation(async ({ ctx: context }): Promis
     }
 
     const cutoff = currentPeriodStart();
-    // Closed periods only, chosen in the QUERY. Filtering after a `findMany({})` read
-    // one 1000-row page of arbitrary rows, so once the table outgrew that cap the
-    // compaction stalled on whatever happened to sort first and never reached the
-    // closed periods it exists to collapse. Oldest period first, bounded per tick.
-    //
-    // A group split across two ticks is fine: compaction is convergent, because each
-    // tick collapses whatever survivors it sees into one row and the next tick
-    // collapses those. The invariant that must hold within a tick — delete the extras
-    // before patching the survivor — is unaffected by where the page boundary falls.
+    // Closed periods only, chosen in the query (a post-filtered page can stall on open rows),
+    // oldest first. A group split across ticks still converges; within a tick the extras are
+    // deleted before the survivor is patched, wherever the page boundary falls.
     const { page: closed } = await context.db.platformUsage.findMany({
         limit: ROLLUP_BATCH,
         orderBy: [{ periodStart: "asc" }],
@@ -668,12 +650,8 @@ const cellsWithUnreadBilling = async (context: MutationContext): Promise<Set<str
  */
 export const enforceSpendCaps = internalMutation.mutation(async ({ ctx: context }): Promise<{ suspended: number; unsuspended: number; warned: number }> => {
     const periodStart = currentPeriodStart();
-    // Both reads drain every page. A single `findMany({})` page stops at 1000 rows, so
-    // any organization past that boundary was never evaluated and its spend cap simply
-    // did not apply — silently, since the sweep still reported success. The usage read
-    // also narrows to the current period in the query, so draining stays proportional
-    // to live spend rather than to all metering history. Exact, not `gte`: a row filed
-    // under a future period is not this month's spend.
+    // Both reads drain every page: one page stops at 1000 rows, and an org past it would
+    // escape its cap silently. Exact period, not `gte`: a future-period row is not this month's spend.
     const usageRows = await collectAll<PlatformUsageRow>((cursor) => context.db.platformUsage.findMany({ cursor, where: { periodStart } }));
     const byOrg = new Map<string, PeriodUsage>();
     const incompleteCells = await cellsWithUnreadBilling(context);
@@ -782,43 +760,6 @@ export const enforceSpendCaps = internalMutation.mutation(async ({ ctx: context 
 
     return { suspended, unsuspended, warned };
 });
-
-/**
- * The overage-debit watermark for (org, period) — how many prepaid credits
- * previous reconciliation runs already debited.
- * SYSTEM only (reconciliation dispatch).
- */
-export const overageWatermark = internalQuery
-    .input({ organizationId: v.id("organizations"), periodStart: v.number() })
-    .query(async ({ ctx: context, args: { organizationId, periodStart } }): Promise<{ debitedCredits: number }> => {
-        const { page } = await context.db.overageDebits.findMany({ where: { organizationId, periodStart } });
-        const row = page[0];
-
-        return { debitedCredits: row?.debitedCredits ?? 0 };
-    });
-
-/**
- * Advance the overage-debit watermark after a successful Creem debit. The
- * watermark only moves forward — a stale writer can never roll it back and
- * cause a double charge. SYSTEM only (reconciliation dispatch).
- */
-export const recordOverageDebit = internalMutation
-    .input({ debitedCredits: v.number(), organizationId: v.id("organizations"), periodStart: v.number() })
-    .mutation(async ({ ctx: context, args: { debitedCredits, organizationId, periodStart } }): Promise<void> => {
-        const { page } = await context.db.overageDebits.findMany({ where: { organizationId, periodStart } });
-        const row = page[0];
-        const { now } = context;
-
-        if (!row) {
-            await context.db.insert("overageDebits", { debitedCredits, organizationId, periodStart, updatedAt: now });
-
-            return;
-        }
-
-        if (debitedCredits > row.debitedCredits) {
-            await context.db.patch("overageDebits", row._id, { debitedCredits, updatedAt: now });
-        }
-    });
 
 /**
  * Daily usage series for the period (members) — feeds the studio's usage

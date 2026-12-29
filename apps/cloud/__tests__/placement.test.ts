@@ -101,6 +101,14 @@ describe("pLACEMENT_HOSTS", () => {
     });
 });
 
+describe("a box whose revocation a status write overtook", () => {
+    it("reads as revoked", async () => {
+        const read = readerOver({ boxes: [{ ...BOX, revokedAt: 1 }] });
+
+        await expect(PLACEMENT_HOSTS.box.lookup(read, "box_1")).resolves.toMatchObject({ revoked: true });
+    });
+});
+
 describe(assertPlacementRef, () => {
     const read = readerOver({ boxes: [BOX, { ...BOX, _id: "box_revoked", status: "revoked" }], cloudflareAccounts: [ACCOUNT] });
 
@@ -221,15 +229,19 @@ describe("projects.placement", () => {
 });
 
 describe("deployments.create", () => {
-    const insertedDeployment = async (project: Record<string, unknown>) => {
-        const { ctx, ops } = makeCtx({
+    const releaseTables = (project: Record<string, unknown>) => {
+        return {
             aliasOwnership: [],
             deployments: [],
             halts: [],
             members: [owner("org_1")],
             organizations: [{ _id: "org_1" }],
             projects: [{ _id: "proj_1", organizationId: "org_1", slug: "web", ...project }],
-        });
+        };
+    };
+
+    const insertedDeployment = async (project: Record<string, unknown>) => {
+        const { ctx, ops } = makeCtx(releaseTables(project));
 
         await create.handler(ctx, { kind: "production", organizationId: "org_1", projectId: "proj_1", scriptName: "web" } as never);
 
@@ -265,14 +277,7 @@ describe("deployments.create", () => {
 
     it("refuses a release whose driver was chosen for a placement the project has since left", async () => {
         const createFor = async (project: Record<string, unknown>, expected: Record<string, unknown>) => {
-            const { ctx, ops } = makeCtx({
-                aliasOwnership: [],
-                deployments: [],
-                halts: [],
-                members: [owner("org_1")],
-                organizations: [{ _id: "org_1" }],
-                projects: [{ _id: "proj_1", organizationId: "org_1", slug: "web", ...project }],
-            });
+            const { ctx, ops } = makeCtx(releaseTables(project));
             const outcome = await Promise.resolve(
                 create.handler(ctx, { kind: "production", organizationId: "org_1", projectId: "proj_1", scriptName: "web", ...expected } as never),
             ).then(

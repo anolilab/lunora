@@ -3,19 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { createDeployRouter } from "../src/deploy/router";
 
 /**
- * `POST /v1/tenants/preview-auth` is an admin-token route, and for a while it
- * only said so.
- *
- * Its docblock claimed "Admin-token gated like the rest of `/v1/tenants/*`" and
- * the handler performed no check, while every sibling route did the comparison
- * inline. That made it an unauthenticated password oracle over
- * `internal.projects.verifyPreviewPassword`: anyone able to reach the control
- * plane could post a script name and a guess and read back yes or no, for any
- * protected preview on the platform, with only a rate limit in the way — and that
- * rate limit was keyed on a header the caller sets.
- *
- * These pin both halves, because a route-metadata declaration (`spec.auth`) is
- * validated for presence and enforces nothing at runtime.
+ * `POST /v1/tenants/preview-auth` is admin-token gated. These pin the check itself, because the
+ * route's `spec.auth` metadata enforces nothing at runtime.
  */
 
 type ActionPort = (reference: unknown, args?: Record<string, unknown>) => Promise<unknown>;

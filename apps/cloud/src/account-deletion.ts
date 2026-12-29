@@ -9,10 +9,9 @@
  * 2. `user.deleteUser.afterDelete` runs once the user row and sessions are gone,
  *    and removes the memberships and anonymises the audit actor.
  *
- * The cleanup used to run in step 1, so an auth deletion that failed after it
- * left a live account with no memberships. Now a failure can only leave the
- * opposite: a deleted account whose memberships remain. That is recoverable
- * without the user, and the orphaned-membership sweep
+ * A failure can only leave a deleted account whose memberships remain, never a
+ * live account with none. That is recoverable without the user: the
+ * orphaned-membership sweep
  * (`src/sweeps/account-erasure.ts`) re-runs the cleanup for it. So the
  * after-delete step logs a failure rather than throwing it: the account is
  * already gone, and an error response would tell the user it was not.

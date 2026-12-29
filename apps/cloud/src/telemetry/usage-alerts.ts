@@ -21,7 +21,7 @@
  * that is the answer to "am I past it?" and it is given once.
  */
 import type { UsageMeter } from "../billing/spend";
-import { periodStartOf } from "../billing/spend";
+import { periodStartOf, previousPeriodStart } from "../billing/spend";
 
 /**
  * The meters a usage rule may watch: the ones the readback writes, so a rule
@@ -117,12 +117,7 @@ export const usageAlertDecision = (input: {
     return earlier && input.firing ? "rearm" : "hold";
 };
 
-/** The first instant of the UTC month before the one `at` falls in. */
-export const previousPeriodStart = (at: number): number => {
-    const date = new Date(periodStartOf(at));
-
-    return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - 1, 1);
-};
+export { previousPeriodStart } from "../billing/spend";
 
 /**
  * How long into a month the sweep also reads the month before. Rows of a

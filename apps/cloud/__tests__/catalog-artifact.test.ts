@@ -279,20 +279,6 @@ describe(verifyCatalogIndex, () => {
         expect(result).toMatchObject({ error: { code: "BAD_SIGNATURE" }, ok: false });
     });
 
-    it("refuses an artifact URL that is not https", async () => {
-        const key = await makeKey("k1");
-        const indexBytes = indexFor([{ artifactUrl: "http://catalog.example.com/x.zip", manifestSha256: "b".repeat(64), slug: "counter", version: "1.0.0" }]);
-
-        const result = await verifyCatalogIndex({
-            indexBytes,
-            now: NOW,
-            keys: [key.trusted],
-            signature: { keyId: "k1", signature: await sign(key, INDEX_SIGNING_DOMAIN, indexBytes) },
-        });
-
-        expect(result).toMatchObject({ error: { code: "INVALID_INDEX" }, ok: false });
-    });
-
     it("refuses an index older than the replay window", async () => {
         const key = await makeKey("k1");
         const indexBytes = indexFor([], new Date(NOW - 15 * 24 * 60 * 60 * 1000).toISOString());

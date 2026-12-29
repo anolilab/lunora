@@ -10,11 +10,6 @@ export default createConfig(
             "**/dist/**",
             "**/node_modules/**",
             "**/_generated/**",
-            "lunora/_generated/**",
-            "lunora/.lunora-schema.json",
-            "lunora.advisor.map.json",
-            ".lunora/**",
-            ".wrangler/**",
             // Generated, not authored: the schema-drift baseline and the advisor
             // map are codegen artifacts committed so a clean checkout can diff
             // against them. `no-secrets` reads their long field names as entropy.
@@ -198,16 +193,11 @@ export default createConfig(
         },
     },
     // Hosted-studio React UI (src/client): PascalCase component filenames (React
-    // convention), inline event handlers (idiomatic for the admin UI; no perf
-    // concern), and `void promise` to mark intentional fire-and-forget in handlers.
+    // convention) and `void promise` to mark intentional fire-and-forget in handlers.
     {
         files: ["src/client/**/*.{ts,tsx}"],
         rules: {
             "no-void": "off",
-            "react-perf/jsx-no-new-function-as-prop": "off",
-            // Router `params={{ … }}` / `search={{ … }}` literals — same call as the
-            // inline handlers above: idiomatic for the admin UI, no perf concern.
-            "react-perf/jsx-no-new-object-as-prop": "off",
             "sonarjs/void-use": "off",
             "unicorn/filename-case": "off",
         },
@@ -218,9 +208,8 @@ export default createConfig(
     // copy lintable rather than diverging it from the template it was copied
     // from (the next `registry add` would overwrite any local edits anyway).
     //
-    // Same four rules, same reasons, as the `src/client` block above: inline
-    // event handlers and object literals are idiomatic for admin UI at this
-    // scale, and `void promise` marks intentional fire-and-forget in handlers.
+    // Same reasons as the `src/client` block above: `void promise` marks
+    // intentional fire-and-forget in handlers.
     {
         files: ["lunora/auth-ui/**/*.{ts,tsx}"],
         // Turning the rules below off makes the copy's own inline
@@ -234,8 +223,6 @@ export default createConfig(
             // by name and imported by name.
             "import/prefer-default-export": "off",
             "no-void": "off",
-            "react-perf/jsx-no-new-function-as-prop": "off",
-            "react-perf/jsx-no-new-object-as-prop": "off",
             "sonarjs/void-use": "off",
             "unicorn/filename-case": "off",
 
@@ -281,8 +268,6 @@ export default createConfig(
             "@typescript-eslint/only-throw-error": "off",
             "@typescript-eslint/no-use-before-define": "off",
             "no-void": "off",
-            "react-perf/jsx-no-new-function-as-prop": "off",
-            "react-perf/jsx-no-new-object-as-prop": "off",
             "sonarjs/void-use": "off",
             "unicorn/filename-case": "off",
         },
@@ -351,6 +336,13 @@ export default createConfig(
         ],
         rules: {
             "@typescript-eslint/no-restricted-imports": "off",
+        },
+    },
+    // The GraphQL readers: dataset, field and operation names read as entropy; none is a credential.
+    {
+        files: ["src/cloudflare/compute-usage.ts", "src/cloudflare/storage-usage.ts"],
+        rules: {
+            "no-secrets/no-secrets": "off",
         },
     },
     // JSDoc-in-comment false positives: indented prose/list blocks inside doc comments.

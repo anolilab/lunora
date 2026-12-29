@@ -16,5 +16,6 @@ describe("deploy:check", () => {
 
         expect(run.stderr).not.toContain("Refusing to deploy");
         expect(run.status).toBe(0);
+        expect(run.stdout).toContain("all 4 wrangler configs");
     });
 });

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { EdgeRuleRow } from "../src/edge/rules";
 import { runEdgeRuleSweep } from "../src/edge/rules";
 import type { ControlPlaneDatabase } from "../src/store";
 import { applyEdgeRule, buildEdgeRule, createEdgeProtection, EDGE_CALL_TIMEOUT_MS, edgeRuleRef } from "../src/targets/cloudflare-wfp/edge";
+import { edgeRow, NOW, orgTables, SHOP } from "./_helpers/edge-fixtures";
 import { fakeControlPlaneDb } from "./_helpers/fake-control-plane-db";
 
 /**
@@ -112,34 +112,6 @@ describe("edge driver fails closed", () => {
     });
 });
 
-const NOW = 1_700_000_000_000;
-const SHOP = { hostname: "shop.lunora.app", projectId: "p1", rowId: "dep1", source: "deployment" as const };
-
-const edgeRow = (overrides: Partial<EdgeRuleRow> = {}): EdgeRuleRow => {
-    return {
-        _id: "edge1",
-        applied: false,
-        attempts: 0,
-        kind: "ddos_l7",
-        organizationId: "org1",
-        sensitivity: "low",
-        status: "pending",
-        targets: [],
-        updatedAt: NOW - 1000,
-        ...overrides,
-    };
-};
-
-const tables = (row: EdgeRuleRow) => {
-    return {
-        deployments: [{ _id: "dep1", alias: "shop", organizationId: "org1", projectId: "p1", scriptName: "shop", status: "live" }],
-        domains: [],
-        edgeRules: [row],
-        organizations: [{ _id: "org1" }],
-        projects: [{ _id: "p1", name: "Shop", organizationId: "org1" }],
-    };
-};
-
 /** A store whose `edgeRules` read can be swapped mid-pass, as a concurrent settings change would. */
 const store = (data: Record<string, unknown[]>, spies: Partial<ControlPlaneDatabase>, edgeRuleRead?: () => unknown) => {
     return {
@@ -166,7 +138,7 @@ describe("reconciler fails closed", () => {
         const zone = scripted({ [`GET ${ENTRYPOINT}`]: ok({ rules: [] }) });
         const patch = vi.fn<ControlPlaneDatabase["patch"]>(() => Promise.resolve(undefined));
 
-        await expect(runEdgeRuleSweep(store(tables(edgeRow()), { patch }), sweepOptions(zone.fetch))).resolves.toStrictEqual({ failed: 1 });
+        await expect(runEdgeRuleSweep(store(orgTables(edgeRow()), { patch }), sweepOptions(zone.fetch))).resolves.toStrictEqual({ failed: 1 });
         expect(patch).toHaveBeenCalledWith("edgeRules", "edge1", expect.objectContaining({ attempts: 1, status: "failed" }));
         expect(patch).not.toHaveBeenCalledWith("edgeRules", "edge1", expect.objectContaining({ applied: expect.anything() }));
     });
@@ -177,7 +149,7 @@ describe("reconciler fails closed", () => {
         const patch = vi.fn<ControlPlaneDatabase["patch"]>(() => Promise.resolve(undefined));
 
         await runEdgeRuleSweep(
-            store(tables(edgeRow({ applied: true, sensitivity: "default", status: "pending", targets: [SHOP] })), { patch }),
+            store(orgTables(edgeRow({ applied: true, sensitivity: "default", status: "pending", targets: [SHOP] })), { patch }),
             sweepOptions(zone.fetch),
         );
 
@@ -205,7 +177,7 @@ describe("reconciler fails closed", () => {
         // First read (before the write) sees the planned row; the second (after it) sees
         // the owner's newer "default" intent.
         await runEdgeRuleSweep(
-            store(tables(row), { patch }, () => reads.shift() ?? reads[0]),
+            store(orgTables(row), { patch }, () => reads.shift() ?? reads[0]),
             sweepOptions(zone.fetch),
         );
 

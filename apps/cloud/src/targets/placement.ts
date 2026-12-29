@@ -10,9 +10,8 @@
  *    tenant in its organization's cell (`organizations.cellId` → `cells.name`):
  *    one Cloudflare account, one dispatch namespace, one control-plane
  *    deployment. `LUNORA_CELL` names the cell THIS control plane runs in and
- *    nothing else — it no longer decides where a release lands. A project whose
- *    organization is placed on another cell is refused, loudly: converging it
- *    here would put it in the wrong account, behind the wrong dispatcher, where
+ *    nothing else. A project whose organization is placed on another cell is
+ *    refused, loudly: converging it here would put it in the wrong account, behind the wrong dispatcher, where
  *    nothing routes to it.
  * 3. Any other target places its tenant on a HOST row its organization owns,
  *    which the project names in its one placement column
@@ -33,6 +32,7 @@
  */
 import { LunoraError } from "@lunora/server";
 
+import { isRevoked } from "../boxes/revocation";
 import { lookupAccount } from "../cloudflare-accounts/store";
 import type { AccountTargetId, BoxTargetId, CellTargetId, TargetDescriptor, TargetId } from "../provision-contract";
 import { storedTarget, TARGET_IDS, TARGETS } from "../provision-contract";
@@ -139,6 +139,7 @@ export interface PlacementHost<H extends Host> {
 interface BoxRow {
     _id: string;
     organizationId: string;
+    revokedAt?: null | number;
     slug: string;
     status: string;
 }
@@ -170,7 +171,7 @@ export const PLACEMENT_HOSTS: { readonly [P in HostedOn]: PlacementHost<HostOf[P
         lookup: async (read, ref) => {
             const row = (await read("boxes", ref)) as BoxRow | null;
 
-            return row === null ? null : { host: { id: row._id, slug: row.slug }, organizationId: row.organizationId, revoked: row.status === "revoked" };
+            return row === null ? null : { host: { id: row._id, slug: row.slug }, organizationId: row.organizationId, revoked: isRevoked(row) };
         },
         paceKey: (host) => host.id,
         qualifiesResourceRef: false,

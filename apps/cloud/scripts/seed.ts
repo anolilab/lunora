@@ -30,10 +30,9 @@
  * production deployment, a deploy key, and telemetry (logs, metric series, traces,
  * errors) so the observability views render real data.
  *
- * Every stage now seeds, including the two that used to be skipped. Both are gated
- * behind signature-verified provider webhooks, and both secrets are already in
- * `.dev.vars`, so the seed signs genuine payloads and drives the real routes rather
- * than writing rows behind the app's back:
+ * Builds and billing are gated behind signature-verified provider webhooks, and both
+ * secrets are in `.dev.vars`, so the seed signs genuine payloads and drives the real
+ * routes rather than writing rows behind the app's back:
  *  - **builds** — a signed GitHub `installation` webhook records the install, the org
  *    claims it, and a signed `push` webhook is what actually creates the build.
  *  - **billing** — a signed Creem `subscription.active` webhook syncs a `pro`
@@ -67,7 +66,6 @@ const SCRIPT_NAME = "acme-dev-web";
 const DOMAIN_HOSTNAME = "web.acme-dev.test";
 const DEPLOY_KEY_NAME = "dev-seed";
 const GITHUB_REPO = "acme-dev/web";
-const GITHUB_EVENT = "push";
 /** Fixed so `builds:recordPush`, which dedupes on (projectId, commitSha), treats a re-run as the same push. */
 const SEED_COMMIT_SHA = "5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed";
 
@@ -75,11 +73,8 @@ const SEED_COMMIT_SHA = "5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed";
  * A random id of `length` hex chars — 32 for a trace id, 16 for a span id, the
  * W3C widths the UI parses.
  *
- * Random rather than derived from the row index: the obvious arithmetic version
- * (`(seed * 31 + index * 17 + 7) % 16`) silently collides, because 31 ≡ -1 (mod 16)
- * leaves the seed contributing only `seed % 16` — 24 log lines produced just 16
- * distinct trace ids, so the "traces" rendered as unrelated spans stapled together.
- * Nothing asserts against these values, so determinism buys nothing.
+ * Random rather than derived from the row index: the arithmetic version collides
+ * (24 log lines got 16 distinct trace ids), and nothing asserts on the values.
  */
 // eslint-disable-next-line sonarjs/pseudo-random -- fixture ids for a local dev seed; they identify nothing and guard nothing, so cryptographic randomness would be noise.
 const hex = (length: number): string => Array.from({ length }, () => Math.floor(Math.random() * 16).toString(16)).join("");
@@ -378,8 +373,7 @@ const ensureOrganization = async (cookie: string, cellId: string): Promise<strin
 
 /** Ensure that organization has a project, returning its id. */
 const ensureProject = async (cookie: string, organizationId: string): Promise<string> => {
-    const existing = await rpc<{ _id: string; slug: string }[] | { page: { _id: string; slug: string }[] }>(cookie, "projects:listByOrg", { organizationId });
-    const projects = Array.isArray(existing) ? existing : existing.page;
+    const projects = await rpc<{ _id: string; slug: string }[]>(cookie, "projects:listByOrg", { organizationId });
     const found = projects.find((project) => project.slug === PROJECT_SLUG);
 
     if (found !== undefined) {
@@ -388,8 +382,7 @@ const ensureProject = async (cookie: string, organizationId: string): Promise<st
         return found._id;
     }
 
-    // `githubRepo` is set so the project is shaped like a real one in the UI. It does
-    // NOT enable build seeding — see the note on `builds` in `seedTelemetry`.
+    // `githubRepo` is set so the project is shaped like a real one in the UI.
     const projectId = await rpc<string>(cookie, "projects:create", {
         framework: "vite",
         githubRepo: GITHUB_REPO,
@@ -502,15 +495,8 @@ const ensureDeployment = async (
  * the domain then existed and the step returned early.
  *
  * **Best-effort, and skipped rather than fatal.** `domains:add` requires the
- * `customDomains` entitlement, and entitlements resolve from the org's *synced
- * subscription* rows — written only by the billing provider's signature-verified
- * webhook — not from the nominal `organizations.plan` column the seed sets. There is
- * no non-webhook path to an active subscription, so on a local dev worker with no
- * billing provider this legitimately cannot succeed. Seeding it would mean forging a
- * provider webhook or writing subscription rows behind the app's back, both of which
- * abandon the "seed through real surfaces" rule that makes this script trustworthy.
- * A FORBIDDEN here is therefore expected, reported, and non-fatal — and the step
- * starts working by itself the day an org has a real subscription.
+ * `customDomains` entitlement, which resolves from the org's synced subscription
+ * (see {@link seedSubscription}), so a FORBIDDEN is reported and non-fatal.
  */
 const ensureDomain = async (
     cookie: string,
@@ -602,13 +588,6 @@ const ensureDeployKey = async (
  * All three sinks are deploy-key authorized, which is why this runs last — it needs
  * the key {@link ensureDeployKey} just issued. Timestamps are spread backwards over
  * the last few hours so the charts have a shape rather than one spike at "now".
- *
- * **Builds are deliberately not seeded.** `builds:recordPush` requires an
- * `installationId` matching a GitHub installation the org has *claimed*, and
- * installations are only recorded by `internal.github_installations.record` from the
- * signature-verified GitHub webhook. Faking that means either forging a webhook
- * signature or writing rows behind the app's back — both of which defeat the point of
- * seeding through real surfaces. The Builds tab therefore stays empty.
  */
 const seedTelemetry = async (cookie: string, organizationId: string, deploymentId: string, deployKey: string): Promise<void> => {
     const now = Date.now();
@@ -774,17 +753,15 @@ const seedBuild = async (
     }
 
     const installationId = 4_242_424;
-    const githubHeader = (digest: string): Record<string, string> => {
-        return { "x-github-event": GITHUB_EVENT, "x-hub-signature-256": `sha256=${digest}` };
+    const githubHeader = (event: string, digest: string): Record<string, string> => {
+        return { "x-github-event": event, "x-hub-signature-256": `sha256=${digest}` };
     };
 
     await postSignedWebhook(
         "/v1/github/webhook",
         { action: "created", installation: { account: { login: "acme-dev" }, id: installationId } },
         secret,
-        (digest) => {
-            return { ...githubHeader(digest), "x-github-event": "installation" };
-        },
+        (digest) => githubHeader("installation", digest),
     );
 
     // The org claims it. `github_installations:bind` is internal — only the signed setup
@@ -810,9 +787,7 @@ const seedBuild = async (
             repository: { default_branch: "main", full_name: GITHUB_REPO },
         },
         secret,
-        (digest) => {
-            return { ...githubHeader(digest), "x-github-event": "push" };
-        },
+        (digest) => githubHeader("push", digest),
     );
 
     console.info(`  build       ${response.ok ? "(created via signed push webhook)" : `(skipped — webhook returned ${String(response.status)})`}`);
@@ -832,13 +807,13 @@ const seedBuild = async (
  *
  * Skipped (not fatal) when the secret is absent.
  */
-const seedSubscription = async (organizationId: string): Promise<boolean> => {
+const seedSubscription = async (organizationId: string): Promise<void> => {
     const secret = await readDevVariable("CREEM_WEBHOOK_SECRET");
 
     if (secret === undefined || secret === "") {
         console.info(`  billing     (skipped — no CREEM_WEBHOOK_SECRET in .dev.vars)`);
 
-        return false;
+        return;
     }
 
     const now = Date.now();
@@ -864,8 +839,6 @@ const seedSubscription = async (organizationId: string): Promise<boolean> => {
     );
 
     console.info(`  billing     ${response.ok ? "pro subscription (synced via signed webhook)" : `(skipped — webhook returned ${String(response.status)})`}`);
-
-    return response.ok;
 };
 
 /**

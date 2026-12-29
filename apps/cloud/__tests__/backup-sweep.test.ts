@@ -55,6 +55,18 @@ const fakeBucket = (
 
 const okResponse = (): Response => new Response("PRAGMA foreign_keys=OFF;", { status: 200 });
 
+const sweep = (bucket: BackupBucket, response: Response = okResponse(), extra: Partial<Parameters<typeof runBackupSweep>[0]> = {}) =>
+    runBackupSweep({
+        bucket,
+        cell: "eu-1",
+        fetch: async () => response,
+        now: NOW,
+        startExport: async () => {
+            return { signedUrl: "https://d1.example.invalid/dump.sql" };
+        },
+        ...extra,
+    });
+
 describe(backupKey, () => {
     it("orders lexically the way the dumps order chronologically", () => {
         const earlier = backupKey("cell-a", Date.UTC(2026, 0, 9, 3, 4, 5));
@@ -142,7 +154,7 @@ describe("control-plane backup off-site copy", () => {
         const { result } = await sweepWithOffsite(remote);
 
         expect(result.offsite).toStrictEqual({ pruned: 0, status: "succeeded" });
-        expect(new TextDecoder().decode(remote.objects.get(result.written ?? "")?.body)).toBe("PRAGMA foreign_keys=OFF;");
+        expect(new TextDecoder().decode(remote.objects.get(result.written)?.body)).toBe("PRAGMA foreign_keys=OFF;");
     });
 
     it("prunes the off-site copy on the primary's schedule, across listing pages", async () => {
@@ -200,16 +212,7 @@ describe("control-plane backup primary prune failure", () => {
 
         primary.bucket.list = () => Promise.reject(new Error("r2 list unavailable"));
 
-        const result = await runBackupSweep({
-            bucket: primary.bucket,
-            cell: "eu-1",
-            fetch: async () => okResponse(),
-            now: NOW,
-            ...(offsite ? { offsite } : {}),
-            startExport: async () => {
-                return { signedUrl: "https://d1.example.invalid/dump.sql" };
-            },
-        });
+        const result = await sweep(primary.bucket, okResponse(), offsite ? { offsite } : {});
 
         expect(result).toMatchObject({ pruned: 0, pruneError: "primary prune: r2 list unavailable", written: "control-plane/eu-1/20260906T120000000Z.sql" });
         expect(result.offsite).toStrictEqual({ pruned: 0, status: "succeeded" });
@@ -220,15 +223,7 @@ describe("control-plane backup primary prune failure", () => {
 describe(runBackupSweep, () => {
     it("writes the dump under a timestamped key for this cell", async () => {
         const { bucket, put } = fakeBucket();
-        const result = await runBackupSweep({
-            bucket,
-            cell: "eu-1",
-            fetch: async () => okResponse(),
-            now: NOW,
-            startExport: async () => {
-                return { signedUrl: "https://d1.example.invalid/dump.sql" };
-            },
-        });
+        const result = await sweep(bucket);
 
         expect(result.written).toBe("control-plane/eu-1/20260906T120000000Z.sql");
         expect(put).toHaveLength(1);
@@ -239,15 +234,7 @@ describe(runBackupSweep, () => {
         const { bucket, put } = fakeBucket();
         const response = okResponse();
 
-        await runBackupSweep({
-            bucket,
-            cell: "eu-1",
-            fetch: async () => response,
-            now: NOW,
-            startExport: async () => {
-                return { signedUrl: "https://d1.example.invalid/dump.sql" };
-            },
-        });
+        await sweep(bucket, response);
 
         // The value handed to R2 is the response's own stream. Reading it into a
         // string first would put the whole control plane in a 128MB isolate.
@@ -259,15 +246,7 @@ describe(runBackupSweep, () => {
             { key: "control-plane/eu-1/old.sql", uploaded: new Date(NOW - BACKUP_RETENTION_MS - DAY_MS) },
             { key: "control-plane/eu-1/fresh.sql", uploaded: new Date(NOW - DAY_MS) },
         ]);
-        const result = await runBackupSweep({
-            bucket,
-            cell: "eu-1",
-            fetch: async () => okResponse(),
-            now: NOW,
-            startExport: async () => {
-                return { signedUrl: "https://d1.example.invalid/dump.sql" };
-            },
-        });
+        const result = await sweep(bucket);
 
         expect(deleted).toStrictEqual(["control-plane/eu-1/old.sql"]);
         expect(result.pruned).toBe(1);
@@ -285,15 +264,7 @@ describe(runBackupSweep, () => {
             ],
         );
 
-        await runBackupSweep({
-            bucket,
-            cell: "eu-1",
-            fetch: async () => okResponse(),
-            now: NOW,
-            startExport: async () => {
-                return { signedUrl: "https://d1.example.invalid/dump.sql" };
-            },
-        });
+        await sweep(bucket);
 
         // A single-page prune would have left `b.sql` behind forever, and the
         // sweep would still have reported success.
@@ -303,17 +274,7 @@ describe(runBackupSweep, () => {
     it("throws without writing when the dump cannot be downloaded", async () => {
         const { bucket, put } = fakeBucket();
 
-        await expect(
-            runBackupSweep({
-                bucket,
-                cell: "eu-1",
-                fetch: async () => new Response("gone", { status: 403 }),
-                now: NOW,
-                startExport: async () => {
-                    return { signedUrl: "https://d1.example.invalid/dump.sql" };
-                },
-            }),
-        ).rejects.toThrow("HTTP 403");
+        await expect(sweep(bucket, new Response("gone", { status: 403 }))).rejects.toThrow("HTTP 403");
 
         // A presigned URL expires after an hour; a truncated or empty object under
         // a fresh key is worse than no object, because the prune would then age
@@ -323,17 +284,6 @@ describe(runBackupSweep, () => {
 
     describe("an empty dump", () => {
         const expired = { key: "control-plane/eu-1/old.sql", uploaded: new Date(NOW - BACKUP_RETENTION_MS - DAY_MS) };
-        const sweep = (bucket: BackupBucket, response: Response) =>
-            runBackupSweep({
-                bucket,
-                cell: "eu-1",
-                fetch: async () => response,
-                now: NOW,
-                startExport: async () => {
-                    return { signedUrl: "https://d1.example.invalid/dump.sql" };
-                },
-            });
-
         it("refuses a 2xx without a body, writing and pruning nothing", async () => {
             const { bucket, deleted, put } = fakeBucket([expired]);
 

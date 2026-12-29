@@ -29,6 +29,7 @@ import type { NodeCronJob, NodePlatform } from "./node-platform";
 import { createNodePlatform, walkDeclaredCrons } from "./node-platform";
 import { createNodeShardNamespace } from "./node-shard-namespace";
 import type { NodeShard } from "./node-shard-registry";
+import { createShardFetch } from "./shard-request";
 
 /** One `durable_objects.bindings[]` entry: the `env` key and the exported class behind it. */
 interface NodeAppDurableObjectBinding {
@@ -197,11 +198,7 @@ const createBindingPlatform = (
                 await instance.alarm?.();
             }
         },
-        onFetch: async (request, shard) => {
-            const instance = await instanceFor(shard);
-
-            return instance.fetch(request);
-        },
+        onFetch: createShardFetch(instanceFor),
         path: options.dataDirectory === undefined ? undefined : join(options.dataDirectory, `${binding.name}.platform.sqlite3`),
     });
 };

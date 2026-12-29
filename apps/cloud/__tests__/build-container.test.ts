@@ -107,9 +107,7 @@ describe("build box", () => {
     it.each(["/constructor", "/toString", "/__proto__", "/valueOf"])("cannot be routed to %s", async (path) => {
         expect.assertions(2);
 
-        // The shape CodeQL flagged twice: a route table indexed by a
-        // user-controlled key. There is no table any more — three explicit
-        // branches — so none of these can resolve to anything callable.
+        // Guards against a route table indexed by a user-controlled key (a CodeQL finding).
         const response = await fetch(`${origin}${path}`, { method: "POST" });
 
         expect(response.status).toBe(404);

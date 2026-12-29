@@ -1,6 +1,7 @@
 import { limitsForPlan } from "../billing/plans";
 import { REDIRECT_STATUS_CODES } from "../domains/redirect-status";
 import { egressOutbound } from "../egress/policy";
+import stripTrailingSlashes from "../lib/strip-trailing-slashes";
 import type { PlanFacts } from "../plans/plan-facts";
 import { SERVABLE_PLANS } from "../plans/plan-facts";
 import { createPlanResolver, parsePlanMaxStaleHours } from "../plans/plan-resolver";
@@ -40,10 +41,7 @@ interface DispatchNamespace {
     ) => UserWorkerStub;
 }
 
-/**
- * The `outbound` options for one dispatch. With no egress decision this is exactly `{ lineage }`, as
- * before; `egress` is added only when `egressOutbound` sends a parameter (plan 477 §4).
- */
+/** The `outbound` options for one dispatch: `egress` is added only when `egressOutbound` sends a parameter. */
 const outboundOptionsFor = (lineage: string, egress: { parameter?: string }): { egress?: string; lineage: string } =>
     egress.parameter === undefined ? { lineage } : { egress: egress.parameter, lineage };
 
@@ -146,25 +144,6 @@ const refuseMisconfigured = (env: DispatcherEnv, setting: MisconfiguredSetting, 
 };
 
 /**
- * Trim trailing slashes before joining a path onto a base URL.
- *
- * A loop rather than a `/\/+$/` replace: a greedy trailing quantifier over a
- * configured value is the classic backtracking shape, and the dispatcher is the
- * request path. `admin/proxy.ts` has the same helper for the same reason; the
- * dispatcher keeps its own copy because it is a separate bundle that deliberately
- * imports nothing from the control plane.
- */
-const stripTrailingSlashes = (value: string): string => {
-    let result = value;
-
-    while (result.endsWith("/")) {
-        result = result.slice(0, -1);
-    }
-
-    return result;
-};
-
-/**
  * Response size in bytes for the metering data point, from `content-length` only.
  *
  * Reading the body to measure it would consume the stream the eyeball is waiting
@@ -193,24 +172,11 @@ const responseBytes = (response: Response): number => {
  * binding). A WS upgrade is counted once here; per-message frames are metered by
  * the DO/AE path, not re-counted on every frame.
  *
- * `outcome` + `route` are what let the usage stream answer WHICH endpoint moved
- * and whether it started failing — the per-deployment health question billing
- * metrics structurally cannot answer. Both are deliberately low-cardinality (a
- * status class, an id-collapsed path); the raw code and raw path would make every
- * record its own dimension.
- *
- * `country`/`hostname`/`status` and the duration/size doubles widen that from
- * "which endpoint" to the full traffic picture. They are read HERE rather than
- * reconstructed later because this is the only place holding both the inbound
- * request (its `cf` geo and the hostname it actually arrived on) and the served
- * response. `startedAt` is captured before dispatch, so the duration measures the
- * tenant's own work rather than this dispatcher's routing.
- *
- * Extracted from `fetch` for two reasons: it keeps the request path's branching
- * under the complexity budget, and it gives the whole read set ONE failure
- * boundary. Every argument is a read off the request or the response, and
- * instrumentation must never fail the request it measures — so the guard lives
- * here, once, instead of as defensive code inside each helper.
+ * `outcome` and `route` are deliberately low-cardinality (a status class, an
+ * id-collapsed path), so a raw code or path never makes each record its own
+ * dimension. `startedAt` is taken before dispatch, so the duration is the
+ * tenant's own work. Instrumentation must never fail the request it measures,
+ * so this is the one failure boundary for every read below.
  */
 const meterRequest = (
     dataset: AnalyticsEngineDatasetLike | undefined,
@@ -530,18 +496,8 @@ const dispatchTo = async (
         // platform headers, in its single copy; a 101 upgrade is left untouched there.
         return { lunoraId: `${cellOf(env)}:${route.scriptName}`, response };
     } catch (error) {
-        // Meter the FAILED dispatch too.
-        //
-        // This was the metering stream's blind spot, and it was the worst
-        // possible one: a dispatch rejects when the tenant's own `fetch` throws,
-        // when the script is missing from the namespace, and when a plan limit is
-        // exceeded — which is exactly how a bad release fails. Only successful
-        // responses were recorded, so a candidate that threw on every request
-        // produced NO rows at all, and one that threw intermittently produced a
-        // sample containing only the requests it survived. Both read as healthy.
-        //
-        // Everything downstream of the meter inherits that: the Traffic tab's
-        // error rate and the per-deployment health chart.
+        // Meter a failed dispatch as a 502, so the error rate and health charts do
+        // not read a release that throws as healthy.
         const failure = new Response(null, { status: 502 });
 
         meterRequest(env.USAGE_ANALYTICS, request, failure, route, url, startedAt);

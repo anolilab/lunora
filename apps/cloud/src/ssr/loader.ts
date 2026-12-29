@@ -1,4 +1,4 @@
-import type { ArgsOf, FunctionReference, Preloaded, ReturnOf } from "@lunora/client/ssr";
+import type { ArgsOf, createServerClient as createSsrClient, FunctionReference, Preloaded, ReturnOf } from "@lunora/client/ssr";
 import { redirect } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 
@@ -29,12 +29,6 @@ import readJson from "../read-json";
  * browser would: `resolveIdentity` in `src/server.ts` reads the better-auth session
  * off those cookies, so a server-side load runs as the signed-in user under the
  * same RLS and shard-authorization gates as the client's own queries.
- *
- * The runtime also offers an in-process fast path, `worker.serverQuery(request,
- * env, …)`, which trades a subrequest for a direct shard dispatch with documented
- * identity parity. It needs both the worker instance and `env` threaded into the
- * render, which a server function does not have — so it stays a future
- * optimisation, not the mechanism here.
  */
 
 /** The signed-in user as `/api/auth/get-session` reports it. */
@@ -100,6 +94,27 @@ export const loadSidebarOpen = createServerFn({ method: "GET" }).handler(async (
 });
 
 /**
+ * A server client that runs as the caller: it forwards their cookie and names this
+ * worker's own origin. Without the `origin` header the runtime's `enforceOrigin` CSRF
+ * guard answers 403 to every cookie-bearing `POST /_lunora/rpc`.
+ */
+const callerClient = (createServerClient: typeof createSsrClient, cookie: string, origin: string): ReturnType<typeof createSsrClient> =>
+    createServerClient({
+        fetch: (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+            const headers = new Headers(init?.headers);
+
+            if (cookie !== "") {
+                headers.set("cookie", cookie);
+            }
+
+            headers.set("origin", origin);
+
+            return fetch(input, { ...init, headers });
+        },
+        url: origin,
+    });
+
+/**
  * The organization ids the signed-in caller is actually a member of.
  *
  * Used to gate `/orgs/$organizationId` before its tabs load. Every tab query runs
@@ -112,7 +127,7 @@ export const loadSidebarOpen = createServerFn({ method: "GET" }).handler(async (
  * Reads `organizations:list`, which is already membership-scoped server-side, so
  * this leaks nothing the caller could not fetch itself.
  */
-// react-doctor-disable-next-line react-doctor/tanstack-start-get-mutation -- the `headers.set` calls below build the OUTBOUND fetch (forwarding the caller's own cookie and origin), not a response header. This handler reads `organizations:list` and mutates nothing, so there is no state for CSRF to reach.
+// react-doctor-disable-next-line react-doctor/tanstack-start-get-mutation -- the headers `callerClient` sets are on the OUTBOUND fetch (the caller's own cookie and origin), not the response. This handler reads `organizations:list` and mutates nothing, so there is no state for CSRF to reach.
 export const loadMyOrganizationIds = createServerFn({ method: "GET" }).handler(async (): Promise<string[]> => {
     // Loaded together: three independent module loads, and awaiting them in
     // series made the first server render pay all three round trips end to end.
@@ -124,22 +139,7 @@ export const loadMyOrganizationIds = createServerFn({ method: "GET" }).handler(a
 
     const cookie = getRequest().headers.get("cookie") ?? "";
     const { origin } = getRequestUrl();
-    const client = createServerClient({
-        fetch: (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-            const headers = new Headers(init?.headers);
-
-            if (cookie !== "") {
-                headers.set("cookie", cookie);
-            }
-
-            // Same reason as `preloadOnServer`: `enforceOrigin` rejects a cookie-bearing
-            // unsafe-method request that names no origin.
-            headers.set("origin", origin);
-
-            return fetch(input, { ...init, headers });
-        },
-        url: origin,
-    });
+    const client = callerClient(createServerClient, cookie, origin);
 
     try {
         const organizations = await client.query(api.organizations.list, {});
@@ -218,36 +218,9 @@ const preloadOnServer = createServerFn({ method: "POST" })
 
         const cookie = getRequest().headers.get("cookie") ?? "";
         const { origin } = getRequestUrl();
-        const client = createServerClient({
-            fetch: (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-                const headers = new Headers(init?.headers);
-
-                // Forward the caller's cookies so the RPC runs as the signed-in user.
-                if (cookie !== "") {
-                    headers.set("cookie", cookie);
-                }
-
-                // And declare the origin, which is genuinely this worker's own.
-                //
-                // Without it every preload is rejected 403 before routing. The
-                // runtime's `enforceOrigin` guard (CSRF, on by default) blocks any
-                // unsafe-method request that carries a cookie but names no
-                // `Origin`/`Referer` — and `LunoraClient` sends only
-                // `content-type` on its `POST /_lunora/rpc`. So a cookie-forwarded
-                // preload trips the guard on every route loader: the loaders throw,
-                // and every authenticated page renders the error boundary while
-                // `/login` (a GET, hence CSRF-exempt) still works. That asymmetry is
-                // why a smoke test of `/` alone does not catch it.
-                //
-                // Safe to assert only because `functionPath` is now gated to
-                // registered queries above — the guard is no longer the thing
-                // standing between a caller and an arbitrary mutation.
-                headers.set("origin", origin);
-
-                return fetch(input, { ...init, headers });
-            },
-            url: origin,
-        });
+        // Safe to pass the origin guard only because `functionPath` is gated to registered
+        // queries above: the guard is not what stands between a caller and a mutation.
+        const client = callerClient(createServerClient, cookie, origin);
 
         // Serialized rather than returned as an object: a server function's return
         // type must be *provably* serializable, and `Preloaded<T>` carries

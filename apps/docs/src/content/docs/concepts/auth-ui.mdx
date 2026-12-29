@@ -117,8 +117,8 @@ the mail matches the screens: in `lunora/auth-ui/client.ts`, add one line to the
 
 ```ts
 fetchOptions: {
-    onRequest: (context: { headers: Headers }) => {
-        for (const [key, value] of Object.entries(captchaHeaders())) {
+    onRequest: (context: { headers: Headers; url: URL | string }) => {
+        for (const [key, value] of Object.entries(captchaHeaders(context.url.toString()))) {
             context.headers.set(key, value);
         }
 

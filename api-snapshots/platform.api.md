@@ -730,6 +730,25 @@ interface ShardKvStore {
 type ShardRegionHint = RegionHint;
 ```
 
+### `ShardRequestInit` (interface)
+
+```ts
+interface ShardRequestInit {
+    body: string;
+    headers: Record<string, string>;
+    method: string;
+    signal?: AbortSignal;
+}
+```
+
+### `ShardRequestTarget` (interface)
+
+```ts
+interface ShardRequestTarget {
+    readonly takesShardRequest?: boolean;
+}
+```
+
 ### `ShardSqlCursor` (interface)
 
 ```ts
@@ -753,7 +772,7 @@ interface ShardSqlExec {
 ### `ShardStub` (interface)
 
 ```ts
-interface ShardStub {
+interface ShardStub extends ShardRequestTarget {
     fetch: (request: Request) => Promise<Response>;
 }
 ```

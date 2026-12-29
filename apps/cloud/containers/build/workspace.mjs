@@ -29,10 +29,15 @@ const IN_NODE_MODULES = /(?:^|[\\/])node_modules(?:[\\/]|$)/u;
  * actionable, and describes this container's insides to someone outside it.
  *
  * So a `BuildError` is echoed and anything else is generalised, with the detail
- * going to the container's own log. CodeQL flagged the previous code for
- * information exposure and it was right: it echoed every `error.message` alike.
+ * going to the container's own log.
  */
 class BuildError extends Error {}
+
+/**
+ * @param {unknown} value Anything.
+ * @returns {value is Record<string, unknown>} Whether it is a plain JSON object.
+ */
+const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Must match `MAX_ROOT_DIRECTORY_LENGTH` in `src/builds/paths.ts`. */
 const MAX_ROOT_DIRECTORY_LENGTH = 256;
@@ -377,10 +382,10 @@ export {
     findWorkspaceRoot,
     findWranglerConfig,
     isInside,
+    isRecord,
     resolveLunoraBin,
     resolveProjectDirectory,
     resolveWranglerBin,
     validateRootDirectory,
     workspacePackages,
-    WRANGLER_CONFIG_FILES,
 };

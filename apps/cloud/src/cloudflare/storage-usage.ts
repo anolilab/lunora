@@ -1,5 +1,3 @@
-/* eslint-disable no-secrets/no-secrets -- GraphQL dataset, field and operation names read as entropy; none is a credential */
-
 /**
  * Storage row counts read back from a Cloudflare account: D1 and Durable
  * Object rows read and written, per tenant. These are the two meters a Durable
@@ -48,7 +46,7 @@ export const D1_QUERY_BATCH = 25;
 const MAX_LIST_PAGES = 100;
 
 /** A positive, finite count; anything else is nothing. */
-const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
+export const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
 
 /** Add `usage` into `into` under `key`. */
 const addUsage = (into: Map<string, PeriodUsage>, key: string, usage: PeriodUsage): void => {

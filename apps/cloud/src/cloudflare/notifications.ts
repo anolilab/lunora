@@ -31,18 +31,15 @@ export type NotificationsFailure = "missing-scope" | "not-eligible" | "transient
 
 /** A failed Notifications call. The message is Cloudflare's own text and safe to show the account's owner. */
 export class CloudflareNotificationsError extends Error {
-    public readonly codes: number[];
-
     public readonly kind: NotificationsFailure;
 
     public readonly status: number | null;
 
-    public constructor(kind: NotificationsFailure, message: string, status: number | null, codes: number[] = []) {
+    public constructor(kind: NotificationsFailure, message: string, status: number | null) {
         super(message);
         this.name = "CloudflareNotificationsError";
         this.kind = kind;
         this.status = status;
-        this.codes = codes;
     }
 }
 
@@ -229,9 +226,8 @@ const failureOf = (status: number, envelope: Envelope | null, what: string): Clo
         .join("; ")
         .slice(0, 300);
     const message = text === "" ? `HTTP ${String(status)}` : text;
-    const codes = errors.map((error) => error.code).filter((code): code is number => typeof code === "number");
 
-    return new CloudflareNotificationsError(classifyFailure(status, message), `Cloudflare ${what} failed: ${message}`, status, codes);
+    return new CloudflareNotificationsError(classifyFailure(status, message), `Cloudflare ${what} failed: ${message}`, status);
 };
 
 /** One bounded call; a network failure or a timeout is transient. */

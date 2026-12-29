@@ -1,17 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { BuildRunnerPorts, ClaimedBuild } from "../src/builds/runner";
-import { createGitHubApp, DEFAULT_STATUS_CONTEXT, MAX_TARBALL_BYTES, mintAppJwt, pkcs8FromPem } from "../src/github/app";
+import { createGitHubApp, MAX_TARBALL_BYTES, mintAppJwt, pkcs8FromPem } from "../src/github/app";
 import runBuild from "./support/run-build";
 
-/**
- * Writing the build's outcome back to the commit that triggered it.
- *
- * The push-to-deploy loop produced a preview URL and told GitHub nothing, so the
- * only way to find it was to go looking in the dashboard. These cover the client
- * that closes it and — more importantly — that a failure to report can never
- * change a build's outcome.
- */
+/** The commit-status client; a failure to report never changes a build outcome. */
 
 /** The injected `fetch`'s own signature, so each spy's arguments stay typed. */
 type FetchSpy = typeof globalThis.fetch;
@@ -117,7 +110,7 @@ describe(createGitHubApp, () => {
         expect(calls[0]?.url).toBe("https://api.test/app/installations/42/access_tokens");
         expect(calls[1]?.url).toBe("https://api.test/repos/acme/app/statuses/abc1234");
         expect(JSON.parse(calls[1]?.body ?? "{}")).toStrictEqual({
-            context: DEFAULT_STATUS_CONTEXT,
+            context: "lunora/deploy",
             description: "Deployed to a preview",
             state: "success",
             target_url: "https://preview.example",

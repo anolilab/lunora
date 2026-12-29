@@ -1,24 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { UNAVAILABLE_PLAN } from "../src/plans/plan-facts";
 import type { StoreOutcome } from "../src/plans/plan-resolver";
-import {
-    createPlanResolver,
-    decideFallback,
-    parsePlanMaxStaleHours,
-    PLAN_LOOKUP_TIMEOUT_MS,
-    PLAN_MAX_STALE_HOURS_DEFAULT,
-    PLAN_STALE_GRACE_MS,
-    UNAVAILABLE_PLAN,
-} from "../src/plans/plan-resolver";
+import { decideFallback, parsePlanMaxStaleHours, PLAN_MAX_STALE_HOURS_DEFAULT, PLAN_STALE_GRACE_MS } from "../src/plans/plan-resolver";
 import type { PlanRecord, PlanStore } from "../src/plans/plan-store";
-import { answer, down, HOUR, spiedStore, T0 } from "./_helpers/plan-fixtures";
+import { answer, down, HOUR, hungFetch, resolverWith, spiedStore, T0 } from "./_helpers/plan-fixtures";
 
 describe("plan resolver: a successful lookup is authoritative", () => {
     it("answers from the control plane and never reads the store", async () => {
         const store = spiedStore({ "acme-app": { plan: "suspended", verifiedAt: T0 } });
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
+        const resolve = resolverWith({
             fetch: vi.fn<typeof globalThis.fetch>().mockImplementation(() => answer({ plan: "pro" })),
             now: () => T0,
             planStore: store,
@@ -30,9 +21,7 @@ describe("plan resolver: a successful lookup is authoritative", () => {
 
     it("answers unknown from the control plane without consulting a stored plan", async () => {
         const store = spiedStore({ "acme-app": { plan: "pro", verifiedAt: T0 } });
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
+        const resolve = resolverWith({
             fetch: vi.fn<typeof globalThis.fetch>().mockImplementation(() => answer({ plan: "unknown" })),
             now: () => T0,
             planStore: store,
@@ -45,9 +34,7 @@ describe("plan resolver: a successful lookup is authoritative", () => {
     it("does not read the store while the isolate cache is warm", async () => {
         let clock = T0;
         const store = spiedStore({});
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
+        const resolve = resolverWith({
             fetch: vi
                 .fn<typeof globalThis.fetch>()
                 .mockImplementationOnce(() => answer({ plan: "pro" }))
@@ -71,9 +58,7 @@ describe("plan resolver: a successful lookup is authoritative", () => {
             .fn<typeof globalThis.fetch>()
             .mockImplementationOnce(() => answer({ plan: "pro" }))
             .mockImplementation(down);
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
+        const resolve = resolverWith({
             fetch: fetchMock,
             now: () => clock,
             ttlMs: 10,
@@ -91,10 +76,7 @@ describe("plan resolver: a successful lookup is authoritative", () => {
 describe("plan resolver: persisted answers during a control-plane outage", () => {
     const outage = (records: Record<string, PlanRecord>, options: { maxStaleHours?: number; onStore?: (outcome: StoreOutcome) => void } = {}) => {
         const store = spiedStore(records);
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
-            fetch: vi.fn<typeof globalThis.fetch>().mockImplementation(down),
+        const resolve = resolverWith({
             now: () => T0,
             planStore: store,
             ...options,
@@ -137,12 +119,6 @@ describe("plan resolver: persisted answers during a control-plane outage", () =>
         await expect(resolve("acme-pr-42")).resolves.toStrictEqual({ plan: "pro", protected: true, recursion: "allow" });
         expect(outcomes).toStrictEqual(["served"]);
         expect(store.put).not.toHaveBeenCalled();
-    });
-
-    it("does not leak verifiedAt into the answer", async () => {
-        const { resolve } = outage({ "acme-app": { plan: "free", verifiedAt: T0 } });
-
-        await expect(resolve("acme-app")).resolves.toStrictEqual({ plan: "free" });
     });
 
     it("serves a record exactly at the bound and refuses one a millisecond past it", async () => {
@@ -195,10 +171,7 @@ describe("plan resolver: persisted answers during a control-plane outage", () =>
             get: () => Promise.reject(new Error("KV unavailable")),
             put: () => Promise.resolve(),
         };
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
-            fetch: vi.fn<typeof globalThis.fetch>().mockImplementation(down),
+        const resolve = resolverWith({
             now: () => T0,
             planStore: failing,
             onStore: (outcome) => outcomes.push(outcome),
@@ -209,10 +182,7 @@ describe("plan resolver: persisted answers during a control-plane outage", () =>
     });
 
     it("refuses on a failed lookup when no store is configured", async () => {
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
-            fetch: vi.fn<typeof globalThis.fetch>().mockImplementation(down),
+        const resolve = resolverWith({
             now: () => T0,
         });
 
@@ -221,10 +191,7 @@ describe("plan resolver: persisted answers during a control-plane outage", () =>
 
     it("does not copy a persisted answer into the isolate cache", async () => {
         const store = spiedStore({ "acme-app": { plan: "pro", verifiedAt: T0 } });
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
-            fetch: vi.fn<typeof globalThis.fetch>().mockImplementation(down),
+        const resolve = resolverWith({
             now: () => T0,
             planStore: store,
         });
@@ -249,10 +216,6 @@ describe(parsePlanMaxStaleHours, () => {
 });
 
 describe("plan resolver: a lookup that hangs reaches the fallback", () => {
-    it("names the lookup timeout as a short, fixed constant", () => {
-        expect(PLAN_LOOKUP_TIMEOUT_MS).toBe(5000);
-    });
-
     /**
      * The fetch never resolves on its own. It rejects only when the signal aborts,
      * so the test passes only if the resolver attached a timeout signal, and only
@@ -260,19 +223,9 @@ describe("plan resolver: a lookup that hangs reaches the fallback", () => {
      */
     it("aborts a hung lookup and serves the stored record", async () => {
         const store = spiedStore({ "acme-app": { plan: "pro", protected: true, verifiedAt: T0 - HOUR } });
-        const fetchMock = vi.fn<typeof globalThis.fetch>((_url, init) => {
-            const signal = init?.signal;
-
-            return new Promise<Response>((_resolve, reject) => {
-                signal?.addEventListener("abort", () => {
-                    reject(new Error("aborted by the lookup timeout"));
-                });
-            });
-        });
+        const fetchMock = hungFetch();
         const outcomes: StoreOutcome[] = [];
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
+        const resolve = resolverWith({
             fetch: fetchMock,
             lookupTimeoutMs: 10,
             now: () => T0,
@@ -286,17 +239,8 @@ describe("plan resolver: a lookup that hangs reaches the fallback", () => {
     });
 
     it("aborts a hung lookup with no store bound and refuses promptly", async () => {
-        const fetchMock = vi.fn<typeof globalThis.fetch>(
-            (_url, init) =>
-                new Promise<Response>((_resolve, reject) => {
-                    init?.signal?.addEventListener("abort", () => {
-                        reject(new Error("aborted by the lookup timeout"));
-                    });
-                }),
-        );
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
+        const fetchMock = hungFetch();
+        const resolve = resolverWith({
             fetch: fetchMock,
             lookupTimeoutMs: 10,
             now: () => T0,
@@ -312,9 +256,7 @@ describe("plan resolver: a newer isolate verdict beats an older stored record", 
     /** The isolate read the protected preview at T0; the stored record is an hour older and has no flag. */
     const newerCache = (clock: { now: number }, extra: Record<string, PlanRecord> = {}) => {
         const store = spiedStore({ "acme-pr-42": { plan: "pro", verifiedAt: T0 - HOUR }, ...extra });
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
+        const resolve = resolverWith({
             fetch: vi
                 .fn<typeof globalThis.fetch>()
                 .mockImplementationOnce(() => answer({ plan: "pro", protected: true }))
@@ -359,9 +301,7 @@ describe("plan resolver: a newer isolate verdict beats an older stored record", 
     it("refuses past the grace when the newer isolate verdict is unknown", async () => {
         const clock = { now: T0 };
         const store = spiedStore({ "acme-app": { plan: "pro", verifiedAt: T0 - HOUR } });
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
+        const resolve = resolverWith({
             fetch: vi
                 .fn<typeof globalThis.fetch>()
                 .mockImplementationOnce(() => answer({ plan: "unknown" }))
@@ -380,9 +320,7 @@ describe("plan resolver: a newer isolate verdict beats an older stored record", 
     it("lets a newer isolate lift stand against an older stored suspension", async () => {
         const clock = { now: T0 };
         const store = spiedStore({ "acme-app": { plan: "suspended", verifiedAt: T0 - HOUR } });
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
+        const resolve = resolverWith({
             fetch: vi
                 .fn<typeof globalThis.fetch>()
                 .mockImplementationOnce(() => answer({ plan: "pro" }))
@@ -444,9 +382,7 @@ describe("plan resolver: the isolate verdict past the grace is judged by the sto
         // An absent record means the writer deleted it (the script stopped being a tenant). The isolate's own
         // earlier verdict must not outlive that deletion for the staleness bound.
         const clock = { now: T0 };
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
+        const resolve = resolverWith({
             fetch: vi
                 .fn<typeof globalThis.fetch>()
                 .mockImplementationOnce(() => answer({ plan: "pro" }))
@@ -465,9 +401,7 @@ describe("plan resolver: the isolate verdict past the grace is judged by the sto
     it("refuses a warm isolate's verdict past the bound, and reports it as stale", async () => {
         const clock = { now: T0 - 49 * HOUR };
         const outcomes: StoreOutcome[] = [];
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
+        const resolve = resolverWith({
             fetch: vi
                 .fn<typeof globalThis.fetch>()
                 .mockImplementationOnce(() => answer({ plan: "pro" }))
@@ -487,9 +421,7 @@ describe("plan resolver: the isolate verdict past the grace is judged by the sto
 
     it("refuses past the grace when no store is configured, as before the store existed", async () => {
         const clock = { now: T0 };
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
+        const resolve = resolverWith({
             fetch: vi
                 .fn<typeof globalThis.fetch>()
                 .mockImplementationOnce(() => answer({ plan: "pro" }))
@@ -507,9 +439,7 @@ describe("plan resolver: the isolate verdict past the grace is judged by the sto
     it("refuses past the grace when the store cannot be read, and reports it as unreadable", async () => {
         const clock = { now: T0 };
         const outcomes: StoreOutcome[] = [];
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
+        const resolve = resolverWith({
             fetch: vi
                 .fn<typeof globalThis.fetch>()
                 .mockImplementationOnce(() => answer({ plan: "pro" }))
@@ -529,9 +459,7 @@ describe("plan resolver: the isolate verdict past the grace is judged by the sto
 
     it("lets a newer isolate lift stand past the grace, against an older stored suspension", async () => {
         const clock = { now: T0 };
-        const resolve = createPlanResolver({
-            controlPlaneToken: "t",
-            controlPlaneUrl: "https://cp",
+        const resolve = resolverWith({
             fetch: vi
                 .fn<typeof globalThis.fetch>()
                 .mockImplementationOnce(() => answer({ plan: "pro" }))

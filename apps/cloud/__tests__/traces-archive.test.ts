@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { ActionCtx, QueryCtx } from "../lunora/_generated/server";
-import { getArchived, list as listTraces } from "../lunora/traces";
+import { getArchived, list as listTraces, listArchived } from "../lunora/traces";
+import { archiveContextKey } from "../src/client/archive-context-key";
 import withRateLimitStore from "./support/rate-limit-db";
 
 type Row = Record<string, unknown>;
@@ -113,5 +114,30 @@ describe("traces.list (time-range window threads through as from/to)", () => {
         const traces = await listTraces.handler(ctx, { from: 4000, organizationId: "org_1" as never, to: 6000 });
 
         expect(traces.map((trace) => trace.traceId)).toStrictEqual(["t_mid"]);
+    });
+});
+
+describe("traces.listArchived", () => {
+    const ctxWith = (rows: Row[]): ActionCtx =>
+        makeCtx({ env: { CLOUDFLARE_ACCOUNT_ID: "acc_1", R2_SQL_TOKEN: "tok", TELEMETRY_BUCKET_NAME: "bucket" }, fetch: fakeFetch(rows) });
+    const rows = [span("t_ok", 1000), span("t_bad", 2000), { ...span("t_bad", 2005), level: "error" }];
+
+    it("lists only the traces with an errored span when asked for errors", async () => {
+        const window = { from: 0, organizationId: "org_1" as never, to: 9000 };
+        const failed = await listArchived.handler(ctxWith(rows), { ...window, errorOnly: true });
+        const all = await listArchived.handler(ctxWith(rows), window);
+
+        // Filtered after the fold: the failing trace keeps its healthy spans.
+        expect(failed).toMatchObject([{ errorCount: 1, spanCount: 2, traceId: "t_bad" }]);
+        expect(all.map((trace) => trace.traceId)).toStrictEqual(["t_bad", "t_ok"]);
+    });
+
+    it("keys the loaded rows by every filter, so toggling one drops them", () => {
+        const context = { deploymentId: "dep_1", errorOnly: false, from: 1, to: 2 };
+        const keys = [context, { ...context, errorOnly: true }, { ...context, deploymentId: "dep_2" }, { ...context, from: 0 }, { ...context, to: 3 }].map(
+            (entry) => archiveContextKey(entry),
+        );
+
+        expect(new Set(keys).size).toBe(keys.length);
     });
 });

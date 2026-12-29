@@ -152,14 +152,12 @@ interface AnalyticsReaderOptions {
  * and sampling engages precisely when a tenant's request rate spikes, i.e. in the
  * runaway/compromised-account case the spend cap downstream of this ledger exists
  * to stop. The Analytics SQL dialect weights `COUNT`, `SUM` and `AVG` by the
- * sample interval itself, so `COUNT(*)` is the old `SUM(_sample_interval)`.
+ * sample interval itself.
  *
- * Because the dispatcher writes `index1 = scriptName` and one data point per
- * request, the weighted count grouped by that index is not an approximation — it
- * is the exact request count. Grouping on `blob1` would have been the
- * sampled-and-therefore-approximate form; the index is also what makes
- * per-tenant sampling equitable, so one enormous tenant cannot sample a small
- * tenant's rows down to zero.
+ * The dispatcher writes `index1 = scriptName` and one data point per request, so
+ * the weighted count grouped by that index is the exact request count, and the
+ * index makes per-tenant sampling equitable: one enormous tenant cannot sample a
+ * small tenant's rows down to zero.
  */
 export const createHttpAnalyticsReader = (options: AnalyticsReaderOptions): AnalyticsUsageReader => {
     const sql = createRestAnalyticsSql(options);

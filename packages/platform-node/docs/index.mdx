@@ -696,7 +696,8 @@ Values use `node:v8` serialization, so see [Known divergences](#known-divergence
 
 Presents a shard registry as the namespace a worker is built over
 (`createWorker({ shardDO })`). Both `idForName` and `idFromName` return the key
-itself.
+itself. Its `createRequest` lets the worker send a shard its call without building
+a `Request`, since both run in this process; see [`createShardFetch`](#createshardfetch).
 
 ### `createNodeShardRegistry`
 
@@ -754,6 +755,17 @@ never closes a shard, since that would destroy its data, and ignores the option.
 Each open shard holds about 3 file descriptors, and a host that keeps more shards
 than the cap in steady rotation closes and reopens them continuously, so raise
 the cap and the process's descriptor limit together.
+
+### `createShardFetch`
+
+**Type:** `(instanceFor: (shard: NodeShard) => Promise<NodeDurableObjectInstance>) => NonNullable<NodeShardRegistryOptions["onFetch"]>`
+
+The `onFetch` that hands each request to the shard's Durable Object instance, as
+`createNodeDurableObjectFactory` resolves it. With it, a `ShardDO` reads the
+worker's call as the worker wrote it, instead of from a `Request` built and taken
+apart in the same process. A class that overrides `fetch` or another method the
+request passes through, an `onFetch` you write yourself, and a stub from your own
+directory still receive a real `Request`.
 
 ### `createNodeShardState`
 

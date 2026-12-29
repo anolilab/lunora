@@ -38,7 +38,7 @@ import type { AnalyticsSqlRequest } from "@lunora/bindings/analytics-sql";
 
 import type { TenureSpan } from "../deploy/tenure";
 import type { AnalyticsSqlCredentials } from "./ae-sql";
-import { analyticsEngineTable, bucketExpression, createRestAnalyticsSql, isoSeconds } from "./ae-sql";
+import { analyticsEngineTable, asNumber, asString, bucketExpression, createRestAnalyticsSql, isoSeconds } from "./ae-sql";
 
 /** Default look-back when the caller gives no `from` (24 h) — matches the metrics reader. */
 export const DEFAULT_TRAFFIC_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -187,8 +187,8 @@ export const buildTrafficStatusQuery = (filter: TrafficFilter, limit = MAX_TRAFF
 /**
  * Build the volume-over-time query — requests, bytes and mean duration per bucket.
  *
- * The dialect sample-weights `SUM` and `AVG` itself, so `SUM(double3)` is the
- * old `SUM(double3 * _sample_interval)` and `AVG(double2)` the weighted mean
+ * The dialect sample-weights `SUM` and `AVG` itself, so `SUM(double3)` equals
+ * `SUM(double3 * _sample_interval)` and `AVG(double2)` the weighted mean
  * `SUM(v * i) / SUM(i)`: a plain average over retained rows would silently weight
  * a heavily-sampled minute the same as a quiet one, which inverts exactly the
  * spike an operator is looking for.
@@ -207,23 +207,6 @@ export const buildTrafficSeriesQuery = (filter: TrafficFilter, bucketSec: number
         ].join(" "),
     };
 };
-
-/** Coerce an AE cell (the SQL API can return 64-bit numbers as numeric strings) to a finite number. */
-const asNumber = (value: unknown): number => {
-    if (typeof value === "number" && Number.isFinite(value)) {
-        return value;
-    }
-
-    if (typeof value === "string" && value.trim() !== "") {
-        const parsed = Number(value);
-
-        return Number.isFinite(parsed) ? parsed : 0;
-    }
-
-    return 0;
-};
-
-const asString = (value: unknown): string => (typeof value === "string" ? value : "");
 
 /** One row of a dimension breakdown: the value, its request count, and its share of the window. */
 export interface TrafficBreakdownRow {

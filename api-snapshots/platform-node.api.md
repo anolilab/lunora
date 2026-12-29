@@ -157,7 +157,7 @@ type NodeDurableObjectClass = new (state: never, env: Record<string, unknown>) =
 ### `NodeDurableObjectInstance` (interface)
 
 ```ts
-interface NodeDurableObjectInstance {
+interface NodeDurableObjectInstance extends ShardRequestTarget {
     alarm?: () => Promise<void> | void;
     fetch: (request: Request) => Promise<Response> | Response;
     flushBeforeClose?: () => void;
@@ -492,7 +492,7 @@ interface NodeShardRegistryOptions {
     directory?: string;
     maxOpenShards?: number;
     onAlarm?: (shard: NodeShard) => Promise<void> | void;
-    onFetch?: (request: Request, shard: NodeShard) => Promise<Response> | Response;
+    onFetch?: ((request: Request, shard: NodeShard) => Promise<Response> | Response) & ShardRequestTarget;
 }
 ```
 
@@ -736,6 +736,12 @@ const createNodeWorkflowHost: <Workflows extends Record<string, {
 
 ```ts
 const createNodeWorkflowStore: (database: SqliteDatabase) => NodeWorkflowStore;
+```
+
+### `createShardFetch` (const)
+
+```ts
+const createShardFetch: (instanceFor: (shard: NodeShard) => Promise<NodeDurableObjectInstance>) => NonNullable<NodeShardRegistryOptions["onFetch"]>;
 ```
 
 ### `drainTogether` (const)

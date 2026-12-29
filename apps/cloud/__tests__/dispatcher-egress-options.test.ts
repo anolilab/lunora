@@ -2,12 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import dispatcher from "../src/dispatcher/worker";
 
-/**
- * With no egress policy the dispatch options must be exactly what they were
- * before plan 477: `{ limits, outbound: { lineage } }` and no `egress` key. The
- * policy path is covered at the value level (`egress-policy.test.ts`) and through
- * `serve` in `dispatcher-admission.test.ts`.
- */
+/** With no egress policy the outbound carries only lineage and there is no `egress` key. */
 
 type Options = { limits?: unknown; outbound?: Record<string, unknown> };
 
@@ -31,6 +26,5 @@ describe("dispatcher egress wiring without a policy", () => {
         const options = env.get.mock.calls[0]?.[2];
 
         expect(options?.outbound).toStrictEqual({ lineage: expect.stringMatching(/^0\.[0-9a-f]{32}$/) });
-        expect(Object.keys(options?.outbound ?? {})).toStrictEqual(["lineage"]);
     });
 });

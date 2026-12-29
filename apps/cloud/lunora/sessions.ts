@@ -96,8 +96,6 @@ export const list = query
 
         const turns = page.filter((row) => isSessionTurn(row));
 
-        // `SessionSummary` and the local `SessionSummaryView` are structurally
-        // identical — the view mirror is what codegen inlines into the API types.
         return foldSessions(turns, limit);
     });
 

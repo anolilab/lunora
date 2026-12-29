@@ -8,7 +8,6 @@ import {
     MAX_WIRE_EGRESS_ORIGINS,
     parseEgressOrigin,
     parseEgressParameter,
-    PLATFORM_ORIGIN_RESERVE,
     PLATFORM_VARIABLE_COUNT,
     platformEgressOrigins,
     validateEgressPolicy,
@@ -181,7 +180,6 @@ describe("egress origin ceiling", () => {
     });
 
     it("reserves exactly one wire slot per platform variable, so a drift in either fails here", () => {
-        expect(PLATFORM_ORIGIN_RESERVE).toBe(PLATFORM_VARIABLE_COUNT);
         expect(MAX_USER_EGRESS_ORIGINS + PLATFORM_VARIABLE_COUNT).toBeLessThanOrEqual(MAX_WIRE_EGRESS_ORIGINS);
     });
 });

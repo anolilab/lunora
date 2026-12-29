@@ -1,10 +1,8 @@
 /**
  * The platform's own trust boundary — every route the DISPATCHER Worker calls.
  *
- * These four are the entire surface a tenant request touches indirectly: plan
- * and limit lookup, preview-password verification, custom-hostname resolution,
- * and cell registration. All are bearer-gated with `LUNORA_ADMIN_TOKEN` and none
- * is reachable by a tenant.
+ * This is the entire surface a tenant request touches indirectly. All routes are
+ * bearer-gated with `LUNORA_ADMIN_TOKEN` and none is reachable by a tenant.
  *
  * The gate itself — {@link withAdminToken}, and its inverse
  * {@link refuseAdminToken} — lives here too, but is applied by the router to its
@@ -29,11 +27,9 @@ type Handler<Rest extends unknown[]> = (request: Request, environment: RouterEnv
  * The admin table's guard: run `handler` only for a request bearing
  * `LUNORA_ADMIN_TOKEN` (strict `Bearer` form), 401 otherwise.
  *
- * Applied once, by the router, to every route in its admin table — the handlers
- * themselves carry no check. The check used to be copied per handler, and one
- * copy was missing entirely (`handlePreviewAuthRoute` documented the gate and
- * never performed it, leaving an unauthenticated password oracle). A route is
- * now gated by which table it sits in, so a new one cannot forget.
+ * Applied once, by the router, to every route in its admin table; the handlers
+ * carry no check. A per-handler copy once went missing and left an
+ * unauthenticated password oracle, so a route is gated by the table it sits in.
  */
 export const withAdminToken =
     <Rest extends unknown[]>(handler: Handler<Rest>): Handler<Rest> =>

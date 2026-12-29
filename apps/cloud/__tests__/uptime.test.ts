@@ -4,7 +4,7 @@ import type { ControlPlaneDatabase } from "../src/store";
 import type { UptimeProbe } from "../src/uptime/probe";
 import { nextConsecutiveFailures, probeDeployment, summarizeUptime } from "../src/uptime/probe";
 import { runUptimeSweep } from "../src/uptime/sweep";
-import { fakeControlPlaneDb } from "./_helpers/fake-control-plane-db";
+import { FAKE_PAGE_SIZE, fakeControlPlaneDb } from "./_helpers/fake-control-plane-db";
 
 /** A clock that advances 5ms per read, so probe latency is a deterministic 5. */
 const stepClock = (): (() => number) => {
@@ -142,6 +142,34 @@ describe(runUptimeSweep, () => {
 
         expect(patch).toHaveBeenCalledWith("uptimeState", "state1", expect.objectContaining({ consecutiveFailures: 0, lastOk: true }));
         expect(insert).not.toHaveBeenCalledWith("uptimeState", expect.anything());
+    });
+
+    it("reads a deployment's failure count and an org's rule from past the first page", async () => {
+        const fill = <T>(row: (index: number) => T): T[] => Array.from({ length: FAKE_PAGE_SIZE }, (_, index) => row(index));
+        const rule = { channel: "webhook", destination: "https://hook.example", enabled: true, name: "prod down", target: "uptime", threshold: 2 };
+        const { insert, patch, run } = sweepFixture(
+            { error: "timeout", latencyMs: 10, ok: false },
+            {
+                rules: [
+                    ...fill((index) => {
+                        return { ...rule, _id: `r${String(index)}`, organizationId: "org_other" };
+                    }),
+                    { ...rule, _id: "rule1", organizationId: "org1" },
+                ],
+                state: [
+                    ...fill((index) => {
+                        return { _id: `s${String(index)}`, consecutiveFailures: 0, deploymentId: `other${String(index)}` };
+                    }),
+                    { _id: "state1", consecutiveFailures: 1, deploymentId: "dep1" },
+                ],
+            },
+        );
+
+        const result = await run();
+
+        expect(patch).toHaveBeenCalledWith("uptimeState", "state1", expect.objectContaining({ consecutiveFailures: 2 }));
+        expect(insert).not.toHaveBeenCalledWith("uptimeState", expect.anything());
+        expect(result.deliveries).toHaveLength(1);
     });
 
     it("skips an SSRF-unsafe deployment URL — never probes or records it", async () => {

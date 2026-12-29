@@ -84,12 +84,7 @@ export const roundUpNicely = (value: number): number => {
     return step * magnitude;
 };
 
-/** The first instant (epoch ms, UTC) of the month before the one `now` falls in. */
-export const previousPeriodStart = (now: number): number => {
-    const date = new Date(now);
-
-    return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - 1, 1);
-};
+export { previousPeriodStart } from "../billing/spend";
 
 /** A `platformUsage` row, as much of it as the history needs. */
 export interface UsageRow {

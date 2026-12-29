@@ -1,10 +1,8 @@
 import { toSubscription } from "../../lunora/entitlements";
 import type { ControlPlaneDatabase } from "../store";
 import { drainTable } from "../store";
+import type { SubscriptionRow } from "./plan-of";
 import { planFromSubscriptions } from "./plan-of";
-
-/** A subscription row as `toSubscription` reads it. */
-type SubscriptionRow = Parameters<typeof toSubscription>[0];
 
 /**
  * The plan one organization is on, from its synced subscriptions, for code that reads the

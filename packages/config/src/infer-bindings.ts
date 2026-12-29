@@ -118,7 +118,7 @@ const COMPONENT_EXTENSIONS = new Set([".astro", ".svelte", ".vue"]);
 const SECRET_PACKAGE_PATTERN = /["'](?:@lunora|lunorash)\/(?:mail|payment)["'/]/u;
 
 /** Tests sit beside the code they cover and are never deployed. */
-const TEST_FILE = /(?:\.(?:spec|test)\.[cm]?[jt]sx?|\/__tests__\/.*)$/u;
+const TEST_FILE = /\.(?:spec|test)\.[cm]?[jt]sx?$|\/__tests__\//u;
 
 const ENV_DB_PATTERN = /\benv\s*\.\s*DB\b/;
 const ENV_AI_PATTERN = /\benv\s*\.\s*AI\b/;

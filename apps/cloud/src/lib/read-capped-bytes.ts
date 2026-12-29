@@ -1,9 +1,14 @@
 /**
  * A body's bytes, or `undefined` once the running total passes
  * `maxBytes` — a chunked body has no declared length, so the cap is held while
- * it streams in and nothing past it is ever buffered.
+ * it streams in and nothing past it is ever buffered. The rest of an over-long
+ * stream is cancelled, or only unlocked with `keepRest`.
  */
-export const readCappedBytes = async (stream: ReadableStream<Uint8Array> | null, maxBytes: number): Promise<Uint8Array<ArrayBuffer> | undefined> => {
+export const readCappedBytes = async (
+    stream: ReadableStream<Uint8Array> | null,
+    maxBytes: number,
+    { keepRest = false }: { keepRest?: boolean } = {},
+): Promise<Uint8Array<ArrayBuffer> | undefined> => {
     if (stream === null) {
         return new Uint8Array(0);
     }
@@ -23,7 +28,11 @@ export const readCappedBytes = async (stream: ReadableStream<Uint8Array> | null,
         total += value.byteLength;
 
         if (total > maxBytes) {
-            reader.cancel().catch(() => undefined);
+            if (keepRest) {
+                reader.releaseLock();
+            } else {
+                reader.cancel().catch(() => undefined);
+            }
 
             return undefined;
         }

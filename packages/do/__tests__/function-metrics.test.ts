@@ -794,37 +794,37 @@ describe("shardDO persisted metrics", () => {
             }
         });
 
-        it.each(["abc", "0", "2.5", "-3", ""])("treats %j as an invalid flush-every value (behaves as the default of 8)", async (value) => {
+        it.each(["abc", "0", "2.5", "-3", ""])("treats %j as an invalid flush-every value (behaves as the default of 64)", async (value) => {
             expect.assertions(2);
 
             const { database, shard } = setup(value);
 
             try {
-                await dispatchTimes(shard, 7);
+                await dispatchTimes(shard, 63);
 
                 expect(readFunctionMetrics(database.sql)).toEqual([]);
 
                 await shard.fetch(userRequest("messages:list"));
 
-                expect(readFunctionMetrics(database.sql)).toMatchObject([{ calls: 8 }]);
+                expect(readFunctionMetrics(database.sql)).toMatchObject([{ calls: 64 }]);
             } finally {
                 database.close();
             }
         });
 
-        it("flushes on the 8th dispatch when the flush-every setting is unset", async () => {
+        it("flushes on the 64th dispatch when the flush-every setting is unset", async () => {
             expect.assertions(2);
 
             const { database, shard } = setup();
 
             try {
-                await dispatchTimes(shard, 7);
+                await dispatchTimes(shard, 63);
 
                 expect(readFunctionMetrics(database.sql)).toEqual([]);
 
                 await shard.fetch(userRequest("messages:list"));
 
-                expect(readFunctionMetrics(database.sql)).toMatchObject([{ calls: 8 }]);
+                expect(readFunctionMetrics(database.sql)).toMatchObject([{ calls: 64 }]);
             } finally {
                 database.close();
             }

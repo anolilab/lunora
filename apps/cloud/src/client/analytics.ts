@@ -120,12 +120,12 @@ if (!import.meta.env.SSR && token && host) {
         // name, so Paths and funnels work, with a redacted URL (below) and a
         // stable `screen` name rather than an id-bearing path.
         capture_pageview: false,
-        // `init` runs before hydration; the SDK's default script target is
-        // `body`, and a node appended there that React did not render is a
-        // hydration mismatch.
         // See `sessionReplayEnabled` — off by default, by design.
         disable_session_recording: !sessionReplayEnabled,
         disable_surveys: true,
+        // `init` runs before hydration; the SDK's default script target is
+        // `body`, and a node appended there that React did not render is a
+        // hydration mismatch.
         external_scripts_inject_target: "head",
         // Only sign-in operators become person profiles. The default (`always`)
         // would profile every visitor to the login page, which is a person
@@ -215,5 +215,3 @@ export const captureEvent = (event: string, properties: Record<string, boolean |
 
     posthogClient.capture(event, properties);
 };
-
-export { UNMASK_ATTRIBUTE };
